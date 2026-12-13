@@ -170,6 +170,8 @@ mod bl2067_tests;
 #[cfg(test)]
 mod bl9034_tests;
 #[cfg(test)]
+mod bl9094_tests;
+#[cfg(test)]
 mod bl2069_tests;
 #[cfg(test)]
 mod bl1978_tests;
@@ -5315,6 +5317,10 @@ mod bl5085_tests;
 #[cfg(test)]
 #[path = "bl5137_tests.rs"]
 mod bl5137_tests;
+
+#[cfg(test)]
+#[path = "bl9086_tests.rs"]
+mod bl9086_tests;
 
 /// BL5164 VERIFY FAIL fix: presentation-path test exercising draw_card() →
 /// CARD_REGIONS accumulation → drain_card_regions(), verifying that each card

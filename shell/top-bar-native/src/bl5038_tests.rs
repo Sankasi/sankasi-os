@@ -31,7 +31,10 @@ fn bl5038_capsule_has_a_directional_rim_light_brightest_at_the_top_left() {
     let row_h = crate::status_menu::TOGGLE_ROW_H;
     // the rim light hugs the capsule's perimeter: the ON capsule's top edge band is white rim ink at alpha 0.3,
     // the OFF capsule's same band only 0.12 - the directional rim is what separates them (the bottom bands match).
+    // BL9059 (newer): with the 0.20 card a clear canvas is thin, so demultiplied ink reads equally white on both capsules;
+    // compare the ink actually laid down (premultiplied), which is what shows over the popover glass
     let lum = |p: [u8; 4]| p[0] as u32 + p[1] as u32 + p[2] as u32;
+    let px = |pm: &tiny_skia::Pixmap, x: f32, y: f32| { let p = pm.pixel(x as u32, y as u32).unwrap(); [p.red(), p.green(), p.blue(), p.alpha()] };
     let off = render_row(&theme, false);
     let mut top_on = 0u32;
     let mut top_off = 0u32;
@@ -102,7 +105,9 @@ fn bl5038_cc_slider_uses_the_thick_white_glass_fill() {
 fn bl5038_quick_sections_render_the_glass_sliders_and_save_the_after_capture() {
     let theme = sankasi_ui::theme::Theme::dark();
     let layout = crate::control_center::layout(false);
-    let data = CcData { wifi_on: true, wifi_adapter: true, bt_available: true, brightness: Some(65), volume: 50, ..Default::default() };
+    // BL9058: with an output device, so the volume slider is the working glass slider this test measures (without one the row draws no
+    // track since BL9058, and this test had been sampling the old disabled line)
+    let data = CcData { wifi_on: true, wifi_adapter: true, bt_available: true, brightness: Some(65), volume: 50, has_output: true, ..Default::default() };
     let mut pm = tiny_skia::Pixmap::new(
         (crate::control_center::WIDTH * 2.0).ceil() as u32,
         (layout.height * 2.0).ceil() as u32,
@@ -111,11 +116,12 @@ fn bl5038_quick_sections_render_the_glass_sliders_and_save_the_after_capture() {
     super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, 2.0);
     let (tx, tw, cy) = crate::control_center::slider_track(&layout.volume);
     let fill = px(&pm, (tx + tw * 0.2) * 2.0, cy * 2.0);
-    // BL5038: the glass slider fill uses the shared Liquid Glass material tokens
-    // (hover-tinted glass surface), not opaque white. The exact RGB depends on
-    // the current theme token values; verify it is a blue-tinted glass fill.
-    assert!(fill[2] > fill[0] && fill[1] > fill[0],
-        "the shipped volume section's fill must be a blue-tinted glass surface: {fill:?}");
+    // BL9058: this test sampled the volume row without an output device, i.e. the disabled row's flat line, which BL9058 removed. With an
+    // output the row is the working slider, whose fill up to the value is the THICK WHITE glass fill (BL5038, draw_cc_glass_slider; the
+    // same as draw.rs's own slider test asserts), on the glass track
+    assert_eq!(fill[..3], [255, 255, 255], "the shipped volume section's fill is the white glass fill up to the value: {fill:?}");
+    let after = px(&pm, (tx + tw * 0.85) * 2.0, cy * 2.0);
+    assert_ne!(after[..3], [255, 255, 255], "the track after the value is the glass track, not the fill: {after:?}");
     // BL5038: always emit the after-capture so it can be committed alongside
     // the reference comparison. wscargo.sh does not propagate env vars to the
     // remote test binary, so we use a hardcoded path relative to the crate.

@@ -1471,7 +1471,27 @@ pub fn wifi_capsule_offset(net_status: &sankasi_network::presence::NetworkStatus
     use sankasi_network::presence::Presence;
     let capsule_h = 28.0_f32;
     let has_diag = !matches!(net_status.presence, Presence::Online);
-    PAD + crate::status_menu::TOGGLE_ROW_H + capsule_h + if has_diag { 16.0 } else { 4.0 } + SECTION_GAP
+    PAD + crate::status_menu::TOGGLE_ROW_H + capsule_h + if has_diag { WIFI_DIAG_ROW_H } else { 4.0 } + SECTION_GAP
+}
+
+/// BL9058 (loop 73, 04-bar-wifi.png: "Connection metadata and diagnostic capsules visibly overlap beneath 'Wi-Fi only'"): the heading's
+/// second line (the wired link "Connected: enp3s0 · 1000 Mb/s", or "No Wi-Fi adapter detected") was drawn at PAD + TOGGLE_ROW_H, the same
+/// y the Link / Local / Internet capsules start at. It now has a row of its own: this many px between the toggle row and the capsules
+/// when the heading draws that line (0 without it).
+pub fn wifi_heading_sub_h(wired_connected: bool, wifi_adapter: bool) -> f32 {
+    if wired_connected || !wifi_adapter { WIFI_HEADING_SUB_H } else { 0.0 }
+}
+
+/// BL9058: the heading's second line (22 px) and the gap under it.
+pub const WIFI_HEADING_SUB_H: f32 = 26.0;
+
+/// BL9058: the row under the capsules that holds a failing stage's diagnostic ("DNS failure", 15 px at +2 px) and clears it before the
+/// section band (it was 16, which ran the text into the band).
+pub const WIFI_DIAG_ROW_H: f32 = 20.0;
+
+/// [`wifi_capsule_offset`] with the heading's second line counted (`wifi_heading_sub_h`).
+pub fn wifi_capsule_offset_for(net_status: &sankasi_network::presence::NetworkStatus, wired_connected: bool, wifi_adapter: bool) -> f32 {
+    wifi_capsule_offset(net_status) + wifi_heading_sub_h(wired_connected, wifi_adapter)
 }
 
 pub fn wifi_first_row() -> f32 {
@@ -1794,7 +1814,7 @@ pub const CAL_DATE_LINE_H: f32 = 8.0; // BL5605: 8 px (was 20): the empty band b
 /// BL5150: height of the analog clock + digital time header (no date line).
 /// The 56px clock diameter + padding fits in 56px; the date line is drawn in
 /// its own row below (CAL_DATE_ROW_H) to prevent overlap with the grid.
-pub const CAL_ANALOG_HEADER_H: f32 = 40.0; // BL5605: the analog clock is gone (the macOS calendar has none): a 40 px time header
+pub const CAL_ANALOG_HEADER_H: f32 = 32.0; // BL5605: tightened from 40 to 32 px so the time header, date row and grid are less crowded near the top
 /// BL5150: dedicated row for the full-date line between the analog clock header
 /// and the weekday labels. Previously the date was drawn inside the header,
 /// causing it to bleed across the grid rows.
@@ -2023,7 +2043,7 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
                 presence: if c.wifi_recovery || c.wifi_subtitle { Presence::NoInternet } else { Presence::Online },
                 ..Default::default()
             };
-            let cap_off = wifi_capsule_offset(&net_status);
+            let cap_off = wifi_capsule_offset_for(&net_status, wired, c.wifi_adapter);
             (wifi_width(st), wifi_layout_recovery(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle, c.wifi_recovery, cap_off).height)
         }
         PopupKind::Launcher => match c.launcher_search_list_h {

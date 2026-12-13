@@ -321,3 +321,108 @@ fn bl5289_loop22_contrast_against_lighter_glass_backdrop() {
         wired_text_pixels
     );
 }
+
+/// BL5289 loop #25: network list rows render SSID text, signal bars, and
+/// security glyphs as visible pixels in the shipped draw path. Previous
+/// tests verified heading/capsule/wired regions but not the actual network
+/// row content that users interact with.
+#[test]
+fn bl5289_loop25_network_rows_render_ssid_signal_and_security_pixels() {
+    use crate::popover_data as pd;
+    let theme = Theme::dark();
+    let scale = 1.0f32;
+    let pw = crate::status_menu::WIDTH as f32;
+
+    let system = crate::dbus::SystemStatus {
+        wifi_adapter: true,
+        wifi_on: true,
+        wired_connected: false,
+        connectivity: crate::bar::ConnectivityState::Connected,
+        ..Default::default()
+    };
+    // Two networks: one connected+secured, one open — exercises both paths.
+    let networks: Vec<(String, u8, String, bool)> = vec![
+        ("HomeNetwork".into(), 85, "WPA2".into(), true),
+        ("GuestOpen".into(), 60, "".into(), false),
+    ];
+    let connected_count = networks.iter().filter(|n| n.3).count();
+    let available_count = networks.len().saturating_sub(connected_count);
+    let layout = pd::wifi_layout_recovery(
+        pd::WifiState::List, connected_count, available_count, false, false, 0.0,
+    );
+    let ph = layout.height.max(300);
+    let mut pm = Pixmap::new(pw as u32, ph).unwrap();
+    let mut text = crate::text::TextRenderer::new(13.0);
+    crate::draw::draw_wifi_menu_popup_with_networks_for_test(
+        &mut pm, &mut text, &theme, &system, &networks, scale,
+    );
+
+    let pad = pd::PAD as u32;
+
+    // Network rows start after heading + capsules + section gap.
+    // Scan the row region (y=120..ph-60) for non-background content.
+    let row_start = 120u32;
+    let row_end = (ph - 60).max(row_start + 40);
+    let mut row_content_pixels = 0u32;
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    let bg_u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
+    for row in row_start..row_end.min(pm.height()) {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                let pu32 = ((p.red() as u32) << 16) | ((p.green() as u32) << 8) | (p.blue() as u32);
+                if p.alpha() > 30 && pu32 != bg_u32 {
+                    row_content_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        row_content_pixels > 2000,
+        "BL5289 loop #25: network row region has only {} content pixels — \
+         SSID text, signal bars, or security glyphs may not render visibly",
+        row_content_pixels
+    );
+
+    // Signal bars are drawn at the right edge (pw - pad - 52 .. pw - pad - 32).
+    // They should produce bright rectangular pixels in the row region.
+    let bar_left = (pw as u32).saturating_sub(pad + 52);
+    let bar_right = (pw as u32).saturating_sub(pad + 32);
+    let mut signal_bar_pixels = 0u32;
+    for row in row_start..row_end.min(pm.height()) {
+        for col in bar_left..bar_right.min(pw as u32) {
+            if let Some(p) = pm.pixel(col, row) {
+                // Lit signal bars are bright (theme.fg = white in dark theme)
+                if p.alpha() > 150 && p.red() > 180 && p.green() > 180 && p.blue() > 180 {
+                    signal_bar_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        signal_bar_pixels > 50,
+        "BL5289 loop #25: signal bar region has only {} bright pixels — \
+         signal strength indicators may not render visibly",
+        signal_bar_pixels
+    );
+
+    // Security glyph (lock icon) or "Open" label at far right (pw - pad - 14).
+    // Should produce non-background pixels in the row region.
+    let sec_left = (pw as u32).saturating_sub(pad + 50);
+    let sec_right = (pw as u32).saturating_sub(pad);
+    let mut security_pixels = 0u32;
+    for row in row_start..row_end.min(pm.height()) {
+        for col in sec_left..sec_right.min(pw as u32) {
+            if let Some(p) = pm.pixel(col, row) {
+                if p.alpha() > 50 {
+                    security_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        security_pixels > 20,
+        "BL5289 loop #25: security glyph region has only {} pixels — \
+         lock icon or Open label may not render visibly",
+        security_pixels
+    );
+}

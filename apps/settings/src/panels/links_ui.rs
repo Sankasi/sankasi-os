@@ -500,11 +500,15 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     let (hover, pressed) = (enabled && st.hovered, enabled && st.pressed);
     // BL4411: on the acrylic a disabled label is the ink a little dimmed, not mixed 60% into the backing (which left it blue on blue)
     let dim = if sankasi_toolkit::window_focus::glass_key().is_some() { 0.25 } else { 0.6 };
-    let edge = if enabled { border(theme) } else { mix_c(border(theme), band, 0.6) };
+    // BL9086: Reset button uses accent fill + accent_fg label per depth-text-glass §2.3
+    // for stronger action emphasis instead of the previous tertiary border-only style.
+    let accent = tok(theme, "accent", [100, 140, 200]);
+    let accent_fg = tok(theme, "accent_fg", [255, 255, 255]);
+    let edge = if enabled { accent } else { mix_c(accent, band, 0.6) };
     buf.fill_rounded_rect(x, y, w as u32, h as u32, 10, edge);
-    let inner = if pressed { tok(theme, "selected", [45, 52, 64]) } else if hover { tok(theme, "hover", [38, 44, 54]) } else { band };
+    let inner = if !enabled { mix_c(accent, band, 0.6) } else if pressed { mix_c(accent, [0, 0, 0], 0.15) } else if hover { mix_c(accent, [255, 255, 255], 0.10) } else { accent };
     buf.fill_rounded_rect(x + 1, y + 1, (w - 2) as u32, (h - 2) as u32, 9, inner);
-    let label_c = if !enabled { mix_c(theme.text_action(), band, dim) } else if hover { theme.text_action_hover() } else { theme.text_action() };
+    let label_c = if !enabled { mix_c(accent_fg, band, dim) } else { accent_fg };
     role_text(buf, font, Role::Headline, x + 12, y + (h - 20) / 2, RESET_LABEL, label_c);
     if enabled {
         // the footer is not content: it must not move the end of the scroll

@@ -10,8 +10,9 @@ use tiny_skia::Pixmap;
 /// The card glass tint colours from docs/design/card-glass.md §1.1.
 const CARD_TINT_DARK: [u8; 3] = [18, 18, 24];
 const CARD_TINT_LIGHT: [u8; 3] = [240, 242, 246];
-const CARD_ALPHA_DARK: f32 = 0.42;
-const CARD_ALPHA_LIGHT: f32 = 0.48;
+// BL9059 (newer): the shell cards are a light frost (0.20 / 0.28, draw::SHELL_CARD_ALPHA_*), card-glass.md 1.1's 0.42 / 0.48 superseded for them
+const CARD_ALPHA_DARK: f32 = crate::draw::SHELL_CARD_ALPHA_DARK;
+const CARD_ALPHA_LIGHT: f32 = crate::draw::SHELL_CARD_ALPHA_LIGHT;
 
 /// Blend a tint colour over a black background at the given alpha, returning
 /// the expected premultiplied pixel value (approximate, for assertion bounds).

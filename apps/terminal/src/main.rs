@@ -51,6 +51,8 @@ mod titlerow;
 mod glyphs;
 mod histsearch;
 #[cfg(test)]
+mod bl9083_tests;
+#[cfg(test)]
 mod bl504_tests;
 #[cfg(test)]
 mod bl273_tests;

@@ -640,11 +640,19 @@ pub const V3_HERO_PAD: i32 = 48;
 pub const V3_HERO_BTN_H: i32 = 36;
 pub const V3_HERO_ARROW: i32 = 32;
 
-/// The hero's install-state button (right of the text block, level with the app icon's upper half).
+/// BL9058: the tops of the hero's text lines, from the card's top: the title (18 px), the one-line pitch, the source.
+pub const V3_HERO_TITLE_Y: i32 = 20;
+pub const V3_HERO_PITCH_Y: i32 = 48;
+pub const V3_HERO_SOURCE_Y: i32 = 68;
+/// BL9058: the source line's height (the caption role's 16 px line).
+pub const V3_HERO_SOURCE_H: i32 = 16;
+
+/// The hero's install-state button, under the text block on the left of the feature card.
+/// BL9058 (loop 73, 12-store.png: the "Open" button sat over the "Debian" source line under "Browse the World Wide Web"): it was placed
+/// 84 px above the card's bottom (y 60 of 180), inside the source line (68 to 84); it now starts 8 px under the source line (y 92).
 pub fn v3_hero_button_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
-    let (hx, hy, _hw, hh) = v3_hero_rect(window_w, scroll_y);
-    // BL5604: under the title block on the left of the feature card
-    (hx + V3_HERO_PAD, hy + hh - 84 - V3_HERO_BTN_H, V3_HERO_BTN_W, V3_HERO_BTN_H)
+    let (hx, hy, _hw, _hh) = v3_hero_rect(window_w, scroll_y);
+    (hx + V3_HERO_PAD, hy + V3_HERO_SOURCE_Y + V3_HERO_SOURCE_H + 8, V3_HERO_BTN_W, V3_HERO_BTN_H)
 }
 
 /// The hero's previous and next arrows (shown when there is more than one slide).
@@ -909,5 +917,22 @@ mod bl5190_tests {
         assert_eq!(hh, V3_DOT_HIT, "BL5190: hit target height must equal V3_DOT_HIT");
         // Hit target must be larger than the visible dot for touch accessibility.
         assert!(hw > dw, "BL5190: hit target ({hw}) must exceed visible dot ({dw})");
+    }
+}
+
+#[cfg(test)]
+mod bl9058_hero_tests {
+    use super::*;
+
+    /// BL9058: the hero's button is under its source line, clear of it, and inside the card above the slide dots.
+    #[test]
+    fn bl9058_the_hero_button_is_under_the_source_line() {
+        for window_w in [960u32, 1280, 1920] {
+            let (_, hy, _, hh) = v3_hero_rect(window_w, 0);
+            let (_, by, _, bh) = v3_hero_button_rect(window_w, 0);
+            assert!(by >= hy + V3_HERO_SOURCE_Y + V3_HERO_SOURCE_H + 4, "w {window_w}: the button (y {by}) clears the source line");
+            let ((_, dot_y, _, _), _) = v3_hero_dot_rect(0, 3, window_w, 0);
+            assert!(by + bh <= dot_y - 4 && by + bh <= hy + hh, "w {window_w}: the button ends above the slide dots ({}) inside the card", by + bh);
+        }
     }
 }

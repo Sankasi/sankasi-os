@@ -5388,7 +5388,7 @@ impl State {
                 let c = self.wifi_networks.iter().filter(|n| n.3).count();
                 // BL5407 fix: hit-testing must account for capsule offset so click targets
  // align with the painted network rows below the state capsules.
- let cap_off = pd::wifi_capsule_offset(&self.net_status);
+ let cap_off = pd::wifi_capsule_offset_for(&self.net_status, self.system.wired_connected, self.system.wifi_adapter);
  let lay = pd::wifi_layout_recovery(st, c, self.wifi_networks.len() - c, sub, rec, cap_off);
                 let (sx, sy, sw, sh) = pd::wifi_switch_rect(pw as f32);
                 let has_switch = self.system.wifi_adapter;

@@ -15,5 +15,31 @@ if has 'usr/lib/firmware/iwlwifi-*' 'lib/firmware/iwlwifi-*'; then ok "iwlwifi f
 if has 'usr/lib/firmware/rtlwifi' 'usr/lib/firmware/rtw88' 'usr/lib/firmware/rtw89' 'lib/firmware/rtlwifi'; then ok "Realtek Wi-Fi firmware is in /lib/firmware"; else need "no Realtek Wi-Fi firmware (firmware-realtek missing)"; fi
 if has 'usr/lib/firmware/ath10k' 'usr/lib/firmware/ath11k' 'usr/lib/firmware/ath9k_htc*' 'lib/firmware/ath10k'; then ok "Atheros/QCA firmware is in /lib/firmware"; else need "no Atheros firmware (firmware-atheros missing)"; fi
 if has usr/sbin/NetworkManager usr/sbin/wpa_supplicant; then :; fi
-[ "$bad" = 0 ] && echo "PASS: BL4321 the image can do Wi-Fi" || echo "FAIL: BL4321 the image cannot do Wi-Fi"
+# BL9103 (owner/pc5-strix-halo-iso): PC5 needs AMD gfx1151 firmware,
+# MediaTek MT7925 Wi-Fi firmware and kernel >= 6.16 for Radeon 8060S.
+if has 'usr/lib/firmware/amdgpu/gc_11_5_1*' 'lib/firmware/amdgpu/gc_11_5_1*'; then
+    ok "BL9103: amdgpu gfx1151 firmware is in /lib/firmware"
+else
+    need "BL9103: no amdgpu gc_11_5_1* firmware (firmware-amd-graphics missing or too old)"
+fi
+if has 'usr/lib/firmware/mediatek/WIFI_RAM_CODE_MT7925*' 'lib/firmware/mediatek/WIFI_RAM_CODE_MT7925*'; then
+    ok "BL9103: MediaTek MT7925 Wi-Fi firmware is in /lib/firmware"
+else
+    need "BL9103: no MT7925 firmware (firmware-mediatek missing)"
+fi
+# Kernel version check: must be >= 6.16 for gfx1151 support.
+KVER=$(ls "$ROOT"/lib/modules/ 2>/dev/null | sort -V | tail -1)
+if [ -n "$KVER" ]; then
+    KMAJ=$(echo "$KVER" | cut -d. -f1)
+    KMIN=$(echo "$KVER" | cut -d. -f2)
+    if [ "$KMAJ" -gt 6 ] || { [ "$KMAJ" -eq 6 ] && [ "$KMIN" -ge 16 ]; }; then
+        ok "BL9103: kernel $KVER >= 6.16"
+    else
+        need "BL9103: kernel $KVER < 6.16 (need trixie-backports linux-image-amd64)"
+    fi
+else
+    need "BL9103: no kernel modules directory found"
+fi
+
+[ "$bad" = 0 ] && echo "PASS: BL4321+BL9103 the image can do Wi-Fi and supports PC5 hardware" || echo "FAIL: BL4321+BL9103 the image is missing required firmware or kernel"
 exit "$bad"

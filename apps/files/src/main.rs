@@ -5385,6 +5385,10 @@ mod bl5290_groups_tests;
 mod bl9040_tests;
 #[cfg(test)]
 mod bl9020_tests;
+#[cfg(test)]
+mod bl9081_tests;
+#[cfg(test)]
+mod bl9102_tests;
 
 #[cfg(test)]
 mod bl5221_tests {

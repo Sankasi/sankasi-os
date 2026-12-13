@@ -731,9 +731,13 @@ pub fn list_card_rect(x_off: i32, y_off: i32, width: u32, height: u32) -> (i32, 
 /// region's left edge is sidebar_w - 12 + 8 (main.rs content_x: 8 px past the sidebar card's visible edge), so the painted tint started 16 px inside the
 /// frost, a second edge inside the card; vertically it ran from the band's bottom to the footer, past the region's 8 px top and 12 px bottom margins.
 pub fn list_card_for_view(x_off: i32, y_off: i32, width: u32, height: u32) -> (i32, i32, i32, i32) {
-    // top: the compositor card starts 8 px below the toolbar band (CARD_MARGIN_TOP) and ends 12 px above the footer (CARD_MARGIN_BOTTOM)
-    let left = (x_off - 16).max(0);
-    list_card_rect(left, y_off + 8, width + (x_off - left) as u32, height.saturating_sub(20))
+    // BL9081: the painted card matches the compositor vibrancy region exactly —
+    // no nested inset frame. x_off is already the content card left edge
+    // (sidebar_w - CARD_MARGIN_LR + CARD_GUTTER from main.rs), and height
+    // already excludes the status bar. The previous 16px left offset and
+    // 8px top / 12px bottom subtractions created a visible second rounded
+    // edge inside the compositor frosted card region.
+    list_card_rect(x_off, y_off, width, height)
 }
 /// BL4884: the Spacious list row at 100 % text.
 pub const LIST_ROW_SPACIOUS_H: i32 = 32;

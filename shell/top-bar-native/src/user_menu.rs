@@ -75,8 +75,20 @@ pub(super) fn draw(
     // account card and action list share one concentric corner treatment
     // instead of unrelated radii.
     let card_r = sankasi_toolkit::controls::spec::radius("popover");
-    // BL5608: the popover family's glass card (the compositor's account card is a near-black block: 40 % black under its tint)
-    super::popover_glass_card(pm, card_x, card_y, card_w, card_h, card_r, theme, scale);
+    // BL9077: the account header is a glass capsule that transmits the backdrop colour (status_popover tint 0.26 dark / 0.32 light),
+    // not an opaque dark fill. The old popover_glass_card stacked SHELL_CARD_ALPHA (0.20) on top of the popover's own tint, producing
+    // a double-dark region that read as a solid header interrupting the glass material. The rim is text_primary × 0.10 α (uniform, no
+    // specular arc) so it reads as a luminous perimeter rather than a bright-white hairline above the card.
+    {
+        let (tint, alpha) = if theme.dark {
+            ([16u8, 16, 22], super::material_value("status_popover", "tint_alpha", true, 0.26))
+        } else {
+            ([240u8, 242, 246], super::material_value("status_popover", "tint_alpha", false, 0.32))
+        };
+        super::fill_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, tint, alpha, scale);
+        // 1 px uniform rim: text_primary at 0.10 α, no specular arc (BL9077 removes the stray white line above the header)
+        super::ring_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, 1.0, theme.fg, 0.10, scale);
+    }
     // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
     // with the initial in the accent's own ink; never a generic grey circle. The 1 px border ring (look-and-feel 1.3) goes over either.
     let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, super::avatar_rim_alpha(theme.dark));
@@ -232,6 +244,10 @@ mod bl1788_tests;
 #[cfg(test)]
 #[path = "bl4956_tests.rs"]
 mod bl4956_tests;
+
+#[cfg(test)]
+#[path = "bl9077_tests.rs"]
+mod bl9077_tests;
 
 #[cfg(test)]
 mod bl4060_tests {

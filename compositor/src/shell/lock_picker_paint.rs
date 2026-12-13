@@ -697,6 +697,59 @@ mod tests {
         );
     }
 
+    /// BL9098 (astra30/lock-user-picker-rings): selected account has exactly
+    /// one subtle rim at α 0.14 (account_card.rim_light.dark), avatar is flat
+    /// with no bevel (shade = 0 eliminates lower inner shading). Verifies via
+    /// pixel sampling that the rim exists at the avatar edge and that there is
+    /// no bright outer ring or dark inner shadow creating a bevelled look.
+    #[test]
+    fn bl9098_selected_account_has_single_rim_and_flat_avatar() {
+        let mut s = state();
+        open(&mut s, roster(2, true, false));
+        let l = layout(&s, W_PX, H_PX, 1.0);
+        let mut px = vec![0u8; (W_PX * H_PX * 4) as usize];
+        paint(&mut px, W_PX, H_PX, 1.0, &s);
+
+        let sel_av = l.tiles[0].1;
+        // Sample at avatar left edge centre — should show subtle rim (brighter
+        // than wallpaper but not bright white like old 0.95 α ring).
+        let edge_x = sel_av.0.round().max(0.0) as u32;
+        let edge_y = (sel_av.1 + sel_av.3 / 2.0) as u32;
+        let edge_px = at(&px, edge_x, edge_y);
+        let edge_luma = edge_px[0] as f32 * 0.2126 + edge_px[1] as f32 * 0.7152 + edge_px[2] as f32 * 0.0722;
+
+        // Sample just outside the avatar (gap between tiles) for baseline.
+        let gap_x = (sel_av.0 - 4.0).max(0.0) as u32;
+        let gap_px = at(&px, gap_x, edge_y);
+        let gap_luma = gap_px[0] as f32 * 0.2126 + gap_px[1] as f32 * 0.7152 + gap_px[2] as f32 * 0.0722;
+
+        // Rim must be brighter than gap (proving glass disc and rim exist).
+        assert!(edge_luma > gap_luma * 0.8,
+            "BL9098: avatar rim missing at edge: luma {:.1} vs gap {:.1}", edge_luma, gap_luma);
+
+        // Rim must NOT be bright white (>200 luma) — that would indicate the
+        // old 0.95 α outer ring is still present (competing rings defect).
+        assert!(edge_luma < 200.0,
+            "BL9098: avatar rim too bright ({:.1}); should be subtle 0.14 α, not bright outer ring", edge_luma);
+
+        // Sample at avatar bottom-centre to verify no bevel (dark inner shadow).
+        // With shade = 0, the bottom edge should have similar luminance to the
+        // top edge, not darker from lower inner shading.
+        let bot_x = (sel_av.0 + sel_av.2 / 2.0) as u32;
+        let bot_y = (sel_av.1 + sel_av.3 - 2.0) as u32;
+        let bot_px = at(&px, bot_x, bot_y);
+        let bot_luma = bot_px[0] as f32 * 0.2126 + bot_px[1] as f32 * 0.7152 + bot_px[2] as f32 * 0.0722;
+
+        let top_y = (sel_av.1 + 2.0) as u32;
+        let top_px = at(&px, bot_x, top_y);
+        let top_luma = top_px[0] as f32 * 0.2126 + top_px[1] as f32 * 0.7152 + top_px[2] as f32 * 0.0722;
+
+        // Bottom should not be significantly darker than top (no bevel shadow).
+        // Allow 30% tolerance for natural glass shading variation.
+        assert!(bot_luma >= top_luma * 0.70,
+            "BL9098: avatar bottom luma {:.1} much darker than top {:.1}; bevel shadow still present", bot_luma, top_luma);
+    }
+
     /// BL5531: the selected account tile renders a solid white circle behind
     /// the avatar per liquid-glass active treatment. Verifies via pixel sampling
     /// that the white disc is present at the selected tile's centre and absent

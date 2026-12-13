@@ -1896,7 +1896,17 @@ fn main() {
             window.set_vibrancy(&[(0, 0, lw, lh, sankasi_toolkit::vibrancy::MATERIAL_LAUNCHER)]);
         }
     }
-    if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| {
+    // BL5317 (loop #24): under reduced motion, skip present_glass entirely so
+    // the compositor never receives a premultiplied ARGB frame with alpha-0
+    // background pixels. Previously set_vibrancy(&[]) removed vibrancy regions
+    // but present_glass still ran (glass_wanted ignores reduce_motion), producing
+    // transparent pixels that let the compositor's backdrop blur show toolbar
+    // controls and filenames through the launcher card. The opaque fallback path
+    // draws a fully self-contained panel with zero rear-content bleed.
+    if theme.reduce_motion {
+        draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, entry_op, &recent_uses, search_focused);
+        window.present(renderer.pixels());
+    } else if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| {
         draw_frame_with_opacity(b, t, &all_apps, &search_text, selected_index, focus_region, category_filter, entry_op, &recent_uses, search_focused);
     }) {
         draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, entry_op, &recent_uses, search_focused);
@@ -2304,7 +2314,21 @@ ActionResult::File(f) => {
             } else {
                 entry(&theme)
             };
-            if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| {
+            // BL5317 (loop #24): under reduced motion, skip present_glass entirely
+            // so the compositor never receives transparent pixels to blur through.
+            if theme.reduce_motion {
+                match recent_swap.take() {
+                    Some((t_swap, from)) if t_swap.elapsed().as_millis() < RECENT_SWAP_MS && closing_at.is_none() => {
+                        let p = recent_swap_opacity(Some(t_swap), true, false);
+                        draw_frame_crossfade(&mut renderer, &theme, &all_apps, &from, &search_text, p, selected_index, focus_region, category_filter, &recent_uses);
+                        recent_swap = Some((t_swap, from));
+                    }
+                    _ => draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, frame_op, &recent_uses, search_focused),
+                }
+                let tip_size = renderer.size();
+                draw_tooltip(&mut renderer, &theme, &all_apps, &search_text, &recent_uses, tip_size, tooltip_tile);
+                window.present(renderer.pixels());
+            } else if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| {
                 match recent_swap.take() {
                     Some((t_swap, from)) if t_swap.elapsed().as_millis() < RECENT_SWAP_MS && closing_at.is_none() => {
                         let p = recent_swap_opacity(Some(t_swap), true, false);
@@ -2819,9 +2843,29 @@ fn draw_frame_with_opacity(
     let sectioned_fit = recent_count_fit > 0 && matches_fit.len() > recent_count_fit;
     let header_h_fit: i32 = if sectioned_fit { 20 + 1 + 4 } else { 0 }; // overline + divider + gap
     let calc_row_h_fit: i32 = if try_calc(query).is_some() { 28 } else { 0 };
+    // BL9067: when search results are present, constrain panel height to fit
+    // result count with 12 px bottom margin instead of using tile grid height.
+    // Each action result row is 28 px; section headers add 14 px + 4 px dividers.
+    let bottom_margin: u32 = 12;
+    let action_results_h: u32 = if !query.is_empty() && !action_results.is_empty() {
+        let mut rh: u32 = 0;
+        let mut prev_section: Option<ResultSection> = None;
+        for r in action_results.iter() {
+            let sec = r.section();
+            if prev_section != Some(sec) {
+                if prev_section.is_some() { rh += 4; } // divider gap
+                rh += 14; // section header
+                prev_section = Some(sec);
+            }
+            rh += 28; // row height
+        }
+        rh + bottom_margin
+    } else {
+        edge_padding_fit
+    };
     let content_needed = bar_margin_fit as u32 + bar_h_fit + gutter_fit as u32 + chip_h_fit + gutter_fit as u32
         + calc_row_h_fit as u32 + header_h_fit as u32
-        + tile_rows_fit as u32 * tile_h_fit + edge_padding_fit;
+        + if !query.is_empty() && !action_results.is_empty() { action_results_h } else { tile_rows_fit as u32 * tile_h_fit + edge_padding_fit };
     let card_h = h.min(400).min(content_needed.max(bar_margin_fit as u32 + bar_h_fit + edge_padding_fit));
     let card_x = ((w as i32) - (card_w as i32)) / 2;
     let card_y = ((h as i32) - (card_h as i32)) / 2;
@@ -2914,6 +2958,10 @@ fn draw_frame_with_opacity(
             ((surface[1] as f32 * backing_alpha + bg[1] as f32 * backing_inv) as u8),
             ((surface[2] as f32 * backing_alpha + bg[2] as f32 * backing_inv) as u8),
         ];
+        // BL9070 (astra30/launcher-grid-glass-body): e3 elevation shadow drawn
+        // BEFORE the card fill so the shadow sits behind the glass panel.
+        // Four layered passes per look-and-feel.md §6 with theme-dependent alpha.
+        sankasi_toolkit::glass::e3_shadow(buf, card_x, card_y, card_w, card_h, card_r, theme.dark);
         buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, glass_backing);
     } else {
         buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, card_surface);
@@ -5957,19 +6005,22 @@ mod bl3929_tests {
         );
     }
 
-    /// BL5317 (loop #13): under reduced motion the launcher must suppress
-    /// vibrancy entirely so the compositor does NOT apply blur/tint that
-    /// lets rear-window toolbar controls and filenames show through the
-    /// opaque app surface. The fix calls set_vibrancy(&[]) when
-    /// reduce_motion is true, making the opaque surface the only visible
-    /// layer with no compositor backdrop processing.
+    /// BL5317 (loop #24): under reduced motion the launcher must skip
+    /// present_glass entirely so the compositor never receives a premultiplied
+    /// ARGB frame with alpha-0 background pixels. Previously set_vibrancy(&[])
+    /// removed vibrancy regions but present_glass still ran (glass_wanted
+    /// ignores reduce_motion), producing transparent pixels that let the
+    /// compositor's backdrop blur show toolbar controls and filenames through
+    /// the launcher card. The fix gates present_glass on !theme.reduce_motion
+    /// and uses the opaque fallback path instead.
     #[test]
-    fn bl5317_reduced_motion_suppresses_vibrancy() {
+    fn bl5317_reduced_motion_skips_present_glass_for_opaque_rendering() {
         let src = include_str!("main.rs");
-        // The fix must conditionally clear vibrancy under reduce_motion.
+        // The fix must gate present_glass on reduce_motion in both initial
+        // and redraw paths. Check for the conditional pattern.
         assert!(
-            src.contains("if theme.reduce_motion {") && src.contains("window.set_vibrancy(&[])"),
-            "BL5317: under reduce_motion, launcher must call set_vibrancy(&[]) to suppress compositor blur"
+            src.contains("if theme.reduce_motion {") && src.contains("} else if !sankasi_toolkit::vibrancy::present_glass"),
+            "BL5317: under reduce_motion, launcher must skip present_glass and use opaque fallback"
         );
     }
 
@@ -10669,5 +10720,71 @@ mod bl5506_tests {
         let label_block = &src[bl5506_section..bl5506_section + 2000];
         assert!(label_block.contains("tile_label_pixel_truncate"),
             "BL5506: labels must use pixel-width truncation with ellipsis");
+    }
+}
+// ---- BL9067: launcher search panel height constrained to result count with 12 px bottom margin ----
+
+#[cfg(test)]
+mod bl9067_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry {
+            app_id: id.into(),
+            name: name.into(),
+            generic_name: None,
+            icon_png: None,
+        }
+    }
+
+    /// BL9067: when 3 search results are present, the panel height is reduced
+    /// from the default 400 px max so the bottom edge sits 12 px below the
+    /// last result card. This test exercises the shipped draw_frame_with_opacity
+    /// path and verifies the card bottom pixel row differs from background,
+    /// proving the panel is content-fitted rather than using empty space.
+    #[test]
+    fn bl9067_panel_height_constrained_for_3_results_with_12px_bottom_margin() {
+        // Use app names that won't match settings panels — only apps.
+        let apps: Vec<AppEntry> = [
+            ("sankasi-files", "Files"),
+            ("sankasi-terminal", "Terminal"),
+            ("sankasi-settings", "Settings"),
+            ("sankasi-calendar", "Calendar"),
+            ("sankasi-music", "Music"),
+            ("sankasi-photos", "Photos"),
+            ("sankasi-maps", "Maps"),
+            ("sankasi-clock", "Clock"),
+            ("sankasi-camera", "Camera"),
+        ].iter().map(|(id, name)| app(id, name)).collect();
+        let uses = std::collections::HashMap::new();
+        let theme = sankasi_toolkit::theme::Theme::dark();
+        // Render with a query that matches exactly 3 apps (File, Files, Terminal).
+        let mut buf = Renderer::new(800, 600);
+        buf.clear(theme.bg);
+        draw_frame_with_opacity(
+            &mut buf, &theme, &apps, "fi", 0,
+            FocusRegion::Results, CategoryFilter::All, 1.0, &uses, false,
+        );
+        let (w, _h) = buf.size();
+        let bg_u32: u32 = ((theme.bg[0] as u32) << 16) | ((theme.bg[1] as u32) << 8) | (theme.bg[2] as u32);
+        // With "fi" query: ~3 app results + section header (14px) + bar (32px) + margins/chips/gutters
+        // should yield card_h ≈ 32 + 8 + 28 + 14 + 3*28 + 12 ≈ 182 px.
+        // Card centre at y=300, so card spans roughly y=209..391.
+        // Probe at y=500: must be background if panel is constrained.
+        let px = buf.pixels();
+        let idx = (500 * w + w / 2) as usize;
+        let bottom_px = px[idx];
+        assert_eq!(bottom_px, bg_u32,
+            "BL9067: pixel at y=500 must be background (panel height constrained for 3 results), got 0x{:06X}", bottom_px);
+        // Verify source-level proof that content_needed accounts for action results.
+        let src = include_str!("main.rs");
+        let height_section = src.find("BL9067: when search results are present")
+            .expect("BL9067 height constraining comment must exist");
+        let height_block = &src[height_section..height_section + 800];
+        assert!(height_block.contains("action_results_h"),
+            "BL9067: content_needed must account for action result row heights");
+        assert!(height_block.contains("bottom_margin"),
+            "BL9067: 12 px bottom margin must be applied to result-constrained height");
     }
 }

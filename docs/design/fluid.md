@@ -801,15 +801,15 @@ The numbers each glass material is drawn with, as `design/tokens.json` `material
 
 | Material | Blur (px) | Saturation | Tint dark | Tint light | Noise dark | Noise light | Edge dark | Edge light |
 |---|---|---|---|---|---|---|---|---|
-| `chrome` | 48 | 1.45 | 0.32 | 0.38 | 0.012 | 0.010 | 0.10 | 0.14 |
-| `popover` | 60 | 1.5 | 0.40 | 0.40 | 0.014 | 0.012 | 0.10 | 0.14 |
-| `launcher` | 52 | 1.5 | 0.34 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `chrome` | 48 | 1.6 | 0.208 | 0.32 | 0.012 | 0.010 | 0.10 | 0.14 |
+| `popover` | 48 | 1.6 | 0.30 | 0.40 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `launcher` | 52 | 1.6 | 0.34 | 0.34 | 0.016 | 0.016 | 0.10 | 0.14 |
 | `hud` | 24 | 0.8 | 0.78 | 0.82 | 0.010 | 0.008 | — | — |
-| `notification` | 52 | 1.5 | 0.34 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
-| `bar` | 48 | 1.45 | 0.32 | 0.38 | 0.010 | 0.008 | — | — |
-| `switcher` | 52 | 1.5 | 0.40 | 0.40 | 0.016 | 0.014 | 0.10 | 0.14 |
+| `notification` | 52 | 1.7 | 0.28 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `bar` | 48 | 1.6 | 0.208 | 0.38 | 0.010 | 0.008 | — | — |
+| `switcher` | 52 | 1.6 | 0.40 | 0.40 | 0.016 | 0.014 | 0.10 | 0.14 |
 
-Blur and Saturation are the light look's (the dark look's are blur 44 / saturation 1.7 for the chrome and bar, 48 / 1.75 for the popover, launcher and notification (BL5010 raises them further toward the owner reference): docs/design/glass-dark-transmission.md, which also sets the dark tint alphas here, BL4201; the Liquid Glass class retune is BL4916/BL4918). (`bar` is the window title bar. `chrome` has the token but draws no inner edge: its bottom hairline already exists.)
+Blur and Saturation are the light look's; the dark look's, and every other glass material, are in docs/design/depth-text-glass.md section 4.5 (current values, checked against the tokens). The tints follow BL9003 (dark bar and chrome 0.208), BL9024, BL9019 and BL9059 (dark popover 0.30, notification 0.28). (`bar` is the window title bar. `chrome` has the token but draws no inner edge: its bottom hairline already exists.)
 
 Rules: cost class 4 requires the surface to declare itself as a material consumer at creation; a display under thermal pressure degrades class 4 to class 3, then to opaque; the opaque approximation for each token is a single authored color pair, not a computed average.
 

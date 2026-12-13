@@ -576,8 +576,9 @@ mod bl5428_tests {
             .expect("popover tint_alpha token must exist for dark");
         let light_tint = crate::shell::glass::material_mode_num("popover", "tint_alpha", false)
             .expect("popover tint_alpha token must exist for light");
-        assert!((dark_tint - 0.40).abs() < 1e-6, // BL9003: unchanged
-            "BL5428: dark popover tint_alpha must be 0.40 (got {})", dark_tint);
+        // BL9059 (newer, loop 73 P0 #1): the dark popover tint is 0.30 so the colour under it carries (light stays 0.40)
+        assert!((dark_tint - 0.30).abs() < 1e-6,
+            "BL5428/BL9059: dark popover tint_alpha must be 0.30 (got {})", dark_tint);
         assert!((light_tint - 0.40).abs() < 1e-6,
             "BL5428: light popover tint_alpha must be 0.40 (got {})", light_tint);
 

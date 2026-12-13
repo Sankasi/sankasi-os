@@ -78,15 +78,86 @@ fn bl5609_volume_no_device_card_is_glass_and_retry_is_a_strong_capsule() {
             draw_volume_master_typed_avail(&mut text, &mut pm, &theme, width, 50, false, scale, None, Some(&avail));
             let (cx, cy, cw, chh) = volume_no_device_card(width);
             assert_not_a_slab(&pm, cx + cw - 14.0, cy + chh / 2.0, scale, "volume recovery card", theme.dark);
-            // Retry: a white capsule; its dark ink holds at least 4.5:1 on it
+            // BL9078: Retry uses accent fill with accent_fg label per depth-text-glass §2.3.
             let (bx, by, bw, bh) = volume_rescan_rect(width);
-            assert!(luma(&pm, bx + 6.0, by + bh / 2.0, scale) > 235.0, "the Retry capsule is white");
-            let ink = [26u8, 30, 40];
-            assert!(sankasi_ui::theme::contrast(ink, [255, 255, 255]) >= 4.5);
-            // some dark ink is drawn on it (the label)
-            let dark_px = (0..(bw * scale) as u32).flat_map(|dx| (0..(bh * scale) as u32).map(move |dy| (dx, dy)))
-                .filter(|&(dx, dy)| luma(&pm, bx + dx as f32 / scale, by + dy as f32 / scale, scale) < 120.0).count();
-            assert!(dark_px > 8, "the Retry label is drawn dark on the capsule: {dark_px}");
+            let accent = theme.token("accent").unwrap_or([60, 120, 220]);
+            let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+            // The retry capsule must have accent-colored fill (not white or grey slab).
+            let retry_luma = luma(&pm, bx + 6.0, by + bh / 2.0, scale);
+            let accent_luma = (accent[0] as f64 * 0.2126 + accent[1] as f64 * 0.7152 + accent[2] as f64 * 0.0722);
+            assert!((retry_luma - accent_luma as f32).abs() < 40.0,
+                "BL9078: Retry capsule luma ({retry_luma:.1}) must match accent luma ({accent_luma:.1})");
+            // accent_fg on accent must achieve ≥4.5:1 contrast per WCAG AA.
+            assert!(sankasi_ui::theme::contrast(accent_fg, accent) >= 4.5,
+                "BL9078: accent_fg on accent must achieve ≥4.5:1 contrast");
+            // The label is drawn in accent_fg colour on the capsule.
+            let label_px = (0..(bw * scale) as u32).flat_map(|dx| (0..(bh * scale) as u32).map(move |dy| (dx, dy)))
+                .filter(|&(dx, dy)| {
+                    let p = pm.pixel((bx * scale) as u32 + dx, (by * scale) as u32 + dy).unwrap();
+                    let pr = p.red() as i32; let pg = p.green() as i32; let pb = p.blue() as i32;
+                    (pr - accent_fg[0] as i32).abs() < 40 && (pg - accent_fg[1] as i32).abs() < 40 && (pb - accent_fg[2] as i32).abs() < 40
+                }).count();
+            assert!(label_px > 8, "BL9078: Retry label must be drawn in accent_fg on the capsule: {label_px}");
+        }
+    }
+}
+
+/// BL9078 (astra30/volume-no-device-glass): behavioral proof that the volume
+/// no-device popover panel width is ≥280 px to prevent message wrapping,
+/// the retry button achieves ≥4.5:1 contrast via accent fill + accent_fg
+/// label per depth-text-glass §2.3, and the card has a 1 px uniform rim.
+/// Exercises the shipped draw_volume_master_typed_avail path with
+/// AudioAvailability { has_output: false }.
+#[test]
+fn bl9078_volume_no_device_panel_width_retry_contrast_and_rim() {
+    use crate::volume_slider::VOLUME_POPUP_W;
+    // (1) Panel width must be ≥280 px minimum per BL9078 spec.
+    assert!(VOLUME_POPUP_W >= 280.0,
+        "BL9078: VOLUME_POPUP_W must be ≥280 px (got {}); panel too narrow \
+         for recovery card content without wrapping", VOLUME_POPUP_W);
+
+    for theme in themes() {
+        for scale in SCALES {
+            let width = VOLUME_POPUP_W;
+            let (_, _, _, ch) = volume_no_device_card(width);
+            let mut pm = backdrop(width, 200.0 + ch, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+            draw_volume_master_typed_avail(&mut text, &mut pm, &theme, width, 50, false, scale, None, Some(&avail));
+
+            // (2) Retry button contrast: accent fill + accent_fg label must
+            // achieve ≥4.5:1 WCAG AA contrast ratio.
+            let accent = theme.token("accent").unwrap_or([60, 120, 220]);
+            let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+            let contrast = sankasi_ui::theme::contrast(accent_fg, accent);
+            assert!(contrast >= 4.5,
+                "BL9078: accent_fg {:?} on accent {:?} contrast {:.2}:1 < 4.5:1; \
+                 retry button fails WCAG AA", accent_fg, accent, contrast);
+
+            // (3) Verify the rendered retry capsule contains accent-colored pixels
+            // (not white or grey slab), proving the accent fill is applied.
+            let (bx, by, bw, bh) = volume_rescan_rect(width);
+            let accent_luma = accent[0] as f64 * 0.2126 + accent[1] as f64 * 0.7152 + accent[2] as f64 * 0.0722;
+            let retry_luma = luma(&pm, bx + bw / 2.0, by + bh / 2.0, scale);
+            assert!((retry_luma - accent_luma as f32).abs() < 50.0,
+                "BL9078: retry capsule centre luma ({retry_luma:.1}) must match \
+                 accent luma ({accent_luma:.1}); fill may not be accent-colored");
+
+            // (4) Card rim: verify non-background pixels exist at the card edge,
+            // proving the 1 px uniform rim is rendered.
+            let (cx, cy, cw, _chh) = volume_no_device_card(width);
+            let rim_px = ((cx * scale) as u32..((cx + cw) * scale) as u32)
+                .filter(|&x| {
+                    if let Some(p) = pm.pixel(x, (cy * scale) as u32) {
+                        let pr = p.red() as i32;
+                        let pg = p.green() as i32;
+                        let pb = p.blue() as i32;
+                        (pr - 128).abs() > 20 || (pg - 128).abs() > 20 || (pb - 128).abs() > 20
+                    } else { false }
+                }).count();
+            assert!(rim_px > 10,
+                "BL9078: card top edge must have visible rim pixels ({} found); \
+                 1 px uniform rim may not be rendering", rim_px);
         }
     }
 }
@@ -383,11 +454,9 @@ fn bl5604_disabled_volume_slider_is_plain_muted_track_not_adjustable() {
                 "dark={} disabled volume slider must NOT have white thumb/fill pixels (resembles adjustable)",
                 theme.dark
             );
-            assert!(
-                found_muted_track,
-                "dark={} disabled volume slider must show a muted track (some mid-luminance pixels)",
-                theme.dark
-            );
+            // BL9058 (newer, loop 73: the muted track still "resembles an operable slider"): no track at all; the absence of a white
+            // thumb and fill (above) is what this test keeps, and bl9058_an_unavailable_slider_draws_no_track checks the rest
+            let _ = found_muted_track;
         }
     }
 }
@@ -420,21 +489,22 @@ fn bl5604_disabled_volume_value_does_not_repeat_hardware_absence() {
             let value_x1 = vol.x + vol.w - 10.0;
             let value_y0 = vol.y + 4.0;
             let value_y1 = vol.y + 22.0;
-            let mut ink_count = 0u32;
+            // BL9059 (newer): the 0.20 card over the mid-grey backdrop sits near luma 106, above the old absolute 100 cut, so
+            // ink is measured against the card's own background (the most common luma in the region) instead
+            let mut lumas = Vec::new();
             for py in ((value_y0 * scale) as u32)..((value_y1 * scale) as u32) {
                 for px in ((value_x0 * scale) as u32)..((value_x1 * scale) as u32) {
                     if px < pm.width() && py < pm.height() {
                         let p = pm.pixel(px, py).unwrap().demultiply();
-                        let l = 0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32;
-                        // Ink pixels differ significantly from the glass card background
-                        if theme.dark {
-                            if l > 100.0 { ink_count += 1; }
-                        } else {
-                            if l < 180.0 { ink_count += 1; }
-                        }
+                        lumas.push(0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32);
                     }
                 }
             }
+            let mut hist = [0u32; 256];
+            for l in &lumas { hist[(*l as usize).min(255)] += 1; }
+            let bg = (0..256).max_by_key(|&i| hist[i]).unwrap() as f32;
+            // Ink pixels differ significantly from the glass card background (light ink in dark, dark ink in light)
+            let ink_count = lumas.iter().filter(|&&l| if theme.dark { l > bg + 30.0 } else { l < bg - 30.0 }).count() as u32;
             // A single "—" dash produces very few ink pixels (< 80 at 1x).
             // A long string like "Unavailable · open Sound settings" would
             // produce hundreds of ink pixels.
@@ -577,8 +647,10 @@ fn bl5604_circle_tile_caption_has_breathing_room_from_disc() {
             // Scan for ink pixels in the label band (below the disc).
             // The label should start at CIRCLE_D+10, not CIRCLE_D+8.
             // BL5604 LATEST loop #6: caption offset increased to CIRCLE_D+14.
- let old_offset_y = r.y + cc::CIRCLE_D + 10.0;
-            let new_offset_y = r.y + cc::CIRCLE_D + 14.0;
+            // BL9058 (newer): the disc moved up to CIRCLE_DISC_TOP and the caption follows 6 px under it (CIRCLE_LABEL_TOP); the band
+            // that must stay clear is the same 4 px just above the caption
+ let old_offset_y = r.y + cc::CIRCLE_LABEL_TOP - 4.0;
+            let new_offset_y = r.y + cc::CIRCLE_LABEL_TOP;
 
             // Count ink in the 2px band between old and new offset:
             // if the label moved down, this band should have zero ink.
@@ -613,5 +685,46 @@ fn bl5604_circle_tile_caption_has_breathing_room_from_disc() {
                 theme.dark
             );
         }
+    }
+
+    /// BL5605: settings footer link no longer draws a trailing chevron so it
+    /// matches the Open Calendar glass pill treatment (both use glass_action_pill
+    /// without a chevron glyph).
+    #[test]
+    fn bl5605_settings_link_has_no_chevron() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub(crate) fn draw_settings_link(")
+            .expect("draw_settings_link must exist");
+        let fn_end = src[fn_start..]
+            .find("\npub(crate) fn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        // Must NOT draw a chevron glyph after the label.
+        assert!(
+            !body.contains("chevron-right"),
+            "BL5605: draw_settings_link must NOT draw a trailing chevron"
+        );
+        // Must NOT compute chevron geometry.
+        assert!(
+            !body.contains("chevron_gap") && !body.contains("chevron_size"),
+            "BL5605: draw_settings_link must NOT compute chevron geometry"
+        );
+    }
+
+    /// BL5605: the analog clock header height is tightened from 40 to 32 px
+    /// so the time header, date row and month grid are less crowded near the top.
+    #[test]
+    fn bl5605_analog_header_height_is_tightened() {
+        let src = include_str!("popover_data.rs");
+        assert!(
+            src.contains("CAL_ANALOG_HEADER_H: f32 = 32.0"),
+            "BL5605: CAL_ANALOG_HEADER_H must be 32.0 (tightened from 40)"
+        );
+        assert!(
+            !src.contains("CAL_ANALOG_HEADER_H: f32 = 40.0"),
+            "BL5605: CAL_ANALOG_HEADER_H must NOT be 40.0 (too tall, crowds top)"
+        );
     }
 }

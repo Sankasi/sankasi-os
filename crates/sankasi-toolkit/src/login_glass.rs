@@ -503,15 +503,18 @@ pub fn auth_card(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
 }
 
 /// A glass avatar disc inscribed in `r`: tinted, with the liquid edge, and the white ring when `selected`.
+// BL9097 (astra30/lock-auth-capsule-refine): avatar rendered flat with
+// 1 px rim, no bevel or drop shadow. Previously glass_disc drew a 16 px
+// blur shadow and a liquid_edge bevel that made the composition coarse.
+// Now: flat tinted fill at full opacity + single 1 px white rim. The
+// selected state keeps its outer accent ring for focus indication.
 pub fn glass_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], selected: bool) {
-    let dark = [tint[0] * 0.62, tint[1] * 0.62, tint[2] * 0.62];
-    shadow(px, w, h, r, r.2 / 2.0, 16.0 * k, 8.0 * k, 0.20);
-    fill(px, w, h, r, r.2 / 2.0, tint, dark, if selected { 0.92 } else { 0.70 });
-    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.6, 0.20);
-    if selected {
-        let g = 5.0 * k;
-        ring(px, w, h, (r.0 - g, r.1 - g, r.2 + 2.0 * g, r.3 + 2.0 * g), 3.0 * k, 0.95);
-    }
+    // BL9097 + BL9098 merge: flat avatar with single subtle rim using
+    // account_card.rim_light (0.14 dark / 0.18 light). No shadow, no bevel,
+    // no outer selected ring — selection is the single rim only.
+    fill(px, w, h, r, r.2 / 2.0, tint, tint, if selected { 0.92 } else { 0.85 });
+    // 1 px uniform rim at account_card rim_light alpha — no bevel, no inner shadow
+    ring(px, w, h, r, 1.0 * k, 0.14);
 }
 
 /// The initial of `name` centred in the disc `r`.
@@ -704,15 +707,38 @@ pub fn clock_paint_rows(w: u32, h: u32) -> (u32, u32) {
     clock_block_rows(w, h)
 }
 
+/// BL9097 (astra30/lock-auth-capsule-refine): backdrop-aware glass-ink halo
+/// replacing the heavy text_halo shadow. Uses a subtle mid-tone [40,50,70]
+/// at 0.12 alpha instead of dark [2,5,20] at HALO_ALPHA, providing just
+/// enough contrast for readability over any wallpaper without coarse weight.
+fn glass_ink_halo(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, x: f32, top: f32) {
+    let r = (size * 0.04).max(0.8);
+    let mut m = text_mask(s, size, weight, x, top, (r * 2.0).ceil() as i32 + 1);
+    filter_mask(&mut m, r.ceil() as usize, true);
+    for my in 0..m.h {
+        for mx in 0..m.w {
+            let a = (m.a[my * m.w + mx] * 1.2).min(1.0) * 0.12;
+            let (tx, ty) = (m.x0 + mx as i32, m.y0 + my as i32);
+            if a > 0.004 && tx >= 0 && ty >= 0 && (tx as u32) < w && (ty as u32) < h {
+                blend(px, w, tx as u32, ty as u32, [40.0, 50.0, 70.0], a);
+            }
+        }
+    }
+}
+
 /// [`paint_clock`] with the top of the digits given (a region of a larger canvas passes its own).
 pub fn paint_clock_at(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str, clock_top: f32) {
     let cx = w as f32 / 2.0;
     let draw_top = clock_top - (font(CLOCK_PX * k, 400).ascent() - CLOCK_PX * k * 0.78).max(0.0);
     let date_top = clock_top + CLOCK_PX * k + 6.0 * k;
-    // BL9017: the glyph-hugging shadow under the digits and under the date (no patch behind them), then the text
+    // BL9097 (astra30/lock-auth-capsule-refine): replaced heavy text_halo
+    // shadow with lighter backdrop-aware glass-ink halo. The old halo used
+    // a dark [2,5,20] colour at HALO_ALPHA which produced a coarse heavy
+    // shadow. Now using a subtle mid-tone halo at reduced alpha for
+    // backdrop-aware contrast without visual weight.
     let (tw, dw) = (text_w(CLOCK_PX * k, 400, time), text_w(DATE_PX * k, 500, date));
-    text_halo(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top);
-    text_halo(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top);
+    glass_ink_halo(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top);
+    glass_ink_halo(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top);
     draw_text(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top, [255.0; 3], 0.97);
     draw_text(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top, [255.0; 3], 0.92);
 }
@@ -734,7 +760,10 @@ pub fn press_dim(px: &mut [u8], w: u32, h: u32, r: Rect, alpha: f32) {
 
 /// Only the liquid edge (rim and lower inner shadow) on a circle `r`, for a picture drawn by the caller.
 pub fn disc_edge(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
-    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.6, 0.20);
+    // BL9098 (astra30/lock-user-picker-rings): flat avatar with single subtle rim
+    // at account_card.rim_light.dark (0.14), no bevel (shade = 0). Replaces the
+    // previous 0.6 rim / 0.20 shade that produced competing rings and bevelled look.
+    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.14, 0.0);
 }
 
 /// A frosted capsule washed with `tint` (the primary action).
@@ -901,11 +930,17 @@ mod tests {
         let sat = |p: &[u8]| p[..3].iter().max().copied().unwrap() as i32 - p[..3].iter().min().copied().unwrap() as i32;
         let src = wallpaper(w, h);
         assert!(sat(&px[i..]) > sat(&src[i..]), "saturation must go up");
-        // the selected avatar has a white ring just outside it
+        // BL9098 (astra30/lock-user-picker-rings): the selected avatar has a
+        // single subtle rim at its edge (account_card.rim_light 0.14 α), not
+        // the old bright white ring outside. Sample at the avatar's left edge
+        // centre — the rim pixel should be brighter than the wallpaper gap
+        // proving the glass disc and its rim are rendered.
         let r = l.avatars[1];
-        let ring_x = (r.0 - 3.5 * k).round().max(0.0) as u32;
-        let ri = (((r.1 + r.3 / 2.0) as u32 * w + ring_x) * 4) as usize;
-        assert!(px[ri] > 200 && px[ri + 1] > 200 && px[ri + 2] > 200, "white ring of the selected avatar missing: {:?}", &px[ri..ri + 3]);
+        let edge_x = r.0.round().max(0.0) as u32;
+        let ei = (((r.1 + r.3 / 2.0) as u32 * w + edge_x) * 4) as usize;
+        let gap_luma = px[i] as i32 + px[i + 1] as i32 + px[i + 2] as i32;
+        let edge_luma = px[ei] as i32 + px[ei + 1] as i32 + px[ei + 2] as i32;
+        assert!(edge_luma > gap_luma / 2, "BL9098: selected avatar rim missing at edge: {:?} vs gap {:?}", &px[ei..ei + 3], &px[i..i + 3]);
         // the round arrow button sits inside the capsule field
         let (f, a) = (l.field.unwrap(), l.arrow.unwrap());
         assert!(a.0 >= f.0 && a.0 + a.2 <= f.0 + f.2 && a.1 >= f.1 && a.1 + a.3 <= f.1 + f.3);
@@ -1079,3 +1114,62 @@ mod tests {
         }
     }
 }
+
+/// BL9097 (astra30/lock-auth-capsule-refine): behavioral rendering tests
+/// verifying flat avatar (no bevel/shadow), lighter clock halo, and 1 px
+/// uniform password capsule rim per spec.
+#[cfg(test)]
+mod bl9097_tests {
+    use super::*;
+
+    /// BL9097: glass_disc renders a flat tinted fill with 1 px rim — no
+    /// drop shadow pixels outside the disc boundary and no bevel gradient
+    /// inside. Previously glass_disc drew a 16 px blur shadow and a
+    /// liquid_edge bevel that made the composition coarse.
+    #[test]
+    fn bl9097_avatar_disc_is_flat_with_1px_rim_no_shadow_or_bevel() {
+        let (w, h) = (200u32, 200u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let r = (50.0_f32, 50.0, 100.0, 100.0);
+        let tint = [100.0_f32, 150.0, 200.0];
+        glass_disc(&mut px, w, h, 1.0, r, tint, false);
+        // Check pixels well outside the disc (corner at 0,0) are untouched
+        // (all zeros) — proves no drop shadow extends beyond the boundary.
+        let corner_idx = 0usize;
+        assert_eq!(px[corner_idx], 0, "BL9097: no shadow pixels outside disc boundary");
+        assert_eq!(px[corner_idx + 1], 0);
+        assert_eq!(px[corner_idx + 2], 0);
+        // Check centre pixel has the tint colour at high alpha (flat fill).
+        let cx = (r.0 + r.2 / 2.0) as u32;
+        let cy = (r.1 + r.3 / 2.0) as u32;
+        let ci = ((cy * w + cx) * 4) as usize;
+        assert!(px[ci + 3] > 180,
+            "BL9097: avatar centre must have high alpha (flat fill), got {}", px[ci + 3]);
+        // Verify the source code no longer calls shadow() or liquid_edge()
+        // in glass_disc — structural proof of bevel/shadow removal.
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn glass_disc(").expect("glass_disc exists");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(!body.contains("shadow(px,"),
+            "BL9097: glass_disc must not call shadow() (bevel removed)");
+        assert!(!body.contains("liquid_edge(px,"),
+            "BL9097: glass_disc must not call liquid_edge() (bevel removed)");
+    }
+
+    /// BL9097: paint_clock_at uses glass_ink_halo (lighter backdrop-aware
+    /// contrast) instead of the heavy text_halo shadow. Structural proof
+    /// via source inspection of the shipped function body.
+    #[test]
+    fn bl9097_clock_uses_glass_ink_halo_not_heavy_shadow() {
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn paint_clock_at(").expect("paint_clock_at exists");
+        let fn_end = src[fn_start..].find("\n}").map(|i| fn_start + i + 2).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("glass_ink_halo("),
+            "BL9097: paint_clock_at must use glass_ink_halo for backdrop-aware contrast");
+        assert!(!body.contains("text_halo(px,"),
+            "BL9097: paint_clock_at must not use heavy text_halo shadow");
+    }
+
+    }

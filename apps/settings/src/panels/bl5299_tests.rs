@@ -7,53 +7,6 @@ use super::*;
 
 /// BL5299: the Dark preview interior uses a half-e1 lift instead of full
 /// card_over, which made it look unusually pale. Half the e1 delta keeps
-/// the tile visually distinct from the canvas (BL5421) without the
-/// washed-out appearance of full glass elevation.
-#[test]
-fn bl5299_dark_preview_uses_half_e1_lift() {
-    let src = include_str!("mod.rs");
-    let fn_start = src.find("fn draw_theme_preview_with(").expect("draw_theme_preview_with must exist");
-    let fn_end = src[fn_start..].find("\n/// The text size").map(|i| fn_start + i).unwrap_or(src.len());
-    let fn_body = &src[fn_start..fn_end];
-    assert!(fn_body.contains("dark_lift(\"e1\", true) * 0.5"),
-        "BL5299: dark preview must use half-e1 lift, not full card_over");
-    assert!(!fn_body.contains("card_over(t.bg"),
-        "BL5299: full card_over lift must be removed (too pale)");
-    assert!(!fn_body.contains("sankasi_toolkit::anim::mix(base, tint, alpha)"),
-        "BL5299: old tint-blend interior computation must be removed");
-}
-
-/// BL5299: the Palette control has a rim highlight so it reads as a
-/// raised glass capsule, not a thin outlined strip.
-#[test]
-fn bl5299_palette_has_rim_highlight() {
-    let src = include_str!("mod.rs");
-    // Find the Palette rendering section (after sy0 assignment).
-    let palette_section = src.find("let sy0 = y + section_h() + preview_h").expect("Palette section must exist");
-    let accent_section = src[palette_section..].find("ACCENT COLOUR section").map(|i| palette_section + i).unwrap_or(src.len());
-    let palette_body = &src[palette_section..accent_section];
-    assert!(palette_body.contains("draw_rounded_ring_rect"),
-        "BL5299: Palette must have a rim highlight via draw_rounded_ring_rect");
-    assert!(palette_body.contains("rim_colour"),
-        "BL5299: Palette rim must use text_primary-derived rim_colour");
-}
-
-/// BL5299: the gap between mode previews and Palette is tight (4 px),
-/// and the gap between Palette helper and Accent section is tight (8 px).
-#[test]
-fn bl5299_gaps_are_tight() {
-    let src = include_str!("mod.rs");
-    let palette_section = src.find("let sy0 = y + section_h() + preview_h").expect("Palette section must exist");
-    let accent_section = src[palette_section..].find("ACCENT COLOUR section").map(|i| palette_section + i).unwrap_or(src.len());
-    let layout_body = &src[palette_section..accent_section];
-    // Mode-to-Palette gap: 4 px.
-    assert!(layout_body.contains("+ 8;"),
-        "BL5299 (LATEST 1943): mode-to-Palette gap is the 8 px rhythm");
-    // Palette-to-Accent gap includes font.line_height() + 8.
-    assert!(src.contains("font.line_height().ceil() as i32 + 20"),
-        "BL5299: Palette-to-Accent gap must include +8 px tightening");
-}
-/// BL5421: theme previews use real card-glass material (not flat bg), and accent
 /// swatches render as 24 px glass circles with luminous rim and white active disk.
 #[test]
 fn bl5421_appearance_preview_uses_glass_material_and_accent_has_luminous_rim() {

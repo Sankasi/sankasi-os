@@ -954,9 +954,13 @@ impl Sidebar {
                     draw_hover_row(buf, theme, card_x + 4, ry + 2, card_w as i32 - 8, STANDARD_ROW_H - 4);
                 }
                 if !crate::layout::collapsed() {
-                    // BL5291 (defect/10-files-sidebar): distinct expansion state —
-                    // chevron-down when expanded, chevron-right when collapsed, so the
-                    // sidebar's expansion state is immediately visible in captures.
+                    // BL5291 (loop #26): distinct expansion state — filled background
+                    // highlight when expanded plus chevron direction change so the
+                    // sidebar's expansion state is unmistakable in captures.
+                    if self.tools_expanded {
+                        let expand_bg = theme.token("surface_variant").unwrap_or([40, 44, 52]);
+                        buf.fill_rect(card_x + 4, ry + 2, card_w - 8, (STANDARD_ROW_H - 4) as u32, expand_bg);
+                    }
                     let chevron = if self.tools_expanded { "chevron-down" } else { "chevron-right" };
                     sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", chevron, card_x + 12, ry + (STANDARD_ROW_H - 16) / 2, 16, false);
                     // BL5291 (loop #23): Tools label uses theme.fg for clear contrast
@@ -1797,23 +1801,27 @@ fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32,
     let upper = text.to_uppercase();
     // BL5513: 16 px top padding before heading text per spec.
     let text_y = y + 16;
-    // BL5291 (loop #21): bumped from Overline 13px to Headline 14px so
-    // section headings have unmistakable hierarchy over row labels and
-    // remain clearly legible against pale wallpaper backdrops. The previous
-    // Overline/muted combination still disappeared at distance; Headline
-    // at 14px with 4px letter-spacing provides strong visual grouping.
-    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
+    // BL5291 (loop #25): bumped from Headline 14px to Title3 16px so section
+    // headings have unmistakable hierarchy over row labels and remain clearly
+    // legible against pale wallpaper backdrops. The previous Headline/14px
+    // still read as too similar to row text at distance; Title3 at 16px with
+    // 5px letter-spacing provides definitive visual grouping. A 1px separator
+    // line below each heading reinforces the group boundary.
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3,
         font.role_scale(), |hf| {
-            hf.set_size(14.0 * font.role_scale());
-            // Draw each character with 4px letter-spacing for uppercase grouping.
+            hf.set_size(16.0 * font.role_scale());
+            // Draw each character with 5px letter-spacing for uppercase grouping.
             let mut cx = x as f32;
             for ch in upper.chars() {
                 let glyph_w = hf.measure(&ch.to_string());
                 let baseline = text_y + hf.ascent().round() as i32;
                 sankasi_toolkit::text::draw_text_baseline(buf, hf, cx.round() as i32, baseline, &ch.to_string(), fg);
-                cx += glyph_w + 4.0;
+                cx += glyph_w + 5.0;
             }
         });
+    // BL5291 (loop #25): 1px separator line below heading for clear group boundary.
+    let sep_y = text_y + 20;
+    buf.fill_rect(x, sep_y, 180, 1, fg);
 }
 
 /// Legacy helper kept for backward compat.
@@ -4701,25 +4709,30 @@ pub(crate) fn row_height_for_test() -> i32 {
     STANDARD_ROW_H
 }
 
-    /// BL5291 (defect/10-files-sidebar): section headers must use Headline role
-    /// at 14px with primary fg colour so HISTORY, TOOLS, etc. have unmistakable
-    /// visual hierarchy against the pale wallpaper backdrop. The previous
-    /// Overline/13px combination still disappeared at distance.
+    /// BL5291 (defect/10-files-sidebar): section headers must use Title3 role
+    /// at 16px with primary fg colour and a separator line so HISTORY, TOOLS,
+    /// etc. have definitive visual hierarchy against the pale wallpaper backdrop.
+    /// The previous Headline/14px still read as too similar to row text at distance.
     #[test]
-    fn bl5291_section_headers_use_headline_role_with_14px_size() {
+    fn bl5291_section_headers_use_title3_role_with_16px_size_and_separator() {
         let src = include_str!("sidebar.rs");
-        // BL5291 (loop #21): draw_section_header uses Role::Headline
-        // with size overridden to 14px for strong hierarchy over row labels.
+        // BL5291 (loop #25): draw_section_header uses Role::Title3
+        // with size overridden to 16px and a 1px separator line below.
         let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
         let fn_end = src[fn_start..].find("\n/// Legacy helper").map(|i| fn_start + i).unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
         assert!(
-            body.contains("Role::Headline"),
-            "BL5291: draw_section_header must use Role::Headline for strong hierarchy"
+            body.contains("Role::Title3"),
+            "BL5291: draw_section_header must use Role::Title3 for definitive hierarchy"
         );
         assert!(
-            body.contains("set_size(14.0"),
-            "BL5291: draw_section_header must override size to 14px (was 13px)"
+            body.contains("set_size(16.0"),
+            "BL5291: draw_section_header must override size to 16px (was 14px)"
+        );
+        // Separator line below heading for clear group boundary.
+        assert!(
+            body.contains("fill_rect") && body.contains("sep_y"),
+            "BL5291: draw_section_header must draw separator line below heading"
         );
         // All production call sites must pass theme.fg, not muted
         let prod_calls: Vec<&str> = src.lines()

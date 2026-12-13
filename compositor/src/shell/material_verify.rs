@@ -54,13 +54,13 @@ fn cells(t: &MaterialToken) -> [String; 4] {
     let blending = match t.blending {
         Blending::BehindWindow => "Behind window",
         Blending::WithinWindow => "Within window",
-        Blending::NotApplicable => "\u{2014}",
+        Blending::NotApplicable => "-", // BL9061: Appendix C writes a hyphen, as material_tokens::all_fourteen_rows_equal_appendix_c reads it
     };
     let state = match t.default_state {
         DefaultState::FollowsActive => "Follows active",
         DefaultState::Active => "Active",
         DefaultState::Inactive => "Inactive",
-        DefaultState::NotApplicable => "\u{2014}",
+        DefaultState::NotApplicable => "-", // BL9061: Appendix C writes a hyphen, as material_tokens::all_fourteen_rows_equal_appendix_c reads it
     };
     [blur.into(), blending.into(), state.into(), t.cost_class.to_string()]
 }
@@ -260,7 +260,8 @@ mod tests {
     #[test]
     fn glass_parameters_in_the_document_match_the_tokens_and_an_altered_cell_names_material_and_column() {
         assert_eq!(compare_glass_parameters(&doc(), sankasi_ui::theme::tokens()).unwrap(), vec![]);
-        let altered = doc().replacen("| `popover` | 60 | 1.5 | 0.40 |", "| `popover` | 60 | 1.5 | 0.85 |", 1);
+        // BL9061: the popover row now carries the tokens' values (light blur 48, saturation 1.6, dark tint 0.30 per BL9059)
+        let altered = doc().replacen("| `popover` | 48 | 1.6 | 0.30 |", "| `popover` | 48 | 1.6 | 0.85 |", 1);
         let d = compare_glass_parameters(&altered, sankasi_ui::theme::tokens()).unwrap();
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].material.as_str(), d[0].column.as_str()), ("popover", "Tint dark"));
@@ -289,6 +290,47 @@ mod tests {
         let altered = rev().replacen("| `material.hud` (OSD) | 24 | 0.8 | 0.78 |", "| `material.hud` (OSD) | 24 | 0.8 | 0.90 |", 1);
         let d = compare_spec(&spec(), &altered, tokens).unwrap();
         assert_eq!((d[0].material.as_str(), d[0].column.as_str()), ("hud", "Tint dark"));
+    }
+
+    /// Every cell of depth-text-glass.md section 4.5 (both looks) against the tokens, and every token glass material present in it.
+    fn compare_current(md: &str, tokens: &serde_json::Value) -> Result<Vec<Drift>, String> {
+        let rows = table_rows(md, "### 4.5", 7)?;
+        let mut drift = Vec::new();
+        let mut seen = Vec::new();
+        for c in &rows {
+            let m = c[0].trim_matches('`').to_string();
+            let t = &tokens["material"][m.as_str()];
+            let get = |f: &str, look: &str| t[f].as_f64().or_else(|| t[f][look].as_f64());
+            for (i, (f, look, col)) in [("blur", "dark", "Blur dark"), ("blur", "light", "Blur light"), ("saturate", "dark", "Saturation dark"),
+                ("saturate", "light", "Saturation light"), ("tint_alpha", "dark", "Tint dark"), ("tint_alpha", "light", "Tint light")].iter().enumerate() {
+                let tv = get(f, look);
+                if !matches!((c[i + 1].parse::<f64>(), tv), (Ok(a), Some(b)) if (a - b).abs() < 1e-9) {
+                    drift.push(Drift { material: m.clone(), column: col.to_string(), table: c[i + 1].clone(), runtime: tv.map_or("none".into(), |v| v.to_string()) });
+                }
+            }
+            seen.push(m);
+        }
+        for (name, v) in tokens["material"].as_object().unwrap() {
+            if v["tint_alpha"].is_object() && !v["blur"].is_null() && !seen.contains(name) {
+                drift.push(Drift { material: name.clone(), column: "row".into(), table: "none".into(), runtime: "token".into() });
+            }
+        }
+        Ok(drift)
+    }
+
+    /// BL9061: depth-text-glass.md section 4.5 is the tokens, both looks (BL9003, BL9024, BL9019, BL9059 values); a changed token or cell
+    /// fails naming the material and the column, and a new glass material must be added to the table.
+    #[test]
+    fn bl9061_section_4_5_equals_the_tokens_in_both_looks() {
+        let tokens = sankasi_ui::theme::tokens();
+        assert_eq!(compare_current(&spec(), tokens).unwrap(), vec![]);
+        let mut mutated = tokens.clone();
+        mutated["material"]["popover"]["tint_alpha"]["dark"] = serde_json::json!(0.4);
+        let d = compare_current(&spec(), &mutated).unwrap();
+        assert_eq!(d.iter().map(|d| (d.material.as_str(), d.column.as_str())).collect::<Vec<_>>(), vec![("popover", "Tint dark")]);
+        mutated["material"]["newglass"] = serde_json::json!({"blur": 40, "saturate": 1.5, "tint_alpha": {"dark": 0.3, "light": 0.3}});
+        let d = compare_current(&spec(), &mutated).unwrap();
+        assert!(d.iter().any(|d| d.material == "newglass" && d.column == "row"), "{d:?}");
     }
 
     #[test]

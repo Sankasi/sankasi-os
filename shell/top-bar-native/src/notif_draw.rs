@@ -255,7 +255,8 @@ mod tests {
         let (u, r) = (render(&unread, None), render(&read, None));
         // BL4946: outside the card is clear; inside it is the translucent glass fill (the backdrop reads through)
         assert_eq!(px(&u, 8.0, 40.0)[3], 0);
-        assert!(px(&u, 300.0, 30.0)[3] > 90, "glass fill present: {:?}", px(&u, 300.0, 30.0));
+        // BL9059 (newer): the card glass is 0.20 dark (about 51); present = at least 80 % of it
+        assert!(px(&u, 300.0, 30.0)[3] > (crate::draw::SHELL_CARD_ALPHA_DARK * 255.0 * 0.8) as u8, "glass fill present: {:?}", px(&u, 300.0, 30.0));
         // the unread card has the accent bar at its left edge, the read one does not
         let bar_u = px(&u, 17.5, 28.0);
         let bar_r = px(&r, 17.5, 28.0);
@@ -413,18 +414,19 @@ mod tests {
             "BL5169: draw_item must call card_glass_fill for NC card regions");
     }
 
-    /// BL5169: NC card glass fill uses dark tint [18,18,24] α 0.42 per
-    /// card-glass.md §1.1. Source assertion on card_glass_fill implementation.
+    /// BL5169: NC card glass fill uses the spec tints [18,18,24] dark / [240,242,246] light (card-glass.md §1.1).
+    /// BL9059 (newer): the shell cards' alpha is draw::SHELL_CARD_ALPHA_* (0.20 / 0.28), no longer 0.42 / 0.48.
     #[test]
     fn bl5169_nc_card_glass_fill_uses_spec_tint() {
         let src = include_str!("draw.rs");
         let fn_start = src.find("pub fn card_glass_fill(").expect("card_glass_fill must exist");
         let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
-        assert!(body.contains("[18u8, 18, 24]") && body.contains("0.42"),
-            "BL5169: card_glass_fill dark tint must be [18,18,24] α 0.42");
-        assert!(body.contains("[240u8, 242, 246]") && body.contains("0.48"),
-            "BL5169: card_glass_fill light tint must be [240,242,246] α 0.48");
+        assert!(body.contains("[18u8, 18, 24]") && body.contains("SHELL_CARD_ALPHA_DARK"),
+            "BL5169/BL9059: card_glass_fill dark tint must be [18,18,24] at SHELL_CARD_ALPHA_DARK");
+        assert!(body.contains("[240u8, 242, 246]") && body.contains("SHELL_CARD_ALPHA_LIGHT"),
+            "BL5169/BL9059: card_glass_fill light tint must be [240,242,246] at SHELL_CARD_ALPHA_LIGHT");
+        assert!((crate::draw::SHELL_CARD_ALPHA_DARK - 0.20).abs() < 1e-6 && (crate::draw::SHELL_CARD_ALPHA_LIGHT - 0.28).abs() < 1e-6);
     }
 
     /// BL5169: NC cards render with glass fill present (non-transparent interior).
@@ -434,8 +436,9 @@ mod tests {
         let rendered = render(&item, None);
         // Inside the card body (away from edges), alpha must be > 0 (glass fill present).
         let card_pixel = px(&rendered, 200.0, 30.0);
-        assert!(card_pixel[3] > 80,
-            "BL5169: NC card interior must have glass fill (alpha > 80), got {:?}", card_pixel);
+        // BL9059 (newer): the card glass is 0.20 dark (about 51); present = at least 80 % of it
+        assert!(card_pixel[3] > (crate::draw::SHELL_CARD_ALPHA_DARK * 255.0 * 0.8) as u8,
+            "BL5169: NC card interior must have glass fill, got {:?}", card_pixel);
         // Outside the card (left margin area), alpha must be 0 (clear gutter).
         let gutter_pixel = px(&rendered, 4.0, 30.0);
         assert_eq!(gutter_pixel[3], 0,
@@ -489,12 +492,13 @@ mod tests {
              found {} frosted pixels in y={}..{} — card_glass_fill is bleeding across card boundaries",
             frosted_in_gutter, gutter_y_start, gutter_y_end);
 
-        // Also verify both cards themselves have glass fill (alpha > 80)
+        // Also verify both cards themselves have glass fill (BL9059: 0.20 dark, about 51; present = 80 % of it)
+        let min_a: u8 = (crate::draw::SHELL_CARD_ALPHA_DARK * 255.0 * 0.8) as u8;
         let card1_px = px(&pm_from_pixmap(&pm), 200.0, 30.0);
         let card2_px = px(&pm_from_pixmap(&pm), 200.0, card2_top + 26.0);
-        assert!(card1_px[3] > 80,
+        assert!(card1_px[3] > min_a,
             "BL5169: card1 interior must have glass fill, got alpha={}", card1_px[3]);
-        assert!(card2_px[3] > 80,
+        assert!(card2_px[3] > min_a,
             "BL5169: card2 interior must have glass fill, got alpha={}", card2_px[3]);
     }
 

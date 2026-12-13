@@ -28,9 +28,15 @@ pub const MAX_CONTENT_W: i32 = 960;
 pub const SCROLL_END_PAD: i32 = 24;
 
 /// BL4388: the content column (left edge, width) for a window `width` px wide.
+/// BL9086: enforces 12 px side margins so the settings window never extends
+/// beyond available bounds at any scale or sidebar state.
 pub fn content_column(width: u32) -> (i32, u32) {
     let side = sidebar_w();
-    (side + CONTENT_PAD, (width as i32 - side - 2 * CONTENT_PAD).clamp(0, MAX_CONTENT_W) as u32)
+    // BL9086: 12 px minimum side margin prevents content from touching window edges
+    const SIDE_MARGIN: i32 = 12;
+    let left = side + SIDE_MARGIN;
+    let available = width as i32 - left - SIDE_MARGIN;
+    (left, available.clamp(0, MAX_CONTENT_W) as u32)
 }
 
 thread_local! {

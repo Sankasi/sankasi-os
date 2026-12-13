@@ -162,6 +162,32 @@ EOF
     echo "    Local repo: $(ls "${LOCAL_REPO}"/*.deb | wc -l) packages"
 fi
 
+# BL9103 (owner/pc5-strix-halo-iso): add trixie-backports source with
+# pinning so only the PC5 hardware packages come from backports. The
+# alpha.9 ISO has kernel 6.12 and no amdgpu/MT7925 firmware; PC5 needs
+# kernel >= 6.16, firmware-amd-graphics (gfx1151), firmware-mediatek
+# (MT7925) and current mesa for Radeon 8060S.
+cat > "${BUILD_DIR}/rootfs/etc/apt/sources.list.d/trixie-backports.sources" <<EOF
+X-Repolib-Name: Debian Trixie Backports
+Enabled: yes
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie-backports
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+# Pin backports to priority 100 so only explicitly requested packages
+# come from there; everything else stays on trixie/unstable.
+cat > "${BUILD_DIR}/rootfs/etc/apt/preferences.d/bl9103-backports-pin" <<EOF
+Package: *
+Pin: release a=trixie-backports
+Pin-Priority: 100
+
+Package: linux-image-amd64 firmware-amd-graphics firmware-mediatek libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1
+Pin: release a=trixie-backports
+Pin-Priority: 990
+EOF
+
 echo "==> Installing Sankasi packages..."
 chroot "${BUILD_DIR}/rootfs" apt-get update -qq 2>&1 | tail -3
 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -173,6 +199,16 @@ chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install 
     live-boot live-boot-initramfs-tools initramfs-tools cryptsetup cryptsetup-initramfs systemd-cryptsetup plymouth plymouth-label os-prober ntfs-3g \
     grub-efi-amd64 grub-common gdisk parted dosfstools e2fsprogs squashfs-tools util-linux sudo locales xterm \
     systemd-timesyncd wpasupplicant firmware-iwlwifi firmware-realtek firmware-atheros firmware-misc-nonfree firmware-intel-sound firmware-sof-signed \
+    2>&1 | tail -10
+
+# BL9103: install PC5 hardware packages from trixie-backports (kernel >= 6.16,
+# AMD gfx1151 firmware, MediaTek MT7925 Wi-Fi firmware, current mesa).
+echo "==> Installing BL9103 PC5 hardware packages from trixie-backports..."
+chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    -o Dpkg::Options::=--force-confold \
+    -t trixie-backports \
+    linux-image-amd64 firmware-amd-graphics firmware-mediatek \
+    libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1 \
     2>&1 | tail -10
 
 

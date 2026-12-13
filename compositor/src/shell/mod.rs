@@ -2031,6 +2031,10 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         osd::stroke_rr(&mut px, w, h, capsule_rect, capsule_h / 2.0, k, border, 0.3);
     } else if has_error {
         osd::stroke_rr(&mut px, w, h, capsule_rect, capsule_h / 2.0, k, danger, 1.0);
+    } else {
+        // BL5307 (loop #24): accent focus ring on the password capsule in normal state,
+        // matching the theme accent colour so lock screen focus styling is consistent.
+        osd::stroke_rr(&mut px, w, h, capsule_rect, capsule_h / 2.0, k, accent, 1.0);
     }
     let n = state.lock_prompt.dots().min(32);
     // BL5142: text area excludes the inline arrow button region on the right.
@@ -10700,7 +10704,10 @@ mod bl5307_loop12_tests {
         let h: u32 = 1080;
         let frame = lock_frame(&state, w, h, 1);
         let field_cx = w / 2;
-        let field_y = h / 2 + 90;
+        // BL5307 (loop #24): capsule top is at card_top + FIELD_TOP*k.
+        // card_top = cy - 40*k = h/2 - 40; FIELD_TOP = 128 + AVATAR_EXTRA(28) = 156.
+        // At k=1: capsule_y0 = (h/2 - 40) + 156 = h/2 + 116. Sample the top border row.
+        let field_y = h / 2 + 116;
         let stride = w as usize * 4;
         // Sample border pixels along the top edge of the password capsule.
         let mut accent_match = 0u64;

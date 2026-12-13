@@ -301,7 +301,7 @@ fn draw_hero_carousel(
 
     let name = ellipsize_to_width(font, &display_name(&app.name), text_w);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3, // BL5517: 18px semibold per spec
-        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, hy + 20, &name, fg)); // BL5517: tighter top padding for 180px hero
+        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, hy + bm::V3_HERO_TITLE_Y, &name, fg)); // BL5517: tighter top padding for 180px hero
 
     // BL5293: generic summaries are filtered; the pitch is one line in the primary ink so it reads over the artwork.
     let pitch = {
@@ -310,11 +310,11 @@ fn draw_hero_carousel(
     };
     let tagline = ellipsize_to_width(font, pitch, text_w);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body,
-        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, hy + 48, &tagline, fg)); // BL5517: subtitle below headline
+        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, hy + bm::V3_HERO_PITCH_Y, &tagline, fg)); // BL5517: subtitle below headline
 
     let meta = crate::browse_model::CardMeta::of(app);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
-        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, hy + 68, &meta.source, sub)); // BL5517: publisher at 13px text_secondary_on_glass
+        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, hy + bm::V3_HERO_SOURCE_Y, &meta.source, sub)); // BL5517: publisher at 13px text_secondary_on_glass
 
     // Install-state button (§7.1)
     let (btn_x, btn_y, btn_w, btn_h) = bm::v3_hero_button_rect(window_w, scroll_y);
@@ -619,24 +619,25 @@ fn draw_category_tiles(
         crate::design::card_surface(buf, theme, tx, ty, tw, th, None, 1);
         crate::design::draw_category_tile_bg(buf, theme, tx, ty, tw, th, *hue_idx);
 
-        // Category icon placeholder (32×32, centred, 24px from top per §4.4.2)
-        let icon_size: i32 = 32;
-        let icon_x = tx + (tw - icon_size) / 2;
-        let icon_y = ty + 24;
-        // Simple circle placeholder for category icon
-        let (_, secondary) = crate::design::tones(theme);
-        crate::design::blend_rounded(buf, icon_x, icon_y, icon_size, icon_size, icon_size as f32 / 2.0, secondary, 0.3);
-
-        // BL5294 VERIFY FAIL fix: category tile labels use text_primary (not fg)
-        // for stronger contrast against hue-differentiated tile backgrounds.
-        // The hue tint at 0.25α can produce mid-brightness backgrounds that
-        // compete with fg-coloured text, especially on yellow/green hues in
-        // light mode. text_primary has higher contrast headroom per WCAG AA.
-        let label_colour = theme.token("text_primary").unwrap_or(fg);
+        // BL9085 (astra30/store-category-lettermark): replace ambiguous single-
+        // character lettermarks ("4K", "AC") with the full readable category name
+        // at ≥11 px in text_secondary_on_glass. The previous circle placeholder
+        // communicated nothing; flat artwork is unavailable for most categories,
+        // so the name itself provides unambiguous identification.
+        let label_colour = theme.token("text_secondary_on_glass")
+            .or_else(|| theme.token("text_secondary"))
+            .unwrap_or(fg);
         let label = ellipsize_to_width(font, name, tw - 16);
         let lw = font.measure(&label).ceil() as i32;
+        // Centre the label vertically in the tile (24px top margin per §4.4.2).
+        let label_y = ty + 24;
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
-            font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx + (tw - lw) / 2, icon_y + icon_size + 8, &label, label_colour));
+            font.role_scale(), |f| {
+                // Ensure minimum 11 px size per BL9085 requirement.
+                let sz = f.size_px().max(11.0);
+                f.set_size(sz);
+                sankasi_toolkit::text::draw_text_top(buf, f, tx + (tw - lw) / 2, label_y, &label, label_colour);
+            });
     }
 }
 
@@ -1242,6 +1243,64 @@ mod bl5294_verify_fail_tests {
             "BL5294: category tile label must contain text_primary pixels \
              (found {tp_in_label}, non-bg={non_bg_in_label}), proving labels use \
              text_primary for strong contrast against hue-differentiated backgrounds");
+    }
+}
+
+/// BL9085 (astra30/store-category-lettermark): category tiles must show
+/// readable names ≥ 11 px in text_secondary_on_glass, never ambiguous
+/// single-character lettermarks like "4K" or "AC".
+#[cfg(test)]
+mod bl9085_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+    use sankasi_toolkit::text::FontCache;
+
+    /// BL9085: the shipped draw_category_tiles path renders each category
+    /// name as a readable label (not a circle placeholder or single-char
+    /// lettermark) at ≥ 11 px using text_secondary_on_glass colour.
+    #[test]
+    fn bl9085_category_tiles_show_readable_names_not_lettermarks() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let cats: Vec<(String, usize)> = vec![
+            ("Audio & Video".into(), 0),
+            ("Graphics".into(), 1),
+            ("Productivity".into(), 2),
+            ("4K Ultra HD".into(), 3),
+        ];
+        let w = 800u32;
+        let mut buf = Renderer::new(w, 600);
+        draw_category_tiles(&mut buf, &theme, &mut font, &cats, w, 0);
+
+        // Verify no single-character lettermarks exist in the source:
+        // draw_category_tiles must NOT draw a circle placeholder (the old
+        // blend_rounded circle icon) — it must render the full name instead.
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn draw_category_tiles(")
+            .expect("draw_category_tiles must exist");
+        let fn_end = src[fn_start..].find("\n// ─── Install-State Button")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            !body.contains("Simple circle placeholder"),
+            "BL9085: category tiles must not use circle placeholder (use readable name)"
+        );
+        assert!(
+            body.contains("text_secondary_on_glass"),
+            "BL9085: category tile labels must use text_secondary_on_glass colour token"
+        );
+        assert!(
+            body.contains(".max(11.0)"),
+            "BL9085: category tile label font must enforce ≥ 11 px minimum size"
+        );
+
+        // Verify the shipped code renders labels (not circle placeholders)
+        // by confirming draw_text_top is called inside draw_category_tiles.
+        assert!(
+            body.contains("draw_text_top"),
+            "BL9085: draw_category_tiles must render text labels via draw_text_top"
+        );
     }
 }
 

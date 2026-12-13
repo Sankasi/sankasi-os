@@ -161,6 +161,8 @@ without adding gloss.
 
 ### 4.1 Revised material parameters
 
+> Historical (review-0045). The values in force are section 4.5 below, which a test checks against design/tokens.json.
+
 | Material | Blur (px) | Saturation | Tint α dark | Tint α light | Noise α dark | Noise α light | Change vs current |
 |---|---|---|---|---|---|---|---|
 | `material.chrome` (top bar) | 16 | 1.0 | 0.72 | 0.78 | 0.025 | 0.020 | Tint ↓ from 0.88/0.90; noise added |
@@ -216,6 +218,34 @@ This is unchanged from the existing contract; the new parameters do not
 introduce any additional reduced-transparency behaviour.
 
 ---
+
+### 4.5 Current values (design/tokens.json)
+
+Every glass material the compositor and shell draw with, both looks, exactly as `design/tokens.json` `material.<name>` carries them. `material_verify::tests::bl9061_section_4_5_equals_the_tokens_in_both_looks` fails when a cell and a token disagree, or when a glass material is missing here. History of the recent values: BL9003 (dark bar / chrome / control centre tint 0.208, saturation 1.8 dark), BL9024 (the bar's CPU/GPU frost parity at 0.208), BL9019 (sidebar 0.40 / 1.8), BL9059 (loop 73: dark popover 0.30, notification 0.28, status popover 0.26).
+
+| Material | Blur dark | Blur light | Saturation dark | Saturation light | Tint dark | Tint light |
+|---|---|---|---|---|---|---|
+| `hud` | 24 | 24 | 0.8 | 0.8 | 0.78 | 0.82 |
+| `regular` | 44 | 35 | 1.8 | 1.7 | 0.26 | 0.38 |
+| `thin` | 32 | 27 | 1.8 | 1.6 | 0.299 | 0.88 |
+| `bar` | 44 | 48 | 1.8 | 1.6 | 0.208 | 0.38 |
+| `popover` | 60 | 48 | 1.8 | 1.6 | 0.3 | 0.4 |
+| `launcher` | 52 | 52 | 1.8 | 1.6 | 0.34 | 0.34 |
+| `notification` | 48 | 52 | 1.8 | 1.7 | 0.28 | 0.38 |
+| `switcher` | 48 | 52 | 1.8 | 1.6 | 0.4 | 0.4 |
+| `sidebar` | 30 | 30 | 1.8 | 1.6 | 0.4 | 0.403 |
+| `thick` | 45 | 45 | 1.6 | 1.6 | 0.76 | 0.76 |
+| `chrome` | 48 | 48 | 1.8 | 1.6 | 0.208 | 0.32 |
+| `panel` | 20 | 20 | 1.45 | 1.45 | 0.58 | 0.82 |
+| `card` | 28 | 24 | 1.5 | 1.3 | 0.42 | 0.48 |
+| `dock` | 48 | 40 | 1.4 | 1.4 | 0.38 | 0.42 |
+| `ultra_thin` | 21 | 21 | 1.4 | 1.4 | 0.92 | 0.92 |
+| `control_centre` | 48 | 48 | 1.8 | 1.6 | 0.208 | 0.32 |
+| `lock_card` | 52 | 52 | 1.8 | 1.7 | 0.195 | 0.3 |
+| `account_card` | 48 | 52 | 1.8 | 1.6 | 0.208 | 0.38 |
+| `calendar_popover` | 60 | 48 | 1.8 | 1.7 | 0.28 | 0.28 |
+| `status_popover` | 48 | 48 | 1.8 | 1.6 | 0.26 | 0.32 |
+| `calendar` | 60 | 60 | 1.8 | 1.7 | 0.468 | 0.72 |
 
 ## 5. Builder checklist
 

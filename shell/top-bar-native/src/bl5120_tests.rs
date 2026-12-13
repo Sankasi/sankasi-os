@@ -116,15 +116,36 @@ fn bl5120_volume_row_shows_no_output_wording_not_no_backlight() {
     );
 }
 
+/// BL9072 (fixes VERIFY FAIL): circle tile label baseline sits ≥ 10 px
+/// above the capsule bottom edge. Verifies the shipped layout constants
+/// produce sufficient bottom padding: CIRCLE_H − (CIRCLE_LABEL_TOP + 12)
+/// ≥ 10. Also verifies the disc fits within the tile height.
+#[test]
+fn bl9072_circle_tile_label_clears_bottom_by_10px() {
+    use crate::control_center as cc;
+    // Label box height is 12 px (hardcoded in draw_cc_circle_tile call).
+    let label_box_h: f32 = 12.0;
+    let label_bottom = cc::CIRCLE_LABEL_TOP + label_box_h;
+    let bottom_padding = cc::CIRCLE_H - label_bottom;
+    assert!(bottom_padding >= 10.0,
+        "BL9072: label-to-bottom-edge distance must be ≥ 10 px (got {} px: CIRCLE_H={} − label_bottom={})",
+        bottom_padding, cc::CIRCLE_H, label_bottom);
+    // Verify the disc fits within the tile with the configured top offset.
+    assert!(cc::CIRCLE_DISC_TOP + cc::CIRCLE_D <= cc::CIRCLE_H,
+        "BL9072: disc (top={} + d={}) must fit within tile height {}",
+        cc::CIRCLE_DISC_TOP, cc::CIRCLE_D, cc::CIRCLE_H);
+}
+
 /// Tile labels have a bottom inset so they do not touch the tile bottom edge.
-/// BL5604: offset increased from CIRCLE_D+8 to CIRCLE_D+14 for caption breathing room.
+/// BL9072: replaced source-string assertion with behavioral constant check.
 #[test]
 fn bl5120_circle_tile_labels_have_bottom_inset() {
-    let src = include_str!("draw.rs");
-    assert!(
-        src.contains("CIRCLE_D + 14.0") && src.contains("pub(crate) fn draw_cc_circle_tile("),
-        "BL5120/BL5604: circle tile labels must use the inset y position (CIRCLE_D+14)"
-    );
+    use crate::control_center as cc;
+    // Behavioral verification: label top + label height must not exceed tile height.
+    let label_box_h: f32 = 12.0;
+    assert!(cc::CIRCLE_LABEL_TOP + label_box_h <= cc::CIRCLE_H,
+        "BL5120/BL9072: label box (top={} + h={}) must fit within tile height {}",
+        cc::CIRCLE_LABEL_TOP, label_box_h, cc::CIRCLE_H);
 }
 
 /// Each tile draws one continuous rim — the two-pass ring_rounded_rect + ring_arc

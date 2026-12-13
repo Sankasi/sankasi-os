@@ -24,7 +24,17 @@ pub const MEDIA_H: f32 = 68.0;
 pub const RADIUS: f32 = 16.0;
 /// BL5084: utility toggles (Airplane, Dark Mode) are glass circles with their label under them.
 pub const CIRCLE_D: f32 = 52.0;
-pub const CIRCLE_H: f32 = 78.0;
+/// BL9072 (astra30/control-center-label-spacing): 84 px (was 82) so the
+/// label baseline sits ≥ 10 px above the capsule bottom edge. The disc
+/// starts at CIRCLE_DISC_TOP (4), the label top at CIRCLE_LABEL_TOP (62),
+/// and the 12 px label box ends at 74 — leaving exactly 10 px of bottom
+/// padding (84 − 74 = 10). Capsule radius remains height/2 = 42 px per
+/// liquid-glass ref; the pill shape is preserved.
+pub const CIRCLE_H: f32 = 84.0;
+/// BL9058: the disc's top inside the circle tile.
+pub const CIRCLE_DISC_TOP: f32 = 4.0;
+/// BL9058: the caption box's top inside the circle tile (the disc's bottom + 6 px, the BL5604 breathing room).
+pub const CIRCLE_LABEL_TOP: f32 = CIRCLE_DISC_TOP + CIRCLE_D + 6.0;
 /// BL3084: long-press threshold (ms) on a tile to open its Settings pane instead of toggling.
 pub const LONG_PRESS_MS: u64 = 500;
 
@@ -2494,7 +2504,7 @@ mod bl5452_tests {
         // Verify Airplane circle centre has visible content (cross-fade produces
         // blended white over quiet glass — alpha must exceed quiet-only baseline).
         let ap_cx = (r_airplane.x + r_airplane.w / 2.0) as u32;
-        let ap_cy = (r_airplane.y + cc::CIRCLE_D / 2.0 + 8.0) as u32;
+        let ap_cy = (r_airplane.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0) as u32; // BL9058: the disc's centre
         let ap_px = pm.pixel(ap_cx, ap_cy).unwrap();
         assert!(
             ap_px.alpha() > 50,
@@ -2504,7 +2514,7 @@ mod bl5452_tests {
 
         // Verify DarkMode circle centre is quieter (lower luminance than Airplane at 0.7).
         let dm_cx = (r_darkmode.x + r_darkmode.w / 2.0) as u32;
-        let dm_cy = (r_darkmode.y + cc::CIRCLE_D / 2.0 + 8.0) as u32;
+        let dm_cy = (r_darkmode.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0) as u32;
         let dm_px = pm.pixel(dm_cx, dm_cy).unwrap();
         // Airplane at 0.7 should be brighter than DarkMode at 0.0.
         let ap_lum = ap_px.red() as u32 + ap_px.green() as u32 + ap_px.blue() as u32;
@@ -2532,6 +2542,39 @@ mod bl5452_tests {
             ratio > 0.05,
             "BL5452: full panel must have >5% visible content (got {:.1}%)",
             ratio * 100.0
+        );
+    }
+
+    /// BL9071 (astra30/control-center-capsule-rim): CC tile capsule rim uses
+    /// theme-dependent alpha — 0.10 dark / 0.14 light per spec §4.5. Active
+    /// state is solid white circle (#FFFFFF) with dark glyph per liquid-glass ref.
+    #[test]
+    fn bl9071_cc_tile_rim_uses_theme_dependent_alpha_and_active_white_fill() {
+        let src = include_str!("draw.rs");
+        // Find draw_cc_circle_tile function body.
+        let fn_start = src.find("pub(crate) fn draw_cc_circle_tile(")
+            .expect("draw_cc_circle_tile must exist");
+        let fn_end = src[fn_start..].find("\n/// A label centred")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        // BL9071: rim alpha must be theme-dependent (0.10 dark / 0.14 light).
+        assert!(
+            body.contains("if theme.dark { 0.10 } else { 0.14 }"),
+            "BL9071: CC tile rim must use 0.10α dark / 0.14α light (theme-dependent)"
+        );
+
+        // BL9071: active state uses solid white fill [255, 255, 255].
+        assert!(
+            body.contains("[255, 255, 255]") && body.contains("on_level"),
+            "BL9071: active CC tile must use white fill [255,255,255] blended by on_level"
+        );
+
+        // BL9071: dark glyph when active ([26, 30, 40]).
+        assert!(
+            body.contains("[26, 30, 40]"),
+            "BL9071: active CC tile glyph must use dark colour [26,30,40]"
         );
     }
 }
@@ -2618,14 +2661,15 @@ mod bl5169_tests {
              found {} frosted pixels in x={}..{} — card_glass_fill is bleeding across tile boundaries",
             frosted_in_gutter, gutter_x_start, gutter_x_end);
 
-        // Also verify both tiles themselves have glass fill (alpha > 80)
+        // Also verify both tiles themselves have glass fill (BL9059: the shell card is 0.20 dark, about 51; present = 80 % of it)
+        let min_a: u8 = (crate::draw::SHELL_CARD_ALPHA_DARK * 255.0 * 0.8) as u8;
         let t1_mid_x = ((r1.x + r1.w / 2.0) * scale) as u32;
         let t2_mid_x = ((r2.x + r2.w / 2.0) * scale) as u32;
         let t1_px = pm.pixel(t1_mid_x, mid_y).unwrap();
         let t2_px = pm.pixel(t2_mid_x, mid_y).unwrap();
-        assert!(t1_px.alpha() > 80,
+        assert!(t1_px.alpha() > min_a,
             "BL5169: tile1 interior must have glass fill, got alpha={}", t1_px.alpha());
-        assert!(t2_px.alpha() > 80,
+        assert!(t2_px.alpha() > min_a,
             "BL5169: tile2 interior must have glass fill, got alpha={}", t2_px.alpha());
     }
 }

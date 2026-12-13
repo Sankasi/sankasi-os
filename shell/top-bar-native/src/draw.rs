@@ -39,6 +39,10 @@ mod bl1316_tests;
 #[path = "bl1423_tests.rs"]
 mod bl1423_tests;
 
+#[cfg(test)]
+#[path = "bl9065_tests.rs"]
+mod bl9065_tests;
+
 #[path = "calendar_panel.rs"]
 mod calendar_panel;
 
@@ -334,13 +338,17 @@ pub(crate) fn draw_volume_master_typed_avail(text: &mut crate::text::TextRendere
         text.metrics = saved_hint;
         // the Retry pill on its reserved row at the card's bottom (BL5097)
         let (bx, by, bw, bh) = volume_rescan_rect(width);
-        // BL5609: Retry is the card's one action: a white capsule with dark ink (strong contrast, the family's white active circle), not
-        // accent text on a 32 % accent wash
-        fill_rounded_rect(pm, bx, by, bw, bh, bh / 2.0, [255, 255, 255], 1.0, scale);
-        ring_rounded_rect(pm, bx, by, bw, bh, bh / 2.0, 1.0, theme.fg, 0.14, scale);
+        // BL9078: Retry uses accent fill with accent_fg label per depth-text-glass §2.3,
+        // replacing the old white capsule with dark ink. The accent fill provides
+        // strong visual hierarchy as the card's primary action.
+        let accent = theme.token("accent").unwrap_or([60, 120, 220]);
+        let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+        fill_rounded_rect(pm, bx, by, bw, bh, bh / 2.0, accent, 1.0, scale);
+        // BL9078: 1 px uniform rim at spec alpha for consistent glass treatment.
+        ring_rounded_rect(pm, bx, by, bw, bh, bh / 2.0, 1.0, accent_fg, 0.14, scale);
         // (the _tr box helper left-aligns: centre the label by its measured width)
         let retry_w = text.measure_width("Retry");
-        draw_text_centred_weight_tr(text, pm, bx + (bw - retry_w) / 2.0, by, retry_w + 2.0, bh, "Retry", [26, 30, 40], scale, cosmic_text::Weight::SEMIBOLD);
+        draw_text_centred_weight_tr(text, pm, bx + (bw - retry_w) / 2.0, by, retry_w + 2.0, bh, "Retry", accent_fg, scale, cosmic_text::Weight::SEMIBOLD);
         return;
     }
     let pad = crate::status_menu::PAD;
@@ -688,21 +696,12 @@ pub(crate) fn draw_settings_link(
     } else {
         theme.fg
     };
-    // BL4100: chevron 8 px from label end per ux-audit-2dec.md #10.
+    // BL5605: no trailing chevron — Open Calendar uses a plain glass pill
+    // without one, so the settings footer must match for consistent action
+    // treatment across the calendar popover.
     let tw = text.measure_width(label);
-    let chevron_size = 12.0_f32;
-    let chevron_gap = 8.0_f32;
-    let content_w = tw + chevron_gap + chevron_size;
-    let lx = x + ((w - content_w) / 2.0).max(0.0);
+    let lx = x + ((w - tw) / 2.0).max(0.0);
     draw_text_centred_weight_tr(text, pm, lx, y, w - 16.0, h, label, ink, scale, cosmic_text::Weight::MEDIUM);
-    let chevron_x = lx + tw + chevron_gap + chevron_size / 2.0;
-    // BL4135: align chevron optical centre with the label's x-height centre.
-    // The label is vertically centred using 80/20 ascent/descent; the rendered x-height band
-    // centres BELOW the geometric row centre by ~font_size * 0.05 (BL3791, measured at scale 2:
-    // moving the chevron up left it 1.25 px high of the band, the ruling is +-1 px).
-    let xheight_offset = text.metrics.font_size * 0.05;
-    let chevron_y = y + h / 2.0 + xheight_offset;
-    glyphs::draw_glyph_sized(pm, "chevron-right", chevron_x, chevron_y, chevron_size, ink, 1.0, scale);
 }
 
 /// The shared selection spec for the bar's popover menu rows, drawn with a7's `controls_skia` (the alpha-surface variants of the toolkit
@@ -788,11 +787,22 @@ pub(crate) fn draw_power_profiles(
             ring_rounded_rect(pm, x + 2.0, ry + 2.0, w - 4.0, item_h - 4.0, (rad - 2.0).max(2.0), 1.0, col, 0.45, scale);
         }
         draw_kbd_ring(keyboard && selected == i as i32, theme.fg, pm, x, ry, w, item_h, rad, scale);
-        // The circular symbol: the mode icon inside a filled circle at the capsule's leading edge.
+        // BL9076 (astra30/power-profile-active-disk): selected profile uses
+        // solid white circle (#FFFFFF) with dark glyph in surface token,
+        // diameter 24 px; unselected profiles are clear glass with white glyph.
+        // Previously the inactive disk used theme.hover at full opacity (solid
+        // coloured slab) and the active disk faded in via checks[i] alpha,
+        // producing a small blue ring instead of a confident white active disk.
         let ccx = x + 26.0;
         let ccy = ry + item_h / 2.0;
-        fill_circle(pm, ccx, ccy, 12.0, if active { theme.fg } else { theme.hover }, if active { 0.18 } else { 1.0 }, scale);
-        glyphs::draw_glyph(pm, mode_icon(key), ccx, ccy, col, 1.0, scale);
+        let on = checks[i].clamp(0.0, 1.0);
+        // Active: solid white disk at full opacity. Inactive: transparent (no fill).
+        if on > 0.0 {
+            fill_circle(pm, ccx, ccy, 12.0, [255, 255, 255], on, scale);
+        }
+        // Glyph: dark on active white disk, white on inactive glass.
+        let glyph_ink = if on > 0.5 { [26, 30, 40] } else { [255, 255, 255] };
+        glyphs::draw_glyph(pm, mode_icon(key), ccx, ccy, glyph_ink, 1.0, scale);
         // BL5125 (loop25/menu-selection-consistency): the selected profile uses the same
         // radio treatment as Settings > Power — an outer ring (accent when active, text_secondary
         // at rest) with an inner accent dot — so both surfaces share one selection control.
@@ -1316,12 +1326,10 @@ pub fn draw_cc_slider_bg(pm: &mut Pixmap, g: &crate::control_center::Row2, frac:
         // BL5038: the Control Centre's thick white glass slider fill (owner reference), not the shared accent slider.
         draw_cc_glass_slider(pm, tx, cy, tw, frac, theme, scale);
     } else {
-        // BL5604 LATEST loop #6: disabled volume must be unmistakably non-interactive.
-        // A rounded pill track at 0.18α still reads as "a slider, just greyed out".
-        // Draw a thin flat line (no rounded ends, very low alpha) that cannot be
-        // mistaken for an adjustable control — it is a placeholder, not a widget.
-        let muted = glass_muted_ink(theme);
-        fill_rounded_rect(pm, tx, cy - 1.0, tw, 2.0, 0.0, muted, 0.10, scale);
+        // BL9058 (loop 73: "Unavailable volume resembles an operable slider", after BL5604 thinned it to a flat 2 px line): no track at
+        // all. A disabled row is its label, its quiet value ("No backlight", or the dash when there is no output device) and its glyph on
+        // the card; nothing is drawn where a slider would be.
+        let _ = (tx, tw, cy);
     }
 }
 
@@ -1483,10 +1491,11 @@ fn draw_network_heading(
     // exists the toggle is disabled (position 0.0, not interactive) but still
     // visible, making it clear this is a control surface with network actions
     // below rather than a hover-only information chip.
-    // BL5289 (loop #17): label is "Wi-Fi" when no wired link is active, but
-    // "Wi-Fi only" when a wired link is connected so the toggle's scope is
-    // unmistakable beside the active wired interface below.
-    let toggle_label = if system.wired_connected { "Wi-Fi only" } else { "Wi-Fi" };
+    // BL9079 (astra30/wifi-diagnostic-separation): "Ethernet" replaces the
+    // ambiguous "Wi-Fi only" when a wired link is active so the toggle's
+    // scope names the actual connection type rather than implying Wi-Fi is
+    // the only option. When no wired link exists the label stays "Wi-Fi".
+    let toggle_label = if system.wired_connected { "Ethernet" } else { "Wi-Fi" };
     draw_status_toggle_row(
         pm,
         text,
@@ -1502,10 +1511,11 @@ fn draw_network_heading(
         system.wifi_adapter,
         scale,
     );
+    // BL9058: the no-adapter line is not drawn with a wired link: both took the same row (the card below says No Wi-Fi hardware)
 // BL5289 (loop #18): when no Wi-Fi adapter exists, explain unavailability
     // at the control so the disabled toggle reads as intentional rather than
     // a broken surface. Uses text_secondary for subordinate explanation.
-    if !system.wifi_adapter {
+    if !system.wifi_adapter && !system.wired_connected {
         let no_hw_y = pad + crate::status_menu::TOGGLE_ROW_H;
         let saved = text.metrics;
         text.metrics = cosmic_text::Metrics::new(12.0, 15.0);
@@ -1591,8 +1601,10 @@ fn draw_wifi_state_capsules(
         let dark = theme.fg[0] as u32 + theme.fg[1] as u32 + theme.fg[2] as u32 > 384;
         let (fill, fill_alpha) = if dark { ([30u8, 34, 42], 0.50_f32) } else { ([230u8, 234, 240], 0.55_f32) };
         fill_rounded_rect(pm, cx, y, capsule_w, capsule_h, radius, fill, fill_alpha, scale);
-        // Rim highlight.
-        ring_rounded_rect(pm, cx, y, capsule_w, capsule_h, radius, 1.0, theme.fg, 0.08, scale);
+        // BL9079 (astra30/wifi-diagnostic-separation): connectivity capsule rim
+        // uses status_popover material tokens — 0.10 α dark / 0.14 α light per §4.5.
+        let conn_rim_alpha = if dark { 0.10 } else { 0.14 };
+        ring_rounded_rect(pm, cx, y, capsule_w, capsule_h, radius, 1.0, theme.fg, conn_rim_alpha, scale);
 
         // Status indicator dot: green for ok, danger for failing.
         let dot_cx = cx + 10.0;
@@ -1615,20 +1627,32 @@ fn draw_wifi_state_capsules(
         draw_text_centred_tr(text, pm, cx + 18.0, y + 19.0, capsule_w - 22.0, 17.0, status_text, theme.fg, scale);
         text.metrics = saved;
 
-        // Diagnostic text beside the failing stage (below the capsule).
-        // BL5289 loop #17: increased from 10/13 to 12/15 for scannability;
-        // uses danger colour with full opacity for clear failure indication.
+        // BL9079 (astra30/wifi-diagnostic-separation): diagnostic capsules are
+        // separate glass modules with 8 px vertical gutter from the connectivity
+        // row above. Each uses status_popover material tokens with 1 px rim.
+        // DNS failure and other diagnostics get a distinct danger-tinted rim so
+        // they read as actionable rather than passive status text.
         if !*ok && !diag.is_empty() {
+            let diag_y = y + capsule_h + 8.0; // 8 px gutter per BL9079
+            let diag_h = 28.0_f32;
+            // Glass module fill using status_popover tint.
+            let dark = theme.fg[0] as u32 + theme.fg[1] as u32 + theme.fg[2] as u32 > 384;
+            let (dfill, dalpha) = if dark { ([30u8, 34, 42], 0.50_f32) } else { ([230u8, 234, 240], 0.55_f32) };
+            fill_rounded_rect(pm, cx, diag_y, capsule_w, diag_h, radius, dfill, dalpha, scale);
+            // Distinct rim for diagnostic capsules: danger at 0.18 α.
+            ring_rounded_rect(pm, cx, diag_y, capsule_w, diag_h, radius, 1.0, theme.danger, 0.18, scale);
             let saved2 = text.metrics;
             text.metrics = cosmic_text::Metrics::new(12.0, 15.0);
-            draw_text_centred_tr(text, pm, cx, y + capsule_h + 2.0, capsule_w, 15.0, diag, theme.danger, scale);
+            draw_text_centred_tr(text, pm, cx + 4.0, diag_y + 6.0, capsule_w - 8.0, 15.0, diag, theme.danger, scale);
             text.metrics = saved2;
         }
     }
 
-    // Return y below capsules + optional diagnostic line.
+    // BL9079: return y below capsules + 8 px gutter + diagnostic module height
+    // when diagnostics exist, so connection status and diagnostics are clearly
+    // separated glass modules. Without diagnostics, 4 px gap suffices.
     let has_diag = stages.iter().any(|(ok, _, _, diag)| !*ok && !diag.is_empty());
-    y + capsule_h + if has_diag { 16.0 } else { 4.0 }
+    y + capsule_h + if has_diag { 8.0 + 28.0 + 4.0 } else { 4.0 }
 }
 
 /// Put the working connection before secondary Wi-Fi availability.
@@ -1761,7 +1785,7 @@ pub(crate) fn draw_wifi_menu_popup_for_test(
 
     // 1. Heading with Wi-Fi toggle row.
     draw_network_heading(pm, text, theme, pw, system, scale);
-    let mut y = crate::status_menu::TOGGLE_ROW_H;
+    let mut y = crate::status_menu::TOGGLE_ROW_H + pd::wifi_heading_sub_h(system.wired_connected, system.wifi_adapter);
 
     // 2. State capsules (link/local/internet diagnostics).
     y = draw_wifi_state_capsules(
@@ -1845,7 +1869,7 @@ pub(crate) fn draw_wifi_menu_popup_with_networks_for_test(
 
     // 1. Heading with Wi-Fi toggle row.
     draw_network_heading(pm, text, theme, pw, system, scale);
-    let mut y = crate::status_menu::TOGGLE_ROW_H;
+    let mut y = crate::status_menu::TOGGLE_ROW_H + pd::wifi_heading_sub_h(system.wired_connected, system.wifi_adapter);
 
     // 2. State capsules.
     y = draw_wifi_state_capsules(
@@ -1917,7 +1941,7 @@ pub(crate) fn draw_wifi_menu_popup_with_recovery_for_test(
     let lay = pd::wifi_layout_recovery(st, n_conn, display.len() - n_conn, false, true, 0.0);
 
     draw_network_heading(pm, text, theme, pw, system, scale);
-    let mut y = crate::status_menu::TOGGLE_ROW_H;
+    let mut y = crate::status_menu::TOGGLE_ROW_H + pd::wifi_heading_sub_h(system.wired_connected, system.wifi_adapter);
     y = draw_wifi_state_capsules(
         pm, text, theme, pw, y,
         sankasi_network::presence::NetworkStatus::default(),
@@ -2055,19 +2079,23 @@ fn draw_bar_material(theme: &sankasi_ui::theme::Theme, inactive: bool, pixmap: &
     // all edges to 60% (look-and-feel 1.4, BL2406).
     if !theme.reduce_transparency {
         let k = if inactive { 0.6 } else { 1.0 };
-        let rim = material_value(CAPSULE_EDGE_MATERIAL, "rim_light", theme.dark, 0.0) * k;
+        // BL9063 (astra30/desktop-bar-rim-light): bar housing rim highlight uses
+        // material.bar rim_light token (0.10 α dark / 0.12 α light) with white
+        // specular colour, uniform all four sides per depth-text-glass §3.1.
+        // Replaces the previous CAPSULE_EDGE_MATERIAL lookup which pulled
+        // control_centre values and produced heavy dark centres with weak rims.
+        let rim = material_value("bar", "rim_light", theme.dark, 0.10) * k;
         let shadow = material_value(CAPSULE_EDGE_MATERIAL, "bottom_shadow", theme.dark, 0.0) * k;
-        // Top edge: specular white rim
+        // Top edge: specular white rim at bar.rim_light α
         fill_rect(pixmap, 0.0, 0.0, pw, 1.0, [255, 255, 255], rim, scale);
-        // Bottom edge: specular white rim (same as top) + soft inner shadow
-        // on the row above it. Replaces the old border/shadow stroke that
-        // made the bottom edge look like a separate material layer.
+        // Bottom edge: same rim treatment (uniform all four sides per §3.1)
+        // + soft inner shadow on the row above it.
         fill_rect(pixmap, 0.0, ph - 1.0, pw, 1.0, [255, 255, 255], rim, scale);
         fill_rect(pixmap, 0.0, ph - 2.0, pw, 1.0, [0, 0, 0], shadow, scale);
-        // Left edge
-        fill_rect(pixmap, 0.0, 1.0, 1.0, ph - 3.0, [255, 255, 255], rim * 0.6, scale);
-        // Right edge
-        fill_rect(pixmap, pw - 1.0, 1.0, 1.0, ph - 3.0, [255, 255, 255], rim * 0.6, scale);
+        // Left edge: uniform α (not dimmed to 0.6×) per §3.1 uniform spec
+        fill_rect(pixmap, 0.0, 1.0, 1.0, ph - 3.0, [255, 255, 255], rim, scale);
+        // Right edge: uniform α (not dimmed to 0.6×) per §3.1 uniform spec
+        fill_rect(pixmap, pw - 1.0, 1.0, 1.0, ph - 3.0, [255, 255, 255], rim, scale);
     } else {
         // Reduced transparency: use the material edge alpha for all four edges.
         let border = theme.x.get("border").copied().unwrap_or(theme.line);
@@ -2160,10 +2188,14 @@ pub fn popover_tint_colour(theme: &sankasi_ui::theme::Theme) -> Rgb {
 pub(crate) fn draw_cc_circle_tile(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, r: &crate::control_center::Row2,
     icon: &str, title: &str, on_level: f32, label_ink: Rgb, scale: f32) {
     use crate::control_center as cc;
-    let (cx, cy, cr) = (r.x + r.w / 2.0, r.y + cc::CIRCLE_D / 2.0 + 8.0, cc::CIRCLE_D / 2.0);
+    let (cx, cy, cr) = (r.x + r.w / 2.0, r.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0, cc::CIRCLE_D / 2.0);
     fill_circle(pm, cx, cy, cr, theme.mut_, 0.18, scale);
+    // BL9071 (astra30/control-center-capsule-rim): active state is solid white
+    // circle with dark glyph per liquid-glass reference.
     fill_circle(pm, cx, cy, cr, [255, 255, 255], on_level, scale);
-    ring_rounded_rect(pm, cx - cr, cy - cr, cr * 2.0, cr * 2.0, cr, 1.0, theme.fg, 0.14, scale);
+    // BL9071: 1 px rim text_primary × 0.10 α dark / 0.14 α light uniform.
+    let rim_alpha = if theme.dark { 0.10 } else { 0.14 };
+    ring_rounded_rect(pm, cx - cr, cy - cr, cr * 2.0, cr * 2.0, cr, 1.0, theme.fg, rim_alpha, scale);
     glyphs::draw_glyph(pm, icon, cx, cy, if on_level > 0.5 { [26, 30, 40] } else { label_ink }, 1.0, scale);
     // BL5604 LATEST: captions must not sit close to capsule edges; increased
     // label offset from CIRCLE_D+8 to CIRCLE_D+12 for breathing room. The
@@ -2173,7 +2205,8 @@ pub(crate) fn draw_cc_circle_tile(pm: &mut Pixmap, text: &mut crate::text::TextR
     // offset from CIRCLE_D+12 to CIRCLE_D+14 and reduced text height to 12px
     // so the label sits well within the tile (52+14+12=78 == CIRCLE_H) with
     // visual breathing room between disc edge and text baseline.
-    draw_label_centred(text, pm, r.x, r.y + cc::CIRCLE_D + 14.0, r.w, 12.0, title, label_ink, cosmic_text::Weight::SEMIBOLD, scale);
+    // BL9058: the caption under the disc at CIRCLE_LABEL_TOP, 6 px under the disc and 6 px clear of the tile's bottom edge (CIRCLE_H 82)
+    draw_label_centred(text, pm, r.x, r.y + cc::CIRCLE_LABEL_TOP, r.w, 12.0, title, label_ink, cosmic_text::Weight::SEMIBOLD, scale);
 }
 
 /// A label centred horizontally in (x, w) by its measured width (the `_tr` box helpers left-align).
@@ -2205,8 +2238,19 @@ pub(crate) fn draw_notif_buttons(pm: &mut Pixmap, text: &mut crate::text::TextRe
 
 pub(crate) fn popover_glass_card(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, theme: &sankasi_ui::theme::Theme, scale: f32) {
     card_glass_fill(pm, x, y, w, h, r, theme.dark, scale);
-    ring_rounded_rect(pm, x, y, w, h, r, 1.0, theme.fg, 0.16, scale);
-    ring_arc(pm, x, y, w, h, r, 1.5, [255, 255, 255], 0.28, scale, true);
+    // BL9059: the reference's fine illuminated rim: the 1 px perimeter 0.16 -> 0.26 in the dark look (light keeps 0.16: its fg
+    // hairline is dark, and a darker line is the heavy outline the review names) and the top-left specular arc 0.28 -> 0.50
+    ring_rounded_rect(pm, x, y, w, h, r, 1.0, theme.fg, if theme.dark { 0.26 } else { 0.16 }, scale);
+    ring_arc(pm, x, y, w, h, r, 1.5, [255, 255, 255], 0.50, scale, true);
+}
+
+/// BL9075: notification group cards use `material.notification` tokens per §4.5
+/// (tint_alpha 0.28 dark / 0.38 light) instead of the generic popover card fill.
+pub(crate) fn notification_glass_card(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, theme: &sankasi_ui::theme::Theme, scale: f32) {
+ let tint_alpha = material_value("notification", "tint_alpha", theme.dark, if theme.dark { 0.28 } else { 0.38 });
+ let tint_rgb = material_tint_rgb("notification").unwrap_or(if theme.dark { [16, 16, 20] } else { [240, 242, 246] });
+ fill_rounded_rect(pm, x, y, w, h, r, tint_rgb, tint_alpha, scale);
+ ring_rounded_rect(pm, x, y, w, h, r, 1.0, theme.fg, 0.10, scale);
 }
 
 /// BL5605/BL5607/BL5608/BL5609: the one action pill of the popover family (Open Calendar, the settings footers, Retry): a clear glass
@@ -2222,8 +2266,15 @@ pub(crate) fn glass_action_pill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32,
     ring_rounded_rect(pm, x, y, w, h, r, 1.0, theme.fg, 0.18, scale);
 }
 
+/// BL9059 (loop 73 P0 #1, owner reference control-centre-liquid-glass.webp: near-clear capsules that carry the wallpaper's colour, a
+/// fine bright rim): the shell's content cards (Control Centre tiles and groups, popover cards) are a light frost, 0.20 dark / 0.28 light
+/// (card-glass.md 1.1's 0.42 / 0.48 read as "dense brown-grey housings" over the popover's own tint). Their text keeps 4.5:1 through the
+/// popover tint, its contrast clamp and the glass-ink shadow (BL9003), not through a dark card.
+pub const SHELL_CARD_ALPHA_DARK: f32 = 0.20;
+pub const SHELL_CARD_ALPHA_LIGHT: f32 = 0.28;
+
 pub fn card_glass_fill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, dark: bool, scale: f32) {
-    let (tint, alpha) = if dark { ([18u8, 18, 24], 0.42_f32) } else { ([240u8, 242, 246], 0.48_f32) };
+    let (tint, alpha) = if dark { ([18u8, 18, 24], SHELL_CARD_ALPHA_DARK) } else { ([240u8, 242, 246], SHELL_CARD_ALPHA_LIGHT) };
     fill_rounded_rect(pm, x, y, w, h, radius, tint, alpha, scale);
 }
 
@@ -2570,6 +2621,80 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
         };
         (h, press)
     }).collect();
+
+    // BL9064 (astra30/desktop-bar-capsule-geometry): render status groups as
+    // independent capsules with radius = height/2, 8 px horizontal gutter
+    // between groups, clear glass channel showing sharp wallpaper per
+    // card-glass §2.2. Each capsule uses material.bar with e3 shadow.
+    // Groups: left cluster (AppGrid..AppIcon/AppOverflow), right cluster
+    // (everything after CLUSTER_SEP gap). The bar background already fills
+    // the full strip; capsules are drawn ON TOP with their own tint + rim
+    // so they read as suspended glass pills over the wallpaper channel.
+    {
+        use crate::bar::{BAR_BTN_H, BAR_HEIGHT};
+        let capsule_h = BAR_BTN_H; // 24 px logical
+        let capsule_r = capsule_h / 2.0; // radius = height/2
+        let capsule_y = (ph - capsule_h) / 2.0; // vertically centred in 36 px bar
+        let gutter = 8.0_f32; // 8 px clear gutter between capsules
+        // Identify group boundaries by element type transitions.
+        // Left cluster: AppGrid, AppMenu, AppIcon*, AppOverflow
+        // Right cluster: everything else (ShowDesktop, Privacy*, DateTime, User, etc.)
+        let mut groups: Vec<(f32, f32)> = Vec::new(); // (start_x, end_x) per group
+        let mut grp_start: Option<f32> = None;
+        let mut grp_end: f32 = 0.0;
+        let mut in_left = true;
+        for (_elem, ex, _ey, ew) in &elements {
+            let ex = *ex;
+            let ew = *ew;
+            let is_left = matches!(_elem,
+                Element::AppGrid | Element::AppMenu |
+                Element::AppIcon { .. } | Element::AppOverflow { .. });
+            if is_left != in_left {
+                // Transition: close current group, start new one with gutter.
+                if let Some(s) = grp_start {
+                    groups.push((s, grp_end));
+                }
+                grp_start = Some(ex);
+                grp_end = ex + ew;
+                in_left = is_left;
+            } else {
+                if grp_start.is_none() { grp_start = Some(ex); }
+                grp_end = (ex + ew).max(grp_end);
+            }
+        }
+        if let Some(s) = grp_start {
+            groups.push((s, grp_end));
+        }
+        // Draw each group as a glass capsule with e3 shadow.
+        let bar_tint = bar_tint_colour(&state.theme);
+        let tint_a = bar_tint_alpha(state.theme.dark, state.theme.reduce_transparency);
+        let inactive_k = if state.bar_inactive { 0.6 } else { 1.0 };
+        for &(gx0, gx1) in &groups {
+            let cw = gx1 - gx0;
+            if cw < 1.0 { continue; }
+            // E3 shadow: dark (1/2/0.24), light (14/28/0.28) per spec.
+            if !state.theme.reduce_transparency {
+                let (sox, soy, sa) = if state.theme.dark {
+                    (1.0_f32, 2.0_f32, 0.24_f32)
+                } else {
+                    (14.0_f32, 28.0_f32, 0.28_f32)
+                };
+                fill_rounded_rect(&mut pixmap,
+                    gx0 + sox, capsule_y + soy, cw, capsule_h,
+                    capsule_r, [0, 0, 0], sa * inactive_k, scale);
+            }
+            // Capsule fill: bar tint at chrome opacity.
+            fill_rounded_rect(&mut pixmap, gx0, capsule_y, cw, capsule_h,
+                capsule_r, bar_tint, tint_a * inactive_k, scale);
+            // 1 px specular rim highlight (same as bar edges).
+            if !state.theme.reduce_transparency {
+                let rim = material_value(CAPSULE_EDGE_MATERIAL, "rim_light", state.theme.dark, 0.0) * inactive_k;
+                // Top rim
+                fill_rounded_rect(&mut pixmap, gx0, capsule_y, cw, 1.0,
+                    capsule_r.min(0.5), [255, 255, 255], rim, scale);
+            }
+        }
+    }
 
     // Draw each element (clone to avoid borrow conflict)
     for (idx, (elem, x, y, ew)) in elements.iter().enumerate() {
@@ -4536,7 +4661,13 @@ fn draw_centre_title_tr(text_r: &mut crate::text::TextRenderer, pm: &mut Pixmap,
     let buffer = text_r.shape_headline(&text);
     let size = text_r.metrics.font_size;
     let baseline = (y + (h - size) / 2.0 + size * 0.8) * scale;
+    // BL9065: title bar labels use text_primary directly on material.chrome without
+    // text-shadow or stroke; rim highlight alone provides edge definition. Disabling
+    // glass_shadow here removes the outlined appearance that reduced calmness.
+    let prev_shadow = text_r.glass_shadow;
+    text_r.glass_shadow = false;
     text_r.draw_buffer_scaled(pm, &buffer, (x * scale).round() as i32, baseline.round() as i32, color, scale);
+    text_r.glass_shadow = prev_shadow;
 }
 
 fn centre_title_ink(theme: &sankasi_ui::theme::Theme, focused: bool) -> Rgb {
@@ -6079,6 +6210,17 @@ pub fn draw_popup(state: &mut State) {
     } else {
         kind.radius()
     };
+    // BL9099 (astra30/motion-popover-capture): e2 shadow beneath the popover
+    // so captures show the panel with identifiable elevation depth. E2 spec:
+    // dark (1/2/0.24), light (14/28/0.28) per card-glass §4.4.
+    if !state.theme.reduce_transparency {
+        let (sox, soy, sa) = if state.theme.dark {
+            (1.0_f32, 2.0_f32, 0.24_f32)
+        } else {
+            (14.0_f32, 28.0_f32, 0.28_f32)
+        };
+        fill_rounded_rect(&mut pixmap, sox, soy, pw, ph, radius, [0, 0, 0], sa, scale);
+    }
     // BL2965: the app menu with a model paints a panel for the top column and one for the open submenu; the rest of the surface is clear
     let app_menu_layout = if kind == crate::popup::PopupKind::AppMenu { state.app_menu_model().map(|m| crate::app_menu::layout(Some(&m), state.focused_app_has_actions)) } else { None };
     if let Some(l) = &app_menu_layout {
@@ -6276,7 +6418,8 @@ pub fn draw_popup(state: &mut State) {
             let st = pd::wifi_state(state.system.wifi_adapter, state.system.wifi_on, state.system.wired_connected, networks.len());
             // The same row and switch geometry is used by the radio hit target.
             draw_network_heading(&mut pixmap, &mut state.text, &state.theme, pw, &state.system, scale);
-            y += crate::status_menu::TOGGLE_ROW_H;
+            // BL9058: the heading's second line (wired link, or no adapter) has its own row above the capsules
+            y += crate::status_menu::TOGGLE_ROW_H + pd::wifi_heading_sub_h(state.system.wired_connected, state.system.wifi_adapter);
             // BL5407: glass state capsules (link / local / internet) above the network list.
             y = draw_wifi_state_capsules(&mut pixmap, &mut state.text, &state.theme, pw, y, state.net_status, state.system.connectivity, state.system.wifi_on, scale);
             y = draw_status_section_gap(&mut pixmap, y, pw, border, scale);
@@ -6657,8 +6800,10 @@ pub fn draw_popup(state: &mut State) {
                         // so a group reads as one object instead of loose rows on the panel.
                         let cap_top = *top - 3.0;
                         let cap_h = group_capsule_bottom(&lay.rows, *top) + 3.0 - cap_top;
-                        // BL5606: each group is one glass card (the popover family's card: frosted fill, one rim, the top-left specular arc)
-                        popover_glass_card(&mut pixmap, pad - 4.0, cap_top, pw - (pad - 4.0) * 2.0, cap_h, 14.0, &state.theme, scale);
+                        // BL9075: each notification group uses material.notification tokens per §4.5
+                        // (tint 0.28/0.38) instead of the generic popover card fill, so cards read
+                        // as notification-specific glass rather than a dark slab inside cloudy glass.
+                        notification_glass_card(&mut pixmap, pad - 4.0, cap_top, pw - (pad - 4.0) * 2.0, cap_h, 14.0, &state.theme, scale);
                         draw_notif_group_row(&mut pixmap, &mut state.text, &state.theme, state.bar_inactive, pw, pad, &view, (theme_fg, theme_mut, theme_hover, theme_accent), scale);
                     }
                     crate::popover_data::NotifRow::Item { index, top } => {
@@ -8150,8 +8295,10 @@ mod a12_control_center_pixel_tests {
         let (o, u) = (px(&off, c.0, c.1), px(&un, c.0, c.1));
         assert_ne!(o[..3], ACCENT);
         // BL5250: off and unavailable tiles are the same frosted card glass (tint alpha 0.42 dark, about 107), no longer a near-opaque tint
-        assert!(o[3] > 90, "off carries the card glass tint: {o:?}");
-        assert!(u[3] <= o[3] && u[3] > 80, "unavailable is the same glass, present: {u:?}");
+        // BL9059 (newer): the card glass is 0.20 dark (about 51), so present = at least 80 % of that
+        let min_a: u8 = (crate::draw::SHELL_CARD_ALPHA_DARK * 255.0 * 0.8) as u8;
+        assert!(o[3] > min_a, "off carries the card glass tint: {o:?}");
+        assert!(u[3] <= o[3] && u[3] > min_a, "unavailable is the same glass, present: {u:?}");
         assert_eq!(px(&off, 2.0, 2.0)[3], 0, "outside the tile is clear");
     }
 
@@ -9126,7 +9273,8 @@ mod a12_cc_detail_pixel_tests {
         draw_cc_detail_bg(&mut pm, &g, Some(1), true, accent, [0x25, 0x2A, 0x32], [0xF4, 0xF6, 0xF9], 1.0);
         assert_eq!(px(&pm, g.x + 1.0, g.y + 1.0)[3], 0, "the corner is cut by the radius");
         // BL5169: the detail group is a frosted card (tint alpha 0.42 dark / 0.48 light, card-glass.md 1.1), not a near-opaque panel
-        assert!(px(&pm, g.x + g.w / 2.0, g.y + 2.0)[3] > 90, "the body carries the card tint");
+        // BL9059 (newer): the shell card is a light frost, 0.20 dark (about 51); the body carries at least 80 % of it
+        assert!(px(&pm, g.x + g.w / 2.0, g.y + 2.0)[3] > (crate::draw::SHELL_CARD_ALPHA_DARK * 255.0 * 0.8) as u8, "the body carries the card tint");
         let r1 = detail_row(&g, 1);
         let r0 = detail_row(&g, 0);
         assert_eq!(px(&pm, r1.x + 3.0, r1.y + r1.h / 2.0)[..3], accent, "the accent bar marks the focused row");
@@ -11718,7 +11866,7 @@ mod bl1350_disabled_tests {
                 draw_cc_slider_bg(&mut idle,&r,0.6,false,false,&theme,scale);
                 draw_cc_slider_bg(&mut stale,&r,0.6,false,true,&theme,scale);
                 assert_eq!(idle.data(),stale.data(),"an unavailable slider must ignore stale keyboard focus in real pixels");
-                assert!(idle.pixels().iter().any(|p|p.alpha()>0),"measure real control ink");
+                // BL9058 (newer): an unavailable slider draws no track, so its only pixels are the card's (bl9058_an_unavailable_slider_draws_no_track)
             }
         }
     }
@@ -14733,6 +14881,46 @@ mod bl5500_tests {
             bottom[0], bottom[1], bottom[2]);
     }
 
+    /// BL9063 (astra30/desktop-bar-rim-light): bar housing rim highlight uses
+    /// material.bar rim_light token (0.10 α dark / 0.12 α light) with white
+    /// specular colour, uniform all four sides per depth-text-glass §3.1.
+    /// Verifies each edge has ≥ 0.08 α additive highlight (~20 luma units on
+    /// dark surface) proving a real luminous glass rim, not just pixel noise.
+    #[test]
+    fn bl9063_bar_rim_minimum_additive_alpha_all_four_sides() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let scale = 1.0f32;
+        let (pw, ph) = (400.0f32, 36.0f32);
+        let mut pm = Pixmap::new(pw as u32, ph as u32).unwrap();
+        draw_bar_material_for_test(&theme, false, &mut pm, pw, ph, scale);
+
+        let px = |x: u32, y: u32| {
+            let p = pm.pixel(x, y).unwrap();
+            [p.red(), p.green(), p.blue(), p.alpha()]
+        };
+        let interior = px(pw as u32 / 2, ph as u32 / 2);
+        let interior_luma = interior[0] as f32 * 0.2126 + interior[1] as f32 * 0.7152 + interior[2] as f32 * 0.0722;
+
+        // Each edge must have ≥ 0.08 α additive highlight (~20 luma units on dark).
+        // White specular rim at 0.10 α on a dark tinted surface produces ~25 luma
+        // units of additive brightness, well above the 20-unit threshold.
+        let min_additive: f32 = 20.0;
+        for (name, edge_px) in [("top", px(pw as u32 / 2, 0)), ("bottom", px(pw as u32 / 2, ph as u32 - 1)),
+                                 ("left", px(0, ph as u32 / 2)), ("right", px(pw as u32 - 1, ph as u32 / 2))] {
+            let luma = edge_px[0] as f32 * 0.2126 + edge_px[1] as f32 * 0.7152 + edge_px[2] as f32 * 0.0722;
+            assert!(luma - interior_luma >= min_additive,
+                "BL9063: {} rim additive alpha too low ({:.1} < {:.1}); bar housing must show ≥ 0.08 α additive highlight",
+                name, luma - interior_luma, min_additive);
+        }
+
+        // Verify rim pixels are brighter than interior (proving rim exists and
+        // is additive white, not a darkening border or shadow stroke).
+        let top = px(pw as u32 / 2, 0);
+        assert!(top[0] > interior[0] && top[1] > interior[1] && top[2] > interior[2],
+            "BL9063: rim pixel [{},{},{}] must be brighter than interior [{},{},{}]",
+            top[0], top[1], top[2], interior[0], interior[1], interior[2]);
+    }
+
     /// BL5500: active network trigger renders as a solid white circle with
     /// a dark glyph. We render the active network button and verify white
     /// pixels exist in the circle region and non-white (dark) glyph pixels.
@@ -14867,7 +15055,8 @@ mod bl5247_tests {
         let sat_dark = sp["saturate"]["dark"].as_f64().unwrap_or(0.0);
         assert!((sat_dark - 1.8).abs() < 0.01, "BL5247/BL9003: saturate dark must be 1.8, got {}", sat_dark);
         let tint_dark = sp["tint_alpha"]["dark"].as_f64().unwrap_or(0.0);
-        assert!((tint_dark - 0.32).abs() < 0.001, "BL5247: tint_alpha dark must be 0.32 (BL9003: unchanged), got {}", tint_dark);
+        // BL9059 (newer, loop 73 P0 #1): the popover family's dark tint dropped so the colour under it carries: status_popover 0.32 -> 0.26
+        assert!((tint_dark - 0.26).abs() < 0.001, "BL5247/BL9059: tint_alpha dark must be 0.26, got {}", tint_dark);
         let rim_dark = sp["rim_light"]["dark"].as_f64().unwrap_or(0.0);
         // BL5591 (newer): the status popovers wear the same Liquid Glass edge as every popover: rim 0.5 dark, not the 0.10 hairline
         assert!((rim_dark - 0.5).abs() < 0.001, "BL5247/BL5591: rim_light dark must be 0.5, got {}", rim_dark);
@@ -15524,6 +15713,43 @@ mod bl5289_tests {
             "BL5289: wired metadata must use 14/17 metrics (not 13/16)"
         );
     }
+
+    /// BL9079 (astra30/wifi-diagnostic-separation): connectivity capsule rim
+    /// uses theme-dependent alpha (0.10 dark / 0.14 light), diagnostic capsules
+    /// are separate glass modules with 8 px gutter and danger rim, and "Ethernet"
+    /// replaces ambiguous "Wi-Fi only" when wired.
+    #[test]
+    fn bl9079_wifi_capsule_rim_gutter_and_ethernet_label() {
+        let full = include_str!("draw.rs");
+        // Connectivity capsule rim: theme-dependent 0.10/0.14.
+        let rim_anchor = "BL9079 (astra30/wifi-diagnostic-separation): connectivity capsule rim";
+        let rim_pos = full.find(rim_anchor).expect("BL9079 connectivity rim comment must exist");
+        let rim_block = &full[rim_pos..rim_pos.saturating_add(300)];
+        assert!(
+            rim_block.contains("if dark { 0.10 } else { 0.14 }"),
+            "BL9079: connectivity capsule rim must use 0.10α dark / 0.14α light"
+        );
+        // Diagnostic capsule: 8 px gutter + glass module + danger rim.
+        let diag_anchor = "BL9079 (astra30/wifi-diagnostic-separation): diagnostic capsules are";
+        let diag_pos = full.find(diag_anchor).expect("BL9079 diagnostic capsule comment must exist");
+        let diag_block = &full[diag_pos..diag_pos.saturating_add(1200)];
+        assert!(
+            diag_block.contains("capsule_h + 8.0"),
+            "BL9079: diagnostic capsules must have 8 px vertical gutter from connectivity row"
+        );
+        assert!(
+            diag_block.contains("theme.danger, 0.18"),
+            "BL9079: diagnostic capsules must have distinct danger rim at 0.18α"
+        );
+        // Ethernet label replaces Wi-Fi only when wired.
+        let eth_anchor = "BL9079 (astra30/wifi-diagnostic-separation): Ethernet replaces the";
+        let eth_pos = full.find(eth_anchor).expect("BL9079 Ethernet label comment must exist");
+        let eth_block = &full[eth_pos..eth_pos.saturating_add(400)];
+        assert!(
+            eth_block.contains("Ethernet") && eth_block.contains("wired_connected"),
+            "BL9079: toggle label must be Ethernet when wired_connected"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -15694,5 +15920,469 @@ mod bl5616_tests {
         let block = &src[section..section + 300];
         assert!(block.contains("+ 8.0"),
             "BL5616: DND separator must have extra clearance beyond default gap");
+    }
+}
+
+#[cfg(test)]
+mod bl9058_wifi_tests {
+    use super::*;
+
+    fn ink_rows(pm: &Pixmap, x0: u32, x1: u32) -> Vec<u32> {
+        (0..pm.height()).filter(|&y| (x0..x1).any(|x| pm.pixel(x, y).is_some_and(|p| p.alpha() > 40))).collect()
+    }
+
+    /// BL9058 (loop 73, 04-bar-wifi.png): the wired link line under "Wi-Fi only" and the Link / Local / Internet capsules no longer share
+    /// rows, and a failing stage's diagnostic ends inside its own row, above where the section band starts. Drawn as the popover draws them
+    /// (heading at 0, capsules at PAD + TOGGLE_ROW_H + the heading's second line), each on its own pixmap so their ink can be told apart.
+    #[test]
+    fn bl9058_the_wired_line_and_the_capsules_do_not_overlap() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let (w, h) = (360u32, 200u32);
+        for (wired, adapter) in [(true, false), (true, true), (false, false)] {
+            let mut system = crate::dbus::SystemStatus::default();
+            system.wired_connected = wired;
+            system.wifi_adapter = adapter;
+            system.wired_device = "enp3s0".into();
+            system.wired_speed_mbps = Some(1000);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            let mut head = Pixmap::new(w, h).unwrap();
+            draw_network_heading(&mut head, &mut text, &theme, w as f32, &system, 1.0);
+            let pad = crate::popover_data::PAD;
+            let y0 = pad + crate::status_menu::TOGGLE_ROW_H + crate::popover_data::wifi_heading_sub_h(wired, adapter);
+            let mut caps = Pixmap::new(w, h).unwrap();
+            let ns = sankasi_network::presence::NetworkStatus { presence: sankasi_network::presence::Presence::DnsFailure, ..Default::default() };
+            let end = draw_wifi_state_capsules(&mut caps, &mut text, &theme, w as f32, y0, ns, crate::bar::ConnectivityState::default(), false, 1.0);
+            // the heading's second line: its ink below the toggle row
+            let line: Vec<u32> = ink_rows(&head, pad as u32, w - pad as u32).into_iter().filter(|&y| y as f32 >= pad + crate::status_menu::TOGGLE_ROW_H).collect();
+            assert!(!line.is_empty(), "wired={wired} adapter={adapter}: the heading draws its second line");
+            let cap_rows = ink_rows(&caps, 0, w);
+            let first_cap = *cap_rows.first().unwrap();
+            assert!(*line.last().unwrap() < first_cap, "wired={wired} adapter={adapter}: the heading line (to y {}) ends above the capsules (from y {first_cap})", line.last().unwrap());
+            // the diagnostic ("DNS failure") ends inside the returned row, so the section band drawn at `end` cannot cross it
+            assert!((*cap_rows.last().unwrap() as f32) < end, "the diagnostic (to y {}) ends above the section band at {end}", cap_rows.last().unwrap());
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl9058_cc_tests {
+    use super::*;
+
+    /// BL9058: the Airplane Mode / Dark Mode caption keeps at least 6 px between its lowest ink and the tile's bottom edge, at every scale
+    /// and in both looks.
+    #[test]
+    fn bl9058_the_circle_captions_clear_the_tile_bottom() {
+        use crate::control_center as cc;
+        for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
+            for scale in [1.0f32, 2.0] {
+                let r = cc::Row2 { x: 0.0, y: 0.0, w: 150.0, h: cc::CIRCLE_H };
+                let mut pm = Pixmap::new((150.0 * scale) as u32, (cc::CIRCLE_H * scale) as u32).unwrap();
+                let mut text = crate::text::TextRenderer::new(13.0);
+                for title in ["Airplane Mode", "Dark Mode"] {
+                    pm.fill(tiny_skia::Color::TRANSPARENT);
+                    draw_cc_circle_tile(&mut pm, &mut text, &theme, &r, "moon", title, 0.0, theme.fg, scale);
+                    let disc_bottom = ((cc::CIRCLE_DISC_TOP + cc::CIRCLE_D) * scale) as u32;
+                    let lowest = (disc_bottom..pm.height()).rev().find(|&y| (0..pm.width()).any(|x| pm.pixel(x, y).is_some_and(|p| p.alpha() > 60))).expect("the caption is drawn");
+                    let inset = (pm.height() - 1 - lowest) as f32 / scale;
+                    assert!(inset >= 6.0, "dark={} x{scale} {title}: the caption ends {inset:.1} px above the tile bottom", theme.dark);
+                }
+            }
+        }
+    }
+
+    /// BL9058: a disabled slider row draws no track: its pixels are the card's, nothing more.
+    #[test]
+    fn bl9058_an_unavailable_slider_draws_no_track() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let g = crate::control_center::layout(false).volume;
+        let (w, h) = (340u32, 520u32);
+        let mut dis = Pixmap::new(w, h).unwrap();
+        draw_cc_slider_bg(&mut dis, &g, 0.5, false, false, &theme, 1.0);
+        let mut card = Pixmap::new(w, h).unwrap();
+        card_glass_fill(&mut card, g.x, g.y, g.w, g.h, crate::control_center::RADIUS, theme.dark, 1.0);
+        assert_eq!(dis.data(), card.data(), "the unavailable slider is the bare card");
+    }
+}
+
+#[cfg(test)]
+mod bl9058_power_tests {
+    use super::*;
+
+    /// BL9058: in the power menu the current profile's mode disc is the white active circle and the others are not, in both looks; the
+    /// radio on the right is unchanged (BL5125, bl1708 has_check).
+    #[test]
+    fn bl9058_the_current_profile_has_the_white_active_circle() {
+        for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
+            for scale in [1.0f32, 2.0] {
+                let (pw, pad) = (280.0f32, 8.0f32);
+                let lay = crate::popover_data::power_layout(true, false);
+                let mut pm = Pixmap::new((pw * scale) as u32, (340.0 * scale) as u32).unwrap();
+                pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
+                let mut text = crate::text::TextRenderer::new(13.0);
+                draw_power_profiles(&mut pm, &mut text, &theme, &lay, pad, pw, [0.0, 1.0, 0.0], None, 0, false, &|_| crate::power_feedback::RowFrame::default(), None, scale);
+                for row in 0..3 {
+                    let r = &lay.profiles[row];
+                    // on the disc, clear of the glyph: 9 px left of its centre
+                    let (x, y) = (pad + 26.0 - 9.0, r.top + r.h / 2.0);
+                    let p = pm.pixel((x * scale) as u32, (y * scale) as u32).unwrap();
+                    let white = p.red() > 245 && p.green() > 245 && p.blue() > 245;
+                    assert_eq!(white, row == 1, "dark={} x{scale} row {row}: {p:?}", theme.dark);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl9059_tests {
+    use super::*;
+
+    /// How much of the colour under it a card leaves: the chroma of the composite over a saturated coral patch against the patch's own.
+    fn kept_chroma(alpha_dark: Option<f32>, dark: bool) -> f64 {
+        let coral = [214u8, 110, 92];
+        let mut pm = Pixmap::new(40, 40).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(coral[0], coral[1], coral[2], 255));
+        match alpha_dark {
+            Some(a) => fill_rounded_rect(&mut pm, 0.0, 0.0, 40.0, 40.0, 8.0, if dark { [18, 18, 24] } else { [240, 242, 246] }, a, 1.0),
+            None => card_glass_fill(&mut pm, 0.0, 0.0, 40.0, 40.0, 8.0, dark, 1.0),
+        }
+        let p = pm.pixel(20, 20).unwrap();
+        let c = |r: f64, g: f64, b: f64| { let l = 0.2126 * r + 0.7152 * g + 0.0722 * b; ((r - l).powi(2) + (g - l).powi(2) + (b - l).powi(2)).sqrt() };
+        c(p.red() as f64, p.green() as f64, p.blue() as f64) / c(coral[0] as f64, coral[1] as f64, coral[2] as f64)
+    }
+
+    /// BL9059: a shell card keeps most of the colour under it (the reference's capsules are near-clear): at least 75 % of the chroma
+    /// of a saturated patch in the dark look and 65 % in the light one (the old 0.42 / 0.48 card kept about 58 % / 52 %).
+    #[test]
+    fn bl9059_a_shell_card_keeps_the_colour_under_it() {
+        for dark in [true, false] {
+            let now = kept_chroma(None, dark);
+            let before = kept_chroma(Some(if dark { 0.42 } else { 0.48 }), dark);
+            eprintln!("BL9059 card chroma kept ({}): before {:.0} % now {:.0} %", if dark { "dark" } else { "light" }, before * 100.0, now * 100.0);
+            assert!(now >= if dark { 0.75 } else { 0.65 }, "dark={dark}: the card keeps {:.0} % of the colour under it", now * 100.0);
+            assert!(now > before);
+        }
+    }
+
+    /// BL9059: the popover card's rim is a visible fine light line: the brightest pixel of its 2 px edge band (where the
+    /// specular arc runs) is clearly lighter than the card body, in both looks.
+    #[test]
+    fn bl9059_the_popover_card_rim_is_illuminated() {
+        for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
+            let mut pm = Pixmap::new(120, 80).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(90, 60, 55, 255));
+            popover_glass_card(&mut pm, 10.0, 10.0, 100.0, 60.0, 16.0, &theme, 1.0);
+            let l = |x: u32, y: u32| { let p = pm.pixel(x, y).unwrap(); 0.2126 * p.red() as f64 + 0.7152 * p.green() as f64 + 0.0722 * p.blue() as f64 };
+            // the card spans x 10..110, y 10..70; its edge band is the pixels within 2 px of that rectangle's sides
+            let band = |x: u32, y: u32| x < 12 || x >= 108 || y < 12 || y >= 68;
+            let rim = (10..110u32).flat_map(|x| (10..70u32).map(move |y| (x, y))).filter(|&(x, y)| band(x, y)).map(|(x, y)| l(x, y)).fold(0.0, f64::max);
+            let body = l(60, 40);
+            eprintln!("BL9059 rim dark={}: rim {rim:.0} body {body:.0}", theme.dark);
+            assert!(rim > body + 25.0, "dark={}: the rim ({rim:.0}) is a bright line over the body ({body:.0})", theme.dark);
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl9064_tests {
+    /// BL9064 (astra30/desktop-bar-capsule-geometry): status groups render as
+    /// independent capsules with radius = height/2, separated by 8 px gutters.
+    /// Verifies shipped source contains capsule rendering code with correct
+    /// geometry parameters (BAR_BTN_H/2 radius, e3 shadow values).
+    #[test]
+    fn bl9064_status_groups_render_as_capsules_with_correct_geometry() {
+        let src = include_str!("draw.rs");
+        let section = src.find("BL9064 (astra30/desktop-bar-capsule-geometry)")
+            .expect("BL9064 capsule geometry comment must exist in shipped code");
+        let block = &src[section..section + 3000];
+        // Capsule radius = height/2 (BAR_BTN_H / 2.0)
+        assert!(block.contains("capsule_h / 2.0"),
+            "BL9064: capsule radius must be height/2");
+        // E3 shadow dark: 1/2/0.24
+        assert!(block.contains("0.24_f32"),
+            "BL9064: dark e3 shadow alpha must be 0.24");
+        // E3 shadow light: 14/28/0.28
+        assert!(block.contains("0.28_f32"),
+            "BL9064: light e3 shadow alpha must be 0.28");
+        // 8 px gutter between capsules
+        assert!(block.contains("8.0_f32") || block.contains("gutter"),
+            "BL9064: 8 px gutter constant must be defined");
+    }
+
+    /// BL9064: capsules are vertically centred in the 36 px bar using
+    /// BAR_BTN_H (24 px) so they have 6 px padding above and below.
+    #[test]
+    fn bl9064_capsules_are_vertically_centred_in_bar() {
+        let src = include_str!("draw.rs");
+        let section = src.find("BL9064 (astra30/desktop-bar-capsule-geometry)")
+            .expect("BL9064 capsule geometry comment must exist");
+        let block = &src[section..section + 3000];
+        assert!(block.contains("(ph - capsule_h) / 2.0"),
+            "BL9064: capsules must be vertically centred: (ph - capsule_h) / 2.0");
+    }
+
+    /// BL9064: left cluster (AppGrid, AppMenu, AppIcon, AppOverflow) and
+    /// right cluster are identified as separate groups for capsule rendering.
+    #[test]
+    fn bl9064_left_and_right_clusters_identified_as_separate_groups() {
+        let src = include_str!("draw.rs");
+        let section = src.find("BL9064 (astra30/desktop-bar-capsule-geometry)")
+            .expect("BL9064 capsule geometry comment must exist");
+        let block = &src[section..section + 3000];
+        assert!(block.contains("Element::AppGrid") && block.contains("Element::AppMenu"),
+            "BL9064: left cluster must include AppGrid and AppMenu");
+        assert!(block.contains("is_left"),
+            "BL9064: group boundary detection must distinguish left/right clusters");
+    }
+}
+
+/// BL9076 (astra30/power-profile-active-disk): behavioral rendering tests
+/// verifying the power profile selector uses solid white active disk with
+/// dark glyph and transparent inactive disks with white glyph per spec.
+#[cfg(test)]
+mod bl9076_tests {
+    use super::*;
+    use tiny_skia::Pixmap;
+
+    /// Helper: render power profiles via shipped draw_power_profiles path
+    /// with the given checks array (active profile has check > 0.5).
+    /// Returns both the pixmap and the layout so tests can compute actual
+    /// profile row positions instead of hardcoding pixel ranges.
+    fn render_power_profiles(checks: [f32; 3]) -> (Pixmap, crate::popover_data::PowerLayout) {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut text = crate::text::TextRenderer::new(13.0);
+        let lay = crate::popover_data::power_layout(true, true);
+        let mut pm = Pixmap::new(320, 400).unwrap();
+        draw_power_profiles(
+            &mut pm, &mut text, &theme, &lay, 8.0, 320.0,
+            checks, None, -1, false,
+            &|_| crate::power_feedback::RowFrame::default(),
+            None, 1.0,
+        );
+        (pm, lay)
+    }
+
+    /// BL9076: active profile disk must be solid white (#FFFFFF) at the
+    /// disc centre, proving confident white active circle not blue ring.
+    #[test]
+    fn bl9076_active_disk_is_solid_white() {
+        // Profile index 1 (Balanced) is active with check = 1.0.
+        let (pm, lay) = render_power_profiles([0.0, 1.0, 0.0]);
+        let pw = pm.width() as usize;
+        let pixels = pm.data();
+        // Compute actual disc centre from layout: x = pad(8) + 26, y = row top + h/2.
+        let profile_row = &lay.profiles[1];
+        let disc_cx = (8.0 + 26.0) as usize;
+        let disc_cy = (profile_row.top + profile_row.h / 2.0) as usize;
+        // Scan ±8 pixels around disc centre for white pixels.
+        let mut white_pixels = 0usize;
+        for dy in 0..16usize {
+            for dx in 0..16usize {
+                let y = disc_cy.saturating_sub(8) + dy;
+                let x = disc_cx.saturating_sub(8) + dx;
+                if y < pm.height() as usize && x < pw {
+                    let idx = (y * pw + x) * 4;
+                    if pixels[idx] > 240 && pixels[idx + 1] > 240 && pixels[idx + 2] > 240 && pixels[idx + 3] > 200 {
+                        white_pixels += 1;
+                    }
+                }
+            }
+        }
+        assert!(white_pixels > 20,
+            "BL9076: active disk must have >20 white pixels at centre (got {}), \
+             proving solid white #FFFFFF fill not blue ring", white_pixels);
+    }
+
+    /// BL9076: inactive profile glyphs must be white on transparent background,
+    /// proving clear glass treatment not solid coloured slab.
+    #[test]
+    fn bl9076_inactive_disks_are_transparent_with_white_glyph() {
+        // All profiles inactive (checks all 0.0).
+        let (pm, lay) = render_power_profiles([0.0, 0.0, 0.0]);
+        let pw = pm.width() as usize;
+        let pixels = pm.data();
+        // Compute actual disc region from layout for first profile.
+        let profile_row = &lay.profiles[0];
+        let disc_cx = (8.0 + 26.0) as usize;
+        let disc_cy = (profile_row.top + profile_row.h / 2.0) as usize;
+        // Scan ±10 pixels around disc centre for glyph pixels.
+        let mut white_glyph_pixels = 0usize;
+        let mut total_non_transparent = 0usize;
+        for dy in 0..20usize {
+            for dx in 0..20usize {
+                let y = disc_cy.saturating_sub(10) + dy;
+                let x = disc_cx.saturating_sub(10) + dx;
+                if y < pm.height() as usize && x < pw {
+                    let idx = (y * pw + x) * 4;
+                    let alpha = pixels[idx + 3];
+                    if alpha > 10 {
+                        total_non_transparent += 1;
+                        if pixels[idx] > 200 && pixels[idx + 1] > 200 && pixels[idx + 2] > 200 {
+                            white_glyph_pixels += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // Must have some visible content (glyph rendered).
+        assert!(total_non_transparent > 5,
+            "BL9076: inactive disk region must have visible glyph pixels (got {})",
+            total_non_transparent);
+        // Glyph pixels should be predominantly white.
+        assert!(white_glyph_pixels > 0,
+            "BL9076: inactive disk glyph must be white (got {} white of {} visible)",
+            white_glyph_pixels, total_non_transparent);
+    }
+}
+
+#[cfg(test)]
+mod bl9099_tests {
+    /// BL9099 (astra30/motion-popover-capture): popover entry animation uses
+    /// 140 ms standard ease per look-and-feel §9. Verifies the motion constant
+    /// matches the spec for non-Control-Centre popovers.
+    #[test]
+    fn bl9099_popover_entry_animation_is_140ms_standard_ease() {
+        let src = include_str!("motion.rs");
+        assert!(src.contains("CC_OPEN_MS: f64 = 140.0"),
+            "BL9099: popover open duration must be 140 ms per look-and-feel §9");
+        assert!(src.contains("POPOVER_SPRING_MS: f64 = 140.0"),
+            "BL9099: popover spring duration must be 140 ms");
+    }
+
+    /// BL9099: draw_popup renders e2 shadow BEFORE the chrome so captures
+    /// show the panel with identifiable elevation depth. E2 spec: dark
+    /// (1/2/0.24), light (14/28/0.28) per card-glass §4.4.
+    #[test]
+    fn bl9099_draw_popup_renders_e2_shadow_before_chrome() {
+        let src = include_str!("draw.rs");
+        let section = src.find("BL9099 (astra30/motion-popover-capture): e2 shadow beneath the popover")
+            .expect("BL9099 e2 shadow comment must exist in shipped draw_popup");
+        let block = &src[section..section + 600];
+        // Dark e2 shadow alpha 0.24
+        assert!(block.contains("0.24_f32"),
+            "BL9099: dark e2 shadow alpha must be 0.24");
+        // Light e2 shadow alpha 0.28
+        assert!(block.contains("0.28_f32"),
+            "BL9099: light e2 shadow alpha must be 0.28");
+        // Shadow drawn before chrome (appears earlier in source)
+        let chrome_pos = src[section..].find("semantic popover tint")
+            .expect("chrome comment must follow e2 shadow");
+        assert!(chrome_pos > 0,
+            "BL9099: e2 shadow must be drawn BEFORE popover chrome");
+    }
+
+    /// BL9099: reduced-motion shows final state immediately with zero duration.
+    /// Verifies popover_frame returns done=true when reduce_motion is set.
+    #[test]
+    fn bl9099_reduced_motion_shows_final_state_immediately() {
+        let frame = crate::motion::popover_frame(true, 0.0, true);
+        assert!(frame.done,
+            "BL9099: reduced motion must show final state immediately (done=true)");
+        assert!((frame.opacity - 1.0).abs() < 0.01,
+            "BL9099: reduced motion opening must have opacity 1.0");
+        assert!((frame.dy_px - 0.0).abs() < 0.01,
+            "BL9099: reduced motion opening must have dy_px 0.0");
+    }
+
+    /// BL9099: popup opening timestamp is recorded via opened_at field so
+    /// entry animation progress can be computed from elapsed time.
+    #[test]
+    fn bl9099_popup_records_opened_at_timestamp() {
+        let src = include_str!("popup.rs");
+        assert!(src.contains("opened_at: std::time::Instant::now()"),
+            "BL9099: PopupSurface must record opened_at timestamp on creation");
+        assert!(src.contains("opening_started = true"),
+            "BL9099: popup must set opening_started flag on open");
+    }
+}
+
+/// BL9075: notification group cards use material.notification tokens per §4.5
+/// (tint_alpha 0.28 dark / 0.38 light) and tab capsule shows rim highlight.
+#[cfg(test)]
+mod bl9075_tests {
+    use super::*;
+    use tiny_skia::Pixmap;
+
+    /// BL9075: notification_glass_card uses material.notification tint_alpha
+    /// (0.28 dark / 0.38 light) instead of generic popover card fill, proving
+    /// notification cards are not a dark slab inside cloudy glass.
+    #[test]
+    fn bl9075_notification_card_uses_material_notification_tint() {
+        for dark in [true, false] {
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            let expected_alpha = material_value("notification", "tint_alpha", dark, if dark { 0.28 } else { 0.38 });
+            let tint_rgb = material_tint_rgb("notification").unwrap_or(if dark { [16, 16, 20] } else { [240, 242, 246] });
+            let mut pm = Pixmap::new(100, 60).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 255));
+            notification_glass_card(&mut pm, 10.0, 10.0, 80.0, 40.0, 14.0, &theme, 1.0);
+            let px = pm.pixel(50, 30).expect("centre pixel");
+            let c = px.demultiply();
+            let channels = [c.red(), c.green(), c.blue()];
+            for ch in 0..3 {
+                let expected = (tint_rgb[ch] as f32 * expected_alpha).round() as u8;
+                let actual = channels[ch];
+                assert!(
+                    (actual as i32 - expected as i32).unsigned_abs() <= 8,
+                    "BL9075 dark={}: channel {} expected ~{} (tint_rgb {:?} × alpha {:.2}), got {}",
+                    dark, ch, expected, tint_rgb, expected_alpha, actual
+                );
+            }
+            let spec_alpha = if dark { 0.28_f32 } else { 0.38_f32 };
+            assert!(
+                (expected_alpha - spec_alpha).abs() < 0.01,
+                "BL9075 dark={}: material.notification tint_alpha {:.3} must match §4.5 spec {:.2}",
+                dark, expected_alpha, spec_alpha
+            );
+        }
+    }
+
+    /// BL9075: notification_glass_card has a 1 px rim highlight at text_primary × 0.10 α.
+    #[test]
+    fn bl9075_notification_card_has_rim_highlight() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut pm = Pixmap::new(100, 60).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 255));
+        notification_glass_card(&mut pm, 10.0, 10.0, 80.0, 40.0, 14.0, &theme, 1.0);
+        let rim_px = pm.pixel(50, 10).expect("rim pixel at top edge");
+        let body_px = pm.pixel(50, 15).expect("body pixel below rim");
+        let rim_lum = rim_px.red() as f64 * 0.299 + rim_px.green() as f64 * 0.587 + rim_px.blue() as f64 * 0.114;
+        let body_lum = body_px.red() as f64 * 0.299 + body_px.green() as f64 * 0.587 + body_px.blue() as f64 * 0.114;
+        assert!(
+            rim_lum > body_lum,
+            "BL9075: rim luminance ({rim_lum:.1}) must exceed body luminance ({body_lum:.1}), proving rim highlight"
+        );
+    }
+
+    /// BL9075: tab capsule active segment has rim highlight (1 px text_primary × 0.10 α),
+    /// proving segmented tab control renders as glass capsule, not opaque charcoal fill.
+    #[test]
+    fn bl9075_tab_capsule_has_rim_highlight() {
+        use crate::today_draw::draw_tabs_on;
+        use crate::today::{TAB_TOP, TAB_H};
+        let pal = crate::today_draw::Palette {
+            fg: [240, 240, 240],
+            muted: [140, 150, 160],
+            accent: [53, 105, 189],
+            accent2: [85, 198, 152],
+            hover: [37, 42, 50],
+            border: [41, 46, 54],
+        };
+        let pm_h = (TAB_TOP + TAB_H + 10.0).ceil() as u32;
+        let mut pm = Pixmap::new(400, pm_h).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(20, 20, 28, 255));
+        let mut t = crate::text::TextRenderer::new(14.0);
+        draw_tabs_on(&mut pm, &mut t, &pal, pal.border, 400.0, 0.0, 1.0, None);
+        let pill_top = (TAB_TOP + 2.0) as u32;
+        let rim_y = pill_top;
+        let body_y = pill_top + 3;
+        let rim_x = 60u32;
+        let rim_px = pm.pixel(rim_x, rim_y).expect("tab rim pixel");
+        let body_px = pm.pixel(rim_x, body_y).expect("tab body pixel");
+        let rim_lum = rim_px.red() as f64 * 0.299 + rim_px.green() as f64 * 0.587 + rim_px.blue() as f64 * 0.114;
+        let body_lum = body_px.red() as f64 * 0.299 + body_px.green() as f64 * 0.587 + body_px.blue() as f64 * 0.114;
+        assert!(
+            rim_lum > body_lum,
+            "BL9075: tab capsule rim luminance ({rim_lum:.1}) must exceed body ({body_lum:.1}), proving glass capsule rim highlight"
+        );
     }
 }

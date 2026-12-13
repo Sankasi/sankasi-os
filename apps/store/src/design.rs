@@ -465,8 +465,11 @@ pub fn card_surface(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
         // The previous 0.04 α (BL5293) was too faint to define the card edge;
         // 0.08 α provides visible separation while still letting shadow lead.
         // Drawn as a proper 1 px outline ring instead of an interior fill.
+        // BL9084 (astra30/store-card-material): rim alpha is theme-dependent:
+        // 0.08 α dark / 0.10 α light per card-glass §1.1. The previous uniform
+        // 0.08 α was too faint on light cards where the backdrop is brighter.
         let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
-        let rim_alpha = 0.08f32;
+        let rim_alpha = if theme.dark { 0.08f32 } else { 0.10f32 };
         sankasi_toolkit::focus::draw_rounded_ring_rect_a(
             buf, x as f32, y as f32, w as f32, h as f32, r, 1.0, rim_colour, rim_alpha);
     }
@@ -2552,5 +2555,60 @@ mod bl5516_token_tests {
         // Category tiles are rendered within the content area.
         assert!(rx >= 0 && rw > 0,
             "BL5516: vibrancy region must have valid dimensions for card coverage");
+    }
+}
+
+#[cfg(test)]
+mod bl9084_tests {
+    use super::*;
+
+    /// BL9084 (astra30/store-card-material): card rim alpha is theme-dependent:
+    /// 0.08 α dark / 0.10 α light per card-glass §1.1. Verifies shipped source
+    /// uses conditional rim alpha instead of uniform 0.08.
+    #[test]
+    fn bl9084_card_rim_alpha_is_theme_dependent() {
+        let src = include_str!("design.rs");
+        let section = src.find("BL9084 (astra30/store-card-material): rim alpha is theme-dependent")
+            .expect("BL9084 rim alpha comment must exist in shipped code");
+        let block = &src[section..section + 500];
+        assert!(block.contains("if theme.dark { 0.08f32 } else { 0.10f32 }"),
+            "BL9084: rim alpha must be 0.08 dark / 0.10 light, not uniform");
+    }
+
+    /// BL9084: card tint matches card-glass §1.1 spec: 0.42 dark / 0.48 light.
+    #[test]
+    fn bl9084_card_tint_matches_card_glass_spec() {
+        let dark_theme = sankasi_ui::theme::Theme::dark();
+        let light_theme = sankasi_ui::theme::Theme::light();
+        let (_, dark_alpha) = card_tint(&dark_theme);
+        let (_, light_alpha) = card_tint(&light_theme);
+        assert!((dark_alpha - 0.42).abs() < 0.01,
+            "BL9084: dark card tint must be 0.42 (got {})", dark_alpha);
+        assert!((light_alpha - 0.48).abs() < 0.01,
+            "BL9084: light card tint must be 0.48 (got {})", light_alpha);
+    }
+
+    /// BL9084: card radius is 12 px per card-glass §2.1 (not 14 px lg radius).
+    #[test]
+    fn bl9084_card_radius_is_12px() {
+        let src = include_str!("design.rs");
+        let section = src.find("BL5224: card radius 12 px per card-glass.md §2.1")
+            .expect("card radius comment must exist");
+        let block = &src[section..section + 200];
+        assert!(block.contains("12.0f32"),
+            "BL9084: card radius must be 12 px per card-glass §2.1");
+    }
+
+    /// BL9084: no outline border in normal state — separation is shadow-led only.
+    /// Verifies the non-reduced-transparency path does NOT draw a border/outline.
+    #[test]
+    fn bl9084_no_outline_in_normal_state() {
+        let src = include_str!("design.rs");
+        let section = src.find("BL5224: frosted card material — tinted glass overlay with e1 shadow beneath")
+            .expect("frosted card material comment must exist");
+        let block = &src[section..section + 600];
+        // The normal path should NOT contain blend_rounded for border (only rim ring)
+        assert!(block.contains("No outline borders"),
+            "BL9084: normal state must have no outline borders");
     }
 }

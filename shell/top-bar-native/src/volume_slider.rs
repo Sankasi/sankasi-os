@@ -6,8 +6,9 @@
 /// confirmed 92 px rendered width against the 200 px spec.
 // BL3930 (design strict review): track is 160 px, popup is 200 px (track + 2×20 pad).
 pub const TRACK_W: f32 = 160.0;
-/// BL4074: the volume popover's width is 240 px (track 200 + 20 px padding each side).
-pub const VOLUME_POPUP_W: f32 = 200.0;
+/// BL9078: the volume popover's width is 280 px minimum to prevent message
+/// wrapping in the no-device recovery card (was 200 px, cramped grey frame).
+pub const VOLUME_POPUP_W: f32 = 280.0;
 /// BL1709: gap between the slider row and the percentage label (the wider layouts; the compact popover has no caption).
 pub const CAPTION_GAP: f32 = 8.0;
 /// BL1814: the compact popover's slider row: the percentage in a right-aligned value slot along its top edge and the 200 px track
@@ -138,11 +139,12 @@ mod bl3546_volume_slider_width_tests {
             "BL3930: TRACK_W must be 160 px per design strict review, got {}", TRACK_W);
     }
 
-    /// BL3930: the volume popover is 200 px wide with the 160 px track centred.
+    /// BL9078: the volume popover is 280 px wide (was 200) to prevent message
+    /// wrapping in the no-device recovery card. Track remains centred.
     #[test]
-    fn bl3930_popup_w_is_200_with_centred_track() {
-        assert!((VOLUME_POPUP_W - 200.0).abs() < f32::EPSILON,
-            "BL3930: VOLUME_POPUP_W must be 200 px, got {}", VOLUME_POPUP_W);
+    fn bl3930_popup_w_is_280_with_centred_track() {
+        assert!((VOLUME_POPUP_W - 280.0).abs() < f32::EPSILON,
+            "BL9078: VOLUME_POPUP_W must be 280 px, got {}", VOLUME_POPUP_W);
         // The track must be centred within the popover.
         let t = volume_track(VOLUME_POPUP_W);
         let expected_x = (VOLUME_POPUP_W - TRACK_W) / 2.0;

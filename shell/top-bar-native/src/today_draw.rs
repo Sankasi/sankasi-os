@@ -370,6 +370,9 @@ pub fn draw_tabs_on(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, trough
         }
     }
     fill_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, pill, 1.0, scale);
+    // BL9075: glass capsule rim highlight on active tab segment — 1 px text_primary × 0.10 α
+    // so the segmented tab control reads as a glass capsule with rim, not opaque charcoal fill.
+    ring_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, 1.0, pal.fg, 0.10, scale);
     let (selected_ink, unselected_ink) = tab_inks(pal);
     for (i, label) in ["Notifications", "Today"].into_iter().enumerate() {
         let lw = width(t, label, 14.0, Weight::MEDIUM);

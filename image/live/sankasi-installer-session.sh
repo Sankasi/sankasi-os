@@ -14,11 +14,12 @@ export PATH
 COMPOSITOR="/usr/bin/sankasi-compositor"
 INSTALLER="/usr/bin/sankasi-installer"
 
-# the journal (stderr) and the console: a QEMU check or a person at the serial line can see where the session is (BL4318)
+# BL9104: log to stderr, serial and the journal only — never to /dev/console. On a simpledrm/efifb-only
+# output the compositor owns the framebuffer; writing text to /dev/console overwrites pixels the
+# compositor just drew and produces the visible garbage outside the installer window. The journal
+# (journalctl -t sankasi-installer-session) and /dev/ttyS0 are the diagnostic channels.
 log() {
     echo "sankasi-installer-session: $*" >&2
-    echo "sankasi-installer-session: $*" > /dev/console 2>/dev/null || true
-    # the serial line a QEMU check reads (the console may be the screen), and the journal
     [ -w /dev/ttyS0 ] && echo "sankasi-installer-session: $*" > /dev/ttyS0 2>/dev/null || true
     logger -t sankasi-installer-session "$*" 2>/dev/null || true
 }
@@ -27,6 +28,20 @@ log() {
 [ -x "$INSTALLER" ] || { log "installer not found at $INSTALLER"; exec /usr/bin/systemctl reboot; }
 
 /usr/bin/plymouth quit 2>/dev/null || true
+
+# BL9104: take the VT (KD_GRAPHICS + KDSKBMODE K_OFF) BEFORE the compositor starts. On a
+# simpledrm/efifb-only output the kernel's VT keyboard handler still delivers keystrokes to
+# the tty — Enter sends SIGINT to the installer (exit 130), and every keypress echoes onto
+# the screen over the graphics. start-session.sh already does this for desktop sessions;
+# the installer session must do it too because greetd starts us as the session leader on
+# this VT and we still own /dev/tty at this point. After setsid (inside the compositor) the
+# ownership is gone and KDSETMODE returns EPERM.
+VT_HELPER="/usr/libexec/sankasi/vt-set-graphics"
+if [ -x "$VT_HELPER" ]; then
+    "$VT_HELPER" || log "vt-set-graphics failed (exit $?), continuing without KD_GRAPHICS/K_OFF"
+else
+    log "vt-set-graphics not found at $VT_HELPER, VT keyboard will not be suppressed"
+fi
 
 export SANKASI_GREETER_MODE=1
 export RUST_LOG="${RUST_LOG:-info,zbus=warn,tracing=warn}"

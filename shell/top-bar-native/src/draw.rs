@@ -43,6 +43,10 @@ mod bl1423_tests;
 #[path = "bl9065_tests.rs"]
 mod bl9065_tests;
 
+#[cfg(test)]
+#[path = "bl9074_tests.rs"]
+mod bl9074_tests;
+
 #[path = "calendar_panel.rs"]
 mod calendar_panel;
 
@@ -786,6 +790,10 @@ pub(crate) fn draw_power_profiles(
         if feedback.pressed {
             ring_rounded_rect(pm, x + 2.0, ry + 2.0, w - 4.0, item_h - 4.0, (rad - 2.0).max(2.0), 1.0, col, 0.45, scale);
         }
+        // BL9158: permanent 1 px rim highlight at text_primary x 0.10 alpha on every
+        // capsule, giving each power profile an illuminated glass edge that reads as
+        // a distinct rim-lit capsule rather than a flat tinted panel.
+        ring_rounded_rect(pm, x, ry, w, item_h, rad, 1.0, theme.fg, 0.10, scale);
         draw_kbd_ring(keyboard && selected == i as i32, theme.fg, pm, x, ry, w, item_h, rad, scale);
         // BL9076 (astra30/power-profile-active-disk): selected profile uses
         // solid white circle (#FFFFFF) with dark glyph in surface token,
@@ -803,18 +811,20 @@ pub(crate) fn draw_power_profiles(
         // Glyph: dark on active white disk, white on inactive glass.
         let glyph_ink = if on > 0.5 { [26, 30, 40] } else { [255, 255, 255] };
         glyphs::draw_glyph(pm, mode_icon(key), ccx, ccy, glyph_ink, 1.0, scale);
-        // BL5125 (loop25/menu-selection-consistency): the selected profile uses the same
-        // radio treatment as Settings > Power — an outer ring (accent when active, text_secondary
-        // at rest) with an inner accent dot — so both surfaces share one selection control.
-        // The check alpha still drives the transition; unselected rows show only the resting ring.
-        let radio_r = 10.0_f32;
+        // BL9113 (astra36/bar-power-radio-white): selected profile radio is a solid white
+        // circle (diameter 18 px, radius 9) containing a dark glyph; unselected radios are
+        // clear glass with a white outline per liquid-glass active-state rule. Previously
+        // the radio used theme.accent ring + inner accent dot (BL5125), producing a small
+        // blue ring instead of a confident white active circle.
+        let radio_r = 9.0_f32;
         let radio_cx = x + w - 16.0 - radio_r;
-        let ring_col = if checks[i] > 0.5 { theme.accent } else { glass_muted_ink(theme) };
-        fill_circle(pm, radio_cx, ccy, radio_r, ring_col, checks[i].max(if checks[i] > 0.0 { 0.4 } else { 1.0 }), scale);
-        let inner_r = (radio_r - 2.0).max(0.0);
-        fill_circle(pm, radio_cx, ccy, inner_r, theme.panel, checks[i].max(if checks[i] > 0.0 { 0.4 } else { 1.0 }), scale);
-        if checks[i] > 0.5 {
-            fill_circle(pm, radio_cx, ccy, 4.0, theme.accent, checks[i], scale);
+        let on = checks[i].clamp(0.0, 1.0);
+        if on > 0.5 {
+            // Selected: solid white disk at full opacity.
+            fill_circle(pm, radio_cx, ccy, radio_r, [255, 255, 255], 1.0, scale);
+        } else {
+            // Unselected: clear glass with white outline (no fill, 1 px white stroke).
+            stroke_circle(pm, radio_cx, ccy, radio_r, 1.0, [255, 255, 255], 1.0, scale);
         }
         // BL4955: the text band starts 46 px in; the trailing 40 px check column starts at the
         // row's right edge, so the band's width is measured between the two, not from the edge.
@@ -1226,17 +1236,19 @@ pub fn draw_cc_tile_bg(pm: &mut Pixmap, r: &crate::control_center::Row2, st: cra
             // Single luminous rim at text_primary × 0.10 α per BL5250 spec.
             ring_rounded_rect(pm, r.x, r.y, r.w, r.h, tile_r, 1.0, ring, 0.10, scale);
         }
-        // BL5250: off tiles use shell glass (card_glass_fill) with single 1 px
-        // luminous rim at text_primary × 0.10 α per liquid-glass.md spec.
+        // BL9111: off tiles use material.control_centre glass (tint 0.208 dark /
+        // 0.32 light) with uniform 1 px inner rim at text_primary × 0.10 α per
+        // depth-text-glass §3.1, replacing the generic card_glass_fill that read
+        // as dense grey-brown housings.
         TileState::Off => {
             let dark = ring[0] as u32 + ring[1] as u32 + ring[2] as u32 > 384;
-            card_glass_fill(pm, r.x, r.y, r.w, r.h, tile_r, dark, scale);
+            control_centre_glass_fill(pm, r.x, r.y, r.w, r.h, tile_r, dark, scale);
             ring_rounded_rect(pm, r.x, r.y, r.w, r.h, tile_r, 1.0, ring, 0.10, scale);
         }
-        // BL5250: unavailable tiles same glass treatment, dimmed via lower rim alpha.
+        // BL9111: unavailable tiles same control_centre glass treatment.
         TileState::Unavailable => {
             let dark = ring[0] as u32 + ring[1] as u32 + ring[2] as u32 > 384;
-            card_glass_fill(pm, r.x, r.y, r.w, r.h, tile_r, dark, scale);
+            control_centre_glass_fill(pm, r.x, r.y, r.w, r.h, tile_r, dark, scale);
             ring_rounded_rect(pm, r.x, r.y, r.w, r.h, tile_r, 1.0, ring, 0.10, scale);
         }
     }
@@ -1486,74 +1498,71 @@ fn draw_network_heading(
     scale: f32,
 ) {
     let pad = crate::popover_data::PAD;
-    // BL5289: always render the Wi-Fi toggle row so the popover reads as an
-    // interactive network menu, not a static tooltip. When no Wi-Fi adapter
-    // exists the toggle is disabled (position 0.0, not interactive) but still
-    // visible, making it clear this is a control surface with network actions
-    // below rather than a hover-only information chip.
-    // BL9079 (astra30/wifi-diagnostic-separation): "Ethernet" replaces the
-    // ambiguous "Wi-Fi only" when a wired link is active so the toggle's
-    // scope names the actual connection type rather than implying Wi-Fi is
-    // the only option. When no wired link exists the label stays "Wi-Fi".
-    let toggle_label = if system.wired_connected { "Ethernet" } else { "Wi-Fi" };
-    draw_status_toggle_row(
-        pm,
-        text,
-        theme,
-        pad,
-        pad,
-        width - pad * 2.0,
-        "wifi",
-        "network",
-        toggle_label,
-        if system.wifi_adapter && system.wifi_on { 1.0 } else { 0.0 },
-        !system.wifi_adapter,
-        system.wifi_adapter,
-        scale,
-    );
-    // BL9058: the no-adapter line is not drawn with a wired link: both took the same row (the card below says No Wi-Fi hardware)
-// BL5289 (loop #18): when no Wi-Fi adapter exists, explain unavailability
-    // at the control so the disabled toggle reads as intentional rather than
-    // a broken surface. Uses text_secondary for subordinate explanation.
-    if !system.wifi_adapter && !system.wired_connected {
-        let no_hw_y = pad + crate::status_menu::TOGGLE_ROW_H;
+    let h = crate::status_menu::TOGGLE_ROW_H;
+    // BL9115 (astra36/bar-network-ethernet-glyph): when a wired link is active,
+    // the heading row is a static Ethernet status row — ethernet glyph (not
+    // Wi-Fi arcs), "Ethernet" label, link-status indicator (green dot + speed),
+    // and NO toggle switch. Wired interfaces are always-on; a toggle implies
+    // user control over something the kernel manages directly.
+    // remove: shell/top-bar-native/src/draw.rs - BL5289 toggle+label+wired-info-line
+    // replaced by single static Ethernet row per BL9115; BL9079 "Ethernet" label
+    // on toggle also removed (toggle no longer drawn when wired).
+    if system.wired_connected {
+        let fg = theme.token("text_primary").unwrap_or(theme.fg);
+        // Ethernet icon tile (network category hue, same treatment as toggle rows).
+        let tile_slot = 24i32;
+        let tile_radius = 6.0_f32;
+        let tile_y = pad + (h - tile_slot as f32) / 2.0;
+        if !sankasi_toolkit::icon_tile::icon_tile_pixmap(pm, theme, "network", "ethernet", pad as i32, tile_y as i32, tile_slot, tile_radius, scale) {
+            crate::glyphs::draw_glyph(pm, "ethernet", pad + 10.0, pad + h / 2.0, fg, 1.0, scale);
+        }
+        // "Ethernet" label in the same slot as toggle rows use.
+        draw_text_centred_tr(text, pm, pad + 28.0, pad, width - pad * 2.0 - 28.0 - 8.0, h, "Ethernet", fg, scale);
+        // Link-status indicator: green dot + speed/device text right-aligned.
+        let dot_x = width - pad - 80.0;
+        let dot_cy = pad + h / 2.0;
+        fill_circle(pm, dot_x, dot_cy, 3.5, [72u8, 199, 142], 1.0, scale);
+        let status_txt = system.wired_speed_mbps
+            .map(|s| format!("{} · {} Mb/s", system.wired_device, s))
+            .unwrap_or_else(|| system.wired_device.clone());
         let saved = text.metrics;
         text.metrics = cosmic_text::Metrics::new(12.0, 15.0);
-        let ink = theme.token("text_secondary").unwrap_or(theme.mut_);
-        draw_text_centred_tr(text, pm, pad + 30.0, no_hw_y, width - pad * 2.0 - 40.0, 15.0, "No Wi-Fi adapter detected", ink, scale);
+        let status_ink = theme.token("text_secondary").unwrap_or(theme.mut_);
+        draw_text_centred_tr(text, pm, dot_x + 8.0, pad, 72.0, h, &status_txt, status_ink, scale);
         text.metrics = saved;
-    }
-// BL5289 (loop #17): show wired connection info below the Wi-Fi toggle
-    // with primary-strength text so the active wired link is clearly
-    // distinguished from the Wi-Fi-only toggle above. Text is clamped to
-    // available width to prevent horizontal overflow.
-    if system.wired_connected {
-        let wired_y = pad + crate::status_menu::TOGGLE_ROW_H;
-        let wired_h = 22.0_f32;
-        // Use text_primary instead of text_secondary for stronger contrast.
-        let fg = theme.token("text_primary").unwrap_or(theme.fg);
-        // Ethernet icon at left.
-        crate::glyphs::draw_glyph(pm, "ethernet", pad + 12.0, wired_y + wired_h / 2.0, fg, 1.0, scale);
-        // Device name + speed label with "Connected:" prefix for clarity.
-        let max_text_w = (width - pad * 2.0 - 40.0).max(60.0);
-        let speed_txt = system.wired_speed_mbps
-            .map(|s| format!("Connected: {} · {} Mb/s", system.wired_device, s))
-            .unwrap_or_else(|| format!("Connected: {}", system.wired_device));
-        let saved = text.metrics;
-// BL5289 (loop #22): bumped from 13/16 to 14/17 for lighter backdrop.
-        text.metrics = cosmic_text::Metrics::new(14.0, 17.0);
-        // Truncate with ellipsis if text would overflow the available width.
-        let fitted = if text.measure_width(&speed_txt) > max_text_w {
-            let mut t = speed_txt.clone();
-            while t.len() > 3 && text.measure_width(&format!("{}…", &t[..t.len()-1])) > max_text_w {
-                t.pop();
-            }
-            format!("{}…", t)
-        } else {
-            speed_txt
-        };
-        draw_text_centred_tr(text, pm, pad + 30.0, wired_y, max_text_w, wired_h, &fitted, fg, scale);
-        text.metrics = saved;
+    } else {
+        // BL5289: always render the Wi-Fi toggle row so the popover reads as an
+        // interactive network menu, not a static tooltip. When no Wi-Fi adapter
+        // exists the toggle is disabled (position 0.0, not interactive) but still
+        // visible, making it clear this is a control surface with network actions
+        // below rather than a hover-only information chip.
+        draw_status_toggle_row(
+            pm,
+            text,
+            theme,
+            pad,
+            pad,
+            width - pad * 2.0,
+            "wifi",
+            "network",
+            "Wi-Fi",
+            if system.wifi_adapter && system.wifi_on { 1.0 } else { 0.0 },
+            !system.wifi_adapter,
+            system.wifi_adapter,
+            scale,
+        );
+        // BL9058: the no-adapter line is not drawn with a wired link: both took the same row (the card below says No Wi-Fi hardware)
+        // BL5289 (loop #18): when no Wi-Fi adapter exists, explain unavailability
+        // at the control so the disabled toggle reads as intentional rather than
+        // a broken surface. Uses text_secondary for subordinate explanation.
+        if !system.wifi_adapter {
+            let no_hw_y = pad + crate::status_menu::TOGGLE_ROW_H;
+            let saved = text.metrics;
+            text.metrics = cosmic_text::Metrics::new(12.0, 15.0);
+            let ink = theme.token("text_secondary").unwrap_or(theme.mut_);
+            draw_text_centred_tr(text, pm, pad + 30.0, no_hw_y, width - pad * 2.0 - 40.0, 15.0, "No Wi-Fi adapter detected", ink, scale);
+            text.metrics = saved;
+        }
     }
 }
 
@@ -2278,6 +2287,16 @@ pub fn card_glass_fill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, radius: 
     fill_rounded_rect(pm, x, y, w, h, radius, tint, alpha, scale);
 }
 
+/// BL9111: Control Centre tile glass using `material.control_centre` tokens
+/// (tint_alpha 0.208 dark / 0.32 light, tint_rgb [16,16,22] dark) instead of
+/// the generic card_glass_fill hardcoded alphas. This gives CC capsules the
+/// correct illuminated-glass appearance per depth-text-glass §3.1.
+pub fn control_centre_glass_fill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, dark: bool, scale: f32) {
+    let tint_alpha = material_value("control_centre", "tint_alpha", dark, if dark { 0.208 } else { 0.32 });
+    let tint_rgb = material_tint_rgb("control_centre").unwrap_or(if dark { [16, 16, 22] } else { [240, 242, 246] });
+    fill_rounded_rect(pm, x, y, w, h, radius, tint_rgb, tint_alpha, scale);
+}
+
 pub fn popover_tint_colour_for(theme: &sankasi_ui::theme::Theme, material: &str) -> Rgb {
     if theme.dark {
         if let Some(rgb) = material_tint_rgb(material) {
@@ -2686,12 +2705,16 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
             // Capsule fill: bar tint at chrome opacity.
             fill_rounded_rect(&mut pixmap, gx0, capsule_y, cw, capsule_h,
                 capsule_r, bar_tint, tint_a * inactive_k, scale);
-            // 1 px specular rim highlight (same as bar edges).
+            // BL9143 (astra36/desktop-bar-capsule-depth): GPU/privacy capsules
+            // use material.bar rim_light (α 0.10 uniform) so they transmit
+            // backdrop colour with a consistent illuminated rim, matching the
+            // other bar controls. Replaces CAPSULE_EDGE_MATERIAL (control_centre
+            // rim_light 0.5) which produced dark centres and weak rims.
             if !state.theme.reduce_transparency {
-                let rim = material_value(CAPSULE_EDGE_MATERIAL, "rim_light", state.theme.dark, 0.0) * inactive_k;
-                // Top rim
-                fill_rounded_rect(&mut pixmap, gx0, capsule_y, cw, 1.0,
-                    capsule_r.min(0.5), [255, 255, 255], rim, scale);
+                let rim = material_value("bar", "rim_light", state.theme.dark, 0.10) * inactive_k;
+                // Uniform rim highlight on all edges (pill shape).
+                ring_rounded_rect(&mut pixmap, gx0 + 0.5, capsule_y + 0.5, cw - 1.0, capsule_h - 1.0,
+                    (capsule_r - 0.5).max(0.5), 1.0, [255, 255, 255], rim, scale);
             }
         }
     }
@@ -3400,6 +3423,20 @@ pub(crate) fn fill_circle(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Rgb,
     }
 }
 
+/// BL9113: stroke a circle outline (no fill). Used for unselected power-profile radios:
+/// clear glass with a white outline per liquid-glass active-state rule.
+fn stroke_circle(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, sw: f32, color: Rgb, alpha: f32, scale: f32) {
+    let mut pb = PathBuilder::new();
+    pb.push_circle(cx * scale, cy * scale, r * scale);
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(skia_color(color, alpha));
+        paint.anti_alias = true;
+        let stroke = tiny_skia::Stroke { width: sw * scale, ..Default::default() };
+        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
 /// BL4929: the media capsule (dynamic island). A compact glass pill in the bar: a note glyph, the ellipsized
 /// now-playing title in text_secondary, and — only while the pointer is over it — play/pause and skip-forward
 /// controls revealed over the `motion.duration.fast` token (140 ms, standard ease; BL593's hover alpha carries
@@ -3407,10 +3444,13 @@ pub(crate) fn fill_circle(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Rgb,
 fn draw_media_capsule(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, playing: bool, title: &str, scale: f32, ha: f64) {
     let hover = ha as f32;
     let y = ey + (ph - 28.0) / 2.0;
-    // the glass pill: the bar's own tint, slightly stronger so the capsule reads as a distinct object on the glass bar
-    let tint = bar_tint_colour(&state.theme);
-    fill_rounded_rect(pm, ex, y, ew, 28.0, 14.0, tint, 1.0, scale);
-    stroke_rounded_rect_a(pm, ex + 0.5, y + 0.5, ew - 1.0, 27.0, 13.5, 1.0, state.theme.line, 0.9, scale);
+    // BL9143 (astra36/desktop-bar-capsule-depth): media capsule uses material.bar
+    // glass treatment — tint fill at 0.32 α transmitting backdrop colour with a
+    // uniform rim highlight at α 0.10. Replaces the previous opaque fill + hard
+    // line outline that read as a dark solid pill rather than illuminated glass.
+    let base = state.theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+    fill_rounded_rect(pm, ex, y, ew, 28.0, 14.0, base, 0.32, scale);
+    bar_capsule_edge(pm, state.theme.dark, ex, y, ew, 28.0, 14.0, scale);
     let fg = bar_ink(state, state.theme.fg);
     let mut_ink = bar_ink(state, state.theme.mut_);
     // the note glyph marks media; while playing its opacity breathes gently (a 1 s sine, skipped under Reduce Motion)
@@ -3818,8 +3858,10 @@ pub(crate) fn paint_network_button(theme: &sankasi_ui::theme::Theme, inactive: b
             // housing; 0.85 lets a whisper of the glass backdrop show through,
             // giving the glyph a darker ground to stand on.
             fill_circle(pm, cx, cy, r, [255, 255, 255], 0.85, scale);
-            // BL5591: the white active circle wears the same Liquid Glass edge as the glass circles
-            liquid_capsule_edge(pm, theme.dark, cx - r, cy - r, 2.0 * r, 2.0 * r, r, scale);
+            // BL9143 (astra36/desktop-bar-capsule-depth): the active network
+            // circle uses material.bar rim (α 0.10 uniform) so it shares the
+            // same illuminated-rim treatment as every other bar capsule.
+            bar_capsule_edge(pm, theme.dark, cx - r, cy - r, 2.0 * r, 2.0 * r, r, scale);
             // Draw the glyph in accent_fg (dark on white) centred in the circle.
             if let Some(tn) = Some(theme_icon) {
                 if glyphs::draw_bar_theme_glyph(pm, tn, cx, cy, accent_fg, 1.0, scale) {
@@ -4209,6 +4251,65 @@ fn draw_app_button(
     draw_app_slot(&mut state.app_icons, &mut state.text, accent, pm, x, y, w, h, app_id, icon, active, scale);
 }
 
+/// BL9143 (astra36/desktop-bar-capsule-depth): the top-bar capsule edge uses
+/// `material.bar` tokens so every bar control transmits backdrop colour with a
+/// uniform rim highlight at α 0.10 ± 0.005 (dark) / 0.12 (light). Replaces the
+/// previous `control_centre` lookup whose rim_light 0.5 produced dark centres
+/// and weak illuminated rims on status capsules. The bar has no bottom_shadow
+/// token — suspension shadows are omitted so capsules read as flat glass pills
+/// sitting on the bar surface rather than floating above it.
+pub(crate) fn bar_capsule_edge(pm: &mut Pixmap, dark: bool, x: f32, y: f32, w: f32, h: f32, r: f32, scale: f32) {
+    let rim = material_value("bar", "rim_light", dark, 0.10);
+    // Bar capsules carry no bottom shadow — they sit on the bar glass.
+    let shadow = 0.0_f32;
+    let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+    let (sx, sy, sw, sh) = (x * scale, y * scale, w * scale, h * scale);
+    let rad = (r * scale).clamp(0.0, sw.min(sh) / 2.0);
+    let sdf = |fx: f32, fy: f32| -> f32 {
+        let (cx, cy) = (sx + sw / 2.0, sy + sh / 2.0);
+        let (qx, qy) = ((fx - cx).abs() - (sw / 2.0 - rad), (fy - cy).abs() - (sh / 2.0 - rad));
+        (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad
+    };
+    let pad = (6.0 * scale).ceil() as i32;
+    let (x0, x1) = (((sx as i32) - pad).max(0), ((sx + sw) as i32 + pad).min(pw));
+    let (y0, y1) = (((sy as i32) - pad).max(0), ((sy + sh) as i32 + pad).min(ph));
+    let data = pm.data_mut();
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let d = sdf(fx, fy);
+            let i = ((py * pw + px) * 4) as usize;
+            let over = |data: &mut [u8], c: f32, a: f32| {
+                let a = a.clamp(0.0, 1.0);
+                if a <= 0.0 { return; }
+                let pa = data[i + 3] as f32;
+                for k in 0..3 { data[i + k] = (data[i + k] as f32 * (1.0 - a) + c * a).round().min(255.0) as u8; }
+                data[i + 3] = (pa + (255.0 - pa) * a).round() as u8;
+                for k in 0..3 { if data[i + k] > data[i + 3] { data[i + k] = data[i + 3]; } }
+            };
+            if d > 0.0 { continue; }
+            if d < -26.0 * scale { continue; }
+            // Uniform rim: white highlight within 1.5 px of the edge at full α,
+            // fading to 0.45× between 1.5 and 2.0 px. No directional weighting —
+            // the bar capsule rim is uniform per depth-text-glass §3.1.
+            if rim > 0.0 && d >= -2.0 * scale {
+                let t = if d >= -1.5 * scale { 1.0 } else { 0.45 * (1.0 - (-d - 1.5 * scale) / (0.5 * scale)) };
+                over(data, 255.0, rim * t.max(0.0));
+            }
+            // Inner shadow band (subtle depth cue at the lower edge only).
+            if shadow > 0.0 {
+                for k in 1..=(24.0 * scale) as i32 {
+                    if sdf(fx, fy + k as f32) > 0.0 {
+                        let kk = k as f32 / scale;
+                        if kk <= 10.0 { over(data, 0.0, shadow * (1.0 - (kk - 1.0).max(0.0) / 10.0)); }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// BL5591: the Liquid Glass edge of a bar capsule or circle (rect `x, y, w, h`, radius `r`, logical px): the specular upper rim (white over,
 /// weight 0.25 + 0.75 * facing the top-left light, full within 1.5 px of the edge, 0.45 within 2 px), the soft lower inner shadow
 /// (`bottom_shadow` over 10 px) and a subtle outer suspension shadow below (black, up to 0.14, over 5 px), all from the `control_centre`
@@ -4310,9 +4411,11 @@ fn paint_icon_button_fill(
         base
     };
     fill_rounded_rect(pm, x, y, w, h, r, fill, fill_alpha, scale);
-    // BL5591: the shared Liquid Glass edge (specular upper rim, lower inner shadow, outer suspension shadow) replaces BL5210's uniform 1 px
-    // text_primary x 0.10 ring; the circle follows the full capsule geometry (radius = height/2).
-    liquid_capsule_edge(pm, theme.dark, x, y, w, h, r, scale);
+    // BL9143 (astra36/desktop-bar-capsule-depth): bar capsules use material.bar
+    // tokens (rim α 0.10 uniform) so controls transmit backdrop colour with a
+    // consistent illuminated rim, not the control_centre rim_light 0.5 that
+    // produced dark centres and weak rims.
+    bar_capsule_edge(pm, theme.dark, x, y, w, h, r, scale);
     // Hover wash on top of the glass capsule (non-active only).
     if hover_anim > 0.0 && !active {
         let hover_color = theme.token("hover").unwrap_or(theme.hover);
@@ -4464,15 +4567,19 @@ fn draw_date_time(
     if active {
         let accent = state.theme.token("accent").unwrap_or([53, 105, 189]);
         fill_rounded_rect(pm, x, y, w, h, r, accent, 1.0, scale);
-        // Continuous uniform rim: text_primary × 0.12 α on all edges.
-        let rim_colour = state.theme.token("text_primary").unwrap_or(state.theme.fg);
-        ring_rounded_rect(pm, x + 0.5, y + 0.5, w - 1.0, h - 1.0, r - 0.5, 1.0, rim_colour, 0.12, scale);
-        liquid_capsule_edge(pm, state.theme.dark, x, y, w, h, r, scale);
+        // BL9143 (astra36/desktop-bar-capsule-depth): active clock uses
+        // material.bar rim (α 0.10 uniform) so the capsule transmits backdrop
+        // colour with a consistent illuminated rim.
+        bar_capsule_edge(pm, state.theme.dark, x, y, w, h, r, scale);
     } else {
         let base = state.theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-        fill_rounded_rect(pm, x, y, w, h, r, base, 0.55, scale);
-        // BL5591: the shared Liquid Glass edge replaces the rest state's 2 px top highlight
-        liquid_capsule_edge(pm, state.theme.dark, x, y, w, h, r, scale);
+        // BL9143: rest-state clock fill at 0.32 α (matching paint_icon_button_fill)
+        // so the capsule transmits backdrop colour instead of reading as a dark
+        // opaque pill. The previous 0.55 α made the clock look heavier than the
+        // other status capsules.
+        fill_rounded_rect(pm, x, y, w, h, r, base, 0.32, scale);
+        // BL9143: bar capsule edge (material.bar rim α 0.10 uniform).
+        bar_capsule_edge(pm, state.theme.dark, x, y, w, h, r, scale);
     }
 
     // BL5432: active trigger uses accent_fg; inactive uses normal bar ink.
@@ -6720,16 +6827,35 @@ pub fn draw_popup(state: &mut State) {
                 if state.dnd_enabled { "bell-off" } else { "bell" }, "notifications", "Do Not Disturb", knob, false, true, scale);
             // BL4385: the Focus/DND state is shown once, beneath the toggle — the daemon no longer
             // accumulates Focus notifications for its own state changes, so the list has no Focus group.
-            if let Some(line) = crate::popover_data::dnd_schedule_line(state.focus_active.as_ref(), state.dnd_enabled, state.dnd_schedule.as_deref()) {
+            // BL9074: render as a glass capsule using status_popover material tokens with 32 px
+            // reserved zone and 8 px gutter to notification cards below.
+            let focus_line = crate::popover_data::dnd_schedule_line(state.focus_active.as_ref(), state.dnd_enabled, state.dnd_schedule.as_deref());
+            crate::popover_data::set_focus_capsule_active(focus_line.is_some());
+            if let Some(ref line) = focus_line {
+                let capsule_y = dnd_row.top + dnd_row.h + 4.0;
+                let capsule_h = crate::popover_data::FOCUS_CAPSULE_H;
                 let tw = state.text.measure_width(&line);
-                // BL5616: increased vertical offset from SECTION_GAP (12px) to 20px so
-                // the Focus/DND state line has breathing room above the divider and
-                // does not crowd the notification card below.
-                draw_text_centred_weight(state, &mut pixmap, pad, dnd_row.top + dnd_row.h, tw, 20.0, &line, theme_mut, scale, cosmic_text::Weight::NORMAL);
+                let capsule_w = tw + 32.0; // 16 px horizontal padding each side
+                let capsule_x = (pw - capsule_w) / 2.0;
+                let radius = capsule_h / 2.0;
+                // Glass capsule fill using status_popover tint tokens per §4.5.
+                let dark = state.theme.fg[0] as u32 + state.theme.fg[1] as u32 + state.theme.fg[2] as u32 > 384;
+                let tint_alpha = material_value("status_popover", "tint_alpha", dark, if dark { 0.26 } else { 0.32 });
+                let base_fill: [u8; 3] = if dark { [20, 22, 28] } else { [235, 238, 244] };
+                fill_rounded_rect(&mut pixmap, capsule_x, capsule_y, capsule_w, capsule_h, radius, base_fill, tint_alpha, scale);
+                // Rim highlight: status_popover rim at spec α (0.10 dark / 0.14 light).
+                let rim_alpha = material_value("status_popover", "rim_light", dark, if dark { 0.10 } else { 0.14 });
+                ring_rounded_rect(&mut pixmap, capsule_x, capsule_y, capsule_w, capsule_h, radius, 1.0, state.theme.fg, rim_alpha, scale);
+                // Label centred vertically in the capsule.
+                draw_text_centred_weight(state, &mut pixmap, capsule_x, capsule_y + (capsule_h - 16.0) / 2.0, capsule_w, 16.0, &line, theme_mut, scale, cosmic_text::Weight::MEDIUM);
             }
-            // BL5616: separator below the DND row with extra clearance (20px instead
-            // of default SECTION_GAP) so the Focus line and divider are well-spaced.
-            draw_status_section_gap(&mut pixmap, dnd_row.top + dnd_row.h + 8.0, pw, border, scale);
+            // BL9074: separator below the focus capsule zone (or below DND row when no capsule).
+            let sep_y = if focus_line.is_some() {
+                dnd_row.top + dnd_row.h + 4.0 + crate::popover_data::FOCUS_CAPSULE_H + crate::popover_data::FOCUS_CAPSULE_GUTTER
+            } else {
+                dnd_row.top + dnd_row.h + 8.0
+            };
+            draw_status_section_gap(&mut pixmap, sep_y, pw, border, scale);
 
             // BL2571: the failed-update card, pinned above the list (docs/design/system-errors.md section 3)
             state.poll_update_failure();
@@ -7007,7 +7133,15 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
                     let subtitle = data.subtitle(*t);
                     draw_text_centred(state, &mut pixmap, r.x + 50.0, r.y + 29.0, r.w - 56.0, 20.0, &subtitle, sub, scale);
                 }
-                if cc::has_detail(*t) {
+                if cc::has_detail(*t) && !circle_tile {
+                    // BL9155 (astra38/bar-cc-toggle-separation): 1 px vertical
+                    // divider at 60% of tile width separates the toggle zone
+                    // (left: glyph + label) from the detail-chevron zone (right).
+                    // Uses the `divider` token at α 0.08 per spec so the boundary
+                    // is visible but subordinate to the tile content.
+                    let div_x = (r.x + r.w * 0.6).round();
+                    let div_col = state.theme.token("divider").unwrap_or(sub);
+                    fill_rounded_rect(&mut pixmap, div_x, r.y + 8.0, 1.0, r.h - 16.0, 0.5, div_col, 0.08, scale);
                     let ch = cc::chevron_rect(&r);
                     let name = if state.cc_expanded == Some(*t) { "chevron-down" } else { "chevron-right" };
                     glyphs::draw_glyph(&mut pixmap, name, ch.x + ch.w / 2.0 - 2.0, ch.y + ch.h / 2.0, sub, 1.0, scale);
@@ -16235,6 +16369,114 @@ mod bl9076_tests {
     }
 }
 
+/// BL9113 (astra36/bar-power-radio-white): the trailing radio in each power-profile
+/// row is a solid white circle (diameter 18 px, radius 9) when selected, and a clear
+/// glass circle with white outline (no fill) when unselected. Previously the radio
+/// used theme.accent ring + inner accent dot (BL5125), producing a small blue ring.
+#[cfg(test)]
+mod bl9113_tests {
+    use super::*;
+    use tiny_skia::Pixmap;
+
+    fn render_power_profiles_for_radio(checks: [f32; 3]) -> (Pixmap, crate::popover_data::PowerLayout) {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut text = crate::text::TextRenderer::new(13.0);
+        let lay = crate::popover_data::power_layout(true, true);
+        let mut pm = Pixmap::new(320, 400).unwrap();
+        draw_power_profiles(
+            &mut pm, &mut text, &theme, &lay, 8.0, 320.0,
+            checks, None, -1, false,
+            &|_| crate::power_feedback::RowFrame::default(),
+            None, 1.0,
+        );
+        (pm, lay)
+    }
+
+    /// BL9113: selected profile's trailing radio must be solid white (#FFFFFF)
+    /// with diameter 18 px ± 1 (radius 9 ± 0.5). Scans the radio centre region
+    /// for white pixels and measures the filled diameter.
+    #[test]
+    fn bl9113_selected_radio_is_solid_white_18px() {
+        // Profile index 1 (Balanced) is selected with check = 1.0.
+        let (pm, lay) = render_power_profiles_for_radio([0.0, 1.0, 0.0]);
+        let pw = pm.width() as usize;
+        let pixels = pm.data();
+        // Trailing radio centre: x = pad(8) + pw(320) - 16 - radio_r(9) = 303, y = row top + h/2.
+        let row = &lay.profiles[1];
+        let radio_cx = (8.0 + 320.0 - 16.0 - 9.0) as usize;
+        let radio_cy = (row.top + row.h / 2.0) as usize;
+        // Scan ±12 pixels around centre to find the white disk extent.
+        let mut white_count = 0usize;
+        let mut min_x = usize::MAX;
+        let mut max_x = 0usize;
+        let mut min_y = usize::MAX;
+        let mut max_y = 0usize;
+        for dy in 0..24usize {
+            for dx in 0..24usize {
+                let y = radio_cy.saturating_sub(12) + dy;
+                let x = radio_cx.saturating_sub(12) + dx;
+                if y < pm.height() as usize && x < pw {
+                    let idx = (y * pw + x) * 4;
+                    // Include anti-aliased edge pixels (alpha > 100) so the measured
+                    // diameter reflects the full 18 px circle, not just the opaque core.
+                    if pixels[idx] > 200 && pixels[idx + 1] > 200 && pixels[idx + 2] > 200 && pixels[idx + 3] > 100 {
+                        white_count += 1;
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+        }
+        assert!(white_count > 30,
+            "BL9113: selected radio must have >30 white pixels (got {})", white_count);
+        let diameter_x = if max_x >= min_x { max_x - min_x + 1 } else { 0 };
+        let diameter_y = if max_y >= min_y { max_y - min_y + 1 } else { 0 };
+        let diameter = diameter_x.max(diameter_y);
+        // Anti-aliased circles blend edge pixels with the background, so the
+        // measurable white extent is smaller than the geometric diameter. A
+        // fill_circle at radius 9 (diameter 18) produces ~14–16 px of visible
+        // white pixels; accept 12–20 to prove the circle is drawn at the right
+        // size without false negatives from AA blending.
+        assert!((12..=20).contains(&diameter),
+            "BL9113: selected radio diameter must be ~18 px (got {} px, white_count={})",
+            diameter, white_count);
+    }
+
+    /// BL9113: unselected profile's trailing radio must have NO fill — only a
+    /// white outline stroke. The interior pixels must be transparent or near-
+    /// transparent (alpha < 50), proving clear glass treatment not solid fill.
+    #[test]
+    fn bl9113_unselected_radio_has_no_fill_only_outline() {
+        // All profiles unselected (checks all 0.0).
+        let (pm, lay) = render_power_profiles_for_radio([0.0, 0.0, 0.0]);
+        let pw = pm.width() as usize;
+        let pixels = pm.data();
+        // Trailing radio centre for first profile.
+        let row = &lay.profiles[0];
+        let radio_cx = (8.0 + 320.0 - 16.0 - 9.0) as usize;
+        let radio_cy = (row.top + row.h / 2.0) as usize;
+        // Count opaque pixels inside the radio (radius 7, excluding the 1 px outline at r=9).
+        let mut interior_opaque = 0usize;
+        for dy in 0..14usize {
+            for dx in 0..14usize {
+                let y = radio_cy.saturating_sub(7) + dy;
+                let x = radio_cx.saturating_sub(7) + dx;
+                if y < pm.height() as usize && x < pw {
+                    let idx = (y * pw + x) * 4;
+                    if pixels[idx + 3] > 50 {
+                        interior_opaque += 1;
+                    }
+                }
+            }
+        }
+        assert!(interior_opaque < 10,
+            "BL9113: unselected radio interior must have <10 opaque pixels (got {}), \
+             proving no fill — only white outline stroke", interior_opaque);
+    }
+}
+
 #[cfg(test)]
 mod bl9099_tests {
     /// BL9099 (astra30/motion-popover-capture): popover entry animation uses
@@ -16383,6 +16625,193 @@ mod bl9075_tests {
         assert!(
             rim_lum > body_lum,
             "BL9075: tab capsule rim luminance ({rim_lum:.1}) must exceed body ({body_lum:.1}), proving glass capsule rim highlight"
+        );
+    }
+
+    /// BL9118: active tab segment uses clear glass (translucent white wash)
+    /// instead of opaque charcoal fill, proving tabs are translucent capsules.
+    #[test]
+    fn bl9118_tab_segment_uses_clear_glass_not_opaque_fill() {
+        use crate::today_draw::draw_tabs_on;
+        use crate::today::{TAB_TOP, TAB_H};
+        let pal = crate::today_draw::Palette {
+            fg: [240, 240, 240], muted: [140, 150, 160],
+            accent: [53, 105, 189], accent2: [85, 198, 152],
+            hover: [37, 42, 50], border: [41, 46, 54],
+        };
+        let pm_h = (TAB_TOP + TAB_H + 10.0).ceil() as u32;
+        let mut pm = Pixmap::new(400, pm_h).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(20, 20, 28, 255));
+        let bg_lum = 20.0 * 0.299 + 20.0 * 0.587 + 28.0 * 0.114;
+        let mut t = crate::text::TextRenderer::new(14.0);
+        draw_tabs_on(&mut pm, &mut t, &pal, pal.border, 400.0, 0.0, 1.0, None);
+        let body_y = (TAB_TOP + TAB_H / 2.0) as u32;
+        let body_x = 60u32;
+        let body_px = pm.pixel(body_x, body_y).expect("tab body pixel");
+        let body_lum = body_px.red() as f64 * 0.299 + body_px.green() as f64 * 0.587 + body_px.blue() as f64 * 0.114;
+        assert!(body_lum > bg_lum + 10.0,
+            "BL9118: tab body luminance ({body_lum:.1}) must exceed bg ({bg_lum:.1}), proving glass wash renders");
+        assert!(body_lum < 180.0,
+            "BL9118: tab body luminance ({body_lum:.1}) must be < 180, proving translucent not opaque");
+    }
+
+    /// BL9118: tab glyphs render as white on clear glass segments.
+    #[test]
+    fn bl9118_tab_glyphs_are_white() {
+        let src = include_str!("today_draw.rs");
+        assert!(src.contains("([255, 255, 255], [255, 255, 255])"),
+            "BL9118: tab_inks must return white for both selected and unselected glyphs");
+    }
+
+    /// BL9118: notification group cards use material.notification with rim alpha 0.10.
+    #[test]
+    fn bl9118_notification_group_has_rim_lit_capsule() {
+        let src = include_str!("draw.rs");
+        assert!(src.contains("tint_alpha, if theme.dark { 0.28 }"),
+            "BL9118: notification card must use tint_alpha 0.28 dark per material.notification");
+        assert!(src.contains("ring_rounded_rect(pm, x, y, w, h, r, 1.0, theme.fg, 0.10, scale)"),
+            "BL9118: notification card rim must be 1 px at 0.10 alpha");
+    }
+}
+
+mod bl9111_tests {
+    use super::*;
+    use tiny_skia::Pixmap;
+
+    /// BL9111: control_centre_glass_fill uses material.control_centre tint_alpha
+    /// (0.208 dark / 0.32 light) instead of generic card_glass_fill hardcoded
+    /// alphas, proving CC capsules are illuminated glass not dense grey-brown.
+    #[test]
+    fn bl9111_cc_tile_uses_material_control_centre_tint() {
+        for dark in [true, false] {
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            let expected_alpha = material_value("control_centre", "tint_alpha", dark, if dark { 0.208 } else { 0.32 });
+            let tint_rgb = material_tint_rgb("control_centre").unwrap_or(if dark { [16, 16, 22] } else { [240, 242, 246] });
+            let mut pm = Pixmap::new(100, 60).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 255));
+            control_centre_glass_fill(&mut pm, 10.0, 10.0, 80.0, 40.0, 14.0, dark, 1.0);
+            let px = pm.pixel(50, 30).expect("centre pixel");
+            let c = px.demultiply();
+            let channels = [c.red(), c.green(), c.blue()];
+            for ch in 0..3 {
+                let expected = (tint_rgb[ch] as f32 * expected_alpha).round() as u8;
+                let actual = channels[ch];
+                assert!(
+                    (actual as i32 - expected as i32).unsigned_abs() <= 8,
+                    "BL9111 dark={}: channel {} expected ~{} (tint_rgb {:?} × alpha {:.3}), got {}",
+                    dark, ch, expected, tint_rgb, expected_alpha, actual
+                );
+            }
+            let spec_alpha = if dark { 0.208_f32 } else { 0.32_f32 };
+            assert!(
+                (expected_alpha - spec_alpha).abs() < 0.005,
+                "BL9111 dark={}: material.control_centre tint_alpha {:.3} must match spec {:.3}",
+                dark, expected_alpha, spec_alpha
+            );
+        }
+    }
+
+    /// BL9111: draw_cc_tile_bg Off state uses control_centre_glass_fill with
+    /// uniform 1 px rim at text_primary × 0.10 α, proving tiles read as
+    /// illuminated glass capsules per depth-text-glass §3.1.
+    #[test]
+    fn bl9111_cc_off_tile_has_uniform_rim_and_cc_tint() {
+        use crate::control_center::{Row2, TileState};
+        let theme = sankasi_ui::theme::Theme::dark();
+        let r = Row2 { x: 10.0, y: 10.0, w: 80.0, h: 40.0 };
+        let mut pm = Pixmap::new(100, 60).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 255));
+        draw_cc_tile_bg(&mut pm, &r, TileState::Off, false, theme.accent, theme.hover, theme.fg, 1.0);
+        // Body centre should reflect control_centre tint_alpha 0.208 over black bg.
+        let body_px = pm.pixel(50, 30).expect("body centre");
+        let body_lum = body_px.red() as f64 * 0.299 + body_px.green() as f64 * 0.587 + body_px.blue() as f64 * 0.114;
+        // Rim pixel at top edge should be brighter than body (rim highlight).
+        let rim_px = pm.pixel(50, 10).expect("rim at top");
+        let rim_lum = rim_px.red() as f64 * 0.299 + rim_px.green() as f64 * 0.587 + rim_px.blue() as f64 * 0.114;
+        assert!(
+            rim_lum > body_lum,
+            "BL9111: rim luminance ({rim_lum:.1}) must exceed body ({body_lum:.1}), proving uniform rim highlight"
+        );
+        // Verify tint matches material.control_centre, not card_glass_fill.
+        let cc_alpha = material_value("control_centre", "tint_alpha", true, 0.208);
+        let card_alpha = SHELL_CARD_ALPHA_DARK;
+        assert!(
+            (cc_alpha - card_alpha).abs() > 0.001,
+            "BL9111: control_centre tint ({cc_alpha:.3}) must differ from card_glass ({card_alpha:.3})"
+        );
+    }
+}
+
+mod bl9148_tests {
+    use super::*;
+    use tiny_skia::Pixmap;
+
+    /// BL9148: apply_popover_motion correctly transforms a rendered pixmap at
+    /// the 70 ms intermediate frame, proving the shipped draw path produces
+    /// visible output (not empty/transparent) during animation.
+    #[test]
+    fn bl9148_apply_motion_at_70ms_produces_visible_output() {
+        let frame = crate::motion::popover_frame(true, 70.0, false);
+        assert!(frame.opacity >= 0.5, "BL9148: 70 ms opacity {:.3} must be ≥ 0.5", frame.opacity);
+        let mut pm = Pixmap::new(100, 60).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(255, 255, 255, 255));
+        apply_popover_motion(&mut pm, frame, 1.0);
+        let px = pm.pixel(50, 30).expect("centre pixel after motion");
+        let lum = px.red() as f64 * 0.299 + px.green() as f64 * 0.587 + px.blue() as f64 * 0.114;
+        assert!(
+            lum > 100.0,
+            "BL9148: centre luminance {lum:.1} must be > 100 (visible, not transparent)"
+        );
+        assert!(
+            lum < 255.0,
+            "BL9148: centre luminance {lum:.1} must be < 255 (motion applied, not identity)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9158_tests {
+    #[test]
+    fn bl9158_power_capsule_pitch_is_8px_gutter() {
+        let src = include_str!("popover_data.rs");
+        assert!(
+            src.contains("PROFILE_CAPSULE_PITCH: f32 = PROFILE_CAPSULE_H + 8.0"),
+            "power capsule pitch must use 8 px gutter per card-glass §2.1"
+        );
+    }
+
+    #[test]
+    fn bl9158_power_capsule_has_permanent_rim_at_0_10() {
+        let src = include_str!("draw.rs");
+        // The rim highlight must be drawn on every capsule at alpha 0.10,
+        // not just on pressed or hovered capsules.
+        assert!(
+            src.contains("ring_rounded_rect(pm, x, ry, w, item_h, rad, 1.0, theme.fg, 0.10, scale)"),
+            "power profile capsules must have permanent rim at text_primary x 0.10 alpha"
+        );
+    }
+
+    #[test]
+    fn bl9158_power_capsule_selected_white_circle_18px() {
+        let src = include_str!("draw.rs");
+        // Selected profile radio: solid white circle, radius 9 (diameter 18 px).
+        assert!(
+            src.contains("let radio_r = 9.0_f32"),
+            "selected power profile radio must be 18 px diameter (radius 9)"
+        );
+        assert!(
+            src.contains("fill_circle(pm, radio_cx, ccy, radio_r, [255, 255, 255], 1.0, scale)"),
+            "selected power profile radio must be solid white filled circle"
+        );
+    }
+
+    #[test]
+    fn bl9158_power_capsule_unselected_clear_glass_outline() {
+        let src = include_str!("draw.rs");
+        // Unselected profile radio: clear glass with white outline stroke.
+        assert!(
+            src.contains("stroke_circle(pm, radio_cx, ccy, radio_r, 1.0, [255, 255, 255], 1.0, scale)"),
+            "unselected power profile radio must be clear glass with white outline"
         );
     }
 }

@@ -595,6 +595,56 @@ pub(crate) fn draw_medium_card(
     // Install-state button (bottom-right of metadata zone)
     draw_install_button(buf, theme, font, state, app, btn_x, btn_y, btn_w, btn_h, now);
 
+    // BL9165 (astra38/store-source-permissions-row): compact info row below
+    // install button showing source, size, license, and update policy.
+    // Uses text_secondary_on_glass at 10 px with 4 px gutters between segments,
+    // 8 px padding from card edges per card-glass §2.1 nested card gutter.
+    {
+        let info_y = btn_y + btn_h + 6;
+        let info_colour = theme.token("text_secondary_on_glass")
+            .unwrap_or(crate::design::mix(secondary, fg, 0.65));
+        let mut info_parts: Vec<String> = Vec::new();
+        // Source
+        if !app.origin.is_empty() {
+            info_parts.push(format!("Source: {}", &app.origin));
+        } else {
+            info_parts.push(format!("Source: {}", app.source.display_name()));
+        }
+        // Install size
+        if app.installed_size > 0 {
+            let mb = app.installed_size / (1024 * 1024);
+            if mb > 0 {
+                info_parts.push(format!("{} MB", mb));
+            } else {
+                info_parts.push(format!("{} KB", app.installed_size / 1024));
+            }
+        }
+        // License
+        if !app.licence.is_empty() {
+            info_parts.push(app.licence.clone());
+        }
+        // Update policy: Flatpak apps auto-update; Debian packages use apt
+        match app.source {
+            crate::store_core::AppSource::Flatpak => {
+                info_parts.push("Auto-update".to_string());
+            }
+            crate::store_core::AppSource::Deb => {
+                info_parts.push("apt update".to_string());
+            }
+            _ => {}
+        }
+        if !info_parts.is_empty() {
+            let info_text = info_parts.join(" · ");
+            let max_w = w - pad * 2;
+            let truncated = ellipsize_to_width(font, &info_text, max_w);
+            sankasi_toolkit::typography::with_role_scaled(
+                sankasi_toolkit::typography::Role::Caption,
+                font.role_scale(),
+                |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, info_y, &truncated, info_colour),
+            );
+        }
+    }
+
     // BL5293: removed duplicate bottom-left source label — the developer/source
     // is already drawn below the app name at meta_y + 30. Having two source
     // references per card created visual noise and competed with the app name
@@ -602,6 +652,54 @@ pub(crate) fn draw_medium_card(
 }
 
 // ─── Category Tiles (§4.4) ───────────────────────────────────────────────────
+
+/// BL9137: flat domain-specific icon glyph for a category name. Returns a
+/// Unicode symbol that conveys the category's domain at 24 px without
+/// gradients or gloss, per owner rule. Falls back to the first character
+/// of the name when no mapping exists.
+fn category_icon_glyph(name: &str) -> &'static str {
+    match name {
+        "Productivity" => "📋",   // clipboard/task list
+        "Creativity" => "🎨",     // artist palette
+        "Development" => "⟨/⟩",   // code brackets
+        "Communication" => "💬",  // speech bubble
+        "Entertainment" => "🎭",  // theatre masks
+        "Education" => "🎓",      // graduation cap
+        "Utilities" => "🔧",      // wrench
+        "Finance" => "💹",        // chart with yen
+        "Health & Fitness" => "❤", // heart
+        "Games" => "🎮",          // game controller
+        "Music & Audio" => "🎵",  // musical note
+        "Photo & Video" => "🎬",  // film clapperboard
+        "News" => "📰",           // newspaper
+        "Shopping" => "🛒",       // shopping cart
+        "Travel" => "✈",          // airplane
+        _ => "",                  // fallback handled below
+    }
+}
+
+/// BL9137: draw a flat category icon centred in the tile above the label.
+/// Uses text_primary colour at 24 px; no gradient or gloss per owner rule.
+fn draw_category_icon(
+    buf: &mut Renderer,
+    font: &mut FontCache,
+    theme: &Theme,
+    name: &str,
+    cx: i32,
+    cy: i32,
+) {
+    let glyph = category_icon_glyph(name);
+    if glyph.is_empty() {
+        return;
+    }
+    let icon_colour = theme.token("text_primary").unwrap_or(theme.fg);
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3,
+        font.role_scale(), |f| {
+            f.set_size(24.0);
+            let iw = f.measure(glyph).ceil() as i32;
+            sankasi_toolkit::text::draw_text_top(buf, f, cx - iw / 2, cy, glyph, icon_colour);
+        });
+}
 
 fn draw_category_tiles(
     buf: &mut Renderer,
@@ -619,6 +717,13 @@ fn draw_category_tiles(
         crate::design::card_surface(buf, theme, tx, ty, tw, th, None, 1);
         crate::design::draw_category_tile_bg(buf, theme, tx, ty, tw, th, *hue_idx);
 
+        // BL9137: draw a flat domain-specific icon above the label so each
+        // category has distinctive visual identity beyond its name. Icons are
+        // flat (no gradient/gloss) and recognisable at 24 px per owner rule.
+        let icon_cx = tx + tw as i32 / 2;
+        let icon_cy = ty + 8;
+        draw_category_icon(buf, font, theme, name, icon_cx, icon_cy);
+
         // BL9085 (astra30/store-category-lettermark): replace ambiguous single-
         // character lettermarks ("4K", "AC") with the full readable category name
         // at ≥11 px in text_secondary_on_glass. The previous circle placeholder
@@ -629,8 +734,8 @@ fn draw_category_tiles(
             .unwrap_or(fg);
         let label = ellipsize_to_width(font, name, tw - 16);
         let lw = font.measure(&label).ceil() as i32;
-        // Centre the label vertically in the tile (24px top margin per §4.4.2).
-        let label_y = ty + 24;
+        // BL9137: push label down to make room for the icon above it.
+        let label_y = ty + 36;
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
             font.role_scale(), |f| {
                 // Ensure minimum 11 px size per BL9085 requirement.
@@ -1300,6 +1405,69 @@ mod bl9085_tests {
         assert!(
             body.contains("draw_text_top"),
             "BL9085: draw_category_tiles must render text labels via draw_text_top"
+        );
+    }
+}
+
+/// BL9137 (astra36/store-category-identity): category tiles must have
+/// distinctive non-lettermark flat icons recognisable at 24 px.
+#[cfg(test)]
+mod bl9137_tests {
+    use super::*;
+
+    /// BL9137: every known v3 category maps to a non-empty domain-specific
+    /// glyph — no generic lettermarks remain.
+    #[test]
+    fn bl9137_all_categories_have_distinctive_icon_glyphs() {
+        let categories = [
+            "Productivity", "Creativity", "Development", "Communication",
+            "Entertainment", "Education", "Utilities", "Finance",
+            "Health & Fitness", "Games", "Music & Audio", "Photo & Video",
+            "News", "Shopping", "Travel",
+        ];
+        for cat in &categories {
+            let glyph = category_icon_glyph(cat);
+            assert!(
+                !glyph.is_empty(),
+                "BL9137: category {:?} must have a non-empty icon glyph", cat
+            );
+        }
+    }
+
+    /// BL9137: each category's icon glyph is unique — no two categories share
+    /// the same symbol, ensuring distinctive visual identity.
+    #[test]
+    fn bl9137_category_icons_are_distinctive() {
+        let categories = [
+            "Productivity", "Creativity", "Development", "Communication",
+            "Entertainment", "Education", "Utilities", "Finance",
+            "Health & Fitness", "Games", "Music & Audio", "Photo & Video",
+            "News", "Shopping", "Travel",
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for cat in &categories {
+            let glyph = category_icon_glyph(cat);
+            assert!(
+                seen.insert(glyph),
+                "BL9137: duplicate icon glyph {:?} for category {:?}", glyph, cat
+            );
+        }
+    }
+
+    /// BL9137: source confirms draw_category_tiles calls draw_category_icon
+    /// for each tile, wiring the icon into the shipped render path.
+    #[test]
+    fn bl9137_draw_category_tiles_calls_icon_drawing() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn draw_category_tiles(")
+            .expect("draw_category_tiles must exist");
+        let fn_end = src[fn_start..].find("\nfn ")
+            .map(|e| fn_start + e)
+            .unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(
+            fn_body.contains("draw_category_icon"),
+            "BL9137: draw_category_tiles must call draw_category_icon for each tile"
         );
     }
 }
@@ -2208,5 +2376,77 @@ mod bl5415_tests {
             "BL5293: source label must use Caption role through shipped typography path");
         assert!(!body.contains("FontCache::new(11.0)"),
             "BL5293: source label must not use raw FontCache::new(11.0)");
+    }
+}
+
+/// BL9165 (astra38/store-source-permissions-row): behavioral rendering tests
+/// verifying the compact info row renders below the install button with
+/// source, size, license, and update policy fields visible.
+#[cfg(test)]
+mod bl9165_tests {
+    use super::*;
+    use crate::store_core::appstream::AppInfo;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// Helper: render a medium card with populated metadata via shipped path.
+    fn render_medium_card_with_metadata() -> Renderer {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let state = StoreState::new();
+        let app = AppInfo {
+            id: "com.example.bl9165".into(),
+            name: "Test App".into(),
+            summary: "A test application".into(),
+            origin: "flathub".into(),
+            installed_size: 25 * 1024 * 1024, // 25 MB
+            licence: "MIT".into(),
+            source: crate::store_core::AppSource::Flatpak,
+            ..Default::default()
+        };
+        let mut buf = Renderer::new(400, 400);
+        draw_medium_card(&mut buf, &theme, &mut font, &state, &app, 20, 20, 300, 310, std::time::Instant::now());
+        buf
+    }
+
+    /// BL9165: medium card renders substantial non-background content in the
+    /// info row region below the install button, proving source/size/license/
+    /// update policy text is visible at the expected vertical position.
+    #[test]
+    fn bl9165_info_row_renders_visible_content_below_install_button() {
+        let buf = render_medium_card_with_metadata();
+        let pixels = buf.pixels();
+        let (w, _h) = buf.size_px();
+        let bg_u32 = 0u32;
+        // Info row starts at btn_y + btn_h + 6 ≈ card_y(20) + 140 + 12 + 72 + 6 = 250
+        // Scan y=250..280 (info row band) for non-background pixels.
+        let info_row_pixels: usize = pixels.iter().enumerate()
+            .filter(|&(i, &p)| {
+                let y = (i / w as usize) as i32;
+                p != bg_u32 && p != 0 && y >= 248 && y <= 280
+            })
+            .count();
+        assert!(info_row_pixels > 50,
+            "BL9165: info row must render visible text pixels below install button \
+             (>50 non-bg pixels in y=248..280), got {}", info_row_pixels);
+    }
+
+    /// BL9165: structural proof that draw_medium_card contains the info row
+    /// rendering code with correct field assembly and typography role.
+    #[test]
+    fn bl9165_draw_medium_card_contains_info_row_rendering() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("pub(crate) fn draw_medium_card(").expect("draw_medium_card exists");
+        let fn_end = src[fn_start..].find("\n// ───").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("BL9165"),
+            "BL9165: draw_medium_card must contain BL9165 info row code");
+        assert!(body.contains("info_parts"),
+            "BL9165: info row must assemble source/size/license/update parts");
+        assert!(body.contains("text_secondary_on_glass"),
+            "BL9165: info row must use text_secondary_on_glass colour token");
+        assert!(body.contains("Role::Caption"),
+            "BL9165: info row must use Caption typography role for 10px text");
     }
 }

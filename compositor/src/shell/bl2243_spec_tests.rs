@@ -510,10 +510,10 @@ fn stripes_for(x: u32) -> u8 {
 /// backdrop and keep 13 px labels at 4.5:1 over the worst-case backdrop.
 #[test]
 fn bl2247_the_launcher_material_table_and_its_grid_and_search_states_over_a_stripe_plate() {
-    // BL4918: the dark launcher is blur 48, saturation 1.6, tint 0.34 (Liquid Glass; the light one is locked in glass tests)
-    assert_eq!(glass::material_blur("launcher"), 48);
-    assert!((glass::material_saturation("launcher") - 1.6).abs() < 1e-6);
-    for (dark, tint, noise) in [(true, 0.34, 0.014), (false, 0.38, 0.012)] {
+    // BL9066: the dark launcher is blur 52, saturation 1.8, tint 0.34 (Liquid Glass; supersedes BL4918)
+    assert_eq!(glass::material_blur("launcher"), 52);
+    assert!((glass::material_saturation("launcher") - 1.8).abs() < 1e-6);
+    for (dark, tint, noise) in [(true, 0.34, 0.016), (false, 0.34, 0.016)] {
         assert!((glass::material_mode_num("launcher", "tint_alpha", dark).unwrap() - tint).abs() < 1e-6, "tint dark={dark}");
         assert!((glass::material_mode_num("launcher", "noise", dark).unwrap() - noise).abs() < 1e-6, "noise dark={dark}");
     }

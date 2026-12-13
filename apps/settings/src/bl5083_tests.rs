@@ -296,41 +296,84 @@ fn bl5418_light_mode_focus_ring_inset_and_rendered_selection_alpha() {
         "BL5418 light: focus ring must render focus_ring token colour in shipped path");
 }
 
-/// BL5519 (astra29/settings-focus-ring): verify the shipped draw_focus_ring_themed
-/// renders an accent-coloured inner edge (1 px) inside the main focus ring,
-/// proving the three-layer ring structure (halo + main ring + inner edge).
+/// BL9087 (astra30/settings-focus-ring-weight): the focus ring is a single
+/// crisp 2 px inset stroke — no inner edge or outer halo layers that would
+/// make it dominate weaker material edges. Verified by rendering a focused
+/// control and confirming only one ring band exists at the inset position.
 #[test]
-fn bl5519_focus_ring_has_accent_inner_edge() {
-    let src = include_str!("../../../crates/sankasi-toolkit/src/focus.rs");
-    // Find draw_focus_ring_themed function body.
-    let fn_start = src.find("pub fn draw_focus_ring_themed(")
-        .expect("BL5519: draw_focus_ring_themed must exist");
-    // Use 2000 chars to capture the full function including inner edge and halo.
-    let fn_body = &src[fn_start..(fn_start + 2000).min(src.len())];
-    // Must draw an inner edge using accent token at 1.0 width.
-    assert!(fn_body.contains("inner_inset") && fn_body.contains("inner_radius, 1.0, accent"),
-        "BL5519: draw_focus_ring_themed must render accent inner edge at 1 px width");
-    // Inner edge must be inside the main ring (inner_inset = inset + band).
-    assert!(fn_body.contains("let inner_inset = inset + band"),
-        "BL5519: inner edge inset must be inset + band (inside main ring)");
+fn bl9087_focus_ring_is_single_stroke_no_extra_layers() {
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(200, 100);
+    // Draw a focus ring on a 120×40 capsule at (40, 30) with radius 8.
+    sankasi_toolkit::focus::draw_focus_ring_themed(&mut buf, 40.0, 30.0, 120.0, 40.0, 8.0, &theme);
+    let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+    let w = 200u32;
+    // The ring stroke sits at inset 2 px: top edge y=32, bottom edge y=67.
+    // Sample the horizontal centre x=100.
+    let cx = 100usize;
+    // Pixel at the ring stroke (y=32) must be the ring colour.
+    assert_eq!(buf.pixels()[32 * w as usize + cx], ring,
+        "BL9087: ring stroke at inset+0 must be focus_ring token colour");
+    // Pixel just outside the ring (y=31) must NOT be the ring colour —
+    // no outer halo layer extends beyond the inset boundary.
+    assert_ne!(buf.pixels()[31 * w as usize + cx], ring,
+        "BL9087: no outer halo — pixel above inset must not be ring colour");
+    // Pixel just inside the ring stroke (y=34, past the 2px band) must NOT
+    // be the ring colour — no inner edge layer extends inward from the band.
+    assert_ne!(buf.pixels()[34 * w as usize + cx], ring,
+        "BL9087: no inner edge — pixel inside the 2px band must not be ring colour");
+    // Pixel well inside the capsule (y=50) must not be the ring colour —
+    // the interior is clear for the selection fill to show through.
+    assert_ne!(buf.pixels()[50 * w as usize + cx], ring,
+        "BL9087: capsule interior must be clear of ring colour");
 }
 
-/// BL5519 (astra29/settings-focus-ring): verify the shipped draw_focus_ring_themed
-/// renders a glass-compatible outer halo (2 px blur, 0.12 α) that blends with
-/// the card rim, proving the three-layer ring structure.
+/// BL9087 (astra30/settings-focus-ring-weight): focus and selection are
+/// visually distinct layers — the selection fill at spec alpha is preserved
+/// under the single-stroke focus ring, and neither dominates the other.
 #[test]
-fn bl5519_focus_ring_has_glass_outer_halo() {
-    let src = include_str!("../../../crates/sankasi-toolkit/src/focus.rs");
-    let fn_start = src.find("pub fn draw_focus_ring_themed(")
-        .expect("BL5519: draw_focus_ring_themed must exist");
-    // Use 2000 chars to capture the full function including halo code.
-    let fn_body = &src[fn_start..(fn_start + 2000).min(src.len())];
-    // Must draw an outer halo using draw_rounded_ring_rect_a with 0.12 alpha.
-    assert!(fn_body.contains("draw_rounded_ring_rect_a"),
-        "BL5519: draw_focus_ring_themed must call draw_rounded_ring_rect_a for halo");
-    // Halo alpha must be 0.12 and use accent token colour.
-    assert!(fn_body.contains("0.12)") && fn_body.contains("halo_inset"),
-        "BL5519: outer halo must use 0.12 α with halo_inset for glass blending");
+fn bl9087_focus_and_selection_are_distinct_layers() {
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut state = SettingsState::new();
+        state.jump_to_panel(SettingsState::panel_from_env(Some("Display")).expect("a Display pane"));
+        let mut fm = FocusManager::new();
+        let w = 1040u32;
+        let h = 1800u32;
+        // Baseline frame with selection but no focus.
+        let plain = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
+        // Focus the selected sidebar row.
+        let sel = state.active_panel_index();
+        assert!(fm.focus_key(&format!("panel-{sel}")));
+        fm.focus_visible = true;
+        let focused = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
+        let r = fm.focused_target().unwrap().rect;
+        // Interior pixel (selection fill region, clear of the ring).
+        let ix = (r.x + r.w / 2.0) as usize;
+        let iy = (r.y + r.h / 2.0) as usize;
+        // Selection fill is identical with and without focus — the ring does
+        // not erase or dim the selection.
+        assert_eq!(focused.pixels()[iy * w as usize + ix], plain.pixels()[iy * w as usize + ix],
+            "BL9087 dark={dark}: selection fill preserved under focus ring");
+        // Ring stroke differs from selection fill — they are distinct layers.
+        let ring_px = ((r.y as usize) + 2) * w as usize + ix;
+        assert_ne!(focused.pixels()[ring_px], focused.pixels()[iy * w as usize + ix],
+            "BL9087 dark={dark}: focus ring stroke differs from selection fill");
+        // BL9087: verify the selection alpha constants match card-glass §4.4.
+        // draw_sidebar_selected_capsule uses fill_alpha = 0.18 dark / 0.14 light
+        // and rim_alpha = 0.14 dark / 0.18 light. Verify via source inspection
+        // that the shipped function encodes these values.
+        let src = include_str!("../../../crates/sankasi-toolkit/src/controls.rs");
+        let fn_start = src.find("pub fn draw_sidebar_selected_capsule(")
+            .expect("BL9087: draw_sidebar_selected_capsule must exist");
+        let fn_body = &src[fn_start..(fn_start + 800).min(src.len())];
+        assert!(fn_body.contains("0.18") && fn_body.contains("0.14"),
+            "BL9087: draw_sidebar_selected_capsule must encode both 0.18 and 0.14 alpha values");
+        assert!(fn_body.contains("if theme.dark"),
+            "BL9087: selection alpha must branch on theme.dark");
+    }
 }
 
 /// BL5519 (astra29/settings-focus-ring): verify auto-scroll uses 48 px footer

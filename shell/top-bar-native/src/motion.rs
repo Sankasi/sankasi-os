@@ -1492,3 +1492,38 @@ mod bl1431_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod bl9148_tests {
+    use super::*;
+
+    /// BL9148: popover entry animation completes within 140 ms standard ease;
+    /// intermediate frame at 70 ms has ≥50% opacity and correct vertical offset,
+    /// proving the panel is visible and anchored during capture.
+    #[test]
+    fn bl9148_popover_entry_70ms_has_half_opacity_and_correct_anchor() {
+        let f70 = popover_frame(true, 70.0, false);
+        assert!(
+            f70.opacity >= 0.5,
+            "BL9148: 70 ms frame opacity {:.3} must be ≥ 0.5 for capture visibility",
+            f70.opacity
+        );
+        assert!(
+            f70.dy_px > -4.0 && f70.dy_px < 0.0,
+            "BL9148: 70 ms frame dy_px {:.2} must be between -4 and 0 (mid-slide)",
+            f70.dy_px
+        );
+        assert!(!f70.done, "BL9148: 70 ms frame must not be done (animation in progress)");
+    }
+
+    /// BL9148: final frame at 140 ms shows complete geometry with full opacity
+    /// and zero offset, proving glass material is fully resolved.
+    #[test]
+    fn bl9148_popover_entry_140ms_is_complete_with_full_opacity() {
+        let f140 = popover_frame(true, 140.0, false);
+        assert_eq!(f140.opacity, 1.0, "BL9148: 140 ms must have full opacity");
+        assert_eq!(f140.dy_px, 0.0, "BL9148: 140 ms must have zero vertical offset");
+        assert!(f140.done, "BL9148: 140 ms frame must be marked done");
+    }
+
+    }

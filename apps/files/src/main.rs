@@ -3337,7 +3337,6 @@ fn draw_frame(
         // BL9020 (loop 64 "the footer is too faint"): the footer band wears FOOTER_BACKING (0.80), denser than the shared 0.22 band, so its ink holds 4.5:1 over a bright wallpaper
         let footer = sankasi_toolkit::window_focus::glass_tint(theme, FOOTER_BACKING).unwrap_or(bg);
         buf.fill_rect(0, status_y, w, statusbar_h, footer);
-        sankasi_toolkit::glass::liquid_rim(buf, 0, status_y, w as u32, statusbar_h, 0);
         // BL5290 (VERIFY FAIL fix): connect footer to content card with a
         // subtle top-edge rim highlight so the footer reads as part of the
         // window hierarchy rather than a detached band floating below.
@@ -6022,6 +6021,47 @@ mod bl5290_reopen_tests {
         assert!(
             footer_section.contains("BL5290") && footer_section.contains("rim_alpha"),
             "BL5290: footer must have top-edge rim highlight for visual connection"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9123_tests {
+    /// BL9123 (astra36/files-footer-detached): source assertion verifying
+    /// the footer uses 12 px bottom margin from window edge per card-glass §2.1.
+    #[test]
+    fn bl9123_footer_has_12px_bottom_margin() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("statusbar_h - 12"),
+            "BL9123: status_y must subtract 12 px for bottom margin"
+        );
+    }
+
+    /// BL9123: source assertion verifying liquid_rim is removed from the
+    /// footer rendering so no independent shadow/border separates it from
+    /// the content cards above.
+    #[test]
+    fn bl9123_footer_has_no_liquid_rim() {
+        let src = include_str!("main.rs");
+        let status_bar_start = src.find("// Status bar").expect("status bar section must exist");
+        let after_status = &src[status_bar_start..];
+        let section_end = after_status.find("// Modal dialog").unwrap_or(after_status.len());
+        let footer_section = &after_status[..section_end];
+        assert!(
+            !footer_section.contains("liquid_rim"),
+            "BL9123: footer must not use liquid_rim (no independent border/shadow)"
+        );
+    }
+
+    /// BL9123: source assertion verifying footer height is < 32 px so it
+    /// remains flat surface (not a card) per card-glass §3.1.
+    #[test]
+    fn bl9123_footer_is_flat_surface_not_card() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let statusbar_h: u32 = 28;"),
+            "BL9123: footer height must be 28 px (< 32 px threshold for flat surface)"
         );
     }
 }

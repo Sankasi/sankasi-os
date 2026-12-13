@@ -154,3 +154,86 @@ fn bl5289_network_heading_renders_toggle_row_without_wifi_adapter() {
         "BL5289: network heading must render toggle row without Wi-Fi adapter, got {switch_pixels} non-bg pixels in switch region"
     );
 }
+
+/// BL9115 (astra36/bar-network-ethernet-glyph): when a wired link is active,
+/// the network heading is a static Ethernet status row — ethernet glyph (not
+/// Wi-Fi arcs), "Ethernet" label, green link-status dot, and NO toggle switch.
+/// Wired interfaces are always-on; a toggle implies user control over something
+/// the kernel manages directly.
+#[test]
+fn bl9115_ethernet_heading_has_no_toggle_and_uses_wired_glyph() {
+    use tiny_skia::Pixmap;
+    let theme = sankasi_ui::theme::Theme::dark();
+    let mut text = crate::text::TextRenderer::new(13.0);
+    let mut sys = crate::dbus::SystemStatus::default();
+    sys.wifi_adapter = true;
+    sys.wifi_on = true;
+    sys.wired_connected = true;
+    sys.wired_device = "enp3s0".into();
+    sys.wired_speed_mbps = Some(1000);
+    let scale = 1.0;
+    let width = 320.0;
+    // Only the heading row height — no sub-heading line for wired.
+    let height = crate::status_menu::TOGGLE_ROW_H * scale;
+    let mut pm = Pixmap::new((width * scale) as u32, height as u32).unwrap();
+    pm.fill(tiny_skia::Color::from_rgba8(30, 30, 30, 255));
+    crate::draw::draw_network_heading_for_test(&mut pm, &mut text, &theme, width, &sys, scale);
+
+    let (pw, ph) = (pm.width(), pm.height());
+    let bg = [30u8, 30, 30];
+
+    // 1. No toggle switch: the toggle track is a filled rounded rect drawn by
+    //    draw_status_switch at a specific y band (vertically centred in the row).
+    //    Status text and the green dot are above/below that band or use different
+    //    colours. We scan only the narrow vertical slice where the switch track
+    //    lives (row centre ±6 px) and the rightmost 40 px — a toggle track would
+    //    fill this with hundreds of pixels; status text glyphs are sparse here.
+    let mut track_pixels = 0u32;
+    let scan_x_start = (width - 40.0) as u32;
+    let cy = ph / 2;
+    let band = 6u32;
+    for y in cy.saturating_sub(band)..=(cy + band).min(ph - 1) {
+        for x in scan_x_start..pw {
+            if let Some(c) = pm.pixel(x, y) {
+                let rgb = [c.red(), c.green(), c.blue()];
+                if rgb != bg {
+                    track_pixels += 1;
+                }
+            }
+        }
+    }
+    // A toggle track in this 40×13 px window produces 200+ filled pixels;
+    // anti-aliased text edges and the dot produce far fewer.
+    assert!(
+        track_pixels < 80,
+        "BL9115: Ethernet heading must NOT render a toggle switch track, got {track_pixels} non-bg pixels in track region"
+    );
+
+    // 2. Green link-status dot exists: scan for the specific green [72,199,142]
+    //    across the full heading row (the dot is at dot_x = width-pad-80 ≈ 224 px,
+    //    which is left of the 75% scan threshold used for the toggle check).
+    let mut green_dot_pixels = 0u32;
+    for y in 0..ph {
+        for x in 0..pw {
+            if let Some(c) = pm.pixel(x, y) {
+                // Allow tolerance for anti-aliasing blending with background.
+                let r = c.red() as i32;
+                let g = c.green() as i32;
+                let b = c.blue() as i32;
+                if (r - 72).abs() < 40 && g > 140 && (b - 142).abs() < 50 {
+                    green_dot_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        green_dot_pixels > 5,
+        "BL9115: Ethernet heading must show green link-status dot, got {green_dot_pixels} green-ish pixels"
+    );
+
+    // 3. Heading sub-height is 0 when wired (no second info line below).
+    assert!(
+        crate::popover_data::wifi_heading_sub_h(true, true) == 0.0,
+        "BL9115: wifi_heading_sub_h must be 0 when wired_connected"
+    );
+}

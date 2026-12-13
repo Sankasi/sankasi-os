@@ -3457,6 +3457,19 @@ impl BackendHandle {
                                 if is_first {
                                     eprintln!("row919: [frame0] START row_copy {}x{}", w, h);
                                 }
+                                // BL9104: on simpledrm/efifb-only outputs the dumb buffer may contain
+                                // stale fbcon pixels from before the compositor took DRM master. The
+                                // damage rect only covers the composed area (the window), so pixels
+                                // outside it survive into the scanout and appear as garbage around the
+                                // installer window. Clear the entire buffer on the first frame so every
+                                // pixel is defined before the blit writes the composed scene.
+                                if self.frame_count == 0 && !gpu_drew {
+                                    unsafe {
+                                        let buf = &output.buffers[output.back_idx];
+                                        let total = buf.pitch as usize * buf.height as usize;
+                                        std::ptr::write_bytes(buf.mapped, 0, total);
+                                    }
+                                }
                                 // only the part of this display buffer that is out of date (row 919: 4K CPU);
                                 // RGBA to XRGB8888 (little endian: B G R X in memory)
                                 if let Some(r) =

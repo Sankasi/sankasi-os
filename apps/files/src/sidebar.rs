@@ -858,7 +858,7 @@ impl Sidebar {
         let header_y = top_y + 8;
         if !crate::layout::collapsed() {
             // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-            draw_section_header(buf, font, card_x + 16, header_y, "Favourites", theme.fg);
+            draw_section_header(buf, font, card_x + 16, header_y, "Favourites", theme);
         }
 
         // Places card: N rows × 36 px + 24 px padding.
@@ -908,7 +908,7 @@ impl Sidebar {
         if !self.collections().is_empty() {
             if !crate::layout::collapsed() {
                 // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-                draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 32, "Collections", theme.fg);
+                draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 32, "Collections", theme);
             }
             if let Some(card_fill) = card_fill {
                 let ch = card_height(self.collections().len() as u32);
@@ -928,7 +928,7 @@ impl Sidebar {
             for (k, (idx, label)) in self.group_headers().into_iter().enumerate() {
                 let label_y = places_card_y + 12 + idx as i32 * STANDARD_ROW_H + k as i32 * GROUP_HEADER_H + 12;
                 // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-                draw_section_header(buf, font, card_x + 16, label_y, label, theme.fg);
+                draw_section_header(buf, font, card_x + 16, label_y, label, theme);
             }
         }
         // BL4401: when tools are collapsed, the first utility slot draws a clickable "Tools ▸" disclosure
@@ -1013,7 +1013,7 @@ impl Sidebar {
         let storage_header_y = places_card_y + places_card_h as i32 + 20 + self.collections_extra(); // BL9044
         if show_storage && !crate::layout::collapsed() {
             // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-            draw_section_header(buf, font, card_x + 16, storage_header_y, "Drives", theme.fg);
+            draw_section_header(buf, font, card_x + 16, storage_header_y, "Drives", theme);
         }
 
         // Storage card: system drive + removable drives.
@@ -1195,7 +1195,7 @@ impl Sidebar {
         debug_assert_eq!(net_header_y, self.network_header_y(show_storage, storage_card_y, storage_card_h as i32, places_card_y));
         if !crate::layout::collapsed() {
             // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
- draw_section_header(buf, font, card_x + 16, net_header_y, "Network", theme.fg);
+ draw_section_header(buf, font, card_x + 16, net_header_y, "Network", theme);
         }
 
         // BL134/BL549: count network rows (SFTP + SMB connections + "Other Locations").
@@ -1455,7 +1455,13 @@ pub(crate) fn storage_capacity_colour(theme: &Theme, fraction: f32) -> [u8; 3] {
 // BL5513 (astra29/files-sidebar-grouping): enforce consistent section spacing —
 // BL9044: reduced from 18+14+12=44 to 10+14+8=32 px so section headers
 // no longer dominate the sidebar; Finder uses ~24 px total header space.
-const GROUP_HEADER_H: i32 = 10 + 14 + 8;
+// BL9120 (astra36/files-sidebar-heading-collision): 12 px top padding +
+// 11 px Caption glyph + 5 px separator gap + 8 px clearance to first row.
+// BL9161 (astra38/files-sidebar-heading-spacing): increased clearance from
+// 8 px to 12 px to match card-glass §2.1 card-to-card vertical gutter,
+// preventing heading baseline from crowding the first row's top edge.
+// Total: 12 + 11 + 5 + 12 = 40 px. Separator at y+28, first row at y+40.
+const GROUP_HEADER_H: i32 = 12 + 11 + 5 + 12;
 
 /// BL5588 (real bug since BL5285): a STORAGE row is two lines (name and free label above the capacity bar), 36 px of content, so it keeps its own 36 px
 /// pitch; it was laid out on the 28 px place pitch and the drive rows overlapped.
@@ -1788,40 +1794,44 @@ fn net_row(buf: &mut Renderer, font: &mut FontCache, icons: &mut sankasi_toolkit
 /// spacing above (4 px) so History/Tools/Network read as clear group boundaries
 /// distinct from the row content below. The caller passes the baseline y; this
 /// function shifts it down by the spacing constant.
-/// BL5291 (defect/10-files-sidebar): section headers use Caption role (stronger
-/// than Overline) with primary fg colour so HISTORY, TOOLS, AUTOMATION and
-/// DUPLICATES headings have clear visual hierarchy and contrast against the
-/// pale wallpaper backdrop. The previous Overline/muted combination produced
-/// headings that disappeared into the background with unclear grouping.
-/// BL5513 (astra29/files-sidebar-grouping): group headings rendered in
-/// text_secondary_on_glass semibold 11 px uppercase with 4 px letter-spacing.
-/// Top padding is handled by GROUP_HEADER_H (16 px above heading baseline).
-fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, fg: [u8; 3]) {
-    // BL5513: uppercase text with letter-spacing for section headings.
+/// BL9120 (astra36/files-sidebar-heading-collision): section headings use
+/// `text_secondary_on_glass` token at 11 px semibold uppercase with 4 px
+/// letter-spacing per card-glass §4.1. The token is resolved internally
+/// (caller's `fg` is ignored) so every call site gets consistent contrast
+/// ≥4.5:1 over the frosted sidebar card regardless of what was passed.
+/// Top padding is 12 px; the 11 px glyph extends ~11 px below text_y,
+/// then 4 px clearance to the separator line = 27 px visual extent total.
+/// GROUP_HEADER_H (32 px) provides ≥8 px gap between the separator and
+/// the first row's top edge.
+fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, theme: &Theme) {
+    // BL9120: resolve text_secondary_on_glass internally for consistent contrast
+    // ≥4.5:1 over the frosted sidebar card. Falls back to theme.mut_.
+    let heading_colour = theme.token("text_secondary_on_glass").unwrap_or(theme.mut_);
     let upper = text.to_uppercase();
-    // BL5513: 16 px top padding before heading text per spec.
-    let text_y = y + 16;
-    // BL5291 (loop #25): bumped from Headline 14px to Title3 16px so section
-    // headings have unmistakable hierarchy over row labels and remain clearly
-    // legible against pale wallpaper backdrops. The previous Headline/14px
-    // still read as too similar to row text at distance; Title3 at 16px with
-    // 5px letter-spacing provides definitive visual grouping. A 1px separator
-    // line below each heading reinforces the group boundary.
-    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3,
+    // BL9120: 12 px top padding before heading baseline (reduced from 16 px
+    // since the 11 px glyph needs less breathing room than the old 16 px).
+    let text_y = y + 12;
+    // BL9120: 11 px semibold uppercase per card-glass §4.1. Replaces the
+    // BL5291 Title3/16px which caused heading-row collisions because its
+    // 37 px visual extent exceeded GROUP_HEADER_H=32.
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
         font.role_scale(), |hf| {
-            hf.set_size(16.0 * font.role_scale());
-            // Draw each character with 5px letter-spacing for uppercase grouping.
+            hf.set_size(11.0 * font.role_scale());
             let mut cx = x as f32;
             for ch in upper.chars() {
                 let glyph_w = hf.measure(&ch.to_string());
                 let baseline = text_y + hf.ascent().round() as i32;
-                sankasi_toolkit::text::draw_text_baseline(buf, hf, cx.round() as i32, baseline, &ch.to_string(), fg);
-                cx += glyph_w + 5.0;
+                sankasi_toolkit::text::draw_text_baseline(buf, hf, cx.round() as i32, baseline, &ch.to_string(), heading_colour);
+                cx += glyph_w + 4.0;
             }
         });
-    // BL5291 (loop #25): 1px separator line below heading for clear group boundary.
-    let sep_y = text_y + 20;
-    buf.fill_rect(x, sep_y, 180, 1, fg);
+    // BL9161 (astra38/files-sidebar-heading-spacing): 1px separator line
+    // below heading. At 11 px glyph + 4 px descent clearance, sep sits at
+    // text_y + 15, leaving 12 px to the next row's top edge within
+    // GROUP_HEADER_H=40 (was 8 px in GROUP_HEADER_H=32 which caused
+    // heading baseline to crowd the first row's top edge).
+    let sep_y = text_y + 15;
+    buf.fill_rect(x, sep_y, 180, 1, heading_colour);
 }
 
 /// Legacy helper kept for backward compat.
@@ -3065,7 +3075,8 @@ mod bl1354_typography_tests {
         for scale in [1.0,1.25,2.0] {
             let mut actual=Renderer::new_scaled_f(480,60,scale);actual.clear([19,27,41]);
             let mut expected=Renderer::new_scaled_f(480,60,scale);expected.clear([19,27,41]);
-            draw_section_header(&mut actual,&mut FontCache::new(13.0),8,8,"Places and devices",[237,242,249]);
+            let theme = Theme::dark();
+            draw_section_header(&mut actual,&mut FontCache::new(13.0),8,8,"Places and devices",&theme);
             // BL5291 (newer than BL1354): section headings are the shared Caption role, in the case they are written (Favourites, Locations ...), 4 px below the given y
             let mut role=FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
             sankasi_toolkit::text::draw_text_top(&mut expected,&mut role,8,8+4,"Places and devices",[237,242,249]);
@@ -4007,7 +4018,7 @@ mod bl5206_tests {
         let mut font = FontCache::new(13.0);
         let muted = theme.token("mut").unwrap_or(theme.mut_);
         // Draw header at y=10; the spacing constant shifts text down by 4 px.
-        draw_section_header(&mut buf, &mut font, 16, 10, "NETWORK", muted);
+        draw_section_header(&mut buf, &mut font, 16, 10, "NETWORK", &theme);
         // Pixel at y=10 should be background (spacing zone); ink appears lower.
         let w = buf.size_px().0 as usize;
         let bg = theme.bg;
@@ -4529,12 +4540,13 @@ mod bl5291_tests {
     /// BL5291: GROUP_HEADER_H is 44 px (was 38), providing breathing room
     /// between History/Tools/Automation/Duplicates group headers and their rows.
     #[test]
-    fn bl5291_group_header_height_is_44px() {
-        // BL9044: reduced from 44 to 32 px (10+14+8) so section headers no longer
-        // dominate the sidebar; Finder uses ~24 px total header space.
+    fn bl9120_group_header_height_is_36px() {
+        // BL9120 (astra36): 12+11+5+8=36 px provides exactly 8 px clearance
+        // between the separator line (at y+28) and the first row's top edge
+        // (at y+36), meeting card-glass §4.1 minimum spacing requirement.
         assert_eq!(
-            GROUP_HEADER_H, 32,
-            "BL9044: GROUP_HEADER_H must be 32 px (10+14+8) for compact group separation"
+            GROUP_HEADER_H, 36,
+            "BL9120: GROUP_HEADER_H must be 36 px (12+11+5+8) for ≥8 px heading-row gap"
         );
     }
 
@@ -4709,40 +4721,41 @@ pub(crate) fn row_height_for_test() -> i32 {
     STANDARD_ROW_H
 }
 
-    /// BL5291 (defect/10-files-sidebar): section headers must use Title3 role
-    /// at 16px with primary fg colour and a separator line so HISTORY, TOOLS,
-    /// etc. have definitive visual hierarchy against the pale wallpaper backdrop.
-    /// The previous Headline/14px still read as too similar to row text at distance.
+    /// BL9120 (astra36/files-sidebar-heading-collision): section headers use
+    /// Caption role at 11px with text_secondary_on_glass token resolved
+    /// internally from &Theme, plus a separator line for group boundaries.
+    /// Replaces BL5291's Title3/16px which caused heading-row collisions.
     #[test]
-    fn bl5291_section_headers_use_title3_role_with_16px_size_and_separator() {
+    fn bl9120_section_headers_use_caption_11px_with_token_and_separator() {
         let src = include_str!("sidebar.rs");
-        // BL5291 (loop #25): draw_section_header uses Role::Title3
-        // with size overridden to 16px and a 1px separator line below.
         let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
         let fn_end = src[fn_start..].find("\n/// Legacy helper").map(|i| fn_start + i).unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
         assert!(
-            body.contains("Role::Title3"),
-            "BL5291: draw_section_header must use Role::Title3 for definitive hierarchy"
+            body.contains("Role::Caption"),
+            "BL9120: draw_section_header must use Role::Caption per card-glass §4.1"
         );
         assert!(
-            body.contains("set_size(16.0"),
-            "BL5291: draw_section_header must override size to 16px (was 14px)"
+            body.contains("set_size(11.0"),
+            "BL9120: draw_section_header must set size to 11px"
         );
-        // Separator line below heading for clear group boundary.
+        assert!(
+            body.contains("text_secondary_on_glass"),
+            "BL9120: draw_section_header must resolve text_secondary_on_glass token"
+        );
         assert!(
             body.contains("fill_rect") && body.contains("sep_y"),
-            "BL5291: draw_section_header must draw separator line below heading"
+            "BL9120: draw_section_header must draw separator line below heading"
         );
-        // All production call sites must pass theme.fg, not muted
+        // All production call sites must pass &theme (not theme.fg or a literal colour)
         let prod_calls: Vec<&str> = src.lines()
             .filter(|l| l.contains("draw_section_header(") && !l.trim_start().starts_with("//") && !l.contains("fn draw_section_header"))
             .filter(|l| !l.contains("&mut actual") && !l.contains("&mut buf, &mut font, 16, 10"))
             .collect();
         for call in &prod_calls {
             assert!(
-                call.contains("theme.fg"),
-                "BL5291: production draw_section_header call must use theme.fg, got: {}",
+                call.contains(", theme)") || call.contains(",&theme)"),
+                "BL9120: production draw_section_header call must pass &theme, got: {}",
                 call.trim()
             );
         }
@@ -4774,12 +4787,13 @@ pub(crate) fn row_height_for_test() -> i32 {
             "BL5291: must not use non-uniform inter-section gaps, found: {:?}", bad_gaps);
     }
 
-    /// BL9044: GROUP_HEADER_H is 32 px and section gaps are 20 px, giving an
-    /// even 45 px total gap between sections (matching Finder ~24 px target).
+    /// BL9120 (astra36): GROUP_HEADER_H is 36 px and section gaps are 20 px,
+    /// giving an even 56 px total gap between sections. The 36 px header
+    /// provides exactly 8 px clearance between separator and first row top.
     #[test]
-    fn bl9044_sidebar_gap_is_even_45px() {
-        assert_eq!(GROUP_HEADER_H, 32,
-            "BL9044: GROUP_HEADER_H must be 32 px (10+14+8)");
+    fn bl9120_sidebar_gap_is_even_56px() {
+        assert_eq!(GROUP_HEADER_H, 36,
+            "BL9120: GROUP_HEADER_H must be 36 px (12+11+5+8) for ≥8 px heading-row gap");
         let src = include_str!("sidebar.rs");
         assert!(src.contains("card_height(n) as i32 + 20"),
             "BL9044: collections_extra must use 20 px gap, not 32");
@@ -5269,5 +5283,61 @@ mod bl5513_tests {
     fn bl5513_row_height_provides_item_spacing() {
         assert_eq!(STANDARD_ROW_H, 28,
             "BL5513: STANDARD_ROW_H must be 28 px for proper item spacing within groups");
+    }
+}
+
+#[cfg(test)]
+mod bl9161_tests {
+    use super::*;
+
+    /// BL9161 (astra38/files-sidebar-heading-spacing): GROUP_HEADER_H must
+    /// be 40 px (12+11+5+12) to enforce 12 px vertical gap between heading
+    /// baseline and first row content top, matching card-glass §2.1
+    /// card-to-card vertical gutter. Previous 36 px (8 px clearance) caused
+    /// heading baseline to crowd the first row's top edge.
+    #[test]
+    fn bl9161_group_header_h_is_40_for_12px_row_gap() {
+        // 12 (top padding) + 11 (caption glyph) + 5 (separator gap) + 12 (clearance) = 40
+        assert_eq!(GROUP_HEADER_H, 40,
+            "BL9161: GROUP_HEADER_H must be 12+11+5+12=40 for 12px heading-to-row gap");
+    }
+
+    /// BL9161: source verification that draw_section_header uses
+    /// text_secondary_on_glass token for consistent contrast ≥4.5:1.
+    #[test]
+    fn bl9161_section_header_uses_text_secondary_on_glass() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
+        let rest = &src[fn_start..];
+        let fn_end = rest.find("\n/// ").or_else(|| rest.find("\nfn ")).unwrap_or(rest.len());
+        let fn_body = &rest[..fn_end];
+        assert!(fn_body.contains("text_secondary_on_glass"),
+            "BL9161: section header must use text_secondary_on_glass token");
+    }
+
+    /// BL9161: source verification that draw_section_header renders uppercase
+    /// text with 4 px letter-spacing per card-glass §4.1.
+    #[test]
+    fn bl9161_section_header_uppercase_with_letter_spacing() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
+        let rest = &src[fn_start..];
+        let fn_end = rest.find("\n/// ").or_else(|| rest.find("\nfn ")).unwrap_or(rest.len());
+        let fn_body = &rest[..fn_end];
+        assert!(fn_body.contains("to_uppercase()"),
+            "BL9161: section header must convert text to uppercase");
+        assert!(fn_body.contains("+ 4.0"),
+            "BL9161: section header must apply 4px letter-spacing");
+    }
+
+    /// BL9161: separator line position leaves exactly 12 px to next row.
+    /// Separator at text_y + 15 = y + 12 + 15 = y + 27. Next row starts
+    /// at y + GROUP_HEADER_H = y + 40. Gap = 40 - 27 - 1 = 12 px.
+    #[test]
+    fn bl9161_separator_leaves_12px_to_first_row() {
+        let sep_offset = 12 + 15; // text_y offset + sep below text_y
+        let gap = GROUP_HEADER_H - sep_offset - 1; // -1 for sep line itself
+        assert_eq!(gap, 12,
+            "BL9161: separator must leave exactly 12px to first row top edge (got {})", gap);
     }
 }

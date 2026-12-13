@@ -4563,9 +4563,9 @@ mod bl1120_tests {
             // BL5500 (astra29/desktop-bar-glass): chrome is blur 48, sat 1.6, tint 0.32 in both looks; BL5452/BL5137: popover sat 1.5, tint 0.40
             ("chrome", 48.0, 1.6, 0.32, 0.32, 0.012, 0.010, Some(0.10), Some(0.14)),
             ("popover", 60.0, 1.5, 0.40, 0.40, 0.014, 0.012, Some(0.10), Some(0.14)),
-            // BL5536: launcher search panel frost — blur 60, sat 1.6, tint 0.34, noise 0.016, edge 0.10 / 0.14, rim 0.09
-            // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap
-            ("launcher", 60.0, 1.6, 0.34, 0.34, 0.016, 0.016, Some(0.09), Some(0.09)),
+            // BL9066: launcher search panel frost — blur 52, sat 1.8/1.6, tint 0.34/0.34, noise 0.016, edge 0.10 / 0.14, rim 0.10
+            // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap; BL9066 restores 52 and raises rim to 0.10
+            ("launcher", 52.0, 1.8, 0.34, 0.34, 0.016, 0.016, Some(0.10), Some(0.10)),
             ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
             ("notification", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
             ("bar", 44.0, 1.7, 0.32, 0.38, 0.010, 0.008, None, None),
@@ -4983,15 +4983,15 @@ mod bl2385_tests {
     fn bl2385_launcher_material_matches_rev1_spec() {
         let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
         let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
-        // BL5212: launcher search panel frost — blur 52, sat 1.6, tint 0.34, noise 0.016, rim 0.09
-        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL5212: launcher dark blur must be 52 px per spec");
-        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL5212: launcher light blur must be 52 px per spec");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.8), "BL5212/BL9003: launcher dark saturation");
-        assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL5212: launcher light saturation must be 1.6");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL5212: launcher tint dark α (BL9003: unchanged; the frost is full only from alpha 80)");
-        assert_eq!(v(&["tint_alpha", "light"]), Some(0.34), "BL5212: launcher tint light α must be 0.34");
-        assert_eq!(v(&["noise", "dark"]), Some(0.016), "BL5212: launcher noise dark α must be 0.016");
-        assert_eq!(v(&["noise", "light"]), Some(0.016), "BL5212: launcher noise light α must be 0.016");
+        // BL9066: launcher search panel frost — blur 52, sat 1.8/1.6, tint 0.34/0.34, noise 0.016, rim 0.10
+        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL9066: launcher dark blur must be 52 px per spec");
+        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL9066: launcher light blur must be 52 px per spec");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.8), "BL9066: launcher dark saturation");
+        assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL9066: launcher light saturation must be 1.6");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL9066: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.34), "BL9066: launcher tint light α must be 0.34");
+        assert_eq!(v(&["noise", "dark"]), Some(0.016), "BL9066: launcher noise dark α must be 0.016");
+        assert_eq!(v(&["noise", "light"]), Some(0.016), "BL9066: launcher noise light α must be 0.016");
     }
 
     // -----------------------------------------------------------------------
@@ -5598,23 +5598,23 @@ mod bl5214_tests {
         );
     }
 
-    /// BL5212: the launcher search panel frost rim light is 0.09 α in both
-    /// themes (single clean 1 px text_primary × 0.09 α rim per BL5212 spec).
-    /// Supersedes BL5505/BL5590 rim values (0.50/0.60) for the search panel.
+    /// BL9066: the launcher search panel frost rim light is 0.10 α in both
+    /// themes (single clean 1 px text_primary × 0.10 α rim per BL9066 spec).
+    /// Supersedes BL5212 (0.09) and BL5505/BL5590 rim values (0.50/0.60).
     #[test]
-    fn bl5212_launcher_search_panel_rim_light_is_0_09() {
+    fn bl9066_launcher_search_panel_rim_light_is_0_10() {
         let dark_rim = material_mode_num("launcher", "rim_light", true);
         let light_rim = material_mode_num("launcher", "rim_light", false);
         assert_eq!(
             dark_rim,
-            Some(0.09),
-            "BL5212: launcher dark rim_light must be 0.09, got {:?}",
+            Some(0.10),
+            "BL9066: launcher dark rim_light must be 0.10, got {:?}",
             dark_rim
         );
         assert_eq!(
             light_rim,
-            Some(0.09),
-            "BL5212: launcher light rim_light must be 0.09, got {:?}",
+            Some(0.10),
+            "BL9066: launcher light rim_light must be 0.10, got {:?}",
             light_rim
         );
     }

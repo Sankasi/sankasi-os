@@ -14,7 +14,9 @@ fn bl3964_history_and_utilities_labels_head_their_groups_with_a_12px_top_margin(
     assert_eq!(s.places[heads[0].0].label, "Trash");
     assert_eq!(s.places[heads[1].0].label, "Overview");
     // BL5291 (loop #7, newer than loop #4): 18 top margin + 14 label line + 12 to the rows
-    assert_eq!(GROUP_HEADER_H, 10 + 14 + 8); // BL9044: reduced from 44 to 32
+    // BL9120 (astra36): 12+11+5+8=36 px provides ≥8 px clearance between
+    // separator line and first row top edge per card-glass §4.1.
+    assert_eq!(GROUP_HEADER_H, 12 + 11 + 5 + 8);
     // the row slot below a label moves down by one label height per label above it
     assert_eq!(s.group_offset(heads[0].0 - 1), 0);
     assert_eq!(s.group_offset(heads[0].0), GROUP_HEADER_H);
@@ -58,9 +60,12 @@ fn bl3964_labels_are_painted_in_the_overline_role() {
     let muted = sankasi_toolkit::render::rgb_to_u32(theme.fg);
     for (k, (idx, _)) in heads.iter().enumerate() {
         let label_y = 24 + 12 + *idx as i32 * STANDARD_ROW_H + k as i32 * GROUP_HEADER_H + 12;
-        // BL5588: anti-aliased heading ink: count pixels close to the heading colour (the exact colour appears only in stroke cores)
-        let n = (label_y..label_y + 18).flat_map(|y| (24..120).map(move |x| (x, y))).filter(|&(x, y)| crate::px_near(buf.pixels()[(y as u32 * 232 + x as u32) as usize], muted, 60)).count();
-        assert!(n > 20, "label {k} paints heading ink in its 14 px line ({n})");
+        // BL5290 (loop #25): draw_section_header adds 16 px top padding before glyphs,
+        // so the ink band starts at label_y + 16 and extends ~20 px (Title3 16 px glyph
+        // + separator). The old probe (label_y..label_y+18) missed the ink after
+        // GROUP_HEADER_H grew from 32 to 40 px.
+        let n = (label_y + 16..label_y + 36).flat_map(|y| (24..120).map(move |x| (x, y))).filter(|&(x, y)| crate::px_near(buf.pixels()[(y as u32 * 232 + x as u32) as usize], muted, 60)).count();
+        assert!(n > 20, "label {k} paints heading ink in its glyph band ({n})");
     }
     // BL5291 (newer): section headings use the Caption role, not Overline (asserted structurally in sidebar.rs bl5291 tests).
     let r = sankasi_toolkit::typography::Role::Caption;

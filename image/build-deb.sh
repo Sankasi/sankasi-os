@@ -569,6 +569,7 @@ install -m 755 "$IMAGE_DIR/recovery-session.sh" "$STG/usr/libexec/sankasi/recove
 install -m755 "$IMAGE_DIR/guest/guest-account" "$STG/usr/libexec/sankasi/guest-account"
 install -m755 "$IMAGE_DIR/guest/guest-session" "$STG/usr/libexec/sankasi/guest-session"
 install -m644 "$IMAGE_DIR/guest/sankasi-login" "$STG/etc/pam.d/sankasi-login"
+install -m644 "$IMAGE_DIR/guest/sankasi-autologin" "$STG/etc/pam.d/sankasi-autologin"
 install -m644 "$IMAGE_DIR/guest/sankasi-guest-user" "$STG/etc/pam.d/sankasi-guest-user"
 install -Dm644 "$IMAGE_DIR/guest/sankasi-guest-identity.service" "$STG/usr/lib/systemd/system/sankasi-guest-identity.service"
 
@@ -790,6 +791,7 @@ TOML
         cat >> "$GREETD_CFG" <<TOML
 
 [initial_session]
+service = "sankasi-autologin"
 command = "/usr/libexec/sankasi/start-session.sh"
 user = "$AUTOLOGIN_USER"
 TOML

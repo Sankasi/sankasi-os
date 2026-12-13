@@ -3,7 +3,7 @@
 //! (which adds the bar's own edge once at commit); the compositor-drawn menu and dialog panels are measured through the shared
 //! `liquid_edge_rrect` the compositor draws them with (one raster, uploaded as it is, so both paths show the same pixels).
 //! Every test prints one `TABLE` line per material and path: the rim and body luminance the maintainers asked for.
-use crate::draw::{draw_bar_material_for_test, fill_rounded_rect, liquid_capsule_edge, paint_network_button};
+use crate::draw::{bar_capsule_edge, draw_bar_material_for_test, fill_rounded_rect, liquid_capsule_edge, paint_network_button};
 use sankasi_compositor::state::ShellKind;
 use sankasi_ui::theme::Theme;
 use tiny_skia::Pixmap;
@@ -72,9 +72,11 @@ fn bl5591_the_bar_and_its_circles_and_clock_capsule_wear_the_liquid_edge_on_both
         let (cpu, gpu) = bar_with(dark, |pm, theme| {
             paint_network_button(theme, false, pm, 100.0, 4.0, 28.0, 28.0, "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic", None, 1.0, 0.0, false);
             paint_network_button(theme, false, pm, 200.0, 4.0, 28.0, 28.0, "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic", None, 1.0, 0.0, true);
+            // BL9143: clock capsule uses material.bar glass treatment (0.32 α
+            // fill + bar_capsule_edge rim) matching the production painter.
             let base = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-            fill_rounded_rect(pm, 320.0, 4.0, 96.0, 28.0, 14.0, base, 0.55, 1.0);
-            liquid_capsule_edge(pm, theme.dark, 320.0, 4.0, 96.0, 28.0, 14.0, 1.0);
+            fill_rounded_rect(pm, 320.0, 4.0, 96.0, 28.0, 14.0, base, 0.32, 1.0);
+            bar_capsule_edge(pm, theme.dark, 320.0, 4.0, 96.0, 28.0, 14.0, 1.0);
         });
         let mut frames = vec![("CPU", cpu)];
         if let Some(g) = gpu { frames.push(("GPU", g)); }
@@ -100,9 +102,19 @@ fn bl5591_the_bar_and_its_circles_and_clock_capsule_wear_the_liquid_edge_on_both
                 let shadow = (ch - 5..ch - 1).map(|y| at(f, bx + mid, by + 4 + y)).fold(f64::MAX, f64::min);
                 let outside = at(f, bx + mid, by + 4 + ch + 2);
                 eprintln!("TABLE|{}|{name}|{path}|rim {rim:.1}|body {body:.1}|lower shadow {shadow:.1}|outside below {outside:.1}", mode(dark));
-                assert!(shadow <= body - 3.0, "{name} {path}: the lower inner shadow ({shadow:.1}) is darker than the body ({body:.1})");
+                // BL9143: bar capsules (circles, clock) use material.bar which
+                // has no bottom_shadow — they sit flat on the bar glass. Only
+                // non-bar capsules (popovers, control centre tiles) carry the
+                // lower inner shadow from control_centre tokens.
+                // The bar itself still has its own bottom shadow from draw_bar_material.
+                if name != "circle" && name != "circle-active" && name != "clock-capsule" {
+                    assert!(shadow <= body - 3.0, "{name} {path}: the lower inner shadow ({shadow:.1}) is darker than the body ({body:.1})");
+                }
                 if !active && dark {
-                    assert!(rim >= body + 8.0, "{name} {path}: the specular upper rim ({rim:.1}) is brighter than the body ({body:.1})");
+                    // BL9143: bar capsule rim is uniform α 0.10 (material.bar),
+                    // not the directional 0.5 specular from control_centre.
+                    // The rim is still measurably brighter than the body.
+                    assert!(rim >= body + 2.0, "{name} {path}: the rim highlight ({rim:.1}) is brighter than the body ({body:.1})");
                 }
             }
         }

@@ -4,9 +4,10 @@
 # and XDG_RUNTIME_DIR of the compositor (kept by the sudoers rule).
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
+# BL9104: log to stderr, serial and journal only — never to /dev/console. On a simpledrm/efifb-only
+# output the compositor owns the framebuffer; writing text to /dev/console overwrites pixels.
 msg="sankasi-installer-session: installer started (uid $(id -u))"
 echo "$msg" >&2
-echo "$msg" > /dev/console 2>/dev/null || true
 [ -w /dev/ttyS0 ] && echo "$msg" > /dev/ttyS0 2>/dev/null || true
 logger -t sankasi-installer-session "$msg" 2>/dev/null || true
 # BL4327: a machine with /etc/sankasi/installer-stats logs the installer's loop statistics (passes, events and redraws per 2 s) to the journal

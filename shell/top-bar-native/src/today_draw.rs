@@ -314,8 +314,10 @@ pub fn draw_hourly_strip(
 /// The label colours of the selected and the unselected tab. BL2395 (design review 04-bar-notifications): the unselected tab is available,
 /// not disabled, so its label is `text_primary` at full opacity like the selected one; the sliding pill alone says which is selected
 /// (this replaces BL1711's dimmer unselected ink).
-pub fn tab_inks(pal: &Palette) -> (Rgb, Rgb) {
-    (pal.fg, pal.fg)
+/// BL9118: tab glyphs are white on clear glass segments so they read as
+/// luminous labels on translucent capsules, not muted text on opaque fills.
+pub fn tab_inks(_pal: &Palette) -> (Rgb, Rgb) {
+    ([255, 255, 255], [255, 255, 255])
 }
 
 /// The segmented control: "Notifications" and "Today", the selected half's pill at `pos` (0 = left, 1 = right, between
@@ -358,18 +360,21 @@ pub fn draw_tabs_on(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, trough
     // only as far as that takes.
     let trough = pm.pixel(((x + seg) * scale) as u32, ((TAB_TOP + 1.0) * scale) as u32)
         .map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue()] }).unwrap_or(pal.hover);
-    let pill = active_segment_fill(pal.hover, trough);
+    // BL9118: active tab segment uses clear glass (translucent white wash at 0.18 α)
+    // instead of opaque charcoal fill, so tabs read as translucent glass capsules
+    // with white glyphs rather than heavy opaque fills that flatten hierarchy.
+    let glass_wash: Rgb = [255, 255, 255];
+    let glass_alpha = 0.18_f32;
     // BL4215: draw hover fill on the non-selected tab when hovered (§4 tab states).
-    // The hover fill uses pal.hover at 40% opacity blended over the trough for subtlety.
+    // The hover fill uses a lighter glass wash (0.10 α) for subtlety.
     if let Some(hi) = hover_tab {
         let selected_idx = if pos < 0.5 { 0 } else { 1 };
         if hi != selected_idx {
-            let hover_fill = sankasi_toolkit::anim::mix(trough, pal.hover, 0.4);
             let hx = x + 2.0 + hi as f32 * (seg - 2.0);
-            fill_rounded_rect(pm, hx, TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, hover_fill, 1.0, scale);
+            fill_rounded_rect(pm, hx, TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, glass_wash, 0.10, scale);
         }
     }
-    fill_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, pill, 1.0, scale);
+    fill_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, glass_wash, glass_alpha, scale);
     // BL9075: glass capsule rim highlight on active tab segment — 1 px text_primary × 0.10 α
     // so the segmented tab control reads as a glass capsule with rim, not opaque charcoal fill.
     ring_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, 1.0, pal.fg, 0.10, scale);

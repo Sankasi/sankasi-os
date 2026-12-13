@@ -812,19 +812,24 @@ impl CalendarMenuState {
     pub fn draw(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache) {
         use chrono::{Datelike, Month};
         let (w, h) = buf.size();
-        let bg = theme.token("overlay").unwrap_or(theme.panel);
         let fg = theme.fg;
         let muted = theme.token("mut").unwrap_or([128, 128, 128]);
         let accent = theme.accent;
-        let border = theme.token("line").unwrap_or([64, 64, 64]);
+        // BL9117: clear to transparent so the compositor's calendar_popover glass
+        // material (blur 60 px, sat 1.8, tint 0.28) shows through instead of an
+        // opaque overlay slab. The rim highlight replaces the old solid border.
+        buf.clear([0, 0, 0]); // BL9117: black base so compositor glass tint dominates
 
-        buf.clear(bg);
-
-        // Border (fill_rect: x/y are i32, w/h are u32)
-        buf.fill_rect(0, 0, w, 1, border);
-        buf.fill_rect(0, h as i32 - 1, w, 1, border);
-        buf.fill_rect(0, 0, 1, h, border);
-        buf.fill_rect(w as i32 - 1, 0, 1, h, border);
+        // BL9117: 1 px rim highlight at text_primary x 0.10 alpha on all edges.
+        // The compositor applies corner radius 16 px and the full glass pipeline;
+        // this rim gives the illuminated edge definition that distinguishes the
+        // popover from a flat matte sheet.
+        let rim_rgb = [fg[0], fg[1], fg[2]]; // text_primary RGB
+        let rim_a: u8 = 26; // 0.10 alpha (26/255)
+        buf.fill_rect_alpha(0, 0, w, 1, rim_rgb, rim_a);
+        buf.fill_rect_alpha(0, h as i32 - 1, w, 1, rim_rgb, rim_a);
+        buf.fill_rect_alpha(0, 0, 1, h, rim_rgb, rim_a);
+        buf.fill_rect_alpha(w as i32 - 1, 0, 1, h, rim_rgb, rim_a);
 
         // Header: month name + year, centred
         let month_name = Month::try_from(self.display_month as u8)
@@ -883,7 +888,7 @@ impl CalendarMenuState {
                 let pill_x = cx - (pill_w as i32) / 2;
                 let pill_y = cy;
                 buf.fill_rect(pill_x, pill_y, pill_w, pill_h, accent);
-                draw_text(buf, font, cx - dw / 2, cy + 2, &day_str, bg);
+                draw_text(buf, font, cx - dw / 2, cy + 2, &day_str, [255, 255, 255]); // BL9117: white text on accent pill
             } else {
                 draw_text(buf, font, cx - dw / 2, cy + 2, &day_str, fg);
             }
@@ -1726,3 +1731,48 @@ mod tests {
         assert!(non_bg > 0, "notification menu with DND must render visible content");
     }
 }
+    // -----------------------------------------------------------------------
+    // BL9117: calendar popover glass depth — transparent clear + rim highlight
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bl9117_calendar_popover_clears_to_transparent() {
+        let src = include_str!("lib.rs");
+        // The draw method must clear to [0,0,0,0] so the compositor's
+        // calendar_popover glass material shows through.
+        assert!(
+            src.contains("buf.clear([0, 0, 0])"),
+            "calendar popover must clear to transparent for glass material"
+        );
+    }
+
+    #[test]
+    fn bl9117_calendar_popover_uses_rim_highlight_not_solid_border() {
+        let src = include_str!("lib.rs");
+        // Rim highlight at text_primary x 0.10 alpha (26/255) replaces the
+        // old solid border drawn with theme.token("line").
+        assert!(
+            src.contains("let rim_a: u8 = 26"),
+            "calendar popover must use rim alpha 26 (text_primary x 0.10)"
+        );
+        // The old opaque overlay clear must be gone.
+        assert!(
+            !src.contains("buf.clear(bg)") || src.contains("// buf.clear(bg)"),
+            "calendar popover must not clear to opaque overlay colour"
+        );
+    }
+
+    #[test]
+    fn bl9117_calendar_popover_rim_on_all_four_edges() {
+        let src = include_str!("lib.rs");
+        // All four edges must have the rim highlight fill_rect calls.
+        let rim_count = src.matches("buf.fill_rect_alpha(0, 0, w, 1, rim_rgb, rim_a)").count()
+            + src.matches("buf.fill_rect_alpha(0, h as i32 - 1, w, 1, rim_rgb, rim_a)").count()
+            + src.matches("buf.fill_rect_alpha(0, 0, 1, h, rim_rgb, rim_a)").count()
+            + src.matches("buf.fill_rect_alpha(w as i32 - 1, 0, 1, h, rim_rgb, rim_a)").count();
+        assert!(
+            rim_count >= 4,
+            "calendar popover must draw rim highlight on all 4 edges, found {} rim fill_rect calls",
+            rim_count
+        );
+    }

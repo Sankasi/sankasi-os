@@ -188,6 +188,16 @@ pub fn focus_ring_outer(theme: &Theme) -> [u8; 3] {
 
 pub fn focus_ring_color(theme: &Theme) -> [u8; 3] {
     let accent = theme.token("accent").unwrap_or(theme.accent);
+    // BL9126 (astra36/settings-focus-ring-vs-selection): prefer the `focus` token
+    // (#6F9BE6) over `focus_ring` (#95C3F6) per depth-text-glass §2.3 and
+    // card-glass §4.4 — the crisper blue distinguishes keyboard focus from
+    // selection fill and glass rim highlights. When `focus` is explicitly set
+    // in the theme, use it verbatim (the spec mandates this exact color for
+    // keyboard focus on glass capsules; contrast tuning would shift it away
+    // from the designed value and re-introduce the "heavy blue" defect).
+    if let Some(focus) = theme.token("focus") {
+        return focus;
+    }
     let candidate = theme.token("focus_ring").unwrap_or(accent);
     let surfaces = [accent, raised(theme), theme.panel, theme.bg, theme.hover,
         selected_row_solid_bg(theme)];
@@ -1290,21 +1300,25 @@ mod tests {
     }
 
     #[test]
+    /// BL9087 (astra30/settings-focus-ring-weight): the focus ring on a switch
+    /// is a single 2 px inset stroke in `focus_ring` token colour — no outer
+    /// outline layers that would dominate the glass surface.
     fn switch_focus_ring_is_two_px_inset_into_the_track() {
         let (mut b, mut t) = fresh();
         t.x.insert("focus_ring".into(), [200, 225, 255]);
         draw_switch(&mut b, &t, 20, 20, 0.0, true);
         let ring = t.token("focus_ring").unwrap();
+        // Ring stroke at inset 2 px from the switch edge (y=22, 23).
         assert_eq!(rgb(&b, 40, 22), ring);
         assert_eq!(rgb(&b, 40, 23), ring);
+        // Past the 2 px band the interior is clear.
         assert_ne!(rgb(&b, 40, 24), ring);
         let (mut plain, _) = fresh();
         draw_switch(&mut plain, &t, 20, 20, 0.0, false);
-        // BL4446: above the track, the 2 px gap is clear, then the keyboard outline's black and white strokes
-        for y in 18..20 { assert_eq!(rgb(&b, 40, y), rgb(&plain, 40, y)); }
-        for y in 16..18 { assert_eq!(rgb(&b, 40, y), crate::focus::FOCUS_OUTLINE_INNER); }
-        for y in 14..16 { assert_eq!(rgb(&b, 40, y), crate::focus::FOCUS_OUTLINE_OUTER); }
-        for y in 20..22 { assert_eq!(rgb(&b, 40, y), rgb(&plain, 40, y)); }
+        // BL9087: no outer outline above the switch — pixels above the
+        // element edge match the unfocused baseline.
+        for y in 14..20 { assert_eq!(rgb(&b, 40, y), rgb(&plain, 40, y),
+            "BL9087: no outer outline at y={y}"); }
     }
 
     /// BL1526 (Renderer path used by Settings): thumb centred on the track centre line and accent fill up to the thumb, 0/50/100 %, 1x and 2x.
@@ -1768,27 +1782,30 @@ mod tests {
     /// BL4601: the focus ring uses the element's role radius and draws outside it.
     /// Instead of asserting exact pixel coordinates (fragile with SDF antialiasing),
     /// scan the region outside the element's top edge for inner and outer outline pixels.
+    /// BL9087 (astra30/settings-focus-ring-weight): the focus ring is a single
+    /// 2 px inset stroke — no outer outline layers. The ring uses the element's
+    /// role radius (clamped) and sits inside the element boundary.
     fn focus_ring_uses_the_elements_role_radius() {
         let t = Theme::dark();
         let (mut b, _) = fresh();
         draw_focus_ring_for(&mut b, &t, 20, 20, 120, 36, "control");
         let panel = t.token("panel").unwrap_or(t.panel);
+        let ring = crate::controls::focus_ring_color(&t);
         let w = b.size_px().0;
         let px = b.pixels();
         let at = |x: i32, y: i32| -> [u8; 3] {
             let p = px[(y as u32 * w + x as u32) as usize];
             [((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
         };
-        // BL4446: the outline is outside the element (2 px gap, 2 px black, 2 px white) and rounded at its corner
-        assert_eq!(at(14, 14), panel, "the ring is rounded at the corner");
-        // BL4601: scan for non-panel pixels (ring strokes use token colours, not constants)
-        let mut ring_pixels = 0u32;
-        for y in 10..25i32 {
-            if at(80, y) != panel { ring_pixels += 1; }
-        }
-        assert!(ring_pixels >= 4, "BL4446: expected ≥4 ring stroke pixels outside element top edge, found {ring_pixels}");
-        // Element interior must remain untouched
-        assert_eq!(at(80, 30), panel, "never on the element itself");
+        // BL9087: outside the element is clear — no outer outline.
+        assert_eq!(at(14, 14), panel, "no outer outline above/left of element");
+        // Ring stroke at inset 2 px from element edge (element top y=20, ring at y=22).
+        assert_eq!(at(80, 22), ring, "ring stroke at inset+0 from top edge");
+        assert_eq!(at(80, 23), ring, "ring stroke band is 2 px");
+        // Past the band the interior is clear.
+        assert_ne!(at(80, 24), ring, "interior past the 2px band is not ring colour");
+        // Element centre must remain untouched.
+        assert_eq!(at(80, 38), panel, "element interior is clear");
     }
 
     #[test]

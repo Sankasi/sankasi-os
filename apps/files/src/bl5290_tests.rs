@@ -167,6 +167,68 @@ mod bl5290_typography_tests {
         );
     }
 
+    /// BL9120 (astra36/files-sidebar-heading-collision): sidebar group headings
+    /// must have ≥8 px vertical spacing between the separator line and the first
+    /// row's top edge. Also verifies headings use text_secondary_on_glass token
+    /// (not theme.fg) by checking rendered pixel colour matches the token value.
+    #[test]
+    fn bl9120_sidebar_headings_have_8px_gap_and_use_token() {
+        use crate::sidebar::{Sidebar, STANDARD_ROW_H, GROUP_HEADER_H};
+        for dark in [true, false] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let mut sb = Sidebar::new();
+            sb.tools_expanded = true;
+            let heads = sb.group_headers();
+            assert!(heads.len() >= 2, "dark={dark}: expected ≥2 group headers, got {heads:?}");
+            let places_card_y: i32 = 24;
+            // BL9120: separator sits at label_y + 12 (top pad) + 16 (sep_y offset) = label_y + 28.
+            // Row top at places_card_y + 12 + idx*STANDARD_ROW_H + group_offset(idx).
+            // Gap = row_y - sep_y. Must be ≥8.
+            let sep_offset: i32 = 12 + 16;
+            for (k, (idx, label)) in heads.iter().enumerate() {
+                let label_y = places_card_y + 12 + *idx as i32 * STANDARD_ROW_H
+                    + *k as i32 * GROUP_HEADER_H + 12;
+                let sep_y = label_y + sep_offset;
+                let row_y = places_card_y + 12 + *idx as i32 * STANDARD_ROW_H
+                    + sb.group_offset(*idx);
+                let gap = row_y - sep_y;
+                assert!(
+                    gap >= 8,
+                    "dark={dark} header '{label}' (k={k} idx={idx}): sep {sep_y} vs row top {row_y}, gap {gap} < 8 px"
+                );
+            }
+            // BL9120: verify heading uses text_secondary_on_glass token by rendering
+            // and checking that heading pixels match the token colour, not theme.fg.
+            let mut buf = Renderer::new(232, 600);
+            buf.clear(theme.bg);
+            sb.draw(&mut buf, &theme, &mut FontCache::new(13.0),
+                &mut sankasi_toolkit::icons::IconCache::new(), 0, 232, None);
+            let token_colour = theme.token("text_secondary_on_glass").unwrap_or(theme.mut_);
+            let fg_colour = theme.fg;
+            assert_ne!(token_colour, fg_colour,
+                "dark={dark}: text_secondary_on_glass must differ from theme.fg for contrast test to be meaningful");
+            // Sample heading region: first header's glyph band (label_y+12..label_y+24)
+            let (h_idx, _) = heads[0];
+            let h_label_y = places_card_y + 12 + h_idx as i32 * STANDARD_ROW_H + 12;
+            let w = buf.size_px().0 as usize;
+            let mut token_hits = 0u32;
+            let mut fg_hits = 0u32;
+            for y in (h_label_y + 12)..(h_label_y + 24) {
+                for x in 24..120u32 {
+                    let px = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * w as u32 + x) as usize]);
+                    if crate::px_near(sankasi_toolkit::render::rgb_to_u32(px), sankasi_toolkit::render::rgb_to_u32(token_colour), 40) {
+                        token_hits += 1;
+                    }
+                    if crate::px_near(sankasi_toolkit::render::rgb_to_u32(px), sankasi_toolkit::render::rgb_to_u32(fg_colour), 40) {
+                        fg_hits += 1;
+                    }
+                }
+            }
+            assert!(token_hits > fg_hits,
+                "dark={dark}: heading should use text_secondary_on_glass ({token_hits} hits) not theme.fg ({fg_hits} hits)");
+        }
+    }
+
     /// BL5290 loop #23: section heading font is 16px weight 600 (semibold), larger than body.
     #[test]
     fn bl5290_section_heading_font_is_16px_weight_600() {

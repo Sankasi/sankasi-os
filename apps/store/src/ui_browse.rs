@@ -665,9 +665,12 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
 /// One app card in grid slot `slot` of the grid starting at `top` (the Discover grid, and the rows of the home view): the icon or its
 /// identity tile, name, source, summary, category and the Install / Open button or the install's progress bar.
 pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, slot: usize, top: i32, win_w: u32, _level: f32, now: std::time::Instant) {
-    let (_muted, secondary) = crate::design::tones(theme);
+    let (_muted, _secondary) = crate::design::tones(theme);
     let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
-    let fg = theme.fg;
+    // BL9138: body text ≥13 px uses text_primary with subpixel antialiasing;
+    // caption text ≥11 px uses text_secondary_on_glass for ≥4.5:1 contrast over frosted card.
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let secondary = theme.token("text_secondary_on_glass").unwrap_or(_secondary);
     let ms = crate::design::clock_ms();
         let (cx, cy0, cw, ch) = crate::browse_model::card_rect_t(slot, win_w, top);
         let level = state.card_hover.level(slot, now);
@@ -1772,6 +1775,35 @@ mod bl1356_spacing_tests {
                 );
             }
         }
+    }
+/// BL9138: store card body text (≥13 px) uses `text_primary` and caption
+    /// text (≥11 px) uses `text_secondary_on_glass` for ≥4.5:1 contrast over
+    /// frosted card glass per card-glass §4.1. Verified by source inspection:
+    /// draw_card_at resolves both tokens from the theme, falling back to the
+    /// legacy fg/secondary only when the token is absent.
+    #[test]
+    fn bl9138_store_card_uses_text_primary_and_text_secondary_on_glass() {
+        let src = include_str!("ui_browse.rs");
+        let fn_start = src.find("fn draw_card_at(").expect("draw_card_at exists");
+        let fn_end = src[fn_start..].find("\n}\n").unwrap_or(src.len() - fn_start) + fn_start;
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("theme.token(\"text_primary\")"),
+            "BL9138: draw_card_at must resolve text_primary for body text ≥13 px"
+        );
+        assert!(
+            body.contains("theme.token(\"text_secondary_on_glass\")"),
+            "BL9138: draw_card_at must resolve text_secondary_on_glass for caption text ≥11 px"
+        );
+        // Verify the tokens are actually used as the drawing colours (not just resolved).
+        assert!(
+            body.contains("let fg = theme.token(\"text_primary\")"),
+            "BL9138: fg (body colour) must be text_primary"
+        );
+        assert!(
+            body.contains("let secondary = theme.token(\"text_secondary_on_glass\")"),
+            "BL9138: secondary (caption colour) must be text_secondary_on_glass"
+        );
     }
 }
 

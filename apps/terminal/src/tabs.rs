@@ -856,7 +856,10 @@ pub const CLOSE_INSET: u32 = 6;
 pub const CLOSE_GLYPH: u32 = 8;
 /// The new-tab button: 28 x 28, 4 px right of the last tab.
 // BL4406: 32 px target for the new-tab button (design 4 Dec review: 32px split-button targets)
-pub const NEW_TAB_SIZE: u32 = 32;
+// BL9163 (astra38/terminal-tab-capsule-geometry): new-tab button is a 24 px
+// circle with "+" glyph and rim α 0.10, reduced from 32 px to match the
+// capsule tab height proportion and glass strip density.
+pub const NEW_TAB_SIZE: u32 = 24;
 const NEW_TAB_GAP: u32 = 4;
 const NEW_TAB_RESERVE: u32 = NEW_TAB_SIZE + NEW_TAB_GAP;
 /// BL3769: the 14 px process icon 6 px left of the title, the 28 x 28 overflow chevron (4 px gap), the popover's row and width, the tooltip delay.
@@ -1380,10 +1383,16 @@ impl TabManager {
             available = (base - CHEVRON_RESERVE as f32).max(1.0);
             widths = self.tab_widths(available);
         }
+        // BL9163 (astra38/terminal-tab-capsule-geometry): 4 px inter-tab gutter
+        // between capsule tabs, replacing the old 1 px hairline gap. The gutter
+        // provides visual separation consistent with the glass strip density.
+        const INTER_TAB_GUTTER: i32 = 4;
         let mut x = inset as i32;
-        let mut rects: Vec<_> = widths.iter().map(|w| {
+        let mut rects: Vec<_> = widths.iter().enumerate().map(|(i, w)| {
             let w = w.floor().max(1.0) as u32;
-            let rect = (x,w); x += w as i32; rect
+            let rect = (x, w);
+            x += w as i32 + if i + 1 < widths.len() { INTER_TAB_GUTTER } else { 0 };
+            rect
         }).collect();
         let content = x - inset as i32;
         let max_scroll = (content - available as i32).max(0);

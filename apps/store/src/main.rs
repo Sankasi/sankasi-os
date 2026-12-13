@@ -1694,7 +1694,10 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     state.queue_cancel_rects.borrow_mut().clear();
     state.focus_size.set(buf.size());
     let (w, full_height) = buf.size();
-    let h = full_height.saturating_sub(28);
+    // BL9139 (astra36/store-footer-intrusion): 12 px bottom gutter between
+    // last content card and footer per card-glass.md §2.1. Footer is 28 px
+    // tall (< 32 px) so uses flat surface per §3.1 (already the case below).
+    let h = full_height.saturating_sub(28 + 12);
     // the window surface is the `panel` role, as in Settings (the near-black desktop canvas made the Store read as a hole), so the
     // `raised` cards sit on it
     // BL3764 (dark-elevation addendum 3): the root fill follows the window's focus (addendum 4: pages take no lift, +0.000)
@@ -2217,6 +2220,19 @@ mod tests {
 }
 #[cfg(test)]
 mod bl580_render_tests {
+
+    /// BL9139 (astra36/store-footer-intrusion): content area height subtracts
+    /// footer (28 px) + 12 px bottom gutter per card-glass.md §2.1 so the last
+    /// content card never meets the fixed footer. Footer is 28 px (< 32 px) so
+    /// uses flat surface per §3.1 (verified by bg fill at line ~1778).
+    #[test]
+    fn bl9139_content_height_has_12px_bottom_gutter_above_footer() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("full_height.saturating_sub(28 + 12)"),
+            "BL9139: content height must subtract footer (28) + 12 px gutter"
+        );
+    }
 
     /// design review 26 Nov (Store): the window is the `panel` surface like Settings (not the near-black canvas), the status bar is the
     /// sidebar colour with a hairline, the Refresh button is quiet (no accent fill) and the footer no longer carries "F5 to retry".

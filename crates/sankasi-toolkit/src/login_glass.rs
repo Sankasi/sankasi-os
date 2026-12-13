@@ -509,12 +509,14 @@ pub fn auth_card(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
 // Now: flat tinted fill at full opacity + single 1 px white rim. The
 // selected state keeps its outer accent ring for focus indication.
 pub fn glass_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], selected: bool) {
-    // BL9097 + BL9098 merge: flat avatar with single subtle rim using
-    // account_card.rim_light (0.14 dark / 0.18 light). No shadow, no bevel,
-    // no outer selected ring — selection is the single rim only.
+    // BL9145 (astra36/lock-user-picker-rings): selected account uses single
+    // white circle (stroke 2 px #FFFFFF) with rim α 0.14; unselected accounts
+    // use clear glass circle with rim α 0.10 only. No additional outer rings,
+    // bevels, or coarse shadows — selection is the single rim only.
     fill(px, w, h, r, r.2 / 2.0, tint, tint, if selected { 0.92 } else { 0.85 });
-    // 1 px uniform rim at account_card rim_light alpha — no bevel, no inner shadow
-    ring(px, w, h, r, 1.0 * k, 0.14);
+    // BL9145: selected gets 2 px stroke at α 0.14; unselected gets 1 px at α 0.10.
+    let (thick, alpha) = if selected { (2.0 * k, 0.14) } else { (1.0 * k, 0.10) };
+    ring(px, w, h, r, thick, alpha);
 }
 
 /// The initial of `name` centred in the disc `r`.

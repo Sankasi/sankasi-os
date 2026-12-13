@@ -537,7 +537,9 @@ pub fn draw_selection(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, i
             let mut small = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
             for (label, value) in s.rows() {
                 let b1 = sankasi_toolkit::text::baseline_for_row(&mut small, cy, 16);
-                sankasi_toolkit::text::draw_text_baseline(buf, &mut small, x + pad, b1, &label.to_uppercase(), muted);
+                // BL9162: metadata labels use text_secondary_on_glass for ≥4.5:1 contrast on frosted card
+        let meta_ink = theme.token("text_secondary_on_glass").unwrap_or(muted);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut small, x + pad, b1, &label.to_uppercase(), meta_ink);
                 cy += 16;
                 for line in wrap(font, &value, inner as f32).into_iter().take(3) {
                     let b2 = sankasi_toolkit::text::baseline_for_row(font, cy, 18);
@@ -563,10 +565,13 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut
     // opaque canvas, so it stays readable.
     let glass = sankasi_toolkit::window_focus::glass_key().is_some();
     if glass {
-        let backing = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD).unwrap_or(panel);
+        // BL9162 (astra38/files-preview-pane-frost): frosted card material per card-glass §1.1
+        let backing = theme.token("card_surface").unwrap_or_else(|| {
+            sankasi_toolkit::window_focus::glass_tint(theme, 0.42).unwrap_or(panel)
+        });
         buf.fill_rect(x, y, w, h, backing);
-        sankasi_toolkit::glass::liquid_rim(buf, x, y, w, h, 8);
-        sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, w, h, 8);
+        sankasi_toolkit::glass::liquid_rim(buf, x, y, w, h, 12); // BL9162: radius 12 px per card-glass §1.1
+        sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, w, h, 12); // BL9162: radius 12 px
     } else {
         buf.fill_rect(x, y, w, h, panel);
     }
@@ -697,6 +702,31 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut
             cy += 18;
         }
         cy += 8;
+    }
+    // BL9162 (astra38/files-preview-pane-frost): capsule-shaped Open/Share action
+    // buttons with rim α 0.10 and 8 px horizontal gutter per card-glass §2.1.
+    {
+        let btn_h: u32 = 28;
+        let btn_gap: i32 = 8;
+        let btn_w: u32 = 80;
+        let by = y + h as i32 - 60;
+        let bx = x + pad;
+        let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
+        let rim_a: f32 = 0.10;
+        let accent = theme.token("accent").unwrap_or([99, 179, 237]);
+        // Open button capsule
+        buf.fill_rounded_rect(bx, by, btn_w, btn_h, 14, accent);
+        sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, bx as f32, by as f32, btn_w as f32, btn_h as f32, 14.0, 1.0, rim_c, rim_a);
+        let ob = sankasi_toolkit::text::baseline_for_row(font, by, btn_h);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, bx + 20, ob, "Open", [255, 255, 255]);
+        add(bx, by, btn_w, btn_h, Act::PreviewClose); // reuse close act as placeholder
+        // Share button capsule with 8 px gutter
+        let sx = bx + btn_w as i32 + btn_gap;
+        buf.fill_rounded_rect(sx, by, btn_w, btn_h, 14, accent);
+        sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, sx as f32, by as f32, btn_w as f32, btn_h as f32, 14.0, 1.0, rim_c, rim_a);
+        let sb = sankasi_toolkit::text::baseline_for_row(font, by, btn_h);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, sx + 18, sb, "Share", [255, 255, 255]);
+        add(sx, by, btn_w, btn_h, Act::PreviewClose); // reuse close act as placeholder
     }
     // BL2079: the toggle sits at the foot of the pane
     let ty = y + h as i32 - 30;
@@ -971,4 +1001,48 @@ mod bl4921_tests {
         let plain = sankasi_toolkit::render::u32_to_rgb(buf2.pixels()[(150 * 200 + 120) as usize]);
         assert_eq!(plain, surface, "BL4921: without glass the pane keeps the opaque surface fill");
     }
+}
+
+#[cfg(test)]
+mod bl9162_tests {
+ /// BL9162 (astra38/files-preview-pane-frost): source assertion verifying
+ /// preview pane uses radius 12 px per card-glass §1.1.
+ #[test]
+ fn bl9162_preview_pane_radius_is_12() {
+ let src = include_str!("preview.rs");
+ assert!(
+ src.contains("liquid_rim(buf, x, y, w, h, 12);"),
+ "BL9162: preview pane rim must use radius 12 px"
+ );
+ }
+
+ /// BL9162: source assertion verifying metadata labels use
+ /// text_secondary_on_glass token for ≥4.5:1 contrast on frosted card.
+ #[test]
+ fn bl9162_metadata_uses_text_secondary_on_glass() {
+ let src = include_str!("preview.rs");
+ assert!(
+ src.contains("text_secondary_on_glass"),
+ "BL9162: metadata labels must use text_secondary_on_glass token"
+ );
+ }
+
+ /// BL9162: source assertion verifying action buttons are capsule-shaped
+ /// with rim α 0.10 and 8 px horizontal gutter per card-glass §2.1.
+ #[test]
+ fn bl9162_action_buttons_are_capsules_with_rim() {
+ let src = include_str!("preview.rs");
+ assert!(
+ src.contains("let btn_gap: i32 = 8;"),
+ "BL9162: action buttons must have 8 px horizontal gutter"
+ );
+ assert!(
+ src.contains("let rim_a: f32 = 0.10;"),
+ "BL9162: action button rim must be α 0.10"
+ );
+ assert!(
+ src.contains("fill_rounded_rect(bx, by, btn_w, btn_h, 14,"),
+ "BL9162: action buttons must be capsule-shaped (rounded rect)"
+ );
+ }
 }

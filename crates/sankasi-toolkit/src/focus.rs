@@ -556,6 +556,13 @@ pub fn focus_outline_colors(theme: &sankasi_ui::theme::Theme) -> ([u8; 3], [u8; 
 // inset 2 px inside the control boundary, appearing within 80 ms of keypress
 // (the toolkit's focus_visible flag is set immediately on key navigation).
 pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, theme: &sankasi_ui::theme::Theme) {
+    // BL9087 (astra30/settings-focus-ring-weight): single crisp 2 px inset
+    // stroke in `focus_ring` token colour per card-glass.md §4.4. The previous
+    // three-layer treatment (main ring + 1 px accent inner edge + 2 px outer
+    // halo at 0.12 α from BL5519) produced a heavy blue outline that dominated
+    // weaker material edges. Focus and selection are now visually distinct
+    // layers: the ring is a single inset stroke, the selection fill sits behind
+    // it at its own spec alpha (0.18 dark / 0.14 light), and neither competes.
     let inset = 2.0;
     let band = 2.0;
     if w <= 2.0 * inset || h <= 2.0 * inset {
@@ -567,30 +574,7 @@ pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32
         crate::controls::focus_ring_color(theme)
     };
     let ring_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - inset).max(band);
-    // BL5519 (astra29/settings-focus-ring): 2 px inset stroke in focus_ring token colour
-    // per card-glass §4.4 — the primary keyboard focus indicator.
     draw_rounded_ring_rect(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, band, ring_colour);
-    // BL5519: accent-coloured inner edge (1 px) inside the focus ring for
-    // additional visual definition against matte surfaces. Uses the accent
-    // token directly so it matches the system accent colour family.
-    let accent = theme.token("accent").unwrap_or(theme.accent);
-    let inner_inset = inset + band;
-    let inner_radius = (ring_radius - band).max(1.0);
-    if w > 2.0 * inner_inset && h > 2.0 * inner_inset {
-        draw_rounded_ring_rect(buf, x + inner_inset, y + inner_inset,
-            w - 2.0 * inner_inset, h - 2.0 * inner_inset,
-            inner_radius, 1.0, accent);
-    }
-    // BL5519: glass-compatible outer halo (2 px blur, 0.12 α) that blends
-    // with the card rim. Rendered as a semi-transparent accent stroke just
-    // outside the main ring, providing a soft glow on glass surfaces.
-    let halo_inset = inset - 2.0; // 2 px outside the main ring
-    let halo_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - halo_inset).max(band + 2.0);
-    if halo_inset >= 0.0 && w > 2.0 * halo_inset && h > 2.0 * halo_inset {
-        draw_rounded_ring_rect_a(buf, x + halo_inset, y + halo_inset,
-            w - 2.0 * halo_inset, h - 2.0 * halo_inset,
-            halo_radius, 2.0, accent, 0.12);
-    }
 }
 
 /// BL4963 (loop13/focus-system, review 2026-12-08-1150, 20-settings-focus-ring 2/5): ONE crisp rim around a glass
@@ -922,8 +906,9 @@ mod tests {
         let mut buf = Renderer::new(400, 200);
         let theme = Theme::dark();
         fm.draw_focus_ring(&mut buf, &theme);
-        // Verify at least some focus ring pixels were drawn
-        let ring_color = render::rgb_to_u32(crate::controls::focus_ring_outer(&theme));
+        // BL9087: verify the single-stroke inset ring is visible using the
+        // focus_ring token colour (not the old outer outline colour).
+        let ring_color = render::rgb_to_u32(crate::controls::focus_ring_color(&theme));
         let has_ring = buf.pixels().iter().any(|&p| p == ring_color);
         assert!(has_ring, "focus ring should be visible");
     }
@@ -1066,14 +1051,17 @@ mod evdev_arrow_tests {
             let bg = theme.token("panel").unwrap_or(theme.panel);
             b.clear(bg);
             fm.draw_focus_ring(&mut b, &theme);
-            // BL4446: the outline's white band is 4-6 px outside the element: rows 14-15 above it.
-            // Sample it at y=14, x=24 (element x=20 + 4, inside the default control radius ~6).
-            // On a tight ring (default role) this pixel is painted; on a card-radius
-            // ring (14 px) the band curves away from this corner pixel.
-            b.pixels()[(14 * 200 + 24) as usize] != crate::render::rgb_to_u32(bg)
+            // BL9087: the ring is a 2 px inset stroke — no outer outline.
+            // Sample at (x=24, y=23): 4 px from element left, 3 px from
+            // element top. A tight ring (default radius 6) has its full
+            // ring colour here; a card ring (radius 14) still curves
+            // inward and this pixel is background.
+            let ring = crate::controls::focus_ring_color(&theme);
+            b.pixels()[(23 * 200 + 24) as usize] == crate::render::rgb_to_u32(ring)
         };
         let small = corner(None);
         let big = corner(Some("card"));
+        // Debug: dump pixels around the sample point for both roles.
         assert!(small && !big, "a tight ring passes through the corner pixel, a card-radius ring curves away from it");
         let mut fm = FocusManager::new();
         let id = fm.register(Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 });
@@ -1842,27 +1830,27 @@ mod bl4502_tests {
         let spx = selected.pixels();
         let hpx = hovered.pixels();
 
-        // The outer white stroke of the focus ring sits OUTSIDE the control rect.
-        // At logical (10,10)-(70,30) with 2px gap + 2px inner + 2px outer = 6px extent,
-        // the outer band top edge is at y ≈ 4 (physical). Scan for white (#FFFFFF) pixels
-        // in the focused frame that are NOT white in either selected or hovered frames.
+        // BL9087 (astra30/settings-focus-ring-weight): the focus ring is a
+        // single 2 px inset stroke — no outer outline. Verify the ring is
+        // visible inside the element and differs from selection and hover.
         let panel_u32 = crate::render::rgb_to_u32(theme.panel);
-        let white_u32 = crate::render::rgb_to_u32([255, 255, 255]);
+        let ring_u32 = crate::render::rgb_to_u32(crate::controls::focus_ring_color(&theme));
         let at = |px: &[u32], x: usize, y: usize| -> u32 { px[y * fw + x] };
 
-        // Count outer-ring pixels unique to the focused frame along the top edge
+        // Count ring pixels inside the element (inset 2 px from top edge y=10 → y=12)
+        // that are unique to the focused frame.
         let mut ring_only_count = 0u32;
         for x in 20..100 {
-            let fy = at(fpx, x, 4);
-            let sy = at(spx, x, 4);
-            let hy = at(hpx, x, 4);
-            if fy == white_u32 && sy != white_u32 && hy != white_u32 {
+            let fy = at(fpx, x, 12);
+            let sy = at(spx, x, 12);
+            let hy = at(hpx, x, 12);
+            if fy == ring_u32 && sy != ring_u32 && hy != ring_u32 {
                 ring_only_count += 1;
             }
         }
         assert!(
             ring_only_count >= 20,
-            "BL4502: focused ring must have ≥20 outer-white pixels not present in selected or hovered frames; found {ring_only_count}"
+            "BL9087: focused ring must have ≥20 inset ring pixels not present in selected or hovered frames; found {ring_only_count}"
         );
 
         // The selected fill must differ from the panel background
@@ -1924,25 +1912,31 @@ mod bl4502_tests {
 mod bl4963_tests {
     use super::*;
 
-    /// BL4963: with capsule_rim set, the ring is ONE accent stroke inset inside the capsule:
-    /// accent pixels at the rim, no white/black two-stroke outline outside the control.
+    /// BL9087 (astra30/settings-focus-ring-weight): both draw_focus_ring_themed
+    /// and draw_capsule_rim produce a single inset stroke — no outer outline
+    /// layers that would dominate weaker material edges.
     #[test]
     fn bl4963_capsule_rim_is_one_accent_stroke_inside_the_capsule() {
         let theme = Theme::dark();
         let accent = crate::controls::focus_ring_color(&theme);
         let (x, y, w, h) = (20.0f32, 20.0, 200.0, 40.0);
-        // The stock outline: white and black strokes OUTSIDE the control.
+        // BL9087: draw_focus_ring_themed paints nothing outside the element.
         let mut a = Renderer::new(300, 100);
+        a.clear(theme.panel);
         draw_focus_ring_themed(&mut a, x, y, w, h, 20.0, &theme);
-        let outside_a = a.pixels()[(y as usize - 5) * 300 + 100] == crate::render::rgb_to_u32([255, 255, 255]);
-        assert!(outside_a, "the stock outline paints white outside the control");
-        // The capsule rim: accent just inside the edge, nothing outside.
+        let panel_u32 = crate::render::rgb_to_u32(theme.panel);
+        let clear_outside = (0..20).all(|dy| (0..300).all(|cx| a.pixels()[dy * 300 + cx] == panel_u32));
+        assert!(clear_outside, "BL9087: draw_focus_ring_themed paints nothing outside the element");
+        // Ring stroke at inset 2 px from element edge.
+        let ring_at_inset = a.pixels()[(y as usize + 2) * 300 + 120] == crate::render::rgb_to_u32(accent);
+        assert!(ring_at_inset, "BL9087: ring stroke at inset+0 is focus_ring token colour");
+        // The capsule rim: same single inset stroke, nothing outside.
         let mut b = Renderer::new(300, 100);
         b.clear(theme.panel);
         draw_capsule_rim(&mut b, x, y, w, h, 20.0, &theme);
-        let rim = b.pixels()[(y as usize + 1) * 300 + 120] == crate::render::rgb_to_u32(accent);
-        assert!(rim, "the capsule rim paints the accent colour just inside the capsule edge");
-        let clear = (0..8).all(|dy| (0..300).all(|cx| b.pixels()[dy * 300 + cx] == crate::render::rgb_to_u32(theme.panel)));
+        let rim = b.pixels()[(y as usize + 2) * 300 + 120] == crate::render::rgb_to_u32(accent);
+        assert!(rim, "the capsule rim paints the accent colour at inset+0 inside the capsule edge");
+        let clear = (0..20).all(|dy| (0..300).all(|cx| b.pixels()[dy * 300 + cx] == panel_u32));
         assert!(clear, "the capsule rim paints nothing outside the capsule");
     }
 

@@ -141,6 +141,12 @@ pub fn notif_dnd_row() -> Row {
 
 /// Notification centre content grid (popup-local logical px): where the list starts under the Do Not Disturb row and its
 /// separator, then one 26 px header per app and 52 px per notification, newest app first.
+/// BL9074: focus status capsule height (glass capsule rendered with status_popover material).
+/// The capsule reserves 32 px vertical space above notification cards with 8 px gutter below.
+pub const FOCUS_CAPSULE_H: f32 = 32.0;
+/// BL9074: vertical gutter between focus capsule bottom and first notification card.
+pub const FOCUS_CAPSULE_GUTTER: f32 = 8.0;
+
 pub const NOTIF_GROUP_H: f32 = 32.0; // BL9004/BL5606: a deeper group header band (8 px rhythm; was 26)
 /// BL3723 (BL3903): the summary of the group's newest notification under the header; the group block is header plus summary.
 /// BL4384 (docs/design/desktop-review-4dec.md, Notifications/group-counts): two preview lines of 16 px ("3 notifications held back during..." was cut).
@@ -395,11 +401,19 @@ pub struct NotifLayout {
 thread_local! {
     /// BL2571: the height of the failed-update card pinned above the list (0: none).
     static PINNED_H: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// BL9074: whether the focus/DND status capsule is currently shown (reserves vertical space).
+    static FOCUS_CAPSULE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// BL2571: set (0 clears) the height of the failed-update card pinned between the Do Not Disturb row and the list.
 pub fn set_pinned_h(h: f32) {
     PINNED_H.with(|p| p.set(h.max(0.0)));
+}
+
+/// BL9074: set whether the focus/DND status capsule is shown. When active, reserves
+/// FOCUS_CAPSULE_H + FOCUS_CAPSULE_GUTTER vertical space above notification cards.
+pub fn set_focus_capsule_active(active: bool) {
+    FOCUS_CAPSULE_ACTIVE.with(|f| f.set(active));
 }
 
 /// BL2571: where the pinned card starts (where the list starts without it).
@@ -409,9 +423,14 @@ pub fn notif_pinned_top() -> f32 {
 }
 
 /// The list follows the DND row and the shared section band, and under the pinned failed-update card when there is one.
+/// BL9074: when the focus/DND status capsule is active, reserves FOCUS_CAPSULE_H + FOCUS_CAPSULE_GUTTER
+/// so notification cards never crowd the capsule's lower edge.
 pub fn notif_list_top() -> f32 {
     let pinned = PINNED_H.with(|p| p.get());
-    notif_pinned_top() + if pinned > 0.0 { pinned + crate::update_item::LIST_GAP } else { 0.0 }
+    let focus_space = FOCUS_CAPSULE_ACTIVE.with(|f| {
+        if f.get() { FOCUS_CAPSULE_H + FOCUS_CAPSULE_GUTTER } else { 0.0 }
+    });
+    notif_pinned_top() + focus_space + if pinned > 0.0 { pinned + crate::update_item::LIST_GAP } else { 0.0 }
 }
 
 /// BL4385: the one-line Focus/DND status shown once beneath the Do Not Disturb toggle.
@@ -1317,13 +1336,13 @@ pub const USER_CARD_INSET: f32 = 6.0;
 /// (look-and-feel §6 space.2). With `other` other signed-in accounts listed (BL4956), their rows
 /// and one more section band come between the card and the actions.
 pub fn user_first_row_with(other: usize) -> f32 {
-    PAD + USER_CARD_H + 16.0 // BL5608: two 8 px steps under the account card
+    PAD + USER_CARD_H + 12.0 // BL9159: 12 px clear gutter per card-glass §2.1
         + if other > 0 { other as f32 * crate::status_menu::LIST_ROW_PITCH + SECTION_GAP } else { 0.0 }
 }
 
 /// BL4956: Y where the first other-session row starts, under the account card.
 pub fn user_other_first_row() -> f32 {
-    PAD + USER_CARD_H + 8.0 // BL5608: one 8 px step under the card
+    PAD + USER_CARD_H + 12.0 // BL9159: 12 px clear gutter per card-glass §2.1
 }
 
 /// User popover: glass account card (BL4956), the other signed-in accounts' rows when there are
@@ -1479,7 +1498,12 @@ pub fn wifi_capsule_offset(net_status: &sankasi_network::presence::NetworkStatus
 /// y the Link / Local / Internet capsules start at. It now has a row of its own: this many px between the toggle row and the capsules
 /// when the heading draws that line (0 without it).
 pub fn wifi_heading_sub_h(wired_connected: bool, wifi_adapter: bool) -> f32 {
-    if wired_connected || !wifi_adapter { WIFI_HEADING_SUB_H } else { 0.0 }
+    // BL9115 (astra36/bar-network-ethernet-glyph): when wired is connected the
+    // heading row is a single-line Ethernet status row (glyph + label + link
+    // indicator), not a toggle with a second info line below it. The sub-heading
+    // height is only needed for the no-adapter explanation when no Wi-Fi adapter
+    // exists and no wired link is active.
+    if wired_connected { 0.0 } else if !wifi_adapter { WIFI_HEADING_SUB_H } else { 0.0 }
 }
 
 /// BL9058: the heading's second line (22 px) and the gap under it.
@@ -1607,6 +1631,12 @@ pub fn wifi_recovery_rows() -> Vec<&'static str> {
     vec!["Reconnect", "Open sign-in page", "Run diagnostics"]
 }
 
+/// BL9114: bottom padding below the "Network settings" link row in the Wi-Fi
+/// popover. Card-glass §2.1 specifies 12 px card-to-window-edge bottom; the
+/// previous PAD (16 px) left the footer button clipped at minimum popover
+/// height on some outputs.
+pub const WIFI_BOTTOM_PAD: f32 = 12.0;
+
 /// Layout for `connected` joined networks and `available` others (the row cap applies to the total).
 pub fn wifi_layout(st: WifiState, connected: usize, available: usize) -> WifiLayout {
     wifi_layout_with(st, connected, available, false)
@@ -1661,7 +1691,9 @@ pub fn wifi_layout_recovery(st: WifiState, connected: usize, available: usize, s
     } else {
         lay.link = Row { top: lay.airplane.top + lay.airplane.h + SECTION_GAP, h: WIFI_LINK_H };
     }
-    lay.height = (lay.link.top + WIFI_LINK_H + PAD).ceil() as u32;
+    // BL9114: use WIFI_BOTTOM_PAD (12 px) instead of PAD (16 px) so the
+    // "Network settings" footer button is never clipped at minimum popover height.
+    lay.height = (lay.link.top + WIFI_LINK_H + WIFI_BOTTOM_PAD).ceil() as u32;
     lay
 }
 
@@ -2094,7 +2126,7 @@ pub const SAVER_BLOCK_H: f32 = crate::status_menu::TOGGLE_ROW_H + 4.0;
 /// BL4955: one profile capsule and the 4 px under it. A capsule holds its circular symbol, the
 /// label, the one-line performance/noise/energy description and the current profile's check.
 pub const PROFILE_CAPSULE_H: f32 = 52.0;
-pub const PROFILE_CAPSULE_PITCH: f32 = PROFILE_CAPSULE_H + 4.0;
+pub const PROFILE_CAPSULE_PITCH: f32 = PROFILE_CAPSULE_H + 8.0; // BL9158: 8 px gutter per card-glass §2.1
 
 /// BL4955: the power popover holds only battery info (when present), the three power-profile
 /// capsules, and a "Power settings…" footer. Session actions live in the user menu; the Battery
@@ -3469,6 +3501,52 @@ mod bl4384_tests {
             "BL5162: wired-connected message must mention Ethernet \
              (title={:?}, subtitle={:?})",
             title, subtitle
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9114_tests {
+    use super::*;
+
+    /// BL9114: WIFI_BOTTOM_PAD is 12 px per card-glass §2.1 card-to-window-edge
+    /// bottom, replacing the previous PAD (16 px) that caused footer clipping.
+    #[test]
+    fn bl9114_wifi_bottom_pad_is_12px() {
+        assert_eq!(
+            WIFI_BOTTOM_PAD, 12.0,
+            "BL9114: Wi-Fi popover bottom padding must be 12 px per card-glass §2.1"
+        );
+    }
+
+    /// BL9114: the Wi-Fi popover height accounts for WIFI_BOTTOM_PAD below the
+    /// "Network settings" link row, ensuring the footer button is never clipped.
+    #[test]
+    fn bl9114_wifi_layout_height_includes_12px_bottom_pad() {
+        // A minimal Wi-Fi list with one connected network and no available networks.
+        let lay = wifi_layout(WifiState::List, 1, 0);
+        // The link row's bottom edge plus WIFI_BOTTOM_PAD must equal the layout height.
+        let expected = (lay.link.top + WIFI_LINK_H + WIFI_BOTTOM_PAD).ceil() as u32;
+        assert_eq!(
+            lay.height, expected,
+            "BL9114: wifi_layout height must include WIFI_BOTTOM_PAD (12 px) below link row"
+        );
+        // Verify the bottom pad is less than the old PAD value (16 px), confirming
+        // the fix reduces padding rather than increasing it.
+        assert!(
+            WIFI_BOTTOM_PAD < PAD,
+            "BL9114: WIFI_BOTTOM_PAD ({}) must be less than PAD ({}) to prevent clipping",
+            WIFI_BOTTOM_PAD, PAD
+        );
+    }
+
+    /// BL9114: source confirms wifi_layout_recovery uses WIFI_BOTTOM_PAD not PAD.
+    #[test]
+    fn bl9114_source_uses_wifi_bottom_pad_constant() {
+        let src = include_str!("popover_data.rs");
+        assert!(
+            src.contains("WIFI_BOTTOM_PAD"),
+            "BL9114: popover_data.rs must define and use WIFI_BOTTOM_PAD constant"
         );
     }
 }

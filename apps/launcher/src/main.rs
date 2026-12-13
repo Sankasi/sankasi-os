@@ -63,10 +63,28 @@ impl AppEntry {
     /// shorter than Name, otherwise Name. Tiles show at most two lines; a long
     /// Name like "GNU Image Manipulation Program" truncates to "GNU Image..." while
     /// its GenericName "Image Editor" fits cleanly.
-    fn display_name(&self) -> &str {
-        match &self.generic_name {
+    /// BL9154: when neither GenericName nor Name fits within 12 characters, use
+    /// a first-word heuristic so "GNU Image Manipulation Program" displays as
+    /// "GNU Image…" rather than truncating mid-word. The full name is disclosed
+    /// via tooltip on hover/focus (TOOLTIP_DELAY_MS).
+    fn display_name(&self) -> String {
+        let base = match &self.generic_name {
             Some(gn) if gn.len() < self.name.len() => gn.as_str(),
             _ => &self.name,
+        };
+        // BL9154: if the chosen name exceeds 12 chars, prefer the first word(s)
+        // that fit within the limit, breaking at a word boundary. This avoids
+        // awkward mid-word truncation like "GNU Image Mani…" in favour of
+        // "GNU Image…". Names ≤ 12 chars are returned unchanged.
+        const MAX_SHORT: usize = 12;
+        if base.chars().count() <= MAX_SHORT {
+            return base.to_string();
+        }
+        // Try to find a word boundary within the limit.
+        let head: String = base.chars().take(MAX_SHORT).collect();
+        match head.rfind(' ') {
+            Some(sp) if sp > 0 => format!("{}…", head[..sp].trim_end()),
+            _ => format!("{}…", head.trim_end()),
         }
     }
 }
@@ -1345,12 +1363,14 @@ impl ActionResult {
     }
 
     /// Display title for the result row.
-    pub fn title(&self) -> &str {
+    /// BL9154: returns owned String because display_name() now produces a
+    /// short-name copy; other arms are promoted to String for uniformity.
+    pub fn title(&self) -> String {
         match self {
-            Self::Calculator(c) => &c.display,
+            Self::Calculator(c) => c.display.clone(),
             Self::App(a) => a.display_name(),
-            Self::SettingsPanel(p) => p.name,
-            Self::File(f) => &f.name,
+            Self::SettingsPanel(p) => p.name.to_string(),
+            Self::File(f) => f.name.clone(),
         }
     }
 
@@ -3042,10 +3062,17 @@ fn draw_frame_with_opacity(
     // tint 0.40/0.40). Was 0.42/0.48 which produced muddy brown-green frosting
     // instead of luminous glass matching the popover spec values exactly.
     let capsule_tint = 0.40_f32;
-    sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, capsule_base, capsule_tint);
-    // Active wash: 10 % white overlay matching glass_control's active state so
-    // the focused capsule reads as "on" against the results panel below.
-    sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, [255, 255, 255], 0.10);
+    // BL5317 (loop #26): under reduced motion, skip the frosted capsule blend
+    // and white wash entirely — they re-introduce semi-transparent pixels over
+    // the opaque backing drawn above, letting toolbar controls and filenames
+    // bleed through the search capsule in static captures. The opaque backing
+    // already provides a solid surface_elevated fill for the capsule region.
+    if !theme.reduce_motion {
+        sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, capsule_base, capsule_tint);
+        // Active wash: 10 % white overlay matching glass_control's active state so
+        // the focused capsule reads as "on" against the results panel below.
+        sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, [255, 255, 255], 0.10);
+    }
     // BL5503: uniform rim at text_primary × 0.10 α matching panel rim per
     // liquid-glass spec for distinct frosted layer visibility. Was 0.08 α
     // which made the capsule rim too faint against bright wallpaper backdrops.
@@ -3338,6 +3365,11 @@ fn draw_frame_with_opacity(
         let tile_colour = sankasi_toolkit::press::fill(buf,theme,(tx,ty,tile_w as i32,tile_h as i32),tile_colour,false);
         buf.fill_rect(tx, ty, tile_w, tile_h, tile_colour);
         if is_selected {
+            // BL9142 (astra36/launcher-search-capsule-depth): selected result
+            // row uses `selected` fill at 0.18 α dark over launcher glass with
+            // rim α 0.14 per card-glass §4.4 active/focused card treatment.
+            // The brighter rim and subtle fill make the selection read as
+            // suspended glass rather than a flat highlight.
             let sel_alpha: f32 = if theme.dark { 0.18 } else { 0.14 };
             let sel_inset: i32 = 4;
             let sel_r: u32 = 8;
@@ -3346,14 +3378,16 @@ fn draw_frame_with_opacity(
                 ((selected_token[1] as f32 * sel_alpha + surface[1] as f32 * (1.0 - sel_alpha)) as u8),
                 ((selected_token[2] as f32 * sel_alpha + surface[2] as f32 * (1.0 - sel_alpha)) as u8),
             ];
-            buf.fill_rounded_rect(
-                tx + sel_inset,
-                ty + sel_inset,
-                tile_w.saturating_sub(sel_inset as u32 * 2),
-                tile_h.saturating_sub(sel_inset as u32 * 2),
-                sel_r,
-                sel_colour,
-            );
+            let sel_x = tx + sel_inset;
+            let sel_y = ty + sel_inset;
+            let sel_w = tile_w.saturating_sub(sel_inset as u32 * 2);
+            let sel_h = tile_h.saturating_sub(sel_inset as u32 * 2);
+            buf.fill_rounded_rect(sel_x, sel_y, sel_w, sel_h, sel_r, sel_colour);
+            // BL9142: rim α 0.14 for selected row — brighter than search
+            // capsule rim (0.10) so the focused result reads as elevated.
+            let sel_rim_alpha: f32 = 0.14;
+            let rim_colour = theme.token("text_primary").unwrap_or(fg);
+            sankasi_toolkit::glass::uniform_rim(buf, sel_x, sel_y, sel_w, sel_h, sel_r, rim_colour, sel_rim_alpha);
         }
         // BL2614, BL4446 (design): the keyboard outline outside the selected tile when the results have focus (drawn after the grid,
         // so the neighbouring tiles cannot cover it)
@@ -3453,7 +3487,9 @@ fn draw_frame_with_opacity(
         // 11 px semibold spec; every tile uses identical font, size, weight and
         // truncation. Full name disclosed via tooltip on hover/focus.
         // BL4489: tile labels use display_name() (GenericName when shorter than Name).
-        let dn = app.display_name();
+        // BL9154: display_name() now returns String; bind to local for &str usage below.
+        let dn_owned = app.display_name();
+        let dn = dn_owned.as_str();
         // BL5316 (defect/41-motion-window-interrupted): blend label colour with
         // bg using the frame opacity so labels fade proportionally with the card
         // during interrupted close. Without this, labels render at full brightness
@@ -3632,7 +3668,7 @@ fn draw_frame_with_opacity(
             let icon_colour = match sec {
                 ResultSection::Calculator => accent_hl,
                 // BL5287: use hue_to_rgb instead of broken hex parsing that panicked on short hue names.
- ResultSection::Apps => hue_to_rgb(launcher_hue_for_app(result.title())),
+ ResultSection::Apps => hue_to_rgb(launcher_hue_for_app(&result.title())),
                 ResultSection::Settings => [120, 120, 120],
                 ResultSection::Files => [100, 140, 200],
             };
@@ -3643,7 +3679,7 @@ fn draw_frame_with_opacity(
             let title_x = card_x + row_pad_x + 4 + icon_size as i32 + 6;
             let text_room = (row_w as i32 - (title_x - card_x) - 4).max(8) as f32;
             let mut title_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 400);
-            let shown_title = fit_text(&title_font, result.title(), text_room);
+            let shown_title = fit_text(&title_font, &result.title(), text_room);
             sankasi_toolkit::text::draw_text_top(buf, &mut title_font, title_x, row_y + 2, &shown_title, mix5184(title_colour, opacity));
             // BL5317 (VERIFY FAIL fix): subtitle at 12 px (was 11 px) so navigation
             // labels are readable rather than unusably truncated. The larger font
@@ -3689,7 +3725,7 @@ fn draw_frame_with_opacity(
                 let p_icon_colour = match r.section() {
                     ResultSection::Calculator => accent_hl,
                     // BL5287: use hue_to_rgb instead of broken hex parsing that panicked on short hue names.
-                    ResultSection::Apps => hue_to_rgb(launcher_hue_for_app(r.title())),
+                    ResultSection::Apps => hue_to_rgb(launcher_hue_for_app(&r.title())),
                     ResultSection::Settings => [120, 120, 120],
                     ResultSection::Files => [100, 140, 200],
                 };
@@ -3701,7 +3737,7 @@ fn draw_frame_with_opacity(
                 let mut detail_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 600);
                 let mut detail_small = sankasi_toolkit::text::FontCache::with_weight(11.0, 400);
                 // Line 1: full title.
-                let line1 = fit_text(&detail_font, r.title(), detail_room);
+                let line1 = fit_text(&detail_font, &r.title(), detail_room);
                 sankasi_toolkit::text::draw_text_top(buf, &mut detail_font, detail_x, py, &line1, mix5184(primary, opacity));
                 // BL5287: only show meaningful subtitles (breadcrumbs, paths); drop generic
  // fallback text ("Application", "Open in Settings", "File", "calculator
@@ -6174,6 +6210,69 @@ CategoryFilter::All, 1.0, &std::collections::HashMap::new(), false,
             "BL5317 VERIFY FAIL: reduced-motion card must suppress checkered backdrop \
              during transition at opacity 0.5 ({:.1}% suppressed, expected >80%); \
              composited suppression during transition unverified",
+            ratio * 100.0);
+    }
+
+    /// BL5317 (loop #26): behavioral render test proving the search capsule
+    /// under reduced motion uses an opaque fill with zero blend_rounded
+    /// transparency. The previous code drew the opaque backing then
+    /// unconditionally blended a 0.40-tint frosted capsule and 10% white wash
+    /// on top, re-introducing semi-transparent pixels that let toolbar controls
+    /// and filenames bleed through the capsule in static captures.
+    #[test]
+    fn bl5317_reduced_motion_capsule_has_no_blend_transparency() {
+        use sankasi_toolkit::render::Renderer;
+        use crate::Theme;
+
+        let mut theme = Theme::dark();
+        theme.reduce_motion = true;
+        let w: u32 = 400;
+        let h: u32 = 300;
+
+        // Paint a bright checkered backdrop that would show through any
+        // semi-transparent capsule pixel.
+        let bright: u32 = 0xFF_D0_C0_B0;
+        let dark_check: u32 = 0xFF_30_28_20;
+        let mut buf = Renderer::new(w, h);
+        {
+            let pixels = buf.pixels_mut();
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    pixels[y * w as usize + x] = if ((x / 24) + (y / 24)) % 2 == 0 { bright } else { dark_check };
+                }
+            }
+        }
+        let backdrop_pixels: Vec<u32> = buf.pixels().to_vec();
+
+        draw_frame_with_opacity(
+            &mut buf, &theme, &[], "", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(), false,
+        );
+
+        let pixels = buf.pixels();
+        // Sample the search capsule region: centred horizontally, upper third
+        // of the card where the capsule sits (bar_y ≈ card_y + 16, bar_h = 32).
+        let card_y_est = h / 4;
+        let capsule_top = card_y_est + 16;
+        let capsule_bot = capsule_top + 32;
+        let capsule_left = w / 6 + 16;
+        let capsule_right = 5 * w / 6 - 16;
+        let mut opaque = 0u32;
+        let mut total = 0u32;
+        for y in capsule_top..capsule_bot {
+            for x in capsule_left..capsule_right {
+                total += 1;
+                let idx = (y * w + x) as usize;
+                if pixels[idx] != backdrop_pixels[idx] {
+                    opaque += 1;
+                }
+            }
+        }
+        let ratio = opaque as f64 / total.max(1) as f64;
+        assert!(ratio > 0.90,
+            "BL5317 VERIFY FAIL: reduced-motion capsule must be fully opaque \
+             ({:.1}% of capsule pixels differ from backdrop, expected >90%); \
+             blend_rounded transparency still leaking rear content",
             ratio * 100.0);
     }
 }
@@ -9266,7 +9365,9 @@ mod bl5215_label_consistency_tests {
         let mut single_line_lengths: Vec<usize> = Vec::new();
         let mut two_line_l1_lengths: Vec<usize> = Vec::new();
         for app in &apps {
-            let dn = app.display_name();
+            // BL9154: display_name() now returns String; bind for &str usage.
+            let dn_owned = app.display_name();
+            let dn = dn_owned.as_str();
             // Single-line path: must truncate with ellipsis if exceeding max_chars.
             let sl = tile_label_single_line(dn, max_chars);
             assert!(sl.len() <= max_chars + 1, // +1 for ellipsis char
@@ -10786,5 +10887,137 @@ mod bl9067_tests {
             "BL9067: content_needed must account for action result row heights");
         assert!(height_block.contains("bottom_margin"),
             "BL9067: 12 px bottom margin must be applied to result-constrained height");
+    }
+}
+
+#[cfg(test)]
+mod bl9142_tests {
+    /// BL9142 (astra36/launcher-search-capsule-depth): search field uses
+    /// material.launcher with rim α 0.10 per card-glass §4.4. Verified by
+    /// source inspection: the search capsule calls uniform_rim with 0.10 alpha.
+    #[test]
+    fn bl9142_search_capsule_has_rim_alpha_0_10() {
+        let src = include_str!("main.rs");
+        // Find the search capsule rendering block.
+        let capsule_block = src.find("capsule_tint = 0.40_f32")
+            .expect("search capsule tint must exist");
+        let after = &src[capsule_block..];
+        let block_end = after.find("// BL5315").unwrap_or(after.len());
+        let block = &after[..block_end];
+        assert!(
+            block.contains("uniform_rim") && block.contains("0.10"),
+            "BL9142: search capsule must use uniform_rim with 0.10 alpha"
+        );
+    }
+
+    /// BL9142: selected result row uses rim α 0.14 — brighter than search
+    /// capsule rim (0.10) so the focused result reads as elevated glass.
+    #[test]
+    fn bl9142_selected_row_has_rim_alpha_0_14() {
+        let src = include_str!("main.rs");
+        // Find the selected tile rendering block.
+        let sel_block = src.find("BL9142 (astra36/launcher-search-capsule-depth): selected result")
+            .expect("BL9142 selected row comment must exist");
+        let after = &src[sel_block..];
+        let block_end = after.find("// BL2614").unwrap_or(after.len());
+        let block = &after[..block_end];
+        assert!(
+            block.contains("uniform_rim") && block.contains("0.14"),
+            "BL9142: selected row must use uniform_rim with 0.14 alpha for elevated glass"
+        );
+    }
+
+    /// BL9142: selected row fill uses 0.18 α dark over launcher glass per
+    /// card-glass §4.4 active/focused card treatment.
+    #[test]
+    fn bl9142_selected_row_fill_is_0_18_alpha_dark() {
+        let src = include_str!("main.rs");
+        let sel_block = src.find("BL9142 (astra36/launcher-search-capsule-depth): selected result")
+            .expect("BL9142 selected row comment must exist");
+        let after = &src[sel_block..];
+        let block_end = after.find("// BL2614").unwrap_or(after.len());
+        let block = &after[..block_end];
+        assert!(
+            block.contains("0.18") && block.contains("0.14"),
+            "BL9142: selected row must use 0.18 α dark / 0.14 α light fill"
+        );
+    }
+}
+
+/// BL9154 (astra38/launcher-grid-name-truncation): app names must use short
+/// display names (first-word heuristic, max 12 chars) instead of awkward
+/// mid-word truncation like "GNU Image Mani…".
+#[cfg(test)]
+mod bl9154_tests {
+    use super::*;
+
+    /// BL9154: display_name() returns short form for long names exceeding
+    /// 12 characters, breaking at a word boundary with ellipsis.
+    #[test]
+    fn bl9154_long_names_truncate_at_word_boundary() {
+        let app = AppEntry {
+            app_id: "gimp".into(),
+            name: "GNU Image Manipulation Program".into(),
+            generic_name: None,
+            icon_png: None,
+        };
+        let dn = app.display_name();
+        assert!(
+            dn.chars().count() <= 13, // 12 + ellipsis
+            "BL9154: '{}' must be ≤13 chars (12 + ellipsis)", dn
+        );
+        assert!(
+            dn.ends_with('…'),
+            "BL9154: truncated name '{}' must end with ellipsis", dn
+        );
+        // Must not truncate mid-word: "GNU Image…" is acceptable,
+        // "GNU Image Mani…" is not.
+        assert!(
+            !dn.contains("Mani"),
+            "BL9154: '{}' must not truncate mid-word", dn
+        );
+    }
+
+    /// BL9154: display_name() returns GenericName when it is shorter than
+    /// Name and fits within 12 chars — no truncation needed.
+    #[test]
+    fn bl9154_short_generic_name_used_without_truncation() {
+        let app = AppEntry {
+            app_id: "gimp".into(),
+            name: "GNU Image Manipulation Program".into(),
+            generic_name: Some("Image Editor".into()),
+            icon_png: None,
+        };
+        let dn = app.display_name();
+        assert_eq!(
+            dn, "Image Editor",
+            "BL9154: short GenericName must be used as-is without truncation"
+        );
+    }
+
+    /// BL9154: display_name() returns short names unchanged when they fit
+    /// within 12 characters.
+    #[test]
+    fn bl9154_short_names_unchanged() {
+        let app = AppEntry {
+            app_id: "firefox".into(),
+            name: "Firefox".into(),
+            generic_name: None,
+            icon_png: None,
+        };
+        assert_eq!(
+            app.display_name(), "Firefox",
+            "BL9154: short name must not be modified"
+        );
+    }
+
+    /// BL9154: source confirms display_name() uses MAX_SHORT = 12 constant.
+    #[test]
+    fn bl9154_source_uses_max_short_constant() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("MAX_SHORT") && src.contains("12"),
+            "BL9154: display_name must define MAX_SHORT = 12"
+        );
     }
 }

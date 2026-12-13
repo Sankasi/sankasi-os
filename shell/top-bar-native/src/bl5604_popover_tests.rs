@@ -162,6 +162,71 @@ fn bl9078_volume_no_device_panel_width_retry_contrast_and_rim() {
     }
 }
 
+/// BL9116 (astra36/bar-volume-retry-white): Retry button uses accent fill (#3569BD)
+/// with accent_fg (#FFFFFF) label per depth-text-glass §2.3 filled-button rule;
+/// button shape is capsule with radius = height/2 per liquid-glass pill geometry.
+/// This test exercises the shipped draw_volume_master_typed_avail path in the
+/// no-device state and verifies rendered pixel colours and capsule geometry.
+#[test]
+fn bl9116_retry_button_uses_accent_fill_white_label_and_capsule_radius() {
+    use crate::volume_slider::VOLUME_POPUP_W;
+    for theme in themes() {
+        for scale in SCALES {
+            let width = VOLUME_POPUP_W;
+            let (_, _, _, ch) = volume_no_device_card(width);
+            let mut pm = backdrop(width, 200.0 + ch, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+            draw_volume_master_typed_avail(&mut text, &mut pm, &theme, width, 50, false, scale, None, Some(&avail));
+
+            let (bx, by, bw, bh) = volume_rescan_rect(width);
+            let accent = theme.token("accent").unwrap_or([60, 120, 220]);
+            let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+
+            // (1) Retry button centre must be accent-coloured (not matte blue or grey).
+            let retry_luma = luma(&pm, bx + bw / 2.0, by + bh / 2.0, scale);
+            let accent_luma = accent[0] as f64 * 0.2126 + accent[1] as f64 * 0.7152 + accent[2] as f64 * 0.0722;
+            assert!((retry_luma - accent_luma as f32).abs() < 50.0,
+                "BL9116: retry capsule centre luma ({retry_luma:.1}) must match \
+                 accent luma ({accent_luma:.1}); fill must be accent colour");
+
+            // (2) Label pixels near the button centre must be significantly lighter than
+            // the accent fill, proving accent_fg (white) label on accent background.
+            // Anti-aliased glyph edges reduce pure-white count, so we check that the
+            // label region luminance exceeds the accent fill luminance by a clear margin.
+            let label_y = ((by + bh * 0.45) * scale) as u32;
+            let label_x_start = ((bx + bw * 0.20) * scale) as u32;
+            let label_x_end = ((bx + bw * 0.80) * scale) as u32;
+            let mut label_luma_sum: f64 = 0.0;
+            let mut label_px_count: usize = 0;
+            for x in label_x_start..label_x_end {
+                if let Some(p) = pm.pixel(x, label_y) {
+                    label_luma_sum += p.red() as f64 * 0.2126 + p.green() as f64 * 0.7152 + p.blue() as f64 * 0.0722;
+                    label_px_count += 1;
+                }
+            }
+            let avg_label_luma = if label_px_count > 0 { label_luma_sum / label_px_count as f64 } else { 0.0 };
+            // White label on accent fill: average label luma must exceed accent luma by ≥30.
+            // Anti-aliased glyph edges at small font sizes reduce the average; 30 still
+            // proves light-on-dark without being defeated by subpixel rendering.
+            assert!(avg_label_luma > accent_luma + 30.0,
+                "BL9116: retry label region avg luma ({avg_label_luma:.1}) must exceed accent luma \
+                 ({accent_luma:.1}) + 30; label may not be white (accent_fg) on accent fill");
+
+            // (3) Capsule geometry: corner radius must equal half button height.
+            // Verify source-level proof that fill_rounded_rect uses bh / 2.0.
+            let src = include_str!("draw.rs");
+            let rescan_block = src.find("the Retry pill on its reserved row")
+                .expect("BL9116: retry pill rendering block must exist");
+            let pill_code = &src[rescan_block..(rescan_block + 800).min(src.len())];
+            assert!(pill_code.contains("bh / 2.0"),
+                "BL9116: retry capsule must use bh / 2.0 for radius (liquid-glass pill geometry)");
+            assert!(pill_code.contains("fill_rounded_rect"),
+                "BL9116: retry button must use fill_rounded_rect for capsule shape");
+        }
+    }
+}
+
 #[test]
 fn bl5608_user_menu_account_card_is_glass() {
     for theme in themes() {
@@ -726,5 +791,72 @@ fn bl5604_circle_tile_caption_has_breathing_room_from_disc() {
             !src.contains("CAL_ANALOG_HEADER_H: f32 = 40.0"),
             "BL5605: CAL_ANALOG_HEADER_H must NOT be 40.0 (too tall, crowds top)"
         );
+    }
+}
+
+
+/// BL9119 (astra36/bar-user-account-capsule): account header uses material.account_card
+/// with rim α 0.10 producing visible luminous contour at the card top edge.
+/// The rim lifts pixel luminance above the mid-grey backdrop.
+#[test]
+fn bl9119_account_header_has_visible_rim_highlight() {
+    for theme in themes() {
+        for scale in SCALES {
+            let pw = 280.0;
+            let mut pm = backdrop(pw, 240.0, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            user_menu::draw(&mut pm, &mut text, pw, "ada", "Ada Lovelace", None, None, &theme, "", scale, &[]);
+            // Account card top rim: scan the top edge row for pixels whose luma
+            // differs from the backdrop (128). The rim at α 0.10 over mid-grey
+            // produces a measurable luminance shift.
+            let pad = crate::popover_data::PAD;
+            let mut rim_diff_pixels = 0u32;
+            for px_offset in 4u32..((pw as u32) - 4) {
+                let l = luma(&pm, pad + px_offset as f32, pad + 1.0, scale);
+                if (l - 128.0).abs() > 2.0 {
+                    rim_diff_pixels += 1;
+                }
+            }
+            assert!(rim_diff_pixels > 20,
+                "BL9119 dark={}: account card top rim must shift luma from backdrop (found {} shifted pixels)",
+                theme.dark, rim_diff_pixels);
+        }
+    }
+}
+
+/// BL9119 (astra36/bar-user-account-capsule): 8 px vertical gutter separates
+/// account card from session action rows per card-glass §2.1. Verified by
+/// confirming the gap band between card bottom and first action row retains
+/// the backdrop colour (no card fill or action row ink bleeds into it).
+#[test]
+fn bl9119_eight_px_gutter_between_account_card_and_actions() {
+    for theme in themes() {
+        let pw = 280.0;
+        let scale = 1.0f32;
+        let mut pm = backdrop(pw, 300.0, scale);
+        let mut text = crate::text::TextRenderer::new(13.0);
+        user_menu::draw(&mut pm, &mut text, pw, "ada", "Ada Lovelace", None, None, &theme, "", scale, &[]);
+        let pad = crate::popover_data::PAD;
+        let card_bottom = pad + crate::popover_data::USER_CARD_H;
+        let first_action = crate::popover_data::user_first_row_with(0);
+        assert!(first_action > card_bottom,
+            "BL9119: first action row {} must be below card bottom {}",
+            first_action, card_bottom);
+        // Scan the gutter midpoint for backdrop-like luma (no card/action ink).
+        let gutter_mid_y = card_bottom + (first_action - card_bottom) / 2.0;
+        let mut backdrop_pixels = 0u32;
+        let mut total = 0u32;
+        for px_offset in 8u32..((pw as u32) - 8) {
+            total += 1;
+            let l = luma(&pm, pad + px_offset as f32, gutter_mid_y, scale);
+            // Backdrop is 128; gutter pixels should stay near that value
+            if (l - 128.0).abs() < 10.0 {
+                backdrop_pixels += 1;
+            }
+        }
+        let ratio = backdrop_pixels as f64 / total.max(1) as f64;
+        assert!(ratio > 0.60,
+            "BL9119 dark={}: 8px gutter must retain backdrop luma (ratio={:.2}, backdrop={}, total={})",
+            theme.dark, ratio, backdrop_pixels, total);
     }
 }

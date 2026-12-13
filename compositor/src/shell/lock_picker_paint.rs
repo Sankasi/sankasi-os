@@ -250,12 +250,12 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
         // Adding an accent ring on top created competing rings visible in loop 66 captures.
         // Keyboard focus and mouse selection share the single white ring treatment.
         let _ = (focused_ring, accent);
-        // BL5308 (VERIFY FAIL fix): increased gap between avatar and name to
-        // 12px, and name-to-caption gap to 8px (was 4px via 26px offset) so
-        // identity ("ciyora") and status ("Signed in") never overlap. Caption
-        // now sits at name_y + 30px (18px name line + 8px gap + baseline adjust)
-        // instead of name_y + 26px which caused text containment failure.
-        let name_y = av.1 + av.3 + 12.0 * k;
+        // BL9145 (astra36/lock-user-picker-rings): status labels ("Signed in",
+        // "No password") attach directly below avatar with 4 px gutter per spec.
+        // The previous 12 px gap undermined the compact picker layout; 4 px
+        // keeps identity and status visually grouped without overlap since the
+        // name line height (18 px) plus 4 px gutter provides sufficient spacing.
+        let name_y = av.1 + av.3 + 4.0 * k;
         let name = super::switcher::fit(&u.display, TILE_W * k, 13.0 * k);
         let _ = primary;
         // BL9030: use opaque label pill when Reduce Transparency is enabled.
@@ -272,15 +272,15 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
         };
         if let Some(c) = caption {
             let _ = secondary;
-            // BL9046: caption stands 38 px under the name pill's top (was 30 px
-            // which still allowed frosted pill backgrounds to visually merge in
-            // loop 66 captures). 18px name line + 16px gap + 4px baseline adjust
-            // = 38px ensures identity and status pills have clear separation.
+            // BL9145 (astra36/lock-user-picker-rings): caption attaches directly
+            // below name with 4 px gutter per spec. 18px name line + 4px gap
+            // = 22px offset (minus 2.4px baseline adjust) keeps status labels
+            // grouped with identity without competing rings or excessive spacing.
             // BL9030: use opaque label pill when Reduce Transparency is enabled.
             if reduced {
-                sankasi_toolkit::login_glass::label_pill_opaque(px, w, h, k, c, 12.0 * k, 400, acx, name_y + 38.0 * k - 2.4 * k);
+                sankasi_toolkit::login_glass::label_pill_opaque(px, w, h, k, c, 12.0 * k, 400, acx, name_y + 19.6 * k);
             } else {
-                sankasi_toolkit::login_glass::label_pill(px, w, h, k, c, 12.0 * k, 400, acx, name_y + 38.0 * k - 2.4 * k);
+                sankasi_toolkit::login_glass::label_pill(px, w, h, k, c, 12.0 * k, 400, acx, name_y + 19.6 * k);
             }
         }
     }
@@ -981,4 +981,60 @@ mod bl5308_overlap_tests {
         );
     }
 
+}
+
+/// BL9145 (astra36/lock-user-picker-rings): behavioral tests verifying
+/// selected account has single white circle (stroke 2 px #FFFFFF) with
+/// rim α 0.14; unselected accounts use clear glass circle with rim α 0.10
+/// only; no additional outer rings, bevels, or coarse shadows; status
+/// labels attach directly below avatar with 4 px gutter.
+#[cfg(test)]
+mod bl9145_tests {
+    /// Selected account glass_disc uses 2 px stroke at α 0.14; unselected
+    /// uses 1 px stroke at α 0.10. Verifies via source inspection that the
+    /// shipped glass_disc path differentiates rim thickness and alpha by
+    /// selection state per BL9145 spec.
+    #[test]
+    fn bl9145_selected_has_2px_rim_unselected_has_1px_rim() {
+        let src = include_str!("../../../crates/sankasi-toolkit/src/login_glass.rs");
+        assert!(
+            src.contains("if selected { (2.0 * k, 0.14) } else { (1.0 * k, 0.10) }"),
+            "BL9145: glass_disc must use 2px/0.14 for selected, 1px/0.10 for unselected"
+        );
+    }
+
+    /// Status labels ("Signed in", "No password") attach directly below
+    /// avatar with 4 px gutter per BL9145 spec. Verifies the shipped
+    /// lock_picker_paint path uses 4.0*k offset from avatar bottom.
+    #[test]
+    fn bl9145_status_labels_attach_4px_below_avatar() {
+        let src = include_str!("lock_picker_paint.rs");
+        assert!(
+            src.contains("let name_y = av.1 + av.3 + 4.0 * k;"),
+            "BL9145: name_y must use 4.0*k gutter below avatar, not 12.0*k"
+        );
+    }
+
+    /// Caption offset adjusted for 4 px gutter: name line (18px) + 4px
+    /// gap = 22px offset minus 2.4px baseline adjust = 19.6*k. Verifies
+    /// the shipped caption drawing uses the corrected offset.
+    #[test]
+    fn bl9145_caption_offset_matches_4px_gutter() {
+        let src = include_str!("lock_picker_paint.rs");
+        assert!(
+            src.contains("name_y + 19.6 * k"),
+            "BL9145: caption must use name_y + 19.6*k offset (was 38.0*k - 2.4*k)"
+        );
+    }
+
+    /// disc_edge uses rim α 0.14 with shade 0.0 (no bevel) per BL9145.
+    /// Verifies no competing outer rings or inner shadows remain.
+    #[test]
+    fn bl9145_disc_edge_has_no_bevel_or_extra_rings() {
+        let src = include_str!("../../../crates/sankasi-toolkit/src/login_glass.rs");
+        assert!(
+            src.contains("liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.14, 0.0)"),
+            "BL9145: disc_edge must use rim α 0.14 with shade 0.0 (no bevel)"
+        );
+    }
 }

@@ -2672,6 +2672,44 @@ mod bl5169_tests {
         assert!(t2_px.alpha() > min_a,
             "BL5169: tile2 interior must have glass fill, got alpha={}", t2_px.alpha());
     }
+
+    /// BL9112 (astra36/bar-active-disk-white): active CC tile uses solid white
+    /// #FFFFFF fill with dark glyph; inactive tile uses clear glass with rim
+    /// highlight only. Exercises the shipped draw_cc_tile_bg path with both
+    /// TileState::On and TileState::Off, verifying pixel-level correctness.
+    #[test]
+    fn bl9112_active_tile_white_fill_inactive_glass_rim_only() {
+        use tiny_skia::Pixmap;
+        let theme = sankasi_ui::theme::Theme::dark();
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        let hover = theme.token("hover").unwrap_or([37, 42, 50]);
+        let ring = theme.token("text_primary").unwrap_or(theme.fg);
+        // Two tiles side by side: On (active) at x=10, Off (inactive) at x=80.
+        let on_r = Row2 { x: 10.0, y: 10.0, w: 60.0, h: 60.0 };
+        let off_r = Row2 { x: 80.0, y: 10.0, w: 60.0, h: 60.0 };
+        let mut pm = Pixmap::new(200, 80).expect("pixmap");
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 255));
+        crate::draw::draw_cc_tile_bg(&mut pm, &on_r, TileState::On, false, accent, hover, ring, 1.0);
+        crate::draw::draw_cc_tile_bg(&mut pm, &off_r, TileState::Off, false, accent, hover, ring, 1.0);
+        // Active tile centre (x=40, y=40) must be solid white [255,255,255].
+        let on_px = pm.pixel(40, 40).expect("on centre pixel");
+        assert_eq!((on_px.red(), on_px.green(), on_px.blue()), (255, 255, 255),
+            "BL9112: active tile centre must be #FFFFFF, got ({},{},{})",
+            on_px.red(), on_px.green(), on_px.blue());
+        assert_eq!(on_px.alpha(), 255,
+            "BL9112: active tile centre must be fully opaque, got alpha={}", on_px.alpha());
+        // Inactive tile centre (x=110, y=40) must NOT be white — it is glass fill.
+        let off_px = pm.pixel(110, 40).expect("off centre pixel");
+        let off_is_white = off_px.red() == 255 && off_px.green() == 255 && off_px.blue() == 255;
+        assert!(!off_is_white,
+            "BL9112: inactive tile centre must NOT be white (glass fill expected), \
+             got ({},{},{})", off_px.red(), off_px.green(), off_px.blue());
+        // Inactive tile must have visible glass fill (alpha > 0 or non-black RGB).
+        let off_has_content = off_px.alpha() > 0
+            || off_px.red() > 0 || off_px.green() > 0 || off_px.blue() > 0;
+        assert!(off_has_content,
+            "BL9112: inactive tile must have glass fill content, got fully transparent black");
+    }
 }
 
 /// BL5250/BL5579: the outer Control Centre panel must use RADIUS (16 px) from

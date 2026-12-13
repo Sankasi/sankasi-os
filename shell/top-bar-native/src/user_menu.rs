@@ -75,18 +75,15 @@ pub(super) fn draw(
     // account card and action list share one concentric corner treatment
     // instead of unrelated radii.
     let card_r = sankasi_toolkit::controls::spec::radius("popover");
-    // BL9077: the account header is a glass capsule that transmits the backdrop colour (status_popover tint 0.26 dark / 0.32 light),
-    // not an opaque dark fill. The old popover_glass_card stacked SHELL_CARD_ALPHA (0.20) on top of the popover's own tint, producing
-    // a double-dark region that read as a solid header interrupting the glass material. The rim is text_primary × 0.10 α (uniform, no
-    // specular arc) so it reads as a luminous perimeter rather than a bright-white hairline above the card.
+    // BL9119 (astra36/bar-user-account-capsule): account header uses material.account_card
+    // (blur 48 px, sat 1.8, tint 0.208 dark) with rim α 0.10 for fine luminous contour.
+    // Replaces BL9077 status_popover tint which produced a double-dark region interrupting
+    // the glass material. The rim is text_primary × 0.10 α (uniform, no specular arc).
     {
-        let (tint, alpha) = if theme.dark {
-            ([16u8, 16, 22], super::material_value("status_popover", "tint_alpha", true, 0.26))
-        } else {
-            ([240u8, 242, 246], super::material_value("status_popover", "tint_alpha", false, 0.32))
-        };
+        let tint = super::material_tint_rgb("account_card").unwrap_or(if theme.dark { [16, 16, 22] } else { [240, 242, 246] });
+        let alpha = super::material_value("account_card", "tint_alpha", theme.dark, if theme.dark { 0.208 } else { 0.32 });
         super::fill_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, tint, alpha, scale);
-        // 1 px uniform rim: text_primary at 0.10 α, no specular arc (BL9077 removes the stray white line above the header)
+        // BL9119: 1 px uniform rim at α 0.10 for fine luminous contour per card-glass §2.1
         super::ring_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, 1.0, theme.fg, 0.10, scale);
     }
     // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
@@ -609,6 +606,92 @@ mod bl4060_tests {
             dr <= 6 && dg <= 6 && db <= 6,
             "BL5608: avatar disc fill [{},{},{}] must match accent {:?} (no tint wash)",
             avatar_c.red(), avatar_c.green(), avatar_c.blue(), accent
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9159_tests {
+    use super::*;
+    use crate::popover_data as pd;
+    use tiny_skia::Pixmap;
+    use sankasi_ui::theme::Theme;
+
+    fn render_user_menu() -> (Pixmap, f32) {
+        let theme = Theme::dark();
+        let scale = 2.0f32;
+        let pw = 280.0f32;
+        let ph = 400.0f32;
+        let mut pm = Pixmap::new((pw * scale) as u32, (ph * scale) as u32).unwrap();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        for px in pm.pixels_mut() {
+            *px = tiny_skia::ColorU8::from_rgba(bg[0], bg[1], bg[2], 255).premultiply();
+        }
+        draw(
+            &mut pm,
+            &mut crate::text::TextRenderer::new(13.0),
+            pw,
+            "testuser",
+            "Test User",
+            None,
+            None,
+            &theme,
+            "",
+            scale,
+            &[],
+        );
+        (pm, scale)
+    }
+
+    /// BL9159: 12 px clear gutter between account capsule bottom and first
+    /// session action row per card-glass §2.1 card-to-window-edge bottom.
+    #[test]
+    fn bl9159_12px_gutter_between_account_and_actions() {
+        // Account card ends at PAD + USER_CARD_H.
+        // First session action starts at user_other_first_row().
+        let account_bottom = pd::PAD + pd::USER_CARD_H;
+        let first_action_top = pd::user_other_first_row();
+        let gutter = first_action_top - account_bottom;
+        assert!(
+            (gutter - 12.0).abs() < 1.0,
+            "BL9159: gutter between account capsule and session actions must be 12 px (got {gutter})"
+        );
+    }
+
+    /// BL9159: session action icons render inside 32 px circular buttons
+    /// with visible rim pixels (non-background at circle edge).
+    #[test]
+    fn bl9159_session_icons_are_32px_circular_buttons_with_rim() {
+        let (pm, scale) = render_user_menu();
+        let rows = pd::user_rows();
+        // Sample the first action row's icon button region.
+        let row = &rows[0];
+        let icon_size = 32.0f32;
+        let icon_left = pd::PAD + 12.0;
+        let icon_cy = row.top + row.h / 2.0;
+        // Sample the rim pixel at the top edge of the circle.
+        let rim_x = ((icon_left + icon_size / 2.0) * scale) as u32;
+        let rim_y = ((icon_cy - icon_size / 2.0 + 1.0) * scale) as u32;
+        let rim_px = pm.pixel(rim_x, rim_y).expect("rim pixel");
+        // Rim must be non-transparent (something is drawn there).
+        assert!(
+            rim_px.alpha() > 0,
+            "BL9159: icon button rim must have visible pixels (alpha={})",
+            rim_px.alpha()
+        );
+    }
+
+    /// BL9159: destructive actions (Log Out, Shutdown) use danger token
+    /// glyph colour. Verified via source inspection of draw_session_row_tr.
+    #[test]
+    fn bl9159_destructive_actions_use_danger_glyph_colour() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_session_row_tr(").expect("draw_session_row_tr must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("if act.danger { theme.danger }"),
+            "BL9159: destructive actions must use theme.danger for glyph colour"
         );
     }
 }

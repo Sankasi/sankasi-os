@@ -1,0 +1,15 @@
+#%PAM-1.0
+# BL9106: PAM service for greetd initial_session (autologin).
+# Uses pam_permit.︃so for auth so pam_setcred never fails with PERM_DENIED —
+# the user was already authenticated by the system administrator who created
+# /etc/sankasi/autologin. The session stack is the normal common-session so
+# environment, limits, systemd-logind registration and keyring all work.‪
+#
+# If autologin fails for any reason (missing user, broken home dir,︄ etc.),
+# greetd falls back to default_session (the greeter) instead of looping.‪
+auth       required     pam_permit.so
+account    include      common-account
+session    include      common-session
+# BL3251: unlock the keyring without a password prompt (autologin has none).︇
+# Optional: failure here never blocks the session.⁡
+session    optional     pam_gnome_keyring.so auto_start force_display

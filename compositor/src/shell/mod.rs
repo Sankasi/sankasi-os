@@ -2422,12 +2422,12 @@ fn compose_physical_with(
         crate::windows::motion::draw_windows(&mut pixels, pw, ph, state, s, true);
         note_glass_windows(state, s);
         switcher::scrim_workspace(&mut pixels, state);
-// BL5248 (astra27/snap-destination-preview): frosted glass destination region
-    // (blur 40 px, tint 0.28) with 2 px accent rim at 0.30 α, radius 12 px,
-    // showing target bounds during edge drag. Dragged window remains visually
-    // separate with e3 shadow. Destination preview appears within 80 ms of
-    // edge proximity (window.snap_preview duration is 140 ms per §9). A small
-    // frosted badge labels the proposed layout in text_primary. Keyboard
+// BL9149 (astra36/motion-snap-preview-overlay): luminous glass placement outline
+    // using material.switcher tokens (blur 48 px, tint 0.40 dark) with rim α 0.16
+    // and dashed 2 px border in accent colour. Overlay appears within 80 ms of
+    // entering zone, disappears within 80 ms of leaving. Radius 12 px matches
+    // target window. Dragged window remains visually separate with e3 shadow.
+    // A frosted badge labels the proposed layout in text_primary. Keyboard
     // selection uses the same SnapPreview targets via keyboard_snap_zone()
     // in tessera_integration.rs.
     {
@@ -2477,14 +2477,100 @@ fn compose_physical_with(
             };
             let blur_r = 40 * s;
             let rim_radius = 12.0 * s as f32;
-            // BL5321: accent-tinted background fill at 0.18α so the zone reads
-            // as a solid coloured region distinct from ordinary window surfaces.
-            let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
+            // BL9149: material.switcher tint 0.40 dark — accent-tinted glass fill at 0.40α
+            // so the zone reads as luminous glass per card-glass §1.1 switcher tokens.
+            let fill_alpha = (0.40_f32 * p * 255.0).round() as u8;
             switcher::fill_rr(&mut pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
-            // BL5321: unmistakable 4px luminous accent rim at 0.60α.
-            let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
-            switcher::stroke_rr(&mut pixels, pw, ph, preview_rect,
-                rim_radius, 4.0 * s as f32, accent, rim_alpha);
+            // BL9149: dashed 2 px accent border with rim α 0.16 per astra36 spec.
+            // Dashed pattern: 8 px on, 6 px off along the perimeter.
+            let rim_alpha = (0.16_f32 * p * 255.0).round() as u8;
+            let dash_on = 8u32 * s;
+            let dash_off = 6u32 * s;
+            let stroke_w = 2.0 * s as f32;
+            // Top edge
+            {
+                let mut x = preview_rect.x as u32;
+                let end = x + preview_rect.width;
+                let mut on = true;
+                while x < end {
+                    let seg = if on { dash_on } else { dash_off };
+                    let x2 = (x + seg).min(end);
+                    if on {
+                        for px in x..x2 {
+                            let idx = ((preview_rect.y as u32) * pw + px) as usize * 4;
+                            if idx + 3 < pixels.len() {
+                                pixels[idx] = accent[0]; pixels[idx+1] = accent[1];
+                                pixels[idx+2] = accent[2]; pixels[idx+3] = rim_alpha;
+                            }
+                        }
+                    }
+                    x = x2; on = !on;
+                }
+            }
+            // Bottom edge
+            {
+                let by = (preview_rect.y as u32 + preview_rect.height - 1).min(ph - 1);
+                let mut x = preview_rect.x as u32;
+                let end = x + preview_rect.width;
+                let mut on = true;
+                while x < end {
+                    let seg = if on { dash_on } else { dash_off };
+                    let x2 = (x + seg).min(end);
+                    if on {
+                        for px in x..x2 {
+                            let idx = (by * pw + px) as usize * 4;
+                            if idx + 3 < pixels.len() {
+                                pixels[idx] = accent[0]; pixels[idx+1] = accent[1];
+                                pixels[idx+2] = accent[2]; pixels[idx+3] = rim_alpha;
+                            }
+                        }
+                    }
+                    x = x2; on = !on;
+                }
+            }
+            // Left edge
+            {
+                let lx = preview_rect.x as u32;
+                let mut y = preview_rect.y as u32;
+                let end = y + preview_rect.height;
+                let mut on = true;
+                while y < end {
+                    let seg = if on { dash_on } else { dash_off };
+                    let y2 = (y + seg).min(end);
+                    if on {
+                        for py in y..y2 {
+                            let idx = (py * pw + lx) as usize * 4;
+                            if idx + 3 < pixels.len() {
+                                pixels[idx] = accent[0]; pixels[idx+1] = accent[1];
+                                pixels[idx+2] = accent[2]; pixels[idx+3] = rim_alpha;
+                            }
+                        }
+                    }
+                    y = y2; on = !on;
+                }
+            }
+            // Right edge
+            {
+                let rx = (preview_rect.x as u32 + preview_rect.width - 1).min(pw - 1);
+                let mut y = preview_rect.y as u32;
+                let end = y + preview_rect.height;
+                let mut on = true;
+                while y < end {
+                    let seg = if on { dash_on } else { dash_off };
+                    let y2 = (y + seg).min(end);
+                    if on {
+                        for py in y..y2 {
+                            let idx = (py * pw + rx) as usize * 4;
+                            if idx + 3 < pixels.len() {
+                                pixels[idx] = accent[0]; pixels[idx+1] = accent[1];
+                                pixels[idx+2] = accent[2]; pixels[idx+3] = rim_alpha;
+                            }
+                        }
+                    }
+                    y = y2; on = !on;
+                }
+            }
+            let _ = stroke_w;
             // Bold label badge centred in the preview zone.
             let label = match preview {
                 crate::state::SnapPreview::Left => "Left half",

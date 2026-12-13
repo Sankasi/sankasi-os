@@ -342,6 +342,49 @@ pub fn tour(dir: &std::path::Path, w: u32, h: u32, theme: &Theme) -> std::io::Re
 fn main() {
     env_logger::init();
 
+    // BL9104: ignore SIGINT when the installer is not running on a terminal the user opened.
+    // On the live USB the compositor takes the VT (KD_GRAPHICS + K_OFF) so no keystroke reaches
+    // the tty, but on a simpledrm/efifb-only output where vt-set-graphics failed or was not run,
+    // the kernel's VT handler still delivers ^C to the foreground process group. The session
+    // script restarts the installer on any non-zero exit, so a stray Enter (which generates
+    // SIGINT via the VT's line discipline) kills the installer and loops it forever. Ignoring
+    // SIGINT here means only the compositor's own clean-exit path (exit 0) ends the session;
+    // the person uses the Restart button inside the GUI, which asks for the reboot itself.
+    // libc is a dev-dependency only, so use the raw rt_sigaction syscall directly.
+    unsafe {
+        // SIGINT = 2, SIG_IGN = 1, SA_RESTORER = 0x04000000 (x86-64).
+        // struct sigaction { sa_handler, sa_flags, sa_restorer, sa_mask }
+        #[repr(C)]
+        struct SigAction {
+            sa_handler: usize,
+            sa_flags: u64,
+            sa_restorer: Option<unsafe extern "C" fn()>,
+            sa_mask: [u64; 16], // 128-byte sigset_t on Linux x86-64
+        }
+        let act = SigAction {
+            sa_handler: 1, // SIG_IGN
+            sa_flags: 0,
+            sa_restorer: None,
+            sa_mask: [0u64; 16],
+        };
+        // rt_sigaction syscall number on x86-64 is 13.
+        let ret: i64;
+        std::arch::asm!(
+            "syscall",
+            inlateout("rax") 13i64 => ret,
+            in("rdi") 2u64,           // SIGINT
+            in("rsi") &act as *const SigAction as u64,
+            in("rdx") std::ptr::null::<u64>() as u64, // oldact = NULL
+            in("r10") 8u64,           // sigsetsize = sizeof(sigset_t) = 8 bytes kernel expects
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+        if ret != 0 {
+            eprintln!("BL9104: rt_sigaction(SIGINT, SIG_IGN) failed: {}", ret);
+        }
+    }
+
     let args: Vec<String> = std::env::args().collect();
     let dry_run = args.iter().any(|a| a == "--dry-run");
     // BL917: `--tour DIR [WxH]`: a PNG of every wizard step with sample data (no window, no disk is touched)

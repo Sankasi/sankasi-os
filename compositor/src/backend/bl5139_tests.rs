@@ -115,3 +115,85 @@ fn bl5139_init_headless_opens_fbdev_and_matches_native_resolution() {
         "BL5139: init_headless must set SANKASI_HEADLESS_COMPOSE=1"
     );
 }
+
+// ---------------------------------------------------------------------------
+// BL9104: simpledrm/efifb-only installer fixes
+// ---------------------------------------------------------------------------
+
+/// BL9104: the CPU blit path must clear the entire dumb buffer on the first frame
+/// so stale fbcon pixels outside the composed window area are not scanned out.
+/// The shipped code must contain the zero-fill before the damage-rect blit.
+#[test]
+fn bl9104_first_frame_clears_entire_dumb_buffer() {
+    let src = include_str!("mod.rs");
+    assert!(
+        src.contains("BL9104") && src.contains("write_bytes"),
+        "BL9104: CPU blit must clear entire dumb buffer on first frame (write_bytes before damage blit)"
+    );
+    // The clear must happen when frame_count == 0 AND gpu_drew is false (CPU path)
+    assert!(
+        src.contains("self.frame_count == 0 && !gpu_drew"),
+        "BL9104: first-frame clear must be gated on frame_count==0 and CPU composition path"
+    );
+}
+
+/// BL9104: the installer session script must invoke vt-set-graphics before starting
+/// the compositor so the VT keyboard is suppressed (KD_GRAPHICS + K_OFF).
+#[test]
+fn bl9104_installer_session_invokes_vt_set_graphics() {
+    let script = include_str!("../../../image/live/sankasi-installer-session.sh");
+    assert!(
+        script.contains("vt-set-graphics") || script.contains("VT_HELPER"),
+        "BL9104: installer session must invoke vt-set-graphics before compositor starts"
+    );
+    // Must appear BEFORE the compositor launch line (the backgrounded exec, not the variable assignment)
+    let vt_pos = script.find("VT_HELPER=").or_else(|| script.find("vt-set-graphics"))
+        .expect("BL9104: vt-set-graphics reference must exist in installer session");
+    let comp_pos = script.find("\"$COMPOSITOR\" >")
+        .expect("BL9104: compositor launch must exist in installer session");
+    assert!(
+        vt_pos < comp_pos,
+        "BL9104: vt-set-graphics must run BEFORE compositor starts (vt={vt_pos}, comp={comp_pos})"
+    );
+}
+
+/// BL9104: the installer session script must NOT write to /dev/console — that overwrites
+/// pixels the compositor drew on simpledrm/efifb outputs.
+#[test]
+fn bl9104_installer_session_does_not_write_to_dev_console() {
+    let script = include_str!("../../../image/live/sankasi-installer-session.sh");
+    // The log() function must not contain /dev/console
+    let log_fn_start = script.find("log()").expect("BL9104: log() function must exist");
+    let log_fn_end = script[log_fn_start..].find('}').unwrap_or(200) + log_fn_start;
+    let log_body = &script[log_fn_start..log_fn_end];
+    assert!(
+        !log_body.contains("/dev/console"),
+        "BL9104: log() must not write to /dev/console (overwrites compositor pixels on simpledrm)"
+    );
+}
+
+/// BL9104: the installer-as-root wrapper must NOT write to /dev/console.
+#[test]
+fn bl9104_installer_as_root_does_not_write_to_dev_console() {
+    let script = include_str!("../../../image/live/installer-as-root");
+    assert!(
+        !script.contains("> /dev/console") && !script.contains(">/dev/console"),
+        "BL9104: installer-as-root must not write to /dev/console"
+    );
+}
+
+/// BL9104: the installer main.rs must ignore SIGINT via rt_sigaction syscall
+/// so stray Enter on a non-suppressed VT does not kill the installer (exit 130 loop).
+#[test]
+fn bl9104_installer_ignores_sigint() {
+    let src = include_str!("../../../apps/installer/src/main.rs");
+    assert!(
+        src.contains("BL9104") && src.contains("SIG_IGN"),
+        "BL9104: installer must ignore SIGINT to prevent exit-130 restart loop on simpledrm"
+    );
+    // Must use rt_sigaction syscall (libc is dev-dependency only)
+    assert!(
+        src.contains("rt_sigaction") || src.contains("syscall"),
+        "BL9104: SIGINT ignore must use raw syscall (libc not available in main binary)"
+    );
+}

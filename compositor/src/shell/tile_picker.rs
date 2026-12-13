@@ -162,23 +162,24 @@ pub(crate) fn divider_lines(_state: &CompositorState, _scale: u32) -> Vec<(u64, 
 /// surface tint) so it reads as an adjustable luminous separator rather than
 /// an opaque stroke. The drag handle is a small rounded capsule at the rail's
 /// vertical centre, providing a visible grab target per the snap-committed spec.
+/// BL9146 (astra36/window-tiled-toolbar-reflow): shared divider between tiled
+/// windows is exactly 1 px using the `divider` token with no exterior shadow
+/// per depth-text-glass §1.4. Replaces the previous 4 px frosted glass rail
+/// (BL5542) which added visual weight and competed with window content at
+/// narrow tiled widths. The drag handle remains for interactive resizing.
 pub fn draw_dividers(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32) {
     let s = scale.max(1);
     let usable = crate::windows::split_usable_rect(state);
-    // BL5542: 4 px glass rail width (scaled).
-    const RAIL_W: u32 = 4;
+    let dark = state.windows_dark;
+    // BL9146: 1 px divider token colour — no rim highlights, no exterior shadow.
+    let divider_colour: [u8; 4] = if dark {
+        [60u8, 65, 73, 255] // divider token dark
+    } else {
+        [200u8, 203, 209, 255] // divider token light
+    };
     // Drag handle capsule dimensions (logical px, scaled below).
     const HANDLE_W: u32 = 24;
     const HANDLE_H: u32 = 8;
-    let dark = state.windows_dark;
-    // Glass rail colour: surface token blended with text_primary rim.
-    let surface = if dark { [33u8, 38, 46] } else { [235u8, 237, 241] };
-    let rim_colour = if dark { [220u8, 220, 220] } else { [30u8, 30, 30] };
-    let rim_alpha: u8 = 20; // ~0.08 α × 255
-    // Rail fill at moderate opacity for frosted glass appearance.
-    let rail_fill: [u8; 4] = [surface[0], surface[1], surface[2], 140];
-    // Rim highlight on each side of the rail.
-    let rim_pixel: [u8; 4] = [rim_colour[0], rim_colour[1], rim_colour[2], rim_alpha];
     // Drag handle: accent-tinted capsule at higher opacity.
     let accent = state.active_theme.colours.accent.trim_start_matches('#').to_string();
     let ac = |i: usize| u8::from_str_radix(accent.get(i..i + 2).unwrap_or("80"), 16).unwrap_or(128);
@@ -186,20 +187,12 @@ pub fn draw_dividers(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState,
 
     for split in state.pane.splits().pairs() {
         let d = split.divider(usable);
-        // Centre the 4 px rail on the 1 px divider line from pane.
-        let rail_x = d.x - (RAIL_W as i32 / 2);
-        let rail_y = d.y;
-        let rail_w = RAIL_W * s;
-        let rail_h = d.height * s;
-        // Draw the frosted glass rail body.
-        fill_rect_blend(pixels, w, h, rail_x * s as i32, rail_y * s as i32, rail_w, rail_h, rail_fill);
-        // Left rim highlight (1 px).
-        fill_rect_blend(pixels, w, h, rail_x * s as i32, rail_y * s as i32, s, rail_h, rim_pixel);
-        // Right rim highlight (1 px).
-        fill_rect_blend(pixels, w, h, (rail_x + RAIL_W as i32 - 1) * s as i32, rail_y * s as i32, s, rail_h, rim_pixel);
-        // Drag handle capsule centred vertically on the rail.
-        let hx = rail_x * s as i32 + (rail_w as i32 - HANDLE_W as i32 * s as i32) / 2;
-        let hy = rail_y * s as i32 + (rail_h as i32 - HANDLE_H as i32 * s as i32) / 2;
+        // BL9146: 1 px divider line at the exact pane divider position.
+        // No exterior shadow, no rim highlights — clean separation per §1.4.
+        fill_rect_blend(pixels, w, h, d.x * s as i32, d.y * s as i32, s, d.height * s, divider_colour);
+        // Drag handle capsule centred vertically on the divider.
+        let hx = d.x * s as i32 + (s as i32 - HANDLE_W as i32 * s as i32) / 2;
+        let hy = d.y * s as i32 + (d.height as i32 * s as i32 - HANDLE_H as i32 * s as i32) / 2;
         fill_rect_blend(pixels, w, h, hx, hy, HANDLE_W * s, HANDLE_H * s, handle_fill);
     }
 }
@@ -322,5 +315,58 @@ mod bl5542_tests {
             "BL5542: draw_dividers must render drag handle capsule");
         assert!(block.contains("rim_pixel"),
             "BL5542: draw_dividers must render rim highlights on glass rail");
+    }
+}
+
+#[cfg(test)]
+mod bl9146_tests {
+    /// BL9146 (astra36/window-tiled-toolbar-reflow): shared divider between
+    /// tiled windows is exactly 1 px using the `divider` token with no
+    /// exterior shadow per depth-text-glass §1.4. Verifies shipped source
+    /// uses 1 px width and divider token colours.
+    #[test]
+    fn bl9146_shared_divider_is_1px_with_no_exterior_shadow() {
+        let src = include_str!("tile_picker.rs");
+        let section = src.find("BL9146 (astra36/window-tiled-toolbar-reflow): shared divider")
+            .expect("BL9146 divider comment must exist in shipped code");
+        let block = &src[section..section + 2000];
+        // Must use 1 px width (scale factor s, not RAIL_W * s)
+        assert!(block.contains("fill_rect_blend(pixels, w, h, d.x * s as i32, d.y * s as i32, s,"),
+            "BL9146: divider must be exactly 1 px wide (scaled)");
+        // Must NOT contain old 4 px rail or rim highlights
+        assert!(!block.contains("RAIL_W"),
+            "BL9146: old 4 px RAIL_W constant must be removed");
+        assert!(!block.contains("rim_pixel"),
+            "BL9146: rim highlights must be removed (no exterior shadow)");
+        assert!(!block.contains("rim_highlight"),
+            "BL9146: rim highlight comments must be removed");
+    }
+
+    /// BL9146: divider uses theme-appropriate divider token colour —
+    /// dark [60,65,73] or light [200,203,209] at full opacity.
+    #[test]
+    fn bl9146_divider_uses_divider_token_colours() {
+        let src = include_str!("tile_picker.rs");
+        let section = src.find("BL9146: 1 px divider token colour")
+            .expect("BL9146 divider colour comment must exist");
+        let block = &src[section..section + 400];
+        assert!(block.contains("60u8, 65, 73, 255"),
+            "BL9146: dark divider must use [60,65,73,255]");
+        assert!(block.contains("200u8, 203, 209, 255"),
+            "BL9146: light divider must use [200,203,209,255]");
+    }
+
+    /// BL9146: drag handle capsule remains for interactive resizing even
+    /// though the visual rail was replaced with a 1 px line.
+    #[test]
+    fn bl9146_drag_handle_preserved_for_interactive_resizing() {
+        let src = include_str!("tile_picker.rs");
+        let section = src.find("BL9146 (astra36/window-tiled-toolbar-reflow)")
+            .expect("BL9146 comment must exist");
+        let block = &src[section..section + 1500];
+        assert!(block.contains("HANDLE_W") && block.contains("HANDLE_H"),
+            "BL9146: drag handle dimensions must be preserved");
+        assert!(block.contains("handle_fill"),
+            "BL9146: drag handle fill must still be rendered");
     }
 }

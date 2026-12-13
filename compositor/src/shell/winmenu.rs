@@ -325,16 +325,20 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
         if row.submenu {
             draw_chevron(pixels, w, h, r.x + r.width as i32 - 12 * s - 8 * s, r.y + (r.height as i32 - 8 * s) / 2, s, secondary, alpha);
         }
-        if row.selected {
-            // BL5201: focused item uses a filled menu highlight (surface_elevated
-            // tint at 60% alpha with a 3 px accent left marker) instead of the
-            // old two-stroke boxed-input ring that read as an input field rather
-            // than a menu selection.
-            let look = super::SsdLook::for_state(state);
-            let hl = look.pin_selected; // reuse the selected surface token
-            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height }, 5.0 * sf, hl, al(153.0));
-            // 3 px accent left marker for clear focus indication
-            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y + 4 * s, width: 3 * s as u32, height: r.height.saturating_sub(8 * s as u32) }, 1.5 * sf, accent, al(255.0));
+        // BL9147 (fixes VERIFY FAIL): focus/selection uses 2 px inset
+        // focus_ring instead of filled highlight + accent marker. Disabled
+        // rows never receive selection emphasis — states are mutually
+        // exclusive per card-glass §5.1.
+        if row.selected && row.enabled {
+            let inset = 2.0 * sf;
+            stroke_rr(pixels, w, h,
+                Rect {
+                    x: r.x + 4 * s + inset as i32,
+                    y: r.y + inset as i32,
+                    width: (r.width as f32 - 8.0 * sf - 2.0 * inset).max(0.0) as u32,
+                    height: (r.height as f32 - 2.0 * inset).max(0.0) as u32,
+                },
+                4.0 * sf, sf * 2.0, ring_outer, al(255.0));
         }
     }
 }
@@ -925,4 +929,77 @@ mod bl5306_tests {
         );
     }
 
+}
+
+#[cfg(test)]
+mod bl9147_tests {
+    use super::*;
+
+    /// BL9147 (fixes VERIFY FAIL): disabled rows must NOT receive selection
+    /// emphasis. Verifies shipped draw_panel code gates the focus ring on
+    /// `row.selected && row.enabled`, ensuring disabled items never get
+    /// the inset focus_ring treatment.
+    #[test]
+    fn bl9147_disabled_rows_never_receive_focus_ring() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\n/// ").or_else(|| src[draw_start..].find("\nfn "))
+            .map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        // Focus/selection block must require both selected AND enabled
+        assert!(body.contains("row.selected && row.enabled"),
+            "BL9147: focus ring must be gated on row.selected && row.enabled \
+             so disabled rows never receive selection emphasis");
+    }
+
+    /// BL9147 (fixes VERIFY FAIL): focused row uses 2 px inset focus_ring
+    /// stroke instead of filled highlight + accent left marker. Verifies
+    /// shipped code uses stroke_rr with ring_outer colour for the focus
+    /// indicator, not fill_rr with pin_selected.
+    #[test]
+    fn bl9147_focus_uses_inset_ring_not_filled_highlight() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\n/// ").or_else(|| src[draw_start..].find("\nfn "))
+            .map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        // Must use stroke_rr with ring_outer for focus indicator
+        assert!(body.contains("stroke_rr") && body.contains("ring_outer"),
+            "BL9147: focus must use stroke_rr with ring_outer (inset focus_ring), \
+             not fill_rr with pin_selected highlight");
+        // Must NOT use the old filled highlight pattern
+        assert!(!body.contains("pin_selected"),
+            "BL9147: focus must not use pin_selected filled highlight");
+    }
+
+    /// BL9147 (fixes VERIFY FAIL): disabled rows use opacity 0.50 wash
+    /// (al(128.0)) per card-glass §5.1. Verifies the shipped code applies
+    /// the correct alpha value for disabled state dimming.
+    #[test]
+    fn bl9147_disabled_opacity_is_50_percent() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\n/// ").or_else(|| src[draw_start..].find("\nfn "))
+            .map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        // Disabled wash must use al(128.0) = 50% opacity
+        assert!(body.contains("al(128.0)"),
+            "BL9147: disabled row wash must use al(128.0) for 50% opacity \
+             per card-glass §5.1");
+    }
+
+    /// BL9147 (fixes VERIFY FAIL): popover uses material.popover glass
+    /// treatment with liquid_edge_rrect for rim definition. Verifies
+    /// shipped code calls liquid_edge_rrect with "popover" material name.
+    #[test]
+    fn bl9147_popover_uses_liquid_glass_edge() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\n/// ").or_else(|| src[draw_start..].find("\nfn "))
+            .map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        assert!(body.contains("liquid_edge_rrect") && body.contains("\"popover\""),
+            "BL9147: popover must use liquid_edge_rrect with \"popover\" material \
+             for rim α 0.10 definition per card-glass §1.1");
+    }
 }

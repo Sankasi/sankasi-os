@@ -629,8 +629,8 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
         // BL5500: chrome tint 0.32 in both looks; BL5452: popover light blur 48 / sat 1.3; BL5212: launcher 52 / 1.6 / 0.34; notification sat 1.7
         ("chrome", 48.0, 1.6, 0.32, None),
         ("popover", 48.0, 1.6, 0.40, Some(0.05)), // BL9003: light blur unchanged, sat 1.6
-        // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap
-        ("launcher", 60.0, 1.6, 0.34, Some(0.05)), // BL9003: light blur unchanged
+        // BL9066: launcher blur restored to 52 px (supersedes BL5581/BL5505); sat 1.6 light
+        ("launcher", 52.0, 1.6, 0.34, Some(0.05)), // BL9066: light blur 52
         ("notification", 52.0, 1.7, 0.38, Some(0.05)), // BL9003: light sat stays 1.7 (already above 1.6)
     ];
     let m = &sankasi_ui::theme::tokens()["material"];
@@ -649,11 +649,10 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
         ("bar", 44.0, 1.8, 0.32, [14, 14, 20]), // BL9003: dark saturation 1.8; BL9024: the tint is held at 0.32
         ("chrome", 48.0, 1.8, 0.32, [14, 14, 20]), // BL9003: dark saturation 1.8; BL9024: the tint is held at 0.32
         ("popover", 60.0, 1.8, 0.40, [16, 16, 22]), // BL9003: sat 1.8; the tint stays (frost full only from alpha 80)
-        // BL5536: launcher search panel frost — blur 60, sat 1.6, tint 0.34
-        // per design/tokens.json. Opening-frame suppression is verified by
-        // bl5244_launcher_opening_frame_uses_popover_material below.
-        // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap
-        ("launcher", 60.0, 1.8, 0.34, [14, 14, 20]), // BL9003: sat 1.8, tint unchanged
+        // BL9066: launcher search panel frost — blur 52, sat 1.8, tint 0.34
+        // per design/tokens.json. Supersedes BL5536/BL5581 blur-60 spec.
+        // Opening-frame suppression is verified by bl5244 below.
+        ("launcher", 52.0, 1.8, 0.34, [14, 14, 20]), // BL9066: blur 52, sat 1.8, tint unchanged
         ("notification", 48.0, 1.8, 0.34, [16, 16, 22]), // BL9003: sat 1.8, tint unchanged
     ];
     for (name, blur, sat, tint, rgb) in dark {
@@ -1412,11 +1411,11 @@ fn bl5244_launcher_opening_frame_uses_popover_material() {
     let blur_light = tokens["blur"]["light"].as_f64().expect("launcher light blur");
     assert!(
         blur_dark >= 48.0,
-        "BL5536: launcher dark blur {blur_dark} < 60 px; insufficient for settled interference suppression"
+        "BL9066: launcher dark blur {blur_dark} < 48 px; insufficient for glass readability"
     );
     assert!(
         blur_light >= 48.0,
-        "BL5536: launcher light blur {blur_light} < 60 px; insufficient for settled interference suppression"
+        "BL9066: launcher light blur {blur_light} < 48 px; insufficient for glass readability"
     );
 
     // Tint alpha must be ≥ 0.25 on both looks so the frosted surface provides

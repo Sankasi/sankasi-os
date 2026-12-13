@@ -1345,28 +1345,16 @@ impl ContentView {
             return;
         }
 
-        // BL5508 (astra29/files-list-glass): paint a frosted card container behind
-        // the file list/grid area per card-glass §1.1. The card starts 8 px below
-        // the column header row (clear gutter showing wallpaper) and extends to
-        // the window bottom with 12 px margin. Toolbar remains a flat surface
-        // attached to the title bar above this card.
-        {
-            let (card_x, card_y, card_w, card_h) = list_card_for_view(x_off, y_off, width, height);
-            if card_w > 0 && card_h > 0 {
-                // Frosted card fill: tint at card-glass §1.1 opacity (0.42 dark / 0.48 light)
-                // BL5602: the dark card wears its own darker tint (card_tint_dark, LIST_CARD_TINT_ALPHA_DARK) so light filenames read on it;
-                // the light card is unchanged (0.48).
-                let tint_alpha: f32 = if theme.dark { LIST_CARD_TINT_ALPHA_DARK } else { 0.48 };
-                let tint_color = if theme.dark { list_card_tint_dark(theme) } else { theme.token("card_tint").unwrap_or([240, 242, 246]) };
-                sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w as u32, card_h as u32, 12, tint_color, tint_alpha);
-                // BL5313 (loop #19): eliminated the app-level card rim entirely.
-                // The compositor's MATERIAL_CARD rim_light (0.08/0.10) provides
-                // spec-compliant edge definition; the app-level ring at any alpha
-                // created a redundant second contour that read as a persistent
-                // central stroke over the frosted glass. Edge definition is now
-                // solely from the compositor's material system.
-            }
-        }
+        // BL9122 (astra36/files-nested-frame-removal): removed the app-level
+        // blend_rounded tint fill entirely. The compositor's MATERIAL_CARD
+        // vibrancy region (declared in main.rs) provides the single frosted
+        // card with blur 28 px, tint 0.42 dark, radius 12 px and rim highlight.
+        // Painting a second tint layer here created a visible nested
+        // frame-within-frame because the painted rect offset (content_margin=12)
+        // differed from the compositor region offset (CARD_MARGIN_LR=4 + GUTTER=8),
+        // producing a double-edge contour over bright wallpaper. The file list
+        // container is now a single frosted card with clear glass gutters
+        // (12 px sides/bottom, 8 px top per card-glass §2.1).
 
         match self.mode {
             ViewMode::List => {

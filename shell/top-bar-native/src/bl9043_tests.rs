@@ -18,7 +18,7 @@ fn themes() -> [sankasi_ui::theme::Theme; 2] {
 fn no_device(theme: &sankasi_ui::theme::Theme, scale: f32) -> Pixmap {
     let mut pm = Pixmap::new((200.0 * scale) as u32, (260.0 * scale) as u32).unwrap();
     let mut text = crate::text::TextRenderer::new(13.0);
-    let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+    let avail = sankasi_audio_state::AudioAvailability { has_output: false, discovering: false };
     crate::draw::draw_volume_master_typed_avail(&mut text, &mut pm, theme, 200.0, 50, false, scale, None, Some(&avail));
     pm
 }

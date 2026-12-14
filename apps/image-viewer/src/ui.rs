@@ -718,10 +718,14 @@ delete_dialog: DeleteDialogState::Hidden,
             let x = if i == 0 { MARGIN } else { cw - MARGIN - s };
             let r = (x, (ch - s) / 2, s, s);
             let pressed = self.hover.as_deref() == Some(*id) && self.pointer_down;
-            if self.hover.as_deref() == Some(*id) || self.focus.as_deref() == Some(*id) {
-                rrect_a(buf, r, 10.0, tok(theme, if pressed { "selected" } else { "hover" }), op);
+            // BL9335 (pc5/image-viewer-glass): navigation arrows use circular glass capsules
+            // with rim_light 0.55 per depth-text-glass §4.5.
+            let active = self.hover.as_deref() == Some(*id) || self.focus.as_deref() == Some(*id);
+            if active {
+                let base_fill = tok(theme, "surface");
+                sankasi_toolkit::glass::glass_control(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10.0, base_fill, pressed);
             }
-            let ink = mix(tok(theme, "surface"), tok(theme, "text_primary"), op);
+            let ink = if active { tok(theme, "text_primary") } else { mix(tok(theme, "surface"), tok(theme, "text_primary"), op) };
             chevron(buf, r, *dir, 3.0, ink);
             if op > 0.5 {
                 self.hits.add(r, *id);
@@ -958,11 +962,10 @@ delete_dialog: DeleteDialogState::Hidden,
         let r = (cw - MARGIN - 28, MARGIN, 28, 28);
         let open = self.photo.info_panel.is_visible();
         let hover = self.hover.as_deref() == Some("info");
-        if open {
-            rrect(buf, r, 10.0, tok(theme, "selected"));
-        } else if hover {
-            rrect_a(buf, r, 10.0, tok(theme, "hover"), 1.0);
-        }
+        // BL9335 (pc5/image-viewer-glass): info button uses translucent glass capsule
+        // with status_popover material and rim_light 0.50 per depth-text-glass §4.5.
+        let base_fill = tok(theme, "surface");
+        sankasi_toolkit::glass::glass_control(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10.0, base_fill, open || hover);
         let ink = tok(theme, if hover || open { "text_primary" } else { "text_secondary" });
         // the 18 px glyph: a ring with an i in it
         let (cx, cy) = ((r.0 + 14) as f32, (r.1 + 14) as f32);
@@ -1040,13 +1043,12 @@ delete_dialog: DeleteDialogState::Hidden,
                     text_center(buf, &mut fonts.caption, r, label, sankasi_toolkit::controls::disabled_label(theme));
                 } else {
                     let hover = self.hover.as_deref() == Some(*id);
-                    let surface = tok(theme, "surface");
-                    let border = tok(theme, "border");
-                    let ink = tok(theme, "text_action");
-                    if hover {
-                        rrect(buf, r, 6.0, tok(theme, if self.pointer_down { "selected" } else { "hover" }));
-                    }
-                    stroke(buf, r, 6.0, border, if hover { tok(theme, if self.pointer_down { "selected" } else { "hover" }) } else { surface });
+                    // BL9335 (pc5/image-viewer-glass): zoom controls use translucent glass
+                    // with status_popover material (blur 48, sat 2.0, tint 0.25 dark) and
+                    // 1 px rim at white × 0.50 alpha per depth-text-glass §4.5.
+                    let base_fill = tok(theme, "surface");
+                    sankasi_toolkit::glass::glass_control(buf, r.0, r.1, r.2 as u32, r.3 as u32, 6.0, base_fill, hover || self.pointer_down);
+                    let ink = tok(theme, "text_primary");
                     text_center(buf, &mut fonts.caption, r, label, ink);
                     // BL4817: the keyboard-focused control wears the shared focus ring.
                     if self.focus.as_deref() == Some(*id) {

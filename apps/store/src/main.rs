@@ -405,6 +405,9 @@ fn main() {
                         size_bytes,
                         from_configured_repo: false, // sideloaded until proven otherwise
                     });
+                    // BL9640: store the .deb path so the Install button click handler
+                    // can invoke PackageKit install with dependency resolution.
+                    state.local_deb_path = Some(path.clone());
                     state.tx_error = None;
                 } else {
                     state.tx_error = Some("This file cannot be installed - it is missing its name or version details. Try downloading it again.".into());
@@ -704,6 +707,47 @@ fn main() {
                         // BL684: tab navigation and the Installed tab's Open / Remove buttons.
                         let (win_w, win_h) = renderer.size();
                         storelog::log(format!("click at ({}, {}) window_w={} window_h={} tab={:?}", pointer_x, pointer_y, win_w, win_h, state.active_tab));
+                        // BL9640: local .deb install button click triggers PackageKit install
+                        if state.pending_local_deb.is_some() {
+                            use crate::store_core::packagekit::PackageKitBackend;
+                            let buttons = state.focus_buttons.borrow();
+                            let hit = buttons.iter().any(|item| {
+                                let r = &item.rect;
+                                (pointer_x as f32) >= r.x && (pointer_x as f32) < r.x + r.w
+                                    && (pointer_y as f32) >= r.y && (pointer_y as f32) < r.y + r.h
+                            });
+                            drop(buttons);
+                            if hit {
+                                if let Some(ref _info) = state.pending_local_deb {
+                                    let path = state.local_deb_path.clone().unwrap_or_default();
+                                    if !path.is_empty() {
+                                        match crate::dbus::packagekit::RealPackageKit::new() {
+                                            Ok(backend) => {
+                                                let tx = wake_tx.clone();
+                                                std::thread::spawn(move || {
+                                                    use std::io::Write;
+                                                    let rt = tokio::runtime::Builder::new_current_thread()
+                                                        .enable_all().build();
+                                                    if let Ok(rt) = rt {
+                                                        let _ = rt.block_on(backend.install_local_deb(&path, |_| {}));
+                                                    }
+                                                    if let Ok(mut w) = tx.lock() {
+                                                        let _ = w.write_all(&[1u8]);
+                                                    }
+                                                });
+                                                state.pending_local_deb = None;
+                                                state.local_deb_path = None;
+                                            }
+                                            Err(e) => {
+                                                state.tx_error = Some(e.user_message());
+                                            }
+                                        }
+                                    }
+                                }
+                                needs_redraw = true;
+                                continue;
+                            }
+                        }
                         if state.permissions_active() {
                             if let state::ClickAction::Install(pkg) = state.permissions_click(pointer_x, pointer_y, win_w) {
                                 start_tx(state::TxOp::Install, state.is_flatpak_id(&pkg), pkg, &remove_tx, &wake_tx);
@@ -1127,7 +1171,22 @@ fn main() {
                     sfocus.fm.draw_focus_ring(&mut renderer, &theme);
                     compose(r, &renderer, &theme, &mut font, &state, tb);
                 };
-                if let Some(argb) = paint_for_presentation(&mut full, &mut paint, vibrancy_on) {
+                if let Some(mut argb) = paint_for_presentation(&mut full, &mut paint, vibrancy_on) {
+                    // BL9441 (astra53/store-sidebar-text-pass): paint sidebar text once
+                    // after matte composition using premultiplied glyph coverage so
+                    // antialiased edges are not captured in the two-pass diff.
+                    {
+                        let (w, h) = full.size_px();
+                        let mut text_buf = Renderer::new(w, h);
+                        text_buf.pixels_mut().copy_from_slice(&argb);
+                        v3_discover::draw_v3_sidebar_content(
+                            &mut text_buf, &theme, &mut font,
+                            0, 0, crate::browse_model::V3_SIDEBAR_W as u32, h as u32, &state,
+                        );
+                        for (i, px) in text_buf.pixels().iter().enumerate() {
+                            if *px & 0xFF00_0000 != 0 { argb[i] = *px; }
+                        }
+                    }
                     window.present_argb(&argb);
                 } else {
                     window.present(full.pixels());
@@ -1137,7 +1196,20 @@ fn main() {
                     draw_frame(r, &theme, &mut font, &state);
                     sfocus.fm.draw_focus_ring(r, &theme);
                 };
-                if let Some(argb) = paint_for_presentation(&mut renderer, &mut paint, vibrancy_on) {
+                if let Some(mut argb) = paint_for_presentation(&mut renderer, &mut paint, vibrancy_on) {
+                    // BL9441: paint sidebar text once after matte composition.
+                    {
+                        let (w, h) = renderer.size_px();
+                        let mut text_buf = Renderer::new(w, h);
+                        text_buf.pixels_mut().copy_from_slice(&argb);
+                        v3_discover::draw_v3_sidebar_content(
+                            &mut text_buf, &theme, &mut font,
+                            0, 0, crate::browse_model::V3_SIDEBAR_W as u32, h as u32, &state,
+                        );
+                        for (i, px) in text_buf.pixels().iter().enumerate() {
+                            if *px & 0xFF00_0000 != 0 { argb[i] = *px; }
+                        }
+                    }
                     window.present_argb(&argb);
                 } else {
                     window.present(renderer.pixels());
@@ -1513,7 +1585,12 @@ fn paint_for_presentation(
 /// A frame with alpha for a window whose sidebar is a vibrancy region: `paint` draws the whole frame; it is drawn twice, the
 /// sidebar's background flat black and then flat white, and `design::matte` turns the two into premultiplied ARGB (the bare
 /// background alpha 0, text and selections on it opaque, the rest of the window opaque).
+/// BL9441 (astra53/store-sidebar-text-pass): sidebar text is suppressed during
+/// both matte passes via set_sidebar_skip_text so antialiased glyph edges are
+/// not captured in the diff (which produced stippled interiors). The caller
+/// paints sidebar text once after composition onto the final ARGB frame.
 fn matte_frame(renderer: &mut Renderer, paint: &mut dyn FnMut(&mut Renderer)) -> Vec<u32> {
+    design::set_sidebar_skip_text(true);
     design::set_sidebar_key(Some(0));
     paint(renderer);
     let on_black = renderer.pixels().to_vec();
@@ -1521,6 +1598,7 @@ fn matte_frame(renderer: &mut Renderer, paint: &mut dyn FnMut(&mut Renderer)) ->
     paint(renderer);
     let frame = design::matte(&on_black, renderer.pixels());
     design::set_sidebar_key(None);
+    design::set_sidebar_skip_text(false);
     frame
 }
 
@@ -1554,6 +1632,7 @@ fn draw_local_deb_view(
     w: u32,
     _h: u32,
     info: &crate::store_core::packagekit::LocalDebInfo,
+    state: &StoreState,
 ) {
     let mut cy = y + 24;
     // Title
@@ -1595,6 +1674,31 @@ fn draw_local_deb_view(
         sankasi_toolkit::text::draw_text_baseline(buf, font, x + 28, ry + 14, &row_text, theme.fg);
         ry += 24;
     }
+
+    // BL9640: Install button at bottom of card. The button rect is stored
+    // in state.focus_buttons so the event loop can hit-test clicks against it.
+    let btn_w: i32 = 140;
+    let btn_h: i32 = 36;
+    let btn_x = x + w as i32 - 16 - btn_w;
+    let btn_y = cy + card_h as i32 + 16;
+    let accent = theme.token("accent_fill").unwrap_or(theme.accent);
+    buf.fill_rounded_rect(btn_x, btn_y, btn_w as u32, btn_h as u32, 8, accent);
+    let label = "Install";
+    let lw = font.measure(label) as i32;
+    let on_accent = theme.token("accent_on").unwrap_or([255, 255, 255]);
+    sankasi_toolkit::text::draw_text_baseline(
+        buf, font, btn_x + (btn_w - lw) / 2, btn_y + 24, label, on_accent,
+    );
+    // BL9640: store button as FocusItem for click detection in the event loop.
+    *state.focus_buttons.borrow_mut() = vec![sankasi_toolkit::focus::FocusItem {
+        key: "local_deb_install".into(),
+        name: "Install".into(),
+        role: sankasi_toolkit::focus::Role::Button,
+        rect: sankasi_toolkit::Rect {
+            x: btn_x as f32, y: btn_y as f32, w: btn_w as f32, h: btn_h as f32,
+        },
+        enabled: true,
+    }];
 }
 
 /// BL1959: the footer keeps two fields only: the app count on the left and the catalogue's date on the right. The Refresh control,
@@ -1694,10 +1798,11 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     state.queue_cancel_rects.borrow_mut().clear();
     state.focus_size.set(buf.size());
     let (w, full_height) = buf.size();
-    // BL9139 (astra36/store-footer-intrusion): 12 px bottom gutter between
-    // last content card and footer per card-glass.md §2.1. Footer is 28 px
-    // tall (< 32 px) so uses flat surface per §3.1 (already the case below).
-    let h = full_height.saturating_sub(28 + 12);
+    // BL9357 (astra48/store-footer-clearance): 48 px bottom padding so lower
+    // content clears the fixed footer at all scroll positions; footer sits
+    // above clear-glass gutter per card-glass.md §2.1. Footer is 28 px tall
+    // (< 32 px) so uses flat surface per §3.1 (already the case below).
+    let h = full_height.saturating_sub(28 + 48);
     // the window surface is the `panel` role, as in Settings (the near-black desktop canvas made the Store read as a hole), so the
     // `raised` cards sit on it
     // BL3764 (dark-elevation addendum 3): the root fill follows the window's focus (addendum 4: pages take no lift, +0.000)
@@ -1739,7 +1844,7 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
 
     // BL489: when a local .deb is opened, show its detail view instead of the normal tab.
     if let Some(ref info) = state.pending_local_deb {
-        draw_local_deb_view(buf, theme, font, 0, 0, w, h, info);
+        draw_local_deb_view(buf, theme, font, 0, 0, w, h, info, state);
     } else {
     // Each tab's draw function renders the full window including sidebar.
     // Pass 0,0 origin and full dimensions so tabs control their own layout.
@@ -2234,6 +2339,28 @@ mod bl580_render_tests {
         );
     }
 
+    /// BL9413 (astra52/store-footer-viewport): v3_max_scroll subtracts
+    /// footer (28 px) + 12 px gutter from viewport so the last shelf's
+    /// cards remain fully above the fixed footer; v3_discover::draw
+    /// clips content painting to that viewport via set_clip_y_max.
+    #[test]
+    fn bl9413_footer_viewport_reserve_and_clip() {
+        // Verify v3_max_scroll reserves footer + gutter from viewport.
+        let state_src = include_str!("state.rs");
+        assert!(state_src.contains("footer_reserve"),
+            "BL9413: v3_max_scroll must define footer_reserve for footer + gutter");
+        assert!(state_src.contains("28 + 12"),
+            "BL9413: footer_reserve must be 28 (footer) + 12 (gutter)");
+        assert!(state_src.contains("(win_h as i32) - footer_reserve"),
+            "BL9413: viewport must subtract footer_reserve from win_h");
+        // Verify v3_discover::draw clips content above footer.
+        let v3_src = include_str!("v3_discover.rs");
+        assert!(v3_src.contains("set_clip_y_max"),
+            "BL9413: v3_discover::draw must call set_clip_y_max to clip shelf painting");
+        assert!(v3_src.contains("footer_reserve"),
+            "BL9413: v3_discover::draw must compute footer_reserve for clip boundary");
+    }
+
     /// design review 26 Nov (Store): the window is the `panel` surface like Settings (not the near-black canvas), the status bar is the
     /// sidebar colour with a hairline, the Refresh button is quiet (no accent fill) and the footer no longer carries "F5 to retry".
     #[test]
@@ -2637,5 +2764,146 @@ mod bl5167_store_vibrancy_persistence_tests {
             src.contains("set_vibrancy(&regions)"),
             "BL5167: Store must pass declared regions to set_vibrancy"
         );
+    }
+}
+
+/// BL9260 (astra42/store-card-glass): store cards use material.card tint
+/// 0.30 dark / 0.38 light for saturated frost that transmits wallpaper hue;
+/// rim α 0.45 dark / 0.50 light per card-glass §1.1; no structural border
+/// stroke — depth via rim + e1 shadow only.
+#[cfg(test)]
+mod bl9260_store_card_glass_tests {
+    #[test]
+    fn bl9260_card_tint_alpha_is_030_dark_038_light() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub(crate) fn card_tint(")
+            .expect("BL9260: card_tint function must exist");
+        let fn_end = src[fn_start..].find("\n}")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("0.30"),
+            "BL9260: card_tint dark alpha must be 0.30 for saturated frost");
+        assert!(body.contains("0.38"),
+            "BL9260: card_tint light alpha must be 0.38 for saturated frost");
+    }
+
+    #[test]
+    fn bl9260_card_rim_alpha_is_045_dark_050_light() {
+        let src = include_str!("design.rs");
+        // The rim alpha in card_surface must use 0.45 dark / 0.50 light.
+        assert!(src.contains("0.45f32") && src.contains("0.50f32"),
+            "BL9260: card_surface rim must use α 0.45 dark / 0.50 light per card-glass §1.1");
+    }
+
+    #[test]
+    fn bl9260_card_has_no_structural_border_stroke() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(")
+            .expect("BL9260: card_surface function must exist");
+        let fn_end = src[fn_start..].find("\n/// ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // In the non-HC/non-reduce-transparency path, there must be no
+        // blend_rounded call that draws an outline border (the old pattern
+        // was blend_rounded with theme.line at 1.0 alpha). The frosted
+        // glass path should only have blend_rounded for the glass fill
+        // and draw_rounded_ring_rect_a for the rim.
+        let glass_path_start = body.find("} else {")
+            .expect("BL9260: card_surface must have glass path else branch");
+        let glass_path = &body[glass_path_start..];
+        // Count blend_rounded calls in glass path — should be exactly 1
+        // (the glass fill), not 2 (which would indicate a border stroke).
+        let blend_count = glass_path.matches("blend_rounded(").count();
+        assert_eq!(blend_count, 1,
+            "BL9260: glass path must have exactly 1 blend_rounded (fill only), \
+             not a border stroke; got {} calls", blend_count);
+    }
+}
+
+/// BL9391 (astra49/store-card-material): behavioral render test verifying
+/// store cards use frosted glass with rim (no dark outlines) and Open
+/// buttons use accent fill with white text via shipped card_surface and
+/// action_button paths.
+#[cfg(test)]
+mod bl9391_store_card_material_tests {
+    use super::*;
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb, rgb_to_u32};
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn bl9391_card_renders_glass_with_rim_no_dark_outline() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(400, 300);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        // Render a card via the shipped card_surface path at rest (no hover).
+        crate::design::card_surface(&mut buf, &theme, 50, 50, 200, 150, None, 1);
+        let px = buf.pixels();
+        let stride = buf.size().0 as usize;
+        let at = |x: u32, y: u32| -> [u8; 3] {
+            u32_to_rgb(px[y as usize * stride + x as usize])
+        };
+        // Card interior pixel must differ from background (glass tint applied).
+        let interior = at(150, 125);
+        assert_ne!(interior, bg,
+            "BL9391: card interior must have glass tint (differs from bg {:?})", bg);
+        // Rim pixel at top edge must differ from both bg and interior (rim drawn).
+        let rim_px = at(150, 51);
+        assert_ne!(rim_px, bg,
+            "BL9391: card rim pixel must differ from background");
+        // No dark outline: pixels well outside the card and e1 shadow region
+        // (at x=20, far from card at x=50) must match background. The e1
+        // shadow bleeds ~6 px outside the card edge, so we sample further out.
+        let outside = at(20, 125);
+        assert_eq!(outside, bg,
+            "BL9391: no dark outline outside card+shadow (pixel {:?} should be bg {:?})", outside, bg);
+    }
+
+    #[test]
+    fn bl9391_open_button_uses_accent_fill_with_white_text() {
+        let src = include_str!("design.rs");
+        // The Open button is rendered by button_outlined (line 668).
+        let fn_start = src.find("pub fn button_outlined(")
+            .expect("BL9391: button_outlined function must exist in design.rs");
+        // Find the end of the function (next top-level item or double newline).
+        let fn_end = src[fn_start..].find("\n\n/// ")
+            .or_else(|| src[fn_start..].find("\n\n// "))
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        // Find the Open branch within the function.
+        let open_start = fn_body.find("if label == \"Open\"")
+            .expect("BL9391: Open button branch must exist in button_outlined");
+        let open_body = &fn_body[open_start..];
+        assert!(open_body.contains("theme.accent"),
+            "BL9391: Open button must use theme.accent for fill colour");
+        assert!(open_body.contains("accent_fg"),
+            "BL9391: Open button must use accent_fg token for white text");
+        assert!(open_body.contains("blend_rounded"),
+            "BL9391: Open button must render via blend_rounded (glass capsule)");
+    }
+
+    #[test]
+    fn bl9391_card_has_no_dark_outline_in_glass_path() {
+        // Uses the proven BL9196 approach: anchor on the "BL5224: frosted
+        // card material" comment to find the glass path start, then verify
+        // exactly 1 blend_rounded call (the glass fill). Any additional
+        // blend_rounded would indicate a dark structural border stroke.
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(")
+            .expect("BL9391: card_surface function must exist");
+        let fn_end = src[fn_start..].find("\n/// ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        let glass_start = fn_body.find("BL5224: frosted card material")
+            .expect("BL9391: glass path comment must exist in card_surface");
+        let glass_path = &fn_body[glass_start..];
+        let blend_count = glass_path.matches("blend_rounded").count();
+        assert_eq!(blend_count, 1,
+            "BL9391: glass path must have exactly 1 blend_rounded (tint fill only), \
+             not a dark border stroke; got {} calls", blend_count);
     }
 }

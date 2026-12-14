@@ -432,6 +432,7 @@ uniform float u_noise;     // the material's grain amplitude in backdrop levels 
 uniform vec4 u_clamp;      // BL2253: the tint clamp: mix, then the tint colour (glass::TintClamp), 0 for none
 uniform float u_dlift;     // BL4082: the dark-elevation surface lift: linear-light amount added to the covered surface after the tint and the ink (0 for none)
 uniform float u_force;     // BL5151: 1.0 for force_frost surfaces (launcher, Control Centre, top bar) — backdrop -> frost -> client pixels so opaque content stays visible but window text behind is never readable
+uniform float u_rim;       // BL9367: the 1 px inner rim highlight alpha (material.bar rim_light token), 0 for none
 vec3 edge_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 edge_enc(vec3 l) { l = clamp(l, 0.0, 1.0); return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l)); }
 float grain(vec2 p) {
@@ -502,6 +503,22 @@ void main() {
         // glass::add_surface_lift: the covered surface, after the tint and the ink
         vec3 un = clamp(rgb / oa, 0.0, 1.0);
         rgb = clamp(floor(edge_enc(edge_lin(un) + vec3(u_dlift)) * 255.0 + 0.5) / 255.0, 0.0, 1.0) * oa;
+    }
+    // BL9367 (astra49/desktop-bar-rim): 1 px inner rim highlight for glass surfaces that
+    // carry a rim_light token (the top bar's material.bar). The rim is white at u_rim alpha,
+    // strongest at the perimeter and fading 1.5 px inward, matching liquid-glass.md.
+    if (u_rim > 0.0 && cov > 0.0) {
+        float sd = max(max(-pc.x - hs.x, pc.x + hs.x - u_rect.z), max(-pc.y - hs.y, pc.y + hs.y - u_rect.w));
+        if (cr > 0.0) {
+            vec2 q = abs(pc) - (hs - vec2(cr));
+            float d = corner_norm(max(q, vec2(0.0)), cr) - cr;
+            sd = max(sd, d);
+        }
+        float inside = clamp(0.5 - sd, 0.0, 1.0);
+        float band = inside * clamp(sd + 1.5, 0.0, 1.0);
+        float ra = band * u_rim * cov;
+        rgb = rgb + vec3(ra) * (1.0 - oa);
+        oa = oa + ra * (1.0 - oa);
     }
     gl_FragColor = vec4(rgb, oa) * cov;
 }
@@ -2394,6 +2411,9 @@ impl Scene {
         clamp: Option<crate::shell::glass::TintClamp>,
         lift: f32,
         force: bool,
+        // BL9367 (astra49/desktop-bar-rim): 1 px inner rim highlight alpha for glass surfaces
+        // that carry a rim_light token (the top bar's material.bar). 0.0 for no rim.
+        rim_alpha: f32,
     ) -> Result<()> {
         let tex = self
             .layer_tex
@@ -2434,6 +2454,9 @@ impl Scene {
             set4(gl, p, "u_clamp", clamp_uniform(clamp));
             gl.uniform_1_f32(gl.get_uniform_location(p, "u_dlift").as_ref(), lift);
             gl.uniform_1_f32(gl.get_uniform_location(p, "u_force").as_ref(), if force { 1.0 } else { 0.0 });
+            // BL9367 (astra49/desktop-bar-rim): the 1 px inner rim highlight alpha for glass
+            // surfaces that carry a rim_light token (the top bar's material.bar).
+            gl.uniform_1_f32(gl.get_uniform_location(p, "u_rim").as_ref(), rim_alpha);
             bind_tex(gl, p, "u_img", 0, tex);
             bind_tex(gl, p, "u_blur", 1, blur);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);

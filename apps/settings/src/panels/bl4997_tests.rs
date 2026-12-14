@@ -22,6 +22,7 @@ fn full_sound_state() -> crate::sound::SoundState {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     };
     st
 }
@@ -88,6 +89,7 @@ fn bl4997_device_list_empty_states_use_the_shared_wording() {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     };
     draw_sound_state(&mut buf, &theme, &mut font, 100, 10, 700, &empty);
     // the drawn empty rows say the shared wording: the device cards log their rows (SoundItem::Device)

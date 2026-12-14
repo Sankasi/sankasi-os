@@ -748,18 +748,59 @@ def dark_index():
         sec += ["Size=128", "MinSize=8", "MaxSize=1024", "Type=Scalable", "Context=Apps", ""] if d.startswith("scalable") else [f"Size={int(d.split('x')[0])}", "Type=Fixed", "Context=Apps", ""]
     return "\n".join(sec)
 
+# BL9646: glass icon overrides — when a matching SVG exists in the glass icon set,
+# use it verbatim instead of the procedurally generated tile. The glass SVGs are
+# complete raster-ready assets with gradients, shadows and highlights baked in.
+GLASS_ICON_DIR = os.environ.get("SANKASI_GLASS_ICONS") or "/srv/sankasi/design-review/astra-icons-glass"
+GLASS_MAP = {
+    "sankasi-camera": "camera.svg",
+    "sankasi-clock": "clock.svg",
+    "sankasi-files": "files.svg",
+    "sankasi-maps": "maps.svg",
+    "sankasi-music": "music.svg",
+    "sankasi-photos": "photos.svg",
+    "sankasi-settings": "settings.svg",
+    "sankasi-update-checker": "software-update.svg",
+    "sankasi-store": "store.svg",
+    "sankasi-system-monitor": "system-monitor.svg",
+    "sankasi-terminal": "terminal.svg",
+    "sankasi-text": "text-editor.svg",
+    "sankasi-weather": "weather.svg",
+}
+
+
+def _glass_override(name):
+    """Return the glass SVG content for `name` if available, else None."""
+    svg_name = GLASS_MAP.get(name)
+    if not svg_name:
+        return None
+    path = os.path.join(GLASS_ICON_DIR, svg_name)
+    if not os.path.isfile(path):
+        return None
+    with open(path) as f:
+        return f.read()
+
+
 def write_apps(root, dark):
     global DARK
     DARK = dark
     for sub in ("scalable/apps", "16x16/apps", "24x24/apps"):
         os.makedirs(os.path.join(root, sub))
     for name, (top, bottom, fn, aliases) in APPS.items():
-        defs, glyph = fn()
-        full = tile_svg(name, top, bottom, glyph, defs, small=False)
-        small = tile_svg(name, top, bottom, glyph, defs, small=True)
-        for sub, svg in (("scalable/apps", full), ("16x16/apps", small), ("24x24/apps", small)):
-            with open(os.path.join(root, sub, name + ".svg"), "w") as f:
-                f.write(svg)
+        glass = _glass_override(name)
+        if glass is not None:
+            # BL9646: use the glass SVG verbatim for all sizes; the glass assets
+            # are designed to scale cleanly from 16 px to 512 px.
+            for sub in ("scalable/apps", "16x16/apps", "24x24/apps"):
+                with open(os.path.join(root, sub, name + ".svg"), "w") as f:
+                    f.write(glass)
+        else:
+            defs, glyph = fn()
+            full = tile_svg(name, top, bottom, glyph, defs, small=False)
+            small = tile_svg(name, top, bottom, glyph, defs, small=True)
+            for sub, svg in (("scalable/apps", full), ("16x16/apps", small), ("24x24/apps", small)):
+                with open(os.path.join(root, sub, name + ".svg"), "w") as f:
+                    f.write(svg)
         for a in aliases:
             for sub in ("scalable/apps", "16x16/apps", "24x24/apps"):
                 p = os.path.join(root, sub, a + ".svg")

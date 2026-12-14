@@ -30,7 +30,9 @@ const COMPACT: Metrics = Metrics { card_w: 232, card_h: 196, gap: 12, pad: 20, p
 fn metrics(logical_h: u32) -> Metrics {
     if logical_h >= 700 { BIG } else { COMPACT }
 }
-pub const R_PANEL: f32 = 18.0;
+// BL9273 (astra46/alt-tab-scrim-remove): corner radius 20 px per depth-text-glass §1.2 and §4.5;
+/// replaces previous 18 px which produced a tighter curve against the e4 overlay spec.
+pub const R_PANEL: f32 = 20.0;
 const R_CARD: f32 = 14.0;
 const R_THUMB: f32 = 14.0; // BL3951: the preview clips at lg (14 px), focus-ring-and-rulings 3.3
 
@@ -584,13 +586,19 @@ fn fit_thumbnail(well: Rect, source_width: u32, source_height: u32) -> Rect {
 /// The GPU path's fallback when its own area shader is unavailable, and the software reference its output is compared with.
 pub(crate) fn area_reduce(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     let mut out = vec![0u8; dw as usize * dh as usize * 4];
-    blit_scaled_raw(&mut out, dw, dh, src, sw, sh, Rect { x: 0, y: 0, width: dw, height: dh }, 0.0, 1.0, Rect { x: 0, y: 0, width: dw, height: dh });
+    // BL9502: tightly packed source — stride = sw * 4.
+    blit_scaled_raw(&mut out, dw, dh, src, sw, sh, sw as usize * 4, Rect { x: 0, y: 0, width: dw, height: dh }, 0.0, 1.0, Rect { x: 0, y: 0, width: dw, height: dh });
     out
 }
 
 /// BL2025: the mean of the source pixels inside the rectangle [x0, x1) x [y0, y1) (source px), each weighted by how much of it the
 /// rectangle covers: an exact box (area) filter. The four channels are premultiplied, so averaging them is the right mix.
-fn area_average(src: &[u8], sw: u32, sh: u32, x0: f32, x1: f32, y0: f32, y1: f32) -> [f32; 4] {
+/// BL9502 (astra55/switcher-row-addressing): area average with explicit byte
+/// stride so padded source buffers (GPU/DMA-BUF with row padding) are sampled
+/// correctly. Tightly packed callers pass `sw * 4`; padded callers pass the
+/// declared stride. Without this, rows repeat, disappear or shift when the
+/// source buffer's stride exceeds `width * 4`.
+fn area_average_stride(src: &[u8], sw: u32, sh: u32, stride: usize, x0: f32, x1: f32, y0: f32, y1: f32) -> [f32; 4] {
     let (x1, y1) = (x1.min(sw as f32), y1.min(sh as f32));
     let mut acc = [0f32; 4];
     let mut total = 0f32;
@@ -601,13 +609,14 @@ fn area_average(src: &[u8], sw: u32, sh: u32, x0: f32, x1: f32, y0: f32, y1: f32
         if wy <= 0.0 {
             continue;
         }
+        let row_base = sy as usize * stride;
         for sx in ix0..ix1 {
             let wx = (x1.min(sx as f32 + 1.0) - x0.max(sx as f32)).max(0.0);
             if wx <= 0.0 {
                 continue;
             }
             let wgt = wx * wy;
-            let si = ((sy * sw + sx) * 4) as usize;
+            let si = row_base + sx as usize * 4;
             if let Some(px) = src.get(si..si + 4) {
                 for k in 0..4 {
                     acc[k] += px[k] as f32 * wgt;
@@ -644,16 +653,22 @@ pub(super) fn blit_scaled_clipped(
     pixels: &mut [u8], w: u32, h: u32,
     cp: &crate::state::ClientBufferPixels, dest: Rect, rad: f32, alpha: f32, clip: Rect,
 ) {
-    blit_scaled_raw(pixels, w, h, &cp.pixels, cp.width, cp.height, dest, rad, alpha, clip);
+    // BL9502: tightly packed ClientBufferPixels — stride = width * 4.
+    blit_scaled_raw(pixels, w, h, &cp.pixels, cp.width, cp.height, cp.width as usize * 4, dest, rad, alpha, clip);
 }
 
 /// BL2024: the same reduction for a plain premultiplied RGBA image (`src`, `sw` x `sh`), such as the wallpaper, without copying it.
 #[allow(clippy::too_many_arguments)]
+/// BL9502 (astra55/switcher-row-addressing): copy preview rows using the
+/// source buffer's declared byte stride so padded GPU/DMA-BUF buffers are
+/// sampled correctly. Tightly packed callers pass `sw * 4`; padded callers
+/// pass the actual stride. Without this, horizontal striping corrupts
+/// previews when stride > width * 4.
 pub(super) fn blit_scaled_raw(
     pixels: &mut [u8], w: u32, h: u32,
-    src: &[u8], sw: u32, sh: u32, dest: Rect, rad: f32, alpha: f32, clip: Rect,
+    src: &[u8], sw: u32, sh: u32, src_stride: usize, dest: Rect, rad: f32, alpha: f32, clip: Rect,
 ) {
-    if sw == 0 || sh == 0 || dest.width == 0 || dest.height == 0 || src.len() < (sw as usize * sh as usize * 4) {
+    if sw == 0 || sh == 0 || dest.width == 0 || dest.height == 0 || src.len() < (sh as usize * src_stride) {
         return;
     }
     // A narrow preview still has complete rounded ends; an oversized radius
@@ -675,11 +690,11 @@ pub(super) fn blit_scaled_raw(
             }
             let qx = (gx - dest.x) as f32;
             let acc = if reduce {
-                area_average(src, sw, sh, qx * sx_step, (qx + 1.0) * sx_step, qy * sy_step, (qy + 1.0) * sy_step)
+                area_average_stride(src, sw, sh, src_stride, qx * sx_step, (qx + 1.0) * sx_step, qy * sy_step, (qy + 1.0) * sy_step)
             } else {
                 let sx = (((qx + 0.5) * sx_step) as u32).min(sw - 1);
                 let sy = (((qy + 0.5) * sy_step) as u32).min(sh - 1);
-                let si = ((sy * sw + sx) * 4) as usize;
+                let si = sy as usize * src_stride + sx as usize * 4;
                 let mut a = [0f32; 4];
                 for (kc, v) in a.iter_mut().enumerate() {
                     *v = src.get(si + kc).copied().unwrap_or(0) as f32;
@@ -930,28 +945,11 @@ pub fn scrim_skip_rows(state: &CompositorState) -> u32 {
 
 /// [`scrim_workspace`] with an explicit current time, for deterministic tests that need to control the fade progress.
 pub fn scrim_workspace_at(pixels: &mut [u8], state: &CompositorState, now: std::time::Instant) {
-    // BL1732: Reduce transparency skips the backdrop scrim entirely; the opaque switcher panel is enough.
-    let t = scrim_progress(state, now);
-    if t <= 0.0 {
-        return;
-    }
-    // BL1732: the top bar (44 logical px) is never covered by the scrim. We need the output height and scale to compute the
-    // top-bar row count in physical pixels; fall back to dimming the whole frame when they are unavailable (should not happen
-    // during normal composition).
-    let bar_h_logical: u32 = 44;
-    let scale = state.output.buffer_scale().max(1);
-    let frame_w = state.output.physical_size.0 as usize;
-    let frame_h = state.output.physical_size.1 as usize;
-    let stride = frame_w * 4;
-    let bar_rows = (bar_h_logical * scale) as usize;
-    // BL2497 (depth-text-glass-rev1.md 2.1): the scrim darkens the workspace behind the switcher, not the picture the panel frosts: the
-    // panel's own rectangle is left as it is, so the glass measures its table saturation (0.90) and transmission
-    let panel = panel_rect(state, frame_w as u32, frame_h as u32, scale);
-    scrim_region(pixels, frame_w, frame_h, stride, bar_rows, t, panel);
-    // BL4076: and the wedges of the panel's box outside its rounded corners
-    if let Some(p) = panel {
-        scrim_wedges(pixels, frame_w, frame_h, stride, bar_rows, t, p, (R_PANEL * scale as f32).round() as u32);
-    }
+    // BL9273 (astra46/alt-tab-scrim-remove): the hard rectangular scrim behind the rounded
+    // switcher is removed entirely. The single e4 switcher overlay (blur 48/52, sat 1.8/1.6,
+    // tint 0.40/0.40, rim_light 0.50, radius 20 px) provides sufficient visual separation
+    // without a separate dimming layer. The GPU scrim layer is also skipped (gpu/mod.rs).
+    let _ = (pixels, state, now);
 }
 
 /// The parts of a `w` x `h` frame that the scrim covers around the panel: the bands above, below, left and right of it (the whole frame
@@ -1286,18 +1284,81 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
                 .map(|d| d.categories)
                 .unwrap_or_default(),
         );
+        // BL9275 (astra46/alt-tab-active-circle): selected tile uses solid
+        // white circle (24 px diameter) with dark glyph per liquid-glass
+        // active-state treatment; unselected tiles use clear glass with
+        // white glyph instead of tinted category-hue backgrounds.
+        let is_selected = idx == sw.index && slide.is_none();
         let mut tile_pm = tiny_skia::Pixmap::new(w, h).unwrap();
-        let theme_name = if look.hc {
-            if look.dark { "hc_dark" } else { "hc_light" }
-        } else if look.dark { "dark" } else { "light" };
-        let theme = sankasi_ui::theme::Theme::named_in("crystal", theme_name);
-        let tile_ok = sankasi_toolkit::icon_tile::icon_tile_pixmap(
-            &mut tile_pm, &theme, hue, glyph, ix, tile_y, tile_slot, tile_radius, sf,
-        );
-        if tile_ok {
+        if is_selected {
+            // Selected: solid white filled circle with dark glyph.
+            let k = sf;
+            let (pw, ph) = (tile_pm.width(), tile_pm.height());
+            let size = tile_slot as f32 * k;
+            let r = (tile_radius * k).min(size / 2.0);
+            let cx = ix as f32 * k + size / 2.0;
+            let cy = tile_y as f32 * k + size / 2.0;
+            let half = size / 2.0 - r;
+            let data = tile_pm.data_mut();
+            for py in ((tile_y as f32 * k).floor() as u32).min(ph)..(((tile_y as f32 + tile_slot as f32) * k).ceil() as u32).min(ph) {
+                let fy = (py as f32 + 0.5 - cy).abs();
+                let oy = (fy - half).max(0.0);
+                for qx in ((ix as f32 * k).floor() as u32).min(pw)..(((ix as f32 + tile_slot as f32) * k).ceil() as u32).min(pw) {
+                    let fx = (qx as f32 + 0.5 - cx).abs();
+                    let ox = (fx - half).max(0.0);
+                    let sd = (ox * ox + oy * oy).sqrt() + (fx - half).max(fy - half).min(0.0) - r;
+                    let a = (0.5 - sd).clamp(0.0, 1.0);
+                    if a > 0.0 {
+                        let i = (py * pw + qx) as usize * 4;
+                        // White fill: blend toward [255,255,255] at coverage alpha.
+                        data[i]     = (data[i] as f32 + (255.0 - data[i] as f32) * a).round() as u8;
+                        data[i + 1] = (data[i + 1] as f32 + (255.0 - data[i + 1] as f32) * a).round() as u8;
+                        data[i + 2] = (data[i + 2] as f32 + (255.0 - data[i + 2] as f32) * a).round() as u8;
+                        let old_a = data[i + 3] as f32;
+                        data[i + 3] = (old_a + (255.0 - old_a) * a).round() as u8;
+                    }
+                }
+            }
+            // Dark glyph on white disc for contrast.
+            let glyph_px = (tile_slot - 4).max(4);
+            if let Some(bmp) = sankasi_toolkit::icon_theme::render(&glyph, glyph_px as u32, [26, 29, 35]) {
+                let inset = (tile_slot - glyph_px) as f32 / 2.0;
+                let (gx, gy) = ((ix as f32 + inset) * k, (tile_y as f32 + inset) * k);
+                let bw = bmp.width * bmp.scale;
+                let bh = bmp.height * bmp.scale;
+                for by in 0..bh {
+                    for bx in 0..bw {
+                        let si = ((by * bw + bx) * 4) as usize;
+                        let ga = bmp.pixels[si + 3];
+                        if ga == 0 { continue; }
+                        let tx = gx.round() as i32 + bx as i32;
+                        let ty = gy.round() as i32 + by as i32;
+                        if tx < 0 || ty < 0 || tx >= pw as i32 || ty >= ph as i32 { continue; }
+                        let pi = (ty as u32 * pw + tx as u32) as usize * 4;
+                        let af = ga as f32 / 255.0;
+                        // Dark glyph colour [26,29,35] blended onto white disc.
+                        data[pi]     = (data[pi] as f32 + (26.0 - data[pi] as f32) * af).round() as u8;
+                        data[pi + 1] = (data[pi + 1] as f32 + (29.0 - data[pi + 1] as f32) * af).round() as u8;
+                        data[pi + 2] = (data[pi + 2] as f32 + (35.0 - data[pi + 2] as f32) * af).round() as u8;
+                        data[pi + 3] = 255;
+                    }
+                }
+            }
             blit_icon(pixels, w, h, &tile_pm, 0, 0, 1.0);
-        } else if let Some(icon) = card_icon(ws, &look, tile_slot as u32) {
-            blit_icon(pixels, w, h, &icon, ix, tile_y, 1.0);
+        } else {
+            // Unselected: clear glass with white glyph (no category hue fill).
+            let theme_name = if look.hc {
+                if look.dark { "hc_dark" } else { "hc_light" }
+            } else if look.dark { "dark" } else { "light" };
+            let theme = sankasi_ui::theme::Theme::named_in("crystal", theme_name);
+            let tile_ok = sankasi_toolkit::icon_tile::icon_tile_pixmap(
+                &mut tile_pm, &theme, hue, &glyph, ix, tile_y, tile_slot, tile_radius, sf,
+            );
+            if tile_ok {
+                blit_icon(pixels, w, h, &tile_pm, 0, 0, 0.70);
+            } else if let Some(icon) = card_icon(ws, &look, tile_slot as u32) {
+                blit_icon(pixels, w, h, &icon, ix, tile_y, 0.70);
+            }
         }
         let tx = ix + tile_slot + (8 * s) as i32;
         let avail = well.width as f32 - tile_slot as f32 - 8.0 * sf;
@@ -1375,7 +1436,9 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
     // caption bands composite as a rectangular fringe before the GPU glass shader's
     // cov clip can zero them. The e4 shadow and 18 px panel radius must form one soft
     // boundary with no square fringe (design defect-hunt 2 Dec 04:27).
-    {
+    // BL9337: only for the panel's own image (`backdrop` false, the buffer is the panel). On a whole frame the buffer's rounded rect is
+    // the screen, and this cleared the four screen corners of the CPU frame to transparent black.
+    if !backdrop {
         let sf = s as f32;
         let pr = R_PANEL * sf;
         for y in 0..h {
@@ -1591,6 +1654,59 @@ mod tests {
         let (sx, sy) = (panel.x + panel.width as i32 / 2, panel.y + panel.height as i32 + 6);
         let j = (sy as usize * w as usize + sx as usize) * 4;
         assert!(frame[j] < before[j], "the shadow darkens the desktop under the panel: {} against {}", frame[j], before[j]);
+    }
+
+    /// BL9337 (astra48/alt-tab-scrim): no rectangular backdrop behind the rounded switcher. The workspace scrim is a no-op, the desktop
+    /// beyond the e4 shadow's reach is untouched, and just outside a rounded corner (inside the panel's bounding box) the desktop is not
+    /// filled or frosted: it is only shaded by the soft shadow, no darker than the pixel below the panel's straight bottom edge.
+    #[test]
+    fn bl9337_no_rectangular_scrim_behind_the_rounded_switcher() {
+        let mut s = desk();
+        crate::windows::switcher_step(&mut s, false, false);
+        let (w, h) = (1920u32, 1080u32);
+        let mut frame = vec![0u8; (w * h * 4) as usize];
+        for px in frame.chunks_mut(4) {
+            px.copy_from_slice(&[230, 230, 230, 255]);
+        }
+        let before = frame.clone();
+        // the scrim pass changes nothing, even fully faded in
+        scrim_workspace_at(&mut frame, &s, std::time::Instant::now() + std::time::Duration::from_secs(1));
+        assert_eq!(frame, before, "BL9337: no workspace scrim");
+        draw(&mut frame, w, h, &s, 1);
+        let (panel, _, _) = layout_state(&s, s.switcher.as_ref().unwrap(), w, h);
+        let reach = shadow_reach(1);
+        let at = |x: i32, y: i32| (y as usize * w as usize + x as usize) * 4;
+        // beyond the shadow's reach on every side the desktop is exactly what it was
+        for (x, y) in [
+            (panel.x - reach - 2, panel.y + panel.height as i32 / 2),
+            (panel.x + panel.width as i32 + reach + 2, panel.y + panel.height as i32 / 2),
+            (panel.x + panel.width as i32 / 2, (panel.y - reach - 2).max(0)),
+            (4, 4),
+            (w as i32 - 4, h as i32 - 4),
+        ] {
+            assert_eq!(&frame[at(x, y)..at(x, y) + 4], &before[at(x, y)..at(x, y) + 4], "BL9337: desktop untouched at ({x},{y})");
+        }
+        // the top-left corner of the bounding box lies outside the 20 px rounded corner: not frosted or tinted like the panel body,
+        // only shaded by the shadow (which is lighter there than under the bottom edge, since the e4 shadow falls downward)
+        let c = at(panel.x + 1, panel.y + 1);
+        let body = at(panel.x + 40, panel.y + 6);
+        assert!(frame[c] > frame[body] + 20, "BL9337: the box corner {} is not panel glass ({})", frame[c], frame[body]);
+        let under = at(panel.x + panel.width as i32 / 2, panel.y + panel.height as i32 + 2);
+        assert!(frame[c] >= frame[under], "BL9337: corner {} lighter than under the bottom edge {}", frame[c], frame[under]);
+    }
+
+    /// BL9337: previews render at the source's aspect within 1 % for common window shapes, through the switcher's own fit.
+    #[test]
+    fn bl9337_previews_keep_the_source_aspect_within_one_percent() {
+        for m in [BIG, COMPACT] {
+            let well = Rect { x: 0, y: 0, width: m.card_w - 2 * m.inset, height: m.thumb_h };
+            for (sw_, sh_) in [(1920u32, 1080u32), (800, 1200), (1000, 1000), (3440, 1440), (1280, 800), (640, 1136)] {
+                let f = fit_thumbnail(well, sw_, sh_);
+                let (src, got) = (sw_ as f64 / sh_ as f64, f.width as f64 / f.height as f64);
+                assert!((got / src - 1.0).abs() <= 0.01, "BL9337: {sw_}x{sh_} in {}x{} -> {}x{} ({got:.4} vs {src:.4})", well.width, well.height, f.width, f.height);
+                assert!(f.width <= well.width && f.height <= well.height);
+            }
+        }
     }
 
     #[test]
@@ -4741,5 +4857,192 @@ mod bl5615_tests {
         let (label, _) = caption_layout("bash", Some("Terminal"), 300.0, 14.0);
         assert_eq!(label, "Terminal: bash",
             "BL5615: normal caption format must be preserved");
+    }
+}
+/// BL9275 (astra46/alt-tab-active-circle): selected tile uses solid white
+/// circle (24 px diameter) with dark glyph; unselected tiles use clear glass
+/// with white glyph per liquid-glass active-state treatment.
+#[cfg(test)]
+mod bl9275_tests {
+    /// BL9275: selected tile renders white filled circle, not tinted card.
+    #[test]
+    fn bl9275_selected_tile_uses_white_filled_circle() {
+        let src = include_str!("switcher.rs");
+        let anchor = "BL9275 (astra46/alt-tab-active-circle): selected tile uses solid";
+        let pos = src.find(anchor).expect("BL9275: white circle comment must exist");
+        let block = &src[pos..pos.saturating_add(1200)];
+        // Must blend toward white [255,255,255] for the disc fill.
+        assert!(
+            block.contains("255.0 - data[i] as f32") && block.contains("255.0 - data[i + 1] as f32"),
+            "BL9275: selected tile must blend toward white [255,255,255]"
+        );
+        // Must NOT use selection_alpha tinted fill for the icon tile area.
+        assert!(
+            !block.contains("selection_alpha") || block.find("selection_alpha").unwrap() > block.find("blit_icon").unwrap_or(usize::MAX),
+            "BL9275: selected tile icon must not use selection_alpha tinted fill"
+        );
+    }
+
+    /// BL9275: selected tile glyph uses dark colour [26,29,35] on white disc.
+    #[test]
+    fn bl9275_selected_tile_glyph_is_dark_on_white() {
+        let src = include_str!("switcher.rs");
+        let anchor = "Dark glyph on white disc for contrast";
+        let pos = src.find(anchor).expect("BL9275: dark glyph comment must exist");
+        let block = &src[pos..pos.saturating_add(600)];
+        assert!(
+            block.contains("[26, 29, 35]"),
+            "BL9275: selected tile glyph must use dark colour [26,29,35]"
+        );
+    }
+
+    /// BL9275: unselected tiles rendered at 0.70 dim (clear glass recede).
+    #[test]
+    fn bl9275_unselected_tiles_use_clear_glass_dim() {
+        let src = include_str!("switcher.rs");
+        let anchor = "Unselected: clear glass with white glyph";
+        let pos = src.find(anchor).expect("BL9275: unselected clear glass comment must exist");
+        let block = &src[pos..pos.saturating_add(600)];
+        assert!(
+            block.contains("0.70"),
+            "BL9275: unselected tiles must render at 0.70 dim for clear glass recede"
+        );
+    }
+
+    /// BL9275: tile_slot is 24 px per spec (diameter of active circle).
+    #[test]
+    fn bl9275_tile_slot_is_24px() {
+        let src = include_str!("switcher.rs");
+        let anchor = "BL9275 (astra46/alt-tab-active-circle): selected tile uses solid";
+        let pos = src.find(anchor).expect("BL9275: comment must exist");
+        // Search backwards from the anchor to find tile_slot declaration.
+        let before = &src[pos.saturating_sub(200)..pos];
+        assert!(
+            before.contains("let tile_slot = 24i32"),
+            "BL9275: tile_slot must be 24 px (active circle diameter)"
+        );
+    }
+}
+#[cfg(test)]
+#[path = "bl9274_tests.rs"]
+mod bl9274_tests;
+
+#[cfg(test)]
+mod bl9502_tests {
+    use super::*;
+    use crate::state::{ClientBufferPixels, OutputConfig, Rect, ShellKind, ShellSurfaceId, WindowId};
+
+    /// BL9502 (astra55/switcher-row-addressing): blit_scaled_raw must copy
+    /// preview rows using the source buffer's declared byte stride so padded
+    /// GPU/DMA-BUF buffers are sampled correctly. This test creates a source
+    /// buffer with 64-byte row padding (stride = width*4 + 64) containing a
+    /// numbered scanline fixture, blits it at 1:1, and verifies no rows
+    /// repeat, disappear or shift.
+    #[test]
+    fn bl9502_padded_stride_produces_no_row_artifacts_at_1x() {
+        let (sw, sh) = (64u32, 48u32);
+        let pad = 64usize; // extra bytes per row
+        let stride = sw as usize * 4 + pad;
+        // Build a padded source buffer with a unique value per row.
+        let mut src = vec![0u8; sh as usize * stride];
+        for y in 0..sh {
+            let row_base = y as usize * stride;
+            let val = ((y * 5 + 10) % 240) as u8;
+            for x in 0..sw {
+                let i = row_base + x as usize * 4;
+                src[i] = val;     // R
+                src[i + 1] = val; // G
+                src[i + 2] = val; // B
+                src[i + 3] = 255; // A
+            }
+        }
+        let (dw, dh) = (sw, sh);
+        let mut out = vec![0u8; (dw * dh * 4) as usize];
+        let dest = Rect { x: 0, y: 0, width: dw, height: dh };
+        blit_scaled_raw(&mut out, dw, dh, &src, sw, sh, stride, dest, 0.0, 1.0, dest);
+        // Verify each output row matches the expected value from the source.
+        for y in 0..dh {
+            let expected_val = ((y * 5 + 10) % 240) as u8;
+            let out_row = y as usize * dw as usize * 4;
+            // Sample middle pixel of each row.
+            let px = out_row + (dw as usize / 2) * 4;
+            assert_eq!(out[px], expected_val,
+                "BL9502: row {} has value {} but expected {}; padded stride caused row artifact",
+                y, out[px], expected_val);
+            assert_eq!(out[px + 3], 255,
+                "BL9502: row {} alpha is {} not 255", y, out[px + 3]);
+        }
+    }
+
+    /// BL9502: same padded-stride fixture at 2× scale (reduction) must also
+    /// produce correct averaged rows without striping artifacts. Uses a
+    /// linearly increasing fixture (no wrap) so adjacent output rows are
+    /// strictly increasing, proving no rows repeat or disappear.
+    #[test]
+    fn bl9502_padded_stride_produces_no_row_artifacts_at_2x_reduction() {
+        let (sw, sh) = (64u32, 48u32);
+        let pad = 64usize;
+        let stride = sw as usize * 4 + pad;
+        let mut src = vec![0u8; sh as usize * stride];
+        for y in 0..sh {
+            let row_base = y as usize * stride;
+            // Linear ramp: each row increases by 4, max = 47*4 = 188.
+            let val = (y * 4) as u8;
+            for x in 0..sw {
+                let i = row_base + x as usize * 4;
+                src[i] = val;
+                src[i + 1] = val;
+                src[i + 2] = val;
+                src[i + 3] = 255;
+            }
+        }
+        // 2× reduction: destination is half the source size.
+        let (dw, dh) = (sw / 2, sh / 2);
+        let mut out = vec![0u8; (dw * dh * 4) as usize];
+        let dest = Rect { x: 0, y: 0, width: dw, height: dh };
+        blit_scaled_raw(&mut out, dw, dh, &src, sw, sh, stride, dest, 0.0, 1.0, dest);
+        // With linear ramp, averaged output rows must be strictly increasing.
+        let mut prev_val = 0u8;
+        for y in 0..dh {
+            let out_row = y as usize * dw as usize * 4;
+            let px = out_row + (dw as usize / 2) * 4;
+            let val = out[px];
+            if y > 0 {
+                assert!(val > prev_val,
+                    "BL9502: row {} value {} <= previous {}; reduction with padded stride caused row artifact",
+                    y, val, prev_val);
+            }
+            prev_val = val;
+        }
+    }
+
+    /// BL9502: area_average_stride must sample padded source correctly.
+    #[test]
+    fn bl9502_area_average_stride_handles_padded_source() {
+        let (sw, sh) = (32u32, 16u32);
+        let pad = 48usize;
+        let stride = sw as usize * 4 + pad;
+        let mut src = vec![0u8; sh as usize * stride];
+        // Fill with known pattern: each row has value = row_index * 10.
+        for y in 0..sh {
+            let row_base = y as usize * stride;
+            let val = (y * 10) as u8;
+            for x in 0..sw {
+                let i = row_base + x as usize * 4;
+                src[i] = val;
+                src[i + 1] = val;
+                src[i + 2] = val;
+                src[i + 3] = 255;
+            }
+        }
+        // Average the entire buffer — should equal the mean of all row values.
+        let avg = area_average_stride(&src, sw, sh, stride, 0.0, sw as f32, 0.0, sh as f32);
+        // Expected mean: sum(0,10,20,...,150) / 16 = 75.0
+        let expected = 75.0f32;
+        assert!((avg[0] - expected).abs() < 1.0,
+            "BL9502: area_average_stride R channel {:.1} != expected {:.1} for padded source",
+            avg[0], expected);
+        assert!((avg[3] - 255.0).abs() < 1.0,
+            "BL9502: area_average_stride alpha {:.1} != 255.0", avg[3]);
     }
 }

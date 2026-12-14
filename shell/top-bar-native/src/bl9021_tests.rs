@@ -37,7 +37,7 @@ fn bl9021_clear_list_is_legible_on_its_destructive_fill() {
             let panel = if theme.dark { [24u8, 26, 32] } else { [244, 246, 250] };
             pm.fill(tiny_skia::Color::from_rgba8(panel[0], panel[1], panel[2], 255));
             let mut text = crate::text::TextRenderer::new(13.0);
-            draw_notif_buttons(&mut pm, &mut text, &theme, Some(((bx, by, bw, bh), false)), ((20.0, 100.0, 0.0, 0.0), ""), scale);
+            draw_notif_buttons(&mut pm, &mut text, &theme, Some(((bx, by, bw, bh), false)), ((20.0, 100.0, 0.0, 0.0), ""), scale, false);
             // the fill: a pixel at the button's left inside, clear of the label
             let fill = rgb_of(pm.pixel(((bx + 8.0) * scale) as u32, ((by + bh / 2.0) * scale) as u32).unwrap());
             let mut best = 0.0f32;
@@ -63,7 +63,7 @@ fn bl9021_the_notification_group_chevron_and_dots_are_visible() {
         let panel = if theme.dark { [24u8, 26, 32] } else { [244, 246, 250] };
         pm.fill(tiny_skia::Color::from_rgba8(panel[0], panel[1], panel[2], 255));
         let mut t = crate::text::TextRenderer::new(13.0);
-        let v = GroupRowView { app: "Tour", count: 50, expanded: false, top, icon: None, summary: None, unread: 0 };
+        let v = GroupRowView { app: "Tour", count: 50, expanded: false, top, icon: None, summary: None, unread: 0, age_secs: 0 };
         draw_notif_group_row(&mut pm, &mut t, &theme, false, pw, pad, &v, (theme.fg, theme.token("text_secondary").unwrap_or(theme.mut_), theme.hover, theme.accent), scale);
         let best = |cx: f32, cy: f32| -> f32 {
             let mut b = 0.0f32;

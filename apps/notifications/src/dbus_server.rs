@@ -277,9 +277,25 @@ pub async fn serve(store: NotificationStore) -> anyhow::Result<()> {
                 Out::Closed(id, reason) => NotificationsInterface::notification_closed(&ctxt, *id, *reason).await,
             };
             if let Err(e) = r {
+                // BL9538: when the D-Bus connection is gone (session ended, bus restarted),
+                // every queued signal fails with BrokenPipe/ConnectionReset. Logging each one
+                // spins at 56% CPU draining the unbounded channel. Detect connection-gone
+                // errors and stop the forwarder instead of logging thousands of failures.
+                let dbg = format!("{e:?}");
+                if dbg.contains("BrokenPipe") || dbg.contains("ConnectionReset") || dbg.contains("Disconnected") {
+                    log::info!("D-Bus connection gone, stopping signal forwarder");
+                    break;
+                }
                 log::warn!("D-Bus signal {out:?} failed: {e}");
             }
         }
+        // BL9538 (3rd reopen): clear the global SINK so emit() stops pushing into
+        // an unbounded channel whose receiver has exited. Without this, signals
+        // accumulate for 40-80 min until tokio's waker infrastructure spins polling
+        // the dead receiver at high CPU. The previous fix only added sleep in the
+        // Wayland loop but did not address this channel leak.
+        set_sink(None);
+        log::info!("D-Bus signal forwarder exited, sink cleared");
     });
 
     log::info!("org.freedesktop.Notifications server running on session bus");
@@ -644,5 +660,55 @@ mod tests {
         let d = send("bl2622-off", Some(zbus::zvariant::Value::Bool(false)));
         let flag = |id: u32| store.all_notifications().iter().find(|n| n.id == id).unwrap().sensitive;
         assert!(!flag(a) && flag(b) && flag(c) && !flag(d), "{} {} {} {}", flag(a), flag(b), flag(c), flag(d));
+    }
+
+    /// BL9538: the signal forwarder must detect connection-gone errors (BrokenPipe,
+    /// ConnectionReset, Disconnected) and stop instead of logging every queued signal
+    /// in a tight loop at 56% CPU. This test exercises the detection logic directly.
+    #[test]
+    fn bl9538_connection_gone_detection_breaks_forwarder() {
+        // Simulate the error classification used by the forwarder.
+        let is_connection_gone = |e: &str| -> bool {
+            e.contains("BrokenPipe") || e.contains("ConnectionReset") || e.contains("Disconnected")
+        };
+        // Connection-gone errors must be detected.
+        assert!(is_connection_gone(&format!("{:?}", std::io::Error::from(std::io::ErrorKind::BrokenPipe))));
+        assert!(is_connection_gone(&format!("{:?}", std::io::Error::from(std::io::ErrorKind::ConnectionReset))));
+        assert!(is_connection_gone("zbus::Error::Disconnected"));
+        // Transient errors must NOT trigger the break.
+        assert!(!is_connection_gone(&format!("{:?}", std::io::Error::from(std::io::ErrorKind::WouldBlock))));
+        assert!(!is_connection_gone(&format!("{:?}", std::io::Error::from(std::io::ErrorKind::TimedOut))));
+        assert!(!is_connection_gone("some other error"));
+    }
+
+    /// BL9538 (3rd reopen): when the signal forwarder's receiver exits (channel
+    /// closed), emit() must stop pushing into the dead channel. The global SINK
+    /// must be cleared so subsequent emit() calls are no-ops instead of
+    /// accumulating signals that cause tokio to spin after 40-80 min.
+    #[tokio::test]
+    async fn bl9538_sink_cleared_when_receiver_exits() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+        set_sink(Some(tx));
+
+        // Verify emit works while receiver is alive.
+        emit(Out::Closed(1, 1));
+        let got = rx.recv().await;
+        assert!(got.is_some(), "BL9538: emit must deliver while receiver is alive");
+
+        // Drop the receiver — simulates the forwarder exiting.
+        drop(rx);
+
+        // Clear the sink — this is what the forwarder does on exit.
+        set_sink(None);
+
+        // emit() after sink is cleared must be a no-op (no panic, no accumulation).
+        // If the sink were NOT cleared, this would push into a dead channel
+        // indefinitely, which is the root cause of the 40-80 min spin.
+        emit(Out::Closed(2, 1));
+        emit(Out::Action(3, "test".into()));
+
+        // Verify the sink is actually None.
+        let sink_is_none = SINK.lock().unwrap().is_none();
+        assert!(sink_is_none, "BL9538: SINK must be None after set_sink(None)");
     }
 }

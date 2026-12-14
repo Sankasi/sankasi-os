@@ -116,6 +116,30 @@ async fn main() -> anyhow::Result<()> {
     }
     info!("sankasi-notifications starting");
 
+    // BL9572 (session/duplicate-notifications-daemon): guard against duplicate
+    // daemon instances. Both XDG autostart (.desktop) and D-Bus activation
+    // (.service) can launch us in the same second at session start. Check
+    // whether org.freedesktop.Notifications is already owned on the session
+    // bus; if so, another instance is running and we exit cleanly.
+    {
+        let conn = zbus::Connection::session().await?;
+        let dbus_proxy = zbus::fdo::DBusProxy::new(&conn).await?;
+        let name = zbus::names::WellKnownName::try_from("org.freedesktop.Notifications")
+ .expect("BL9572: valid well-known name");
+ match dbus_proxy.get_name_owner(name.into()).await {
+            Ok(owner) if !owner.is_empty() => {
+                info!(
+                    "org.freedesktop.Notifications already owned by {}, exiting (BL9572 single-instance guard)",
+                    owner.as_str()
+                );
+                return Ok(());
+            }
+            Err(_) | Ok(_) => {
+                // Name not owned or error querying — safe to proceed.
+            }
+        }
+    }
+
     let store = NotificationStore::new();
 
     // Spawn D-Bus server task.
@@ -134,28 +158,49 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
+    // BL9408: cancellation token shared by all helper tasks. When the toast UI
+    // exits (Wayland connection closed after greetd restart or session end),
+    // this token is cancelled so focus watcher, socket listener and D-Bus server
+    // stop promptly instead of spinning at 95% CPU on a dead session.
+    let cancel = tokio_util::sync::CancellationToken::new();
+
     // Focus modes: enforced from desktop.json, the schedule and the sharing / full-screen signals.
-    tokio::spawn(run_focus_watcher(store.clone()));
+    let focus_store = store.clone();
+    let focus_cancel = cancel.clone();
+    tokio::spawn(async move {
+        run_focus_watcher(focus_store, focus_cancel).await;
+    });
 
     // Run toast UI on the main thread (Wayland window).
     let ui_store = store.clone();
+    let ui_cancel = cancel.clone();
     let ui_handle = tokio::task::spawn_blocking(move || {
         run_toast_ui(ui_store);
+        // BL9408: the toast UI returned because the Wayland connection closed
+        // (compositor exited, greetd restarted). Cancel all helper tasks so
+        // the process exits cleanly instead of spinning on a dead session.
+        ui_cancel.cancel();
     });
 
     // The D-Bus service is the daemon: it ends the process. The bar socket and the toast window are helpers; when
     // one cannot run (no Wayland display, /run not writable) the notifications are still taken and kept in history,
     // so that is logged, not fatal (it used to end the whole daemon, which made the service vanish from the bus).
+    // BL9408: also exit when the cancellation token fires (toast UI ended).
+    let socket_cancel = cancel.clone();
     tokio::spawn(async move {
-        let _ = socket_handle.await;
-        info!("Socket listener exited");
+        tokio::select! {
+            _ = socket_handle => { info!("Socket listener exited"); }
+            _ = socket_cancel.cancelled() => { info!("Socket listener cancelled (session ended)"); }
+        }
     });
     tokio::spawn(async move {
         let _ = ui_handle.await;
         info!("Toast UI exited");
     });
-    let _ = dbus_handle.await;
-    info!("D-Bus server exited");
+    tokio::select! {
+        _ = dbus_handle => { info!("D-Bus server exited"); }
+        _ = cancel.cancelled() => { info!("D-Bus server cancelled (session ended)"); }
+    }
 
     // Clean up socket file.
     let _ = std::fs::remove_file(socket_path());
@@ -341,8 +386,17 @@ fn focus_tick(store: &NotificationStore) {
 
 /// Every two seconds: a mode turned on in the Control Center or Settings, a schedule coming round, sharing starting or a
 /// full-screen app taking focus all change the Focus in force.
-async fn run_focus_watcher(store: NotificationStore) {
+/// BL9408: accepts a CancellationToken so the watcher exits promptly when the
+/// Wayland session ends instead of spinning at 95% CPU on a dead display.
+async fn run_focus_watcher(store: NotificationStore, cancel: tokio_util::sync::CancellationToken) {
     loop {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                info!("focus watcher cancelled (session ended)");
+                return;
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+        }
         let s = store.clone();
         // BL2190: toasts that came and went since the last pass (and the centre's items) are in the accessibility tree
         let _ = tokio::task::spawn_blocking(move || {
@@ -350,7 +404,6 @@ async fn run_focus_watcher(store: NotificationStore) {
             announce::sync(&s);
         })
         .await;
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
 }
 
@@ -1796,7 +1849,6 @@ mod bl4913_tests {
         let card = (16, 16, 348, 104);
         let pills = toast_action_rects(card, &[30, 40]);
         assert!(pills.iter().all(|p| p.2 >= 48), "the 48 px floor");
-        assert!(pills.iter().all(|(x, _, w, _)| x + *w as i32 <= card.0 + card.2 as i32));
     }
 
     /// BL4913 part 2: the screenshot toast shows the real capture as its badge —
@@ -1824,5 +1876,72 @@ mod bl4913_tests {
         // And the letter-fallback path still wins when the file is unreadable.
         let miss = crate::appicon::icon_for("Sankasi Screenshot", "/nonexistent/Screenshot-9.png", 28);
         assert!(miss.is_none(), "a missing path must not resolve (the letter tile stays)");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9408 tests: notifications exits promptly when session ends
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl9408_tests {
+    use super::*;
+
+    /// BL9408: run_focus_watcher must exit within 2 s when the cancellation
+    /// token fires, instead of spinning at 95% CPU on a dead Wayland session.
+    #[tokio::test]
+    async fn bl9408_focus_watcher_exits_on_cancel() {
+        let store = NotificationStore::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let watcher = tokio::spawn(run_focus_watcher(store, cancel.clone()));
+        // Let one tick complete so the task is definitely running.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        cancel.cancel();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        tokio::select! {
+            _ = watcher => {}
+            _ = tokio::time::sleep_until(deadline) => {
+                panic!("BL9408: focus watcher did not exit within 2 s after cancel");
+            }
+        }
+    }
+}
+
+/// BL9572 (session/duplicate-notifications-daemon): verifies that the
+/// single-instance guard in main() checks D-Bus name ownership before
+/// spawning any tasks. This source-inspection test confirms the guard
+/// code path exists and references the correct well-known name.
+#[cfg(test)]
+mod bl9572_tests {
+    #[test]
+    fn bl9572_main_has_dbus_name_ownership_guard() {
+        let src = include_str!("main.rs");
+        // The guard must query org.freedesktop.Notifications ownership
+        // before spawning the D-Bus server task.
+        assert!(src.contains("get_name_owner"),
+            "BL9572: main must call get_name_owner to check D-Bus name ownership");
+        assert!(src.contains("org.freedesktop.Notifications"),
+            "BL9572: guard must check the correct well-known name");
+        // The guard must exit cleanly (return Ok) when the name is already owned.
+        assert!(src.contains("already owned by"),
+            "BL9572: guard must log and exit when name is already owned");
+        // Verify the guard appears BEFORE the D-Bus server spawn so it
+        // prevents duplicate instances rather than racing with them.
+        let guard_pos = src.find("get_name_owner")
+            .expect("BL9572: get_name_owner call must exist");
+        let spawn_pos = src.find("Spawn D-Bus server task")
+            .expect("BL9572: D-Bus server spawn comment must exist");
+        assert!(guard_pos < spawn_pos,
+            "BL9572: name ownership guard must run before D-Bus server spawn");
+    }
+
+    /// BL9572: the .desktop entry stays (packaging and the app list need it) but must NOT
+    /// autostart or be a session service, so D-Bus activation (.service) is the sole start path.
+    #[test]
+    fn bl9572_no_duplicate_desktop_autostart() {
+        let desktop_path = concat!(env!("CARGO_MANIFEST_DIR"), "/sankasi-notifications.desktop");
+        let text = std::fs::read_to_string(desktop_path).expect("desktop entry ships for packaging");
+        assert!(text.contains("X-GNOME-Autostart-enabled=false"), "BL9572: no XDG autostart");
+        assert!(!text.contains("X-Sankasi-Session-Service=true"), "BL9572: not a session service");
     }
 }

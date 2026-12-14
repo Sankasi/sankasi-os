@@ -126,16 +126,18 @@ fn bl9004_tile_hover_and_selection_are_glass_capsules() {
     }
 }
 
-/// The launcher's client edge is not a frame: no uniform ring line at the top edge (the compositor's BL5590 liquid edge is the edge).
+/// BL9140 (astra36/launcher-panel-glass-rim): the launcher panel has a uniform 1 px rim at material.launcher.edge_definition α
+/// (0.10 uniform per depth-text-glass §4.5) on all edges; supersedes the earlier no-frame rule.
 #[test]
-fn bl9004_the_launcher_has_no_frame_ring() {
+fn bl9140_the_launcher_has_a_uniform_rim_at_0_10_alpha() {
     for theme in themes() {
         let mut pm = Pixmap::new(320, 220).unwrap();
         draw_popup_chrome_for(&mut pm, &theme, crate::popup::PopupKind::Launcher.radius(), 1.0, "launcher");
+        // The rim is drawn at 1 px inset (ring_rounded_rect at x+1, y+1), so pixel row 1 should differ from the body at row 6.
         let a = |y: u32| pm.pixel(160, y).unwrap().alpha();
-        assert_eq!(a(0), a(6), "dark={} the top edge row is the same glass as the body: no 1 px frame ring", theme.dark);
-        let c = |y: u32| { let p = pm.pixel(160, y).unwrap(); (p.red(), p.green(), p.blue()) };
-        assert_eq!(c(0), c(6), "and the same colour");
+        assert_ne!(a(1), a(6), "dark={} the rim row differs from the body: uniform rim is present", theme.dark);
+        // Verify the rim row has non-zero alpha distinct from the body.
+        assert!(a(1) > 0, "dark={} the rim row has non-zero alpha", theme.dark);
     }
 }
 

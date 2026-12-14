@@ -30,6 +30,7 @@ fn shipped_sound_state() -> crate::sound::SoundState {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     }
 }
 

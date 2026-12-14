@@ -279,6 +279,15 @@ pub fn applied_id(cfg: &dc::DesktopConfig, target: &Target) -> Option<String> {
     path.file_stem().map(|s| s.to_string_lossy().into_owned())
 }
 
+/// BL9543 (astra56/wallpaper-applied-ack): true when `$SANKASI_WALLPAPER` is
+/// set and non-empty, meaning a test override forces a specific wallpaper
+/// path and the compositor cannot acknowledge the user's stored choice.
+pub fn test_backdrop_active() -> bool {
+    crate::tenv::var("SANKASI_WALLPAPER")
+        .ok()
+        .is_some_and(|p| !p.is_empty())
+}
+
 /// The directories the compositor looks a picture up in: `$SANKASI_WALLPAPER_DIR` alone when set, else the installed sets
 /// and the person's own photos.
 fn applied_dirs() -> Vec<PathBuf> {

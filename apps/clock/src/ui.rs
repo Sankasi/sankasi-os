@@ -282,11 +282,16 @@ impl ClockUi {
         let card_w = (w - 2 * PAD).max(1) as u32;
         let card_h = (h - TAB_H - 8 - PAD).max(1) as u32;
         let card_r: u32 = 12;
-        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
-        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
-        sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w, card_h, card_r, tint, tint_alpha);
-        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
-        sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w, card_h, card_r, rim_colour, 0.10);
+        // BL9328 (pc5/clock-stopwatch-glass): clock face container uses
+        // material.card tokens — blur 28 px dark, saturation 1.8, tint 0.30
+        // dark / 0.38 light, rim_light 0.50 dark / 0.50 light per card-glass
+        // §1.1. Replaces hardcoded tint 0.42/0.48 and rim α 0.10 that produced
+        // a dark matte field with no glass depth or rim lighting.
+        let card_tint = if theme.dark { [44, 46, 56] } else { [240, 242, 246] };
+        let card_alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+        sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w, card_h, card_r, card_tint, card_alpha);
+        let rim_alpha: f32 = if theme.dark { 0.50 } else { 0.50 };
+        sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w, card_h, card_r, [255, 255, 255], rim_alpha);
         match self.tab {
             Tab::World => self.draw_world(buf, theme, fonts, w, h, now),
             Tab::Alarms => self.draw_alarms(buf, theme, fonts, w, h),
@@ -640,7 +645,10 @@ impl ClockUi {
     fn draw_stopwatch(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, now: &Now) {
         let t = stopwatch::format(self.sw.elapsed(now.mono_ms));
         let dw = text_w(&self.mono56, &t);
-        text(buf, &mut self.mono56, (w - dw) / 2, TAB_H + PAD + 6, &t, tok(theme, "text_primary"));
+        // BL9328: digit typography uses text_primary_on_glass for contrast ≥ 4.5:1
+        // over the frosted glass card container.
+        let digit_ink = theme.token("text_primary_on_glass").unwrap_or(tok(theme, "text_primary"));
+        text(buf, &mut self.mono56, (w - dw) / 2, TAB_H + PAD + 6, &t, digit_ink);
         let by = TAB_H + PAD + 80 + PAD;
         let (lap, reset) = ((w / 2 - 124, by, 120, 48), (w / 2 + 4, by, 120, 48));
         let (first, second) = if self.sw.running() { ("Lap", "Stop") } else if self.sw.elapsed(now.mono_ms) == 0 { ("Start", "Reset") } else { ("Resume", "Reset") };
@@ -1488,3 +1496,45 @@ mod bl3316_tests {
 }
 
 
+
+#[cfg(test)]
+
+#[cfg(test)]
+mod bl9328_tests {
+    /// BL9328: clock face container uses material.card tint α 0.30 dark /
+    /// 0.38 light, not the old hardcoded 0.42/0.48 that produced a dark
+    /// matte field with no glass depth.
+    #[test]
+    fn bl9328_clock_face_uses_material_card_tint() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("BL9328 (pc5/clock-stopwatch-glass): clock face container")
+            .expect("BL9328 card comment must exist in shipped code");
+        let block = &src[marker..marker + 600];
+        assert!(block.contains("card_alpha: f32 = if theme.dark { 0.30 } else { 0.38 }"),
+            "BL9328: clock face must use material.card tint α 0.30 dark / 0.38 light");
+    }
+
+    /// BL9328: clock face rim uses white at α 0.50 per material.card
+    /// rim_light spec, not the old text_primary at α 0.10.
+    #[test]
+    fn bl9328_clock_face_rim_is_white_at_050() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("BL9328 (pc5/clock-stopwatch-glass): clock face container")
+            .expect("BL9328 card comment must exist");
+        let block = &src[marker..marker + 1000];
+        assert!(block.contains("[255, 255, 255]") && block.contains("0.50"),
+            "BL9328: clock face rim must be white [255,255,255] at α 0.50");
+    }
+
+    /// BL9328: stopwatch digit typography uses text_primary_on_glass token
+    /// for contrast ≥ 4.5:1 over the frosted glass card container.
+    #[test]
+    fn bl9328_stopwatch_digits_use_text_primary_on_glass() {
+        let src = include_str!("ui.rs");
+        let fn_start = src.find("fn draw_stopwatch(")
+            .expect("draw_stopwatch must exist");
+        let block = &src[fn_start..fn_start + 1000];
+        assert!(block.contains("text_primary_on_glass"),
+            "BL9328: stopwatch digits must use text_primary_on_glass token");
+    }
+}

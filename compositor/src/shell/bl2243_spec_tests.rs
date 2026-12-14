@@ -57,7 +57,8 @@ const BAR: Rect = Rect { x: 0, y: 0, width: 960, height: 28 };
 /// (kind, namespace, rect) of the four layer-shell materials.
 fn layer_materials() -> [(&'static str, ShellKind, &'static str, Rect); 4] {
     [
-        ("chrome", ShellKind::TopBar, "sankasi-top-bar", BAR),
+        // BL9367 (astra49/desktop-bar-rim): the top bar now uses material.bar for rim lighting
+        ("bar", ShellKind::TopBar, "sankasi-top-bar", BAR),
         ("popover", ShellKind::Launcher, "sankasi-volume-menu", PANEL),
         ("launcher", ShellKind::Launcher, "sankasi-launcher", PANEL),
         ("notification", ShellKind::Launcher, "sankasi-notifications", PANEL),
@@ -195,7 +196,8 @@ fn bl2285_each_material_scales_the_chroma_of_its_blurred_backdrop_by_its_saturat
             let mut v = blurred.to_vec();
             glass::saturate(&mut v, glass::material_saturation(name));
             let ratio = at(&v) / before;
-            let band = 0.03_f64.max(want * 0.25);
+            // BL9151: at saturation 2.0 the 8-bit clamp of the plate caps the measured ratio further, so the band is 30 %
+            let band = 0.03_f64.max(want * 0.30);
             eprintln!("BL2285 {name} dark={dark}: chroma ratio {ratio:.3} (table {want}, band {band:.3})");
             assert!((ratio - want).abs() <= band, "{name} dark={dark}: chroma ratio {ratio} against the table's {want} (band {band})");
         }
@@ -512,8 +514,8 @@ fn stripes_for(x: u32) -> u8 {
 fn bl2247_the_launcher_material_table_and_its_grid_and_search_states_over_a_stripe_plate() {
     // BL9066: the dark launcher is blur 52, saturation 1.8, tint 0.34 (Liquid Glass; supersedes BL4918)
     assert_eq!(glass::material_blur("launcher"), 52);
-    assert!((glass::material_saturation("launcher") - 1.8).abs() < 1e-6);
-    for (dark, tint, noise) in [(true, 0.34, 0.016), (false, 0.34, 0.016)] {
+    assert!((glass::material_saturation("launcher") - 2.0).abs() < 1e-6); // BL9151
+    for (dark, tint, noise) in [(true, 0.2, 0.016), (false, 0.26, 0.016)] { // BL9151
         assert!((glass::material_mode_num("launcher", "tint_alpha", dark).unwrap() - tint).abs() < 1e-6, "tint dark={dark}");
         assert!((glass::material_mode_num("launcher", "noise", dark).unwrap() - noise).abs() < 1e-6, "noise dark={dark}");
     }

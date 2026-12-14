@@ -332,12 +332,19 @@ fn bl3470_the_empty_state_says_no_settings_match_and_browse_categories_is_a_link
 // ---- BL3474: the preview in the Accessibility pane ------------------------------------------------------------------------------------
 
 #[test]
-fn bl3474_the_preview_is_a_120_square_below_the_reduce_motion_toggle_and_is_static_with_a_reduced_label_when_on() {
+/// BL3474 re-derived per BL9486 (astra54/appearance-motion-demonstrator):
+/// the preview is now a 240×120 landscape canvas (was 120×120 square) with
+/// a 128×96 miniature window (was 64×48). The test verifies static rendering
+/// under Reduce Motion, correct return height, and centred window geometry.
+fn bl3474_the_preview_is_a_240x120_landscape_below_the_reduce_motion_toggle_and_is_static_with_a_reduced_label_when_on() {
     let _d = isolated();
     let (mut buf, theme, mut font) = frame();
     super::draw_accessibility_for_test(&mut buf, &theme, &mut font, 272, 16, 700);
     assert!(logged("Reduce motion") && logged("Preview"), "the toggle and the preview's label");
     assert!(hits::all().iter().any(|h| h.act == hits::Act::ReduceMotion), "the toggle is a control");
+    // BL9486: the Preview button beside the switch also registers a hit target.
+    assert!(hits::all().iter().any(|h| matches!(h.act, hits::Act::ReduceMotionPreview)),
+        "BL9486: Preview button must register a ReduceMotionPreview hit target");
     assert!(!logged("Reduced"), "no label while motion is on");
     let toggle = hits::all().into_iter().find(|h| h.act == hits::Act::ReduceMotion).unwrap();
     // the toggle's pane setting turns it on: the preview shows the final frame with its label, the same on every draw
@@ -352,11 +359,14 @@ fn bl3474_the_preview_is_a_120_square_below_the_reduce_motion_toggle_and_is_stat
     let end = draw_preview(&mut a, &theme, &mut font, 272, top, true);
     std::thread::sleep(ms(300));
     draw_preview(&mut b, &theme, &mut font, 272, top, true);
-    assert!(!differs(&a, &b, (272, top, 120, 120)), "static while Reduce Motion is on");
+    // BL9486: static region is now 240×120 landscape instead of 120×120 square.
+    assert!(!differs(&a, &b, (272, top, 240, 120)), "static while Reduce Motion is on");
+    // BL9486: return height accounts for 120 px canvas + 8 px gap + 16 px label area.
     assert_eq!(end, top + 120 + 8 + 16);
     assert!(!preview_running(Instant::now()), "nothing to redraw while it is still");
-    // the window of the miniature is 64 x 48 about the centre at scale 1
-    assert_eq!(preview_window(272, top, 1.0), (272 + 60 - 32, top + 60 - 24, 64, 48));
+    // BL9486: the miniature window is 128×96 centred within the 240×120 canvas at scale 1.
+    // Centre of canvas: (272 + 120, top + 60). Window half-size: (64, 48).
+    assert_eq!(preview_window(272, top, 1.0), (272 + 120 - 64, top + 60 - 48, 128, 96));
 }
 
 #[test]

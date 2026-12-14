@@ -163,7 +163,27 @@ struct Runtime {
     tone_until: Option<Instant>,
     /// BL1969: why the last test tone failed, in words
     error: Option<String>,
+    /// BL9168: which channel (0=left, 1=right) is currently playing, if any.
+    active_channel: Option<u8>,
+    /// BL9485: mic test lifecycle — when the current test started (None = idle).
+    mic_test_started: Option<Instant>,
+    /// BL9485: peak input level observed during the current mic test run.
+    mic_test_peak: u8,
+    /// BL9485: result of the most recently completed mic test (cleared on next start).
+    mic_test_result: Option<MicTestResult>,
+    /// BL9485: when to clear the mic test result display (2 s after stop).
+    mic_test_clear: Option<Instant>,
 }
+
+/// BL9485: outcome of a mic test run — distinguishes detected input from silence.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum MicTestResult {
+    /// Input was detected above the silence threshold during the test.
+    Detected,
+    /// No significant input was detected; the microphone may be muted or absent.
+    Silence,
+}
+
 impl Default for Runtime {
     fn default() -> Self {
         Self {
@@ -183,6 +203,11 @@ impl Default for Runtime {
             clear_status: None,
             tone_until: None,
             error: None,
+            active_channel: None,
+            mic_test_started: None,
+            mic_test_peak: 0,
+            mic_test_result: None,
+            mic_test_clear: None,
         }
     }
 }
@@ -330,6 +355,8 @@ impl Runtime {
     fn finish(&mut self, state: Playback, now: Instant) {
         self.player = None;
         self.playback = state;
+        // BL9168: clear active channel when playback ends so buttons return to inactive.
+        self.active_channel = None;
         self.clear_status = if self.playback == Playback::Failed {
             None
         } else {
@@ -461,9 +488,17 @@ pub(crate) fn level_direct(_key: &str, target: u8, _reduced: bool) -> u32 {
 }
 pub(crate) fn meter() -> (u8, &'static str) {
     RUNTIME.with(|r| {
-        let r = r.borrow();
+        let mut r = r.borrow_mut();
         match &r.capture {
-            Some(c) => (c.level(now()), "Input level - listening"),
+            Some(c) => {
+                let peak = c.level(now());
+                // BL9485: feed input peaks to the active mic test tracker so
+                // stop can evaluate detected input vs silence.
+                if r.mic_test_started.is_some() {
+                    r.mic_test_peak = r.mic_test_peak.max(peak);
+                }
+                (peak, "Input level - listening")
+            }
             None if r.input.is_some() => (0, "Input meter unavailable"),
             None => (0, "Input meter unavailable"), // BL1860: whether a device exists is decided by SoundState::input_availability
         }
@@ -519,10 +554,17 @@ pub(crate) fn test_sound() -> Result<String, String> {
     test_sound_at(Instant::now())
 }
 
+/// BL9168: which channel (0=left, 1=right) is currently playing, if any.
+pub(crate) fn active_channel() -> Option<u8> {
+    RUNTIME.with(|r| r.borrow().active_channel)
+}
+
 /// BL4964: a channel test on the default output: 0 = left, 1 = right. The same
 /// pipeline as `test_sound`; the reply names the channel under test.
+/// BL9168: records which channel is active so the UI can highlight it.
 pub(crate) fn test_channel(channel: u8) -> Result<String, String> {
     let side = if channel == 0 { "left" } else { "right" };
+    RUNTIME.with(|r| r.borrow_mut().active_channel = Some(channel));
     test_sound_at(Instant::now())?;
     Ok(format!("{side} channel test"))
 }
@@ -531,6 +573,78 @@ pub(crate) fn test_channel(channel: u8) -> Result<String, String> {
 pub(crate) fn test_sound_at(now: Instant) -> Result<String, String> {
     RUNTIME.with(|r| r.borrow_mut().test_sound(now)).map(|_| "test sound".into())
 }
+
+/// BL9485: current mic test state exposed to the UI renderer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum MicTestState {
+    /// No mic test is running and no result is displayed.
+    Idle,
+    /// A mic test is actively recording; carries the start instant for elapsed time.
+    Running(Instant),
+    /// A mic test just completed; carries the result and when to clear it.
+    Result(MicTestResult, Instant),
+}
+
+/// BL9485: query the current mic test lifecycle state for rendering.
+pub(crate) fn mic_test_state() -> MicTestState {
+    let now = now();
+    RUNTIME.with(|r| {
+        let r = r.borrow();
+        if let Some(started) = r.mic_test_started {
+            return MicTestState::Running(started);
+        }
+        if let (Some(result), Some(clear)) = (&r.mic_test_result, r.mic_test_clear) {
+            if now < clear {
+                return MicTestState::Result(result.clone(), clear);
+            }
+        }
+        MicTestState::Idle
+    })
+}
+
+/// BL9485: begin a mic test run — resets peak tracking and records start time.
+/// The input capture must already be active (has_input == true) for meaningful results.
+pub(crate) fn mic_test_start() {
+    let now = now();
+    RUNTIME.with(|r| {
+        let mut r = r.borrow_mut();
+        r.mic_test_started = Some(now);
+        r.mic_test_peak = 0;
+        r.mic_test_result = None;
+        r.mic_test_clear = None;
+    });
+}
+
+/// BL9485: stop the current mic test run — evaluates peak against silence threshold
+/// and records the result with a 2-second display timer.
+pub(crate) fn mic_test_stop() {
+    let now = now();
+    // Silence threshold: peaks below 5% are considered silence (background noise floor).
+    const SILENCE_THRESHOLD: u8 = 5;
+    RUNTIME.with(|r| {
+        let mut r = r.borrow_mut();
+        let peak = r.mic_test_peak;
+        r.mic_test_started = None;
+        r.mic_test_result = Some(if peak >= SILENCE_THRESHOLD {
+            MicTestResult::Detected
+        } else {
+            MicTestResult::Silence
+        });
+        r.mic_test_clear = Some(now + Duration::from_secs(2));
+    });
+}
+
+/// BL9485: feed a new input peak sample into the active mic test's peak tracker.
+/// Called from the capture pipeline while a mic test is running.
+pub(crate) fn mic_test_feed_peak(peak: u8) {
+    RUNTIME.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.mic_test_started.is_some() {
+            r.mic_test_peak = r.mic_test_peak.max(peak);
+        }
+    });
+}
+
 pub(crate) fn changed(act: &crate::panels::hits::Act, x: i32) {
     use crate::panels::hits::{track_fraction, Act};
     RUNTIME.with(|r| {

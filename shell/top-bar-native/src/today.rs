@@ -239,7 +239,10 @@ pub const MAX_EVENTS_SHOWN: usize = 3;
 pub fn card_height(card: Card, d: &TodayData) -> f32 {
     match card {
         Card::Date => 66.0 + 22.0 * d.events.len().clamp(1, MAX_EVENTS_SHOWN) as f32,
-        Card::Battery => 70.0,
+        // BL9435 (astra52/power-runtime-explanation): expanded from 70 px to
+        // 86 px to accommodate the 11 px secondary runtime line (16 px line
+        // height) below the status text, retaining 12 px bottom padding.
+        Card::Battery => 86.0,
         Card::Monitor => 108.0,
         Card::Clocks => 66.0,
         Card::NowPlaying => 84.0,

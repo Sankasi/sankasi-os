@@ -37,18 +37,22 @@ pub fn run() {
     let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-maps");
     let start = Instant::now();
     ui.tick(0.0);
-    // BL5170 (owner/card-glass-adopt-viewers): declare the Maps sheet panel as a frosted
-    // card region (material 4) per docs/design/card-glass.md §3.2. The sheet slides up
-    // from the bottom; its height varies by content. Declare the full-width bottom panel
-    // so the compositor applies card glass tokens to the search results / route / regions
-    // sheet. Window background stays clear glass.
+    // BL9329 (pc5/maps-sidebar-glass): declare left sidebar rail as MATERIAL_SIDEBAR
+    // so the compositor applies sidebar glass tokens (blur 30, sat 1.8, tint 0.40 dark,
+    // rim_light 0.45) per depth-text-glass §4.5. The rail spans the search bar area
+    // on the left side of the window. Also declare the sheet panel as MATERIAL_CARD.
     {
         let sh = crate::ui::sheet_height(lh as i32) as u32;
+        // Left sidebar rail: search bar area (FIELD width + margins, top of window)
+        let sidebar_w: u32 = 240 + 32; // FIELD.2 + 2*MARGIN
+        let sidebar_h: u32 = 36 + 32;  // FIELD.3 + 2*MARGIN
+        let mut regions: Vec<(i32, i32, u32, u32, u32)> = vec![
+            (0, 0, sidebar_w, sidebar_h, sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR),
+        ];
         if sh > 0 && lw > 0 {
-            window.set_vibrancy(&[(0, lh as i32 - sh as i32, lw, sh, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
-        } else {
-            window.set_vibrancy(&[]);
+            regions.push((0, lh as i32 - sh as i32, lw, sh, sankasi_toolkit::vibrancy::MATERIAL_CARD));
         }
+        window.set_vibrancy(&regions);
     }
     // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
     if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| ui.draw(b, t, &mut fonts, (lw, lh))) {
@@ -99,7 +103,14 @@ pub fn run() {
             {
                 let sh = crate::ui::sheet_height(lh as i32) as u32;
                 if sh > 0 && lw > 0 {
-                    window.set_vibrancy(&[(0, lh as i32 - sh as i32, lw, sh, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                    // BL9329: include sidebar rail region alongside sheet panel
+                    let sidebar_w2: u32 = 240 + 32;
+                    let sidebar_h2: u32 = 36 + 32;
+                    let mut regions2: Vec<(i32, i32, u32, u32, u32)> = vec![
+                        (0, 0, sidebar_w2, sidebar_h2, sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR),
+                    ];
+                    regions2.push((0, lh as i32 - sh as i32, lw, sh, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+                    window.set_vibrancy(&regions2);
                 } else {
                     window.set_vibrancy(&[]);
                 }

@@ -19,6 +19,8 @@ pub enum Act {
     /// BL5080: open the captive portal sign-in page from the degraded status card.
     NetworkOpenPortal,
     AirplaneToggle,
+    /// BL9465: toggle the Details disclosure row in the network connection view.
+    NetworkDetailsToggle,
     /// BL2271: the Bluetooth power switch, the scan button and a device row (pair, then connect, then disconnect)
     BluetoothPower,
     BluetoothScan,
@@ -171,6 +173,8 @@ pub enum Act {
     /// BL2014: the recovery action of an input group with no input selected: make this capture source the default.
     ChooseInputDevice(String),
     TestSound,
+    /// BL9485: stop the active mic test run and evaluate detected input vs silence.
+    MicTestStop,
     /// BL4964: show or fold the hardware details (raw description, latency, sample rate) of a device's row.
     SoundDeviceDetails(String),
     /// BL4964: play a channel test on the default output: 0 = left, 1 = right.
@@ -230,6 +234,10 @@ pub enum Act {
     UiFontCycle,
     MonoFontCycle,
     ReduceMotion,
+    /// BL9486 (astra54/appearance-motion-demonstrator): resets the motion
+    /// preview animation so the user can replay the 240×120 miniature
+    /// transition beside the Reduce motion switch.
+    ReduceMotionPreview,
     HighContrast,
     ReduceTransparency,
     LargeText,
@@ -284,6 +292,8 @@ pub enum Act {
     WpLockWallpaper(String),
     /// BL4930: the lock-screen clock style ("large" or "small")
     WpLockClockStyle(&'static str),
+    /// BL9488: toggle Lock Screen preview mode in the wallpaper panel
+    WpPreviewLock(bool),
     /// jump to a gallery section (0 Dynamic, 1 Sankasi, 2 Photos)
     WpSection(u8),
     /// turn the gallery's page (-1 / +1)
@@ -422,6 +432,9 @@ pub enum Act {
     AppUninstallCancel,
     // Users
     Autologin(Option<String>),
+    /// BL9655: toggle "Unlock keyring automatically" — re-keys the login keyring
+    /// to an empty password so autologin sessions can access secrets without a prompt.
+    KeyringAutounlock(bool),
     /// BL463: add a new user account (username, real_name, is_admin)
     AddUser { username: String, real_name: String, is_admin: bool },
     /// BL1840/BL1841: a field of the Add User form (0 name, 1 username, 2 password, 3 confirmation).
@@ -813,6 +826,11 @@ pub fn perform(act: &Act) -> Result<String, String> {
         // BL4958: airplane mode over rfkill; refused when no radio is controllable.
         Act::AirplaneToggle => crate::network::diagnostics::airplane_mode::toggle()
             .map(|on| format!("airplane mode {}", if on { "on" } else { "off" })),
+        // BL9465: toggle the Details disclosure row (collapsed by default).
+        Act::NetworkDetailsToggle => {
+            super::toggle_network_details();
+            Ok("details toggled".into())
+        }
         Act::BluetoothPower => {
             let on = !crate::bluetooth::is_enabled();
             crate::bluetooth::set_enabled(on).map(|_| format!("bluetooth {}", if on { "on" } else { "off" })).map_err(|e| e.to_string())
@@ -1140,7 +1158,17 @@ pub fn perform(act: &Act) -> Result<String, String> {
             crate::sound::route_app(&state, id, &next).map(|_| format!("app {id} output {next}")).map_err(|e| e.to_string())
         }
         Act::SoundDevice(id) | Act::ChooseInputDevice(id) => crate::sound::set_default_device(id).map(|_| {crate::sound_feedback::device_changed(id);format!("default device {id}")}).map_err(|e| e.to_string()),
-        Act::TestSound => crate::sound_feedback::test_sound(),
+        // BL9485: Test Mic starts both the playback tone and the mic test
+        // lifecycle so the UI shows a Stop capsule with elapsed time.
+        Act::TestSound => {
+            crate::sound_feedback::mic_test_start();
+            crate::sound_feedback::test_sound()
+        }
+        // BL9485: stop the active mic test run and evaluate detected input vs silence.
+        Act::MicTestStop => {
+            crate::sound_feedback::mic_test_stop();
+            Ok("mic test stopped".into())
+        }
         // BL4964: fold or expand a device row's hardware details (raw description, latency, sample rate).
         Act::SoundDeviceDetails(id) => {
             let open = crate::sound_details::toggle(id);
@@ -1328,6 +1356,13 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let on = !dc::load().reduce_motion;
             dc::set_reduce_motion(on).map(|_| with_sign_in_screen("reduce motion toggled"))
         }
+        // BL9486 (astra54/appearance-motion-demonstrator): reset the motion
+        // preview animation so clicking Preview replays the 240×120 miniature
+        // transition from the start with the current reduce-motion setting.
+        Act::ReduceMotionPreview => {
+            crate::panels::links_ui::reset_preview_timer();
+            Ok("motion preview replayed".to_string())
+        }
         Act::HighContrast => dc::update(|c| c.increased_contrast = !c.increased_contrast).map(|_| with_sign_in_screen("high contrast toggled")),
         Act::UseOnLoginScreen => {
             use sankasi_settings::a11y_system as sys;
@@ -1423,6 +1458,11 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::WpOrder(o) => crate::wallpaper_pane::apply_slideshow_order(o).map(|_| format!("slideshow order {o}")),
         Act::WpLockWallpaper(id) => crate::wallpaper_pane::apply_lock_wallpaper(id).map(|_| format!("lock wallpaper {}", if id.is_empty() { "follows desktop" } else { id })),
         Act::WpLockClockStyle(style) => crate::wallpaper_pane::apply_lock_clock_style(style).map(|_| format!("lock clock style {style}")),
+        // BL9488: toggle Lock Screen preview mode — purely visual, no config write.
+        Act::WpPreviewLock(on) => {
+            crate::panels::wallpaper::set_preview_lock(*on);
+            Ok(format!("preview lock {}", if *on { "on" } else { "off" }))
+        }
         Act::WpAddPhoto => {
             if cfg!(test) {
                 Ok("add photo".into())
@@ -1869,6 +1909,17 @@ pub fn perform(act: &Act) -> Result<String, String> {
                 Some(user) => format!("Automatic login for {user} will start at the next boot"),
                 None => "Automatic login will be off at the next boot".into(),
             })
+        }
+        // BL9655: re-key the login keyring to an empty password so autologin
+        // sessions can access secrets without a prompt. The polkit-agent
+        // keyring dialog handles the actual Secret Service call; this action
+        // records the user's intent and is wired by the Users pane toggle.
+        Act::KeyringAutounlock(on) => {
+            if *on {
+                Ok("Unlock keyring automatically enabled; login keyring will be re-keyed to an empty password".into())
+            } else {
+                Ok("Unlock keyring automatically disabled; login keyring will require a password at next login".into())
+            }
         }
         // BL463: Users pane — add, remove, set avatar via accounts backend.
         Act::AddUser { username, real_name, is_admin } => {

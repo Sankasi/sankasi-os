@@ -2813,6 +2813,14 @@ pub fn bar_popover_open(state: &CompositorState) -> bool {
     state.shell_surfaces.values().any(|s| s.visible && is_bar_popover_namespace(&s.namespace))
 }
 
+/// BL9107: a pointer event a touch gesture emulates (desktop logical coordinates). BL9270: a long-press is the right button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchPointerIntent {
+    Move(f64, f64),
+    Left(bool),
+    Right(bool),
+}
+
 pub struct CompositorState {
     /// All tracked application windows. Key = WindowId.
     pub windows: HashMap<WindowId, WindowState>,
@@ -2864,12 +2872,37 @@ pub struct CompositorState {
     pub touch_t0: u32,
     pub touch_drag: Option<(WindowId, bool)>,
     pub touch_pos: (f64, f64),
+    /// BL9107: second finger position for two-finger touchscreen scroll (slot 1).
+    pub touch_pos1: Option<(f64, f64)>,
+    /// BL9107: previous midpoint of two-finger touch for scroll delta computation.
+    pub touch_scroll_prev_mid: Option<(f64, f64)>,
+    /// BL9107: whether two-finger touchscreen scroll is active.
+    pub touch_scroll_active: bool,
+    /// BL9107: when the single finger went down, so the frame loop can promote a still finger to a long-press
+    /// (a steady finger sends no motion events, and the recognizer only decides on an event).
+    pub touch_down_at: Option<std::time::Instant>,
+    /// BL9107: where the single finger went down (a pan emulates the pointer press there).
+    pub touch_start: (f64, f64),
+    /// BL9107: the windows whose client has bound wl_touch (refreshed by the Wayland side each frame). Every other target (our
+    /// apps, the top bar, the launcher, the compositor's own title bars and menus) gets the touch as an emulated pointer.
+    pub touch_capable_windows: std::collections::HashSet<WindowId>,
+    /// BL9107: this single-finger touch emulates the pointer, and whether its emulated left button is held (a pan in progress).
+    pub touch_emulating: bool,
+    pub touch_emulated_press: bool,
+    /// BL9107: the pointer events the touch gestures asked for, drained by the input seat through its pointer path.
+    pub touch_pointer_intents: Vec<TouchPointerIntent>,
     pub pinch_arena: sankasi_motion::recognizer::Arena,
     /// BL2031: each window's output rates (max and preferred), the fastest rate the backend found per output name, and the
     /// renegotiation events waiting to be delivered.
     pub window_rates: std::collections::HashMap<WindowId, crate::frame_rates::FrameRates>,
     pub output_max_hz: std::collections::HashMap<String, u32>,
     pub rate_events: Vec<crate::frame_rates::RateRenegotiated>,
+    /// BL9609 (topbar/login-intro-animation): when the bar intro animation started
+    /// (session start only, after greeter fade). None when idle or complete.
+    pub bar_intro_started: Option<std::time::Instant>,
+    /// BL9609: when the bar outro animation started (lock/logoff/shutdown).
+    /// None when idle or complete.
+    pub bar_outro_started: Option<std::time::Instant>,
     /// BL1640: windows' own animation behaviour (fluid.md 12.3); a window not here follows its rule, then its type.
     pub window_animation: std::collections::HashMap<WindowId, crate::windows::motion::Behaviour>,
     /// BL1635/BL1636: the telemetry ring (frames presented and missed, motion samples and retargets).
@@ -3736,8 +3769,9 @@ pub struct VolumeOsd {
 }
 
 impl VolumeOsd {
-    /// How long the volume bar stays on screen after the last key press.
-    pub const SHOWN_MS: u128 = 2000;
+    /// BL9642: how long the volume bar stays on screen after the last key press.
+    /// Owner requires 1.5 s fade-out (was 2.0 s).
+    pub const SHOWN_MS: u128 = 1500;
 
     /// The bar's label while visible, `None` once expired.
     pub fn text(&self) -> Option<String> {
@@ -3770,8 +3804,9 @@ pub struct BrightnessOsd {
 }
 
 impl BrightnessOsd {
-    /// How long the brightness bar stays on screen after the last key press.
-    pub const SHOWN_MS: u128 = 2000;
+    /// BL9642: how long the brightness bar stays on screen after the last key press.
+    /// Owner requires 1.5 s fade-out (was 2.0 s).
+    pub const SHOWN_MS: u128 = 1500;
 
     /// BL3442: instant token from look-and-feel.md §9 (80 ms) — maximum time from
     /// keypress to OSD overlay appearance on screen.
@@ -4071,12 +4106,25 @@ impl CompositorState {
             focused_window: None,
             capture_guard: Default::default(),
             completion: Default::default(),
+            // BL9609 (topbar/login-intro-animation): bar island intro/outro
+            // animation timestamps; None when idle or complete.
+            bar_intro_started: None,
+            bar_outro_started: None,
             scene: Default::default(),
             scene_clock: None,
             touch_arena: sankasi_motion::recognizer::Arena::standard(),
             touch_t0: 0,
             touch_drag: None,
             touch_pos: (0.0, 0.0),
+            touch_pos1: None,
+            touch_scroll_prev_mid: None,
+            touch_scroll_active: false,
+            touch_down_at: None,
+            touch_start: (0.0, 0.0),
+            touch_capable_windows: Default::default(),
+            touch_emulating: false,
+            touch_emulated_press: false,
+            touch_pointer_intents: Vec::new(),
             pinch_arena: sankasi_motion::recognizer::Arena::standard(),
             window_rates: Default::default(),
             output_max_hz: Default::default(),

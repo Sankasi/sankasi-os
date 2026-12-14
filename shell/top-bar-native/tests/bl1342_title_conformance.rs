@@ -43,7 +43,7 @@ fn bl1342_focused_title_renders_with_text_primary_luminance() {
         .elements
         .iter()
         .find_map(|(e, x, _, w)| {
-            if let Element::CentreTitle(s) = e {
+            if let Element::CentreTitle { app_name: ref s, .. } = e {
                 Some((s.clone(), *x, *w))
             } else {
                 None
@@ -124,7 +124,7 @@ fn bl1342_unfocused_title_has_no_app_prefix() {
         .elements
         .iter()
         .find_map(|(e, x, _, w)| {
-            if let Element::CentreTitle(s) = e {
+            if let Element::CentreTitle { app_name: ref s, .. } = e {
                 Some((s.clone(), *x, *w))
             } else {
                 None

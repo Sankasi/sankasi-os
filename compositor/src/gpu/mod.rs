@@ -196,6 +196,9 @@ pub fn base_signature(state: &CompositorState, overlay: Option<ShellSurfaceId>) 
         crate::shell::wallpaper_ready(state).hash(&mut h);
     }
     crate::shell::capture_bar_text(state).hash(&mut h);
+    // BL9107: the desktop context menu is drawn over the cached base: opening it without an input event (a finger's long-press,
+    // opened by the frame loop's press timer) changed nothing else, so the frame was skipped and the menu not shown
+    state.desktop_menu.as_ref().map(|m| (m.anchor_x, m.anchor_y, m.selected, m.sort_submenu_open, m.sort_selected)).hash(&mut h);
     // OR16: the safe-mode banner appearing or going must reach the screen
     crate::shell::safe_banner_text().hash(&mut h);
     state
@@ -2295,7 +2298,7 @@ impl GpuCompositor {
                                         self.blurs += 1;
                                     }
                                     self.timer.begin(gl, rastertime::Layer::Glass);
-                                    self.scene.draw_glass(gl, cid, r, region, size, 1.0, radii, None, 0.0, None, 0.0, false)?;
+                                    self.scene.draw_glass(gl, cid, r, region, size, 1.0, radii, None, 0.0, None, 0.0, false, 0.0)?;
                                     self.timer.end(gl);
                                 } else {
                                     self.timer.begin(gl, rastertime::Layer::Client);
@@ -2412,7 +2415,14 @@ impl GpuCompositor {
                     under.push((client, h.finish()));
                 }
             }
-            for md in moves.iter().filter(|m| m.window.is_none()) {
+            // BL9531: ghost motions (close animations after client exit) must retain
+            // their GPU textures for the animation's duration. Without this, retain_layers
+            // deletes the texture every frame and re-uploads it next frame; under CPU load
+            // the delete/upload race with the GPU pipeline can leave a stale or corrupted
+            // ghost image on screen after the client exits mid close-animation.
+            for (n, md) in moves.iter().enumerate().filter(|(_, m)| m.window.is_none()) {
+                let lid = motion::KIND | (1 << 55) | n as u64;
+                keep.insert(lid);
                 self.timer.begin(gl, rastertime::Layer::Client);
                 motion::draw_motion(gl, &mut self.scene, md, s, size)?;
                 self.timer.end(gl);
@@ -2445,31 +2455,10 @@ impl GpuCompositor {
                 }
                 keep.insert(lid);
                 self.timer.begin(gl, rastertime::Layer::Overlay);
-                // BL2497: not over the panel's own rectangle (what the panel frosts is the workspace as it is, the CPU frame leaves it so too)
-                if colour[3] > 0 {
-                    for part in crate::shell::switcher::scrim_parts(pw, ph, crate::shell::switcher::panel_rect(state, pw, ph, s), crate::shell::switcher::scrim_skip_rows(state)) {
-                        self.scene.draw_layer(gl, lid, part, Blend::Over, size)?;
-                    }
-                    // BL4076: the scrim over the wedges of the panel's box outside its rounded corners (a layer of its own per corner: black, alpha = the scrim's x the wedge's outside coverage)
-                    if let Some(panel) = crate::shell::switcher::panel_rect(state, pw, ph, s) {
-                        let radius = (crate::shell::switcher::R_PANEL * s as f32).round() as u32;
-                        for (n, (rect, mask)) in crate::shell::switcher::scrim_corner_wedges(panel, radius).into_iter().enumerate() {
-                            let wid = (15u64 << 56) | (2 + n as u64);
-                            let top = crate::shell::switcher::scrim_skip_rows(state) as i32;
-                            if rect.y < top {
-                                continue; // never over the top bar's rows
-                            }
-                            let px: Vec<u8> = mask.iter().flat_map(|m| [0, 0, 0, (colour[3] as u32 * *m as u32 / 255) as u8]).collect();
-                            let key = (colour[3] as usize + ((rect.width as usize) << 8) + ((n as usize) << 40), px.len());
-                            if self.uploaded.get(&wid) != Some(&key) || !self.scene.has_layer(wid, rect.width, rect.height) {
-                                self.scene.upload_layer(gl, wid, &px, rect.width, rect.height, None)?;
-                                self.uploaded.insert(wid, key);
-                            }
-                            keep.insert(wid);
-                            self.scene.draw_layer(gl, wid, rect, Blend::Premul, size)?;
-                        }
-                    }
-                }
+                // BL9273 (astra46/alt-tab-scrim-remove): the hard rectangular scrim behind
+                // the rounded switcher is removed entirely. The single e4 switcher overlay
+                // provides sufficient visual separation without a separate dimming layer.
+                // The CPU scrim_workspace_at also returns early (switcher.rs).
                 self.timer.end(gl);
             }
             let mut above: Vec<_> = state
@@ -2657,7 +2646,12 @@ impl GpuCompositor {
                     // BL4082: the level's surface lift, where the lifted tint keeps 4.5:1 text over the desktop under it (as the CPU frame decides)
                     let lift = crate::shell::glass::lift_for(state, ss.id.0, r, &cb.pixels, look.dark, named, s, crate::shell::glass::dark_lift_amount(ss.kind, &ss.namespace, look.dark));
                     let force = crate::shell::glass::force_frost(ss.kind, &ss.namespace);
-                    self.scene.draw_glass(gl, lid, r, region, size, saturation, (0, 0), adapt, noise, clamp, lift, force)?;
+                    // BL9367 (astra49/desktop-bar-rim): the top bar's 1 px inner rim highlight on the GPU path,
+                    // matching the CPU fallback's liquid_rim_light call. The rim uses the material's rim_light
+                    // token (bar: white × 0.45 dark / 0.50 light) per liquid-glass.md.
+                    let rim_alpha = named.and_then(|n| crate::shell::glass::material_mode_num(n, "rim_light", look.dark))
+                        .unwrap_or(0.0) as f32;
+                    self.scene.draw_glass(gl, lid, r, region, size, saturation, (0, 0), adapt, noise, clamp, lift, force, rim_alpha)?;
                 } else {
                     // a client's buffer: premultiplied
                     self.timer.begin(gl, rastertime::Layer::Overlay);
@@ -2706,13 +2700,12 @@ impl GpuCompositor {
                 self.timer.end(gl);
                 continue;
             }
-            // BL4076: the switcher panel has no shadow on the GPU path either, matching
-            // the CPU draw_at's BL4031 removal. The e4 shadow created a rectangular fringe
-            // outside the 18 px panel radius; the edge_definition line alone forms one soft
-            // boundary per depth-text-glass-rev1.md §4.2.
-            if shadow && lid != (6u64 << 56) {
+            // BL9337 (astra48/alt-tab-scrim): the switcher wears its e4 shadow on the GPU path as on the CPU frame (draw_at, BL3817).
+            // BL4076 had dropped it here because the glass was then drawn without corners (a square fringe); the glass pass now clips
+            // to R_PANEL and the shadow is the rounded-rect shadow at the same radius, so nothing rectangular shows behind the panel.
+            if shadow {
                 // BL5091: the window menu wears the lighter e2 shadow of the status popovers, matching the CPU panel draw
-                let layers = crate::shell::elevation_layers_for(if lid == (16u64 << 56) { 4 } else if lid == (11u64 << 56) || lid == (12u64 << 56) { 2 } else { 3 }, state.windows_dark);
+                let layers = crate::shell::elevation_layers_for(if lid == (16u64 << 56) || lid == (6u64 << 56) { 4 } else if lid == (11u64 << 56) || lid == (12u64 << 56) { 2 } else { 3 }, state.windows_dark);
                 let reach = crate::shell::shadow_reach(layers, s);
                 let part = clip_to(
                     Rect { x: panel.x - reach, y: panel.y - reach, width: panel.width + 2 * reach as u32, height: panel.height + 2 * reach as u32 },
@@ -2757,7 +2750,7 @@ impl GpuCompositor {
                 (0, 0)
             };
             let adapt = (lid == (10u64 << 56)).then_some(look.dark);
-            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, adapt, noise, None, 0.0, false)?;
+            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, adapt, noise, None, 0.0, false, 0.0)?;
             self.timer.end(gl);
         }
         // BL2568: the disk-full banner: opaque, no glass, over everything below the popovers
@@ -3764,44 +3757,43 @@ where
         cursor: None,
         adjust: Default::default(),
     };
-    let fb = match &g.target {
-        Target::Offscreen(t) => Some(t.fb),
-        Target::Display(fbs) => Some(fbs.get(slot)?.0),
-        Target::Readback { fbo, .. } => Some(*fbo),
-    };
-    if g.scene.draw(&g.ctx.gl, fb, &inputs).is_err() {
+    // BL9533: render the CG2 test scene into a temporary offscreen FBO so
+    // the checkerboard never appears on the real scanout buffer. The owner
+    // saw a chess-board flash after every compositor start because the test
+    // scene was drawn directly into the display/readback target.
+    let gl = &g.ctx.gl;
+    let tmp_target = crate::gpu::scene::OffscreenTarget::new(gl, w, h).ok()?;
+    if g.scene.draw(gl, Some(tmp_target.fb), &inputs).is_err() {
+        unsafe {
+            gl.delete_framebuffer(tmp_target.fb);
+            gl.delete_texture(tmp_target.tex);
+        }
         return None;
     }
-    // Read and decode exactly what the live scanout uses. Never infer orientation
-    // from test-scene colors: correcting only the comparison could hide a broken display.
-    if let Target::Readback { slots, .. } = &g.target {
-        let readback_slot = slots.get(slot)?;
-        if (readback_slot.width, readback_slot.height) != (w, h) {
-            return None;
+    // Read back from the temporary offscreen target — never touches scanout.
+    let px = {
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(tmp_target.fb));
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            gl.read_pixels(
+                0,
+                0,
+                w as i32,
+                h as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut buf)),
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            buf
         }
-        g.readback_into(slot).ok()?;
-        let mut px = vec![0u8; w as usize * h as usize * 4];
-        for y in 0..h as usize {
-            let row = unsafe {
-                std::slice::from_raw_parts(
-                    readback_slot.ptr.add(y * readback_slot.pitch as usize),
-                    w as usize * 4,
-                )
-            };
-            for (stored, rgba) in row
-                .chunks_exact(4)
-                .zip(px[y * w as usize * 4..(y + 1) * w as usize * 4].chunks_exact_mut(4))
-            {
-                rgba.copy_from_slice(&[stored[2], stored[1], stored[0], 255]);
-            }
-        }
-        return Some(px);
+    };
+    // Clean up the temporary offscreen resources.
+    unsafe {
+        gl.delete_framebuffer(tmp_target.fb);
+        gl.delete_texture(tmp_target.tex);
     }
-    match &g.target {
-        Target::Offscreen(_) => g.read_offscreen(),
-        Target::Display(_) => g.read_display(slot),
-        Target::Readback { .. } => None,
-    }
+    Some(px)
 }
 /// CG2: render the deterministic test scene through the CPU path.
 /// Returns the raw test scene bytes unchanged. The GPU path uploads the

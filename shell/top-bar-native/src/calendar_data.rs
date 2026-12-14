@@ -39,6 +39,7 @@ pub fn agenda_events(eds: &[crate::dbus::CalendarEvent], local: &[(chrono::Naive
                 time: if *all_day { "All day".into() } else { sankasi_ui::time_format::format_time_from_parts(start.hour(), start.minute()) },
                 title: title.clone(),
                 attendees: vec![],
+                date: start.date(),
             };
             (*start, *all_day, ev)
         })

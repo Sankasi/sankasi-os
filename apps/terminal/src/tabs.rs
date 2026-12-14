@@ -542,39 +542,35 @@ impl Tab {
                 return bl3744_extract_cwd_from_title(t);
             }
         }
-        // BL4455: when the program title was a PS1 prompt we skipped, prefer the cwd
-        // basename over the bare process name so tabs in different directories differ.
-        if skipped_prompt_title {
-            let cwd = if !self.state.current_cwd.is_empty() {
-                &self.state.current_cwd
-            } else {
-                &self.cwd
-            };
-            if !cwd.is_empty() {
-                if let Some(base) = std::path::Path::new(cwd).file_name() {
-                    return base.to_string_lossy().into_owned();
-                }
-            }
-        }
-        // BL4110 (3): running process name — the shell or program running on this tab's PTY.
-        // self.title is set by start_shell() to the process basename (e.g. "bash", "vim").
-        if !self.title.is_empty() && self.title != "shell" {
-            return self.title.clone();
-        }
-        // Working-directory basename fallback.
-        // Default title.
-        // Fall back to the cwd basename.
+        // BL9431 (astra52/terminal-tab-identities): compose "basename — command" so tabs
+        // in different directories or running different commands are distinguishable.
+        // The cwd basename identifies the session location; the process name (self.title)
+        // identifies what is running. Both were previously shown alone, making tabs in
+        // the same directory or running the same shell indistinguishable.
         let cwd = if !self.state.current_cwd.is_empty() {
             &self.state.current_cwd
         } else {
             &self.cwd
         };
-        if !cwd.is_empty() {
-            if let Some(base) = std::path::Path::new(cwd).file_name() {
-                return base.to_string_lossy().into_owned();
-            }
+        let basename = if !cwd.is_empty() {
+            std::path::Path::new(cwd).file_name()
+                .map(|b| b.to_string_lossy().into_owned())
+                .filter(|b| !b.is_empty())
+        } else {
+            None
+        };
+        let command = if !self.title.is_empty() && self.title != "shell" {
+            Some(self.title.as_str())
+        } else {
+            None
+        };
+        match (basename.as_deref(), command) {
+            (Some(b), Some(c)) => return format!("{b} — {c}"),
+            (Some(b), None) => return b.to_string(),
+            (None, Some(c)) => return c.to_string(),
+            (None, None) => {}
         }
-        // (5): default title.
+        // Fallback: default title.
         self.title.clone()
     }
 
@@ -797,8 +793,13 @@ pub struct TabManager {
     /// BL4109: the tab whose close button the pointer is over, and whether it is over the new-tab button.
     pub hover_close: Option<usize>,
     pub hover_new: bool,
+ /// BL9480 (astra54/terminal-find-entry): pointer is over the Find button.
+ pub hover_find: bool,
     /// BL4406: which strip button (split stacked / split) the pointer is over.
     pub hover_strip: Option<StripButton>,
+    /// BL9547 (astra56/terminal-transient-zoom-capsule): when zoom last changed;
+    /// the transient capsule dismisses 1500 ms after this instant.
+    pub zoom_changed_at: Option<std::time::Instant>,
     /// BL3769: a wheel-scrolled offset of the overflowing row (px), and the active tab it was made for (another active tab follows its own).
     strip_scroll: std::cell::Cell<(Option<i32>, usize)>,
     /// BL3769: the overflow popover is open, and the row under the pointer in it.
@@ -841,11 +842,13 @@ struct IndicatorSlide {
 }
 
 /// BL4108 (docs/design/terminal-redesign.md 1 and 2): the unified row is 36 px; a tab is 28 px tall, 120 to
-/// 240 px wide (180 preferred), 10 px of padding left and 28 right (the close button's room), a 2 px accent underline when active.
+/// 240 px wide (180 preferred), 10 px of padding left and 28 right (the close button's room). BL9390: active tab is a white glass capsule with dark text; no underline.
 /// BL4922 (liquid-glass.md): the tab is a full capsule - radius = height / 2.
+/// BL9225 (fixes VERIFY FAIL): tab height increased from 28 to 36 px per
+/// spec; radius = height/2 = 18 for full pill geometry.
 pub const ROW_H: u32 = 36;
-pub const TAB_H: u32 = 28;
-pub const TAB_RADIUS: u32 = 14;
+pub const TAB_H: u32 = 36;
+pub const TAB_RADIUS: u32 = 18;
 pub const MIN_TAB_W: u32 = 120;
 pub const TAB_MAX_W: u32 = 240;
 pub const TAB_PAD_L: u32 = 10;
@@ -853,7 +856,9 @@ pub const TAB_PAD_R: u32 = 28;
 /// The close button: a 16 x 16 target, 6 px in from the tab's right edge, its x glyph 8 px.
 pub const CLOSE_HIT: u32 = 16;
 pub const CLOSE_INSET: u32 = 6;
-pub const CLOSE_GLYPH: u32 = 8;
+/// BL9517 (astra55/terminal-tab-close-contrast): 12 px flat glyph for ≥4.5:1
+/// contrast against the active tab's white capsule fill.
+pub const CLOSE_GLYPH: u32 = 12;
 /// The new-tab button: 28 x 28, 4 px right of the last tab.
 // BL4406: 32 px target for the new-tab button (design 4 Dec review: 32px split-button targets)
 // BL9163 (astra38/terminal-tab-capsule-geometry): new-tab button is a 24 px
@@ -963,7 +968,9 @@ impl TabManager {
             pressed: None,
             hover_close: None,
             hover_new: false,
+            hover_find: false,
             hover_strip: None,
+            zoom_changed_at: None,
             strip_scroll: std::cell::Cell::new((None, 0)),
             overflow_open: false,
             overflow_hover: None,
@@ -1002,7 +1009,9 @@ impl TabManager {
             pressed: None,
             hover_close: None,
             hover_new: false,
+            hover_find: false,
             hover_strip: None,
+            zoom_changed_at: None,
             strip_scroll: std::cell::Cell::new((None, 0)),
             overflow_open: false,
             overflow_hover: None,
@@ -1495,6 +1504,7 @@ impl TabManager {
             .then(|| match b {
                 StripButton::SplitStacked => "Split horizontally",
                 StripButton::Split => "Split vertically",
+                StripButton::Find => "Find in scrollback",
                 StripButton::NewTab => "New tab",
             })
     }
@@ -1529,6 +1539,21 @@ impl TabManager {
     /// BL4108: whether (x, y) is on the new-tab button.
     pub fn new_tab_hit(&self, width: u32, x: f64, y: f64) -> bool {
         let (bx, by, bw, bh) = self.new_tab_rect(width);
+        x >= bx as f64 && x < (bx + bw as i32) as f64 && y >= by as f64 && y < (by + bh as i32) as f64
+    }
+
+    /// BL9480 (astra54/terminal-find-entry): 28 px Find button rect (x, y, w, h),
+    /// positioned left of the new-tab button with a STRIP_BTN_GAP gap. Uses a
+    /// 16 px magnifier icon, 13 px "Find" label and 8 px icon-to-label gap.
+    pub fn find_rect(&self, width: u32) -> (i32, i32, u32, u32) {
+        let (nx, ny, _, _) = self.new_tab_rect(width);
+        let x = nx - FIND_BTN as i32 - STRIP_BTN_GAP as i32;
+        (x, ny, FIND_BTN, FIND_BTN)
+    }
+
+    /// BL9480: whether (x, y) is on the Find button.
+    pub fn find_hit(&self, width: u32, x: f64, y: f64) -> bool {
+        let (bx, by, bw, bh) = self.find_rect(width);
         x >= bx as f64 && x < (bx + bw as i32) as f64 && y >= by as f64 && y < (by + bh as i32) as f64
     }
 
@@ -3802,11 +3827,17 @@ pub fn unified() -> bool {
 /// BL4406: the split buttons are 32 x 32 targets (design 4 Dec review) with 4 px gap, vertically centred.
 pub const STRIP_BTN: u32 = 32;
 const STRIP_BTN_GAP: u32 = 4;
+/// BL9480 (astra54/terminal-find-entry): 28 px Find button in the toolbar
+/// strip, opening the existing search overlay. Uses 16 px magnifier icon,
+/// 13 px label and 8 px icon-to-label gap per spec.
+pub const FIND_BTN: u32 = 28;
 // BL5292 (defect/11-terminal): increased from 8 to 14 so the split controls are no longer
 // flush against the window edge, which made them feel detached from the rest of the strip.
 const STRIP_EDGE: u32 = 14;
 /// Width kept free at the right of the strip for those buttons and the edge margin.
-pub const STRIP_RIGHT_GROUP: u32 = 3 * STRIP_BTN + 2 * STRIP_BTN_GAP + STRIP_EDGE;
+// BL9480 (astra54/terminal-find-entry): 4 buttons now (SplitStacked, Split,
+// Find, NewTab). Find is FIND_BTN (28 px); others are STRIP_BTN (32 px).
+pub const STRIP_RIGHT_GROUP: u32 = 2 * STRIP_BTN + FIND_BTN + NEW_TAB_SIZE + 3 * STRIP_BTN_GAP + STRIP_EDGE;
 
 /// Below this window width the buttons give way to the tabs.
 pub const STRIP_BUTTONS_MIN_W: u32 = 320;
@@ -3827,6 +3858,8 @@ pub enum StripButton {
     SplitStacked,
     /// Panes side by side.
     Split,
+    /// BL9480 (astra54/terminal-find-entry): opens the search overlay.
+    Find,
     NewTab,
 }
 
@@ -3863,10 +3896,15 @@ pub fn strip_button_rect_in(width: u32, b: StripButton, bar_h: u32) -> (i32, i32
     // which left a large gap between the tab group and split controls.
     let group_right = width.saturating_sub(STRIP_EDGE);
     let new_x = group_right.saturating_sub(STRIP_BTN) as i32;
+    // BL9480 (astra54/terminal-find-entry): Find button sits between Split and
+    // NewTab. Layout from right: NewTab (STRIP_BTN), gap, Find (FIND_BTN), gap,
+    // Split (STRIP_BTN), gap, SplitStacked (STRIP_BTN).
+    let find_x = new_x - (FIND_BTN + STRIP_BTN_GAP) as i32;
     let right_aligned = |b: StripButton| match b {
         StripButton::NewTab => new_x,
-        StripButton::Split => new_x - (STRIP_BTN + STRIP_BTN_GAP) as i32,
-        StripButton::SplitStacked => new_x - 2 * (STRIP_BTN + STRIP_BTN_GAP) as i32,
+        StripButton::Find => find_x,
+        StripButton::Split => find_x - (STRIP_BTN + STRIP_BTN_GAP) as i32,
+        StripButton::SplitStacked => find_x - (STRIP_BTN + STRIP_BTN_GAP) as i32 - (STRIP_BTN + STRIP_BTN_GAP) as i32,
     };
     // BL5292: adjacent to the + button when the frame has anchored them (never left of the right-aligned spot's neighbours' reserve, never
     // past it)
@@ -3875,9 +3913,11 @@ pub fn strip_button_rect_in(width: u32, b: StripButton, bar_h: u32) -> (i32, i32
         (StripButton::Split, Some(ax)) => (ax + (STRIP_BTN + STRIP_BTN_GAP) as i32).min(right_aligned(StripButton::Split)),
         (b, _) => right_aligned(b),
     };
-    // BL2412: vertically centre the 22 px button within the bar band.
-    let y = ((bar_h as i32).saturating_sub(STRIP_BTN as i32)) / 2;
-    (x, y, STRIP_BTN, STRIP_BTN)
+    // BL9480 (astra54/terminal-find-entry): Find uses FIND_BTN (28 px); others
+    // use STRIP_BTN (32 px). Vertically centre within the bar band.
+    let btn_size = if matches!(b, StripButton::Find) { FIND_BTN } else { STRIP_BTN };
+    let y = ((bar_h as i32).saturating_sub(btn_size as i32)) / 2;
+    (x, y, btn_size, btn_size)
 }
 
 /// BL2019: whether the Terminal asks for the unified title row: the compositor offers it, and its round buttons are on the left (where
@@ -3913,10 +3953,16 @@ pub fn strip_inset() -> u32 {
 pub fn tab_bar_h() -> u32 {
     ROW_H
 }
-/// Where the terminal grid starts: the tab strip plus a 4 px inset so the first row does not touch the divider
-/// (design review 2026-11-26: "tight content inset a few pixels below the divider").
+/// BL9479 (astra54/terminal-zoom-readout): 28 px zoom toolbar between tab strip
+/// and terminal grid, exposing percentage readout and Increase/Decrease/Reset.
+pub const ZOOM_TOOLBAR_H: u32 = 28;
+
+/// BL9547 (astra56/terminal-transient-zoom-capsule): the zoom feedback is now
+/// a transient glass capsule overlay that dismisses after 1500 ms, so the
+/// permanent toolbar no longer consumes working space. grid_top is just the
+/// tab strip plus a 4 px breathing room below it.
 pub fn grid_top() -> u32 {
-    tab_bar_h() + 8
+    tab_bar_h() + 4
 }
 /// TM2: height of the bottom status strip (context, shell, encoding, size, last command), in logical px.
 // BL4113: footer/status bar removed per terminal redesign spec.
@@ -4584,6 +4630,42 @@ mod bl4058_tests {
             .filter(|&p| p != bg)
             .count() as u32;
         assert!(ink_long > 50, "BL4058: long label tab must render visible pixels in the strip ({ink_long})");
+    }
+
+    /// BL9431 (astra52/terminal-tab-identities): display_title composes "basename — command"
+    /// so tabs in different directories or running different commands are distinguishable.
+    /// The test creates two tabs with different cwd and process names and asserts their
+    /// titles differ, proving the identity composition works on the shipped path.
+    #[test]
+    fn bl9431_tab_titles_differ_by_directory_and_command() {
+        let config = TermConfig::default();
+        let mut mgr = TabManager::new(&config);
+        mgr.new_tab(&config);
+        mgr.new_tab(&config);
+        // Tab 0: /home/robin/projects running bash
+        mgr.tabs[0].cwd = "/home/robin/projects".into();
+        mgr.tabs[0].state.current_cwd = "/home/robin/projects".into();
+        mgr.tabs[0].title = "bash".into();
+        mgr.tabs[0].user_title = None;
+        mgr.tabs[0].state.program_title = None;
+        // Tab 1: /home/robin/docs running vim
+        mgr.tabs[1].cwd = "/home/robin/docs".into();
+        mgr.tabs[1].state.current_cwd = "/home/robin/docs".into();
+        mgr.tabs[1].title = "vim".into();
+        mgr.tabs[1].user_title = None;
+        mgr.tabs[1].state.program_title = None;
+
+        let title0 = mgr.tabs[0].display_title();
+        let title1 = mgr.tabs[1].display_title();
+        assert_ne!(title0, title1,
+            "BL9431: tabs in different dirs with different commands must have distinct titles: '{title0}' vs '{title1}'");
+        assert!(title0.contains("projects"), "BL9431: title0 must contain directory basename 'projects': '{title0}'");
+        assert!(title0.contains("bash"), "BL9431: title0 must contain command 'bash': '{title0}'");
+        assert!(title1.contains("docs"), "BL9431: title1 must contain directory basename 'docs': '{title1}'");
+        assert!(title1.contains("vim"), "BL9431: title1 must contain command 'vim': '{title1}'");
+        // Format is "basename — command"
+        assert_eq!(title0, "projects — bash", "BL9431: expected 'basename — command' format");
+        assert_eq!(title1, "docs — vim", "BL9431: expected 'basename — command' format");
     }
 }
 

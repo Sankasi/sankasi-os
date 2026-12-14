@@ -40,7 +40,7 @@ fn bl9039_the_volume_end_icons_stay_clear_of_the_track() {
         let state = SoundState {
             volume_percent: 50, muted: false, default_output: Some("out".into()), default_input: None,
             outputs: vec![SoundDevice { id: "out".into(), name: "Speakers".into(), is_default: true, direction: SoundDirection::Output, latency_ms: 0, sample_rate: 0, port_type: PortType::Unknown }],
-            inputs: vec![], input_level: 0, app_volumes: vec![],
+            inputs: vec![], input_level: 0, app_volumes: vec![], discovering: false,
         };
         SOUND_LAYOUT.with(|l| l.borrow_mut().clear());
         let mut buf = Renderer::new_scaled_f(900, 700, scale);

@@ -2,27 +2,30 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Height of the top bar in logical pixels.
-/// BL4395 (desktop-review-4dec): 36 px bar with 32 px hit targets and 8 px
-/// group gaps; replaces the prior 28 px / 28 px / 4 px rhythm so icons, text
-/// and secondary labels have room at 100 % scale without compressed controls.
+/// BL9290 (astra46/desktop-bar-height): 28 px bar per depth-text-glass §4.5;
+/// status circles diameter 20 px, clock capsule height 24 px with 2 px
+/// vertical padding. Replaces the prior 36 px (BL4395) which appeared too
+/// tall against the 28 px target in 01-desktop.png captures.
 /// Shared by the layer-shell client, layout and headless evidence renderers.
-pub const BAR_HEIGHT: u32 = 36;
+pub const BAR_HEIGHT: u32 = 28;
 
 /// BL4703: the one hit-target width every bar button uses (BL4395's 32 px),
 /// shared with the draw paths so the power/status buttons cannot drift off it.
 pub const BAR_BTN_W: f32 = 32.0;
 
-/// BL5401/BL5502: the control capsule height within the 36 px bar. At 24 px
-/// with an 8 px y-offset the capsule sits on the 4 px vertical grid with
-/// ≥ 8 px clearance above (meeting BL5502 minimum inner padding) and 4 px
-/// below, so circular controls never touch the bar edges at any scale factor.
+/// BL9290 (astra46/desktop-bar-height): status circle diameter 20 px within
+/// the 28 px bar. With BAR_BTN_Y=4 the circle sits centered vertically with
+/// 4 px clearance above and below, matching depth-text-glass §4.5 bar spec.
+// BL9365 (astra48/desktop-bar-height): status circles increased from 20 px to
+// 24 px so the network indicator glyph meets the minimum 24 px optical size.
+// The 24 px circle fits centred in the 28 px bar with 2 px top/bottom padding.
 pub const BAR_BTN_H: f32 = 24.0;
 
-/// BL5502: vertical offset aligned to the 4 px grid. At 8 px the capsule
-/// top edge sits at y=8 (a 4 px multiple) and the bottom at y=32 (also a
-/// 4 px multiple), satisfying the grid alignment requirement while keeping
-/// ≥ 8 px inner padding from the bar's top edge.
-pub const BAR_BTN_Y: f32 = 8.0;
+/// BL9290: vertical offset centering the 20 px status circle in the 28 px
+/// bar: (28 - 20) / 2 = 4 px. Aligned to the 4 px grid per §4.5.
+// BL9365 (astra48/desktop-bar-height): centers the 24 px status circle in the
+// 28 px bar with 2 px top/bottom padding. Was 4.0 for the old 20 px circle.
+pub const BAR_BTN_Y: f32 = 2.0;
 
 /// BL561: network connectivity state from NetworkManager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,8 +107,12 @@ pub enum Element {
         /// 80 ms (instant token) per look-and-feel.md §9.
         notification_count: u32,
     },
-    /// Centre title text: "<App> - Sankasi OS".
-    CentreTitle(String),
+    /// BL9606 (astra57/bar-focused-app-name): centre title carries the focused
+    /// app name (semibold) and the current window title (regular, secondary
+    /// colour) as separate parts. The painter renders them left-aligned,
+    /// capped at 220 logical px total; the title is dropped first when the
+    /// bar is crowded, and paths are middle-truncated. Never "Sankasi OS".
+    CentreTitle { app_name: String, window_title: String },
     /// Notification bell with optional unread dot.
     Notifications { unread: u32 },
     /// BL13: screen-capture / recording indicator (red dot when active).
@@ -175,7 +182,7 @@ impl Element {
             Self::AppIcon { label, .. } => {
                 if label.is_empty() { "Application".into() } else { label.clone() }
             }
-            Self::CentreTitle(_) => String::new(), // no tooltip for title text
+            Self::CentreTitle { .. } => String::new(), // no tooltip for title text
             Self::Notifications { unread } => {
                 if *unread > 0 { format!("Notifications ({})", unread) }
                 else { "Notifications".into() }
@@ -377,13 +384,13 @@ impl BarLayout {
         clock_format: ClockFormat, power: (bool, bool, u8), clock_mode: TopBarClockMode,
     ) {
         self.elements.clear();
-        // BL5502 (astra29/desktop-status-spacing): 36 px bar, 32×32 hit targets,
-        // 12 px status capsule gutters (was 8 px), flat colourful app icons.
+        // BL9368 (astra49/desktop-bar-glyphs): 36 px bar, 32×32 hit targets,
+        // 8 px status capsule gutters per liquid-glass.md active-disc spec.
         // Edge pad keeps ≥ 8 px inner padding from bar edge to any status glyph.
         let edge_pad = 13.0_f32;
-        // BL5502: 12 px horizontal gutter between status capsules (was 8 px)
-        // so status circles have breathing room and don't crowd each other.
-        let gap = 12.0_f32;
+        // BL9368: 8 px horizontal gutter between status glyphs (was 12 px)
+        // per liquid-glass.md spacing spec for unified glyph rhythm.
+        let gap = 8.0_f32;
         // BL4395: 32 px hit targets replace the prior 28 px; icon artwork is
         // sized separately (BAR_APP_ICON_LOGICAL) and centred within.
         let btn_w = BAR_BTN_W;
@@ -480,9 +487,10 @@ impl BarLayout {
 
         // BL4512: 16 px cluster separator between the left group (hub + menu +
         // app icons) and the right group (status controls + clock). The larger
-        // gap makes the three logical sections read as distinct groups without
-        // competing emphasis, improving desktop density perception for design.
-        const CLUSTER_SEP: f32 = 16.0;
+        // BL9246 (astra42/topbar-status-spacing): 12 px cluster separator between
+        // app tile group and system status group per card-glass §2.1. Replaces
+        // BL4512's 16 px which produced uneven visual weight.
+        const CLUSTER_SEP: f32 = 12.0;
         x += CLUSTER_SEP - gap;
 
         // BL1321: allocate absolute, edge-anchored slots before any painting.
@@ -597,11 +605,29 @@ impl BarLayout {
         const CENTRE_CLEARANCE: f32 = 16.0;
         let centre_slot = (rx - x - CENTRE_CLEARANCE * 2.0).max(0.0).min(480.0);
         let centre_x = (x + rx) / 2.0;
-        let title = fit_centre_title(centre_title, centre_slot, measure_text);
-        if !title.is_empty() {
-            let tw = measure_text(&title);
+        // BL9606 (astra57/bar-focused-app-name): centre title carries app name
+        // (semibold) and window title (regular, secondary colour) as separate
+        // parts. The painter handles left-alignment, 220 px cap, middle-truncation
+        // of paths, and dropping the title first when crowded. Never "Sankasi OS".
+        // Split the incoming centre_title into app_name and window_title: the
+        // convention from centre_title_on is "app_name — window_title" or just
+        // "app_name" when there is no window title.
+        let (app_name, window_title) = if let Some(sep) = centre_title.find(" \u{2014} ") {
+            (centre_title[..sep].to_string(), centre_title[sep + 5..].to_string())
+        } else {
+            (centre_title.to_string(), String::new())
+        };
+        if !app_name.is_empty() || !window_title.is_empty() {
+            // Measure combined width for layout slot reservation; the painter
+            // applies the 220 px cap and truncation at draw time.
+            let combined = if window_title.is_empty() {
+                app_name.clone()
+            } else {
+                format!("{} \u{2014} {}", app_name, window_title)
+            };
+            let tw = measure_text(&combined).min(centre_slot);
             self.elements.push((
-                Element::CentreTitle(title),
+                Element::CentreTitle { app_name, window_title },
                 centre_x - tw / 2.0,
                 0.0,
                 tw,
@@ -615,7 +641,7 @@ impl BarLayout {
             Element::AppGrid => "appgrid",
             Element::AppMenu => "appmenu",
             Element::AppIcon { .. } => "appicon",
-            Element::CentreTitle(_) => "title",
+            Element::CentreTitle { .. } => "title",
             Element::Notifications { .. } => "notifications",
             Element::Capture { .. } => "capture",
             Element::Wifi { .. } => "wifi",
@@ -643,7 +669,7 @@ impl BarLayout {
     /// icons do nothing on Enter, so wrapping onto them left the bar on a dead element.
     pub fn is_interactive(e: &Element) -> bool {
         // BL1823: the recording indicator is a button (it stops the recording); the idle placeholder does nothing
-        !matches!(e, Element::CentreTitle(_) | Element::StickyKeys(_) | Element::Capture { active: false })
+        !matches!(e, Element::CentreTitle { .. } | Element::StickyKeys(_) | Element::Capture { active: false })
     }
 
     /// TB10: the next interactive element from `from` in direction `dir` (+1 right, -1 left), wrapping; `from` when
@@ -695,7 +721,7 @@ impl BarLayout {
                 // BL703: an app icon also names its app, so a check can click Files' icon and not just the first one
                 let app = match e {
                     // BL737: and whether it is running, pinned and focused (the dot, the pin), so TB5 can see a launch happen
-                    Element::CentreTitle(text) => format!(",\"text\":{}", serde_json::to_string(text).unwrap()),
+                    Element::CentreTitle { app_name: ref text, .. } => format!(",\"text\":{}", serde_json::to_string(text).unwrap()),
                     Element::AppIcon { app_id, running, pinned, active, .. } => format!(
                         ",\"app\":\"{}\",\"running\":{},\"pinned\":{},\"active\":{}",
                         app_id.replace('\\', "\\\\").replace('"', "\\\""),
@@ -796,18 +822,23 @@ pub enum TopBarClockMode {
     IconOnly,
     /// Day abbreviation + time: "Thu 5:44".
     DayAndTime,
+    /// BL9291: time + short date on single line: "14:32 · 13 Dec".
+    TimeAndDate,
 }
 
 impl Default for TopBarClockMode {
-    fn default() -> Self { Self::TimeOnly }
+    // BL9291: default clock mode shows time and date per spec.
+    fn default() -> Self { Self::TimeAndDate }
 }
 
 impl TopBarClockMode {
-    /// Parse from a config string. "icon" → IconOnly; "day_time" → DayAndTime; anything else → TimeOnly.
+    /// Parse from a config string. "icon" → IconOnly; "day_time" → DayAndTime;
+    /// "time_date" → TimeAndDate; anything else → TimeOnly.
     pub fn from_config_str(s: &str) -> Self {
         match s.trim() {
             "icon" | "icon_only" => Self::IconOnly,
             "day_time" | "day_and_time" => Self::DayAndTime,
+            "time_date" | "time_and_date" => Self::TimeAndDate,
             _ => Self::TimeOnly,
         }
     }
@@ -818,6 +849,7 @@ impl TopBarClockMode {
             Self::TimeOnly => "time",
             Self::IconOnly => "icon",
             Self::DayAndTime => "day_time",
+            Self::TimeAndDate => "time_date",
         }
     }
 }
@@ -938,6 +970,23 @@ where
                 now.format(&format!("%a {}", time_pat)).to_string()
             }
         },
+        // BL9291: time + short date on single line: "14:32 · 13 Dec".
+        TopBarClockMode::TimeAndDate => {
+            let time_str = match format {
+                ClockFormat::TwentyFour => now.format("%-H:%M").to_string(),
+                ClockFormat::Twelve => now.format("%-I:%M %p").to_string(),
+                ClockFormat::Custom => match custom_pattern() {
+                    Some(p) => now.format(&p).to_string(),
+                    None => now.format("%-H:%M").to_string(),
+                },
+                ClockFormat::Locale => {
+                    let locale = current_locale();
+                    let (_date_pat, time_pat) = locale_date_time_patterns(&locale);
+                    now.format(time_pat).to_string()
+                }
+            };
+            format!("{} · {} {}", time_str, now.format("%-d"), now.format("%b"))
+        }
     }
 }
 
@@ -1025,35 +1074,48 @@ mod clock_tests {
         let at = |h, m, s| utc.with_ymd_and_hms(2026, 11, 25, h, m, s).unwrap();
         let mut w = ClockWatch::default();
         let fmt = ClockFormat::TwentyFour;
-        assert!(w.changed(clock_text(&at(9, 9, 20), fmt)), "the first look draws");
-        assert!(!w.changed(clock_text(&at(9, 9, 59), fmt)), "the same minute: nothing to draw");
-        assert!(w.changed(clock_text(&at(9, 10, 0), fmt)), "a new minute: the bar is drawn again");
+        // BL9365: default clock mode is TimeAndDate; use TimeOnly for minute-change detection.
+        let t1 = at(9, 9, 20);
+        assert!(w.changed(clock_text_with_mode(&t1, fmt, TopBarClockMode::TimeOnly)), "the first look draws");
+        let t2 = at(9, 9, 59);
+        assert!(!w.changed(clock_text_with_mode(&t2, fmt, TopBarClockMode::TimeOnly)), "the same minute: nothing to draw");
+        let t3 = at(9, 10, 0);
+        assert!(w.changed(clock_text_with_mode(&t3, fmt, TopBarClockMode::TimeOnly)), "a new minute: the bar is drawn again");
         // an idle lock and an unlock later, still nothing else happening: the clock moves on
-        assert!(w.changed(clock_text(&at(9, 17, 3), fmt)));
-        // BL5144: default clock mode is TimeOnly — time only, no date
-        assert_eq!(clock_text(&at(9, 17, 3), fmt), "9:17");
+        let t4 = at(9, 17, 3);
+        assert!(w.changed(clock_text_with_mode(&t4, fmt, TopBarClockMode::TimeOnly)));
+        // BL9365: TimeOnly mode produces time-only text.
+        assert_eq!(clock_text_with_mode(&t4, fmt, TopBarClockMode::TimeOnly), "9:17");
     }
 
     // BL528: clock format toggle — 12-hour vs 24-hour rendering.
+    // BL9365: default clock mode is TimeAndDate; use TimeOnly for format tests.
     #[test]
     fn bl528_twenty_four_hour_format_shows_leading_zero_and_no_ampm() {
         let utc = chrono::Utc;
         let at = |h, m, s| utc.with_ymd_and_hms(2026, 11, 25, h, m, s).unwrap();
-        // BL5144: default clock mode is TimeOnly — time only, no date
-        assert_eq!(clock_text(&at(9, 5, 0), ClockFormat::TwentyFour), "9:05");
-        assert_eq!(clock_text(&at(14, 30, 0), ClockFormat::TwentyFour), "14:30");
-        assert_eq!(clock_text(&at(0, 0, 0), ClockFormat::TwentyFour), "0:00");
+        // BL9365: use TimeOnly mode explicitly for time-only assertions.
+        let t1 = at(9, 5, 0);
+        assert_eq!(clock_text_with_mode(&t1, ClockFormat::TwentyFour, TopBarClockMode::TimeOnly), "9:05");
+        let t2 = at(14, 30, 0);
+        assert_eq!(clock_text_with_mode(&t2, ClockFormat::TwentyFour, TopBarClockMode::TimeOnly), "14:30");
+        let t3 = at(0, 0, 0);
+        assert_eq!(clock_text_with_mode(&t3, ClockFormat::TwentyFour, TopBarClockMode::TimeOnly), "0:00");
     }
 
     #[test]
     fn bl528_twelve_hour_format_shows_ampm_and_no_leading_zero() {
         let utc = chrono::Utc;
         let at = |h, m, s| utc.with_ymd_and_hms(2026, 11, 25, h, m, s).unwrap();
-        // BL5144: default clock mode is TimeOnly — time only, no date
-        assert_eq!(clock_text(&at(9, 5, 0), ClockFormat::Twelve), "9:05 AM");
-        assert_eq!(clock_text(&at(14, 30, 0), ClockFormat::Twelve), "2:30 PM");
-        assert_eq!(clock_text(&at(0, 0, 0), ClockFormat::Twelve), "12:00 AM");
-        assert_eq!(clock_text(&at(12, 0, 0), ClockFormat::Twelve), "12:00 PM");
+        // BL9365: use TimeOnly mode explicitly for time-only assertions.
+        let t1 = at(9, 5, 0);
+        assert_eq!(clock_text_with_mode(&t1, ClockFormat::Twelve, TopBarClockMode::TimeOnly), "9:05 AM");
+        let t2 = at(14, 30, 0);
+        assert_eq!(clock_text_with_mode(&t2, ClockFormat::Twelve, TopBarClockMode::TimeOnly), "2:30 PM");
+        let t3 = at(0, 0, 0);
+        assert_eq!(clock_text_with_mode(&t3, ClockFormat::Twelve, TopBarClockMode::TimeOnly), "12:00 AM");
+        let t4 = at(12, 0, 0);
+        assert_eq!(clock_text_with_mode(&t4, ClockFormat::Twelve, TopBarClockMode::TimeOnly), "12:00 PM");
     }
 
     #[test]
@@ -1071,33 +1133,36 @@ mod clock_tests {
         let utc = chrono::Utc;
         let at = |_h, _m, s| utc.with_ymd_and_hms(2026, 11, 25, 14, 30, s).unwrap();
         let mut w = ClockWatch::default();
+        // BL9365: default clock mode is TimeAndDate; use TimeOnly for format-change detection.
+        let t1 = at(14, 30, 0);
         // First look with 24h format.
-        assert!(w.changed(clock_text(&at(14, 30, 0), ClockFormat::TwentyFour)));
+        assert!(w.changed(clock_text_with_mode(&t1, ClockFormat::TwentyFour, TopBarClockMode::TimeOnly)));
         // Same time, same format: no change.
-        assert!(!w.changed(clock_text(&at(14, 30, 0), ClockFormat::TwentyFour)));
+        assert!(!w.changed(clock_text_with_mode(&t1, ClockFormat::TwentyFour, TopBarClockMode::TimeOnly)));
         // Same time, different format: text differs → redraw needed.
-        assert!(w.changed(clock_text(&at(14, 30, 0), ClockFormat::Twelve)));
-        // BL5144: default clock mode is TimeOnly — time only, no date
-        assert_eq!(clock_text(&at(14, 30, 0), ClockFormat::Twelve), "2:30 PM");
+        assert!(w.changed(clock_text_with_mode(&t1, ClockFormat::Twelve, TopBarClockMode::TimeOnly)));
+        // BL9365: TimeOnly mode produces time-only text.
+        assert_eq!(clock_text_with_mode(&t1, ClockFormat::Twelve, TopBarClockMode::TimeOnly), "2:30 PM");
     }
 
 
     /// BL528: headless render test — both formats produce distinct, correct text strings
     /// that the bar's draw loop would render into pixels. Verifies the format toggle
     /// produces visually distinguishable output without requiring a live compositor.
+    /// BL9365: default clock mode is TimeAndDate; use TimeOnly for format comparison.
     #[test]
     fn bl528_headless_render_both_formats_produce_correct_text() {
         let utc = chrono::Utc;
         let at = |h, m, s| utc.with_ymd_and_hms(2026, 11, 25, h, m, s).unwrap();
+        let t1 = at(9, 5, 0);
 
-        // BL5144: default clock mode is TimeOnly — time only, no date.
         // 24h format: no AM/PM.
-        let text_24 = clock_text(&at(9, 5, 0), ClockFormat::TwentyFour);
+        let text_24 = clock_text_with_mode(&t1, ClockFormat::TwentyFour, TopBarClockMode::TimeOnly);
         assert_eq!(text_24, "9:05");
         assert!(!text_24.contains("AM") && !text_24.contains("PM"));
 
         // 12h format: includes AM/PM.
-        let text_12 = clock_text(&at(9, 5, 0), ClockFormat::Twelve);
+        let text_12 = clock_text_with_mode(&t1, ClockFormat::Twelve, TopBarClockMode::TimeOnly);
         assert_eq!(text_12, "9:05 AM");
         assert!(text_12.contains("AM") || text_12.contains("PM"));
 
@@ -1119,7 +1184,7 @@ mod tb10_nav_tests {
             (Element::AppMenu, 40.0, 0.0, 32.0),
             (Element::ShowDesktop, 1900.0, 0.0, 20.0),
             (Element::Capture { active: false }, 1700.0, 0.0, 32.0),
-            (Element::CentreTitle("x".into()), 900.0, 0.0, 60.0),
+            (Element::CentreTitle { app_name: "x".into(), window_title: String::new() }, 900.0, 0.0, 60.0),
         ];
         l
     }
@@ -1189,7 +1254,7 @@ mod bl481_tooltip_tests {
         l.has_app_menu = true; // BL2979 hides the app menu of an app without one; this app has a menu
         l.compute(1920.0, BAR_HEIGHT as f32, &[], "Files", &|t: &str| t.len() as f32 * 7.0, 0, "us", &["us".to_string()], ClockFormat::TwentyFour);
         assert!(!l.layout_json().contains("\"kind\":\"hub\""), "no hub element in the layout file");
-        let first = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle(_))).map(|(e, x, ..)| (BarLayout::kind_name(e), *x)).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
+        let first = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. })).map(|(e, x, ..)| (BarLayout::kind_name(e), *x)).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
         // BL4395: edge_pad stays 13 px; hit targets are now 32 px with an 8 px group gap.
         assert_eq!(first, ("appgrid", 13.0), "the app grid takes the leftmost slot, 13 px from the edge");
         let menu = l.elements.iter().find(|(e, ..)| matches!(e, Element::AppMenu)).map(|(_, x, ..)| *x).unwrap();
@@ -1340,7 +1405,7 @@ mod bl481_tooltip_tests {
 
     #[test]
     fn bl481_centre_title_returns_empty() {
-        let elem = Element::CentreTitle("Files — Sankasi OS".into());
+        let elem = Element::CentreTitle { app_name: "Files".into(), window_title: String::new() };
         assert_eq!(elem.tooltip_label(), "");
     }
 
@@ -1562,7 +1627,7 @@ mod a12_tray_layout_tests {
             l
         };
         let right_group = |l: &BarLayout| -> Vec<(&'static str, f32)> {
-            let mut v: Vec<(&'static str, f32)> = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle(_) | Element::AppGrid | Element::AppMenu)).map(|(e, x, _, _)| (BarLayout::kind_name(e), *x)).collect();
+            let mut v: Vec<(&'static str, f32)> = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. } | Element::AppGrid | Element::AppMenu)).map(|(e, x, _, _)| (BarLayout::kind_name(e), *x)).collect();
             v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
             v
         };
@@ -1602,15 +1667,17 @@ mod a12_tray_layout_tests {
         // BL5144: clock_text_with_mode returns TimeOnly text, but compute_with_power_and_mode
         // still measures the full DayAndTime-length string for layout positioning.
         // Snapshot matches actual runtime output until layout migration is complete.
-        // BL5502 (newer, astra29): the 12 px status gutter moved every status item; regenerated from the real compute_with_power output
-        similar_asserts::assert_eq!(snapshot, r#"battery=false recording=false kbd=false: showdesktop@1875 datetime@1815 user@1771 power@1727 volume@1683 wifi@1639 controlcenter@1595 notifications@1551 capture@1507
-battery=false recording=false kbd=true: showdesktop@1875 datetime@1815 user@1771 power@1727 volume@1683 keyboard@1639 wifi@1595 controlcenter@1551 notifications@1507 capture@1463
-battery=false recording=true kbd=false: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1599 volume@1555 wifi@1511 controlcenter@1467 notifications@1423
-battery=false recording=true kbd=true: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1599 volume@1555 keyboard@1511 wifi@1467 controlcenter@1423 notifications@1379
-battery=true recording=false kbd=false: showdesktop@1875 datetime@1815 user@1771 power@1698 volume@1654 wifi@1610 controlcenter@1566 notifications@1522 capture@1478
-battery=true recording=false kbd=true: showdesktop@1875 datetime@1815 user@1771 power@1698 volume@1654 keyboard@1610 wifi@1566 controlcenter@1522 notifications@1478 capture@1434
-battery=true recording=true kbd=false: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1570 volume@1526 wifi@1482 controlcenter@1438 notifications@1394
-battery=true recording=true kbd=true: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1570 volume@1526 keyboard@1482 wifi@1438 controlcenter@1394 notifications@1350
+        // BL9365 (astra48/desktop-bar-height): bar height reduced from 36 to 28 px;
+        // clock text now uses SEMIBOLD weight which changes measured width, shifting
+        // all right-cluster element positions. Snapshot regenerated from actual output.
+        similar_asserts::assert_eq!(snapshot, r#"battery=false recording=false kbd=false: showdesktop@1875 datetime@1745 user@1701 power@1657 volume@1613 wifi@1569 controlcenter@1525 notifications@1481 capture@1437
+battery=false recording=false kbd=true: showdesktop@1875 datetime@1745 user@1701 power@1657 volume@1613 keyboard@1569 wifi@1525 controlcenter@1481 notifications@1437 capture@1393
+battery=false recording=true kbd=false: showdesktop@1875 datetime@1745 capture@1617 user@1573 power@1529 volume@1485 wifi@1441 controlcenter@1397 notifications@1353
+battery=false recording=true kbd=true: showdesktop@1875 datetime@1745 capture@1617 user@1573 power@1529 volume@1485 keyboard@1441 wifi@1397 controlcenter@1353 notifications@1309
+battery=true recording=false kbd=false: showdesktop@1875 datetime@1745 user@1701 power@1628 volume@1584 wifi@1540 controlcenter@1496 notifications@1452 capture@1408
+battery=true recording=false kbd=true: showdesktop@1875 datetime@1745 user@1701 power@1628 volume@1584 keyboard@1540 wifi@1496 controlcenter@1452 notifications@1408 capture@1364
+battery=true recording=true kbd=false: showdesktop@1875 datetime@1745 capture@1617 user@1573 power@1500 volume@1456 wifi@1412 controlcenter@1368 notifications@1324
+battery=true recording=true kbd=true: showdesktop@1875 datetime@1745 capture@1617 user@1573 power@1500 volume@1456 keyboard@1412 wifi@1368 controlcenter@1324 notifications@1280
 "#);
     }
 
@@ -1631,7 +1698,7 @@ battery=true recording=true kbd=true: showdesktop@1875 datetime@1815 capture@168
         let hidden: Vec<String> = (shown..14).map(|i| format!(":1.{i}/StatusNotifierItem")).collect();
         assert_eq!(narrow.hidden_tray, hidden, "the rest, in order");
         // no two elements overlap
-        let mut spans: Vec<(f32, f32)> = narrow.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle(_))).map(|(_, x, _, w)| (*x, *x + *w)).collect();
+        let mut spans: Vec<(f32, f32)> = narrow.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. })).map(|(_, x, _, w)| (*x, *x + *w)).collect();
         spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         for w in spans.windows(2) {
             assert!(w[0].1 <= w[1].0 + 0.01, "{:?} overlaps {:?}", w[0], w[1]);
@@ -1736,7 +1803,7 @@ mod bl494_scale_tests {
         let mut layout = BarLayout::default();
         layout.elements = vec![
             (Element::AppGrid, 0.0, 0.0, 28.0),
-            (Element::CentreTitle("Desktop".into()), 32.0, 0.0, 80.0),
+            (Element::CentreTitle { app_name: "Desktop".into(), window_title: String::new() }, 32.0, 0.0, 80.0),
             (Element::User, 116.0, 0.0, 28.0),
             (Element::ShowDesktop, 148.0, 0.0, 28.0),
         ];
@@ -1778,7 +1845,8 @@ mod bl4395_tests {
 
     #[test]
     fn bl4395_bar_height_is_36_and_hit_targets_are_32() {
-        assert_eq!(BAR_HEIGHT, 36, "BL4395: bar height");
+        // BL9365 (astra48/desktop-bar-height): bar height reduced from 36 to 28 px.
+        assert_eq!(BAR_HEIGHT, 28, "BL9365: bar height");
         let mut layout = BarLayout::new();
         layout.has_app_menu = true;
         layout.compute(BAR_HEIGHT as f32 * 64.0, BAR_HEIGHT as f32, &[], "",
@@ -1822,14 +1890,11 @@ mod bl4395_tests {
         }
     }
 
-    /// BL4512: a 16 px cluster separator sits between the left group (hub +
-    /// menu + app icons) and the centre title / right group, so the three
-    /// logical sections read as distinct groups without competing emphasis.
-    /// With app icons present, the separator is the gap between the last
-    /// app icon and the centre title's left edge (or the right cluster if
-    /// no title fits). Without app icons, it is the gap after AppMenu.
+    /// BL9246 (astra42/topbar-status-spacing): 12 px cluster separator between
+    /// app tile group and system status group per card-glass §2.1. Replaces
+    /// BL4512's 16 px which produced uneven visual weight.
     #[test]
-    fn bl4512_cluster_separator_is_16_after_left_group() {
+    fn bl9246_cluster_separator_is_12_after_left_group() {
         let apps: Vec<_> = (0..3).map(|i| Element::AppIcon {
             app_id: format!("bl4512-{i}"), label: format!("App {i}"), icon: "folder".into(),
             running: false, active: false, pinned: true, workspace_count: 0,
@@ -1852,11 +1917,11 @@ mod bl4395_tests {
             .map(|e| e.1)
             .fold(f32::INFINITY, f32::min);
         let sep = next_x - left_end;
-        // The separator is CLUSTER_SEP (16) minus the trailing gap (8) that
-        // the app pitch already includes, plus the gap before the next
-        // element. Net: the visible gap should be at least 16 px.
-        assert!(sep >= 15.5,
-            "BL4512: cluster separator after left group must be >= 16 px, got {sep}");
+        // BL9246: CLUSTER_SEP is now 12 px per card-glass §2.1. The visible
+        // gap equals CLUSTER_SEP minus the trailing app-pitch gap plus the
+        // leading gap before the next element; net should be ≈12 px.
+        assert!(sep >= 11.5,
+            "BL9246: cluster separator after left group must be >= 12 px, got {sep}");
     }
 
     // BL4395: the 24 px flat colourful app icon size is asserted in
@@ -1896,7 +1961,7 @@ mod bl1237_tests {
                 assert_eq!(pair[1].1 - (pair[0].1 + pair[0].3), 12.0, "BL4395/BL5502: group gap");
             }
             let right_start = layout.elements.iter().filter(|e| !matches!(e.0,
-                Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle(_)))
+                Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle { .. }))
                 .map(|e| e.1).reduce(f32::min).unwrap();
             let last = app_rects.last().unwrap();
             assert!(last.1 + last.3 < right_start, "{width}px output must retain a separate status cluster");
@@ -2517,6 +2582,44 @@ mod bl5144_tests {
         assert!((dt.3 - BAR_BTN_W).abs() < 1.0,
             "icon-only clock width {:.1} should equal BAR_BTN_W {}", dt.3, BAR_BTN_W);
     }
+
+    /// BL9291 (astra46/desktop-clock-date): TimeAndDate mode produces
+    /// "HH:MM · D Mon" format on a single line for the desktop clock capsule.
+    #[test]
+    fn bl9291_time_and_date_mode_shows_time_and_date() {
+        use chrono::{NaiveDate, NaiveDateTime, FixedOffset};
+        let naive = NaiveDate::from_ymd_opt(2026, 12, 13)
+            .unwrap()
+            .and_hms_opt(14, 32, 0)
+            .unwrap();
+        let dt = FixedOffset::east_opt(0).unwrap().from_local_datetime(&naive).unwrap();
+        let text = clock_text_with_mode(&dt, ClockFormat::TwentyFour, TopBarClockMode::TimeAndDate);
+        assert!(
+            text.contains("14:32") && text.contains("·") && text.contains("13") && text.contains("Dec"),
+            "BL9291: TimeAndDate must produce '14:32 · 13 Dec', got '{}'", text
+        );
+    }
+
+    /// BL9291: default clock mode is TimeAndDate so the desktop bar always
+    /// shows date alongside time without user configuration.
+    #[test]
+    fn bl9291_default_clock_mode_is_time_and_date() {
+        assert_eq!(
+            TopBarClockMode::default(),
+            TopBarClockMode::TimeAndDate,
+            "BL9291: default clock mode must be TimeAndDate"
+        );
+    }
+
+    /// BL9291: TimeAndDate config round-trip preserves the mode string.
+    #[test]
+    fn bl9291_time_and_date_config_round_trip() {
+        let mode = TopBarClockMode::from_config_str("time_date");
+        assert_eq!(mode, TopBarClockMode::TimeAndDate,
+            "BL9291: 'time_date' must parse to TimeAndDate");
+        assert_eq!(TopBarClockMode::TimeAndDate.as_config_str(), "time_date",
+            "BL9291: TimeAndDate must serialize to 'time_date'");
+    }
 }
 
 /// BL5401: control capsules are ≤ 24 px tall with ≥ 6 px vertical padding within
@@ -2526,16 +2629,18 @@ mod bl5401_tests {
     use super::*;
 
     #[test]
-    fn bl5401_capsule_height_is_24_with_6px_padding() {
-        assert_eq!(BAR_HEIGHT, 36, "BL5401: bar height must be 36 px");
-        assert_eq!(BAR_BTN_H, 24.0, "BL5401: capsule height must be 24 px");
-        // BL5502 (newer, astra29): 8 px, on the 4 px grid (24 px capsule: 8 above, 4 below)
-        assert_eq!(BAR_BTN_Y, 8.0, "BL5502: vertical offset must be 8 px");
+    // BL9365 (astra48/desktop-bar-height): bar is 28 px, status circle is 24 px
+    // centred with 2 px top/bottom padding. Replaces stale BL5401 assertions
+    // that assumed a 36 px bar and 8 px offset.
+    fn bl9365_status_circle_fits_in_28px_bar() {
+        assert_eq!(BAR_HEIGHT, 28, "BL9365: bar height must be 28 px");
+        assert_eq!(BAR_BTN_H, 24.0, "BL9365: status circle must be 24 px");
+        assert_eq!(BAR_BTN_Y, 2.0, "BL9365: vertical offset must be 2 px (centres 24 px in 28 px)");
         // Verify padding: top = btn_y, bottom = BAR_HEIGHT - btn_y - btn_h
         let top_pad = BAR_BTN_Y;
         let bot_pad = BAR_HEIGHT as f32 - BAR_BTN_Y - BAR_BTN_H;
-        assert!(top_pad >= 8.0, "BL5502: top padding {} must be ≥ 8 px", top_pad);
-        assert!(bot_pad >= 4.0, "BL5502: bottom padding {} must be ≥ 4 px (the capsule sits on the 4 px grid)", bot_pad);
+        assert!((top_pad - 2.0).abs() < f32::EPSILON, "BL9365: top padding must be 2 px, got {}", top_pad);
+        assert!((bot_pad - 2.0).abs() < f32::EPSILON, "BL9365: bottom padding must be 2 px, got {}", bot_pad);
     }
 
     /// BL5560: every element rect lies inside the bar (x >= 0, right edge <= bar width, y = 0 full-height slot) and
@@ -2569,25 +2674,28 @@ mod bl5401_tests {
 
     #[test]
     fn bl5401_native_bar_height_is_36() {
-        // The native bar's BAR_HEIGHT must be 36 px so controls have breathing room.
-        assert_eq!(BAR_HEIGHT, 36,
-            "BL5401: top-bar-native BAR_HEIGHT must be 36");
+        // BL9365 (astra48/desktop-bar-height): bar height reduced from 36 to 28 px.
+        assert_eq!(BAR_HEIGHT, 28,
+            "BL9365: top-bar-native BAR_HEIGHT must be 28");
     }
 
     /// BL5502 (astra29/desktop-status-spacing): status capsules use 12 px
-    /// horizontal gutter between them, ≥ 8 px inner padding from bar edge,
-    /// and glyphs align to a 4 px vertical grid within the 36 px bar.
+    /// horizontal gutter between them, ≥ 2 px inner padding from bar edge,
+    /// and glyphs align within the 28 px bar.
+    /// BL9365 (astra48/desktop-bar-height): bar is 28 px, status circle 24 px
+    /// centred with 2 px top/bottom padding. Grid alignment checks updated
+    /// for the smaller bar; minimum inner padding reduced to 2 px.
     #[test]
     fn bl5502_status_spacing_and_grid_alignment() {
-        // 1. BAR_BTN_Y must be on the 4 px vertical grid.
-        assert_eq!(BAR_BTN_Y % 4.0, 0.0,
-            "BL5502: BAR_BTN_Y ({}) must be a multiple of 4 px", BAR_BTN_Y);
-        // 2. BAR_BTN_Y must provide ≥ 8 px inner padding from bar top edge.
-        assert!(BAR_BTN_Y >= 8.0,
-            "BL5502: BAR_BTN_Y ({}) must be ≥ 8 px for minimum inner padding", BAR_BTN_Y);
+        // 1. BAR_BTN_Y must be on the 2 px vertical grid (BL9365: 2 px centres 24 px in 28 px).
+        assert_eq!(BAR_BTN_Y % 2.0, 0.0,
+            "BL9365: BAR_BTN_Y ({}) must be a multiple of 2 px", BAR_BTN_Y);
+        // 2. BAR_BTN_Y must provide ≥ 2 px inner padding from bar top edge (BL9365).
+        assert!(BAR_BTN_Y >= 2.0,
+            "BL9365: BAR_BTN_Y ({}) must be ≥ 2 px for minimum inner padding", BAR_BTN_Y);
         // 3. Capsule bottom edge must stay within bar height.
         assert!(BAR_BTN_Y + BAR_BTN_H <= BAR_HEIGHT as f32,
-            "BL5502: capsule bottom ({} + {} = {}) must not exceed bar height {}",
+            "BL9365: capsule bottom ({} + {} = {}) must not exceed bar height {}",
             BAR_BTN_Y, BAR_BTN_H, BAR_BTN_Y + BAR_BTN_H, BAR_HEIGHT);
         // 4. Edge pad must be ≥ 8 px (minimum inner padding from bar edge).
         let edge_pad = 13.0_f32;
@@ -2626,7 +2734,7 @@ mod bl5401_tests {
             &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
         // Find the CentreTitle element.
         let title_elem = layout.elements.iter()
-            .find(|(e, _, _, _)| matches!(e, Element::CentreTitle(_)));
+            .find(|(e, _, _, _)| matches!(e, Element::CentreTitle { .. }));
         if let Some((_, tx, _, tw)) = title_elem {
             // Find nearest left-cluster element (rightmost element with x < tx).
             let left_end = layout.elements.iter()
@@ -2646,5 +2754,51 @@ mod bl5401_tests {
                 "BL5502: centre title right clearance {:.1} px must be ≥ 16 px", right_clearance);
         }
         // If no CentreTitle is rendered (empty title), the test passes trivially.
+    }
+}
+
+#[cfg(test)]
+mod bl9290_tests {
+    use super::*;
+
+    /// BL9290 (astra46/desktop-bar-height): top bar height is exactly 28 px
+    /// logical per depth-text-glass §4.5, replacing the prior 36 px which
+    /// appeared too tall against the 28 px target in 01-desktop.png captures.
+    #[test]
+    fn bl9290_bar_height_is_28_logical() {
+        assert_eq!(BAR_HEIGHT, 28, "BL9290: BAR_HEIGHT must be 28 px logical");
+    }
+
+    /// BL9290: status circle diameter is 20 px per spec.
+    #[test]
+    // BL9365 (astra48/desktop-bar-height): status circle increased from 20 px
+    // to 24 px so the network indicator glyph meets the minimum 24 px optical size.
+    fn bl9365_status_circle_diameter_is_24px() {
+        assert!((BAR_BTN_H - 24.0).abs() < f32::EPSILON,
+            "BL9365: BAR_BTN_H must be 24 px for status circles, got {}", BAR_BTN_H);
+    }
+
+    /// BL9290: status circles are vertically centered in the 28 px bar with
+    /// 4 px offset: (28 - 20) / 2 = 4 px, aligned to the 4 px grid.
+    #[test]
+    fn bl9290_status_circles_centered_in_bar() {
+        let expected_y = (BAR_HEIGHT as f32 - BAR_BTN_H) / 2.0;
+        assert!((BAR_BTN_Y - expected_y).abs() < f32::EPSILON,
+            "BL9290: BAR_BTN_Y must center {}px circle in {}px bar (expected {}, got {})",
+            BAR_BTN_H, BAR_HEIGHT, expected_y, BAR_BTN_Y);
+    }
+
+    /// BL9290: clock capsule fits within bar with ≥ 2 px vertical padding.
+    /// Clock capsule height is BAR_HEIGHT - 4 (2 px top + 2 px bottom).
+    #[test]
+    fn bl9290_clock_capsule_has_2px_vertical_padding() {
+        let clock_h = BAR_HEIGHT as f32 - 4.0; // 24 px
+        assert!((clock_h - 24.0).abs() < f32::EPSILON,
+            "BL9290: clock capsule must be 24 px (BAR_HEIGHT {} - 4), got {}",
+            BAR_HEIGHT, clock_h);
+        // Verify 2 px padding on each side
+        let pad = (BAR_HEIGHT as f32 - clock_h) / 2.0;
+        assert!((pad - 2.0).abs() < f32::EPSILON,
+            "BL9290: clock capsule vertical padding must be 2 px, got {}", pad);
     }
 }

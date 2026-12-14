@@ -152,8 +152,8 @@ mod tests {
         let narrow = layout_for(1920.0);
         let wide = layout_for(3072.0);
         // the last element of each bar's right cluster
-        let (e_n, x_n, _, w_n) = narrow.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle(_))).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap().clone();
-        let (e_w, x_w, _, w_w) = wide.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle(_))).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap().clone();
+        let (e_n, x_n, _, w_n) = narrow.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. })).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap().clone();
+        let (e_w, x_w, _, w_w) = wide.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. })).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap().clone();
         assert!(x_w > x_n + 1000.0, "the wide bar's right cluster is far to the right: {x_n} vs {x_w}");
         let hit = |l: &[(Element, f32, f32, f32)], x: f32| element_at(l, x, 14.0).map(|e| e.tooltip_label());
         assert_eq!(hit(&wide, x_w + w_w / 2.0), Some(e_w.tooltip_label()), "the wide bar's own icon is hit");

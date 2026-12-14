@@ -18,8 +18,8 @@ fn layout(logical_w: f32, row: &[Element]) -> BarLayout {
     let mut l = BarLayout::new();
     l.has_app_menu = true; // BL2979 omits the app menu of an app without one; these layouts are of an app with a menu
     let measure = |s: &str| s.chars().count() as f32 * 7.0;
-    // BL4395: BAR_HEIGHT changed from 28 to 36; was previously hardcoded as 32.0 here.
-    l.compute_with_clock_measure(logical_w, 36.0, row, "Files - Sankasi OS", &measure, &measure, 0, "", &[], ClockFormat::TwentyFour);
+    // BL9365: BAR_HEIGHT changed from 36 to 28.
+    l.compute_with_clock_measure(logical_w, 28.0, row, "Files - Sankasi OS", &measure, &measure, 0, "", &[], ClockFormat::TwentyFour);
     l
 }
 

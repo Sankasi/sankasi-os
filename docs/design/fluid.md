@@ -802,14 +802,14 @@ The numbers each glass material is drawn with, as `design/tokens.json` `material
 | Material | Blur (px) | Saturation | Tint dark | Tint light | Noise dark | Noise light | Edge dark | Edge light |
 |---|---|---|---|---|---|---|---|---|
 | `chrome` | 48 | 1.6 | 0.208 | 0.32 | 0.012 | 0.010 | 0.10 | 0.14 |
-| `popover` | 48 | 1.6 | 0.30 | 0.40 | 0.014 | 0.012 | 0.10 | 0.14 |
-| `launcher` | 52 | 1.6 | 0.34 | 0.34 | 0.016 | 0.016 | 0.10 | 0.14 |
+| `popover` | 48 | 1.8 | 0.25 | 0.3 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `launcher` | 52 | 1.8 | 0.2 | 0.26 | 0.016 | 0.016 | 0.10 | 0.14 |
 | `hud` | 24 | 0.8 | 0.78 | 0.82 | 0.010 | 0.008 | — | — |
-| `notification` | 52 | 1.7 | 0.28 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
-| `bar` | 48 | 1.6 | 0.208 | 0.38 | 0.010 | 0.008 | — | — |
+| `notification` | 52 | 1.8 | 0.25 | 0.28 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `bar` | 48 | 1.8 | 0.16 | 0.28 | 0.010 | 0.008 | — | — |
 | `switcher` | 52 | 1.6 | 0.40 | 0.40 | 0.016 | 0.014 | 0.10 | 0.14 |
 
-Blur and Saturation are the light look's; the dark look's, and every other glass material, are in docs/design/depth-text-glass.md section 4.5 (current values, checked against the tokens). The tints follow BL9003 (dark bar and chrome 0.208), BL9024, BL9019 and BL9059 (dark popover 0.30, notification 0.28). (`bar` is the window title bar. `chrome` has the token but draws no inner edge: its bottom hairline already exists.)
+Blur and Saturation are the light look's; the dark look's, and every other glass material, are in docs/design/depth-text-glass.md section 4.5 (current values, checked against the tokens). The tints follow BL9003 (dark bar and chrome 0.208), BL9024, BL9019 and BL9059 (dark popover 0.30, notification 0.28) and BL9151 (bright glass: dark popover and notification 0.25, launcher 0.20, bar 0.16, saturation 1.8 light / 2.0 dark). (`bar` is the window title bar. `chrome` has the token but draws no inner edge: its bottom hairline already exists.)
 
 Rules: cost class 4 requires the surface to declare itself as a material consumer at creation; a display under thermal pressure degrades class 4 to class 3, then to opaque; the opaque approximation for each token is a single authored color pair, not a computed average.
 

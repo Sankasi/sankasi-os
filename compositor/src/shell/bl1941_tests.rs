@@ -214,13 +214,15 @@ fn bl1941_search_panel_shadow_falloff_matches_grid_e3() {
 
 /// BL1941: the search panel uses the same e3 elevation layers as the grid-state
 /// launcher, confirming consistent elevation across launcher states.
+/// BL9373 (newer): the launcher's e3 is the depth-text-glass §1.2 stack
+/// (1/2/0.24 + 14/28/0.28 dark), not the dark-elevation addendum's token e3 row.
 #[test]
 fn bl1941_search_panel_uses_same_e3_as_grid_launcher() {
-    let want = crate::shell::elevation_layers_for(3, true);
+    let want: &[(f64, f64, f64)] = &[(1.0, 2.0, 0.24), (14.0, 28.0, 0.28)];
     let got = layer_shadow_for(ShellKind::Launcher, "sankasi-launcher", true);
     assert_eq!(
         got,
         Some(want),
-        "BL1941: launcher search panel must use e3 elevation layers"
+        "BL1941/BL9373: launcher search panel must use the §1.2 e3 elevation layers"
     );
 }

@@ -74,7 +74,7 @@ fn bl5609_volume_no_device_card_is_glass_and_retry_is_a_strong_capsule() {
             let (_, _, _, ch) = volume_no_device_card(width);
             let mut pm = backdrop(width, 200.0 + ch, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
-            let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+            let avail = sankasi_audio_state::AudioAvailability { has_output: false, discovering: false };
             draw_volume_master_typed_avail(&mut text, &mut pm, &theme, width, 50, false, scale, None, Some(&avail));
             let (cx, cy, cw, chh) = volume_no_device_card(width);
             assert_not_a_slab(&pm, cx + cw - 14.0, cy + chh / 2.0, scale, "volume recovery card", theme.dark);
@@ -107,7 +107,7 @@ fn bl5609_volume_no_device_card_is_glass_and_retry_is_a_strong_capsule() {
 /// the retry button achieves ≥4.5:1 contrast via accent fill + accent_fg
 /// label per depth-text-glass §2.3, and the card has a 1 px uniform rim.
 /// Exercises the shipped draw_volume_master_typed_avail path with
-/// AudioAvailability { has_output: false }.
+/// AudioAvailability { has_output: false, discovering: false }.
 #[test]
 fn bl9078_volume_no_device_panel_width_retry_contrast_and_rim() {
     use crate::volume_slider::VOLUME_POPUP_W;
@@ -122,7 +122,7 @@ fn bl9078_volume_no_device_panel_width_retry_contrast_and_rim() {
             let (_, _, _, ch) = volume_no_device_card(width);
             let mut pm = backdrop(width, 200.0 + ch, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
-            let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+            let avail = sankasi_audio_state::AudioAvailability { has_output: false, discovering: false };
             draw_volume_master_typed_avail(&mut text, &mut pm, &theme, width, 50, false, scale, None, Some(&avail));
 
             // (2) Retry button contrast: accent fill + accent_fg label must
@@ -176,7 +176,7 @@ fn bl9116_retry_button_uses_accent_fill_white_label_and_capsule_radius() {
             let (_, _, _, ch) = volume_no_device_card(width);
             let mut pm = backdrop(width, 200.0 + ch, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
-            let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+            let avail = sankasi_audio_state::AudioAvailability { has_output: false, discovering: false };
             draw_volume_master_typed_avail(&mut text, &mut pm, &theme, width, 50, false, scale, None, Some(&avail));
 
             let (bx, by, bw, bh) = volume_rescan_rect(width);
@@ -235,7 +235,10 @@ fn bl5608_user_menu_account_card_is_glass() {
             let mut pm = backdrop(pw, 240.0, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
             user_menu::draw(&mut pm, &mut text, pw, "ada", "Ada Lovelace", None, None, &theme, "", scale, &[]);
-            let (px, py) = (pw - crate::popover_data::PAD - 12.0, crate::popover_data::PAD + crate::popover_data::USER_CARD_H - 8.0);
+            // BL9254: sample well inside the card body, away from the right edge
+ // (where the rim composites dark on light) and the bottom (where text
+ // content sits). The previous point hit avatar/text pixels at luma 96.
+ let (px, py) = (crate::popover_data::PAD + 20.0, crate::popover_data::PAD + crate::popover_data::USER_CARD_H / 2.0);
             assert_not_a_slab(&pm, px, py, scale, "account card", theme.dark);
         }
     }
@@ -301,6 +304,57 @@ fn bl5604_circle_tile_label_is_inside_the_tile_and_the_on_disc_is_white() {
     }
 }
 
+/// BL9468 (astra54/cc-feature-label-bounds): Night Light and Display labels
+/// remain inside their capsules at both 100% and 125% text size. The glyph
+/// (20 px) and label (16 px) are placed with an 8 px gap and 12 px bottom
+/// padding inside the measured CIRCLE_H capsule.
+#[test]
+fn bl9468_night_light_and_display_labels_stay_inside_capsules() {
+    for theme in themes() {
+        for scale in SCALES {
+            let r = cc::Row2 { x: 12.0, y: 10.0, w: 150.0, h: cc::CIRCLE_H };
+            for (icon, title) in [("sun", "Night Light"), ("monitor", "Display")] {
+                let mut pm = backdrop(180.0, 10.0 + cc::CIRCLE_H + 24.0, scale);
+                let mut text = crate::text::TextRenderer::new(13.0);
+                draw_cc_circle_tile(&mut pm, &mut text, &theme, &r, icon, title, 1.0, theme.fg, scale);
+                // Count ink pixels below the tile bottom edge — must be zero
+                let ink_below = |y_start: f32| {
+                    let mut count = 0u32;
+                    for y in ((y_start * scale) as u32)..(((y_start + 24.0) * scale) as u32) {
+                        for x in ((r.x * scale) as u32)..(((r.x + r.w) * scale) as u32) {
+                            if let Some(p) = pm.pixel(x, y) {
+                                if (p.red() as i32 - 128).abs() > 40 || (p.green() as i32 - 128).abs() > 40 {
+                                    count += 1;
+                                }
+                            }
+                        }
+                    }
+                    count
+                };
+                assert_eq!(ink_below(r.y + cc::CIRCLE_H), 0,
+                    "BL9468: dark={} scale={} {} label must not escape capsule bottom",
+                    theme.dark, scale, title);
+                // Verify label ink exists inside the tile (between disc bottom and tile bottom)
+                let label_top = r.y + cc::CIRCLE_LABEL_TOP;
+                let label_bottom = r.y + cc::CIRCLE_H;
+                let mut label_ink = 0u32;
+                for y in ((label_top * scale) as u32)..((label_bottom * scale) as u32) {
+                    for x in ((r.x * scale) as u32)..(((r.x + r.w) * scale) as u32) {
+                        if let Some(p) = pm.pixel(x, y) {
+                            if (p.red() as i32 - 128).abs() > 40 || (p.green() as i32 - 128).abs() > 40 {
+                                label_ink += 1;
+                            }
+                        }
+                    }
+                }
+                assert!(label_ink > 10,
+                    "BL9468: dark={} scale={} {} label must render inside capsule (got {} ink pixels)",
+                    theme.dark, scale, title, label_ink);
+            }
+        }
+    }
+}
+
 /// BL5606 test hook: the notification centre's Clear list (a danger capsule) and History pill do not overlap, both carry their labels, and
 /// Clear list reads as destructive (red-dominant) while the History pill stays neutral.
 #[test]
@@ -314,7 +368,7 @@ fn bl5606_clear_list_is_a_danger_capsule_and_history_is_a_neutral_pill() {
             assert!(!overlap, "the two footer buttons do not overlap: {clear:?} {hist:?}");
             let mut pm = backdrop(pw, ph, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
-            draw_notif_buttons(&mut pm, &mut text, &theme, Some((clear, false)), (hist, "History"), scale);
+            draw_notif_buttons(&mut pm, &mut text, &theme, Some((clear, false)), (hist, "History"), scale, false);
             let px = |x: f32, y: f32| { let p = pm.pixel((x * scale) as u32, (y * scale) as u32).unwrap().demultiply(); [p.red() as i32, p.green() as i32, p.blue() as i32] };
             let c = px(clear.0 + 10.0, clear.1 + clear.3 / 2.0);
             assert!(c[0] - c[1] >= 8, "dark={} Clear list is danger-tinted: {c:?}", theme.dark);
@@ -340,7 +394,7 @@ fn bl5606_clear_list_has_stronger_fill_and_rim_for_destructive_prominence() {
     let clear = crate::popover_data::notif_clear_all_rect(pw);
     let mut pm = backdrop(pw, ph, scale);
     let mut text = crate::text::TextRenderer::new(13.0);
-    draw_notif_buttons(&mut pm, &mut text, &theme, Some((clear, false)), (crate::popover_data::notif_history_rect(pw, ph), "History"), scale);
+    draw_notif_buttons(&mut pm, &mut text, &theme, Some((clear, false)), (crate::popover_data::notif_history_rect(pw, ph), "History"), scale, false);
     // Sample the centre of the Clear button capsule — the danger fill at
     // 0.28 alpha must produce visible red-dominant pixels over the backdrop.
     let cx = ((clear.0 + clear.2 / 2.0) * scale) as u32;
@@ -389,6 +443,7 @@ fn bl5606_group_header_has_deep_band_and_typographic_hierarchy() {
                 icon: None,
                 summary: Some("Third notification preview text here"),
                 unread: 3,
+                age_secs: 0,
             };
             let fg = theme.fg;
             let secondary = theme.token("text_secondary").unwrap_or(theme.fg);

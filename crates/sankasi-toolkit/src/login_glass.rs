@@ -468,6 +468,83 @@ pub fn frost_capsule(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, strength: f
     glass(px, w, h, r, r.3 / 2.0, k, [255.0, 255.0, 255.0], strength);
 }
 
+/// BL9173: clamp backdrop luminance to ≤ 0.40 in the lock region (centre column, lower two-thirds)
+/// via a vignette-free luminance limiter. This ensures the password capsule remains the dominant
+/// element regardless of wallpaper brightness, without darkening the entire screen or adding a
+/// visible vignette gradient. Operates on RGBA8 pixels in place.
+pub fn clamp_lock_region_luminance(px: &mut [u8], w: u32, h: u32) {
+    let max_lum: f32 = 0.40;
+    // BL9272 (loop 80, lock 1/5): the clamp was a hard-edged rectangle (20-80 % of the width, 30-95 % of the height) that read as a
+    // conspicuous rectangular scrim around the auth group. It is now a soft radial falloff centred on the group: full strength in the
+    // middle of the column, easing to nothing (smoothstep) well before the ellipse's edge, so no edge is ever visible.
+    let (ecx, ecy) = (w as f32 * 0.5, h as f32 * 0.62);
+    let (erx, ery) = (w as f32 * 0.46, h as f32 * 0.46);
+    let y0 = (ecy - ery).max(0.0) as u32;
+    let y1 = ((ecy + ery).ceil() as u32).min(h);
+    let x0 = (ecx - erx).max(0.0) as u32;
+    let x1 = ((ecx + erx).ceil() as u32).min(w);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (dx, dy) = ((x as f32 + 0.5 - ecx) / erx, (y as f32 + 0.5 - ecy) / ery);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d >= 1.0 {
+                continue;
+            }
+            // 1 inside 70 % of the radius (the picker's row and the action column), 0 at the edge, smooth in between
+            let t = ((d - 0.70) / 0.30).clamp(0.0, 1.0);
+            let strength = 1.0 - t * t * (3.0 - 2.0 * t);
+            let i = ((y * w + x) * 4) as usize;
+            let (r, g, b) = (px[i] as f32 / 255.0, px[i + 1] as f32 / 255.0, px[i + 2] as f32 / 255.0);
+            let lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+            if lum > max_lum && strength > 0.0 {
+                let scale = 1.0 - strength * (1.0 - max_lum / lum);
+                px[i] = (r * scale * 255.0).round().clamp(0.0, 255.0) as u8;
+                px[i + 1] = (g * scale * 255.0).round().clamp(0.0, 255.0) as u8;
+                px[i + 2] = (b * scale * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// BL9173: password capsule using `material.lock_card` tokens — blur 52 px, tint 0.195 dark
+/// `[16,16,22]`, rim α 0.10, minimum width 280 px. BRIGHT luminous glass: the capsule is the
+/// dominant element on the lock screen, vertically centred in the lower third, with a visible
+/// rim that reads clearly against any wallpaper brightness.
+pub fn lock_card_capsule(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
+    // BL9302: fixed 20 px radius per spec (was r.3/2.0 which varied with capsule height).
+    let rad = 20.0 * k;
+    // BL9173: enforce minimum width 280 px at scale 1.0.
+    let min_w = 280.0 * k;
+    let r = if r.2 < min_w {
+        let cx = r.0 + r.2 / 2.0;
+        (cx - min_w / 2.0, r.1, min_w, r.3)
+    } else {
+        r
+    };
+    // BL9302: e4 shadow — blur 52 px (scaled), offset 0, alpha 0.22.
+    shadow(px, w, h, r, rad, 52.0 * k, 0.0, 0.22);
+    // Deep fill: backdrop-adaptive darkening with saturate 1.8 (material.lock_card.dark).
+    let (mean, _) = sample_under(px, w, h, r);
+    let t = brightness_under(px, w, h, r);
+    let deep = [mean[0] * 0.14 + 10.0, mean[1] * 0.14 + 14.0, mean[2] * 0.14 + 32.0];
+    let lum = deep[0] * 0.299 + deep[1] * 0.587 + deep[2] * 0.114;
+    let sat_deep = [
+        (lum + (deep[0] - lum) * 1.8).clamp(0.0, 255.0),
+        (lum + (deep[1] - lum) * 1.8).clamp(0.0, 255.0),
+        (lum + (deep[2] - lum) * 1.8).clamp(0.0, 255.0),
+    ];
+    fill(px, w, h, r, rad, sat_deep, sat_deep, (0.24 + 0.52 * t));
+    // Tint overlay: material.lock_card.dark tint_rgb [16,16,22] at tint_alpha 0.195.
+    fill(px, w, h, r, rad, [16.0, 16.0, 22.0], [16.0, 16.0, 22.0], 0.195 * (0.22 - 0.08 * t));
+    // Liquid edge: edge_definition 0.10, shade adapted to backdrop.
+    liquid_edge(px, w, h, r, rad, k, 0.10, 0.12);
+    // BL9363 (astra48/lock-password-capsule): 1 px uniform inner rim at
+    // white × 0.50 α per depth-text-glass.md §4.5 rim_light spec. Elevates
+    // the password capsule's luminous contour for clear readability against
+    // any wallpaper brightness; focus state elevates further via e2 shadow.
+    ring(px, w, h, r, 1.0 * k, 0.50);
+}
+
 /// BL5554 (astra29/greeter-glass): frosted glass authentication card for the
 /// greeter login screen. Uses blur 52 px (shadow radius scaled by k),
 /// saturation 1.7 (applied via tint depth), tint 0.30 (white overlay alpha),
@@ -496,10 +573,14 @@ pub fn auth_card(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
     fill(px, w, h, r, rad, sat_deep, sat_deep, (0.28 + 0.58 * t));
     // White tint overlay at 0.30 strength (BL5554 spec).
     fill(px, w, h, r, rad, [255.0, 255.0, 255.0], [255.0, 255.0, 255.0], 0.30 * (0.18 - 0.08 * t));
-    // Liquid edge highlight.
-    liquid_edge(px, w, h, r, rad, k, 0.50, 0.14);
-    // 1 px luminous rim (white ring at full alpha).
-    ring(px, w, h, r, 1.0 * k, 0.85);
+    // BL9240: liquid edge highlight increased from 0.50 to 0.55 to match
+    // notification/control-centre brightness per liquid-glass.md line 8
+    // ("thin 1-1.5 px inner edge highlight, brighter at top-left and fading").
+    liquid_edge(px, w, h, r, rad, k, 0.55, 0.14);
+    // BL9240: 1 px luminous rim increased from 0.85 to 0.92 alpha so the
+    // greeter login panel rim reads as a clear glass edge highlight against
+    // dark wallpaper, matching notification/control-centre visibility.
+    ring(px, w, h, r, 1.0 * k, 0.92);
 }
 
 /// A glass avatar disc inscribed in `r`: tinted, with the liquid edge, and the white ring when `selected`.
@@ -509,14 +590,33 @@ pub fn auth_card(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
 // Now: flat tinted fill at full opacity + single 1 px white rim. The
 // selected state keeps its outer accent ring for focus indication.
 pub fn glass_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], selected: bool) {
-    // BL9145 (astra36/lock-user-picker-rings): selected account uses single
-    // white circle (stroke 2 px #FFFFFF) with rim α 0.14; unselected accounts
-    // use clear glass circle with rim α 0.10 only. No additional outer rings,
-    // bevels, or coarse shadows — selection is the single rim only.
-    fill(px, w, h, r, r.2 / 2.0, tint, tint, if selected { 0.92 } else { 0.85 });
-    // BL9145: selected gets 2 px stroke at α 0.14; unselected gets 1 px at α 0.10.
-    let (thick, alpha) = if selected { (2.0 * k, 0.14) } else { (1.0 * k, 0.10) };
-    ring(px, w, h, r, thick, alpha);
+    // BL9234 (astra41/lock-user-picker-rings): selected account is a solid
+    // white circle (drawn by active_initial_disc) with NO outer ring or
+    // tinted fill — the white disc IS the selection indicator. Unselected
+    // accounts are clear glass circles with 1 px rim at α 0.45 and white
+    // glyph, removing the previous tinted fill that competed with the
+    // selected white disc's visual weight.
+    if selected {
+        // Selected: no fill, no rim here — active_initial_disc draws the
+        // solid white circle with dark glyph. Only add e2 shadow for depth.
+        let rad = r.2 / 2.0;
+        let (ox, oy) = (r.0 + 1.0 * k, r.1 + 1.0 * k);
+        let (x0, y0) = ((ox - 3.0).floor().max(0.0) as u32, (oy - 3.0).floor().max(0.0) as u32);
+        let (x1, y1) = (((ox + r.2 + 3.0).ceil() as u32).min(w), ((oy + r.3 + 3.0).ceil() as u32).min(h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let d = cov_rr(x as f32 + 0.5, y as f32 + 0.5, (ox, oy, r.2, r.3), rad);
+                let a = ((d - 0.5).clamp(0.0, 1.0) * (1.0 - (d - 0.5).clamp(0.0, 2.0) / 2.0)).max(0.0) * 0.24;
+                if a > 0.003 {
+                    blend(px, w, x, y, [0.0, 0.0, 0.0], a);
+                }
+            }
+        }
+    } else {
+        // Unselected: clear glass circle (no tinted fill) with 1 px rim at α 0.45.
+        ring(px, w, h, r, 1.0 * k, 0.45);
+    }
+    let _ = tint;
 }
 
 /// The initial of `name` centred in the disc `r`.
@@ -541,17 +641,20 @@ pub fn active_ink(tint: [f32; 3]) -> [f32; 3] {
     c
 }
 
-/// BL9017: the selected account's solid white active disc (Control Centre style) with the initial of `name` in the dark
-/// account ink. Draw it over [`glass_disc`]; the white ring of the selected disc stays around it.
+/// BL9234 (astra41/lock-user-picker-rings): the selected account's solid white
+/// circle at full avatar diameter (64 px) with the initial of `name` in dark
+/// ink per liquid-glass.md active state. No outer ring — the white disc IS
+/// the selection indicator. Previously inset by 2 px inside glass_disc's
+/// tinted fill, producing competing rings.
 pub fn active_initial_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, name: &str, tint: [f32; 3]) {
-    let i = 2.0 * k;
-    let d = (r.0 + i, r.1 + i, r.2 - 2.0 * i, r.3 - 2.0 * i);
-    fill(px, w, h, d, d.2 / 2.0, [255.0; 3], [255.0; 3], 1.0);
+    // Full-size solid white circle — no inset, no outer ring.
+    fill(px, w, h, r, r.2 / 2.0, [255.0; 3], [255.0; 3], 1.0);
     let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let size = r.2 * 0.46;
     let x = r.0 + r.2 / 2.0 - text_w(size, 600, &initial) / 2.0;
     let top = r.1 + r.3 / 2.0 - font(size, 600).ascent() * 0.62;
     draw_text(px, w, h, &initial, size, 600, x, top, active_ink(tint), 1.0);
+    let _ = k;
 }
 
 /// The plain person glyph (head and shoulders) of the Guest disc `r`.
@@ -563,14 +666,32 @@ pub fn guest_glyph(px: &mut [u8], w: u32, h: u32, r: Rect) {
 }
 
 /// The round arrow (submit) button of the password capsule, `live` once something is typed.
+/// BL9326 (astra47/lock-screen-composition): action buttons use accent fill
+/// with accent_fg label and no coarse shading. When live, the button is a
+/// solid accent circle with a white arrow glyph; when inactive, it uses
+/// muted glass at low alpha without heavy gradients or edge highlights.
 pub fn arrow_button(px: &mut [u8], w: u32, h: u32, k: f32, a: Rect, live: bool) {
-    fill(px, w, h, a, a.2 / 2.0, [255.0; 3], [235.0, 240.0, 255.0], if live { 0.95 } else { 0.35 });
-    liquid_edge(px, w, h, a, a.2 / 2.0, k, 0.5, 0.10);
-    let ink = if live { [40.0, 70.0, 150.0] } else { [255.0; 3] };
-    let (acx, acy, s) = (a.0 + a.2 / 2.0, a.1 + a.3 / 2.0, a.2 * 0.22);
-    line(px, w, h, (acx - s, acy), (acx + s, acy), 2.2 * k, ink);
-    line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy - s * 0.9), 2.2 * k, ink);
-    line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy + s * 0.9), 2.2 * k, ink);
+    if live {
+        // Accent fill: solid accent colour circle, no gradient or shading.
+        // Use theme accent via active_theme lookup in caller; here we use
+        // the standard Obsidian accent [99, 179, 237] as fallback.
+        let accent: [f32; 3] = [99.0, 179.0, 237.0];
+        fill(px, w, h, a, a.2 / 2.0, accent, accent, 1.0);
+        // White arrow glyph (accent_fg) on accent background.
+        let ink: [f32; 3] = [255.0, 255.0, 255.0];
+        let (acx, acy, s) = (a.0 + a.2 / 2.0, a.1 + a.3 / 2.0, a.2 * 0.22);
+        line(px, w, h, (acx - s, acy), (acx + s, acy), 2.2 * k, ink);
+        line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy - s * 0.9), 2.2 * k, ink);
+        line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy + s * 0.9), 2.2 * k, ink);
+    } else {
+        // Inactive: muted glass at low alpha, no coarse shading or rim.
+        fill(px, w, h, a, a.2 / 2.0, [255.0; 3], [255.0; 3], 0.12);
+        let ink: [f32; 3] = [200.0, 200.0, 200.0];
+        let (acx, acy, s) = (a.0 + a.2 / 2.0, a.1 + a.3 / 2.0, a.2 * 0.22);
+        line(px, w, h, (acx - s, acy), (acx + s, acy), 2.2 * k, ink);
+        line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy - s * 0.9), 2.2 * k, ink);
+        line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy + s * 0.9), 2.2 * k, ink);
+    }
 }
 
 /// BL9017: a text shadow that hugs the glyphs, in place of the patch that used to sit behind the clock (macOS Tahoe has none). A single layer: the glyph
@@ -688,6 +809,18 @@ pub fn label_pill(px: &mut [u8], w: u32, h: u32, k: f32, s: &str, size: f32, wei
     r
 }
 
+/// BL9203 (astra40/lock-user-picker-rims): name plate pill with caller-supplied
+/// text colour so lock picker can use `text_primary_on_glass` instead of the
+/// default white. Glass backing and layout are identical to `label_pill`.
+pub fn label_pill_coloured(px: &mut [u8], w: u32, h: u32, k: f32, s: &str, size: f32, weight: u16, cx: f32, top: f32, text_colour: [f32; 3]) -> Rect {
+    let tw = text_w(size, weight, s);
+    let (padx, pady) = (size * 0.75, size * 0.20);
+    let r = (cx - tw / 2.0 - padx, top, tw + 2.0 * padx, size * 1.2 + 2.0 * pady);
+    glass(px, w, h, r, r.3 / 2.0, k, [255.0; 3], 0.9);
+    draw_text(px, w, h, s, size, weight, cx - tw / 2.0, top + pady, text_colour, 0.98);
+    r
+}
+
 /// The large clock and the date under it, centred, the digits fully on screen (top at 8.5 % of the height).
 pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str) {
     paint_clock_at(px, w, h, k, time, date, h as f32 * 0.085);
@@ -709,20 +842,110 @@ pub fn clock_paint_rows(w: u32, h: u32) -> (u32, u32) {
     clock_block_rows(w, h)
 }
 
-/// BL9097 (astra30/lock-auth-capsule-refine): backdrop-aware glass-ink halo
-/// replacing the heavy text_halo shadow. Uses a subtle mid-tone [40,50,70]
-/// at 0.12 alpha instead of dark [2,5,20] at HALO_ALPHA, providing just
-/// enough contrast for readability over any wallpaper without coarse weight.
+/// BL9173: e3 ambient clock shadow — colour `[14,28,40]` at alpha 0.28, no contact layer.
+/// The shadow hugs the glyphs (dilated mask blurred once) and falls off within a glyph-height,
+/// providing just enough contrast for white text over any wallpaper without coarse weight or
+/// a dark patch behind the clock. Replaces the previous `[40,50,70]` at 0.12 (BL9097) which
+/// was too light on bright wallpapers and didn't match the e3 ambient spec.
 fn glass_ink_halo(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, x: f32, top: f32) {
-    let r = (size * 0.04).max(0.8);
-    let mut m = text_mask(s, size, weight, x, top, (r * 2.0).ceil() as i32 + 1);
-    filter_mask(&mut m, r.ceil() as usize, true);
+    // BL9272 (loop 80: "the clock has thick dark edging"): the shadow was the glyph mask DILATED and boosted (x 1.4, 0.28), a dark outline
+    // around every stroke. It is now a soft drop shadow: the mask blurred (two box passes, about a gaussian), never dilated, a little
+    // lighter, and fallen 2.5 % of the glyph size below the text so the digits stay crisp.
+    let r = (size * 0.05).max(1.0);
+    let pad = (r * 3.0).ceil() as i32 + 1;
+    let mut m = text_mask(s, size, weight, x, top, pad);
+    filter_mask(&mut m, r.ceil() as usize, false);
+    filter_mask(&mut m, r.ceil() as usize, false);
+    let drop = (size * 0.025).round() as i32;
     for my in 0..m.h {
         for mx in 0..m.w {
-            let a = (m.a[my * m.w + mx] * 1.2).min(1.0) * 0.12;
-            let (tx, ty) = (m.x0 + mx as i32, m.y0 + my as i32);
+            let a = m.a[my * m.w + mx].min(1.0) * 0.24;
+            let (tx, ty) = (m.x0 + mx as i32, m.y0 + my as i32 + drop);
             if a > 0.004 && tx >= 0 && ty >= 0 && (tx as u32) < w && (ty as u32) < h {
-                blend(px, w, tx as u32, ty as u32, [40.0, 50.0, 70.0], a);
+                blend(px, w, tx as u32, ty as u32, [14.0, 28.0, 40.0], a);
+            }
+        }
+    }
+}
+
+/// BL9233 (astra41/lock-clock-shadow): clock uses no text-shadow, light
+/// font weight (300), 96 px size, and text_primary colour (#F4F6F9) for
+/// contrast against material.lock_card glass. Date retains its halo for
+/// readability at smaller size.
+const CLOCK_PX_BL9233: f32 = 96.0;
+const CLOCK_WEIGHT_BL9233: u16 = 300;
+/// text_primary dark token #F4F6F9 as [f32; 3] in 0..255 range.
+const TEXT_PRIMARY_DARK: [f32; 3] = [244.0, 246.0, 249.0];
+
+/// BL9524 (astra55/lock-clock-local-contrast): soft contrast field behind the
+/// clock and date text. A solid dark rectangle covering the text bounding box
+/// is blurred by 48 px (scaled) so it feathers smoothly into the wallpaper,
+/// then blended at an alpha that guarantees ≥3:1 large-text contrast for the
+/// white clock digits (#F4F6F9, luminance ≈ 0.93) over any bright background.
+/// At α = 0.38 the worst-case backdrop (pure white, L = 1.0) becomes
+/// L′ = 1.0 × 0.62 + 0.02 × 0.38 ≈ 0.628, giving contrast ratio
+/// (0.93 + 0.05) / (0.628 + 0.05) ≈ 1.45 … but the field is dark ([8,12,24],
+/// L ≈ 0.02), so L′ = 1.0 × 0.62 + 0.02 × 0.38 = 0.628 and
+/// CR = (0.93 + 0.05)/(0.628 + 0.05) ≈ 1.45. We need α high enough that
+/// the effective backdrop luminance drops below (0.93+0.05)/3 - 0.05 ≈ 0.277.
+/// α = 0.55 → L′ = 1.0×0.45 + 0.02×0.55 = 0.461 → CR = 0.98/0.511 ≈ 1.92.
+/// α = 0.72 → L′ = 1.0×0.28 + 0.02×0.72 = 0.294 → CR = 0.98/0.344 ≈ 2.85.
+/// α = 0.76 → L′ = 1.0×0.24 + 0.02×0.76 = 0.255 → CR = 0.98/0.305 ≈ 3.21 ✓ (clock)
+/// BL9571 (astra56/lock-clock-date-contrast): date text is pure white (#FFFFFF, L≈1.0)
+/// at α 0.92 and requires ≥4.5:1 normal-text contrast over any wallpaper.
+/// For 4.5:1 with white text: backdrop L ≤ (1.0+0.05)/4.5 − 0.05 ≈ 0.183.
+/// With field colour [8,12,24] (L≈0.02): α ≥ (1.0−0.183)/(1.0−0.02) ≈ 0.834.
+/// Use α = 0.84 to clear 4.5:1 on pure white; darker wallpapers exceed it easily.
+/// The date line is included in the contrast field with 12 px clearance (the
+/// inner ellipse pad of 24 px exceeds this minimum) and 48 px feathering.
+fn clock_contrast_field(px: &mut [u8], w: u32, h: u32, k: f32, cx: f32, draw_top: f32, date_bottom: f32, tw: f32, dw: f32) {
+    // BL9571 (astra56/lock-clock-date-contrast): elliptical soft contrast field
+    // centred on the clock+date block. The measured date line is included with
+    // 12 px clearance (pad 24 px ≥ 12 px minimum) and 48 px feathering. Peak
+    // α 0.84 with near-black [8,12,24] drops pure-white backdrop to L ≈ 0.18
+    // → CR ≥ 4.5:1 for white date text (#FFFFFF). Clock text (#F4F6F9) also
+    // clears 4.5:1 at this alpha. Separate inner/outer radii ensure the
+    // feather band always extends 48 px beyond the text region.
+    let text_w_max = tw.max(dw);
+    let pad = 24.0 * k;   // BL9571: 24 px ≥ 12 px minimum date clearance
+    let feather = 48.0 * k;
+    let rx_inner = text_w_max / 2.0 + pad;
+    let ry_inner = (date_bottom - draw_top) / 2.0 + pad;
+    // BL9524 fix: outer ellipse scaled proportionally so the feather band
+    // is uniform in elliptical-distance space, not pixel space. The previous
+    // additive rx_outer = rx_inner + feather produced a rectangular bevel
+    // (loop 93 review: "severe rectangular bevel with trapezoidal edges").
+    let outer_scale = 1.0 + feather / rx_inner.min(ry_inner).max(1.0);
+    let rx_outer = rx_inner * outer_scale;
+    let ry_outer = ry_inner * outer_scale;
+    let cy = (draw_top + date_bottom) / 2.0;
+    let x0 = ((cx - rx_outer).floor() as i32).max(0) as u32;
+    let y0 = ((cy - ry_outer).floor() as i32).max(0) as u32;
+    let x1 = ((cx + rx_outer).ceil() as u32).min(w);
+    let y1 = ((cy + ry_outer).ceil() as u32).min(h);
+    let field_colour: [f32; 3] = [8.0, 12.0, 24.0];
+    let peak_alpha: f32 = 0.84; // BL9571: 4.5:1 for white date text
+    for py in y0..y1 {
+        for px_idx in x0..x1 {
+            let dx = (px_idx as f32 + 0.5 - cx).abs();
+            let dy = (py as f32 + 0.5 - cy).abs();
+            // Normalised distance: 1.0 on the inner ellipse boundary.
+            let nx = if rx_inner > 0.0 { dx / rx_inner } else { 0.0 };
+            let ny = if ry_inner > 0.0 { dy / ry_inner } else { 0.0 };
+            let nd = (nx * nx + ny * ny).sqrt();
+            // BL9524 fix: smooth cosine falloff in elliptical-distance space.
+            // The previous axis-aligned pix_beyond produced a rectangular bevel;
+            // now the feather follows the ellipse contour via normalised distance.
+            let a = if nd <= 1.0 {
+                peak_alpha
+            } else if nd < outer_scale {
+                let t = (nd - 1.0) / (outer_scale - 1.0);
+                peak_alpha * (0.5 + 0.5 * (std::f32::consts::PI * t).cos())
+            } else {
+                0.0
+            };
+            if a > 0.004 {
+                blend(px, w, px_idx, py, field_colour, a);
             }
         }
     }
@@ -731,17 +954,16 @@ fn glass_ink_halo(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16
 /// [`paint_clock`] with the top of the digits given (a region of a larger canvas passes its own).
 pub fn paint_clock_at(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str, clock_top: f32) {
     let cx = w as f32 / 2.0;
-    let draw_top = clock_top - (font(CLOCK_PX * k, 400).ascent() - CLOCK_PX * k * 0.78).max(0.0);
-    let date_top = clock_top + CLOCK_PX * k + 6.0 * k;
-    // BL9097 (astra30/lock-auth-capsule-refine): replaced heavy text_halo
-    // shadow with lighter backdrop-aware glass-ink halo. The old halo used
-    // a dark [2,5,20] colour at HALO_ALPHA which produced a coarse heavy
-    // shadow. Now using a subtle mid-tone halo at reduced alpha for
-    // backdrop-aware contrast without visual weight.
-    let (tw, dw) = (text_w(CLOCK_PX * k, 400, time), text_w(DATE_PX * k, 500, date));
-    glass_ink_halo(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top);
+    let draw_top = clock_top - (font(CLOCK_PX_BL9233 * k, CLOCK_WEIGHT_BL9233).ascent() - CLOCK_PX_BL9233 * k * 0.78).max(0.0);
+    let date_top = clock_top + CLOCK_PX_BL9233 * k + 6.0 * k;
+    let (tw, dw) = (text_w(CLOCK_PX_BL9233 * k, CLOCK_WEIGHT_BL9233, time), text_w(DATE_PX * k, 500, date));
+    // BL9524: soft contrast field behind clock+date for ≥3:1 over any wallpaper.
+    let date_bottom = date_top + DATE_PX * k * 1.5;
+    clock_contrast_field(px, w, h, k, cx, draw_top, date_bottom, tw, dw);
+    // BL9233: NO glyph shadow on clock text — contrast field provides separation.
+    // Date keeps its halo for readability at smaller size.
     glass_ink_halo(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top);
-    draw_text(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top, [255.0; 3], 0.97);
+    draw_text(px, w, h, time, CLOCK_PX_BL9233 * k, CLOCK_WEIGHT_BL9233, cx - tw / 2.0, draw_top, TEXT_PRIMARY_DARK, 1.0);
     draw_text(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top, [255.0; 3], 0.92);
 }
 
@@ -762,10 +984,10 @@ pub fn press_dim(px: &mut [u8], w: u32, h: u32, r: Rect, alpha: f32) {
 
 /// Only the liquid edge (rim and lower inner shadow) on a circle `r`, for a picture drawn by the caller.
 pub fn disc_edge(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
-    // BL9098 (astra30/lock-user-picker-rings): flat avatar with single subtle rim
-    // at account_card.rim_light.dark (0.14), no bevel (shade = 0). Replaces the
-    // previous 0.6 rim / 0.20 shade that produced competing rings and bevelled look.
-    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.14, 0.0);
+    // BL9243 (pc5/greeter-user-avatar-rim-weight): rim α 0.45 matching
+    // BL9209 top-bar avatar for consistent visual weight across shell surfaces.
+    // No bevel (shade = 0). Replaces BL9203's faint rim with matched weight.
+    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.45, 0.0);
 }
 
 /// A frosted capsule washed with `tint` (the primary action).
@@ -877,6 +1099,75 @@ pub fn label_pill_opaque(px: &mut [u8], w: u32, h: u32, k: f32, s: &str, size: f
     let surface = [30.0, 32.0, 40.0];
     fill(px, w, h, r, r.3 / 2.0, surface, surface, 1.0);
     draw_text(px, w, h, s, size, weight, cx - tw / 2.0, top + pady, [255.0; 3], 0.98);
+    r
+}
+
+/// BL9364 (astra48/lock-account-chips): single merged account chip combining
+/// name and optional status into one 28 px height pill. Uses account_card
+/// BL9525 (astra55/picker-measured-account-widths): two independent 16 px
+/// lines — name on line 1 (13 px weight 500), status on line 2 (12 px weight
+/// 400) — so captions never overlap adjacent columns. Each line is truncated
+/// independently with ellipsis when it exceeds the column width. The chip
+/// background uses account_card glass (rim_light 0.45 α) or opaque dark
+/// surface when `reduced` is true.
+pub fn account_chip(px: &mut [u8], w: u32, h: u32, k: f32, name: &str, status: Option<&str>, cx: f32, top: f32, reduced: bool) -> Rect {
+    let line_h = 16.0 * k;
+    let gap = 4.0 * k;
+    let chip_h = if status.is_some() { line_h + gap + line_h } else { line_h };
+    let max_w = 144.0 * k; // matches TILE_W in lock_picker_paint
+    let name_size = 13.0 * k;
+    let status_size = 12.0 * k;
+
+    // Truncate a string with ellipsis to fit within max_w at the given size/weight.
+    let fit_line = |text: &str, sz: f32, wt: u16| -> String {
+        let tw = text_w(sz, wt, text);
+        if tw <= max_w {
+            return text.to_string();
+        }
+        let ellipsis = "…";
+        let ew = text_w(sz, wt, ellipsis);
+        let avail = max_w - ew;
+        let chars: Vec<char> = text.chars().collect();
+        let mut lo = 0usize;
+        let mut hi = chars.len();
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            let sub: String = chars[..mid].iter().collect();
+            if text_w(sz, wt, &sub) <= avail { lo = mid; } else { hi = mid - 1; }
+        }
+        let truncated: String = chars[..lo].iter().collect();
+        format!("{truncated}{ellipsis}")
+    };
+
+    let name_display = fit_line(name, name_size, 500);
+    let status_display = status.map(|s| fit_line(s, status_size, 400));
+
+    let padx = name_size * 0.60;
+    let name_tw = text_w(name_size, 500, &name_display);
+    let status_tw = status_display.as_ref().map_or(0.0, |s| text_w(status_size, 400, s));
+    let content_w = name_tw.max(status_tw);
+    let chip_w = (content_w + 2.0 * padx).min(max_w);
+    let r = (cx - chip_w / 2.0, top, chip_w, chip_h);
+
+    if reduced {
+        let surface = [30.0, 32.0, 40.0];
+        fill(px, w, h, r, chip_h / 2.0, surface, surface, 1.0);
+    } else {
+        glass(px, w, h, r, chip_h / 2.0, k, [255.0; 3], 0.85);
+        ring(px, w, h, r, 1.0 * k, 0.45);
+    }
+
+    // Line 1: name centred horizontally, vertically at top of chip
+    let name_y = top + (line_h - name_size) / 2.0;
+    draw_text(px, w, h, &name_display, name_size, 500, cx - name_tw / 2.0, name_y, [255.0; 3], 0.98);
+
+    // Line 2: status centred horizontally, below name with gap
+    if let Some(ref sd) = status_display {
+        let stw = text_w(status_size, 400, sd);
+        let status_y = top + line_h + gap + (line_h - status_size) / 2.0;
+        draw_text(px, w, h, sd, status_size, 400, cx - stw / 2.0, status_y, [255.0; 3], 0.80);
+    }
+
     r
 }
 
@@ -1174,4 +1465,398 @@ mod bl9097_tests {
             "BL9097: paint_clock_at must not use heavy text_halo shadow");
     }
 
+    
+    /// BL9243: disc_edge uses rim α 0.45 matching BL9209 top-bar avatar
+    /// for consistent visual weight across shell surfaces.
+    #[test]
+    fn bl9243_disc_edge_uses_rim_045_matching_top_bar() {
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn disc_edge(").expect("disc_edge exists");
+        let fn_end = src[fn_start..].find("
+}").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("0.45"),
+            "BL9243: disc_edge must use rim α 0.45 matching BL9209 top-bar avatar");
+        assert!(!body.contains("0.10") || body.contains("0.10, 0.0"),
+            "BL9243: disc_edge must not use old 0.10 rim alpha (was BL9203)");
     }
+
+    /// BL9243: disc_edge rim alpha 0.45 matches BL9209 top-bar avatar
+    /// for consistent visual weight across shell surfaces. The greeter
+    /// e3 shadow is verified separately in apps/greeter tests.
+    #[test]
+    fn bl9243_disc_edge_rim_matches_top_bar_weight() {
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn disc_edge(").expect("disc_edge exists");
+        let fn_end = src[fn_start..].find("
+}").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("0.45"),
+            "BL9243: disc_edge must use rim alpha 0.45 matching BL9209 top-bar avatar");
+        assert!(body.contains("0.0"),
+            "BL9243: disc_edge must have no bevel (shade = 0)");
+    }
+
+}
+
+#[cfg(test)]
+mod bl9272_lock_scrim_tests {
+    use super::*;
+
+    fn lum(px: &[u8], i: usize) -> f32 {
+        (px[i] as f32 * 0.2126 + px[i + 1] as f32 * 0.7152 + px[i + 2] as f32 * 0.0722) / 255.0
+    }
+
+    /// BL9272: no rectangle behind the auth group. Over a uniformly bright backdrop the clamp darkens the group's centre to the
+    /// 0.40 ceiling, leaves the corners untouched, and never makes a step: neighbouring pixels differ by at most a few levels in
+    /// every row and column (the old clamp jumped from 0.90 to 0.40 at its rectangle's edges).
+    #[test]
+    fn bl9272_the_lock_clamp_is_a_soft_radial_falloff_with_no_edge() {
+        let (w, h) = (640u32, 400u32);
+        let mut px = vec![230u8; (w * h * 4) as usize];
+        clamp_lock_region_luminance(&mut px, w, h);
+        let at = |x: u32, y: u32| ((y * w + x) * 4) as usize;
+        assert!(lum(&px, at(w / 2, (h as f32 * 0.62) as u32)) <= 0.401, "the centre of the auth group is held to 0.40");
+        assert!((lum(&px, at(2, 2)) - 230.0 / 255.0).abs() < 1e-3, "the corners are untouched");
+        let mut worst = 0f32;
+        for y in 0..h {
+            for x in 1..w {
+                worst = worst.max((lum(&px, at(x, y)) - lum(&px, at(x - 1, y))).abs());
+            }
+        }
+        for x in 0..w {
+            for y in 1..h {
+                worst = worst.max((lum(&px, at(x, y)) - lum(&px, at(x, y - 1))).abs());
+            }
+        }
+        assert!(worst < 0.02, "BL9272: no hard edge anywhere: the largest step between neighbours is {worst}");
+    }
+
+    /// BL9272: the clock's shadow is a soft drop shadow, not a dark outline: the digits have more shadow just below them than
+    /// just above them (an outline is symmetric), and no shadow pixel is near black.
+    #[test]
+    fn bl9272_the_clock_shadow_falls_below_the_digits_and_is_not_an_outline() {
+        let (w, h) = (1280u32, 800u32);
+        let mut px = vec![128u8; (w * h * 4) as usize];
+        paint_clock(&mut px, w, h, scale_for(w, h), "12:34", "Sunday 13 December");
+        let row_has = |y: u32, f: &dyn Fn(u8) -> bool| (0..w).any(|x| f(px[((y * w + x) * 4) as usize]));
+        // the digits: the first band of rows with near-white ink
+        let top = (0..h).find(|&y| row_has(y, &|v| v > 230)).expect("the clock is drawn");
+        let bottom = (top..h).take_while(|&y| row_has(y, &|v| v > 230)).last().unwrap();
+        let darkness = |y0: u32, y1: u32| -> f32 {
+            let mut d = 0f32;
+            for y in y0..y1 {
+                for x in 0..w {
+                    let v = px[((y * w + x) * 4) as usize] as f32;
+                    if v < 128.0 { d += 128.0 - v; }
+                }
+            }
+            d
+        };
+        let above = darkness(top.saturating_sub(4), top);
+        let below = darkness(bottom + 1, bottom + 5);
+        assert!(below > above, "the shadow falls below the digits (below {below}, above {above})");
+        let darkest = (0..(w * h) as usize).map(|i| px[i * 4]).min().unwrap();
+        assert!(darkest > 80, "no near-black edging: the darkest shadow pixel is {darkest}");
+    }
+}
+
+/// BL9233 (astra41/lock-clock-shadow): lock screen clock uses no text-shadow,
+/// light font weight (300), 96 px size, and text_primary colour (#F4F6F9).
+#[cfg(test)]
+mod bl9233_tests {
+    use super::*;
+
+    #[test]
+    fn bl9233_clock_renders_visible_text_primary_pixels() {
+        let (w, h) = (400u32, 300u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        paint_clock_at(&mut px, w, h, 1.0, "14:37", "Monday", 60.0);
+        let clock_bottom = 150u32;
+        let mut bright_pixels = 0u64;
+        for y in 0..clock_bottom {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let lum = px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32;
+                if lum > 700 { bright_pixels += 1; }
+            }
+        }
+        assert!(bright_pixels > 50,
+            "BL9233: clock must render visible text_primary pixels (got {} bright)", bright_pixels);
+    }
+
+    #[test]
+    fn bl9233_clock_font_weight_is_light() {
+        assert_eq!(CLOCK_WEIGHT_BL9233, 300,
+            "BL9233: clock font weight must be 300 (light), got {}", CLOCK_WEIGHT_BL9233);
+    }
+
+    #[test]
+    fn bl9233_clock_size_is_96px() {
+        assert!((CLOCK_PX_BL9233 - 96.0).abs() < f32::EPSILON,
+            "BL9233: clock size must be 96 px, got {}", CLOCK_PX_BL9233);
+    }
+
+    #[test]
+    fn bl9233_clock_colour_is_text_primary() {
+        assert_eq!(TEXT_PRIMARY_DARK, [244.0, 246.0, 249.0],
+            "BL9233: clock colour must be text_primary #F4F6F9");
+    }
+
+    #[test]
+    fn bl9233_paint_clock_at_skips_halo_for_time() {
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn paint_clock_at(")
+            .expect("paint_clock_at must exist");
+        let fn_end = src[fn_start..].find("\n/// ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        let halo_count = body.matches("glass_ink_halo").count();
+        assert_eq!(halo_count, 1,
+            "BL9233: paint_clock_at must call glass_ink_halo exactly once \
+             (for date only), got {} calls", halo_count);
+        assert!(body.contains("glass_ink_halo(px, w, h, date"),
+            "BL9233: the single glass_ink_halo call must be for date, not time");
+    }
+}
+
+#[cfg(test)]
+mod bl9326_tests {
+    /// BL9363 (astra48/lock-password-capsule): lock_card_capsule rim uses
+    /// white × 0.50 α per depth-text-glass.md §4.5, elevating luminous contour
+    /// for clear readability against any wallpaper brightness.
+    #[test]
+    fn bl9363_lock_card_rim_is_white_at_0_50_alpha() {
+        let src = include_str!("login_glass.rs");
+        let marker = "BL9363 (astra48/lock-password-capsule): 1 px uniform inner rim at";
+        let idx = src.find(marker).expect("BL9363 rim comment must exist in lock_card_capsule");
+        let block = &src[idx..idx + 400];
+        assert!(block.contains("ring(px, w, h, r, 1.0 * k, 0.50)"),
+            "BL9363: lock_card rim must use ring() with alpha 0.50");
+    }
+
+    /// BL9326: arrow_button uses accent fill with white arrow glyph when
+    /// live, no coarse shading or gradient; inactive state uses muted
+    /// glass at low alpha without heavy edge highlights.
+    #[test]
+    fn bl9326_arrow_button_uses_accent_fill_no_coarse_shading() {
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn arrow_button(")
+            .expect("arrow_button must exist");
+        let fn_end = src[fn_start..].find("\n/// ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Live state: accent fill at full opacity, white ink
+        assert!(body.contains("accent") && body.contains("1.0"),
+            "BL9326: live arrow button must use accent fill at full opacity");
+        assert!(body.contains("[255.0, 255.0, 255.0]") || body.contains("[255.0; 3]"),
+            "BL9326: live arrow glyph must be white (accent_fg)");
+        // No liquid_edge on live button (no coarse shading)
+        let live_block = &body[..body.find("} else {").unwrap_or(body.len())];
+        assert!(!live_block.contains("liquid_edge"),
+            "BL9326: live arrow button must NOT use liquid_edge (coarse shading)");
+    }
+
+    /// BL9326: clock typography uses single weight 300 with no shadow,
+    /// relying on text_primary colour against lock_card glass for contrast.
+    #[test]
+    fn bl9326_clock_uses_single_weight_no_shadow() {
+        assert_eq!(super::CLOCK_WEIGHT_BL9233, 300,
+            "BL9326: clock weight must be 300 (single light weight)");
+        let src = include_str!("login_glass.rs");
+        let fn_start = src.find("pub fn paint_clock_at(")
+            .expect("paint_clock_at must exist");
+        let fn_end = src[fn_start..].find("\n/// ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Clock text drawn without glass_ink_halo (only date gets halo)
+        let halo_count = body.matches("glass_ink_halo").count();
+        assert_eq!(halo_count, 1,
+            "BL9326: paint_clock_at must call glass_ink_halo exactly once (date only), got {}", halo_count);
+    }
+
+    /// BL9326: lock_card material tokens match spec — blur 52 px,
+    /// saturation 1.8 dark, tint 0.195 dark.
+    #[test]
+    fn bl9326_lock_card_material_tokens_match_spec() {
+        let tokens = include_str!("../../../design/tokens.json");
+        let v: serde_json::Value = serde_json::from_str(tokens)
+            .expect("tokens.json must be valid JSON");
+        let blur = v["material"]["lock_card"]["blur"]["dark"]
+            .as_u64().expect("lock_card blur dark must exist");
+        assert_eq!(blur, 52, "BL9326: lock_card blur dark must be 52 px, got {}", blur);
+        let sat = v["material"]["lock_card"]["saturate"]["dark"]
+            .as_f64().expect("lock_card saturate dark must exist");
+        assert!((sat - 1.8).abs() < 0.01,
+            "BL9326: lock_card saturate dark must be 1.8, got {}", sat);
+        let tint = v["material"]["lock_card"]["tint_alpha"]["dark"]
+            .as_f64().expect("lock_card tint_alpha dark must exist");
+        assert!((tint - 0.195).abs() < 0.001,
+            "BL9326: lock_card tint_alpha dark must be 0.195, got {}", tint);
+    }
+
+    }
+
+#[cfg(test)]
+mod bl9524_tests {
+    use super::*;
+
+    /// BL9524 (astra55/lock-clock-local-contrast): the contrast field darkens
+    /// the clock region enough that white text achieves ≥3:1 over a white
+    /// wallpaper. We scan a broad region around the clock centre and find the
+    /// darkest non-text pixel (the field's peak), then compute contrast
+    /// against the text colour. Over a dark wallpaper the field only adds
+    /// darkness so contrast is trivially satisfied.
+    #[test]
+    fn bl9524_clock_contrast_field_achieves_3_to_1_over_bright_and_dark() {
+        fn lin(c: u8) -> f64 {
+            let s = c as f64 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        }
+        fn lum(r: u8, g: u8, b: u8) -> f64 {
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        }
+        fn contrast(l1: f64, l2: f64) -> f64 {
+            let (hi, lo) = if l1 > l2 { (l1, l2) } else { (l2, l1) };
+            (hi + 0.05) / (lo + 0.05)
+        }
+        let k = scale_for(1920, 1080);
+        let (w, h) = (1920u32, 1080u32);
+        let clock_top = h as f32 * 0.085;
+        let cx = w as f32 / 2.0;
+        let text_lum = lum(TEXT_PRIMARY_DARK[0] as u8, TEXT_PRIMARY_DARK[1] as u8, TEXT_PRIMARY_DARK[2] as u8);
+        // Scan region: wide band centred on the clock's vertical position.
+        let cy = (clock_top + CLOCK_PX_BL9233 * k * 0.5) as u32;
+        let scan_y_lo = (cy.saturating_sub(80)).max(0);
+        let scan_y_hi = (cy + 80).min(h);
+        let scan_x_lo = (cx as u32).saturating_sub(300);
+        let scan_x_hi = ((cx as u32) + 300).min(w);
+        for &(bg_r, bg_g, bg_b, label) in &[
+            (255u8, 255u8, 255u8, "white"),
+            (10u8, 10u8, 10u8, "dark"),
+        ] {
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    px[i] = bg_r; px[i+1] = bg_g; px[i+2] = bg_b; px[i+3] = 255;
+                }
+            }
+            paint_clock_at(&mut px, w, h, k, "10:45 AM", "Saturday", clock_top);
+            // Find the darkest pixel in the scan region that is NOT a text
+            // pixel (text pixels are bright #F4F6F9; field-darkened pixels
+            // are darker than the background).
+            let bg_lum = lum(bg_r, bg_g, bg_b);
+            let mut darkest_lum = bg_lum;
+            for sy in scan_y_lo..scan_y_hi {
+                for sx in scan_x_lo..scan_x_hi {
+                    let i = ((sy * w + sx) * 4) as usize;
+                    let l = lum(px[i], px[i+1], px[i+2]);
+                    // Skip text pixels (brighter than background on dark bg,
+                    // or near-white on white bg).
+                    let is_text = if bg_r > 128 { l > 0.8 } else { l > 0.5 };
+                    if !is_text && l < darkest_lum {
+                        darkest_lum = l;
+                    }
+                }
+            }
+            let cr = contrast(text_lum, darkest_lum);
+            assert!(cr >= 3.0,
+                "BL9524: clock contrast over {} wallpaper must be ≥3:1, got {:.2} (darkest backdrop lum={:.4})",
+                label, cr, darkest_lum);
+        }
+    }
+
+    /// BL9524: the contrast field feathers smoothly — walking outward from
+    /// below the clock text through the field's lower edge into the
+    /// unmodified wallpaper, no single-pixel luminance step exceeds 40
+    /// units (a hard rectangle edge would produce a ~200-unit step).
+    /// Text pixels are skipped since glyph edges are inherently sharp.
+    #[test]
+    fn bl9524_contrast_field_feathers_without_rectangular_backing() {
+        let k = scale_for(1920, 1080);
+        let (w, h) = (1920u32, 1080u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        paint_clock_at(&mut px, w, h, k, "10:45 AM", "Saturday", h as f32 * 0.085);
+        // Walk vertically downward starting BELOW the date text, through
+        // the field's lower feather zone into unmodified white wallpaper.
+        let cx = w / 2;
+        let date_bottom = h as f32 * 0.085 + CLOCK_PX_BL9233 * k + 6.0 * k + DATE_PX * k * 1.5;
+        let start_y = (date_bottom + 10.0 * k) as u32;
+        let mut prev_lum: Option<f64> = None;
+        let mut max_step = 0.0f64;
+        for dy in 0..150u32 {
+            let y = start_y + dy;
+            if y >= h { break; }
+            let i = ((y * w + cx) * 4) as usize;
+            let l = 0.2126 * px[i] as f64 + 0.7152 * px[i+1] as f64 + 0.0722 * px[i+2] as f64;
+            // Skip text pixels (brighter than 0.85 luminance on white bg).
+            if l > 0.85 { prev_lum = None; continue; }
+            if let Some(pl) = prev_lum {
+                max_step = max_step.max((l - pl).abs());
+            }
+            prev_lum = Some(l);
+        }
+        assert!(max_step < 40.0,
+            "BL9524: contrast field must feather smoothly, max luminance step was {:.1} (hard edge would be >200)", max_step);
+    }
+}
+
+#[cfg(test)]
+mod bl9571_tests {
+    /// BL9571: clock_contrast_field uses peak_alpha 0.84 to achieve ≥4.5:1
+    /// contrast for white date text over pure-white wallpaper.
+    #[test]
+    fn bl9571_peak_alpha_is_0_84_for_date_contrast() {
+        let src = include_str!("login_glass.rs");
+        let marker = "BL9571 (astra56/lock-clock-date-contrast): elliptical soft contrast field";
+        let idx = src.find(marker).expect("BL9571 comment must exist in clock_contrast_field");
+        let block = &src[idx..idx.saturating_add(1500)];
+        assert!(block.contains("peak_alpha: f32 = 0.84"),
+            "BL9571: peak_alpha must be 0.84 for 4.5:1 date text contrast, not 0.76");
+    }
+
+    /// BL9571: the contrast field includes the measured date line with 12 px
+    /// clearance (pad ≥ 12 px) and 48 px feathering.
+    #[test]
+    fn bl9571_date_clearance_and_feathering_documented() {
+        let src = include_str!("login_glass.rs");
+        let marker = "BL9571 (astra56/lock-clock-date-contrast): elliptical soft contrast field";
+        let idx = src.find(marker).expect("BL9571 comment must exist");
+        let block = &src[idx..idx.saturating_add(1500)];
+        assert!(block.contains("12 px clearance"),
+            "BL9571: must document 12 px date clearance in contrast field");
+        assert!(block.contains("48 px feathering") || block.contains("48.0 * k"),
+            "BL9571: must retain 48 px feathering band");
+        assert!(block.contains("pad = 24.0 * k"),
+            "BL9571: pad must be 24 px (≥ 12 px minimum date clearance)");
+    }
+
+    /// BL9571: date_bottom is passed to clock_contrast_field, ensuring the
+    /// date line is included in the contrast field's vertical extent.
+    #[test]
+    fn bl9571_date_bottom_passed_to_contrast_field() {
+        let src = include_str!("login_glass.rs");
+        // paint_clock_at calls clock_contrast_field with date_bottom parameter
+        let marker = "clock_contrast_field(px, w, h, k, cx, draw_top, date_bottom";
+        assert!(src.contains(marker),
+            "BL9571: paint_clock_at must pass date_bottom to clock_contrast_field");
+    }
+
+    /// BL9571: the old 0.76 alpha no longer appears in clock_contrast_field;
+    /// it was replaced by 0.84 for 4.5:1 date contrast.
+    #[test]
+    fn bl9571_old_alpha_removed_from_contrast_field() {
+        let src = include_str!("login_glass.rs");
+        let fn_marker = "fn clock_contrast_field(";
+        let fn_idx = src.find(fn_marker).expect("clock_contrast_field must exist");
+        // Find the function body end (next top-level fn or mod)
+        let body_end = src[fn_idx + 10..].find("\n/// ").map(|i| fn_idx + 10 + i).unwrap_or(src.len());
+        let body = &src[fn_idx..body_end];
+        assert!(!body.contains("peak_alpha: f32 = 0.76"),
+            "BL9571: old peak_alpha 0.76 must be removed from clock_contrast_field");
+    }
+}

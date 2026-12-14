@@ -123,8 +123,11 @@ pub const CARD_TINT_LIGHT: [u8; 3] = [240, 242, 246];
 /// The shared BACKING_CARD constant below is kept for backward compatibility
 /// with non-card surfaces that previously used it; draw_card() uses
 /// CARD_TINT_ALPHA instead.
-pub const CARD_TINT_ALPHA_DARK: f32 = 0.42;
-pub const CARD_TINT_ALPHA_LIGHT: f32 = 0.48;
+// BL9387 (astra49/files-content-veil): corrected to 0.30/0.38 per card-glass.md
+// §1.1 (was 0.42/0.48 which produced a heavy grey veil suppressing saturation
+// and wallpaper colour transmission through card surfaces).
+pub const CARD_TINT_ALPHA_DARK: f32 = 0.30;
+pub const CARD_TINT_ALPHA_LIGHT: f32 = 0.38;
 /// BL4443: the backing alpha per use, the same in both looks (design): a card, a band (toolbar, tab strip, header), a sidebar, dense text output
 /// (terminal, log, editor). The window root, ordinary content and empty states have none (alpha 0); a pixel gets at most one backing.
 /// BL5416: kept at 0.08 for non-card surfaces; cards use CARD_TINT_ALPHA_DARK/LIGHT.
@@ -280,5 +283,49 @@ mod tests {
         assert_eq!(window_bg(&theme, t0), base);
         let light = sankasi_ui::theme::Theme::light();
         assert_eq!(frame_fill(light.token("bg").unwrap_or(light.bg), &light, t0 + Duration::from_secs(2)), light.token("bg").unwrap_or(light.bg));
+    }
+}
+
+/// BL9387 (astra49/files-content-veil): card tint alpha corrected to 0.30/0.38
+/// per card-glass.md §1.1 so card surfaces show saturated frost with visible
+/// wallpaper hue instead of a heavy grey veil.
+mod bl9387_tests {
+    use super::*;
+
+    /// BL9387: dark-theme card tint alpha is 0.30 per card-glass.md §1.1.
+    #[test]
+    fn bl9387_card_tint_alpha_dark_is_0_30() {
+        assert!(
+            (CARD_TINT_ALPHA_DARK - 0.30).abs() < f32::EPSILON,
+            "BL9387: CARD_TINT_ALPHA_DARK must be 0.30 (was {})",
+            CARD_TINT_ALPHA_DARK
+        );
+    }
+
+    /// BL9387: light-theme card tint alpha is 0.38 per card-glass.md §1.1.
+    #[test]
+    fn bl9387_card_tint_alpha_light_is_0_38() {
+        assert!(
+            (CARD_TINT_ALPHA_LIGHT - 0.38).abs() < f32::EPSILON,
+            "BL9387: CARD_TINT_ALPHA_LIGHT must be 0.38 (was {})",
+            CARD_TINT_ALPHA_LIGHT
+        );
+    }
+
+    /// BL9387: Files main.rs must NOT paint a flat fill_rect over the content
+    /// area — the compositor's MATERIAL_CARD vibrancy region handles frosting.
+    #[test]
+    fn bl9387_no_flat_content_fill_in_files() {
+        let src = include_str!("../../../apps/files/src/main.rs");
+        // The old pattern painted glass_card_tint as an opaque rect over content
+        assert!(
+            !src.contains("buf.fill_rect(right_x, content_y, right_w as u32, content_h, right_bg)"),
+            "BL9387: Files must not paint flat fill_rect over content area"
+        );
+        // Verify the removal comment documents the fix
+        assert!(
+            src.contains("BL9387") && src.contains("removed flat fill_rect"),
+            "BL9387: content fill removal must be documented"
+        );
     }
 }

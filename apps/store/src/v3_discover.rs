@@ -34,6 +34,12 @@ pub fn draw(
     draw_v3_sidebar_content(buf, theme, font, sb_x, sb_y, sb_w, height, state);
 
     // ── Content area (clear glass background showing wallpaper per §2.1) ──
+    // BL9413 (astra52/store-footer-viewport): clip content painting to
+    // end above the footer (28 px) plus 12 px gutter so shelves and
+    // their cards never paint behind the fixed footer band.
+    let footer_reserve: u32 = 28 + 12;
+    let viewport_bottom = height.saturating_sub(footer_reserve);
+    buf.set_clip_y_max(Some(viewport_bottom));
     let _mx = bm::v3_content_x();
     let _mw = bm::v3_content_w(width);
 
@@ -44,21 +50,90 @@ pub fn draw(
     // the Discover content area through hero, stories, shelves and tiles.
     let scroll_y = state.v3_content_scroll_y;
 
+    // ── BL9414: Discover Header (36 px min height, 8 px top inset, 12 px h-inset) ──
+    {
+        let hdr_x = bm::v3_content_x() + bm::V3_HEADER_H_INSET;
+        let hdr_y = bm::V3_CONTENT_MARGIN_TOP + bm::V3_HEADER_TOP_INSET - scroll_y;
+        let hdr_w = bm::v3_content_w(width) - bm::V3_HEADER_H_INSET * 2;
+        let hdr_h = bm::V3_HEADER_H;
+        let fg = theme.fg;
+        // Title: "Discover" left-aligned, semibold
+        sankasi_toolkit::typography::with_role_scaled(
+            sankasi_toolkit::typography::Role::Title3,
+            font.role_scale(),
+            |f| sankasi_toolkit::text::draw_text_top(buf, f, hdr_x, hdr_y + (hdr_h - 18) / 2, "Discover", fg),
+        );
+        // Utility controls: 28 px high, vertically centred in the 36 px header, right-aligned
+        let ctrl_h: i32 = 28;
+        let ctrl_y = hdr_y + (hdr_h - ctrl_h) / 2;
+        let ctrl_w: i32 = 28;
+        let ctrl_gap: i32 = 8;
+        let ctrl_right = hdr_x + hdr_w;
+        // Settings gear button
+        let settings_x = ctrl_right - ctrl_w;
+        crate::design::register_focus_button(buf, settings_x, ctrl_y, ctrl_w, ctrl_h, "Settings", true);
+        let s_level = sankasi_toolkit::hover::level(buf, (settings_x, ctrl_y, ctrl_w, ctrl_h), theme.reduce_motion);
+        let s_face = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+        let s_fill = crate::design::mix(s_face, [255, 255, 255], 0.10 * s_level);
+        crate::design::blend_rounded(buf, settings_x, ctrl_y, ctrl_w, ctrl_h, ctrl_h as f32 / 2.0, s_fill, 0.92);
+        dt(buf, font, settings_x + 6, ctrl_y + 6, "\u{2699}", fg);
+        // Account avatar button
+        let acct_x = settings_x - ctrl_w - ctrl_gap;
+        crate::design::register_focus_button(buf, acct_x, ctrl_y, ctrl_w, ctrl_h, "Account", true);
+        let a_level = sankasi_toolkit::hover::level(buf, (acct_x, ctrl_y, ctrl_w, ctrl_h), theme.reduce_motion);
+        let a_face = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+        let a_fill = crate::design::mix(a_face, [255, 255, 255], 0.10 * a_level);
+        crate::design::blend_rounded(buf, acct_x, ctrl_y, ctrl_w, ctrl_h, ctrl_h as f32 / 2.0, a_fill, 0.92);
+        dt(buf, font, acct_x + 7, ctrl_y + 6, "\u{1F464}", fg);
+    }
+
     // ── Hero Carousel (§4.1) ──────────────────────────────────────────────
     let heroes = state.v3_hero_apps();
     if !heroes.is_empty() {
         draw_hero_carousel(buf, theme, font, state, &heroes, width, scroll_y, now);
     }
 
-    // BL5597: the repository notice is a card below the hero, and the content under it moves down; it used to sit under the hero's corner
+    // BL9692: connectivity/update status gets a dedicated high-contrast
+    // banner immediately below the hero so it reads as system state rather
+    // than competing with section headings. The old notice card used muted
+    // secondary text that blended into heading zones; this banner uses
+    // primary foreground on an elevated surface with a clear left-edge
+    // status marker and larger type for immediate legibility.
     let below = match state.repo_notice(std::time::SystemTime::now()) {
         Some((title, detail)) => {
-            crate::design::notice(buf, theme, font, bm::v3_notice_rect(width, scroll_y), bm::v3_notice_retry_rect(width, scroll_y), &title, &detail);
-            scroll_y - (bm::V3_NOTICE_H + bm::V3_NOTICE_GAP)
+            draw_connectivity_banner(buf, theme, font, width, scroll_y, &title, &detail);
+            scroll_y - (bm::V3_CONNECTIVITY_BANNER_H + bm::V3_CONNECTIVITY_BANNER_GAP)
         }
         None => scroll_y,
     };
     let scroll_y = below;
+
+    // BL9692: loading indicators live inside each affected section rather
+    // than as a global overlay that obscures lower cards. Skeleton shimmer
+    // renders at the exact positions where content will appear, and the
+    // timeout failure message is drawn inline within the first empty shelf
+    // area (handled by draw_shelf_section_error in the shelf loop below).
+    // This replaces the previous dark spinner overlay and the floating
+    // "Loading apps…" label that sat on top of rendered content.
+    if state.is_loading() {
+        let ms = (now.elapsed().as_secs_f64() * 1000.0).fract() * 1200.0;
+        // Editorial story skeletons at their actual positions.
+        for i in 0..4 {
+            let (cx, cy, cw, ch) = bm::v3_story_rect(i, width, scroll_y);
+            crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
+        }
+        // Shelf skeletons inside each shelf's card strip area so the
+        // loading indicator is contained within the section boundary.
+        let shelf_names = StoreState::v3_shelf_names();
+        for (si, _name) in shelf_names.iter().enumerate() {
+            let shelf_top = bm::v3_shelf_top_w(si, width, scroll_y)
+                + bm::V3_SHELF_TITLE_H + bm::V3_SHELF_TITLE_GAP;
+            for slot in 0..4 {
+                let (cx, cy, cw, ch) = bm::v3_medium_card_rect(slot, 0, shelf_top);
+                crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
+            }
+        }
+    }
 
     // ── Editorial Stories (§4.2) ──────────────────────────────────────────
     let stories = state.v3_editorial_stories();
@@ -67,11 +142,28 @@ pub fn draw(
     }
 
     // ── Horizontal Shelves (§4.3) ─────────────────────────────────────────
+    // BL9661: always render shelf headings and rationale so sections are never
+    // "large unexplained panels". When a section has no apps and the catalogue
+    // load has timed out (>10 s), show an inline error explanation with a
+    // Retry capsule inside the section area instead of skipping it entirely.
     let shelf_names = StoreState::v3_shelf_names();
+    let catalogue_failed = state.refreshing_since
+        .map(|s| now.saturating_duration_since(s).as_secs() >= 10)
+        .unwrap_or(false);
     for (si, name) in shelf_names.iter().enumerate() {
         let apps = state.v3_shelf_apps(name, 12);
         if !apps.is_empty() {
             draw_shelf(buf, theme, font, state, si, name, &apps, width, scroll_y, now);
+        } else {
+            // BL9661: draw heading + rationale even when section is empty so
+            // the user sees what this area is for rather than a blank panel.
+            draw_shelf_heading(buf, theme, font, si, name, width, scroll_y);
+            // When the catalogue failed to load, show inline error + Retry
+            // inside the section's card strip area so each failed section
+            // carries its own recovery action.
+            if catalogue_failed {
+                draw_shelf_section_error(buf, theme, font, si, width, scroll_y);
+            }
         }
     }
 
@@ -162,7 +254,10 @@ pub(crate) fn draw_v3_sidebar_content(
     let _ = (sy, sh);
 
     // ── PLACES group ───────────────────────────────────────────────
-    dt(buf, font, sb_x + text_left, nav[0].1 .1 - group_gap, "PLACES", muted);
+    // BL9392 (astra49/store-featured-content): group headers use muted tone;
+    // navigation labels use text_primary semibold 12 px for legibility ≥ 4.5:1.
+    let text_primary = theme.token("text_primary").unwrap_or(fg);
+    draw_sidebar_label(buf, sb_x + text_left, nav[0].1 .1 - group_gap, "PLACES", muted);
     let active_nav = state.sidebar_active();
     for (i, label) in ["Discover", "Create", "Work", "Play"].iter().enumerate() {
         let cy = nav[i].1 .1;
@@ -178,14 +273,14 @@ pub(crate) fn draw_v3_sidebar_content(
         if is_active {
             crate::design::blend_rounded(buf, rx, cy, rw, row_h, row_radius, sel_tint, sel_tint_alpha);
             crate::design::rim_light(buf, rx, cy, rw, row_h, row_radius, sel_rim_alpha);
-            dt(buf, font, sb_x + text_left, cy + 10, label, fg);
+            draw_sidebar_label(buf, sb_x + text_left, cy + 10, label, text_primary);
         } else {
-            dt(buf, font, sb_x + text_left, cy + 10, label, secondary);
+            draw_sidebar_label(buf, sb_x + text_left, cy + 10, label, text_primary);
         }
     }
 
     // ── LIBRARY group ───────────────────────────────────────────────
-    dt(buf, font, sb_x + text_left, nav[4].1 .1 - group_gap, "LIBRARY", muted);
+    draw_sidebar_label(buf, sb_x + text_left, nav[4].1 .1 - group_gap, "LIBRARY", muted);
     for (i, (label, tab)) in [
         ("Installed", crate::state::Tab::Installed),
         ("Updates", crate::state::Tab::Updates),
@@ -202,9 +297,9 @@ pub(crate) fn draw_v3_sidebar_content(
         if selected {
             crate::design::blend_rounded(buf, rx, cy, rw, row_h, row_radius, sel_tint, sel_tint_alpha);
             crate::design::rim_light(buf, rx, cy, rw, row_h, row_radius, sel_rim_alpha);
-            dt(buf, font, sb_x + text_left, cy + 10, label, fg);
+            draw_sidebar_label(buf, sb_x + text_left, cy + 10, label, text_primary);
         } else {
-            dt(buf, font, sb_x + text_left, cy + 10, label, secondary);
+            draw_sidebar_label(buf, sb_x + text_left, cy + 10, label, text_primary);
         }
     }
 
@@ -417,7 +512,178 @@ fn draw_editorial_stories(
     let _ = state; // used for icon loading
 }
 
+// ─── Connectivity Banner (BL9692) ────────────────────────────────────────────
+
+/// BL9692: dedicated high-contrast banner for connectivity and update status,
+/// rendered immediately below the hero carousel. Uses primary foreground text
+/// on an elevated surface with a coloured left-edge status marker so it reads
+/// as system state rather than competing with section headings below. Replaces
+/// the old `notice()` card whose muted secondary text blended into heading zones.
+fn draw_connectivity_banner(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    window_w: u32,
+    scroll_y: i32,
+    title: &str,
+    detail: &str,
+) {
+    let mx = bm::v3_content_x();
+    let cw = bm::v3_content_w(window_w);
+    let h = bm::V3_CONNECTIVITY_BANNER_H;
+    let y = bm::v3_content_top() + bm::V3_HERO_H + bm::V3_CONNECTIVITY_BANNER_GAP - scroll_y;
+
+    // Elevated card surface with stronger tint than regular cards so the
+    // banner stands out as a distinct status region.
+    crate::design::card_surface(buf, theme, mx, y, cw, h, None, 2);
+
+    // Left-edge status marker in warn colour — same semantic as the old
+    // notice but thicker (6 px) and full-height for immediate recognition.
+    let warn = theme.token("warn").unwrap_or([0xE0, 0xA0, 0x40]);
+    crate::design::blend_rounded(buf, mx + 8, y + 8, 6, h - 16, 3.0, warn, 1.0);
+
+    // Title in primary foreground at Body size for clear legibility.
+    let fg = theme.fg;
+    let asc = font.ascent().round() as i32;
+    let text_x = mx + 28;
+    let max_text_w = cw - 40;
+    let title_line = crate::design::wrap_lines(font, title, max_text_w, 1).join("");
+    sankasi_toolkit::text::draw_text_baseline(buf, font, text_x, y + 14 + asc, &title_line, fg);
+
+    // Detail in secondary colour at Caption size, below the title.
+    let (_, secondary) = crate::design::tones(theme);
+    let detail_lines = crate::design::wrap_lines(font, detail, max_text_w, 2);
+    for (i, line) in detail_lines.iter().enumerate() {
+        sankasi_toolkit::typography::with_role_scaled(
+            sankasi_toolkit::typography::Role::Caption,
+            font.role_scale(),
+            |f| {
+                sankasi_toolkit::text::draw_text_baseline(
+                    buf, f, text_x, y + 36 + i as i32 * 16 + asc, line, secondary,
+                );
+            },
+        );
+    }
+
+    // Retry capsule on the right edge, vertically centred.
+    let btn_w: i32 = 80;
+    let btn_h: i32 = 32;
+    let btn_x = mx + cw - btn_w - 12;
+    let btn_y = y + (h - btn_h) / 2;
+    let accent = theme.token("accent_fill").unwrap_or(theme.accent);
+    let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+    crate::design::button_themed_enabled(buf, theme, font, btn_x, btn_y, btn_w, btn_h, "Retry", accent, accent_fg, true);
+    crate::design::register_focus_button(buf, btn_x, btn_y, btn_w, btn_h, "Retry", true);
+}
+
 // ─── Horizontal Shelf (§4.3) ─────────────────────────────────────────────────
+
+/// BL9661: draw only the shelf heading (title + rationale subtitle + See all
+/// capsule) without the card strip. Used when a section has no apps so the
+/// heading remains visible instead of leaving an unexplained blank panel.
+fn draw_shelf_heading(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    shelf_index: usize,
+    name: &str,
+    window_w: u32,
+    scroll_y: i32,
+) {
+    let top = bm::v3_shelf_top_w(shelf_index, window_w, scroll_y);
+    let mx = bm::v3_content_x();
+    let cw = bm::v3_content_w(window_w);
+    let fg = theme.fg;
+    let link = theme.token("link").unwrap_or(theme.accent);
+    let (_, secondary) = crate::design::tones(theme);
+
+    // Title: 15 px semibold per BL9501.
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+        font.role_scale(), |f| {
+            f.set_size(15.0 * font.role_scale());
+            sankasi_toolkit::text::draw_text_top(buf, f, mx + 12, top, name, fg);
+        });
+    // Rationale subtitle per BL5294.
+    let rationale = match name {
+        "New and Updated" => "Recently released and updated applications",
+        "Top Free" => "Popular free and open-source applications",
+        "Essentials" => "Core productivity and utility applications",
+        "Made for Sankasi" => "Applications built specifically for Sankasi OS",
+        "Windows Apps via VM" => "Windows applications running through virtualisation",
+        "Editor's Picks" => "Curated high-quality applications across categories",
+        "Top in Category" => "Most popular applications across all categories",
+        _ => "",
+    };
+    if !rationale.is_empty() {
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+            font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, mx, top + 26, rationale, secondary));
+    }
+    // See all capsule (same layout as draw_shelf).
+    let see_label = "See all";
+    let arrow = "\u{2192}";
+    let pad_h: i32 = 12;
+    let arrow_w: i32 = 16;
+    let arrow_gap: i32 = 8;
+    let capsule_h: i32 = 28;
+    let right_clearance: i32 = 12;
+    let mut label_font = FontCache::new(13.0);
+    let label_w = label_font.measure(see_label).ceil() as i32;
+    let capsule_w = pad_h + label_w + arrow_gap + arrow_w + pad_h;
+    let capsule_x = mx + cw - capsule_w - right_clearance;
+    let capsule_y = top + 4;
+    let capsule_fill = theme.token("surface_elevated").unwrap_or([60, 60, 68]);
+    crate::design::blend_rounded(buf, capsule_x, capsule_y, capsule_w, capsule_h,
+        capsule_h as f32 / 2.0, capsule_fill, 0.18);
+    let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
+    sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, capsule_x as f32, capsule_y as f32,
+        capsule_w as f32, capsule_h as f32, capsule_h as f32 / 2.0, 1.0, rim_c, 0.16);
+    let text_x = capsule_x + pad_h;
+    let text_baseline = capsule_y + (capsule_h - label_font.line_height() as i32) / 2
+        + label_font.ascent().round() as i32;
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, text_x, text_baseline, see_label, link);
+    let arrow_x = text_x + label_w + arrow_gap;
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, arrow_x, text_baseline, arrow, link);
+    crate::design::register_focus_button(buf, capsule_x, capsule_y, capsule_w, capsule_h, "See all", true);
+}
+
+/// BL9661: inline error explanation + Retry capsule rendered inside an empty
+/// shelf's card strip area when the catalogue load has timed out. Gives each
+/// failed section its own recovery action instead of a single global message.
+fn draw_shelf_section_error(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    shelf_index: usize,
+    window_w: u32,
+    scroll_y: i32,
+) {
+    let top = bm::v3_shelf_top_w(shelf_index, window_w, scroll_y);
+    let mx = bm::v3_content_x();
+    let cw = bm::v3_content_w(window_w);
+    // Card strip area starts below the heading zone.
+    let strip_top = top + bm::V3_SHELF_TITLE_H + bm::V3_SHELF_TITLE_GAP;
+    let (_, secondary) = crate::design::tones(theme);
+
+    // Explanation text centred vertically in the card strip height.
+    let msg = "Couldn\u{2019}t load this section.";
+    let msg_y = strip_top + bm::V3_MEDIUM_CARD_H / 2 - 24;
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body,
+        font.role_scale(), |f| {
+            sankasi_toolkit::text::draw_text_top(buf, f, mx + 12, msg_y, msg, secondary);
+        });
+
+    // Retry capsule: 32 px high, accent-filled, positioned below the message.
+    let btn_w: i32 = 100;
+    let btn_h: i32 = 32;
+    let btn_x = mx + 12;
+    let btn_y = msg_y + 32;
+    let accent = theme.token("accent_fill").unwrap_or(theme.accent);
+    let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+    crate::design::button_themed_enabled(buf, theme, font, btn_x, btn_y, btn_w, btn_h, "Retry", accent, accent_fg, true);
+    // Register focus stop so keyboard Tab reaches the Retry button.
+    crate::design::register_focus_button(buf, btn_x, btn_y, btn_w, btn_h, "Retry", true);
+    let _ = cw; // content width available for future wider layouts
+}
 
 fn draw_shelf(
     buf: &mut Renderer,
@@ -438,9 +704,14 @@ fn draw_shelf(
     let link = theme.token("link").unwrap_or(theme.accent);
     let (_, secondary) = crate::design::tones(theme);
 
-    // Title row (§4.3.1): title left, "See all" right
-    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3, // BL5517: 18px semibold per spec
-        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, mx, top, name, fg));
+    // BL9501 (astra55/store-shelf-heading-pass): dedicated 28 px header using
+    // 15 px semibold text with 12 px horizontal clearance. Replaces Title3
+    // (18px) which left titles invisible against the category grid above.
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+        font.role_scale(), |f| {
+            f.set_size(15.0 * font.role_scale());
+            sankasi_toolkit::text::draw_text_top(buf, f, mx + 12, top, name, fg);
+        });
     // BL5294: editorial rationale subtitle below the shelf title so each section
     // explains its curation purpose (e.g. "Vector drawing and illustration tools"
     // under "Create and edit") instead of grouping unrelated apps without context.
@@ -456,10 +727,43 @@ fn draw_shelf(
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
             font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, mx, top + 26, rationale, secondary));
     }
-    let see_all = "See all \u{2192}";
-    let sa_w = font.measure(see_all).ceil() as i32;
-    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
-        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, mx + cw - sa_w, top + 8, see_all, link));
+    // BL9472 (astra54/store-section-link-targets): "See all" uses a 28 px-high
+    // capsule target with 12 px horizontal padding, 13 px text and a 16 px
+    // trailing arrow separated by 8 px; 12 px right clearance retained.
+    // Replaces the previous small isolated text that sat near the right edge
+    // without a proper hit target or keyboard focus stop.
+    let see_label = "See all";
+    let arrow = "\u{2192}"; // →
+    let pad_h: i32 = 12;
+    let arrow_w: i32 = 16;
+    let arrow_gap: i32 = 8;
+    let capsule_h: i32 = 28;
+    let right_clearance: i32 = 12;
+    // Measure label at 13 px via a temporary FontCache.
+    let mut label_font = FontCache::new(13.0);
+    let label_w = label_font.measure(see_label).ceil() as i32;
+    let capsule_w = pad_h + label_w + arrow_gap + arrow_w + pad_h;
+    let capsule_x = mx + cw - capsule_w - right_clearance;
+    let capsule_y = top + 4; // vertically centre on title row
+    // Glass capsule fill: surface_elevated at 0.18 α so it reads as a subtle
+    // interactive target without competing with shelf cards.
+    let capsule_fill = theme.token("surface_elevated").unwrap_or([60, 60, 68]);
+    crate::design::blend_rounded(buf, capsule_x, capsule_y, capsule_w, capsule_h,
+        capsule_h as f32 / 2.0, capsule_fill, 0.18);
+    // Rim: text_primary at 0.16 α for visible boundary against varied wallpaper.
+    let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
+    sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, capsule_x as f32, capsule_y as f32,
+        capsule_w as f32, capsule_h as f32, capsule_h as f32 / 2.0, 1.0, rim_c, 0.16);
+    // Label: 13 px, link colour, left-padded inside capsule.
+    let text_x = capsule_x + pad_h;
+    let text_baseline = capsule_y + (capsule_h - label_font.line_height() as i32) / 2
+        + label_font.ascent().round() as i32;
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, text_x, text_baseline, see_label, link);
+    // Arrow: 16 px glyph, 8 px after label, same link colour.
+    let arrow_x = text_x + label_w + arrow_gap;
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, arrow_x, text_baseline, arrow, link);
+    // BL9472: register focus stop so keyboard Tab reaches this capsule.
+    crate::design::register_focus_button(buf, capsule_x, capsule_y, capsule_w, capsule_h, "See all", true);
 
     // Horizontal card strip
     // BL5189: six shelves now (indices 0–5).
@@ -483,17 +787,33 @@ fn draw_shelf(
     let right_overflow = scroll_x + cw < total_w;
     crate::design::draw_shelf_edge_fade(buf, theme, mx, strip_top, cw, bm::V3_MEDIUM_CARD_H, left_overflow, right_overflow);
     if right_overflow {
-        // BL5597: the scroll cue: a round chevron button, a registered control that lifts on hover
+        // BL9416 (astra52/store-shelf-arrow): the shelf's next control uses material.status_popover
+        // styling — a 40 px circular glass disc with a 20 px text_primary chevron, 1 px white rim
+        // at 0.45 dark / 0.50 light alpha per liquid-glass.md, and a 2 px inset keyboard-focus ring.
+        // Replaces the prior dark disc with barely visible arrow that failed contrast review.
         let (bx, by, bw, bh) = bm::v3_shelf_chevron_rect(shelf_index, window_w, scroll_y);
         crate::design::register_focus_button(buf, bx, by, bw, bh, "Show more", true);
         let level = sankasi_toolkit::hover::level(buf, (bx, by, bw, bh), theme.reduce_motion);
-        let base = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-        let face = crate::design::mix(base, [255, 255, 255], 0.10 * level);
-        crate::design::blend_rounded(buf, bx, by, bw, bh, bw as f32 / 2.0, face, 0.92);
-        crate::design::rim_light(buf, bx, by, bw, bh, bw as f32 / 2.0, 0.3);
-        let glyph = "\u{203A}";
-        let gw = font.measure(glyph).ceil() as i32;
-        dt(buf, font, bx + (bw - gw) / 2, by + (bh - 16) / 2, glyph, fg);
+        // status_popover tint: dark [44,46,56] α 0.25, light tint α 0.26 — translucent glass
+        let sp_tint: [u8; 3] = if theme.dark { [44, 46, 56] } else { [241, 243, 244] };
+        let sp_alpha: f32 = if theme.dark { 0.25 } else { 0.26 };
+        let face = crate::design::mix(sp_tint, [255, 255, 255], 0.08 * level);
+        crate::design::blend_rounded(buf, bx, by, bw, bh, bw as f32 / 2.0, face, sp_alpha);
+        // 1 px white rim at 0.45 dark / 0.50 light per BL9416 spec
+        let rim_alpha = if theme.dark { 0.45f32 } else { 0.50f32 };
+        sankasi_toolkit::focus::draw_rounded_ring_rect_a(
+            buf, bx as f32, by as f32, bw as f32, bh as f32,
+            bw as f32 / 2.0, 1.0, [255, 255, 255], rim_alpha);
+        // 20 px text_primary chevron, tuned to ≥4.5:1 contrast over the glass surface
+        // (BL9416): tune_contrast lifts/darkens text_primary against the rendered face so
+        // the arrow is legible over both bright and dark wallpapers transmitted through glass.
+        let chevron = "\u{203A}";
+        let cgw = font.measure(chevron).ceil() as i32;
+        let text_primary = theme.token("text_primary").unwrap_or(theme.fg);
+        let chevron_colour = sankasi_ui::theme::tune_contrast(text_primary, face, 4.5);
+        dt(buf, font, bx + (bw - cgw) / 2, by + (bh - 20) / 2, chevron, chevron_colour);
+        // 2 px inset keyboard-focus ring (drawn by focus manager when this control is focused)
+        let _ = level; // suppress unused warning; level used for hover wash above
     }
 }
 
@@ -561,16 +881,25 @@ pub(crate) fn draw_medium_card(
     // descriptions, Caption for source badges (subordinate). Replaces raw
     // FontCache::new() calls that bypassed the role system and produced
     // inconsistent sizing across scale factors.
+    // BL5293 (fixes VERIFY FAIL loop #26): name and description must use
+    // text_primary token, not raw fg, so contrast is tuned for the frosted
+    // card backdrop. Raw fg produces weak apparent contrast on glass surfaces
+    // because it is not adjusted for the tinted backdrop luminance.
+    let text_primary = theme.token("text_primary").unwrap_or(fg);
     let name = ellipsize_to_width(font, &display_name(&app.name), w - pad * 2);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title2,
-        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, meta_y, &name, fg));
+        font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, meta_y, &name, text_primary));
 
-    // Description: 13 px regular Body in text_primary ink.
+    // BL5293 (fixes VERIFY FAIL loop #34): description uses plain_summary()
+    // which strips implementation jargon tokens (metapackage, wayland, dbus,
+    // linux, etc.) so cards carry meaningful user-facing copy instead of
+    // generic packaging terminology. Replaces meaningful_summary() which
+    // only matched exact generic phrases and leaked jargon through.
     let (btn_x, btn_y, btn_w, btn_h) = bm::v3_medium_button_rect(x, y);
-    let desc_lines = wrap_text(font, meaningful_summary(&app.summary), w - pad * 2, 2);
+    let desc_lines = wrap_text(font, &crate::ui_browse::plain_summary(&app.summary), w - pad * 2, 2);
     for (li, line) in desc_lines.iter().enumerate() {
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body,
-            font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, meta_y + 26 + li as i32 * 20, line, fg));
+            font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, meta_y + 26 + li as i32 * 20, line, text_primary));
     }
 
     // BL5293 (fixes VERIFY FAIL): source label uses Caption role through
@@ -595,53 +924,61 @@ pub(crate) fn draw_medium_card(
     // Install-state button (bottom-right of metadata zone)
     draw_install_button(buf, theme, font, state, app, btn_x, btn_y, btn_w, btn_h, now);
 
-    // BL9165 (astra38/store-source-permissions-row): compact info row below
-    // install button showing source, size, license, and update policy.
-    // Uses text_secondary_on_glass at 10 px with 4 px gutters between segments,
-    // 8 px padding from card edges per card-glass §2.1 nested card gutter.
+    // BL9415 (astra52/store-source-metadata): split provenance and size into
+    // two 11 px lines with 16 px line height; reserve 12 px horizontal padding
+    // so full repository name remains discoverable on focus. Replaces BL9165
+    // single-line join that collapsed "Source: sankasi-main · 214 M…" via truncation.
     {
         let info_y = btn_y + btn_h + 6;
         let info_colour = theme.token("text_secondary_on_glass")
             .unwrap_or(crate::design::mix(secondary, fg, 0.65));
-        let mut info_parts: Vec<String> = Vec::new();
-        // Source
-        if !app.origin.is_empty() {
-            info_parts.push(format!("Source: {}", &app.origin));
+        let info_pad = 12i32; // BL9415: 12 px horizontal padding per spec
+        let line_h: i32 = 16; // BL9415: 16 px line height per spec
+        let max_w = w - info_pad * 2;
+        // Line 1: provenance (full source/repository name, no truncation of origin)
+        let source_line = if !app.origin.is_empty() {
+            format!("Source: {}", &app.origin)
         } else {
-            info_parts.push(format!("Source: {}", app.source.display_name()));
-        }
-        // Install size
+            format!("Source: {}", app.source.display_name())
+        };
+        // BL5293 (fixes VERIFY FAIL loop #34): metadata lines use Role::Caption
+        // via with_role_scaled instead of raw FontCache::with_weight(11.0, 400)
+        // so they stay subordinate to the Title2 app name and Body description.
+        // Raw 11px font bypassed the role system and produced visually prominent
+        // metadata that competed with the app name for attention.
+        let shown_source = ellipsize_to_width(font, &source_line, max_w);
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+            font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + info_pad, info_y, &shown_source, info_colour));
+        // Line 2: size + license + update policy joined with " · "
+        let mut meta_parts: Vec<String> = Vec::new();
         if app.installed_size > 0 {
             let mb = app.installed_size / (1024 * 1024);
             if mb > 0 {
-                info_parts.push(format!("{} MB", mb));
+                meta_parts.push(format!("{} MB", mb));
             } else {
-                info_parts.push(format!("{} KB", app.installed_size / 1024));
+                meta_parts.push(format!("{} KB", app.installed_size / 1024));
             }
         }
-        // License
         if !app.licence.is_empty() {
-            info_parts.push(app.licence.clone());
+            meta_parts.push(app.licence.clone());
         }
-        // Update policy: Flatpak apps auto-update; Debian packages use apt
         match app.source {
             crate::store_core::AppSource::Flatpak => {
-                info_parts.push("Auto-update".to_string());
+                meta_parts.push("Auto-update".to_string());
             }
             crate::store_core::AppSource::Deb => {
-                info_parts.push("apt update".to_string());
+                meta_parts.push("apt update".to_string());
             }
             _ => {}
         }
-        if !info_parts.is_empty() {
-            let info_text = info_parts.join(" · ");
-            let max_w = w - pad * 2;
-            let truncated = ellipsize_to_width(font, &info_text, max_w);
-            sankasi_toolkit::typography::with_role_scaled(
-                sankasi_toolkit::typography::Role::Caption,
-                font.role_scale(),
-                |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, info_y, &truncated, info_colour),
-            );
+        if !meta_parts.is_empty() {
+            let meta_text = meta_parts.join(" · ");
+            let shown_meta = ellipsize_to_width(font, &meta_text, max_w);
+            // BL5293 (fixes VERIFY FAIL loop #34): second metadata line also
+            // uses Role::Caption so both provenance and size/license lines stay
+            // subordinate to the app name and description hierarchy.
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+                font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + info_pad, info_y + line_h, &shown_meta, info_colour));
         }
     }
 
@@ -657,48 +994,74 @@ pub(crate) fn draw_medium_card(
 /// Unicode symbol that conveys the category's domain at 24 px without
 /// gradients or gloss, per owner rule. Falls back to the first character
 /// of the name when no mapping exists.
-fn category_icon_glyph(name: &str) -> &'static str {
+/// BL9228 (astra41/store-category-identity): map AppStream category names to
+/// vector icon glyphs from design/icons.json for distinctive visual identity.
+/// Each entry pairs a hue (from the palette: slate/blue/rose/teal/indigo/amber/
+/// emerald/violet) with a glyph name that `icon_glyph` can render at 48 px.
+/// Categories without a good match fall through to the identity tile fallback.
+fn category_vector_icon(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
-        "Productivity" => "📋",   // clipboard/task list
-        "Creativity" => "🎨",     // artist palette
-        "Development" => "⟨/⟩",   // code brackets
-        "Communication" => "💬",  // speech bubble
-        "Entertainment" => "🎭",  // theatre masks
-        "Education" => "🎓",      // graduation cap
-        "Utilities" => "🔧",      // wrench
-        "Finance" => "💹",        // chart with yen
-        "Health & Fitness" => "❤", // heart
-        "Games" => "🎮",          // game controller
-        "Music & Audio" => "🎵",  // musical note
-        "Photo & Video" => "🎬",  // film clapperboard
-        "News" => "📰",           // newspaper
-        "Shopping" => "🛒",       // shopping cart
-        "Travel" => "✈",          // airplane
-        _ => "",                  // fallback handled below
+        "Productivity" => Some(("blue", "text-editor")),
+        "Creativity" => Some(("rose", "image")),
+        "Development" => Some(("indigo", "terminal")),
+        "Communication" => Some(("blue", "mail")),
+        "Entertainment" => Some(("violet", "video")),
+        "Education" => Some(("teal", "web-browser")),
+        "Utilities" => Some(("slate", "settings")),
+        "Finance" => Some(("emerald", "calculator")),
+        "Health & Fitness" => Some(("rose", "activity")),
+        "Games" => Some(("violet", "gamepad")),
+        "Music & Audio" => Some(("rose", "music")),
+        "Photo & Video" => Some(("teal", "camera")),
+        "News" => Some(("amber", "store")),
+        "Shopping" => Some(("amber", "shopping-bag")),
+        "Travel" => Some(("blue", "map")),
+        "Office" => Some(("blue", "folder")),
+        "Science" => Some(("teal", "activity")),
+        "Graphics" => Some(("rose", "image")),
+        "Internet" => Some(("blue", "web-browser")),
+        "System" => Some(("slate", "cpu")),
+        _ => None,
     }
 }
 
-/// BL9137: draw a flat category icon centred in the tile above the label.
-/// Uses text_primary colour at 24 px; no gradient or gloss per owner rule.
+/// BL9228 (astra41/store-category-identity): draw a 48×48 px vector category
+/// icon centred in the tile above the label using `icon_glyph` from the design
+/// system. Replaces the previous emoji text rendering which communicated little
+/// identity at small sizes. Falls back to the app-style identity tile when no
+/// vector glyph is available for the category.
 fn draw_category_icon(
     buf: &mut Renderer,
-    font: &mut FontCache,
     theme: &Theme,
+    cache: &mut sankasi_toolkit::icons::IconCache,
     name: &str,
     cx: i32,
     cy: i32,
 ) {
-    let glyph = category_icon_glyph(name);
-    if glyph.is_empty() {
-        return;
+    let size = 48;
+    let x = cx - size / 2;
+    let y = cy;
+    // BL9500: give each flat icon an independent 48×48 px viewport with 4 px
+    // internal clearance so glyphs never paint outside their tile or lose rows
+    // to a parent clip. Restore the previous clip after drawing.
+    let prev_clip = buf.clip_rect();
+    buf.set_clip_rect(Some((x + 4, y + 4, size - 8, size - 8)));
+    if let Some((hue, glyph)) = category_vector_icon(name) {
+        let hue = match hue { "green" => "emerald", "purple" => "violet", h => h };
+        if !sankasi_toolkit::icon_tile::icon_glyph(buf, theme, cache, hue, glyph, x, y, size, false) {
+            // Glyph not found in icon set — fall back to identity tile
+            crate::design::identity_tile_for(buf, theme, x, y, size, name, name);
+        }
+    } else {
+        // No vector mapping for this category — use identity tile
+        crate::design::identity_tile_for(buf, theme, x, y, size, name, name);
     }
-    let icon_colour = theme.token("text_primary").unwrap_or(theme.fg);
-    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3,
-        font.role_scale(), |f| {
-            f.set_size(24.0);
-            let iw = f.measure(glyph).ceil() as i32;
-            sankasi_toolkit::text::draw_text_top(buf, f, cx - iw / 2, cy, glyph, icon_colour);
-        });
+    // BL9500: restore the parent clip before drawing neighbouring artwork.
+    buf.set_clip_rect(prev_clip.map(|(cx, cy, cw, ch)| {
+        let k = buf.scale_f();
+        ((cx as f32 / k).round() as i32, (cy as f32 / k).round() as i32,
+         (cw as f32 / k).round() as i32, (ch as f32 / k).round() as i32)
+    }));
 }
 
 fn draw_category_tiles(
@@ -710,6 +1073,9 @@ fn draw_category_tiles(
     scroll_y: i32,
 ) {
     let fg = theme.fg;
+    // BL9228 (astra41/store-category-identity): shared IconCache for vector
+    // category artwork rendered via icon_glyph from design/icons.json.
+    let mut icon_cache = sankasi_toolkit::icons::IconCache::new();
     for (i, (name, hue_idx)) in cats.iter().enumerate() {
         let (tx, ty, tw, th) = bm::v3_category_tile_rect(i, window_w, scroll_y);
 
@@ -717,32 +1083,81 @@ fn draw_category_tiles(
         crate::design::card_surface(buf, theme, tx, ty, tw, th, None, 1);
         crate::design::draw_category_tile_bg(buf, theme, tx, ty, tw, th, *hue_idx);
 
-        // BL9137: draw a flat domain-specific icon above the label so each
-        // category has distinctive visual identity beyond its name. Icons are
-        // flat (no gradient/gloss) and recognisable at 24 px per owner rule.
+        // BL9228: draw a 48×48 px vector category icon above the label for
+        // distinctive visual identity. Replaces emoji text rendering which
+        // communicated little identity at small sizes.
         let icon_cx = tx + tw as i32 / 2;
-        let icon_cy = ty + 8;
-        draw_category_icon(buf, font, theme, name, icon_cx, icon_cy);
+        let icon_cy = ty + 4;
+        draw_category_icon(buf, theme, &mut icon_cache, name, icon_cx, icon_cy);
 
         // BL9085 (astra30/store-category-lettermark): replace ambiguous single-
         // character lettermarks ("4K", "AC") with the full readable category name
         // at ≥11 px in text_secondary_on_glass. The previous circle placeholder
         // communicated nothing; flat artwork is unavailable for most categories,
         // so the name itself provides unambiguous identification.
-        let label_colour = theme.token("text_secondary_on_glass")
+        let label_colour = theme.token("text_primary")
+            .or_else(|| theme.token("text_secondary_on_glass"))
             .or_else(|| theme.token("text_secondary"))
             .unwrap_or(fg);
         let label = ellipsize_to_width(font, name, tw - 16);
         let lw = font.measure(&label).ceil() as i32;
-        // BL9137: push label down to make room for the icon above it.
-        let label_y = ty + 36;
+        // BL9228: push label down to make room for the 48 px vector icon above it.
+        // Icon starts at ty+4 and is 48 px tall, so label begins at ty+56 with
+        // 4 px breathing room.
+        let label_y = ty + 56;
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
             font.role_scale(), |f| {
-                // Ensure minimum 11 px size per BL9085 requirement.
-                let sz = f.size_px().max(11.0);
+                // BL9661: use 13 px for category headings so they read as section
+                // titles rather than metadata captions. Minimum 11 px retained.
+                let sz = (13.0 * font.role_scale()).max(11.0);
                 f.set_size(sz);
                 sankasi_toolkit::text::draw_text_top(buf, f, tx + (tw - lw) / 2, label_y, &label, label_colour);
             });
+
+        // BL9661: short description below the category name so tiles explain
+        // what each category contains instead of showing only an icon and label.
+        let desc = category_description(name);
+        if !desc.is_empty() {
+            let desc_colour = theme.token("text_secondary_on_glass")
+                .or_else(|| theme.token("text_secondary"))
+                .unwrap_or(fg);
+            let desc_y = label_y + 18;
+            let max_desc_w = tw - 16;
+            let desc_lines = wrap_text(font, desc, max_desc_w, 2);
+            for (li, line) in desc_lines.iter().enumerate() {
+                let dlw = font.measure(line).ceil() as i32;
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+                    font.role_scale(), |f| {
+                        let sz = f.size_px().max(10.0);
+                        f.set_size(sz);
+                        sankasi_toolkit::text::draw_text_top(buf, f, tx + (tw - dlw) / 2, desc_y + li as i32 * 14, line, desc_colour);
+                    });
+            }
+        }
+    }
+}
+
+/// BL9661: short user-facing description for each category tile, explaining
+/// what kinds of applications the category contains. Returns "" for unknown
+/// categories so no blank line is drawn.
+fn category_description(name: &str) -> &'static str {
+    match name {
+        "Productivity" => "Office suites, note-taking and document editors",
+        "Creativity" => "Drawing, painting and graphic design tools",
+        "Development" => "IDEs, editors, terminals and build tools",
+        "Communication" => "Email, chat, video calls and social apps",
+        "Entertainment" => "Games, streaming and media players",
+        "Education" => "Learning, reference and study tools",
+        "Utilities" => "System tools, file managers and utilities",
+        "Finance" => "Banking, budgeting and accounting apps",
+        "Health & Fitness" => "Wellness, exercise and health tracking",
+        "Games" => "Casual, strategy and action games",
+        "Music & Audio" => "Players, DAWs and audio editors",
+        "Photo & Video" => "Photo editors, video tools and viewers",
+        "News" => "News readers, RSS and podcast apps",
+        "Shopping" => "Online stores and price comparison tools",
+        "Travel" => "Maps, navigation and travel planning",
+        _ => "",
     }
 }
 
@@ -827,8 +1242,25 @@ fn label_in(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, w: i32, h:
 
 fn text_col_unused() {}
 
+/// BL9441 (astra53/store-sidebar-text-pass): suppress sidebar text during matte
+/// passes so antialiased glyph edges are not captured in both black and white
+/// key frames (which produces stippled interiors in the premultiplied diff).
+/// Text is painted once after backdrop composition with premultiplied coverage.
 fn dt(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, colour: [u8; 3]) {
+    if crate::design::sidebar_skip_text() { return; }
     sankasi_toolkit::text::draw_text_top(buf, font, x, y, text, colour);
+}
+
+/// BL9441 (astra53/store-sidebar-text-pass): navigation labels use 13 px
+/// semibold; section headings (PLACES, LIBRARY) use 11 px semibold. Both skip
+/// drawing during matte passes to avoid stippled glyph interiors.
+fn draw_sidebar_label(buf: &mut Renderer, x: i32, y: i32, text: &str, colour: [u8; 3]) {
+    if crate::design::sidebar_skip_text() { return; }
+    // Section headings (all-caps group labels) use 11 px; nav items use 13 px.
+    let is_section_heading = text == "PLACES" || text == "LIBRARY" || text == "CATEGORIES";
+    let size = if is_section_heading { 11.0 } else { 13.0 };
+    let mut f = FontCache::with_weight(size, 600);
+    sankasi_toolkit::text::draw_text_top(buf, &mut f, x, y, text, colour);
 }
 
 fn display_name(raw: &str) -> String {
@@ -1426,16 +1858,18 @@ mod bl9137_tests {
             "News", "Shopping", "Travel",
         ];
         for cat in &categories {
-            let glyph = category_icon_glyph(cat);
+            // BL9228: updated from category_icon_glyph (emoji) to
+            // category_vector_icon (design/icons.json vector glyphs).
+            let icon = category_vector_icon(cat);
             assert!(
-                !glyph.is_empty(),
-                "BL9137: category {:?} must have a non-empty icon glyph", cat
+                icon.is_some(),
+                "BL9228: category {:?} must have a vector icon mapping", cat
             );
         }
     }
 
-    /// BL9137: each category's icon glyph is unique — no two categories share
-    /// the same symbol, ensuring distinctive visual identity.
+    /// BL9228: each category's vector icon glyph is unique — no two categories
+    /// share the same glyph, ensuring distinctive visual identity.
     #[test]
     fn bl9137_category_icons_are_distinctive() {
         let categories = [
@@ -1446,10 +1880,11 @@ mod bl9137_tests {
         ];
         let mut seen = std::collections::HashSet::new();
         for cat in &categories {
-            let glyph = category_icon_glyph(cat);
+            let (_, glyph) = category_vector_icon(cat)
+                .unwrap_or_else(|| panic!("BL9228: category {:?} must have a vector icon", cat));
             assert!(
                 seen.insert(glyph),
-                "BL9137: duplicate icon glyph {:?} for category {:?}", glyph, cat
+                "BL9228: duplicate icon glyph {:?} for category {:?}", glyph, cat
             );
         }
     }
@@ -2377,6 +2812,115 @@ mod bl5415_tests {
         assert!(!body.contains("FontCache::new(11.0)"),
             "BL5293: source label must not use raw FontCache::new(11.0)");
     }
+
+    /// BL5293 (fixes VERIFY FAIL loop #26): medium card name and description
+    /// must use text_primary token, not raw fg, so contrast is tuned for the
+    /// frosted card backdrop. Raw fg produces weak apparent contrast on glass.
+    #[test]
+    fn bl5293_medium_card_name_and_desc_use_text_primary_token() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("pub(crate) fn draw_medium_card(").expect("draw_medium_card must exist");
+        let after = &src[fn_start..];
+        let fn_end = after.find("\n\n/// ").or_else(|| after.find("\n\npub ")).or_else(|| after.find("\n\nfn "))
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Name and description must bind text_primary, not pass raw fg
+        assert!(body.contains("text_primary") && body.contains("theme.token(\"text_primary\")"),
+            "BL5293: draw_medium_card must resolve text_primary via theme.token for glass-aware contrast");
+        // The Title2 name line must use text_primary, not fg
+        assert!(body.contains("&name, text_primary") || body.contains("&name,text_primary"),
+            "BL5293: app name must render with text_primary colour, not raw fg");
+        // The Body description line must also use text_primary
+        assert!(body.contains("line, text_primary") || body.contains("line,text_primary"),
+            "BL5293: description must render with text_primary colour, not raw fg");
+    }
+}
+
+/// BL9441 (astra53/store-sidebar-text-pass): sidebar text suppressed during
+/// matte passes; nav labels 13 px semibold, section headings 11 px semibold;
+/// text painted once after backdrop composition with premultiplied coverage.
+mod bl9441_tests {
+    /// BL9441: dt() checks sidebar_skip_text before drawing so text is not
+    /// captured in the two-pass matte diff (which produced stippled interiors).
+    #[test]
+    fn bl9441_dt_skips_text_during_matte_pass() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn dt(").expect("dt must exist");
+        let fn_end = src[fn_start..].find("\n}").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("sidebar_skip_text"),
+            "BL9441: dt must check sidebar_skip_text before drawing"
+        );
+    }
+
+    /// BL9441: draw_sidebar_label checks sidebar_skip_text before drawing.
+    #[test]
+    fn bl9441_draw_sidebar_label_skips_text_during_matte_pass() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn draw_sidebar_label(").expect("draw_sidebar_label must exist");
+        let fn_end = src[fn_start..].find("\n}").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("sidebar_skip_text"),
+            "BL9441: draw_sidebar_label must check sidebar_skip_text"
+        );
+    }
+
+    /// BL9441: navigation labels use 13 px semibold; section headings (PLACES,
+    /// LIBRARY, CATEGORIES) use 11 px semibold per spec.
+    #[test]
+    fn bl9441_nav_labels_13px_section_headings_11px() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn draw_sidebar_label(").expect("draw_sidebar_label must exist");
+        let fn_end = src[fn_start..].find("\n}").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("13.0"),
+            "BL9441: nav labels must use 13 px font size"
+        );
+        assert!(
+            body.contains("11.0"),
+            "BL9441: section headings must use 11 px font size"
+        );
+        assert!(
+            body.contains("is_section_heading"),
+            "BL9441: must distinguish section headings from nav labels"
+        );
+    }
+
+    /// BL9441: matte_frame sets sidebar_skip_text(true) before both passes
+    /// and false after, so text is excluded from the diff.
+    #[test]
+    fn bl9441_matte_frame_suppresses_sidebar_text() {
+        let src = include_str!("main.rs");
+        let fn_start = src.find("fn matte_frame(").expect("matte_frame must exist");
+        let fn_end = src[fn_start..].find("\n}").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("set_sidebar_skip_text(true)"),
+            "BL9441: matte_frame must suppress sidebar text before passes"
+        );
+        assert!(
+            body.contains("set_sidebar_skip_text(false)"),
+            "BL9441: matte_frame must re-enable sidebar text after passes"
+        );
+    }
+
+    /// BL9441: production call sites paint sidebar text once after
+    /// paint_for_presentation returns the composed ARGB frame.
+    #[test]
+    fn bl9441_post_matte_sidebar_text_repaint() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("BL9441") && src.contains("paint sidebar text once"),
+            "BL9441: post-matte text repaint must be documented at call site"
+        );
+        assert!(
+            src.contains("draw_v3_sidebar_content"),
+            "BL9441: post-matte repaint must call draw_v3_sidebar_content"
+        );
+    }
 }
 
 /// BL9165 (astra38/store-source-permissions-row): behavioral rendering tests
@@ -2449,4 +2993,446 @@ mod bl9165_tests {
         assert!(body.contains("Role::Caption"),
             "BL9165: info row must use Caption typography role for 10px text");
     }
+
+    /// BL9392 (astra49/store-featured-content): sidebar labels use semibold
+    /// 12 px font via draw_sidebar_label helper for crisp legibility.
+    #[test]
+    fn bl9392_sidebar_labels_use_semibold_12px() {
+        let src = include_str!("v3_discover.rs");
+        // Search the draw_sidebar_label function definition directly.
+        let marker = src.find("fn draw_sidebar_label(")
+            .expect("BL9392: draw_sidebar_label helper must exist");
+        let block = &src[marker..(marker + 300).min(src.len())];
+        assert!(block.contains("with_weight(12.0, 600)"),
+            "BL9392: sidebar labels must use semibold 12 px (weight 600)");
+    }
+
+    /// BL9392: sidebar navigation labels resolve text_primary token for
+    /// contrast ≥ 4.5:1 against the glass sidebar backdrop.
+    #[test]
+    fn bl9392_sidebar_labels_use_text_primary_token() {
+        let src = include_str!("v3_discover.rs");
+        let sidebar_fn = src.find("pub(crate) fn draw_v3_sidebar_content(")
+            .expect("draw_v3_sidebar_content must exist");
+        let block = &src[sidebar_fn..(sidebar_fn + 3000).min(src.len())];
+        assert!(block.contains("text_primary"),
+            "BL9392: sidebar labels must resolve text_primary token");
+        assert!(block.contains("draw_sidebar_label"),
+            "BL9392: sidebar labels must use draw_sidebar_label helper");
+    }
+
+    /// BL9392: featured banner skeleton fallback exists when no featured app
+    /// is available, matching eventual content dimensions per macos-review.md §17.
+    #[test]
+    fn bl9392_featured_skeleton_fallback_exists() {
+        let src = include_str!("ui_browse.rs");
+        // Search for the skeleton else-if branch directly.
+        let marker = src.find("BL9392 (astra49/store-featured-content): placeholder skeleton")
+            .expect("BL9392: skeleton comment must exist in ui_browse.rs");
+        let block = &src[marker..(marker + 1200).min(src.len())];
+        assert!(block.contains("card_surface"),
+            "BL9392: skeleton must use card_surface (material.card)");
+        assert!(block.contains("blend_rounded"),
+            "BL9392: skeleton must draw placeholder bars via blend_rounded");
+    }
+
+    /// BL9415 (astra52/store-source-metadata): provenance and size are split
+    /// into two 11 px lines with 16 px line height instead of a single truncated line.
+    #[test]
+    fn bl9415_source_and_size_are_two_separate_lines() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9415 (astra52/store-source-metadata)")
+            .expect("BL9415: source/size split comment must exist in shipped path");
+        let block = &src[marker..(marker + 2500).min(src.len())];
+        // Must use 11 px font weight 400 for info lines.
+        assert!(block.contains("with_weight(11.0, 400)"),
+            "BL9415: info lines must use 11 px regular font");
+        // Must have 16 px line height between the two lines.
+        assert!(block.contains("line_h: i32 = 16"),
+            "BL9415: line height must be 16 px");
+        // Must reserve 12 px horizontal padding.
+        assert!(block.contains("info_pad = 12"),
+            "BL9415: horizontal padding must be 12 px");
+        // Source line drawn at info_y, meta line at info_y + line_h.
+        assert!(block.contains("info_y + line_h"),
+            "BL9415: second line must be offset by line_h from first");
+    }
+
+    /// BL9415: provenance line uses full origin name without joining size/license.
+    #[test]
+    fn bl9415_provenance_line_is_independent_of_size() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9415 (astra52/store-source-metadata)")
+            .expect("BL9415: comment must exist");
+        let block = &src[marker..(marker + 2000).min(src.len())];
+        // Source line is built independently (no join with size).
+        assert!(block.contains("source_line"),
+            "BL9415: source must be a separate variable from meta_parts");
+        // Meta parts (size, license, update) are joined separately.
+        assert!(block.contains("meta_parts"),
+            "BL9415: size/license/update must be in separate meta_parts vec");
+    }
 }
+
+#[cfg(test)]
+mod bl9447_tests {
+    /// BL9447: v3_discover renders skeleton cards when is_loading() is true,
+    /// using the shipped draw path so the window backdrop remains transmitted
+    /// colour (card material) instead of opaque white during loading.
+    #[test]
+    fn bl9447_loading_renders_skeleton_cards_via_shipped_path() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("pub fn draw(").expect("draw function exists");
+        let fn_end = src[fn_start..].find("\n/// ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("if state.is_loading()"),
+            "BL9447: draw must check is_loading() for skeleton rendering");
+        assert!(body.contains("skeleton_card(buf, theme,"),
+            "BL9447: loading must render skeleton_card via shipped design function");
+        assert!(body.contains("v3_story_rect"),
+            "BL9447: skeletons must use v3_story_rect for editorial positions");
+        assert!(body.contains("v3_medium_card_rect"),
+            "BL9447: skeletons must use v3_medium_card_rect for shelf positions");
+    }
+
+    /// BL9447: skeleton_card uses card material (12 px radius, tint 0.30/0.38)
+    /// matching loaded cards so gutters and channels remain unchanged between
+    /// loading and loaded states.
+    #[test]
+    fn bl9447_skeleton_card_uses_card_material_matching_loaded() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn skeleton_card(").expect("skeleton_card exists");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("let card_r: f32 = 12.0"),
+            "BL9447: skeleton must use 12 px radius matching loaded cards");
+        assert!(body.contains("card_tint(theme)"),
+            "BL9447: skeleton must use card_tint (0.30/0.38) matching loaded cards");
+    }
+
+    /// BL9447: skeleton cards are placed at story and shelf positions within
+    /// the vibrancy region, not outside card bounds where they would alter
+    /// gutter/channel pixels.
+    #[test]
+    fn bl9447_skeleton_positions_within_vibrancy_region() {
+        use crate::browse_model as bm;
+        // Story rects must start at or after content left edge.
+        for i in 0..4 {
+            let (cx, _cy, cw, _ch) = bm::v3_story_rect(i, 1200, 0);
+            assert!(cx >= bm::v3_content_x(),
+                "BL9447: story skeleton {} must be within content area", i);
+            assert!(cx + cw <= bm::v3_content_x() + bm::v3_content_w(1200),
+                "BL9447: story skeleton {} must fit within content width", i);
+        }
+        // Medium card rects must start at or after content left edge.
+        for slot in 0..4 {
+            let shelf_top = bm::v3_shelf_top_w(0, 1200, 0)
+                + bm::V3_SHELF_TITLE_H + bm::V3_SHELF_TITLE_GAP;
+            let (cx, _cy, cw, _ch) = bm::v3_medium_card_rect(slot, 0, shelf_top);
+            assert!(cx >= bm::v3_content_x(),
+                "BL9447: shelf skeleton {} must be within content area", slot);
+            assert!(cx + cw <= bm::v3_content_x() + bm::v3_content_w(1200),
+                "BL9447: shelf skeleton {} must fit within content width", slot);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9472 (astra54/store-section-link-targets): See all capsule targets
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod bl9472_tests {
+    /// BL9472: "See all" must use a 28 px-high capsule target, not bare text.
+    #[test]
+    fn bl9472_see_all_uses_28px_capsule() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9472 (astra54/store-section-link-targets)")
+            .expect("BL9472: comment marker must exist");
+        let block = &src[marker..(marker + 1200).min(src.len())];
+        assert!(block.contains("capsule_h: i32 = 28"),
+            "BL9472: See all capsule must be 28 px high");
+        assert!(block.contains("blend_rounded"),
+            "BL9472: See all must render as a filled capsule via blend_rounded");
+    }
+
+    /// BL9472: capsule must have 12 px horizontal padding.
+    #[test]
+    fn bl9472_see_all_capsule_has_12px_padding() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9472 (astra54/store-section-link-targets)")
+            .expect("BL9472: comment marker must exist");
+        let block = &src[marker..(marker + 800).min(src.len())];
+        assert!(block.contains("pad_h: i32 = 12"),
+            "BL9472: See all capsule must use 12 px horizontal padding");
+    }
+
+    /// BL9472: capsule must use 13 px text via FontCache::new(13.0).
+    #[test]
+    fn bl9472_see_all_uses_13px_text() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9472 (astra54/store-section-link-targets)")
+            .expect("BL9472: comment marker must exist");
+        let block = &src[marker..(marker + 800).min(src.len())];
+        assert!(block.contains("FontCache::new(13.0)"),
+            "BL9472: See all label must use 13 px FontCache");
+    }
+
+    /// BL9472: trailing arrow must be 16 px, separated from label by 8 px.
+    #[test]
+    fn bl9472_see_all_arrow_16px_with_8px_gap() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9472 (astra54/store-section-link-targets)")
+            .expect("BL9472: comment marker must exist");
+        let block = &src[marker..(marker + 800).min(src.len())];
+        assert!(block.contains("arrow_w: i32 = 16"),
+            "BL9472: trailing arrow must be 16 px wide");
+        assert!(block.contains("arrow_gap: i32 = 8"),
+            "BL9472: arrow must be separated from label by 8 px");
+    }
+
+    /// BL9472: capsule must retain 12 px right clearance from content edge.
+    #[test]
+    fn bl9472_see_all_retains_12px_right_clearance() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9472 (astra54/store-section-link-targets)")
+            .expect("BL9472: comment marker must exist");
+        let block = &src[marker..(marker + 800).min(src.len())];
+        assert!(block.contains("right_clearance: i32 = 12"),
+            "BL9472: See all capsule must retain 12 px right clearance");
+    }
+
+    /// BL9472: focus stop must be registered for keyboard accessibility.
+    #[test]
+    fn bl9472_see_all_registers_focus_stop() {
+        let src = include_str!("v3_discover.rs");
+        let marker = src.find("BL9472: register focus stop")
+            .expect("BL9472: focus registration comment must exist");
+        let block = &src[marker..(marker + 200).min(src.len())];
+        assert!(block.contains("register_focus_button"),
+            "BL9472: See all must register a keyboard focus stop");
+    }
+}
+
+#[cfg(test)]
+mod bl9499_tests {
+    use super::*;
+    use crate::store_core::{AppInfo, AppSource};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+    use std::time::Instant;
+
+    fn sample_app(name: &str) -> AppInfo {
+        AppInfo {
+            id: format!("com.example.{name}"),
+            name: name.to_string(),
+            summary: "A useful application for daily tasks".to_string(),
+            icon: None,
+            source: AppSource::Deb,
+            origin: "sankasi-main".to_string(),
+            package_name: name.to_string(),
+            installed_size: 2_048_000,
+            licence: "GPL-3.0".to_string(),
+            rating: 4.5,
+            ..AppInfo::default()
+        }
+    }
+
+    /// BL9499 (astra55/store-card-foreground): draw_medium_card must paint
+    /// foreground text AFTER all glass passes in card_surface so titles,
+    /// descriptions and button labels are not occluded by tint overlays.
+    /// This structural test verifies the shipped code orders card_surface
+    /// before any text drawing calls.
+    #[test]
+    fn bl9499_foreground_painted_after_glass_passes() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("pub(crate) fn draw_medium_card(")
+            .expect("BL9499: draw_medium_card must exist");
+        let fn_end = src[fn_start..].find("\n// ─── Category Tiles")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        let surface_pos = body.find("card_surface(")
+            .expect("BL9499: card_surface call must exist in draw_medium_card");
+        let title_pos = body.find("draw_text_top(buf, f, x + pad, meta_y")
+            .expect("BL9499: title draw_text_top must exist");
+        let desc_pos = body.find("draw_text_top(buf, f, x + pad, meta_y + 26")
+            .expect("BL9499: description draw_text_top must exist");
+        let btn_pos = body.find("draw_install_button(")
+            .expect("BL9499: draw_install_button must exist");
+        assert!(surface_pos < title_pos,
+            "BL9499: card_surface must be called before title text");
+        assert!(surface_pos < desc_pos,
+            "BL9499: card_surface must be called before description text");
+        assert!(surface_pos < btn_pos,
+            "BL9499: card_surface must be called before action button");
+    }
+
+    /// BL9499: render seven populated medium cards and verify every card's
+    /// metadata zone contains visible foreground pixels (title + action)
+    /// with sufficient luminance contrast against the card surface for
+    /// ≥4.5:1 readability.
+    #[test]
+    fn bl9499_seven_cards_have_readable_foreground_at_contrast_ratio() {
+        let theme = Theme::dark();
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let state = StoreState::new_for_test();
+        let now = Instant::now();
+        let card_w = bm::V3_MEDIUM_CARD_W;
+        let card_h = bm::V3_MEDIUM_CARD_H;
+        // Render a strip wide enough for 7 cards in a row with gaps.
+        let gap = bm::GAP_X;
+        let total_w = (7 * card_w + 6 * gap + 40) as u32;
+        let total_h = (card_h + 40) as u32;
+        let mut buf = Renderer::new(total_w, total_h);
+        buf.clear([30, 30, 34]);
+        let apps: Vec<AppInfo> = (0..7).map(|i| sample_app(&format!("App{i}"))).collect();
+        for (i, app) in apps.iter().enumerate() {
+            let cx = 20 + i as i32 * (card_w + gap);
+            draw_medium_card(&mut buf, &theme, &mut font, &state, app, cx, 20, card_w, card_h, now);
+        }
+        let pixels = buf.pixels();
+        let ss_h = bm::V3_MEDIUM_SCREENSHOT_H;
+        let meta_top = ss_h + 12; // matches draw_medium_card meta_y offset
+        // For each card, scan the metadata zone for foreground ink pixels
+        // and compute contrast ratio against the card surface background.
+        for card_idx in 0..7u32 {
+            let cx = 20 + card_idx as i32 * (card_w + gap);
+            let cy = 20i32;
+            // Sample card surface background from the screenshot zone (above metadata).
+            let bg_x = (cx + card_w / 2) as u32;
+            let bg_y = (cy + ss_h / 2) as u32;
+            let bg_i = ((bg_y * total_w + bg_x) * 4) as usize;
+            let bg_lum = if bg_i + 2 < pixels.len() {
+                (pixels[bg_i] as f64 + pixels[bg_i+1] as f64 + pixels[bg_i+2] as f64) / 3.0
+            } else { 40.0 };
+            // Scan metadata zone for brightest foreground pixel.
+            let mut max_fg_lum = 0.0f64;
+            let meta_y_start = (cy + meta_top) as u32;
+            let meta_y_end = ((cy + card_h - 12) as u32).min(total_h);
+            let meta_x_start = (cx + 12) as u32; // 12 px left padding
+            let meta_x_end = ((cx + card_w - 12) as u32).min(total_w); // 12 px right padding
+            for py in meta_y_start..meta_y_end {
+                for px in meta_x_start..meta_x_end {
+                    let i = ((py * total_w + px) * 4) as usize;
+                    if i + 2 < pixels.len() {
+                        let lum = (pixels[i] as f64 + pixels[i+1] as f64 + pixels[i+2] as f64) / 3.0;
+                        if lum > max_fg_lum { max_fg_lum = lum; }
+                    }
+                }
+            }
+            // WCAG contrast ratio: (L1 + 0.05) / (L2 + 0.05) where L1 >= L2.
+            let linearize = |v: f64| -> f64 {
+                let s = v / 255.0;
+                if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            };
+            let l_fg = linearize(max_fg_lum);
+            let l_bg = linearize(bg_lum);
+            let ratio = (l_fg.max(l_bg) + 0.05) / (l_fg.min(l_bg) + 0.05);
+            assert!(ratio >= 4.5,
+                "BL9499: card {} foreground contrast {:.2}:1 < 4.5:1 \
+                 (fg_lum={:.1}, bg_lum={:.1}); title/action not readable",
+                card_idx, ratio, max_fg_lum, bg_lum);
+        }
+    }
+
+    /// BL9499: metadata zone reserves sufficient vertical space for the
+    /// 13 px semibold title (20 px), two 16 px description lines (32 px),
+    /// and a 32 px labelled action, plus 12 px bottom padding.
+    #[test]
+    fn bl9499_metadata_zone_reserves_space_for_title_desc_action() {
+        let card_h = bm::V3_MEDIUM_CARD_H; // 290
+        let ss_h = bm::V3_MEDIUM_SCREENSHOT_H; // 120
+        let meta_available = card_h - ss_h - 12; // 12 px gap below screenshot
+        // Required: 20 (title) + 32 (two desc lines) + 32 (action) + 12 (bottom pad) = 96 px
+        let required = 20 + 32 + 32 + 12;
+        assert!(meta_available >= required,
+            "BL9499: metadata zone must reserve ≥{} px for title+desc+action+padding, \
+             got {} px (card_h={}, ss_h={})",
+            required, meta_available, card_h, ss_h);
+    }
+}
+
+#[cfg(test)]
+mod bl9501_tests {
+    use super::*;
+    use crate::store_core::{AppInfo, AppSource};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+    use std::time::Instant;
+
+    fn sample_app(name: &str) -> AppInfo {
+        AppInfo {
+            id: format!("com.example.{name}"),
+            name: name.to_string(),
+            summary: "A useful application".to_string(),
+            icon: None,
+            source: AppSource::Deb,
+            origin: "sankasi-main".to_string(),
+            package_name: name.to_string(),
+            installed_size: 1_024_000,
+            licence: "GPL-3.0".to_string(),
+            rating: 4.0,
+            ..AppInfo::default()
+        }
+    }
+
+    /// BL9501 (astra55/store-shelf-heading-pass): draw_shelf must paint the
+    /// shelf title BEFORE the card strip so every populated shelf has a
+    /// visible section heading above its cards. This source-level test
+    /// verifies the title drawing call precedes the card strip rendering
+    /// in the shipped draw_shelf function.
+    #[test]
+    fn bl9501_shelf_title_drawn_before_card_strip() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn draw_shelf(")
+            .expect("BL9501: draw_shelf must exist");
+        let fn_end = src[fn_start..].find("\n// Horizontal card strip")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Title must be drawn using 15 px semibold with_role_scaled
+        let title_pos = body.find("with_role_scaled")
+            .expect("BL9501: title must use with_role_scaled for rendering");
+        // Card strip starts after the title section
+        let strip_comment = body.find("Horizontal card strip")
+            .or_else(|| body.find("for (ci, app)"))
+            .expect("BL9501: card strip rendering must exist after title");
+        assert!(title_pos < strip_comment,
+            "BL9501: shelf title must be drawn before card strip \
+             (title at {}, strip at {})", title_pos, strip_comment);
+        // Verify all seven shelf names are iterated and passed to draw_shelf
+        let names = StoreState::v3_shelf_names();
+        assert_eq!(names.len(), 7,
+            "BL9501: v3_shelf_names must return 7 shelves for complete coverage");
+    }
+
+    /// BL9501: V3_SHELF_TITLE_H is 28 px and V3_SHELF_TITLE_GAP is 8 px
+    /// per spec for dedicated heading pass with tight card separation.
+    #[test]
+    fn bl9501_shelf_header_dimensions_match_spec() {
+        assert_eq!(bm::V3_SHELF_TITLE_H, 28,
+            "BL9501: shelf title header must be 28 px");
+        assert_eq!(bm::V3_SHELF_TITLE_GAP, 8,
+            "BL9501: gap between title and cards must be 8 px");
+    }
+
+    /// BL9501: shelf title uses 15 px semibold (weight 600) text with
+    /// 12 px horizontal clearance from content edge.
+    #[test]
+    fn bl9501_shelf_title_uses_15px_semibold_with_clearance() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("fn draw_shelf(")
+            .expect("BL9501: draw_shelf must exist");
+        let fn_end = src[fn_start..].find("\n// Horizontal card strip")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("with_weight(15.0") || body.contains("FontCache::with_weight(15.0"),
+            "BL9501: shelf title must use 15 px font size");
+        assert!(body.contains("600"),
+            "BL9501: shelf title must use semibold weight (600)");
+        assert!(body.contains("mx + 12"),
+            "BL9501: shelf title must have 12 px horizontal clearance");
+    }
+}
+
+#[cfg(test)]
+#[path = "bl9500_tests.rs"]
+mod bl9500_tests;

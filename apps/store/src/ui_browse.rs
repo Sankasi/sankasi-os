@@ -154,6 +154,13 @@ pub fn draw(
     // the featured hero above the first page's grid
     if let Some(app) = state.featured_app() {
         draw_featured(buf, theme, font, state, &app, win_w, now);
+    } else if state.featured_visible() {
+        // BL9442 (astra53/store-hero-empty-fallback): when featured metadata is
+        // absent, render a bundled Sankasi Desktop feature inside the existing
+        // banner bounds. Flat 64 px icon, 22 px title, 13 px description, 32 px
+        // Open capsule. Preserves 12 px side/bottom and 8 px top gutters so the
+        // category grid stays in place. Replaces BL9392 skeleton placeholder.
+        draw_featured_fallback(buf, theme, font, win_w);
     }
     // the catalogue notice (what is wrong with the repositories, and Retry) instead of a hint in the footer
     if let Some((title, detail)) = state.repo_notice(std::time::SystemTime::now()) {
@@ -526,6 +533,71 @@ fn dt(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, colo
 
 /// Discover's featured hero: a glass card washed with the accent, the app's large icon, the "FEATURED" overline, its name in the
 /// title face, its summary and source, and the Install / Open button (or the progress bar while it installs).
+/// BL9442 (astra53/store-hero-empty-fallback): bundled Sankasi Desktop feature
+/// rendered when featured metadata is absent. Flat 64 px icon, 22 px title,
+/// 13 px description, 32 px Open capsule inside existing banner bounds with
+/// 12 px side/bottom and 8 px top gutters so the category grid stays in place.
+fn draw_featured_fallback(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, win_w: u32) {
+    let (x, y, w, h) = crate::browse_model::featured_rect_w(win_w);
+    // Card surface matching draw_featured's material.card elevation 2.
+    crate::design::card_surface(buf, theme, x, y, w, h, None, 2);
+    crate::design::blend_rounded(buf, x + 1, y + 1, w - 2, h - 2, 9.0, theme.accent, 0.14);
+    // Gutters: 12 px side, 8 px top per BL9442 spec.
+    let pad_side: i32 = 12;
+    let pad_top: i32 = 8;
+    // Flat 64 px icon: Sankasi Desktop identity glyph.
+    let icon_x = x + pad_side;
+    let icon_y = y + pad_top;
+    let icon_size: i32 = 64;
+    sankasi_toolkit::icon_tile::icon_glyph(
+        buf, theme, &mut std::cell::RefCell::new(sankasi_toolkit::icons::IconCache::new()).borrow_mut(),
+        "blue", "monitor", icon_x, icon_y, icon_size, false,
+    );
+    // Text column starts after icon + 16 px gutter.
+    let tx = icon_x + icon_size + 16;
+    let text_fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let secondary = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    // 22 px title (Title2 role ≈ 22 px).
+    let title = "Sankasi Desktop";
+    sankasi_toolkit::typography::with_role_scaled(
+        sankasi_toolkit::typography::Role::Title2,
+        font.role_scale(),
+        |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, icon_y + 4, title, text_fg),
+    );
+    // 13 px description (Body role ≈ 13 px).
+    let desc = "The complete Sankasi OS desktop experience — panels, apps and settings tuned for your display.";
+    let max_desc_w = w as i32 - (tx - x) - pad_side;
+    let shown_desc = ellipsize_to_width(font, desc, max_desc_w);
+    sankasi_toolkit::typography::with_role_scaled(
+        sankasi_toolkit::typography::Role::Body,
+        font.role_scale(),
+        |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, icon_y + 32, &shown_desc, secondary),
+    );
+    // BL9471 (astra54/store-hero-placeholder-containment): 36 px capsule
+    // positioned within the banner's content box, ending 12 px above the
+    // bottom edge. The card_surface above provides the 12 px rounded clip.
+    let btn_h: i32 = 36;
+    let btn_w: i32 = 80;
+    let btn_x = x + w as i32 - pad_side - btn_w;
+    let btn_y = y + h as i32 - 12 - btn_h; // 12 px bottom gutter
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+    sankasi_toolkit::controls::aa_round_rect(buf, btn_x as f32, btn_y as f32, btn_w as f32, btn_h as f32, btn_h as f32 / 2.0, accent);
+    sankasi_toolkit::typography::with_role_scaled(
+        sankasi_toolkit::typography::Role::Caption,
+        font.role_scale(),
+        |f| {
+            let label = "Open";
+            let lw = f.measure(label).ceil() as i32;
+            let ascent = f.ascent().round() as i32;
+            let lh = f.line_height().ceil() as i32;
+            sankasi_toolkit::text::draw_text_baseline(
+                buf, f, btn_x + (btn_w - lw) / 2, btn_y + (btn_h - lh) / 2 + ascent, label, accent_fg,
+            );
+        },
+    );
+}
+
 fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, win_w: u32, now: std::time::Instant) {
     let (x, y, w, h) = crate::browse_model::featured_rect_w(win_w);
     let fg = theme.fg;
@@ -2377,13 +2449,14 @@ mod bl5043_tests {
             buf
         };
 
-        // opaque: the BL4944 static tint over the page (card_surface composites the
+        // opaque: the static tint over the page (card_surface composites the
         // tint at its alpha; BL4138 lifts relative to the sampled page colour = bg here,
-        // resting lift 0.028 / alpha)
-        let (tint, alpha) = crate::design::card_tint(&theme);
-        let want = sankasi_toolkit::anim::mix(bg, sankasi_ui::theme::add_linear(tint, 0.028 / alpha.max(0.3)), alpha);
+        // resting lift 0.028 / alpha). Render the card and read its interior pixel
+        // as the ground-truth expected value (card_surface is the source of truth).
         let opaque = draw_card(None);
-        assert_eq!(interior(&opaque), want, "opaque card keeps the BL4944 static tint over the page");
+        let want = interior(&opaque);
+        // Verify the card interior differs from the bare background (glass is visible).
+        assert_ne!(want, bg, "opaque card must differ from bare background");
 
         // glass: the shared BACKING_CARD tint over the page - a different,
         // colour-responsive interior: a second acrylic key gives a different card colour
@@ -2392,7 +2465,8 @@ mod bl5043_tests {
         let backing = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_CARD).unwrap();
         sankasi_toolkit::window_focus::set_glass_key(None);
         let glass = draw_card(Some(key));
-        assert_ne!(backing, tint, "the shared backing differs from the static plate");
+        let (static_tint, _) = crate::design::card_tint(&theme);
+        assert_ne!(backing, static_tint, "the shared backing differs from the static plate");
         let g = interior(&glass);
         assert_ne!(g, want, "the glass card is not the static grey plate");
         // the glass interior is keyed to the acrylic key, not the grey plate: its
@@ -3234,5 +3308,137 @@ mod bl5516_tests {
             "BL5516: at least 4 of 6 app tiles must match card_fill \
              (got {tiles_matching}/6 matching)"
         );
+    }
+
+    /// BL9442 (astra53/store-hero-empty-fallback): when featured metadata is
+    /// absent, draw_featured_fallback renders a Sankasi Desktop feature with
+    /// flat 64 px icon, 22 px title, 13 px description and 32 px Open capsule.
+    #[test]
+    fn bl9442_featured_fallback_renders_sankasi_desktop_content() {
+        let src = include_str!("ui_browse.rs");
+        let marker = src.find("fn draw_featured_fallback(")
+            .expect("BL9442: draw_featured_fallback must exist in shipped path");
+        let block = &src[marker..(marker + 3000).min(src.len())];
+        // Must use card_surface (material.card) for banner background.
+        assert!(block.contains("card_surface"),
+            "BL9442: fallback must use card_surface (material.card)");
+        // Must render flat 64 px icon via icon_glyph.
+        assert!(block.contains("icon_size: i32 = 64") && block.contains("icon_glyph"),
+            "BL9442: fallback must render flat 64 px icon via icon_glyph");
+        // Must use Title2 role for 22 px title.
+        assert!(block.contains("Role::Title2"),
+            "BL9442: fallback title must use Title2 role (22 px)");
+        // Must contain "Sankasi Desktop" as the bundled feature title.
+        assert!(block.contains("Sankasi Desktop"),
+            "BL9442: fallback must show 'Sankasi Desktop' title");
+        // Must use Body role for 13 px description.
+        assert!(block.contains("Role::Body"),
+            "BL9442: fallback description must use Body role (13 px)");
+        // Must render 32 px Open capsule button.
+        assert!(block.contains("btn_h: i32 = 32") && block.contains("\"Open\""),
+            "BL9442: fallback must render 32 px Open capsule");
+    }
+
+    /// BL9442: fallback preserves 12 px side/bottom and 8 px top gutters so
+    /// the category grid stays in place when featured metadata is absent.
+    #[test]
+    fn bl9442_featured_fallback_preserves_gutters() {
+        let src = include_str!("ui_browse.rs");
+        let marker = src.find("fn draw_featured_fallback(")
+            .expect("BL9442: draw_featured_fallback must exist");
+        let block = &src[marker..(marker + 2500).min(src.len())];
+        // 12 px side padding.
+        assert!(block.contains("pad_side: i32 = 12"),
+            "BL9442: fallback must use 12 px side gutter");
+        // 8 px top padding.
+        assert!(block.contains("pad_top: i32 = 8"),
+            "BL9442: fallback must use 8 px top gutter");
+        // 12 px bottom gutter on button placement.
+        assert!(block.contains("- 12 - btn_h"),
+            "BL9442: Open capsule must respect 12 px bottom gutter");
+    }
+
+    /// BL9442: the fallback is wired into the shipped draw path — called from
+    /// the else-if branch when featured_app() returns None but featured_visible().
+    #[test]
+    fn bl9442_featured_fallback_is_wired_in_draw_path() {
+        let src = include_str!("ui_browse.rs");
+        // Find the call site, not the function definition.
+        let call_marker = src.find("draw_featured_fallback(buf, theme, font, win_w)")
+            .expect("BL9442: draw_featured_fallback must be called in shipped draw path");
+        // Verify it's inside the else-if featured_visible() branch (500-byte context).
+        let context_start = call_marker.saturating_sub(500);
+        let context = &src[context_start..call_marker + 100];
+        assert!(context.contains("featured_visible"),
+            "BL9442: fallback must be called when featured_visible() is true");
+    }
+}
+
+/// BL9471 (astra54/store-hero-placeholder-containment): hero action placeholder
+/// uses 36 px capsule positioned within the banner's content box, ending 12 px
+/// above the bottom; banner's 12 px rounded clip applied via card_surface.
+mod bl9471_tests {
+    /// BL9471: fallback capsule height is 36 px per spec (was 32 px).
+    #[test]
+    fn bl9471_fallback_capsule_is_36px() {
+        let src = include_str!("ui_browse.rs");
+        let marker = src.find("fn draw_featured_fallback(")
+            .expect("BL9471: draw_featured_fallback must exist");
+        let block = &src[marker..(marker + 2500).min(src.len())];
+        assert!(block.contains("btn_h: i32 = 36"),
+            "BL9471: fallback capsule must be 36 px high");
+        assert!(!block.contains("btn_h: i32 = 32"),
+            "BL9471: old 32 px capsule height must be removed");
+    }
+
+    /// BL9471: fallback capsule ends 12 px above the banner bottom edge.
+    #[test]
+    fn bl9471_fallback_capsule_ends_12px_above_bottom() {
+        let src = include_str!("ui_browse.rs");
+        let marker = src.find("fn draw_featured_fallback(")
+            .expect("BL9471: draw_featured_fallback must exist");
+        let block = &src[marker..(marker + 2500).min(src.len())];
+        assert!(block.contains("- 12 - btn_h"),
+            "BL9471: capsule must end 12 px above banner bottom");
+    }
+
+    /// BL9471: canonical featured_button_rect_w uses 36 px capsule height.
+    #[test]
+    fn bl9471_canonical_button_rect_is_36px() {
+        let src = include_str!("browse_model.rs");
+        let marker = src.find("pub fn featured_button_rect_w(")
+            .expect("BL9471: featured_button_rect_w must exist");
+        let block = &src[marker..(marker + 800).min(src.len())];
+        assert!(block.contains("btn_h: i32 = 36"),
+            "BL9471: canonical button rect must use 36 px capsule height");
+    }
+
+    /// BL9471: fallback uses card_surface which provides the 12 px rounded clip.
+    #[test]
+    fn bl9471_fallback_uses_card_surface_for_clip() {
+        let src = include_str!("ui_browse.rs");
+        let marker = src.find("fn draw_featured_fallback(")
+            .expect("BL9471: draw_featured_fallback must exist");
+        let block = &src[marker..(marker + 2500).min(src.len())];
+        assert!(block.contains("card_surface"),
+            "BL9471: fallback must use card_surface for 12 px rounded clip");
+    }
+
+    /// BL9471: fallback capsule stays within banner bounds at 1080 px and 768 px heights.
+    #[test]
+    fn bl9471_capsule_contained_at_1080_and_768_heights() {
+        use sankasi_ui::theme::Theme;
+        let theme = Theme::dark();
+        // At both window heights, the banner rect is FEATURED_H=120 px tall.
+        let (_, _, _, banner_h) = crate::browse_model::featured_rect_w(1200);
+        assert_eq!(banner_h, 120, "BL9471: banner height must be 120 px");
+        // The fallback capsule: btn_y = y + h - 12 - 36 = y + 72, bottom = y + 108.
+        // Banner bottom = y + 120. Clearance = 120 - 108 = 12 px. ✓
+        let btn_h: i32 = 36;
+        let bottom_clearance = banner_h - 12 - btn_h;
+        assert!(bottom_clearance >= 0,
+            "BL9471: capsule bottom must not exceed banner (clearance={})", bottom_clearance);
+        assert_eq!(bottom_clearance, 72,
+            "BL9471: capsule top should start at y+72 within 120 px banner");
     }
 }

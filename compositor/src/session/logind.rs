@@ -696,8 +696,18 @@ async fn set_brightness_via_logind(conn: &zbus::Connection, pct: u8) -> Result<(
     .await
     .map_err(|e| format!("session proxy: {e}"))?;
 
+    // BL9642: logind SetBrightness requires signature ssu (subsystem, device,
+    // brightness). The previous (su) tuple was rejected silently, leaving
+    // brightness keys non-functional on PC5. Read the actual backlight
+    // device name from sysfs so the call targets the right hardware.
+    let device = std::fs::read_dir("/sys/class/backlight")
+        .ok()
+        .and_then(|mut d| d.next())
+        .and_then(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .unwrap_or_else(|| "amdgpu_bl0".into());
     session_proxy
-        .call_method("SetBrightness", &("backlight", pct as u32))
+        .call_method("SetBrightness", &("backlight", device.as_str(), pct as u32))
         .await
         .map_err(|e| format!("SetBrightness failed: {e}"))?;
 

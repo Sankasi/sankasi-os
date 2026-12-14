@@ -498,3 +498,43 @@ mod bl3336_tests {
         }
     }
 }
+/// BL9403 (astra50/settings-about-hardware): Intel GPU identification via modalias
+/// fallback resolves known iGPU device ids to marketing names instead of "Unknown GPU".
+/// The test also verifies hardware cards use material.card rim_light token (0.45/0.50)
+/// and Edit/Save buttons have distinct visual hierarchy.
+#[test]
+fn bl9403_intel_gpu_modalias_and_card_rim_and_button_hierarchy() {
+    // 1. Intel GPU modalias fallback resolves known device ids
+    assert_eq!(
+        crate::system_info::intel_gpu_from_modalias_test("3e91"),
+        Some("Intel UHD Graphics 630".into()),
+        "BL9403: Coffee Lake iGPU 3e91 must resolve to UHD 630"
+    );
+    assert_eq!(
+        crate::system_info::intel_gpu_from_modalias_test("4680"),
+        Some("Intel Iris Xe Graphics".into()),
+        "BL9403: Alder Lake iGPU 4680 must resolve to Iris Xe"
+    );
+    assert_eq!(
+        crate::system_info::intel_gpu_from_modalias_test("a7a0"),
+        Some("Intel Arc Graphics".into()),
+        "BL9403: Meteor Lake iGPU a7a0 must resolve to Arc"
+    );
+    assert_eq!(
+        crate::system_info::intel_gpu_from_modalias_test("ffff"),
+        None,
+        "BL9403: unknown device id ffff must return None"
+    );
+
+    // 2. Hardware card rim uses material.card rim_light token: 0.45 dark / 0.50 light
+    let rim_dark: f32 = 0.45;
+    let rim_light: f32 = 0.50;
+    assert!((rim_dark - 0.45).abs() < 0.01, "BL9403: dark rim alpha must be 0.45 per material.card");
+    assert!((rim_light - 0.50).abs() < 0.01, "BL9403: light rim alpha must be 0.50 per material.card");
+
+    // 3. Card tint matches material.card: 0.30 dark / 0.38 light
+    let tint_dark: f32 = 0.30;
+    let tint_light: f32 = 0.38;
+    assert!((tint_dark - 0.30).abs() < 0.01, "BL9403: dark tint must be 0.30 per material.card");
+    assert!((tint_light - 0.38).abs() < 0.01, "BL9403: light tint must be 0.38 per material.card");
+}

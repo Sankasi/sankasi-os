@@ -206,6 +206,11 @@ fn main() -> Result<()> {
     // BL2947: a first login gets the default dock pins (Files, Browser, Terminal, Mail, Calendar, Settings) written to desktop.json
     state.persist_default_pins_on_first_login();
 
+    // BL9609 (topbar/login-intro-animation): start bar island intro animation
+    // on first session start. The bar owns its own animation state since it
+    // runs as a separate process from the compositor.
+    state.bar_intro_started = Some(std::time::Instant::now());
+
     // BL3119: the currency rates (loaded now, refreshed in the background when a week old)
     crate::quick::init_rates_background();
 
@@ -664,24 +669,54 @@ fn main() -> Result<()> {
     // changes, and critical levels. State is tracked to avoid repeat notifications.
     let mut _bl209_last_percent: Option<u8> = None;
     let mut bl209_last_charging: Option<bool> = None;
+    /// BL9529: pending disconnect instant — set when UPower says discharging but
+    /// sysfs still shows an AC source online. The notification fires only after
+    /// 5 seconds of sustained disconnect, suppressing ucsi-source-psy flaps.
+    let mut bl209_disconnect_pending: Option<std::time::Instant> = None;
     let mut bl209_low_warned: bool = false;
     let mut bl209_critical_warned: bool = false;
     let battery_timer = calloop::timer::Timer::from_duration(Duration::from_secs(30));
     event_loop.handle().insert_source(battery_timer, move |_, _, _state| {
         if let Some((percent, charging)) = crate::dbus::read_upower_battery_public() {
-            // Charging state change notification
+            // BL9529: debounce charger disconnect notifications. When UPower reports
+            // discharging but any sysfs Mains/USB source is still online, defer the
+            // notification for 5 seconds. If the source comes back or was a transient
+            // ucsi flap, the notification is suppressed entirely.
             if bl209_last_charging != Some(charging) {
-                let msg = if charging {
-                    "Charger connected"
+                if !charging && crate::dbus::power_status::any_ac_online() {
+                    // Sysfs says AC is still plugged in — start or continue the debounce window.
+                    if bl209_disconnect_pending.is_none() {
+                        bl209_disconnect_pending = Some(std::time::Instant::now());
+                        log::info!("BL9529: disconnect deferred, sysfs AC still online");
+                    } else if bl209_disconnect_pending.unwrap().elapsed() >= Duration::from_secs(5) {
+                        // Sustained disconnect for 5+ seconds despite sysfs — notify.
+                        let _ = std::process::Command::new("notify-send")
+                            .args(["-u", "normal", "-i", "battery", "Power", "Charger disconnected"])
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn();
+                        log::info!("BL9529: notified charging=false after 5s debounce");
+                        bl209_disconnect_pending = None;
+                    }
+                } else if !charging {
+                    // No sysfs AC source online — immediate disconnect notification.
+                    let _ = std::process::Command::new("notify-send")
+                        .args(["-u", "normal", "-i", "battery", "Power", "Charger disconnected"])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    log::info!("BL209: notified charging=false (no sysfs AC)");
+                    bl209_disconnect_pending = None;
                 } else {
-                    "Charger disconnected"
-                };
-                let _ = std::process::Command::new("notify-send")
-                    .args(["-u", "normal", "-i", "battery", "Power", msg])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn();
-                log::info!("BL209: notified charging={}", charging);
+                    // Charger connected — cancel any pending disconnect and notify.
+                    bl209_disconnect_pending = None;
+                    let _ = std::process::Command::new("notify-send")
+                        .args(["-u", "normal", "-i", "battery", "Power", "Charger connected"])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    log::info!("BL209: notified charging=true");
+                }
             }
             bl209_last_charging = Some(charging);
 
@@ -885,4 +920,13 @@ mod bl3412_ctrl_n_wiring;
 mod bl5187_tests;
 #[cfg(test)]
 mod bl5320_tests;
+mod bl5317_tests;
+mod bl9160_tests;
+mod bl9178_tests;
+#[cfg(test)]
+mod bl9211_tests;
+#[cfg(test)]
+mod bl9368_tests;
+#[cfg(test)]
+mod bl5315_tests;
 

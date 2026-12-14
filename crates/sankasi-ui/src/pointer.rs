@@ -4,6 +4,21 @@ use crate::node::Rect;
 
 pub const MIN_TARGET: f32 = 28.0;
 
+/// BL9270: the toolkit's double-click: a second press within this many ms of the first ...
+pub const DOUBLE_CLICK_MS: u128 = 500;
+/// ... and within this many surface px of it on either axis. A finger's two taps never land on the same pixel (the touchscreen
+/// reports each contact a few px apart), so a double tap needs the slop a touch target needs.
+pub const DOUBLE_CLICK_SLOP: i32 = 8;
+
+/// BL9270: whether a press at `at` (surface px) at `now` completes a double-click with the previous press `prev`.
+pub fn is_double_click(prev: Option<(std::time::Instant, (i32, i32))>, now: std::time::Instant, at: (i32, i32)) -> bool {
+    prev.is_some_and(|(t, p)| {
+        now.saturating_duration_since(t).as_millis() < DOUBLE_CLICK_MS
+            && (p.0 - at.0).abs() <= DOUBLE_CLICK_SLOP
+            && (p.1 - at.1).abs() <= DOUBLE_CLICK_SLOP
+    })
+}
+
 pub fn target(rect: Rect) -> Rect {
     if ![rect.x, rect.y, rect.w, rect.h]
         .iter()
@@ -77,4 +92,22 @@ pub fn hit_index(rects: impl IntoIterator<Item = Rect>, x: f32, y: f32) -> Optio
         }
     }
     best.map(|(i, _)| i)
+}
+
+#[cfg(test)]
+mod bl9270_double_click_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn bl9270_double_click_takes_touch_timing_and_an_8px_slop() {
+        let t0 = Instant::now();
+        // two taps 170 ms apart (down 50 ms, gap 120 ms) a few px apart, as a finger lands: a double click
+        assert!(is_double_click(Some((t0, (300, 388))), t0 + Duration::from_millis(170), (303, 386)));
+        assert!(is_double_click(Some((t0, (300, 388))), t0 + Duration::from_millis(170), (308, 380)), "8 px is inside the slop");
+        assert!(!is_double_click(Some((t0, (300, 388))), t0 + Duration::from_millis(170), (309, 388)), "9 px is a new click");
+        assert!(!is_double_click(Some((t0, (300, 388))), t0 + Duration::from_millis(500), (300, 388)), "the window is 500 ms");
+        assert!(is_double_click(Some((t0, (300, 388))), t0 + Duration::from_millis(499), (300, 388)));
+        assert!(!is_double_click(None, t0, (300, 388)));
+    }
 }

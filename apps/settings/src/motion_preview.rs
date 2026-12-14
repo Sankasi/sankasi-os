@@ -5,13 +5,20 @@
 //! frame (inside the `instant` token, 80 ms). The duration and the curve are the motion registry's, not copies.
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
-/// The preview square: 120 x 120 logical px with the `md` corner radius, 16 px of padding inside.
-pub const SIZE: i32 = 120;
+/// BL9486 (astra54/appearance-motion-demonstrator): the preview is now a
+/// 240 x 120 px landscape miniature (was 120 x 120 square) so the window-open
+/// transition has room to show spatial travel in normal mode and its absence
+/// in reduced mode. 16 px padding inside, `md` corner radius.
+pub const WIDTH: i32 = 240;
+pub const HEIGHT: i32 = 120;
+/// Legacy alias kept for callers that used the old square SIZE constant.
+pub const SIZE: i32 = HEIGHT;
 pub const RADIUS_ROLE: &str = "md";
 pub const PADDING: i32 = 16;
-/// The miniature window, and its corner radius role.
-pub const WINDOW_W: i32 = 64;
-pub const WINDOW_H: i32 = 48;
+/// The miniature window, and its corner radius role. Scaled proportionally
+/// from the old 64x48 to fit the wider 240x120 canvas (128x96).
+pub const WINDOW_W: i32 = 128;
+pub const WINDOW_H: i32 = 96;
 pub const WINDOW_RADIUS_ROLE: &str = "sm";
 /// It starts at this scale.
 pub const START_SCALE: f32 = 0.96;

@@ -844,7 +844,7 @@ pub fn run(req: Request, result: &Path) -> i32 {
                             st.name_focus = false;
                         }
                         let now = std::time::Instant::now();
-                        let double = last_click.map(|(t, p)| p == pointer && now.duration_since(t).as_millis() < 500).unwrap_or(false);
+                        let double = sankasi_ui::pointer::is_double_click(last_click, now, pointer);
                         last_click = if double { None } else { Some((now, pointer)) };
                         // (never the double-click of Files itself: that would start the file in its app)
                         crate::dispatch_click(&mut model, &mut sidebar, &mut toolbar, &mut content, pointer.0, pointer.1, (w, h - BAR_H), false);

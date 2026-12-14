@@ -363,10 +363,43 @@ mod bl9146_tests {
         let src = include_str!("tile_picker.rs");
         let section = src.find("BL9146 (astra36/window-tiled-toolbar-reflow)")
             .expect("BL9146 comment must exist");
-        let block = &src[section..section + 1500];
+        let block = &src[section..(section + 2500).min(src.len())];
         assert!(block.contains("HANDLE_W") && block.contains("HANDLE_H"),
             "BL9146: drag handle dimensions must be preserved");
         assert!(block.contains("handle_fill"),
             "BL9146: drag handle fill must still be rendered");
+    }
+}
+
+/// BL9404 (astra50/split-view-divider): tiled windows suppress shadow on the
+/// shared divider edge so adjacent panes do not cast overlapping shadows across
+/// the seam. Active pane retains e4 shadow on outer edges only per depth-text-glass §1.4.
+mod bl9404_tests {
+    /// Source assertion: motion.rs contains BL9404 shadow clipping logic for tiled windows.
+    #[test]
+    fn bl9404_tiled_window_shadow_clipping_exists_in_motion() {
+        let src = include_str!("../windows/motion.rs");
+        let section = src.find("BL9404 (astra50/split-view-divider)")
+            .expect("BL9404 shadow clipping comment must exist in motion.rs draw_windows");
+        let block = &src[section..section + 2000];
+        assert!(block.contains("adj_right") && block.contains("adj_left"),
+            "BL9404: must compute tiled adjacency before shadow rendering");
+        assert!(block.contains("clip_x") || block.contains("hidden.push"),
+            "BL9404: must add hidden rect to clip shadow on shared divider edge");
+        assert!(block.contains("tiled_adjacent_edges"),
+            "BL9404: must call tiled_adjacent_edges for adjacency detection");
+    }
+
+    /// Source assertion: draw_dividers uses 1 px divider token with no exterior shadow.
+    #[test]
+    fn bl9404_divider_is_1px_token_no_exterior_shadow() {
+        let src = include_str!("tile_picker.rs");
+        let section = src.find("BL9146 (astra36/window-tiled-toolbar-reflow)")
+            .expect("BL9146 divider comment must exist");
+        let block = &src[section..(section + 2500).min(src.len())];
+        assert!(block.contains("divider_colour"),
+            "BL9404: divider must use divider token colour");
+        assert!(block.contains("fill_rect_blend"),
+            "BL9404: divider must be rendered as 1 px rect blend");
     }
 }

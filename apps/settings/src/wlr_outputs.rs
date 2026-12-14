@@ -361,10 +361,42 @@ impl OutputTransaction {
     }
 }
 
-/// Query with a 100 ms connect bound and a 400 ms protocol-response wait.
+/// BL9534: query_heads runs on a background thread so the first frame draw
+/// never blocks on the wlr-output-management Wayland roundtrip. The caller
+/// (monitor_infos via live_output_heads) falls back to published_outputs /
+/// list_outputs when this returns None, which is fast enough for the first
+/// frame. Subsequent calls return the cached result once the thread finishes.
 pub fn query_heads() -> Option<Vec<WlrHead>> {
-    let heads = OutputTransaction::connect().ok()?.heads();
-    if heads.is_empty() { None } else { Some(heads) }
+    use std::sync::{Mutex, Once};
+    use std::time::{Duration, Instant};
+    static INIT: Once = Once::new();
+    static CACHE: Mutex<Option<(Instant, Option<Vec<WlrHead>>)>> = Mutex::new(None);
+    // Spawn the blocking connect+discover exactly once.
+    INIT.call_once(|| {
+        std::thread::Builder::new()
+            .name("bl9534-wlr-heads".into())
+            .spawn(|| {
+                let result = OutputTransaction::connect()
+                    .ok()
+                    .map(|tx| tx.heads())
+                    .filter(|h| !h.is_empty());
+                if let Ok(mut g) = CACHE.lock() {
+                    *g = Some((Instant::now(), result));
+                }
+            })
+            .ok();
+    });
+    // Return the cached result if ready; None means the thread hasn't finished
+    // yet (first frame) or the compositor doesn't support the protocol.
+    match CACHE.lock() {
+        Ok(g) => g.as_ref().and_then(|(t, v)| {
+            // Re-query if the cache is older than 2 seconds (live_output_heads
+            // already gates on its own 2 s TTL, but this keeps stale data from
+            // lingering after a hotplug).
+            if t.elapsed() < Duration::from_secs(2) { v.clone() } else { None }
+        }),
+        Err(_) => None,
+    }
 }
 
 /// Compatibility API uses the same bounded, acknowledged transaction.

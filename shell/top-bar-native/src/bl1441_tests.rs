@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 fn painted(theme: &sankasi_ui::theme::Theme, hover_anim: f64, active: bool, scale: f32) -> Pixmap {
     let mut pm = Pixmap::new((40.0 * scale) as u32, (40.0 * scale) as u32).unwrap();
-    paint_icon_button_fill(&mut pm, theme, 6.0, 6.0, 28.0, 28.0, active, hover_anim, scale);
+    paint_icon_button_fill(&mut pm, theme, 6.0, 6.0, 28.0, 28.0, active, hover_anim, scale, ButtonKind::Status);
     pm
 }
 

@@ -11,6 +11,50 @@ pub struct Thumbnail {
     pub pixels: Vec<u8>,
 }
 
+/// BL9274 (astra46/alt-tab-preview-ratio): resize preserving aspect ratio so
+/// the switcher preview is never sheared or compressed. The longer dimension
+/// is clamped to `max_dim` logical pixels; the shorter scales proportionally.
+/// Uses bilinear sampling for sharp output at any source size.
+pub fn resize_preserve_aspect(pixels: &[u8], w: u32, h: u32, max_dim: u32) -> Thumbnail {
+    if w == 0 || h == 0 || pixels.is_empty() {
+        return Thumbnail { width: 0, height: 0, pixels: Vec::new() };
+    }
+    let scale = if w >= h {
+        (max_dim as f64) / (w as f64)
+    } else {
+        (max_dim as f64) / (h as f64)
+    };
+    // Never upscale — only shrink.
+    let scale = scale.min(1.0);
+    let tw = ((w as f64 * scale).round() as u32).max(1);
+    let th = ((h as f64 * scale).round() as u32).max(1);
+    let mut out = vec![0u8; (tw * th * 4) as usize];
+    for y in 0..th {
+        let src_y = (y as f64 + 0.5) / scale - 0.5;
+        let sy0 = src_y.floor().max(0.0) as u32;
+        let sy1 = (sy0 + 1).min(h - 1);
+        let fy = (src_y - sy0 as f64).clamp(0.0, 1.0);
+        for x in 0..tw {
+            let src_x = (x as f64 + 0.5) / scale - 0.5;
+            let sx0 = src_x.floor().max(0.0) as u32;
+            let sx1 = (sx0 + 1).min(w - 1);
+            let fx = (src_x - sx0 as f64).clamp(0.0, 1.0);
+            for c in 0u32..4 {
+                let p00 = pixels[((sy0 * w + sx0) * 4 + c) as usize] as f64;
+                let p10 = pixels[((sy0 * w + sx1) * 4 + c) as usize] as f64;
+                let p01 = pixels[((sy1 * w + sx0) * 4 + c) as usize] as f64;
+                let p11 = pixels[((sy1 * w + sx1) * 4 + c) as usize] as f64;
+                let v = p00 * (1.0 - fx) * (1.0 - fy)
+                    + p10 * fx * (1.0 - fy)
+                    + p01 * (1.0 - fx) * fy
+                    + p11 * fx * fy;
+                out[((y * tw + x) * 4 + c) as usize] = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Thumbnail { width: tw, height: th, pixels: out }
+}
+
 /// Mean of every `n` x `n` block (a box filter), the way a live frame is scaled down.
 pub fn downscale(pixels: &[u8], w: u32, h: u32, n: u32) -> Thumbnail {
     let (tw, th) = (w / n.max(1), h / n.max(1));
@@ -79,6 +123,19 @@ pub fn live_window_image(
     // window at 1x, causing inconsistent visual scale across apps.
     let buf_scale = ws.client_pixels.as_ref().map(|cb| cb.scale.max(1)).unwrap_or(1);
     let (lw, lh) = (w / buf_scale, h / buf_scale);
+    // BL9274 (astra46/alt-tab-preview-ratio): clamp to 320 px logical max
+    // dimension preserving aspect ratio so switcher previews are never sheared
+    // or compressed regardless of source window shape.
+    const MAX_THUMB_DIM: u32 = 320;
+    if lw > MAX_THUMB_DIM || lh > MAX_THUMB_DIM {
+        let thumb = resize_preserve_aspect(&pixels, lw, lh, MAX_THUMB_DIM);
+        return Some(ClientBufferPixels {
+            width: thumb.width,
+            height: thumb.height,
+            scale: 1,
+            pixels: thumb.pixels,
+        });
+    }
     Some(ClientBufferPixels { width: lw, height: lh, scale: 1, pixels })
 }
 
@@ -212,5 +269,66 @@ mod tests {
         let mid = (client.height / 2) as usize;
         let at = |p: &[u8], w: u32, x: usize, y: usize| p[(y * w as usize + x) * 4..][..3].to_vec();
         assert_eq!(at(&img.pixels, img.width, 100, bar + mid), at(&client.pixels, client.width, 100, mid));
+    }
+}
+
+#[cfg(test)]
+mod bl9274_tests {
+    use super::*;
+
+    /// BL9274 (astra46/alt-tab-preview-ratio): resize_preserve_aspect
+    /// clamps the longer dimension to max_dim and scales the shorter
+    /// proportionally, preserving aspect ratio so switcher previews
+    /// are never sheared or compressed.
+    #[test]
+    fn bl9274_resize_preserves_aspect_ratio() {
+        // 640x400 landscape → 320x200 (ratio 1.6 preserved)
+        let px = vec![128u8; 640 * 400 * 4];
+        let t = resize_preserve_aspect(&px, 640, 400, 320);
+        assert_eq!(t.width, 320, "BL9274: landscape width must clamp to 320");
+        assert_eq!(t.height, 200, "BL9274: landscape height must scale proportionally");
+        // 200x500 portrait → 128x320 (ratio 0.4 preserved)
+        let px2 = vec![64u8; 200 * 500 * 4];
+        let t2 = resize_preserve_aspect(&px2, 200, 500, 320);
+        assert_eq!(t2.height, 320, "BL9274: portrait height must clamp to 320");
+        assert_eq!(t2.width, 128, "BL9274: portrait width must scale proportionally");
+    }
+
+    /// BL9274: resize_preserve_aspect never upscales — a window smaller
+    /// than max_dim keeps its original dimensions.
+    #[test]
+    fn bl9274_resize_never_upscales() {
+        let px = vec![200u8; 100 * 80 * 4];
+        let t = resize_preserve_aspect(&px, 100, 80, 320);
+        assert_eq!(t.width, 100, "BL9274: small window must not be upscaled");
+        assert_eq!(t.height, 80, "BL9274: small window must keep original size");
+    }
+
+    /// BL9274: shipped live_window_image calls resize_preserve_aspect
+    /// when output exceeds MAX_THUMB_DIM (320 px).
+    #[test]
+    fn bl9274_live_window_image_clamps_to_320() {
+        let src = include_str!("thumbnail.rs");
+        let fn_start = src.find("pub fn live_window_image(")
+            .expect("BL9274: live_window_image must exist");
+        let block = &src[fn_start..fn_start + 2500];
+        assert!(block.contains("MAX_THUMB_DIM"),
+            "BL9274: live_window_image must define MAX_THUMB_DIM");
+        assert!(block.contains("resize_preserve_aspect"),
+            "BL9274: live_window_image must call resize_preserve_aspect");
+        assert!(block.contains("320"),
+            "BL9274: MAX_THUMB_DIM must be 320");
+    }
+
+    /// BL9274: shipped source contains resize_preserve_aspect with
+    /// bilinear sampling for sharp thumbnails at any source size.
+    #[test]
+    fn bl9274_source_has_bilinear_resize() {
+        let src = include_str!("thumbnail.rs");
+        let fn_start = src.find("pub fn resize_preserve_aspect(")
+            .expect("BL9274: resize_preserve_aspect must exist");
+        let block = &src[fn_start..fn_start + 1500];
+        assert!(block.contains("bilinear") || (block.contains("fx") && block.contains("fy")),
+            "BL9274: resize_preserve_aspect must use bilinear interpolation");
     }
 }

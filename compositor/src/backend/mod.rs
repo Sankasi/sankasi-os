@@ -547,6 +547,36 @@ fn is_internal_connector(connector_type: u32) -> bool {
 /// Read the EDID blob from a connector's properties. Returns the raw bytes,
 /// or an empty vec if the connector has no EDID property or the blob cannot
 /// be read.
+/// BL9108: read EDID from sysfs (`/sys/class/drm/card*/*/edid`) as fallback when the DRM
+/// blob ioctl fails (common on amdgpu eDP panels like PC5's ASUS ROG Flow Z13). Tries every
+/// card directory for a matching connector name. Returns empty when no sysfs EDID is found.
+fn read_sysfs_edid(connector_name: &str) -> Vec<u8> {
+    let drm_dir = std::path::Path::new("/sys/class/drm");
+    let Ok(entries) = std::fs::read_dir(drm_dir) else { return vec![] };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        // Match card*-<connector_name> (e.g. card0-eDP-1)
+        if !name_str.contains('-') { continue; }
+        if let Some(suffix) = name_str.split_once('-').map(|(_, s)| s) {
+            if suffix == connector_name {
+                let edid_path = entry.path().join("edid");
+                if let Ok(data) = std::fs::read(&edid_path) {
+                    if data.len() >= 128 {
+                        tracing::info!(
+                            connector = %connector_name,
+                            bytes = data.len(),
+                            "BL9108: read EDID from sysfs fallback"
+                        );
+                        return data;
+                    }
+                }
+            }
+        }
+    }
+    vec![]
+}
+
 unsafe fn read_connector_edid(fd: RawFd, conn_id: u32) -> Vec<u8> {
     use crate::backend::kms::{object_props, prop_id};
     let props = object_props(fd, conn_id, DRM_MODE_OBJECT_CONNECTOR);
@@ -620,6 +650,27 @@ fn edid_fingerprint(edid: &[u8]) -> String {
         h = h.wrapping_mul(0x100000001b3);
     }
     format!("{:016x}", h)
+}
+
+/// BL9108: extract physical size (mm) from EDID base block bytes 21-22. Returns `(w_mm, h_mm)` when both are
+/// plausible (≥10 mm each), else `None`. Used as fallback when the DRM connector reports 0×0 mm (common on
+/// laptop panels like PC5's ASUS ROG Flow Z13 where amdgpu returns zeroed dimensions).
+fn edid_physical_mm(edid: &[u8]) -> Option<(u32, u32)> {
+    if edid.len() < 23 {
+        return None;
+    }
+    let w_cm = edid[21] as u32;
+    let h_cm = edid[22] as u32;
+    // Reject projector placeholders and missing-EDID zeros (< 10 cm either side).
+    if w_cm < 1 || h_cm < 1 || w_cm > 255 || h_cm > 255 {
+        return None;
+    }
+    let w_mm = w_cm * 10;
+    let h_mm = h_cm * 10;
+    if w_mm < 100 || h_mm < 100 {
+        return None;
+    }
+    Some((w_mm, h_mm))
 }
 
 /// Path to the persisted last-used connector file.
@@ -828,16 +879,61 @@ unsafe fn choose_connector(
         }
 
         let name = connector_type_name(conn.connector_type, conn.connector_type_id);
-        let edid = read_connector_edid(fd, conn_id);
+        // BL9108: fall back to sysfs EDID when DRM blob read fails (amdgpu eDP).
+        let drm_edid = read_connector_edid(fd, conn_id);
+        let edid = if drm_edid.is_empty() { read_sysfs_edid(&name) } else { drm_edid };
         let edid_fp = edid_fingerprint(&edid);
         let has_edid = !edid.is_empty();
 
+        // BL9108: when the DRM connector reports 0×0 mm (common on laptop panels like PC5's amdgpu eDP),
+        // fall back to the EDID base block physical size so default_scale picks 2× for HiDPI panels.
+        let (mm_w, mm_h) = if conn.mm_width == 0 || conn.mm_height == 0 {
+            edid_physical_mm(&edid).unwrap_or((conn.mm_width, conn.mm_height))
+        } else {
+            (conn.mm_width, conn.mm_height)
+        };
+
         let preferred = select_preferred_mode(&modes);
-        let mut ranked = kms::rank_modes(&modes, requested_width, requested_height);
+
+        // BL9108: on HiDPI panels (≥150 PPI), prefer the largest available mode (native resolution)
+        // over the DRM-preferred mode. PC5's amdgpu eDP marks 1920x1080@180Hz as preferred but the
+        // native 2560x1600 is available and required for correct 2× scaling at 224 PPI.
+        // BL9269: only an internal panel, and only when its largest mode is HiDPI on its measured size; an external monitor's
+        // preferred mode is its native one (the test machine's 27-inch 1080p LG also accepts 3840x2160 and was driven at it, at 2x).
+        let (native_w, native_h, chosen_preferred) = {
+            let mm = (mm_w > 0 && mm_h > 0).then_some((mm_w, mm_h));
+            let pref = (preferred.hdisplay as u32, preferred.vdisplay as u32);
+            let ppi = mm.and_then(|mm| crate::output::looks_like::ppi(pref, Some(mm)));
+            // Find the largest non-interlaced mode available.
+            let largest = modes
+                .iter()
+                .filter(|m| m.flags & (kms::DRM_MODE_FLAG_INTERLACE | kms::DRM_MODE_FLAG_DBLSCAN) == 0)
+                .max_by_key(|m| (u32::from(m.hdisplay) as u64) * (u32::from(m.vdisplay) as u64));
+            match largest {
+                Some(lg) if crate::output::looks_like::prefer_largest_mode(
+                    is_internal_connector(conn.connector_type),
+                    pref,
+                    (u32::from(lg.hdisplay), u32::from(lg.vdisplay)),
+                    mm,
+                ) => {
+                    tracing::info!(
+                        connector = %name,
+                        native = format!("{}x{}", lg.hdisplay, lg.vdisplay),
+                        preferred = format!("{}x{}", preferred.hdisplay, preferred.vdisplay),
+                        ppi = ?ppi,
+                        "BL9108: HiDPI internal panel — using native resolution over DRM-preferred mode"
+                    );
+                    (u32::from(lg.hdisplay), u32::from(lg.vdisplay), *lg)
+                }
+                _ => (pref.0, pref.1, preferred),
+            }
+        };
+
+        let mut ranked = kms::rank_modes(&modes, native_w, native_h);
         if ranked.is_empty() {
-            ranked = kms::rank_modes(&modes, preferred.hdisplay as u32, preferred.vdisplay as u32);
+            ranked = kms::rank_modes(&modes, chosen_preferred.hdisplay as u32, chosen_preferred.vdisplay as u32);
             if ranked.is_empty() {
-                ranked = vec![preferred];
+                ranked = vec![chosen_preferred];
             }
         }
 
@@ -847,11 +943,11 @@ unsafe fn choose_connector(
             connector_type: conn.connector_type,
             edid_fp,
             has_edid,
-            native_width: preferred.hdisplay as u32,
-            native_height: preferred.vdisplay as u32,
-            mm_width: conn.mm_width,
-            mm_height: conn.mm_height,
-            preferred_mode: preferred,
+            native_width: native_w,
+            native_height: native_h,
+            mm_width: mm_w,
+            mm_height: mm_h,
+            preferred_mode: chosen_preferred,
             ranked_modes: ranked,
             all_modes: modes,
         });
@@ -2211,7 +2307,9 @@ impl BackendHandle {
         for name in added {
             let Some(c) = connected.iter().find(|c| c.name == name) else { continue };
             // SAFETY: primary_fd is the open DRM device; the read copies the blob out
-            let edid = unsafe { read_connector_edid(primary_fd, c.conn_id) };
+            // BL9108: fall back to sysfs EDID when DRM blob read fails (amdgpu eDP).
+            let drm_edid = unsafe { read_connector_edid(primary_fd, c.conn_id) };
+            let edid = if drm_edid.is_empty() { read_sysfs_edid(&name) } else { drm_edid };
             self.hotplug.edids.insert(name.clone(), edid);
             let claimed: Vec<u32> = self.drm_outputs.iter().map(|o| o.crtc_id).collect();
             if let Some((out, w, h)) = init_drm_output(
@@ -4295,6 +4393,13 @@ impl BackendHandle {
         self.dirty = true;
     }
 
+    /// BL9270: deliver the pointer events a touch gesture decided outside an input event (a long-press over an app, from the frame
+    /// loop's press timer) through the seat's pointer path, now.
+    pub fn drain_touch_pointer(&mut self, state: &mut CompositorState) {
+        self.input_seat.drain_touch_pointer(state);
+        self.dirty = true;
+    }
+
     /// Access the input seat for testing (e.g. simulating pointer/keyboard events).
     #[cfg(test)]
     pub fn input_seat_mut(&mut self) -> &mut InputSeat {
@@ -4537,7 +4642,19 @@ pub fn enumerate_drm_connectors_on(fd: RawFd) -> Vec<DrmConnectorInfo> {
         let name = connector_type_name(conn.connector_type, conn.connector_type_id);
         // SAFETY: fd is a valid open DRM device fd; read_connector_edid only
         // performs GETCONNECTOR/GETPROPERTY ioctls which are safe on any fd.
-        let edid = unsafe { read_connector_edid(fd, conn_id) };
+        // BL9108: fall back to sysfs EDID when DRM blob read fails (amdgpu eDP).
+        let drm_edid = unsafe { read_connector_edid(fd, conn_id) };
+        let edid = if drm_edid.is_empty() { read_sysfs_edid(&name) } else { drm_edid };
+        // BL9108: update primary physical mm from sysfs EDID when the startup probe missed it
+        // (e.g. compositor was installed after the startup probe already ran with an older binary).
+        // BL9269: only an internal panel's EDID stands in for the primary's size; the first connector enumerated with an EDID
+        // may be any external monitor.
+        if !edid.is_empty() && is_internal_connector(conn.connector_type) && crate::output::looks_like::primary_physical_mm().is_none() {
+            if let Some(mm) = edid_physical_mm(&edid) {
+                crate::output::looks_like::set_primary_physical_mm(Some(mm));
+                tracing::info!(connector = %name, w_mm = mm.0, h_mm = mm.1, "BL9108: set primary physical mm from runtime EDID");
+            }
+        }
         crate::startup_phases::mark("enum_conn_edid");
         let edid_fp = edid_fingerprint(&edid);
         let preferred = select_preferred_mode(&modes);
@@ -4914,11 +5031,24 @@ fn init_drm_output(
                     );
                     // Fall through: keep raw_fd open, skip the fatal exit below.
                 } else {
+                    // BL9437: identify which process holds DRM master so the
+                    // operator can kill it instead of guessing. fuser lists PIDs
+                    // holding the device open; a leaked fd from an autostart child
+                    // (geoclue-agent) or a stale greeter session is the usual cause.
+                    let holder = std::process::Command::new("fuser")
+                        .arg(device)
+                        .output()
+                        .ok()
+                        .and_then(|o| {
+                            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                            if s.is_empty() { None } else { Some(s) }
+                        })
+                        .unwrap_or_else(|| "(fuser unavailable)".into());
                     unsafe { libc::close(raw_fd) };
                     error!(
-                        "BL4941: another compositor already holds DRM master on {} (errno={}): \
+                        "BL9437: DRM master held by {} on {} (errno={}): \
                          refusing to start rather than fighting over the display; exiting",
-                        device, errno
+                        holder, device, errno
                     );
                     // BL4941: this is fatal at startup, not a fallback: returning None
                     // only demotes this output and the compositor would carry on headless
@@ -5055,7 +5185,9 @@ fn init_drm_output(
                 continue;
             }
             let name = connector_type_name(conn.connector_type, conn.connector_type_id);
-            let edid = unsafe { read_connector_edid(fd, conn_id) };
+            // BL9108: fall back to sysfs EDID when DRM blob read fails (amdgpu eDP).
+            let drm_edid = unsafe { read_connector_edid(fd, conn_id) };
+            let edid = if drm_edid.is_empty() { read_sysfs_edid(&name) } else { drm_edid };
             let edid_fp = edid_fingerprint(&edid);
             let preferred = select_preferred_mode(&modes);
             let ranked = kms::rank_modes(&modes, width, height);
@@ -5070,6 +5202,13 @@ fn init_drm_output(
             } else {
                 ranked
             };
+            // BL9108: when the DRM connector reports 0×0 mm (common on laptop panels like PC5's amdgpu eDP),
+            // fall back to the EDID base block physical size so default_scale picks 2× for HiDPI panels.
+            let (mm_w, mm_h) = if conn.mm_width == 0 || conn.mm_height == 0 {
+                edid_physical_mm(&edid).unwrap_or((conn.mm_width, conn.mm_height))
+            } else {
+                (conn.mm_width, conn.mm_height)
+            };
             found = Some(ConnectorCandidate {
                 conn_id,
                 name,
@@ -5078,8 +5217,8 @@ fn init_drm_output(
                 has_edid: !edid.is_empty(),
                 native_width: preferred.hdisplay as u32,
                 native_height: preferred.vdisplay as u32,
-                mm_width: conn.mm_width,
-                mm_height: conn.mm_height,
+                mm_width: mm_w,
+                mm_height: mm_h,
                 preferred_mode: preferred,
                 ranked_modes: ranked,
                 all_modes: modes,
@@ -6327,11 +6466,17 @@ pub fn init(state: &mut CompositorState) -> Result<BackendHandle> {
                 // causing panels to be centred on 4K coords inside a 1080p
                 // scanout — off-screen.
                 state.output.physical_size = (chosen_w, chosen_h);
+                // BL9108: when EDID physical size is known (set by startup probe or runtime
+                // sysfs fallback), compute the default scale from PPI so HiDPI panels get 2x
+                // instead of preserving the old 1.0 default from before EDID was available.
+                let requested_scale = crate::output::looks_like::primary_physical_mm()
+                    .map(|mm| crate::output::looks_like::default_scale((chosen_w, chosen_h), Some(mm)))
+                    .unwrap_or(state.output.scale);
                 // HiDPI: the chosen mode may differ from the probe, so refit the
                 // display scale (never below MIN_LOGICAL_SIZE logical pixels) and
                 // keep the multi-output list in step with the primary output.
                 state.output.scale =
-                    crate::state::OutputConfig::fit_scale((chosen_w, chosen_h), state.output.scale);
+                    crate::state::OutputConfig::fit_scale((chosen_w, chosen_h), requested_scale);
                 if let Some(primary) = state.outputs.iter_mut().find(|o| o.primary) {
                     primary.config = state.output.clone();
                 }
@@ -8523,6 +8668,42 @@ mod connector_selection_tests {
         assert!(!fp1.is_empty());
         // Same input gives same output.
         assert_eq!(edid_fingerprint(&[0, 1, 2, 3]), fp1);
+    }
+
+    /// BL9108: edid_physical_mm extracts valid dimensions from EDID base block bytes 21-22,
+    /// and rejects implausible values (zero, too small, truncated data).
+    #[test]
+    fn bl9108_edid_physical_mm_extracts_and_rejects_implausible() {
+        // PC5's actual EDID: 29cm × 18cm = 290mm × 180mm.
+        let mut pc5_edid = vec![0u8; 128];
+        pc5_edid[21] = 29;
+        pc5_edid[22] = 18;
+        assert_eq!(edid_physical_mm(&pc5_edid), Some((290, 180)));
+
+        // Typical 27" monitor: 60cm × 34cm.
+        let mut mon27 = vec![0u8; 128];
+        mon27[21] = 60;
+        mon27[22] = 34;
+        assert_eq!(edid_physical_mm(&mon27), Some((600, 340)));
+
+        // Zero dimensions → None (missing EDID or projector placeholder).
+        let zeros = vec![0u8; 128];
+        assert_eq!(edid_physical_mm(&zeros), None);
+
+        // One dimension zero → None.
+        let mut partial = vec![0u8; 128];
+        partial[21] = 29;
+        assert_eq!(edid_physical_mm(&partial), None);
+
+        // Too small (< 10cm either side) → None.
+        let mut tiny = vec![0u8; 128];
+        tiny[21] = 5;
+        tiny[22] = 5;
+        assert_eq!(edid_physical_mm(&tiny), None);
+
+        // Truncated buffer (< 23 bytes) → None.
+        assert_eq!(edid_physical_mm(&[0u8; 22]), None);
+        assert_eq!(edid_physical_mm(&[]), None);
     }
 
     /// Connector type names map correctly to human-readable strings.

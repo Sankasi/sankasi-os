@@ -36,6 +36,14 @@ impl PackageSearchCache {
     /// The cache will be empty until the build completes; searches during
     /// that window return only AppStream results (no PackageKit fallback).
     pub fn new() -> Self {
+        // BL9366 (reopened): tests must never spawn pkcon get-packages — the
+        // background builder thread leaks orphan processes that exhaust D-Bus
+        // connections. Tests use with_builder() with a canned source instead.
+        #[cfg(test)]
+        {
+            return Self::with_builder(|| Ok(Default::default()));
+        }
+        #[cfg(not(test))]
         Self::with_builder(build_package_cache)
     }
 
@@ -231,6 +239,16 @@ pub fn live_search(query: &str) -> Vec<PkgEntry> {
 }
 
 fn build_package_cache_pkcon() -> Result<HashMap<String, PkgEntry>, String> {
+    // BL9366 (reopened): tests must never spawn pkcon get-packages — the
+    // background builder thread leaks orphan processes that exhaust D-Bus
+    // connections. PackageSearchCache::new() already returns empty in tests;
+    // this guard is defense-in-depth for any direct caller.
+    #[cfg(test)]
+    {
+        return Err("pkcon disabled in test builds".into());
+    }
+    #[cfg(not(test))]
+    {
     let output = std::process::Command::new("pkcon")
         .args(["get-packages", "--filter", "~installed"])
         .output()
@@ -271,6 +289,7 @@ fn build_package_cache_pkcon() -> Result<HashMap<String, PkgEntry>, String> {
     }
 
     Ok(map)
+    } // end #[cfg(not(test))]
 }
 
 #[cfg(test)]

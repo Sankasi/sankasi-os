@@ -528,6 +528,22 @@ impl CameraUi {
     }
 
     fn draw_controls(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
+        // BL9327: glass chrome bars behind top and bottom controls so they read as luminous
+        // Liquid Glass over the preview, not flat matte plastic floating on nothing.
+        if !theme.reduce_transparency {
+            let tint = theme.token("chrome").unwrap_or_else(|| tok(theme, "surface"));
+            // Top bar: covers gear + mirror row (MARGIN..MARGIN+44), full width minus margins
+            let top_bar = (MARGIN, MARGIN - 4, w - 2 * MARGIN, 48);
+            sheet::glass_fill(buf, top_bar, 14.0, tint, false);
+            sankasi_toolkit::glass::rim_light(buf, top_bar.0, top_bar.1, top_bar.2, top_bar.3, 14.0, 0.55);
+            // Bottom bar: covers segments + shutter row, from shutter top-12 to bottom margin
+            let shutter_y = h - 24 - 64;
+            let bot_top = shutter_y - 12 - 32 - 8;
+            let bot_h = h - bot_top - MARGIN + 8;
+            let bot_bar = (MARGIN, bot_top, w - 2 * MARGIN, bot_h);
+            sheet::glass_fill(buf, bot_bar, 14.0, tint, false);
+            sankasi_toolkit::glass::rim_light(buf, bot_bar.0, bot_bar.1, bot_bar.2, bot_bar.3, 14.0, 0.55);
+        }
         let shutter = (w / 2 - 32, h - 24 - 64, 64, 64);
         if self.rec.recording {
             self.draw_stop(buf, theme, shutter);

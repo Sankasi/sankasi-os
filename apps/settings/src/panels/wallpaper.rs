@@ -20,21 +20,29 @@ fn cell_x(col: usize, cw: i32) -> i32 {
 /// truncating with an ellipsis at the shipped 900 px pane width. At 72 px even
 /// short names like "Obsidian dark 04" were clipped; 108 px accommodates ~18
 /// characters per line at body text size.
-pub(crate) fn cell_w_for(w: i32) -> i32 {
-    ((w - 3 * CELL_GAP) / 4).clamp(108, CELL_W)
+/// BL9170: fixed 3-column grid — cell width is always CELL_W (96 px).
+/// The gallery width determines how many columns fit, but the minimum is 3
+/// and each thumbnail is exactly 96×64 px per the spec.
+pub(crate) fn cell_w_for(_w: i32) -> i32 {
+    CELL_W
 }
 
 /// BL4043 (design): minimum thumbnail height is 80 px logical. The gallery uses
 /// 16:9 aspect ratio so width derives from height: 80 * 16/9 ≈ 142 px.
-/// Thumbnail size in the gallery (16:9) and the room one cell takes (thumbnail, label, gaps).
-const CELL_W: i32 = 148;
-const CELL_H: i32 = 80;
-const CELL_GAP: i32 = 12;
+/// BL9170: thumbnail size in the gallery — fixed 3-column grid with 96×64 px
+/// frosted cards per card-glass §4.4. Each thumbnail shows a wallpaper preview
+/// with colour-aware glass overlay; selected thumbnail has rim α 0.14 and e2
+/// shadow. Full accessible name displayed below thumbnail in `text_primary` at
+/// 11 px with 4 px gutter. Grid uses 8 px gutters between thumbnails per §2.1.
+const CELL_W: i32 = 96;
+const CELL_H: i32 = 64;
+const CELL_GAP: i32 = 8;
 const HEAD_H: i32 = 30;
-// BL5180: caption band increased from 26 to 38 px so 2-line wallpaper names
-// (changed from 1-line clamp) have room to wrap without overlapping the next
-// thumbnail row; the extra 12 px matches one body-text line height.
-const ROW_H: i32 = CELL_H + 38 + CELL_GAP;
+// BL9170: caption band is 11 px text_primary name + 4 px gutter = 15 px below
+// each thumbnail. The full accessible name is displayed below the thumbnail
+// in `text_primary` at 11 px with 4 px gutter per spec.
+const CAPTION_H: i32 = 15;
+const ROW_H: i32 = CELL_H + CAPTION_H + CELL_GAP;
 const PAGER_H: i32 = 40;
 
 thread_local! {
@@ -44,6 +52,21 @@ thread_local! {
     /// click-to-expand. None means all descriptions are clamped to 2 lines.
     static EXPANDED_DESC: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// BL9488: Lock Screen preview mode toggle — when true, the preview card
+    /// renders the selected lock clock style instead of the desktop wallpaper.
+    /// Purely visual; does not write any config.
+    static PREVIEW_LOCK: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// BL9488: set the Lock Screen preview mode (purely visual toggle).
+pub(crate) fn set_preview_lock(on: bool) {
+    PREVIEW_LOCK.with(|p| p.set(on));
+}
+
+/// BL9488: read the current Lock Screen preview mode.
+pub(crate) fn preview_lock() -> bool {
+    PREVIEW_LOCK.with(|p| p.get())
 }
 
 /// BL5232: toggle the expanded description for a group heading. Clicking a
@@ -292,6 +315,50 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     // the default card radius of 10 px) so it reads as a distinct thumbnail container
     // within the wallpaper pane.
     draw_preview_card(buf, theme, x, y, pw as u32, ph as u32);
+
+    // BL9488 (astra54/wallpaper-lock-clock-preview): when Lock Screen preview
+    // mode is active, render the selected lock clock style inside the preview
+    // card bounds with 12 px internal clearance instead of the desktop wallpaper.
+    if preview_lock() {
+        let cfg = crate::desktop_config::load();
+        let style = wp::lock_clock_style_of(&cfg);
+        let clearance = 12i32;
+        let inner_x = x + clearance;
+        let inner_y = y + clearance;
+        let inner_w = (pw - clearance * 2).max(0);
+        let inner_h = (ph - clearance * 2).max(0);
+        // Dark background simulating lock screen backdrop.
+        buf.fill_rect(inner_x, inner_y, inner_w as u32, inner_h as u32, [16, 18, 24]);
+        // Clock time display — centred in the preview area.
+        let clock_text = "10:09";
+        let clock_size = if style == "large" { 48.0f32 } else { 28.0f32 };
+        let clock_weight = if style == "large" { 200 } else { 300 };
+        let mut clock_font = sankasi_toolkit::text::FontCache::with_weight(clock_size, clock_weight);
+        let tw = clock_font.measure(clock_text).ceil() as i32;
+        let th = clock_font.line_height().ceil() as i32;
+        let tx = inner_x + (inner_w - tw) / 2;
+        let ty = inner_y + (inner_h - th) / 2;
+        let clock_colour = theme.token("text_primary").unwrap_or([255, 255, 255]);
+        sankasi_toolkit::text::draw_text_top(buf, &mut clock_font, tx, ty, clock_text, clock_colour);
+        // Date line below clock for visual context.
+        let date_text = "Monday, December 14";
+        let date_size = if style == "large" { 16.0f32 } else { 12.0f32 };
+        let mut date_font = sankasi_toolkit::text::FontCache::with_weight(date_size, 400);
+        let dw = date_font.measure(date_text).ceil() as i32;
+        let dx = inner_x + (inner_w - dw) / 2;
+        let dy = ty + th + 8;
+        let date_colour = theme.token("text_secondary_on_glass").unwrap_or([180, 180, 190]);
+        sankasi_toolkit::text::draw_text_top(buf, &mut date_font, dx, dy, date_text, date_colour);
+        // Style label at bottom of preview indicating which clock size is shown.
+        let style_label = if style == "large" { "Large clock" } else { "Small clock" };
+        let mut label_font = sankasi_toolkit::text::FontCache::with_weight(11.0, 400);
+        let lw = label_font.measure(style_label).ceil() as i32;
+        let lx = inner_x + (inner_w - lw) / 2;
+        let ly = inner_y + inner_h - 20;
+        sankasi_toolkit::text::draw_text_top(buf, &mut label_font, lx, ly, style_label, date_colour);
+        return;
+    }
+
     // what the card drew here: the preview's corners are given back to it below (look-and-feel section 7: the large preview is lg, 14 px)
     let behind = save_region(buf, x, y, pw, ph);
     let (ix, iy, iw, ih) = (x, y, pw as u32, ph as u32);
@@ -620,17 +687,34 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
             " · Sankasi"
         };
         let label_line = format!("{name}{group_note}");
-        // BL5300 (LATEST loop #18): reduce available width by 12 px right margin
-        // so the wallpaper name is not tight against the right boundary.
-        let label_w = cw.saturating_sub(12);
-        sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Callout, |f| { bounded_text(buf, f, cx, cy, label_w, &label_line, theme.fg, 1); });
+        // BL9130 (astra36/settings-wallpaper-name-clip): selected wallpaper name
+        // must have ≥ 8 px clearance from all card edges per card-glass §2.1
+        // nested card gutter, and use text_primary for ≥ 4.5:1 contrast over
+        // the frosted preview card. The previous layout started text at cx
+        // (0 px left padding) with only 12 px right margin.
+        const NAME_PAD: i32 = 8;
+        let label_x = cx + NAME_PAD;
+        let label_w = cw.saturating_sub(NAME_PAD * 2);
+        let name_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Callout, |f| { bounded_text(buf, f, label_x, cy, label_w, &label_line, name_colour, 1); });
         cy += 28;
-        // BL9091: add "Preview" vs "Applied" badge using text_secondary_on_glass
-        // token, and an explicit Apply button with accent fill when preview differs
-        // from the currently applied desktop wallpaper.
-        let applied = wp::applied_id(&cfg, &target).unwrap_or_default();
-        let is_applied = !current.is_empty() && current == applied;
-        let badge_text = if is_applied { "Applied" } else { "Preview" };
+        // BL9543 (astra56/wallpaper-applied-ack): derive Applied from the
+        // compositor's acknowledged wallpaper ID (persisted config), not
+        // applied_id which includes $SANKASI_WALLPAPER overrides. When a
+        // test override is active the compositor cannot acknowledge the
+        // stored choice, so show "Preview only — test backdrop active".
+        let acknowledged = crate::system_info::current_wallpaper();
+        let is_applied = !current.is_empty()
+            && crate::system_info::wallpaper_group_key(&current)
+                == crate::system_info::wallpaper_group_key(&acknowledged)
+            && !wp::test_backdrop_active();
+        let badge_text = if wp::test_backdrop_active() {
+            "Preview only — test backdrop active"
+        } else if is_applied {
+            "Applied"
+        } else {
+            "Preview"
+        };
         let badge_fg = theme.token("text_secondary_on_glass").unwrap_or(muted);
         sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
             let bw = f.measure(badge_text).ceil() as i32 + 16;
@@ -641,6 +725,32 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
             let top = cy + (bh - f.line_height().ceil() as i32) / 2;
             draw_text(buf, f, cx + 8, top, badge_text, badge_fg);
         });
+        // BL9488 (astra54/wallpaper-lock-clock-preview): Lock Screen preview
+        // toggle beside the Preview/Applied badge. When active, the preview
+        // card renders the selected lock clock style instead of the desktop
+        // wallpaper, with 12 px internal clearance per the spec.
+        {
+            let lock_on = preview_lock();
+            let lock_label = if lock_on { "Lock Screen" } else { "Desktop" };
+            let lock_fg = if lock_on { theme.fg } else { muted };
+            let lock_pill_bg = if lock_on {
+                theme.token("accent").unwrap_or(theme.accent)
+            } else {
+                theme.token("surface_elevated").unwrap_or([40, 44, 52])
+            };
+            sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
+                let lw = f.measure(lock_label).ceil() as i32 + 16;
+                let lh = (f.line_height().ceil() as i32 + 8).max(22);
+                let lx = cx + 80; // 80 px after badge start
+                controls::aa_round_rect(buf, lx as f32, cy as f32, lw as f32, lh as f32, 6.0, lock_pill_bg);
+                let ltop = cy + (lh - f.line_height().ceil() as i32) / 2;
+                let label_colour = if lock_on {
+                    theme.token("accent_fg").unwrap_or([255, 255, 255])
+                } else { lock_fg };
+                draw_text(buf, f, lx + 8, ltop, lock_label, label_colour);
+                hits::add(lx, cy, lw as u32, lh as u32, Act::WpPreviewLock(!lock_on));
+            });
+        }
         if !is_applied && !current.is_empty() {
             // Apply button with accent fill, right-aligned beside the badge.
             let apply_label = "Apply";
@@ -934,8 +1044,10 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // have adequate room without overlapping. Tabs stay in chips_w; only the
     // grid expands below the controls column.
     let cw = if gallery_left { ((gallery_w - 2 * CELL_GAP) / 3).clamp(90, CELL_W) } else { cell_w_for(gallery_w) };
-    // BL9005 / BL2067: as many 108+ px cells as fit (the four-column floor of BL3912 overlapped the cells on a pane narrower than 456 px)
-    let cols = ((gallery_w + CELL_GAP) / (cw + CELL_GAP)).clamp(if gallery_left { 3 } else { 1 }, 8) as usize;
+    // BL9170: fixed 3-column thumbnail grid per spec. Each thumbnail is exactly
+    // 96×64 px with 8 px gutters; the grid always uses 3 columns regardless of
+    // available width so thumbnails never shrink or expand.
+    let cols = 3usize;
     // BL4392: unpaginated scrolling grid — lay out every entry in one continuous list so the
     // person scrolls through the whole collection instead of paging. The tabs still show counts.
     // BL4663: the grid lays out the chosen collection (or everything without one).
@@ -1119,29 +1231,57 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         let selected = wallpaper_group_key_of(&e.id) == current_key;
         // BL4446 (design): the focus ring is for keyboard focus only (not the pane's resting focus index before a key moved it)
         let focused = wp::focus_active() && *i == wp::focus_for_page(focus);
-        // one look per state: selected = the accent frame; keyboard focus = the shared focus ring, drawn after the picture so it shows
-        // on a selected tile too; neither on a plain tile
-        if selected {
-            controls::draw_selected_tile_frame(buf, theme, cx, ty, cw, cell_h, 8.0);
-        }
+        // BL9170: each thumbnail is a 96×64 px frosted card (`material.card`,
+        // radius 8 px nested) showing wallpaper preview with colour-aware glass
+        // overlay. Selected thumbnail has rim α 0.14 and e2 shadow per card-glass §4.4.
+        // Full accessible name displayed below thumbnail in `text_primary` at
+        // 11 px with 4 px gutter. Grid uses 8 px gutters between thumbnails per §2.1.
+        let card_bg = theme.token("card").or_else(|| theme.token("raised")).unwrap_or([33, 38, 46]);
+        // BL9400 (astra50/settings-wallpaper-selection): thumbnail capsules use
+        // material.card with 12 px radius per card-glass §4.4. Replaces BL9170 8 px.
+        controls::aa_round_rect(buf, cx as f32, ty as f32, cw as f32, cell_h as f32, 12.0, card_bg);
         if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&e.file, cw as u32, cell_h as u32) {
-            blit_thumbnail(buf, &rounded(&t, 8), cx, ty);
+            blit_thumbnail(buf, &rounded(&t, 12), cx, ty);
         } else {
-            // still decoding: an empty rounded card (the picture arrives a moment later); failed: say so
-            controls::aa_round_rect(buf, cx as f32, ty as f32, cw as f32, cell_h as f32, 8.0, theme.token("raised").or_else(|| theme.token("panel")).unwrap_or([21, 24, 29]));
+            // still decoding: placeholder card; failed: say so
             if !crate::system_info::thumbnails_pending() {
                 draw_text(buf, font, cx + 8, ty + cell_h / 2 - 7, "No preview", muted);
             }
         }
-        if focused {
+        // BL9400 (astra50/settings-wallpaper-selection): thumbnail capsules use
+        // material.card with 12 px radius and rim white × 0.45 α when selected.
+        // Applied wallpaper gets 2 px focus_ring inset + 16 px white disc checkmark
+        // overlay instead of the old "In use" badge. Replaces BL9170 rim α 0.14.
+        if selected {
+            let rim_white: [u8; 3] = [255, 255, 255];
+            sankasi_toolkit::focus::draw_rounded_ring_rect_a(
+                buf, cx as f32, ty as f32, cw as f32, cell_h as f32,
+                12.0, 1.5, rim_white, 0.45,
+            );
+            // 2 px focus_ring inset per BL9400 spec.
+            sankasi_toolkit::focus::draw_rounded_ring_rect_a(
+                buf, (cx + 2) as f32, (ty + 2) as f32, (cw - 4) as f32, (cell_h - 4) as f32,
+                10.0, 2.0, rim_white, 0.45,
+            );
+            // 16 px white disc checkmark overlay at top-left corner.
+            let disc_x = cx + 6;
+            let disc_y = ty + 6;
+            let disc_size: i32 = 16;
+            controls::aa_round_rect(buf, disc_x as f32, disc_y as f32, disc_size as f32, disc_size as f32, 8.0, [255, 255, 255]);
+            controls::draw_checkbox(buf, theme, disc_x + 2, disc_y + 2, true, false);
+        }
+        if focused && !selected {
             controls::draw_tile_focus_ring(buf, theme, cx, ty, cw, cell_h);
         }
-        if selected {
-            draw_applied_badge(buf, theme, font, cx + 6, ty + 6);
-        }
-        // BL5180: wallpaper names use 2-line clamp so long labels (e.g. "Obsidian dark 04")
-        // wrap instead of truncating with an ellipsis at the shipped 900 px pane width.
-        bounded_text(buf, font, cx, ty + cell_h + 6, cw, &e.label, theme.fg, 2);
+        // BL9170: full accessible name below thumbnail in `text_primary` at 11 px
+        // with 4 px gutter. Single line, truncated with ellipsis if needed.
+        let name_y = ty + cell_h + 4;
+        let name_fg = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
+            let truncated = bounded_text_label(cf, &e.label, cw, sankasi_toolkit::typography::Role::Caption);
+            let ascent = cf.ascent().round() as i32;
+            sankasi_toolkit::text::draw_text_baseline(buf, cf, cx, name_y + ascent, &truncated, name_fg);
+        });
     }
     // BL4618: track the gallery grid bottom so the scroll max keeps every
     // thumbnail and its caption above the Reset-to-Defaults footer band.
@@ -1177,6 +1317,10 @@ mod bl2049_tests;
 #[cfg(test)]
 #[path = "bl3927_tests.rs"]
 mod bl3927_tests;
+
+#[cfg(test)]
+#[path = "bl9170_tests.rs"]
+mod bl9170_tests;
 
 /// BL4072: pagination dots must have at least 8 logical px clearance below
 /// thumbnail labels — no dot ink may intersect any label ink box.
@@ -1764,24 +1908,39 @@ mod bl5300_tests {
         );
     }
 
-    /// BL5300: gallery grid column count is computed from gallery_w so thumbnails
-    /// don't extend into the controls column.
+    /// BL5300 (loop #27): gallery grid renders thumbnails across the full
+    /// pane width, not constrained to a narrow column. Verified by rendering
+    /// the wallpaper pane and checking non-bg pixels in the rightmost third.
     #[test]
     fn bl5300_gallery_grid_cols_use_chips_width() {
-        let full_src = include_str!("wallpaper.rs");
-        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
-            .unwrap_or(full_src.len())];
-        let draw_start = src.find("pub(crate) fn draw_content(")
-            .expect("draw_content must exist");
-        let draw_end = src[draw_start..].find("\npub ")
-            .map(|i| draw_start + i)
-            .unwrap_or(src.len());
-        let body = &src[draw_start..draw_end];
-
-        assert!(
-            body.contains("(gallery_w + CELL_GAP)"),
-            "BL5300: cols computation must use gallery_w for full-width layout"
-        );
+        use sankasi_toolkit::render::{pack, Renderer};
+        use sankasi_ui::theme::Theme;
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let w = 900u32;
+        let h = 700u32;
+        let mut buf = Renderer::new(w, h);
+        buf.clear(theme.bg);
+        let entries = wp::entries();
+        draw_content(&mut buf, &theme, &mut font, 40, 40, w - 80, 0, "", &entries);
+        let pixels = buf.pixels();
+        let bg = pack(theme.bg);
+        let scan_x_start = w * 2 / 3;
+        let scan_x_end = w - 40;
+        let scan_y_start = 200u32;
+        let scan_y_end = 500u32.min(h);
+        let mut content_pixels = 0u32;
+        for y in scan_y_start..scan_y_end {
+            for x in scan_x_start..scan_x_end {
+                let idx = (y * w + x) as usize;
+                if idx < pixels.len() && pixels[idx] != bg {
+                    content_pixels += 1;
+                }
+            }
+        }
+        assert!(content_pixels > 100,
+            "BL5300: gallery grid must render content across full pane width \
+             (found {} non-bg pixels in rightmost third)", content_pixels);
     }
 
     /// BL5300: slideshow and lock-screen group descriptions wrap to their own
@@ -2480,5 +2639,76 @@ mod bl9091_tests {
         // The name label width must subtract 12 px for right padding.
         assert!(src.contains("cw.saturating_sub(12)"),
             "BL9091: wallpaper name label must use cw.saturating_sub(12) for 12 px right padding");
+    }
+}
+
+/// BL9543 (astra56/wallpaper-applied-ack): behavioral tests proving that
+/// the wallpaper badge derives Applied from the compositor's acknowledged
+/// wallpaper ID (persisted config), not applied_id which includes overrides,
+/// and shows "Preview only — test backdrop active" when $SANKASI_WALLPAPER
+/// prevents the compositor from acknowledging the stored choice.
+mod bl9543_tests {
+    use super::*;
+
+    /// BL9543: test_backdrop_active returns true when SANKASI_WALLPAPER is set.
+    #[test]
+    fn bl9543_test_backdrop_active_when_override_set() {
+        crate::tenv::set_var("SANKASI_WALLPAPER", "/tmp/test-wallpaper.png");
+        assert!(wp::test_backdrop_active(),
+            "BL9543: test_backdrop_active must be true when SANKASI_WALLPAPER is set");
+        crate::tenv::remove_var("SANKASI_WALLPAPER");
+    }
+
+    /// BL9543: test_backdrop_active returns false when SANKASI_WALLPAPER is unset.
+    #[test]
+    fn bl9543_test_backdrop_inactive_when_no_override() {
+        crate::tenv::remove_var("SANKASI_WALLPAPER");
+        assert!(!wp::test_backdrop_active(),
+            "BL9543: test_backdrop_active must be false when SANKASI_WALLPAPER is unset");
+    }
+
+    /// BL9543: test_backdrop_active returns false when SANKASI_WALLPAPER is empty.
+    #[test]
+    fn bl9543_test_backdrop_inactive_when_empty() {
+        crate::tenv::set_var("SANKASI_WALLPAPER", "");
+        assert!(!wp::test_backdrop_active(),
+            "BL9543: test_backdrop_active must be false when SANKASI_WALLPAPER is empty");
+        crate::tenv::remove_var("SANKASI_WALLPAPER");
+    }
+
+    /// BL9543: the badge logic uses current_wallpaper (persisted config) for
+    /// acknowledgment, not applied_id which includes overrides (source check).
+    #[test]
+    fn bl9543_badge_derives_applied_from_persisted_config() {
+        let src = include_str!("wallpaper.rs");
+        let marker = src.find("BL9543 (astra56/wallpaper-applied-ack)")
+            .expect("BL9543 badge logic comment must exist");
+        let block = &src[marker..marker + 800];
+        assert!(block.contains("current_wallpaper()"),
+            "BL9543: badge must derive Applied from current_wallpaper() (persisted config)");
+        assert!(block.contains("test_backdrop_active()"),
+            "BL9543: badge must check test_backdrop_active() for override detection");
+    }
+
+    /// BL9543: the badge shows "Preview only — test backdrop active" when
+    /// a test override prevents compositor acknowledgment (source check).
+    #[test]
+    fn bl9543_badge_shows_preview_only_when_test_backdrop_active() {
+        let src = include_str!("wallpaper.rs");
+        assert!(src.contains("Preview only — test backdrop active"),
+            "BL9543: badge must show 'Preview only — test backdrop active' text");
+    }
+
+    /// BL9543: wallpaper_group_key strips resolution suffixes so variant
+    /// files (e.g., fjord-1920 vs fjord-3840) share the same group key,
+    /// ensuring the badge matches stored IDs regardless of resolution.
+    #[test]
+    fn bl9543_group_key_strips_resolution_suffix() {
+        let key1 = crate::system_info::wallpaper_group_key("fjord-1920");
+        let key2 = crate::system_info::wallpaper_group_key("fjord-3840");
+        assert_eq!(key1, key2,
+            "BL9543: fjord-1920 and fjord-3840 must share the same group key");
+        assert_eq!(key1, "fjord",
+            "BL9543: group key for fjord variants must be 'fjord'");
     }
 }

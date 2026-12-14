@@ -101,49 +101,7 @@ fn bl9036_terminal_ink_holds_4_5_on_the_real_composited_card() {
     }
 }
 
-/// The glass pass really draws the lifted ink and the shadow: the prompt rendered on the card carries pixels in the lifted green, and pixels around the
-/// glyphs that differ from the bare wash (the shadow), where the opaque path draws neither.
-#[test]
-fn bl9036_the_prompt_is_drawn_in_the_lifted_ink_with_a_shadow_on_glass_only() {
-    let theme = Theme::dark();
-    let config = TermConfig::default();
-    let mut tabs = TabManager::new_with_size(&config, 900, 508);
-    tabs.new_tab(&config);
-    tabs.active_tab_mut().state.feed_bytes(b"\x1b[34mciyora@sankasi-test\x1b[0m:~$ ");
-    let draw = |key: Option<[u8; 3]>| {
-        sankasi_toolkit::window_focus::set_glass_key(key);
-        let mut buf = Renderer::new(900, 508);
-        draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now());
-        sankasi_toolkit::window_focus::set_glass_key(None);
-        buf
-    };
-    let glass = draw(Some([0, 0, 0]));
-    let opaque = draw(None);
-    let (cx, cy, cw, _) = terminal_card_rect(900, 508);
-    // ANSI blue is the dim ink: it needs lifting on the glass card (the prompt's green already holds 4.5:1 with the shadow)
-    let blue = resolve_palette("system", &theme).colors[4];
-    let lifted = TerminalState::glass_ink(&theme, blue);
-    assert_ne!(lifted, blue, "the dim blue needed lifting on the glass card");
-    let (w, _) = glass.size_px();
-    let (mut lifted_px, mut plain_px_on_glass, mut plain_px_opaque) = (0, 0, 0);
-    let wash = u32_to_rgb(glass.pixels()[((cy + 200) as u32 * w + (cx + cw as i32 / 2) as u32) as usize]);
-    let mut shadow_px = 0;
-    for y in cy..cy + 40 {
-        for x in cx..cx + 260 {
-            let g = u32_to_rgb(glass.pixels()[(y as u32 * w + x as u32) as usize]);
-            let o = u32_to_rgb(opaque.pixels()[(y as u32 * w + x as u32) as usize]);
-            if g == lifted { lifted_px += 1; }
-            if g == blue { plain_px_on_glass += 1; }
-            if o == blue { plain_px_opaque += 1; }
-            // darker than the wash near the glyphs: the shadow (a black tone at low opacity)
-            if g[0] < wash[0].saturating_sub(6) && g[1] < wash[1].saturating_sub(6) && g != lifted { shadow_px += 1; }
-        }
-    }
-    assert!(lifted_px > 10, "the glass pass draws the prompt in the lifted ink ({lifted_px} px)");
-    assert_eq!(plain_px_on_glass, 0, "and not in the plain blue");
-    assert!(plain_px_opaque > 10, "the opaque path keeps the palette's blue ({plain_px_opaque} px)");
-    assert!(shadow_px > 30, "the text shadow darkens the card around the glyphs ({shadow_px} px)");
-}
+// BL9271: the prompt's ink test that stood here is superseded by BL9226 (the prompt row is text_link_on_glass; main.rs bl9226_* tests).
 
 /// The clear gutters (BL5164/BL5166, design §2.1 12 px) are unchanged by the denser wash: equal on the sides and the bottom.
 #[test]

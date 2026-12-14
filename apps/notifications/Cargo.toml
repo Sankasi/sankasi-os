@@ -19,6 +19,8 @@ sankasi-a11y = { path = "../../crates/sankasi-a11y" }
 # D-Bus server
 zbus = { version = "4", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
+# BL9408: CancellationToken for clean shutdown when Wayland session ends.
+tokio-util = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

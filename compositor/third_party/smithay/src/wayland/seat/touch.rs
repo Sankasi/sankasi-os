@@ -23,6 +23,16 @@ impl<D: SeatHandler> TouchHandle<D> {
         let mut guard = self.known_instances.lock().unwrap();
         guard.push((touch.downgrade(), None));
     }
+
+    /// Sankasi BL9107: whether the client owning `surface` has bound a `wl_touch`. A client without one never sees a touch, so
+    /// the compositor emulates the pointer for it.
+    pub fn client_has_touch(&self, surface: &WlSurface) -> bool {
+        self.known_instances
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(ptr, _)| ptr.upgrade().is_ok_and(|ptr| ptr.id().same_client_as(&surface.id())))
+    }
 }
 
 impl<D: SeatHandler + 'static> TouchHandle<D> {

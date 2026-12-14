@@ -184,6 +184,8 @@ fn bl2304_fake_daemon_records_set_delays_property_and_external_flip_updates_popo
             &|i| feedback.row(i, now, true),
             None,
             scale,
+            None,
+            None,
         );
         (0..3)
             .map(|r| has_check(&pm, &lay, r, scale, theme.panel))

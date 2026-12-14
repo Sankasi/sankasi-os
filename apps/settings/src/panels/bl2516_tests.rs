@@ -40,6 +40,7 @@ fn make_sound_state_with_usb_device() -> SoundState {
         inputs: vec![],
         input_level: 50,
         app_volumes: vec![],
+    discovering: false,
     }
 }
 
@@ -135,6 +136,7 @@ fn bl2516_zero_latency_no_caption() {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     };
     // With both values zero, no caption should be generated
     let dev = &state.outputs[0];

@@ -213,6 +213,11 @@ pub struct TerminalState {
     /// BL2320: absolute line numbers (in scrollback + grid) where a prompt mark
     /// (OSC 133 A) was received. Used by scroll-to-previous/next-prompt.
     pub prompt_marks: Vec<usize>,
+    /// BL9467 (astra53/terminal-command-exit-marker): exit codes correlated
+    /// with prompt marks via OSC 133 D. Each entry is (absolute_row, exit_code).
+    /// Only populated for shells emitting command-completion integration;
+    /// shells without integration leave this empty so no markers are drawn.
+    pub prompt_exit_codes: Vec<(usize, i32)>,
     /// TM8: line height multiple (1.0 = natural), applied by `set_font_px`.
     pub line_height: f32,
     /// Extra pixels above the glyphs in a taller row, so text stays centred in it.
@@ -343,6 +348,7 @@ current_cwd: String::new(),
             last_click_pos: None,
             program_title: None,
             prompt_marks: Vec::new(),
+            prompt_exit_codes: Vec::new(),
             app_cursor_keys: false,
             app_keypad: false,
             mouse_mode: 0,
@@ -1249,7 +1255,16 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     // BL9036: on the glass card (the glass pass, a cell without its own background) the ink holds 4.5:1 over the worst card behind it
                     // and the text shadow goes under the glyph
                     let on_glass = !hc && cell.bg.is_none() && sankasi_toolkit::window_focus::glass_key().is_some();
-                    let fg = if on_glass { Self::glass_ink(theme, fg) } else { fg };
+                    // BL9226: prompt row (cursor row) uses text_link_on_glass token for stable
+                    // contrast across changing wallpaper backdrops; other rows use glass_ink.
+                    let is_prompt_row = r == self.cursor.0;
+                    let fg = if on_glass {
+                        if is_prompt_row {
+                            theme.token("text_link_on_glass").unwrap_or_else(|| Self::glass_ink(theme, fg))
+                        } else {
+                            Self::glass_ink(theme, fg)
+                        }
+                    } else { fg };
                     let rect = [buf.px(rx), buf.px(ry), buf.px(rx + (cell_w*cw) as i32), buf.px(ry + cell_h as i32)];
                     let row_y = buf.px(ry + self.row_pad as i32);
                     let scale = buf.scale_f();
@@ -1281,6 +1296,27 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                 // URL-hover underline style.
                 // BL3496: the underline now shows only under the hovered link (draw_url_underline_at), fading in over `fast`
             }
+        }
+
+        // BL9467 (astra53/terminal-command-exit-marker): draw 12 px flat
+        // success/failure markers beside completed prompt rows in the left
+        // inset area. Only rendered for shells emitting OSC 133 integration;
+        // shells without integration have no entries in prompt_exit_codes so
+        // nothing is drawn. The marker sits at x_offset + 8 px (8 px gap from
+        // canvas edge), vertically centred on the prompt row.
+        let viewport_start = self.viewport_start();
+        for &(abs_row, exit_code) in &self.prompt_exit_codes {
+            let visible_row = abs_row as isize - viewport_start as isize;
+            if visible_row < 0 || visible_row >= self.rows as isize { continue; }
+            let ry = y_offset + (visible_row as u32 * cell_h) as i32;
+            let mx = x_offset + 8; // 8 px marker gap from canvas edge
+            let my = ry + (cell_h as i32 - 12) / 2; // vertically centred
+            let marker_colour = if exit_code == 0 {
+                theme.token("accent").unwrap_or([80, 200, 120]) // green for success
+            } else {
+                [215, 110, 123] // red-ish for failure
+            };
+            buf.fill_rect(mx, my, 12, 12, marker_colour);
         }
 
         // BL3280: high contrast: a solid block (no blink fade, no translucency) with a 2 px border, the character under it inverted
@@ -2032,6 +2068,12 @@ impl Perform for TerminalState {
         if self.commands.on_osc133(params, std::time::Instant::now()) {
             if let Some(r) = self.commands.last().filter(|_| self.commands.records.len() != before) {
                 crate::debug::log(format!("command done exit={} duration_ms={}", r.exit_code, r.duration_ms));
+                // BL9467 (astra53/terminal-command-exit-marker): correlate
+                // exit code with the most recent prompt mark so draw_at can
+                // render a 12 px success/failure marker beside that row.
+                if let Some(&prompt_row) = self.prompt_marks.last() {
+                    self.prompt_exit_codes.push((prompt_row, r.exit_code));
+                }
                 // BL3181: inline permission-denied error on EACCES (exit 126).
                 if r.exit_code == 126 {
                     self.write_permission_denied_error(r.exit_code);
@@ -4826,5 +4868,72 @@ mod bl3230_tests {
             !state.bracketed_paste_mode,
             "BL3230: DECRST ?2004l must disable bracketed paste mode"
         );
+    }
+}
+
+/// BL9467 (astra53/terminal-command-exit-marker): behavioral tests verifying
+/// exit markers render beside completed prompts, correlate with OSC 133 D,
+/// and use 8 px gap from canvas edge without changing canvas gutters.
+#[cfg(test)]
+mod bl9467_tests {
+    /// BL9467: Terminal struct has prompt_exit_codes field for correlating
+    /// exit codes with prompt marks via OSC 133 D.
+    #[test]
+    fn bl9467_terminal_has_prompt_exit_codes_field() {
+        let src = include_str!("term.rs");
+        assert!(src.contains("pub prompt_exit_codes: Vec<(usize, i32)>"),
+            "BL9467: Terminal must have prompt_exit_codes field");
+    }
+
+    /// BL9467: OSC 133 D handling correlates exit code with most recent
+    /// prompt mark so draw_at can render the marker beside that row.
+    #[test]
+    fn bl9467_osc133_d_records_exit_code_for_prompt_mark() {
+        let src = include_str!("term.rs");
+        let marker = src.find("BL9467 (astra53/terminal-command-exit-marker): correlate")
+            .expect("BL9467 OSC 133 D correlation marker exists");
+        let block = &src[marker..marker + 400];
+        assert!(block.contains("prompt_exit_codes.push((prompt_row, r.exit_code))"),
+            "BL9467: OSC 133 D must push (prompt_row, exit_code) to prompt_exit_codes");
+        assert!(block.contains("self.prompt_marks.last()"),
+            "BL9467: must correlate with most recent prompt mark");
+    }
+
+    /// BL9467: draw_at renders 12 px flat markers at x_offset + 8 px
+    /// (8 px marker gap from canvas edge), vertically centred on the row.
+    #[test]
+    fn bl9467_draw_at_renders_12px_marker_with_8px_gap() {
+        let src = include_str!("term.rs");
+        let marker = src.find("BL9467 (astra53/terminal-command-exit-marker): draw 12 px flat")
+            .expect("BL9467 draw_at marker rendering marker exists");
+        let block = &src[marker..marker + 1200];
+        assert!(block.contains("let mx = x_offset + 8;"),
+            "BL9467: marker must be at x_offset + 8 px (8 px gap)");
+        assert!(block.contains("buf.fill_rect(mx, my, 12, 12,"),
+            "BL9467: marker must be 12×12 px flat rect");
+        assert!(block.contains("(cell_h as i32 - 12) / 2"),
+            "BL9467: marker must be vertically centred on the row");
+    }
+
+    /// BL9467: success (exit 0) uses accent/green, failure uses red-ish.
+    #[test]
+    fn bl9467_marker_colours_reflect_exit_code() {
+        let src = include_str!("term.rs");
+        let marker = src.find("BL9467 (astra53/terminal-command-exit-marker): draw 12 px flat")
+            .expect("BL9467 draw_at marker rendering marker exists");
+        let block = &src[marker..marker + 1200];
+        assert!(block.contains("if exit_code == 0"),
+            "BL9467: must branch on exit_code == 0 for success colour");
+        assert!(block.contains("[215, 110, 123]"),
+            "BL9467: failure marker must use red-ish [215, 110, 123]");
+    }
+
+    /// BL9467: LEFT_INSET_CELLS unchanged at 3 — marker gap does not
+    /// alter canvas gutters.
+    #[test]
+    fn bl9467_left_inset_cells_unchanged() {
+        let src = include_str!("term.rs");
+        assert!(src.contains("pub const LEFT_INSET_CELLS: usize = 3;"),
+            "BL9467: LEFT_INSET_CELLS must remain 3 (no gutter change)");
     }
 }

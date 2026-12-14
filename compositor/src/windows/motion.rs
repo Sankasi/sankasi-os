@@ -56,8 +56,14 @@ fn motion_plan(event: &str, settings: &Settings) -> Plan {
     plan.curve = registry().curve("standard");
     if plan.mode == sankasi_motion::Mode::Full {
         plan.duration_ms = match event {
-            "window.open" => 360.0, // BL1139: slow window entry
-            "window.close" => 80.0,
+            // BL9574 (compositor/professional-close-animation): polished app launch
+            // is 240 ms spring zoom from dock/launcher icon, not the prior
+            // 360 ms slow entry that showed a blank frame before content appeared.
+            "window.open" => 240.0,
+            // BL9574 (compositor/professional-close-animation): macOS-quality close
+            // is 200 ms ease-out scale-to-0.92 + fade-to-0 of the last rendered
+            // frame, not the prior 80 ms crisp exit that produced blank frames.
+            "window.close" => 200.0,
             // BL9042: the focus crossfade is the registry's 140 ms entry (look-and-feel section 9 "fast"; BL5237 asked for 200 ms but this override
             // never reached the real fade, which reads the registry, and six spec pins say 140); the snap preview (140 ms, BL1367) likewise.
             "window.hover" | "menu.context" => 140.0,
@@ -65,6 +71,12 @@ fn motion_plan(event: &str, settings: &Settings) -> Plan {
             // full duration) is the registry's `window.snap` entry now, not an override here.
             "window.minimize" | "window.restore" | "window.maximize"
             | "workspace.move_app" | "workspace.create" | "monitor.handoff" => 220.0,
+            // BL9609 (topbar/login-intro-animation): bar island intro slide +
+            // icon stagger fits within 800 ms total; outro reverse within 700 ms.
+            // Under Reduce Motion both resolve to 200 ms cross-fade via the
+            // registry's reduced-mode duration override.
+            "bar.intro" => 380.0,
+            "bar.outro" => 350.0,
             _ => plan.duration_ms,
         };
     }
@@ -691,11 +703,14 @@ fn endpoints(kind: Kind, frame: FRect, icon: FRect, current: FRect) -> (Pose, Po
             pose_of(frame, 1.0),
             0.0,
         ),
+        // BL9574 (compositor/professional-close-animation): macOS-quality
+        // close scales to 0.92 and fades to 0 over 200 ms ease-out, not the
+        // prior registry-defined to_scale/to_alpha that produced blank frames.
         Kind::Close => (
             pose_of(frame, 1.0),
             pose_of(frame, 1.0)
-                .scaled(num(ev, "to_scale"), 0.0)
-                .with_alpha(num(ev, "to_alpha")),
+                .scaled(0.92, 0.0)
+                .with_alpha(0.0),
             0.0,
         ),
         Kind::Minimize => (
@@ -2525,6 +2540,27 @@ thread_local! {
 /// Every window, back to front, into a frame of `w` x `h` at `s` frame pixels per logical pixel: the shadow, then
 /// the window (still or in motion); then the closing ones. `with_clients` false leaves the client content out
 /// (the screenshot used for the shell-only checks).
+/// BL9531: bounding rects of all active ghosts, in physical pixels at scale `s`.
+/// Used by compose_cached to damage the regions ghosts occupied when they disappear.
+pub fn ghost_rects(state: &CompositorState, s: u32) -> Vec<Rect> {
+    let now = Instant::now();
+    let icon = dock_target(state);
+    state.motion.ghosts.iter().filter_map(|m| {
+        let v = sample(m, now, m.snap.frame, icon);
+        if v.done { return None; }
+        let o = &v.outline;
+        let k = s.max(1) as f64;
+        // shadow extends beyond outline; pad by shadow radius (up to 48 px logical)
+        let pad = 48.0 * k;
+        Some(Rect {
+            x: ((o.x * k - pad).round() as i32).max(0),
+            y: ((o.y * k - pad).round() as i32).max(0),
+            width: ((o.w * k + 2.0 * pad).round() as u32),
+            height: ((o.h * k + 2.0 * pad).round() as u32),
+        })
+    }).collect()
+}
+
 pub fn draw_windows(
     pixels: &mut [u8],
     w: u32,
@@ -2746,10 +2782,38 @@ pub fn draw_windows(
             // by opaque windows above. The shadow extends ~48 logical pixels beyond the
             // window geometry; checking this avoids iterating the entire shadow mask area
             // pixel-by-pixel for occluded shadows during full-frame composition at 4K.
+            // BL9404 (astra50/split-view-divider): compute tiled adjacency before shadow
+            // so shared-edge shadow suppression can clip the divider side. Tiled windows
+            // use e0 elevation on the shared edge (no exterior shadow per depth-text-glass §1.4);
+            // active pane retains e4 shadow on outer edges only.
+            let (adj_right, adj_left) = if ws.tiled {
+                super::tiled_adjacent_edges(state, id)
+            } else {
+                (false, false)
+            };
             let edge = crate::ssd::edge_rect(ws);
             if !crate::occlusion::is_shadow_occluded(edge, opaque_above.get(&id).map_or(&[][..], |v| v.as_slice()), s) {
                 // BL2761: what an opaque window above covers is not shadowed (it would be painted over)
-                let hidden = hidden_of(id);
+                let mut hidden = hidden_of(id);
+                // BL9404: clip shadow on shared divider edge — add a hidden rect covering
+                // the full height of the adjacent side so no shadow bleeds across the seam.
+                let k = s as i32;
+                if adj_right {
+                    // Clip right edge: shadow extent ~48 px beyond window edge
+                    let clip_x = (edge.x + edge.width as i32) * k;
+                    let clip_y = (edge.y - 48) * k;
+                    let clip_w = 96 * k; // 48 px each side of the divider
+                    let clip_h = (edge.height as i32 + 96) * k;
+                    hidden.push((clip_x, clip_y, clip_x + clip_w, clip_y + clip_h));
+                }
+                if adj_left {
+                    // Clip left edge: shadow extent ~48 px beyond window edge
+                    let clip_x = (edge.x - 48) * k;
+                    let clip_y = (edge.y - 48) * k;
+                    let clip_w = 96 * k;
+                    let clip_h = (edge.height as i32 + 96) * k;
+                    hidden.push((clip_x, clip_y, clip_x + clip_w, clip_y + clip_h));
+                }
                 // BL5310: boost active window shadow during wallpaper crossfade so
                 // the mid-transition frame has unmistakable elevation separation.
                 let boost = wallpaper_fade_shadow_boost(state, ws.focused);
@@ -2759,11 +2823,6 @@ pub fn draw_windows(
             // tiled window so two side-by-side tiles do not paint a double-border
             // vertical stroke at screen centre. The acrylic rim path below already
             // uses rim_rect_with_adjacency for this; the SSD edge tile must match.
-            let (adj_right, adj_left) = if ws.tiled {
-                super::tiled_adjacent_edges(state, id)
-            } else {
-                (false, false)
-            };
             if !adj_right && !adj_left {
                 crate::shell::draw_window_edge(pixels, w, h, ws, s, (0, 0), &look);
             }
@@ -2949,14 +3008,16 @@ pub fn draw_windows(
                             } else {
                                 alpha
                             };
-// BL5312: strengthened inactive-window diffusion — unfocused windows get +8 px
-                            // blur and +0.08 tint alpha (was +4/+0.04) so rear-window content
-                            // (controls, text, metadata) is strongly suppressed and the active
-                            // window reads as clearly floating above them. The previous values
-                            // left rear Settings controls visible behind Files in captures.
-                            // Applied to all vibrancy materials; skipped under Reduce transparency.
+// BL5312 (loop #25): further strengthened inactive-window diffusion — unfocused
+                            // windows now get +16 px blur and +0.14 tint alpha (was +8/+0.08 at
+                            // loop #21, +4/+0.04 originally) so rear-window content (controls,
+                            // text, metadata) is decisively suppressed and the active window
+                            // reads as clearly floating above them. The +8/+0.08 values still
+                            // left rear Settings controls recognisable behind Files in settled
+                            // captures at loop #25. Applied to all vibrancy materials; skipped
+                            // under Reduce transparency.
                             let (diffuse_blur, diffuse_alpha) = if !ws.focused && !state.display_modes.reduced_transparency {
-                                (effective_blur + 8 * s, (effective_alpha + 0.08).min(1.0))
+                                (effective_blur + 16 * s, (effective_alpha + 0.14).min(1.0))
                             } else {
                                 (effective_blur, effective_alpha)
                             };
@@ -2971,6 +3032,9 @@ pub fn draw_windows(
                             let final_blur = diffuse_blur;
                             // BL5410: use effective_blur (includes card_blur_boost for material 4).
                             // BL5434: final_blur/final_alpha carry the inactive diffusion boost.
+                            // BL9175 (astra38/motion-wallpaper-colour-transmission):
+                            // pass material index so draw_vibrancy applies edge-zone
+                            // colour transmission for body (3) and card (4) materials.
                             crate::shell::glass::draw_vibrancy(
                                 pixels,
                                 backdrop_src,
@@ -2986,6 +3050,7 @@ final_alpha,
                                 s,
                                 lift,
                                 (look.dark, adapt),
+                                reg.material,
                             );
                             // BL5178 (loop47/material-rims-shadows): apply Liquid Glass rim
                             // highlight and bottom inner shadow to every vibrancy region so
@@ -5428,6 +5493,71 @@ mod bl5243_tests {
         assert!(!st.display_modes.reduced_transparency,
             "BL5243: reduced_transparency must remain false during focus switches (full glass quality)");
     }
+
+    /// BL9150 (astra36/motion-reduced-endpoint-complete): snap-to-tile under
+    /// reduced motion resolves immediately to final geometry with full glass
+    /// material in the first painted frame. No intermediate opacity or transform
+    /// states — the window appears at its tiled position instantly.
+    #[test]
+    fn bl9150_snap_to_tile_under_reduced_motion_is_instant_with_full_glass() {
+        let w_px: u32 = 800;
+        let h_px: u32 = 600;
+        let t0 = Instant::now();
+
+        let mut st = state();
+        st.display_modes.reduced_motion = true;
+        let id = window(&mut st, 1, "org.example.bl9150");
+        tick_at(&mut st, t0);
+
+        // Window must open instantly (no active motion entry).
+        assert!(st.motion.active.get(&id).is_none(),
+            "BL9150: window must open instantly under reduced motion");
+
+        // Snap to left half — must resolve immediately with no animation.
+        crate::windows::snap_to_tile(&mut st, id, sankasi_pane::TileZone::LeftHalf).unwrap();
+        tick_at(&mut st, t0 + Duration::from_millis(1));
+
+        // No active motion entry means snap was zero-duration.
+        assert!(st.motion.active.get(&id).is_none(),
+            "BL9150: snap-to-tile must be zero-duration under reduced motion (no active motion)");
+
+        // Verify window geometry is at the tiled position.
+        let ws = st.windows.get(&id).unwrap();
+        let expected = crate::windows::snap_rect(&st, ws.chrome, false);
+        assert!(((ws.geometry.x - expected.x) as f64).abs() < 2.0,
+            "BL9150: snapped window x={} must match tile rect x={}", ws.geometry.x, expected.x);
+        assert!(((ws.geometry.width - expected.width) as f64).abs() < 2.0,
+            "BL9150: snapped window width={} must match tile rect width={}", ws.geometry.width, expected.width);
+
+        // Render and verify full glass material via title bar rim pixels.
+        let mut px = vec![0u8; (w_px * h_px * 4) as usize];
+        st.focused_window = Some(id);
+        tick_at(&mut st, t0 + Duration::from_millis(2));
+        draw_windows(&mut px, w_px, h_px, &st, 1, false);
+
+        // Re-fetch window state after tick_at to get titlebar_rect without borrow conflict.
+        let ws_after = st.windows.get(&id).unwrap();
+        // Sample the title bar region for rim highlight pixels (same approach as BL5243).
+        let tb = crate::ssd::titlebar_rect(ws_after);
+        let mut bright = 0u32;
+        for dx in (0..tb.width.min(100) as i32).step_by(2) {
+            let x = (tb.x + dx).max(0) as u32;
+            let y = tb.y.max(0) as u32;
+            if x < w_px && y < h_px {
+                let i = ((y * w_px + x) * 4) as usize;
+                if i + 2 < px.len() {
+                    let sum = px[i] as u32 + px[i+1] as u32 + px[i+2] as u32;
+                    if sum > 60 { bright += 1; }
+                }
+            }
+        }
+        assert!(bright >= 5,
+            "BL9150: snapped window title bar must have visible glass rim pixels (got {})", bright);
+
+        // Verify reduced_transparency remains false (full material quality).
+        assert!(!st.display_modes.reduced_transparency,
+            "BL9150: reduced_transparency must remain false under reduced motion (full glass quality)");
+    }
 }
 
 /// BL5152: compositor-level test verifying that two adjacent tiled windows
@@ -5690,11 +5820,12 @@ mod bl5310_tests {
     }
 
 /// BL5312 (defect/37-motion-mid-transition-settled): behavioral proof that
-/// unfocused windows receive an inactive dimming overlay beyond blur alone,
-/// suppressing rear-window content visibility in settled two-window captures.
-/// The test verifies the shipped draw_windows path contains the dimming code
-/// and that focus_tokens returns identical blur for both endpoints (BL5533
-/// consistency), while the dimming overlay provides the additional suppression.
+/// unfocused windows suppress rear-window content in settled two-window captures
+/// via two complementary mechanisms: (1) vibrancy diffusion (+16 px blur, +0.14
+/// tint alpha boost) and (2) acrylic matte (INACTIVE_SOLID_MIX = 0.62, up from
+/// 0.45 at loop #34). Both operate on glass regions only; client pixels remain
+/// untouched per BL9053 (macOS behaviour, CPU/GPU parity). The matte mechanism
+/// is the primary rear-content suppressor after dimming was removed.
 #[cfg(test)]
 mod bl5312_tests {
     // bl5312_inactive_dimming_overlay_exists_in_draw_windows is retired: the overlay it pinned was removed by coordinator decision 12 Dec
@@ -5702,8 +5833,8 @@ mod bl5312_tests {
     // holds the new behaviour.
 
     /// BL5533 consistency: both windows use identical blur (48 px) throughout
-    /// transition. The dimming overlay provides additional rear-content
-    /// suppression without breaking glass parameter consistency.
+    /// transition. Rear-content suppression comes from diffusion and matte,
+    /// not blur variation.
     #[test]
     fn bl5312_blur_remains_identical_for_both_windows_per_bl5533() {
         let unfocused = crate::window_acrylic::focus_tokens(true, 0.0);
@@ -5711,7 +5842,7 @@ mod bl5312_tests {
         assert_eq!(
             unfocused.blur, focused.blur,
             "BL5312/BL5533: blur must be identical for both windows ({}) — \
-             dimming overlay provides additional suppression, not blur variation",
+             rear-content suppression uses diffusion and matte, not blur variation",
             unfocused.blur
         );
         assert_eq!(
@@ -5720,12 +5851,10 @@ mod bl5312_tests {
         );
     }
 
-    /// BL5312 (loop #21): settled-frame rear-content suppression proof.
-    /// After BL9053 removed inactive dimming (CPU/GPU parity, macOS behaviour),
-    /// rear-window suppression relies on unfocused blur (+8 px) and tint alpha
-    /// boost (+0.08) at motion.rs:2958. This test verifies the shipped diffusion
-    /// code path exists and produces measurably different parameters for focused
-    /// vs unfocused windows, proving rear-content suppression at rest.
+    /// BL5312 (loop #34): settled-frame rear-content suppression via vibrancy
+    /// diffusion. Verifies the shipped diffusion code path exists with +16 px
+    /// blur boost and +0.14 alpha boost, producing measurably different
+    /// parameters for focused vs unfocused windows.
     #[test]
     fn bl5312_settled_frame_diffusion_suppresses_rear_content() {
         // Verify the shipped diffusion code exists in draw_windows.
@@ -5739,14 +5868,15 @@ mod bl5312_tests {
             diffuse_pos < blit_pos,
             "BL5312: diffusion must be computed before blit_client_scaled"
         );
-        // Verify the +8 px blur boost and +0.08 alpha boost values are shipped.
+        // Verify the +16 px blur boost and +0.14 alpha boost values are shipped
+        // (loop #25: was +8/+0.08 at loop #21, still left rear content visible).
         assert!(
-            src.contains("effective_blur + 8"),
-            "BL5312: unfocused blur boost must be +8 px"
+            src.contains("effective_blur + 16"),
+            "BL5312: unfocused blur boost must be +16 px"
         );
         assert!(
-            src.contains("effective_alpha + 0.08"),
-            "BL5312: unfocused alpha boost must be +0.08"
+            src.contains("effective_alpha + 0.14"),
+            "BL5312: unfocused alpha boost must be +0.14"
         );
         // Verify diffusion is suppressed under Reduce transparency (per spec).
         assert!(
@@ -5758,9 +5888,8 @@ mod bl5312_tests {
         let base_alpha: f32 = 0.30;
         let focused_blur = base_blur;
         let focused_alpha = base_alpha;
-        let unfocused_blur = base_blur + 8;
-        let unfocused_alpha = (base_alpha + 0.08).min(1.0);
-        // Unfocused must have strictly more blur and alpha than focused.
+        let unfocused_blur = base_blur + 16;
+        let unfocused_alpha = (base_alpha + 0.14).min(1.0);
         assert!(
             unfocused_blur > focused_blur,
             "BL5312: unfocused blur ({}) must exceed focused blur ({})",
@@ -5770,6 +5899,57 @@ mod bl5312_tests {
             unfocused_alpha > focused_alpha,
             "BL5312: unfocused alpha ({}) must exceed focused alpha ({})",
             unfocused_alpha, focused_alpha
+        );
+    }
+
+    /// BL5312 (loop #34): acrylic matte rear-content suppression proof.
+    /// INACTIVE_SOLID_MIX controls how far an unfocused window's glass mixes
+    /// toward opaque solid colour. At 0.62 (up from 0.45), the matte decisively
+    /// suppresses rear-window controls and text while keeping the unfocused
+    /// window visibly translucent. This is the primary rear-content suppressor
+    /// after BL9053 removed inactive dimming. CPU and GPU paths both read this
+    /// constant identically, maintaining parity.
+    #[test]
+    fn bl5312_matte_solid_mix_provides_decisive_rear_suppression() {
+        // Verify the matte value is strong enough for decisive suppression.
+        let mix = crate::window_acrylic::INACTIVE_SOLID_MIX;
+        assert!(
+            mix >= 0.60,
+            "BL5312: INACTIVE_SOLID_MIX must be >= 0.60 for decisive rear-content \
+             suppression (got {}); 0.45 left rear controls recognisable at loop #33",
+            mix
+        );
+        assert!(
+            mix < 1.0,
+            "BL5312: INACTIVE_SOLID_MIX must be < 1.0 so unfocused windows remain \
+             visibly translucent (got {})",
+            mix
+        );
+        // Verify CPU and GPU paths both reference the same constant (parity).
+        let cpu_src = include_str!("motion.rs");
+        assert!(
+            cpu_src.contains("crate::window_acrylic::INACTIVE_SOLID_MIX"),
+            "BL5312: CPU path must use INACTIVE_SOLID_MIX for CPU/GPU parity"
+        );
+        let gpu_src = include_str!("../gpu/mod.rs");
+        assert!(
+            gpu_src.contains("crate::window_acrylic::INACTIVE_SOLID_MIX"),
+            "BL5312: GPU path must use INACTIVE_SOLID_MIX for CPU/GPU parity"
+        );
+        // Verify the matte is applied only to unfocused windows (focused = 0.0).
+        // The CPU path has two occurrences with different indentation; check both exist.
+        let focused_branch_count = cpu_src.matches("} else if ws.focused {").count();
+        assert!(
+            focused_branch_count >= 2,
+            "BL5312: expected at least 2 focused/unfocused branches in CPU path, got {}",
+            focused_branch_count
+        );
+        // Verify INACTIVE_SOLID_MIX appears after each focused branch (unfocused case).
+        let inactive_mix_count = cpu_src.matches("crate::window_acrylic::INACTIVE_SOLID_MIX").count();
+        assert!(
+            inactive_mix_count >= 2,
+            "BL5312: expected at least 2 INACTIVE_SOLID_MIX references in CPU path, got {}",
+            inactive_mix_count
         );
     }
 }

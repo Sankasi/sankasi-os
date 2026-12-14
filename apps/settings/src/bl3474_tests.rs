@@ -1,11 +1,17 @@
-//! BL3474: the preview is the spec's: 120 x 120 with the `md` radius, a miniature window that opens over `base`, holds 600 ms, closes over
-//! `base`, pauses 360 ms; static with the "Reduced" label under Reduce Motion; a toggle changes the very next frame.
+//! BL3474 re-derived per BL9486 (astra54/appearance-motion-demonstrator):
+//! the preview is now 240 x 120 landscape (was 120 x 120 square) with a
+//! 128 x 96 miniature window (was 64 x 48). The cycle timing is unchanged:
+//! opens over `base`, holds 600 ms, closes over `base`, pauses 360 ms;
+//! static with the "Reduced" label under Reduce Motion; a toggle changes
+//! the very next frame.
 use super::*;
 
 #[test]
 fn bl3474_the_geometry_and_the_cycle_are_the_specs() {
-    assert_eq!((SIZE, RADIUS_ROLE, PADDING), (120, "md", 16));
-    assert_eq!((WINDOW_W, WINDOW_H, WINDOW_RADIUS_ROLE), (64, 48, "sm"));
+    // BL9486: landscape canvas 240x120, legacy SIZE alias = HEIGHT = 120.
+    assert_eq!((WIDTH, HEIGHT, SIZE, RADIUS_ROLE, PADDING), (240, 120, 120, "md", 16));
+    // BL9486: window scaled proportionally to fit the wider canvas.
+    assert_eq!((WINDOW_W, WINDOW_H, WINDOW_RADIUS_ROLE), (128, 96, "sm"));
     assert_eq!(base_ms(), 220.0, "the shell window-open token");
     assert_eq!(cycle_ms(), 1400.0, "220 + 600 + 220 + 360");
     assert_eq!((HOLD_MS, PAUSE_MS), (600.0, 360.0));
@@ -64,4 +70,25 @@ fn bl3474_a_toggle_changes_the_very_next_frame_with_no_catching_up() {
     let t = std::time::Instant::now();
     let _ = frame(300.0, true);
     assert!(t.elapsed() < std::time::Duration::from_millis(80));
+}
+
+/// BL9486 acceptance: normal and reduced previews finish with identical
+/// geometry (scale + opacity) while reduced mode removes spatial travel.
+/// The "finish" sample is taken at the end of the open phase (t=220 ms),
+/// which is the first moment both modes have settled into their steady
+/// presentation state; reduced mode stays there for the entire cycle.
+#[test]
+fn bl9486_normal_and_reduced_finish_with_identical_geometry() {
+    let settle_t = base_ms();
+    let normal = frame(settle_t, false);
+    let reduced = frame(settle_t, true);
+    assert_eq!(
+        (normal.scale, normal.opacity),
+        (reduced.scale, reduced.opacity),
+        "BL9486: final geometry matches between normal and reduced at t={settle_t}"
+    );
+    assert_eq!(normal.scale, 1.0, "normal preview is fully open at settle");
+    assert_eq!(normal.opacity, 1.0, "normal preview is fully opaque at settle");
+    assert!(reduced.reduced_label && !normal.reduced_label,
+        "only the reduced frame carries the Reduced label");
 }

@@ -33,6 +33,7 @@ pub(crate) fn home_guard() -> std::sync::MutexGuard<'static, ()> {
 #[cfg(test)]
 #[path = "../../apps/settings/src/tenv.rs"]
 pub mod tenv;
+
 /// BL1826: the environment lookup `seat::clip_ctl` (one file shared with Settings) reads through: the per-thread test
 /// environment under test, the process environment otherwise.
 pub(crate) mod clip_env {
@@ -83,6 +84,7 @@ pub mod desk_state;
 pub mod game_mode;
 pub mod gpu;
 pub mod hang;
+pub mod icon_theme;
 pub mod ipc_channel;
 pub mod input;
 pub mod vt;

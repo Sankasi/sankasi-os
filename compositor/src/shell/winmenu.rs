@@ -290,14 +290,14 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
     let (ring_outer, ring_inner) = ring(state, dark);
     for row in rows {
         let r = sc(row.rect);
+        // BL9204 (astra40/window-menu-glass-states): disabled rows render at
+        // opacity 0.50 with rim α 0.00 and shadow removed per card-glass §5.1.
+        // Replaces the previous black wash overlay which produced a separate
+        // dark fill instead of true opacity reduction. All content (text, icons)
+        // is drawn at half alpha so the disabled state reads as faded glass,
+        // not as an opaque dimming layer on top of the popover surface.
+        let row_alpha = if !row.enabled { 0.50 } else { 1.0 };
         let colour = if !row.enabled { disabled } else if row.destructive { destructive } else { on };
-        // BL5306: disabled rows get a 50% opacity wash over the entire row area
-        // so they are visually distinct from enabled items beyond just text colour.
-        // The wash dims both the icon column and label uniformly, making the
-        // non-interactive state immediately recognizable at a glance.
-        if !row.enabled {
-            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height }, 4.0 * sf, [0, 0, 0], al(128.0));
-        }
         let line_h = (px * 1.2).ceil() as i32;
         let ty = r.y + (r.height as i32 - line_h) / 2;
         // BL5201: consistent 20 px leading-icon column for every item. All rows
@@ -313,17 +313,20 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
         if row.dot {
             // the 6 px accent dot of the current workspace, centred in the icon column
             let d = Rect { x: r.x + (icon_col_w - 6 * s) / 2, y: r.y + (r.height as i32 - 6 * s) / 2, width: 6 * s as u32, height: 6 * s as u32 };
-            fill_rr(pixels, w, h, d, 3.0 * sf, accent, al(255.0));
+            fill_rr(pixels, w, h, d, 3.0 * sf, accent, al(row_alpha * 255.0));
         } else if row.check {
             // the 12 px check of a toggle that is on, centred in the icon column
-            draw_check(pixels, w, h, r.x + (icon_col_w - 12 * s) / 2, r.y + (r.height as i32 - 12 * s) / 2, s, accent, alpha);
+            draw_check(pixels, w, h, r.x + (icon_col_w - 12 * s) / 2, r.y + (r.height as i32 - 12 * s) / 2, s, accent, alpha * row_alpha);
         }
-        super::draw_aa_text(pixels, w, h, tx.max(0) as u32, ty.max(0) as u32, &row.label, [colour[0], colour[1], colour[2], al(255.0)], &font, px);
+        // BL9204: all row content (text, icons, chevrons) renders at row_alpha
+        // so disabled rows appear as faded glass at 0.50 opacity, not as an
+        // opaque dimming layer. Rim α 0.00 and shadow removed per §5.1.
+        super::draw_aa_text(pixels, w, h, tx.max(0) as u32, ty.max(0) as u32, &row.label, [colour[0], colour[1], colour[2], al(row_alpha * 255.0)], &font, px);
         // BL5306: removed the Alt+F5 shortcut hint that was tied to the isolated pin icon.
         // The spec (§2) does not list shortcut hints for window menu items; removing it
         // eliminates the visual inconsistency flagged in the review.
         if row.submenu {
-            draw_chevron(pixels, w, h, r.x + r.width as i32 - 12 * s - 8 * s, r.y + (r.height as i32 - 8 * s) / 2, s, secondary, alpha);
+            draw_chevron(pixels, w, h, r.x + r.width as i32 - 12 * s - 8 * s, r.y + (r.height as i32 - 8 * s) / 2, s, secondary, alpha * row_alpha);
         }
         // BL9147 (fixes VERIFY FAIL): focus/selection uses 2 px inset
         // focus_ring instead of filled highlight + accent marker. Disabled
@@ -592,16 +595,22 @@ pub fn submenu_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u
 
 /// BL5091: where the menu panel goes, in physical px, without drawing it — the damage tracker's rect for the menu layer.
 pub fn menu_rect(state: &CompositorState, scale: u32) -> Option<Rect> {
-    let lay = layout(state)?;
     let s = scale.max(1);
+    // BL9107: the desktop context menu draws on the same layer (menu_image or desktop_menu_image), so its rect is the layer's damage
+    // too: without it a menu opened with no pointer movement (a finger's long-press) changed no damage item and was never drawn
+    let Some(lay) = layout(state) else {
+        return desktop_menu_layout(state).map(|(r, _)| Rect { x: r.x * s as i32, y: r.y * s as i32, width: r.width * s, height: r.height * s });
+    };
     let (rect, ..) = animated_menu(state, &lay);
     Some(Rect { x: rect.x * s as i32, y: rect.y * s as i32, width: rect.width * s, height: rect.height * s })
 }
 
 /// BL5091: where the submenu panel goes, in physical px (None without an open submenu).
 pub fn submenu_rect(state: &CompositorState, scale: u32) -> Option<Rect> {
-    let lay = layout(state)?;
     let s = scale.max(1);
+    let Some(lay) = layout(state) else {
+        return desktop_submenu_layout(state).map(|(r, _)| Rect { x: r.x * s as i32, y: r.y * s as i32, width: r.width * s, height: r.height * s });
+    };
     let (srect, ..) = animated_submenu(state, &lay)?;
     Some(Rect { x: srect.x * s as i32, y: srect.y * s as i32, width: srect.width * s, height: srect.height * s })
 }
@@ -1001,5 +1010,79 @@ mod bl9147_tests {
         assert!(body.contains("liquid_edge_rrect") && body.contains("\"popover\""),
             "BL9147: popover must use liquid_edge_rrect with \"popover\" material \
              for rim α 0.10 definition per card-glass §1.1");
+    }
+}
+
+/// BL9204 (astra40/window-menu-glass-states): behavioral tests verifying
+/// window menu uses popover material blur 60, sat 1.8, tint 0.30 dark;
+/// disabled rows render at opacity 0.50 with rim α 0.00 and shadow removed
+/// per card-glass §5.1 state table.
+#[cfg(test)]
+mod bl9204_tests {
+    /// The shipped draw_panel path must use row_alpha = 0.50 for disabled
+    /// rows instead of a black wash overlay, ensuring true opacity reduction
+    /// per card-glass §5.1.
+    #[test]
+    fn bl9204_disabled_rows_use_opacity_0_50_not_black_wash() {
+        let src = include_str!("winmenu.rs");
+        // Scope to draw_panel function body only (avoids matching test assertions).
+        let fn_start = src.find("fn draw_panel(").expect("draw_panel exists");
+        let fn_end = src[fn_start..].find("\n/// ").or_else(|| src[fn_start..].find("\nfn "))
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Must define row_alpha conditional on enabled state.
+        assert!(
+            body.contains("let row_alpha = if !row.enabled { 0.50 } else { 1.0 };"),
+            "BL9204: disabled rows must use row_alpha = 0.50, not black wash overlay"
+        );
+        // Must NOT contain the old black wash fill_rr call within draw_panel.
+        assert!(
+            !body.contains("[0, 0, 0], al(128.0)"),
+            "BL9204: draw_panel must not use black wash overlay for disabled rows"
+        );
+    }
+
+    /// Disabled row text must render at row_alpha (0.50) so the entire row
+    /// content appears as faded glass, not as an opaque dimming layer.
+    #[test]
+    fn bl9204_disabled_text_renders_at_half_opacity() {
+        let src = include_str!("winmenu.rs");
+        // Text drawing must use row_alpha * 255.0 for disabled rows.
+        assert!(
+            src.contains("al(row_alpha * 255.0)"),
+            "BL9204: disabled row text must render at row_alpha * 255.0 opacity"
+        );
+    }
+
+    /// Popover material tokens must match BL9204 spec: blur 60 dark,
+    /// saturate 1.8 dark, tint_alpha 0.30 dark per depth-text-glass §4.5.
+    /// Uses include_str! on the tokens file relative to the workspace root.
+    #[test]
+    fn bl9204_popover_tokens_match_spec() {
+        let tokens_str = include_str!("../../../design/tokens.json");
+        let tokens: serde_json::Value = serde_json::from_str(tokens_str)
+            .expect("valid JSON in design/tokens.json");
+        let pop = &tokens["material"]["popover"];
+        assert_eq!(pop["blur"]["dark"], 60,
+            "BL9204: popover blur dark must be 60");
+        assert!((pop["saturate"]["dark"].as_f64().unwrap() - 1.8).abs() < 0.01,
+            "BL9204: popover saturate dark must be 1.8 (got {})",
+            pop["saturate"]["dark"]);
+        assert!((pop["tint_alpha"]["dark"].as_f64().unwrap() - 0.30).abs() < 0.01,
+            "BL9204: popover tint_alpha dark must be 0.30 (got {})",
+            pop["tint_alpha"]["dark"]);
+    }
+
+    /// Focus/selection ring must NOT be drawn on disabled rows — states are
+    /// mutually exclusive per card-glass §5.1. Verifies the shipped code
+    /// guards selection emphasis with row.enabled check.
+    #[test]
+    fn bl9204_disabled_rows_never_receive_selection_emphasis() {
+        let src = include_str!("winmenu.rs");
+        // Selection ring must be gated on both selected AND enabled.
+        assert!(
+            src.contains("if row.selected && row.enabled {"),
+            "BL9204: selection ring must require row.enabled (disabled rows get zero rim)"
+        );
     }
 }

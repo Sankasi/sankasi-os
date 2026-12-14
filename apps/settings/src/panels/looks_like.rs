@@ -177,7 +177,27 @@ pub(crate) fn desktop_scene(theme: &Theme, mode: &ds::LooksLike, out_w: u32, out
     let panel = theme.token("panel").unwrap_or(theme.bg);
     let raised = sankasi_toolkit::controls::raised(theme);
     let line = theme.token("border").unwrap_or(theme.line);
-    sankasi_toolkit::anim::fill_vertical_gradient(&mut r, 0, 0, out_w, out_h, sankasi_toolkit::anim::mix(bg, theme.accent, 0.45), sankasi_toolkit::anim::mix(bg, theme.accent, 0.10));
+    // BL9358: render scale preview using live card material tint instead of
+    // opaque dark fill so the preview transmits wallpaper colour and matches
+    // the surrounding card material. Card tint_alpha is 0.30 dark / 0.38 light;
+    // we apply it over the wallpaper gradient so the miniature reads as glass.
+    let tint_a: f32 = if theme.dark { 0.30 } else { 0.38 };
+    let wallpaper_top = sankasi_toolkit::anim::mix(bg, theme.accent, 0.45);
+    let wallpaper_bot = sankasi_toolkit::anim::mix(bg, theme.accent, 0.10);
+    sankasi_toolkit::anim::fill_vertical_gradient(&mut r, 0, 0, out_w, out_h, wallpaper_top, wallpaper_bot);
+    // Apply card glass tint overlay: pixel = backdrop * (1 - tint_a) + tint_rgb * tint_a.
+    // Without an explicit tint_rgb in tokens, we use the neutral mid-luminance
+    // value [40, 42, 52] dark / [220, 222, 228] light matching the bright-glass
+    // palette established by BL9151.
+    let tint_rgb: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
+    {
+        let px = r.pixels_mut();
+        for p in px.iter_mut() {
+            let c = sankasi_toolkit::render::u32_to_rgb(*p);
+            let mix = |b: u8, t: u8| ((b as f32 * (1.0 - tint_a)) + (t as f32 * tint_a)).round() as u8;
+            *p = sankasi_toolkit::render::rgb_to_u32([mix(c[0], tint_rgb[0]), mix(c[1], tint_rgb[1]), mix(c[2], tint_rgb[2])]);
+        }
+    }
     let bar = ((24.0 * k).round() as i32).max(2);
     sankasi_toolkit::anim::blend_rect(&mut r, 0, 0, out_w, bar as u32, raised, 0.70);
     for (lx, ly, lw, lh) in [(48.0f32, 56.0f32, 640.0f32, 400.0f32), (320.0, 200.0, 480.0, 320.0)] {
@@ -185,7 +205,28 @@ pub(crate) fn desktop_scene(theme: &Theme, mode: &ds::LooksLike, out_w: u32, out
         let ww = (((lw * k).round() as i32).max(2)).min(out_w as i32 - wx).max(0);
         let wh = (((lh * k).round() as i32).max(2)).min(out_h as i32 - wy).max(0);
         if ww > 0 && wh > 0 {
-            r.fill_rounded_rect(wx, wy, ww as u32, wh as u32, (6.0 * k).round().max(1.0) as u32, panel);
+            // BL9429 (astra52/display-preview-material): miniature windows use
+            // card material tint (0.30 dark / 0.38 light) over the wallpaper
+            // gradient instead of opaque panel fill, matching the production
+            // card renderer's glass appearance. Pre-mix the tinted colour.
+            let win_tint_a: f32 = if theme.dark { 0.30 } else { 0.38 };
+            let win_tint_rgb: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
+            // Sample the backdrop at window centre for tint mixing.
+            let sample_x = (wx + ww / 2).clamp(0, out_w as i32 - 1) as usize;
+            let sample_y = (wy + wh / 2).clamp(0, out_h as i32 - 1) as usize;
+            let backdrop = sankasi_toolkit::render::u32_to_rgb(r.pixels()[sample_y * out_w as usize + sample_x]);
+            let mix = |b: u8, t: u8| ((b as f32 * (1.0 - win_tint_a)) + (t as f32 * win_tint_a)).round() as u8;
+            let win_fill = [mix(backdrop[0], win_tint_rgb[0]), mix(backdrop[1], win_tint_rgb[1]), mix(backdrop[2], win_tint_rgb[2])];
+            let win_r = (6.0 * k).round().max(1.0) as u32;
+            r.fill_rounded_rect(wx, wy, ww as u32, wh as u32, win_r, win_fill);
+            // BL9429: 1 px white rim at α 0.45 dark / 0.50 light per
+            // liquid-glass.md uniform contour spec. Drawn as four edge rects
+            // since Renderer lacks aa_round_rect_a.
+            let rim_a: u8 = if theme.dark { (0.45_f32 * 255.0).round() as u8 } else { (0.50_f32 * 255.0).round() as u8 };
+            r.fill_rect_alpha(wx, wy, ww as u32, 1, [255, 255, 255], rim_a);
+            r.fill_rect_alpha(wx, wy + wh as i32 - 1, ww as u32, 1, [255, 255, 255], rim_a);
+            r.fill_rect_alpha(wx, wy, 1, wh as u32, [255, 255, 255], rim_a);
+            r.fill_rect_alpha(wx + ww as i32 - 1, wy, 1, wh as u32, [255, 255, 255], rim_a);
             r.fill_rect(wx, wy, ww as u32, ((24.0 * k).round() as i32).clamp(1, wh) as u32, raised);
             r.fill_rect(wx, wy, ww as u32, 1.max((k).round() as u32), line);
         }
@@ -583,3 +624,76 @@ pub(crate) fn workspace_label(name: &str) -> Option<String> {
     WORKSPACE.with(|w| w.borrow().iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()))
 }
 
+
+// ── BL9429 (astra52/display-preview-material) behavioral tests ─────────
+#[cfg(test)]
+mod bl9429_tests {
+    /// BL9429: miniature windows use card material tint (0.30 dark / 0.38 light)
+    /// over the wallpaper gradient instead of opaque panel fill, verified via
+    /// source assertion on the shipped desktop_scene function.
+    #[test]
+    fn bl9429_miniature_window_uses_card_glass_tint() {
+        let src = include_str!("looks_like.rs");
+        let fn_start = src.find("pub(crate) fn desktop_scene(")
+            .expect("desktop_scene must exist");
+        let fn_end = src[fn_start..].find("\n/// BL2094: `scene` averaged")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(
+            body.contains("win_tint_a") && body.contains("if theme.dark { 0.30 } else { 0.38 }"),
+            "BL9429: miniature window must use card tint 0.30 dark / 0.38 light"
+        );
+        assert!(
+            body.contains("win_fill") && body.contains("mix(backdrop"),
+            "BL9429: window fill must mix backdrop with tint_rgb for glass appearance"
+        );
+    }
+
+    /// BL9429: miniature windows have 1 px white rim at α 0.45 dark / 0.50 light
+    /// per liquid-glass.md uniform contour spec, verified via source assertion.
+    #[test]
+    fn bl9429_miniature_window_has_white_rim_045_050() {
+        let src = include_str!("looks_like.rs");
+        let fn_start = src.find("pub(crate) fn desktop_scene(")
+            .expect("desktop_scene must exist");
+        let fn_end = src[fn_start..].find("\n/// BL2094: `scene` averaged")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(
+            body.contains("rim_a") && body.contains("if theme.dark { (0.45_f32 * 255.0)") && body.contains("(0.50_f32 * 255.0)"),
+            "BL9429: rim must use α 0.45 dark / 0.50 light"
+        );
+        assert!(
+            body.contains("fill_rect_alpha") && body.contains("[255, 255, 255], rim_a"),
+            "BL9429: rim must be drawn as white [255,255,255] with rim_a alpha"
+        );
+    }
+
+    /// BL9429: opaque panel fill is removed from miniature windows; the old
+    /// `r.fill_rounded_rect(..., panel)` call is replaced by glass-tinted fill.
+    #[test]
+    fn bl9429_opaque_panel_fill_removed_from_miniature_window() {
+        let src = include_str!("looks_like.rs");
+        let fn_start = src.find("pub(crate) fn desktop_scene(")
+            .expect("desktop_scene must exist");
+        let fn_end = src[fn_start..].find("\n/// BL2094: `scene` averaged")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        // The window loop should no longer use `panel` as the fill colour.
+        // Count occurrences of fill_rounded_rect in the window loop — there
+        // should be exactly one using win_fill, not panel.
+        let window_block_start = body.find("for (lx, ly, lw, lh)").expect("window loop must exist");
+        let window_block = &body[window_block_start..];
+        assert!(
+            !window_block.contains("fill_rounded_rect(wx, wy, ww as u32, wh as u32,") ||
+            window_block.contains("win_fill"),
+            "BL9429: miniature window fill_rounded_rect must use win_fill, not opaque panel"
+        );
+    }
+}

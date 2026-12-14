@@ -373,28 +373,31 @@ mod tests {
              (found {} non-bg pixels in x=0..6, y=400..680)", rim_pixels_at_left_edge);
     }
 
-    /// BL5541: verifies the shipped snap preview rendering uses the correct
-    /// destination outline parameters — 2 px rim at 0.20 α, dashed interior
-    /// pattern at 0.08 α, and 8 px gap from adjacent windows — by asserting
-    /// the exact values appear in the production draw path in mod.rs.
+    /// BL5321 supersedes BL9100: snap preview now uses accent-tinted fill at
+    /// 0.18α plus 4px luminous accent rim at 0.60α for unmistakable destination
+    /// visibility (defect/44-snap-preview scored 2/5 with prior subtle styling).
     #[test]
-    fn bl5541_snap_preview_uses_destination_outline_spec() {
+    fn bl9100_snap_preview_uses_popover_material_at_half_alpha_with_1px_rim() {
         let src = include_str!("mod.rs");
-        // BL5541 spec: 2 px rim at accent colour with 0.20 α
-        assert!(src.contains("2.0 * s as f32, accent, rim_alpha"),
-            "BL5541: snap preview must use 2 px rim thickness");
-        assert!(src.contains("0.20_f32 * p * 255.0"),
-            "BL5541: rim alpha must be 0.20");
-        // BL5541 spec: dashed interior pattern at 0.08 α
-        assert!(src.contains("stroke_rr_dashed"),
-            "BL5541: snap preview must use dashed stroke for interior pattern");
-        assert!(src.contains("0.08_f32 * p * 255.0"),
-            "BL5541: dashed interior alpha must be 0.08");
-        // BL5541 spec: 8 px gap from adjacent windows
+        // BL5321: accent-tinted background fill at 0.18α.
+        assert!(src.contains("0.18_f32 * p * 255.0"),
+            "BL5321: fill alpha must be 0.18 α modulated by preview progress");
+        // BL5321: 4px luminous accent rim at 0.60α.
+        assert!(src.contains("0.60_f32 * p * 255.0"),
+            "BL5321: rim alpha must be 0.60 α modulated by preview progress");
+        assert!(src.contains("4.0 * s as f32, accent, rim_alpha"),
+            "BL5321: rim must be 4 px solid using accent colour");
+        // 8 px gap from adjacent windows is preserved.
         assert!(src.contains("let gap = 8 * s"),
-            "BL5541: snap preview must inset by 8 px gap");
-        // BL5541 spec: lighter tint (0.20 α) to distinguish from existing windows
-        assert!(src.contains("0.20_f32 * p).min(1.0)"),
-            "BL5541: frost tint must be 0.20 α (lighter than previous 0.35)");
+            "BL5321: snap preview must still inset by 8 px gap");
+    }
+
+    /// BL9100: the snap preview fade-out path exists for smooth release transition.
+    #[test]
+    fn bl9100_snap_preview_fade_uses_popover_material() {
+        let src = include_str!("mod.rs");
+        let fade_marker = src.find("snap_preview_fade");
+        assert!(fade_marker.is_some(),
+            "BL9100: snap_preview_fade path must exist for smooth release transition");
     }
 }

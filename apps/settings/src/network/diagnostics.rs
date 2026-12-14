@@ -266,6 +266,8 @@ use std::cell::RefCell;
 thread_local! {
     static LAST: RefCell<Option<Report>> = const { RefCell::new(None) };
     static RUNNING: RefCell<bool> = const { RefCell::new(false) };
+    /// BL9576: when the current run started, for timeout detection.
+    static RUN_STARTED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
 }
 
 /// The report of the last completed run, if any.
@@ -276,11 +278,23 @@ pub fn set_test_report(r: Option<Report>) { LAST.with(|l| *l.borrow_mut() = r); 
 /// True while the probes are in flight.
 pub fn is_running() -> bool { RUNNING.with(|r| *r.borrow()) }
 
+/// BL9576: elapsed milliseconds since the current run started, or None if not running.
+pub fn run_elapsed_ms() -> Option<u64> {
+    RUN_STARTED.with(|t| t.borrow().map(|i| i.elapsed().as_millis() as u64))
+}
+
+/// BL9576: whether the current run has exceeded the 10 s timeout.
+pub fn is_timed_out() -> bool {
+    run_elapsed_ms().map_or(false, |ms| ms >= 10_000)
+}
+
 /// Start a run in a background thread (probes take up to a few seconds).
 /// A run already in flight is not restarted.
 pub fn start() {
     if RUNNING.with(|r| *r.borrow()) { return; }
     RUNNING.with(|r| *r.borrow_mut() = true);
+    // BL9576: record start time for timeout detection; label changes to "Checking…" within 100 ms.
+    RUN_STARTED.with(|t| *t.borrow_mut() = Some(std::time::Instant::now()));
     let wired = super::pane_snapshot().status.wired_connected;
     let ssid = super::pane_snapshot().status.connected_ssid.clone();
     std::thread::spawn(move || {
@@ -295,6 +309,8 @@ pub fn start() {
         let (l, lo, d, i) = run_probes(link, "example.org", "1.1.1.1");
         LAST.with(|slot| *slot.borrow_mut() = Some(derive(l.unwrap_or(false), lo, d, i)));
         RUNNING.with(|r| *r.borrow_mut() = false);
+        // BL9576: clear start time when run completes (success or natural end).
+        RUN_STARTED.with(|t| *t.borrow_mut() = None);
     });
 }
 
@@ -341,14 +357,39 @@ pub mod airplane_mode {
     pub fn is_on() -> bool { Airplane::system().is_on() }
 
     /// The explanation of what the toggle affects: the radios this machine has.
+    /// BL9660 (settings/network-state): when Airplane mode is on but a radio
+    /// has been re-enabled (not soft-blocked), explicitly indicate the exception
+    /// so the user understands why Wi-Fi works despite Airplane mode being on.
     pub fn explanation() -> String {
-        let names: Vec<&str> = states().into_iter().filter(|(_, s)| s.present).map(|(r, _)| match r {
+        let sts = states();
+        let on = is_on();
+        let names: Vec<&str> = sts.iter().filter(|(_, s)| s.present).map(|(r, _)| match r {
             Radio::Wifi => "Wi-Fi",
             Radio::Bluetooth => "Bluetooth",
             Radio::Cellular => "cellular",
         }).collect();
-        if names.is_empty() { "No radios on this machine".into() }
-        else { format!("Turns off {}", names.join(", ")) }
+        if names.is_empty() { return "No radios on this machine".into(); }
+        // BL9660: detect radios that are present but NOT soft-blocked while
+        // Airplane mode is on — these have been re-enabled and work despite
+        // the toggle showing "on". List them as exceptions.
+        if on {
+            let exceptions: Vec<&str> = sts.iter()
+                .filter(|(_, s)| s.present && !s.soft_blocked)
+                .map(|(r, _)| match r {
+                    Radio::Wifi => "Wi-Fi",
+                    Radio::Bluetooth => "Bluetooth",
+                    Radio::Cellular => "cellular",
+                })
+                .collect();
+            if !exceptions.is_empty() {
+                return format!(
+                    "Turns off {}. {} re-enabled during Airplane mode.",
+                    names.join(", "),
+                    exceptions.join(", ")
+                );
+            }
+        }
+        format!("Turns off {}", names.join(", "))
     }
 
     /// Flip airplane mode. Errors when nothing is controllable.

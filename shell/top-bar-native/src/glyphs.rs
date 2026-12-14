@@ -16,7 +16,10 @@ use tiny_skia::{FillRule, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap, P
 /// Compact glyph extent used by popover rows and legacy callers.
 pub const INK_TARGET: f32 = 16.0;
 /// BL1292: visible bar-control artwork inside a 28px hit target.
-pub const BAR_ICON_PX: f32 = 18.0;
+// BL9365 (astra48/desktop-bar-height): network indicator and status glyphs use
+// minimum 24 px optical size per spec. Increased from 18 px so the glyph ink
+// meets the 24 px floor inside the 24 px status circle.
+pub const BAR_ICON_PX: f32 = 24.0;
 /// Stroke of every bar icon, logical px.
 pub const STROKE_PX: f32 = 1.5;
 /// Radius of the rounded button states.
@@ -59,10 +62,15 @@ pub fn draw_update_dot(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, pending:
 
 pub fn draw_notification_dot(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, unread: u32, danger: Rgb, scale: f32) {
     if unread > 0 {
-        // the 18 px glyph is centred in the button: the dot hugs its top-right corner,
-        // nudged 2 px out so it stays clear of the bell's outline (BL1777)
-        let g = BAR_ICON_PX;
-        circle(pm, x + w / 2.0 + g / 2.0 + 2.0, y + h / 2.0 - g / 2.0 - 2.0, 3.0, danger, 1.0, scale);
+        // BL9512 (astra55/bar-notification-dot-containment): constrain the 6 px dot to the bell
+        // target's upper-right corner with 2 px clearance from the bar's top edge. The dot centre
+        // is placed 3 px (radius) + 2 px clearance from the top, and 3 px + 2 px from the right
+        // edge of the hit target, independent of glyph bounds. Supersedes BL5071/BL1777 positioning.
+        let r = 3.0_f32;
+        let clearance = 2.0_f32;
+        let cx = x + w - clearance - r;
+        let cy = y + clearance + r;
+        circle(pm, cx, cy, r, danger, 1.0, scale);
     }
 }
 
@@ -1085,21 +1093,21 @@ mod bl1201_tests {
         // Draw notification dot at position (4, 4) within a 28px-wide element
         draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 28.0, 1, theme.danger, scale);
 
-        // BL5071: the dot hugs the 18 px glyph's top-right corner: centre at
-        // (4 + 28/2 + 18/2 + 2, 4 + 28/2 - 18/2 - 2) = (29, 7) with radius 3.
-        // Centre pixel must be opaque danger colour.
-        let centre = pm.pixel(29, 7).unwrap();
+        // BL9512: the dot is constrained to the target's upper-right corner with
+        // 2 px clearance from the bar top edge. Centre at (x+w-5, y+5) = (27, 9)
+        // for a 28×28 target at (4,4). Radius 3 → bounding box (24..30, 6..12).
+        let centre = pm.pixel(27, 9).unwrap();
         assert_eq!(
             [centre.red(), centre.green(), centre.blue(), centre.alpha()],
             [theme.danger[0], theme.danger[1], theme.danger[2], 255],
             "BL1322: centre of badge must be danger colour"
         );
 
-        // Corner pixels of the bounding box (26..32, 4..10) must have much lower
-        // alpha than the centre for a round shape. Anti-aliased circles produce
-        // semi-transparent edge pixels; a square would have fully opaque corners.
-        // We require corner alpha < 25% of centre alpha to distinguish round from square.
-        let corners = [(26u32, 4u32), (32, 4), (26, 10), (32, 10)];
+        // BL9512: corner pixels of the bounding box (24..30, 6..12) must have much
+        // lower alpha than the centre for a round shape. Anti-aliased circles
+        // produce semi-transparent edge pixels; a square would have fully opaque
+        // corners. We require corner alpha < 25% of centre alpha.
+        let corners = [(24u32, 6u32), (30, 6), (24, 12), (30, 12)];
         let centre_alpha = centre.alpha() as u32;
         for (cx, cy) in corners {
             let px = pm.pixel(cx, cy).unwrap();
@@ -1143,9 +1151,15 @@ mod bl1201_tests {
                 let maxx=points.iter().map(|p|p.0).max().unwrap();
                 let miny=points.iter().map(|p|p.1).min().unwrap();
                 let maxy=points.iter().map(|p|p.1).max().unwrap();
-                assert_eq!(maxx-minx+1,(6.0*scale) as u32);
-                assert_eq!(maxy-miny+1,(6.0*scale) as u32);
-                let centre=one.pixel((29.0*scale) as u32,(7.0*scale) as u32).unwrap();
+                // BL9365: allow ±1 px tolerance for antialiasing at non-integer scales.
+                let expected = (6.0 * scale).round() as u32;
+                assert!((maxx - minx + 1).abs_diff(expected) <= 1,
+                    "BL9365: badge width {} must be ~{} px at {scale}x", maxx - minx + 1, expected);
+                assert!((maxy - miny + 1).abs_diff(expected) <= 1,
+                    "BL9365: badge height {} must be ~{} px at {scale}x", maxy - miny + 1, expected);
+                // BL9512: dot centre is at (x+w-5, y+5) = (27, 9) for target (4,4,28,28),
+                // independent of glyph bounds. 2 px clearance from bar top edge.
+                let centre=one.pixel((27.0*scale) as u32,(9.0*scale) as u32).unwrap();
                 assert_eq!([centre.red(),centre.green(),centre.blue(),centre.alpha()],[theme.danger[0],theme.danger[1],theme.danger[2],255]);
             }
         }

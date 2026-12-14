@@ -287,6 +287,9 @@ pub(super) fn parse_objects(
                     time,
                     title: title.clone(),
                     attendees: event_attendees,
+                    // BL9457 (astra53/calendar-selected-day-agenda): preserve the
+                    // event's local date so the agenda area can filter by selected day.
+                    date: local.date_naive(),
                 },
             ));
         }

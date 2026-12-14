@@ -1,0 +1,104 @@
+import struct, zlib, os, json
+
+def read_png_pixels(path, coords):
+    """Read specific pixels from a PNG file using only stdlib."""
+    with open(path, 'rb') as f:
+        sig = f.read(8)
+        if sig != b'\x89PNG\r\n\x1a\n':
+            return None, "not a PNG"
+
+        width = height = bit_depth = color_type = None
+        idat_chunks = []
+
+        while True:
+            hdr = f.read(8)
+            if len(hdr) < 8:
+                break
+            length, chunk_type = struct.unpack('>I4s', hdr)
+            data = f.read(length)
+            crc = f.read(4)
+
+            if chunk_type == b'IHDR':
+                width, height, bit_depth, color_type = struct.unpack('>IIBB', data[:10])
+            elif chunk_type == b'IDAT':
+                idat_chunks.append(data)
+            elif chunk_type == b'IEND':
+                break
+
+        if width is None or not idat_chunks:
+            return None, "missing IHDR or IDAT"
+
+        raw = zlib.decompress(b''.join(idat_chunks))
+
+        # Determine bytes per pixel and row stride
+        if color_type == 2:  # RGB
+            bpp = 3
+        elif color_type == 6:  # RGBA
+            bpp = 4
+        elif color_type == 0:  # Grayscale
+            bpp = 1
+        else:
+            return None, f"unsupported color_type={color_type}"
+
+        stride = 1 + width * bpp  # filter byte + row data
+        pixels = {}
+        for x, y in coords:
+            if x >= width or y >= height:
+                continue
+            row_start = y * stride + 1  # skip filter byte
+            px_offset = row_start + x * bpp
+            if color_type == 2:
+                r, g, b = raw[px_offset], raw[px_offset+1], raw[px_offset+2]
+            elif color_type == 6:
+                r, g, b = raw[px_offset], raw[px_offset+1], raw[px_offset+2]
+            elif color_type == 0:
+                r = g = b = raw[px_offset]
+            pixels[(x,y)] = (r, g, b)
+
+        return pixels, f"{width}x{height} ct={color_type}"
+
+# Load tokens
+with open('design/tokens.json') as f:
+    tokens = json.load(f)
+
+print("=== TOKEN VALUES (dark mode) ===")
+for mat_name in ['chrome', 'card', 'launcher', 'popover']:
+    mat = tokens.get('material', {}).get(mat_name, {})
+    ta = mat.get('tint_alpha', {})
+    sat = mat.get('saturate', {})
+    blur = mat.get('blur', {})
+    bb = mat.get('bar_body_alpha', {})
+    bt = mat.get('bar_text_alpha', {})
+    print(f"  {mat_name}: tint_alpha={ta.get('dark') if isinstance(ta,dict) else ta}, "
+          f"saturate={sat.get('dark') if isinstance(sat,dict) else sat}, "
+          f"blur={blur.get('dark') if isinstance(blur,dict) else blur}")
+    if bb: print(f"    bar_body_alpha={bb.get('dark')}")
+    if bt: print(f"    bar_text_alpha={bt.get('dark')}")
+
+captures = [
+    ('~/pc3-captures/2026-12-13-0031/01-desktop.png', 'desktop-bar', [(960,16),(800,16),(1100,16),(960,8)]),
+    ('~/pc3-captures/2026-12-13-0031/02-launcher-search.png', 'launcher-panel', [(960,400),(800,350),(960,300)]),
+    ('~/pc3-captures/2026-12-13-0031/11-terminal.png', 'terminal-body', [(960,400),(600,300),(1200,500)]),
+    ('~/pc3-captures/2026-12-13-0031/10-files.png', 'files-sidebar', [(200,400),(200,600),(100,300)]),
+    ('~/pc3-captures/2026-12-13-0031/04-bar-controlcenter.png', 'cc-panel', [(960,400),(800,350),(960,300)]),
+    ('~/pc3-captures/2026-12-13-0031/12-store.png', 'store-grid', [(960,400),(600,300),(1200,500)]),
+]
+
+print("\n=== PIXEL MEASUREMENTS (the test machine loop 77, build d044fb3) ===")
+for path, label, coords in captures:
+    expanded = os.path.expanduser(path)
+    if not os.path.exists(expanded):
+        print(f"  MISSING: {path}")
+        continue
+    pixels, info = read_png_pixels(expanded, coords)
+    if pixels is None:
+        print(f"  {label}: ERROR {info}")
+        continue
+    print(f"  {label} ({info}):")
+    for x, y in coords:
+        if (x,y) in pixels:
+            r, g, b = pixels[(x,y)]
+            lum = 0.2126*(r/255)**2.2 + 0.7152*(g/255)**2.2 + 0.0722*(b/255)**2.2
+            warmth = r - b
+            sat_proxy = max(r,g,b) - min(r,g,b)
+            print(f"    ({x},{y}): RGB({r},{g},{b}) lum={lum:.4f} R-B={warmth:+d} chroma={sat_proxy}")

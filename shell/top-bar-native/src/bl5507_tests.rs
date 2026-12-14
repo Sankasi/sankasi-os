@@ -25,6 +25,8 @@ fn test_system_status() -> crate::dbus::SystemStatus {
         battery_percent: 0,
         battery_time_remaining: String::new(),
         power_profile: String::new(),
+        energy_rate_watts: None,
+        energy_rate_updated: None,
         volume_level: 50,
         volume_muted: false,
         user_name: String::new(),

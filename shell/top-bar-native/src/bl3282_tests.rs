@@ -60,5 +60,5 @@ fn every_pressable_element_has_a_non_empty_spoken_name_equal_to_its_tooltip_with
         }
     }
     // the decoration is silent, on purpose
-    assert!(describe(&Element::CentreTitle(String::new())).is_none());
+    assert!(describe(&Element::CentreTitle { app_name: String::new(), window_title: String::new() }).is_none());
 }

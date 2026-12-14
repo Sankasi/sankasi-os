@@ -845,14 +845,28 @@ mod bl1128_tests {
 }
 
 /// BL1785: the network state in the words the sidebar and the pane both use: one source, three states.
-pub fn state_word(s: &Snapshot) -> &'static str {
+/// BL9399 (astra50/settings-network-summary): distinguishes "Connected (no
+/// internet)" from "Connected" so the sidebar reflects actual reachability,
+/// not just link status. The `internet` parameter comes from the last
+/// diagnostic's Internet step; None means no measurement yet.
+pub fn state_word_with_internet(s: &Snapshot, internet: Option<bool>) -> &'static str {
     if s.status.wired_connected || s.status.connected_ssid.is_some() {
-        "Connected"
+        if internet == Some(false) {
+            "Connected (no internet)"
+        } else {
+            "Connected"
+        }
     } else if !s.adapter && !s.status.wifi_enabled {
         "No adapter"
     } else {
         "Not connected"
     }
+}
+
+/// BL1785: backward-compatible wrapper that does not distinguish internet
+/// reachability. New callers should use `state_word_with_internet`.
+pub fn state_word(s: &Snapshot) -> &'static str {
+    state_word_with_internet(s, None)
 }
 
 /// BL2559: whether joining `ssid` asks for 802.1X: the enterprise dialog, not a password line.

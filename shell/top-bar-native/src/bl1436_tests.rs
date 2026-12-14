@@ -1,6 +1,6 @@
-/// BL1436 / BL4395: top bar status glyphs are 18 px logical inside 32×32 hit
-/// targets (was 28×28); app icons are 24 px flat colourful artwork centred
-/// within the same 32 px target. At scale 2 that is 36 px glyph ink or
+/// BL1436 / BL4395 / BL9365: top bar status glyphs are 24 px logical inside
+/// 32×32 hit targets; app icons are 24 px flat colourful artwork centred
+/// within the same 32 px target. At scale 2 that is 48 px glyph ink or
 /// 48 px app icon inside 64 px buttons. Measures the rendered pixels of the
 /// shared bar glyph painter and the layout hit bounds.
 use tiny_skia::Pixmap;
@@ -20,9 +20,9 @@ fn ink_extent(pm: &Pixmap) -> (u32, u32) {
 
 #[test]
 fn bl1436_icon_constant_is_18_and_hit_target_is_32() {
-    // BL4395: status glyphs stay 18 px; hit targets grew from 28 to 32 px so
-    // flat colourful app icons and secondary text have room at 100 % scale.
-    assert_eq!(crate::glyphs::BAR_ICON_PX, 18.0, "BL1436: glyph size constant");
+    // BL9365 (astra48/desktop-bar-height): status glyphs increased from 18 px
+    // to 24 px so the network indicator meets the minimum optical size.
+    assert_eq!(crate::glyphs::BAR_ICON_PX, 24.0, "BL9365: glyph size constant");
     let mut layout = crate::bar::BarLayout::default();
     let measure = |s: &str| s.len() as f32 * 7.0;
     layout.compute(1920.0, crate::bar::BAR_HEIGHT as f32, &[], "", &measure, 0, "", &[], crate::bar::ClockFormat::TwentyFour);
@@ -39,19 +39,18 @@ fn bl1436_icon_constant_is_18_and_hit_target_is_32() {
 
 #[test]
 fn bl1436_rendered_glyph_is_18px_logical_inside_32px_target_at_both_scales() {
-    // BL4395: hit targets grew from 28 to 32 px; glyph artwork stays 18 px
-    // logical at every scale (the painter draws at a fixed optical size).
-    // The glyph must fit inside the 32 px target at scale 1 and the 64 px
-    // target at scale 2.
+    // BL9365 (astra48/desktop-bar-height): glyph artwork increased from 18 px
+    // to 24 px logical at every scale. Hit targets remain 32 px at scale 1
+    // and 64 px at scale 2.
     for (scale, target) in [(1.0_f32, 32u32), (2.0, 64)] {
         let mut pm = Pixmap::new(target, target).unwrap();
         let c = target as f32 / 2.0;
         assert!(crate::glyphs::draw_bar_glyph(&mut pm, "app-menu", c, c, [255, 255, 255], 1.0, scale));
         let (w, h) = ink_extent(&pm);
-        // Glyph ink is ~18 px logical regardless of scale; allow ±4 px tolerance
-        // for antialiasing and subpixel rounding.
-        assert!(w.max(h) <= 22,
-            "BL4395: scale {} glyph ink {}x{} exceeds 18 px logical (+tolerance)", scale, w, h);
-        assert!(w < target && h < target, "BL4395: ink must fit inside the {} px hit target", target);
+        // BL9365: glyph ink is ~24 px logical regardless of scale; allow ±4 px
+        // tolerance for antialiasing and subpixel rounding.
+        assert!(w.max(h) <= 28,
+            "BL9365: scale {} glyph ink {}x{} exceeds 24 px logical (+tolerance)", scale, w, h);
+        assert!(w < target && h < target, "BL9365: ink must fit inside the {} px hit target", target);
     }
 }

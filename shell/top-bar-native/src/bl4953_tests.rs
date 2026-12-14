@@ -60,7 +60,7 @@ fn bl4953_day_hover_is_a_circular_wash_that_leaves_today_and_selection_alone() {
 fn bl4953_agenda_prefers_eds_and_falls_back_to_the_shown_dates_local_events() {
     use crate::calendar_data::agenda_events;
     let shown = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-    let eds = [crate::dbus::CalendarEvent { time: "Tue 10:30".into(), title: "EDS meeting".into(), attendees: vec![] }];
+    let eds = [crate::dbus::CalendarEvent { time: "Tue 10:30".into(), title: "EDS meeting".into(), attendees: vec![], date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() }];
     assert_eq!(agenda_events(&eds, &[], shown, 5).len(), 1, "EDS events win when present");
 
     let local = vec![

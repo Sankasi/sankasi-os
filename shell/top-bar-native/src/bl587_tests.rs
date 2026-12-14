@@ -85,14 +85,15 @@ fn bl587_launcher_icons_are_32px_in_tiles() {
         "BL587: 32 px icon must be centred within the tile");
 }
 
-/// BL587 §3: user avatar is a 20 px circle with 1 px border ring, per spec
+/// BL587 §3: user avatar is a 32 px circle with 1 px border ring, per spec
 /// §Top Bar row "User avatar".
+/// BL9365: AVATAR increased from 20 to 32 px to match BAR_BTN_W in the 28 px bar.
 #[test]
-fn bl587_avatar_is_20px_circle() {
-    // The draw_user_button function uses AVATAR = 20.0 constant.
+fn bl587_avatar_is_32px_circle() {
+    // The draw_user_button function uses AVATAR = 32.0 constant.
     let src = include_str!("draw.rs");
-    assert!(src.contains("const AVATAR: f32 = 20.0"),
-        "BL587: avatar size constant must be 20.0 px");
+    assert!(src.contains("const AVATAR: f32 = 32.0"),
+        "BL9365: avatar size constant must be 32.0 px (was 20.0)");
     // Verify the avatar renders as a circle by checking blit_avatar_circle
     // produces circular clip (corners transparent, centre opaque).
     let dir = std::env::temp_dir().join(format!("bl587-avatar-{}", std::process::id()));
@@ -108,8 +109,8 @@ fn bl587_avatar_is_20px_circle() {
         let data: Vec<u8> = (0..64 * 64).flat_map(|_| [200u8, 40, 40]).collect();
         wr.write_image_data(&data).unwrap();
     }
-    let mut pm = Pixmap::new(28, 28).unwrap();
-    let ok = blit_avatar_circle(&mut pm, 4.0, 4.0, 20.0, png_path.to_str().unwrap(), 1.0, [60, 65, 73]);
+    let mut pm = Pixmap::new(40, 40).unwrap(); // BL9365: canvas sized for 32 px avatar + margin (was 28)
+    let ok = blit_avatar_circle(&mut pm, 4.0, 4.0, 32.0, png_path.to_str().unwrap(), 1.0, [60, 65, 73]); // BL9365: AVATAR 20 → 32
     assert!(ok, "BL587: avatar must load");
     // Centre pixel must be opaque (inside the circle).
     let centre = pm.pixel(14, 14).expect("BL587: centre pixel");

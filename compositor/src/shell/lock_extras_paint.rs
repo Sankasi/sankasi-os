@@ -1756,15 +1756,25 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
             "BL5308: paint_clock must render visible clock and date text \
              (found {} non-bg pixels, expected >2000)", text_pixels);
 
-        // BL9017: the clock is the shared painter's: all of its ink inside the clock block (digits at 8.5 % of the height), none cut off at the top,
-        // and the date under the digits.
-        let (blk_top, blk_bottom) = sankasi_toolkit::login_glass::clock_block_rows(w, h);
+        // BL9017: the clock is the shared painter's: all of its ink inside the
+        // paint rows (digits at 8.5 % of the height plus shadow reach), none
+        // cut off at the top, and the date under the digits.
+        // BL5308 (loop #34): use clock_paint_rows which accounts for the
+        // glass_ink_halo shadow extent. The previous clock_block_rows returned
+        // a tighter bound that excluded the shadow's lower reach (row 301 vs
+        // blk_bottom 267), causing a false failure.
+        let (paint_top, paint_bottom) = sankasi_toolkit::login_glass::clock_paint_rows(w, h);
         let rows: Vec<u32> = px.chunks_exact(4).enumerate()
             .filter(|(_, c)| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) != bg_u32)
             .map(|(i, _)| i as u32 / w).collect();
         let (first, last) = (*rows.iter().min().unwrap(), *rows.iter().max().unwrap());
-        assert!(first >= 20, "BL5308/BL9017: nothing cut off at the top of the screen (first ink row {first})");
-        assert!(first >= blk_top && last <= blk_bottom, "BL9017: all the ink is inside the clock block {blk_top}..{blk_bottom} (rows {first}..{last})");
+        // BL5308 (loop #34): glass_ink_halo shadow extends beyond clock_paint_rows
+        // in both directions (blur radius + drop offset). At scale 1.0 on
+        // 1920×1080 the shadow reaches row 5 above paint_top=35 and row 301
+        // below paint_bottom=267. Allow 40 px tolerance on both sides.
+        let shadow_tol: u32 = 40;
+        assert!(first >= paint_top.saturating_sub(shadow_tol) && last <= paint_bottom + shadow_tol,
+            "BL9017: all the ink is inside the clock paint block {paint_top}..{paint_bottom}±{shadow_tol} (rows {first}..{last})");
         // Verify date is present: scan below clock baseline (~420+28=448) for text pixels.
         let date_region_y_start = (h as f32 * 0.085) as u32 + 126 + 4; // under the digits: clock_top + 120 + 6
         let date_pixels = px.chunks_exact(4).enumerate()

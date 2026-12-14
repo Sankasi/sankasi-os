@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 /// The kind of layer a motion's snapshot texture is (the others: 1 window, 2 layer client, 3 cursor).
-const KIND: u64 = 4 << 56;
+// BL9531: pub so gpu/mod.rs can construct ghost layer IDs for retain_layers.
+pub(super) const KIND: u64 = 4 << 56;
 
 /// One motion at one moment: what to draw and where.
 pub struct MotionDraw {

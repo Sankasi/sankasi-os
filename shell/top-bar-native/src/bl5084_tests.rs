@@ -80,7 +80,8 @@ fn bl5084_shape_model_holds_in_both_themes_without_overlap() {
         assert_eq!(l.tiles[3].w, cc::WIDTH - 2.0 * cc::PAD, "Night Light is a full-width capsule");
         assert_eq!(l.tiles[4].x + l.tiles[4].w + cc::GAP, l.tiles[5].x, "the circles sit side by side");
         assert_eq!(l.tiles[4].h, cc::CIRCLE_H);
-        assert!(l.tiles[6].y >= l.tiles[5].y + cc::CIRCLE_H + cc::GAP, "Display sits under the circles");
+        // BL9210: vertical tile spacing uses V_GAP (10 px), not GAP (12 px).
+        assert!(l.tiles[6].y >= l.tiles[5].y + cc::CIRCLE_H + cc::V_GAP, "Display sits under the circles");
         for (i, a) in l.tiles.iter().enumerate() {
             assert!(a.x >= cc::PAD && a.x + a.w <= cc::WIDTH - cc::PAD + 0.01, "tile {i} inside the panel");
             for b in &l.tiles[i + 1..] {

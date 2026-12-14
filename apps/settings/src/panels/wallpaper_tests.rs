@@ -1321,3 +1321,246 @@ fn bl5197_preview_shows_applied_wallpaper_image() {
          in preview region; expected >2000 for a real image)",
         image_pixels);
 }
+
+/// BL9130 (astra36/settings-wallpaper-name-clip): the selected wallpaper name
+/// label has ≥ 8 px clearance from all card edges per card-glass §2.1 nested
+/// card gutter, and uses text_primary colour for ≥ 4.5:1 contrast over the
+/// frosted preview card. Verified by rendering draw_content with a long-name
+/// wallpaper and checking that no ink pixels appear within 8 px of the card's
+/// left edge in the name-label band, and that the label colour matches
+/// text_primary.
+#[test]
+fn bl9130_wallpaper_name_has_8px_clearance_and_text_primary_contrast() {
+    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    let dir = fixture();
+    let entries = wp::entries_in(
+        &[dir.clone(), dir.join("backgrounds")],
+        Some(&dir.join("backgrounds")),
+    );
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    // Wide canvas so the right-column controls card is fully visible.
+    let mut buf = Renderer::new(900 + 304, 800);
+    let bg = theme.token("panel").unwrap_or(theme.bg);
+    buf.clear(bg);
+
+    // Use a long wallpaper name to exercise the padding constraint.
+    let long_name = if entries.is_empty() {
+        "sk-obsidian-dark-collection-vivid-sunset-edition"
+    } else {
+        &entries[0].id
+    };
+
+    super::draw_content(&mut buf, &theme, &mut font, 272, 60, 900, 0, long_name, &entries);
+
+    let (w, _h) = buf.size();
+    let pixels = buf.pixels();
+    let text_primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let tp_u32 = rgb_to_u32(text_primary);
+    let bg_u32 = rgb_to_u32(bg);
+
+    // The controls card starts below the preview card. Preview height at
+    // 900 px pane width: pw = min(900, 480) = 480, ph = 480*9/16 = 270.
+    // Controls card top ≈ y=60+270+16 = 346. The name label is the first
+    // element inside, at cy = 346. The card left edge is at cx = 272+col_w+16
+    // where col_w ≈ 220 (clamped), so cx ≈ 508. We scan the name-label band
+    // (y ≈ 346..370) for ink pixels and verify none are within 8 px of cx.
+    let card_left = 272u32 + 220 + 16; // ≈ 508
+    let name_y_start = 60u32 + 270 + 16; // below preview
+    let name_y_end = name_y_start + 24;
+    let pad = 8u32;
+
+    // Check that no ink pixels exist within 8 px of the card's left edge
+    // in the name-label vertical band.
+    let mut ink_in_gutter = 0u32;
+    for py in name_y_start..name_y_end.min(buf.size().1) {
+        for px in card_left..(card_left + pad).min(w) {
+            let idx = py as usize * w as usize + px as usize;
+            if idx < pixels.len() && pixels[idx] != bg_u32 {
+                ink_in_gutter += 1;
+            }
+        }
+    }
+    assert_eq!(ink_in_gutter, 0,
+        "BL9130: wallpaper name label must have ≥8 px left clearance from card edge \
+         (found {} ink pixels within {} px gutter at x={}-{})",
+        ink_in_gutter, pad, card_left, card_left + pad);
+
+    // Verify that ink pixels in the name-label band (past the gutter) match
+    // text_primary colour, proving the correct token is used for contrast.
+    let mut tp_pixels = 0u32;
+    let mut other_ink = 0u32;
+    for py in name_y_start..name_y_end.min(buf.size().1) {
+        for px in (card_left + pad)..(card_left + 300).min(w) {
+            let idx = py as usize * w as usize + px as usize;
+            if idx < pixels.len() && pixels[idx] != bg_u32 {
+                // Allow ±10 per channel tolerance for anti-aliased text blending.
+                let p = pixels[idx];
+                let pr = ((p >> 16) & 0xFF) as i32;
+                let pg = ((p >> 8) & 0xFF) as i32;
+                let pb = (p & 0xFF) as i32;
+                let tr = text_primary[0] as i32;
+                let tg = text_primary[1] as i32;
+                let tb = text_primary[2] as i32;
+                if (pr - tr).abs() <= 10 && (pg - tg).abs() <= 10 && (pb - tb).abs() <= 10 {
+                    tp_pixels += 1;
+                } else {
+                    other_ink += 1;
+                }
+            }
+        }
+    }
+    // The label must contain text_primary-coloured pixels (the actual glyphs).
+    assert!(tp_pixels > 5,
+        "BL9130: wallpaper name label must use text_primary colour for ≥4.5:1 contrast \
+         (found {} text_primary pixels, {} other ink in label band)",
+        tp_pixels, other_ink);
+
+    // Contrast check: text_primary against the card surface must achieve ≥4.5:1.
+    // The card surface is surface_elevated or panel; compute relative luminance
+    // ratio per WCAG 2.1.
+    let card_surface = theme.token("surface_elevated")
+        .or_else(|| theme.token("panel"))
+        .unwrap_or(bg);
+    let lum = |c: [u8; 3]| -> f64 {
+        c.iter().map(|&v| {
+            let s = v as f64 / 255.0;
+            if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        }).enumerate().map(|(i, l)| l * [0.2126, 0.7152, 0.0722][i]).sum()
+    };
+    let l1 = lum(text_primary);
+    let l2 = lum(card_surface);
+    let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+    assert!(ratio >= 4.5,
+        "BL9130: text_primary ({:?}) vs card surface ({:?}) contrast ratio {:.2}:1 \
+         must be ≥ 4.5:1 per WCAG AA",
+        text_primary, card_surface, ratio);
+}
+
+/// BL9400 (astra50/settings-wallpaper-selection): thumbnail capsules use
+/// material.card with 12 px radius and rim white × 0.45 α when selected.
+#[test]
+fn bl9400_thumbnail_capsule_uses_12px_radius_and_white_rim() {
+    let src = include_str!("wallpaper.rs");
+    let marker = src.find("BL9400 (astra50/settings-wallpaper-selection)")
+        .expect("BL9400: thumbnail capsule comment must exist in shipped path");
+    // Search a wide enough window to cover both the card radius and the rim code.
+    let block = &src[marker..(marker + 1500).min(src.len())];
+    // Card radius must be 12.0 (not 8.0).
+    assert!(block.contains("12.0, card_bg"),
+        "BL9400: thumbnail card must use 12 px radius (material.card)");
+    // Rim must be white [255, 255, 255] at α 0.45.
+    assert!(block.contains("[255, 255, 255]") && block.contains("0.45"),
+        "BL9400: selected thumbnail rim must be white × 0.45 α");
+    // Rounded thumbnail must also use radius 12.
+    assert!(block.contains("rounded(&t, 12)"),
+        "BL9400: thumbnail image must be rounded to 12 px to match card radius");
+}
+
+/// BL9400: applied wallpaper shows 2 px focus_ring inset + 16 px white disc
+/// checkmark overlay instead of the old "In use" badge.
+#[test]
+fn bl9400_selected_wallpaper_shows_disc_checkmark_not_badge() {
+    let src = include_str!("wallpaper.rs");
+    // Find the SECOND BL9400 marker (selection indicator, not card radius).
+    let first = src.find("BL9400 (astra50/settings-wallpaper-selection)")
+        .expect("BL9400: first marker must exist");
+    let marker = src[first + 1..].find("BL9400 (astra50/settings-wallpaper-selection)")
+        .map(|i| first + 1 + i)
+        .expect("BL9400: second marker (selection indicator) must exist");
+    let block = &src[marker..(marker + 1500).min(src.len())];
+    // Must draw a 16 px white disc.
+    assert!(block.contains("disc_size: i32 = 16"),
+        "BL9400: checkmark overlay must be a 16 px disc");
+    // Must draw checkbox inside the disc.
+    assert!(block.contains("draw_checkbox"),
+        "BL9400: disc must contain a checkmark via draw_checkbox");
+    // Must have 2 px inset focus ring.
+    assert!(block.contains("cx + 2") && block.contains("ty + 2"),
+        "BL9400: inner focus ring must be inset by 2 px");
+    // Must NOT call draw_applied_badge for selected thumbnails.
+    // The old badge call was replaced; verify it's gone from the selected block.
+    let selected_block_end = block.find("if focused && !selected").unwrap_or(block.len());
+    let selected_only = &block[..selected_block_end];
+    assert!(!selected_only.contains("draw_applied_badge"),
+        "BL9400: selected thumbnail must not use old draw_applied_badge");
+}
+
+/// BL9488 (astra54/wallpaper-lock-clock-preview): the wallpaper panel's
+/// draw_preview function contains a Lock Screen preview mode branch that
+/// renders the selected clock style with 12 px internal clearance when
+/// preview_lock() is active, instead of drawing the desktop wallpaper.
+#[test]
+fn bl9488_draw_preview_has_lock_screen_clock_branch_with_12px_clearance() {
+    let src = include_str!("wallpaper.rs");
+    // The lock screen preview branch must exist in draw_preview.
+    assert!(src.contains("if preview_lock()"),
+        "BL9488: draw_preview must check preview_lock() for Lock Screen mode");
+    // Must use 12 px internal clearance per the spec.
+    assert!(src.contains("let clearance = 12i32"),
+        "BL9488: lock clock preview must use 12 px internal clearance");
+    // Must render clock text centred in the preview area.
+    assert!(src.contains("clock_text") && src.contains("10:09"),
+        "BL9488: lock clock preview must render clock time text");
+    // Must differentiate large vs small clock sizes.
+    assert!(src.contains("style == \"large\"") && src.contains("48.0f32"),
+        "BL9488: large clock must use 48 px font size");
+    assert!(src.contains("28.0f32"),
+        "BL9488: small clock must use 28 px font size");
+}
+
+/// BL9488: the preview header area contains a Lock Screen / Desktop toggle
+/// pill that registers a WpPreviewLock hit region for switching modes.
+#[test]
+fn bl9488_preview_header_has_lock_screen_toggle_with_hit_region() {
+    let src = include_str!("wallpaper.rs");
+    // The toggle label must switch between "Lock Screen" and "Desktop".
+    assert!(src.contains("\"Lock Screen\"") && src.contains("\"Desktop\""),
+        "BL9488: preview header must have Lock Screen / Desktop toggle labels");
+    // Must register a hit region for toggling the preview mode.
+    assert!(src.contains("Act::WpPreviewLock"),
+        "BL9488: toggle must register WpPreviewLock hit region");
+    // Toggle must be positioned after the Preview/Applied badge.
+    let badge_pos = src.find("badge_text").expect("badge_text must exist");
+    let toggle_pos = src.find("lock_label").expect("lock_label must exist");
+    assert!(toggle_pos > badge_pos,
+        "BL9488: Lock Screen toggle must appear after Preview/Applied badge");
+}
+
+/// BL9488: the WpPreviewLock action variant exists in the Act enum and
+/// has a handler that calls set_preview_lock without writing any config.
+#[test]
+fn bl9488_wp_preview_lock_action_exists_and_toggles_state() {
+    let hits_src = include_str!("hits.rs");
+    // The enum variant must exist.
+    assert!(hits_src.contains("WpPreviewLock(bool)"),
+        "BL9488: Act enum must have WpPreviewLock(bool) variant");
+    // The handler must call set_preview_lock.
+    assert!(hits_src.contains("set_preview_lock(*on)"),
+        "BL9488: WpPreviewLock handler must call set_preview_lock");
+    // The handler must NOT call any apply_* or write config function.
+    let handler_start = hits_src.find("Act::WpPreviewLock(on)")
+        .expect("WpPreviewLock handler must exist");
+    let handler_end = hits_src[handler_start..].find("Act::WpAddPhoto")
+        .map(|i| handler_start + i)
+        .unwrap_or(handler_start + 300);
+    let handler_block = &hits_src[handler_start..handler_end];
+    assert!(!handler_block.contains("apply_"),
+        "BL9488: WpPreviewLock must NOT write any config (no apply_* calls)");
+}
+
+/// BL9488: the thread-local PREVIEW_LOCK state and accessor functions
+/// exist in the wallpaper panel module.
+#[test]
+fn bl9488_preview_lock_state_and_accessors_exist() {
+    let src = include_str!("wallpaper.rs");
+    assert!(src.contains("static PREVIEW_LOCK"),
+        "BL9488: PREVIEW_LOCK thread-local must exist");
+    assert!(src.contains("pub(crate) fn set_preview_lock"),
+        "BL9488: set_preview_lock accessor must exist");
+    assert!(src.contains("pub(crate) fn preview_lock"),
+        "BL9488: preview_lock accessor must exist");
+}

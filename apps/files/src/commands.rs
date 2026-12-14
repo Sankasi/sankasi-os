@@ -69,6 +69,8 @@ pub enum Id {
     BackupFolders,
     /// BL2106: open an encrypted archive for decryption.
     OpenEncryptedArchive,
+    /// BL9319: upload files via overflow menu at narrow widths.
+    Upload,
 }
 
 impl Id {
@@ -216,6 +218,7 @@ impl Id {
             Id::CompressEncryptSend => "Compress, encrypt and send\u{2026}",
             Id::BackupFolders => "Back up folders\u{2026}",
             Id::OpenEncryptedArchive => "Open encrypted archive\u{2026}",
+            Id::Upload => "Upload files",
         }
     }
 
@@ -288,8 +291,11 @@ pub fn for_context(a: ContextAction) -> Id {
         ContextAction::MoveToTrash => Id::MoveToTrash,
         ContextAction::DeletePermanently => Id::DeletePermanently,
         ContextAction::Extension(_) => Id::ExtensionAction,
-        ContextAction::MakeAvailableOffline => Id::MakeOffline,
-        ContextAction::FreeUpSpace => Id::FreeUpSpace,
+        // BL9463 (astra53/files-favourite-reordering): move up/down map to the same
+ // command as RemoveQuickAccess since they all operate on quick access rows.
+ ContextAction::MoveQuickAccessUp | ContextAction::MoveQuickAccessDown => Id::RemoveBookmark,
+ ContextAction::MakeAvailableOffline => Id::MakeOffline,
+ ContextAction::FreeUpSpace => Id::FreeUpSpace,
         ContextAction::Compress => Id::Compress,
         ContextAction::Extract => Id::Extract,
         ContextAction::ToggleStar => Id::ToggleStar,
@@ -306,7 +312,12 @@ pub fn for_context(a: ContextAction) -> Id {
  ContextAction::ChooseAnotherApp => Id::OpenWith,
  // BL5185: overflow menu actions map to their toolbar equivalents.
  ContextAction::SortCycle => Id::SortCycle,
+ // BL9579 (astra57/files-toolbar-overflow-order): view/sort overflow
+ // menu View item maps to the ViewToggle command.
+ ContextAction::ViewToggle => Id::ViewToggle,
  ContextAction::CreateNewFolder => Id::NewFolder,
+        // BL9319: overflow menu Upload item maps to Upload command.
+        ContextAction::UploadFiles => Id::Upload,
     }
 }
 

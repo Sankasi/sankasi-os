@@ -381,7 +381,9 @@ mod tests {
                 assert_eq!((p.x, p.y), (decl(p.index).to.0, decl(p.index).to.1), "no travel at {ms} ms");
             }
         }
-        assert!(t.poses(0.0)[0].opacity < t.poses(70.0)[0].opacity && t.poses(sheaf::tokens().reduced_fade_ms)[0].opacity == 1.0);
+        // BL5534 (astra29/motion-reduced-material): reduced fade is instant (0 ms),
+        // so opacity is always 1.0 — no intermediate cross-fade frames with grey planes.
+        assert_eq!(t.poses(0.0)[0].opacity, 1.0, "BL5534: reduced-motion opacity must be 1.0 at t=0");
         assert_eq!(t.total_ms(), sheaf::tokens().reduced_fade_ms);
     }
 

@@ -960,7 +960,8 @@ fn light_glass_keeps_its_labels_readable_over_a_dark_saturated_wallpaper() {
         let f = capture_screenshot(&s).unwrap();
         check(&format!("sidebar at {side}"), px(&f, 1920, side, 500));
         // the light bar and popover glass (the theme's titlebar / overlay roles at the light alpha, premultiplied as tiny-skia draws it)
-        for (what, kind, ns, role, mat) in [("bar", ShellKind::TopBar, "", "titlebar", "chrome") /* BL1316: the permanent bar is material.chrome */, ("popover", ShellKind::Launcher, "sankasi-hub", "overlay", "popover")] {
+        // BL9367 (astra49/desktop-bar-rim): the top bar now uses material.bar for rim lighting
+ for (what, kind, ns, role, mat) in [("bar", ShellKind::TopBar, "", "titlebar", "bar"), ("popover", ShellKind::Launcher, "sankasi-hub", "overlay", "popover")] {
             let mut s = state((1920, 1080), 1.0);
             s.cursor_position = (1900.0, 1070.0);
             s.windows_dark = false;
@@ -1057,7 +1058,8 @@ fn dark_glass_stays_dark_and_calm_over_a_light_saturated_wallpaper() {
         s.vibrancy.insert(wid, vec![crate::state::VibrancyRegion { x: 0, y: 0, width: 240, height: 400, material: 0 }]);
         let f = capture_screenshot(&s).unwrap();
         check(&format!("sidebar at {side}"), px(&f, 1920, side, 500));
-        for (what, kind, ns, role, mat) in [("bar", ShellKind::TopBar, "", "titlebar", "chrome") /* BL1316: the permanent bar is material.chrome */, ("popover", ShellKind::Launcher, "sankasi-hub", "overlay", "popover")] {
+        // BL9367 (astra49/desktop-bar-rim): the top bar now uses material.bar for rim lighting
+ for (what, kind, ns, role, mat) in [("bar", ShellKind::TopBar, "", "titlebar", "bar"), ("popover", ShellKind::Launcher, "sankasi-hub", "overlay", "popover")] {
             let mut s = state((1920, 1080), 1.0);
             s.cursor_position = (1900.0, 1070.0);
             s.windows_dark = true;
@@ -1434,7 +1436,10 @@ fn a_declared_region_gets_the_vibrancy_material_under_the_apps_pixels() {
 /// notification float on e3 too (BL1687, look-and-feel section 8 `elevation.surface.notification`; it replaced "a toast on none").
 #[test]
 fn the_launcher_and_popovers_float_on_elevation_shadows() {
-    assert_eq!(layer_shadow_for(ShellKind::Launcher, "sankasi-launcher", true), Some(elevation_layers_for(3, true)));
+    // BL9373 (newer): the launcher grid wears the depth-text-glass §1.2 e3 stack
+    // (1/2/0.24 + 14/28/0.28 dark), not the dark-elevation addendum's token e3 row.
+    let launcher_e3: &[(f64, f64, f64)] = &[(1.0, 2.0, 0.24), (14.0, 28.0, 0.28)];
+    assert_eq!(layer_shadow_for(ShellKind::Launcher, "sankasi-launcher", true), Some(launcher_e3));
     // BL3988: the four status menus float on e2_lifted (e2 at 1.25x alpha); the calendar stays on e2
     assert_eq!(layer_shadow_for(ShellKind::Launcher, "sankasi-wifi-menu", true), Some(crate::shell::elevation::layers_for_lifted(true)));
     assert_eq!(layer_shadow_for(ShellKind::Launcher, "sankasi-calendar", true), Some(elevation_layers_for(2, true)));

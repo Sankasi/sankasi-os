@@ -526,6 +526,13 @@ impl SettingsState {
         self.max_scroll.get()
     }
 
+    /// BL9605: test-only setter to force overflow so scroll_by can be verified
+    /// independent of rendering. Production code sets max_scroll via note_bottom().
+    #[cfg(test)]
+    pub fn set_max_scroll_for_test(&self, max: i32) {
+        self.max_scroll.set(max);
+    }
+
     /// Route typed text to the active editor before the global search box.
     pub fn input_text(&mut self, text: &str) {
         for ch in text.chars() {
@@ -1239,6 +1246,17 @@ impl SettingsState {
             let history = crate::recent_searches::load();
             crate::search_view::draw_recent_searches(buf, theme, font, fx, fy + crate::layout::offset_y(), fw, fh, &history, self.recent_hover);
         }
+        // BL9491: glass results popover shown when search field is focused and query is non-empty.
+        // The popover draws over the current pane (not replacing it) with compact 44 px rows.
+        if self.search_focused && !self.search_query.is_empty() && !self.search_results.is_empty()
+            && !self.search_down && !self.search_timed_out && !self.search_searching
+        {
+            let (fx, fy, fw, fh) = crate::layout::search_field();
+            crate::search_view::draw_search_results_popover(
+                buf, theme, font, fx, fy + crate::layout::offset_y(), fw, fh,
+                &self.search_results, self.search_hover,
+            );
+        }
         // BL1679: a slow pane shows its header at once and a loading state in its body; nothing in it is interactive yet
         {
             let mut session = self.pane_session.borrow_mut();
@@ -1417,14 +1435,18 @@ impl SettingsState {
         let show_bar = max > 0;
         self.scrollbar_shown.set(show_bar);
         if show_bar {
-            // a slim rounded thumb at the right edge shows there is more and where you are
+            // BL9605: glass overlay scrollbar — 4 px thumb inset 3 px from the
+            // pane's right edge. The vibrancy region is collected by the caller
+            // (main.rs draw path) and included in set_vibrancy so the compositor
+            // frosts the thumb area.
             let bw = buf.size().0 as i32;
             // BL3901: scrollbar track respects bottom_pad so thumb stays within padded area
- let track_h = view_h - 16 - bottom_inset;
+            let track_h = view_h - 16 - bottom_inset;
             let thumb_h = (track_h * view_h / (view_h + max)).max(28);
             let thumb_y = 8 + (track_h - thumb_h) * self.scroll_y.get() / max;
-            let muted = theme.token("muted").unwrap_or(theme.mut_);
-            sankasi_toolkit::controls::aa_round_rect_a(buf, (bw - 10) as f32, thumb_y as f32, 4.0, thumb_h as f32, 2.0, muted, 0.5);
+            let _scrollbar_region = sankasi_toolkit::controls::draw_glass_scrollbar(
+                buf, theme, bw, 8, track_h as u32, thumb_h as u32, thumb_y, 3,
+            );
         }
         // BL1789 drew a fade over the content where it continued below. BL4388 (desktop-review-4dec.md: "FONTS begins behind the bottom fade",
         // "Hardware content is obscured at the bottom") removes it: content is never veiled at the bottom edge, and the always-visible

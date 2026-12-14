@@ -72,7 +72,21 @@ pub const SEARCH_GROUP_COUNT: usize = 4;
 pub const HEADER_H: f32 = 16.0;
 /// BL5108: the keyboard hint row's own height: the caption role's 16 px line.
 pub const HINT_H: f32 = 16.0;
-pub const ITEM_H: f32 = 30.0;
+// BL9153 (astra38/launcher-result-capsule-fit): result row height is 44 px so the
+// search result panel fits content tightly instead of dwarfing a few results in an
+// oversized tinted sheet. Previously 30 px left too much empty space around short
+// result lists.
+pub const ITEM_H: f32 = 44.0;
+/// BL9153: internal padding above and below the result list inside the search panel.
+pub const LIST_PAD_Y: f32 = 8.0;
+/// BL9153: maximum visible result rows before the panel caps its height and scrolls.
+pub const MAX_VISIBLE_RESULTS: usize = 6;
+/// BL9153: maximum search list height (LIST_PAD_Y + MAX_VISIBLE_RESULTS × ITEM_H + LIST_PAD_Y
+/// would be 280, but the spec caps at 272 px = LIST_PAD_Y + MAX_VISIBLE_RESULTS × ITEM_H).
+pub const MAX_LIST_H: f32 = 272.0;
+/// BL9422 (astra52/launcher-search-viewport): 12 px bottom clearance below the
+/// last fully visible row so no partial row is painted at the viewport edge.
+pub const BOTTOM_CLEARANCE: f32 = 12.0;
 pub const ICON_PX: f32 = 22.0;
 /// BL2446: the space above a section heading that follows another section (the spacing scale's `space.4`, 16 px), so Applications
 /// and Settings read as two groups (BL1953 had 8 px).
@@ -889,9 +903,18 @@ pub fn build_rows(apps: &[DiscoveredApp], query: &str, panes: &[Pane], files: &[
 
 /// BL1951: the launcher panel's height while searching: the field and the grid's top margin, the list, the bottom padding; never more
 /// than `max_h` (then the list scrolls). Returns (height, whether the list scrolls).
+/// BL9153: the panel height with scroll detection. Scrolling is needed when
+/// the raw content (with both paddings) exceeds MAX_LIST_H — meaning more than
+/// 6 visible result rows — OR when the total panel exceeds `max_h`. Exactly 6
+/// rows fit within MAX_LIST_H (top padding + 6×44 = 272) without scrolling.
 pub fn panel_height(rows: &[Row], max_h: f32) -> (f32, bool) {
+    let raw = row_ys(rows).last().map(|(y, h)| y + h).unwrap_or(0.0);
+    // Scroll when content overflows the cap: raw + top_pad > MAX_LIST_H means
+    // even without bottom padding the content doesn't fit, so there are more
+    // than 6 visible rows. Exactly 6 rows: raw=264, 8+264=272 <= 272 → no scroll.
+    let overflows_cap = raw > 0.0 && (LIST_PAD_Y + raw) > MAX_LIST_H;
     let want = crate::launcher_grid::GRID_Y + list_height(rows) + crate::launcher_grid::PAD;
-    if want > max_h { (max_h, true) } else { (want.ceil(), false) }
+    if want > max_h || overflows_cap { (want.min(max_h).ceil(), true) } else { (want.ceil(), false) }
 }
 
 /// BL1953: the selected item after the rows changed (a keystroke): the same row (by identity) when it is still in the results, else the
@@ -941,9 +964,27 @@ pub fn row_ys(rows: &[Row]) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// The list's total height.
+/// BL9422 (astra52/launcher-search-viewport): the list's total height fits only
+/// complete ITEM_H rows with BOTTOM_CLEARANCE below the last visible row, so no
+/// partial row is painted at the viewport edge. When content fits within
+/// MAX_LIST_H with clearance, returns padded content height; otherwise caps at
+/// MAX_LIST_H aligned to complete rows minus clearance.
 pub fn list_height(rows: &[Row]) -> f32 {
-    row_ys(rows).last().map(|(y, h)| y + h).unwrap_or(0.0)
+    let raw = row_ys(rows).last().map(|(y, h)| y + h).unwrap_or(0.0);
+    if raw <= 0.0 {
+        return 0.0;
+    }
+    let with_padding = LIST_PAD_Y + raw + LIST_PAD_Y;
+    if with_padding <= MAX_LIST_H {
+        with_padding
+    } else {
+        // BL9422: cap at MAX_LIST_H but ensure only complete ITEM_H rows fit
+        // with BOTTOM_CLEARANCE below the last visible row. Subtract clearance
+        // from the cap, then floor to complete rows, then add clearance back.
+        let usable = MAX_LIST_H - LIST_PAD_Y - BOTTOM_CLEARANCE;
+        let complete_rows = (usable / ITEM_H).floor();
+        LIST_PAD_Y + complete_rows * ITEM_H + BOTTOM_CLEARANCE
+    }
 }
 
 /// The selectable item under popup-local (x, y); the list starts at `GRID_Y` and spans the padded width.
@@ -1295,7 +1336,7 @@ mod bl3420_calendar_search_tests {
     fn bl3725_handed_over_events_and_the_store_do_not_list_the_calendar_twice() {
         let json = r#"{"events":[{"uid":"ev1","title":"Meeting store","start":"2099-06-15T09:00:00","end":"2099-06-15T09:30:00","location":"","description":"","calendar":"Work","recurrence":null,"reminders":[],"exceptions":[],"etag":0,"attendees":[]}],"next_uid":2}"#;
         with_events_store(json, || {
-            let handed: Vec<crate::dbus::CalendarEvent> = (0..10).map(|i| crate::dbus::CalendarEvent { time: format!("{}:00", 9 + i), title: format!("Meeting {i}"), attendees: vec![] }).collect();
+            let handed: Vec<crate::dbus::CalendarEvent> = (0..10).map(|i| crate::dbus::CalendarEvent { time: format!("{}:00", 9 + i), title: format!("Meeting {i}"), attendees: vec![], date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() }).collect();
             let rows = build_rows_with_events(&[], "meeting", &[], &[], &[], &handed, 0);
             let cal: Vec<&Row> = rows.iter().filter(|r| r.kind == RowKind::CalendarEvent).collect();
             assert_eq!(cal.len(), MAX_CALENDAR_EVENTS, "the handed-over events fill the cap; the store adds nothing");
@@ -1468,5 +1509,169 @@ mod bl9050_tests {
         let cmd = store_search_command(evil);
         assert!(cmd.starts_with("sankasi-store --search "));
         assert_eq!(&cmd["sankasi-store --search ".len()..], shell_quote(evil), "the whole query is one quoted word");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9153 (astra38/launcher-result-capsule-fit): search result panel fits content
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl9153_tests {
+    use super::*;
+
+    fn app_row(n: usize) -> Row {
+        Row {
+            kind: RowKind::App,
+            title: format!("App {n}"),
+            sub: String::new(),
+            icon: String::new(),
+            app_id: format!("a{n}"),
+            item: Some(n),
+            cmd: String::new(),
+            id: format!("app:a{n}"),
+            matches: vec![],
+            why: String::new(),
+        }
+    }
+
+    fn rows(n: usize) -> Vec<Row> {
+        (0..n).map(app_row).collect()
+    }
+
+    /// BL9153: ITEM_H must be 44 px so result rows are tall enough for the
+    /// icon + two-line text layout without cramping, replacing the previous
+    /// 30 px that left the panel looking oversized relative to its content.
+    #[test]
+    fn bl9153_item_height_is_44px() {
+        assert_eq!(ITEM_H, 44.0, "BL9153: result row height must be 44 px");
+    }
+
+    /// BL9153: list_height adds 8 px top and bottom padding around the content.
+    /// A single 44 px row must produce LIST_PAD_Y + 44 + LIST_PAD_Y = 60 px.
+    #[test]
+    fn bl9153_list_height_includes_8px_padding() {
+        let h = list_height(&rows(1));
+        let expected = LIST_PAD_Y + ITEM_H + LIST_PAD_Y;
+        assert!(
+            (h - expected).abs() < 0.01,
+            "BL9153: 1 result list_height must be {expected} (got {h})"
+        );
+    }
+
+    /// BL9153: list_height caps at MAX_LIST_H (272 px) regardless of how many
+    /// results exist, so the panel never grows beyond 6 visible rows.
+    #[test]
+    fn bl9153_list_height_caps_at_272px() {
+        for n in [6, 10, 20, 40] {
+            let h = list_height(&rows(n));
+            assert!(
+                h <= MAX_LIST_H + 0.01,
+                "BL9153: {n} results list_height must cap at {MAX_LIST_H} (got {h})"
+            );
+        }
+    }
+
+    /// BL9153: three results fit within the cap without scrolling. The height
+    /// is LIST_PAD_Y + 3×ITEM_H + LIST_PAD_Y = 8 + 132 + 8 = 148 px.
+    #[test]
+    fn bl9153_three_results_fit_without_scroll() {
+        let h = list_height(&rows(3));
+        let expected = LIST_PAD_Y + 3.0 * ITEM_H + LIST_PAD_Y;
+        assert!(
+            (h - expected).abs() < 0.01,
+            "BL9153: 3 results must be {expected} px (got {h}), well under the {MAX_LIST_H} cap"
+        );
+        assert!(
+            h < MAX_LIST_H,
+            "BL9153: 3 results ({h}) must not trigger the scroll cap ({MAX_LIST_H})"
+        );
+    }
+
+    /// BL9153: constants match the spec values.
+    #[test]
+    fn bl9153_constants_match_spec() {
+        assert_eq!(LIST_PAD_Y, 8.0, "BL9153: internal padding must be 8 px");
+        assert_eq!(MAX_VISIBLE_RESULTS, 6, "BL9153: max visible rows must be 6");
+        assert_eq!(MAX_LIST_H, 272.0, "BL9153: max list height must be 272 px");
+    }
+}
+
+#[cfg(test)]
+mod bl9422_tests {
+    use super::*;
+
+    /// BL9422: BOTTOM_CLEARANCE constant is 12 px per spec.
+    #[test]
+    fn bl9422_bottom_clearance_is_12px() {
+        assert_eq!(BOTTOM_CLEARANCE, 12.0,
+            "BL9422: BOTTOM_CLEARANCE must be 12 px per spec, got {}", BOTTOM_CLEARANCE);
+    }
+
+    /// BL9422: list_height caps at complete ITEM_H rows with BOTTOM_CLEARANCE,
+    /// not a raw MAX_LIST_H that could leave a partial row visible.
+    #[test]
+    fn bl9422_list_height_fits_complete_rows_with_clearance() {
+        // Build enough rows to overflow MAX_LIST_H (need >6 item rows + headers).
+        let mut rows = Vec::new();
+        rows.push(Row { kind: RowKind::Header, title: "Applications".into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: None, cmd: String::new(), id: "h1".into(), matches: vec![], why: String::new() });
+        for i in 0..8 {
+            rows.push(Row { kind: RowKind::App, title: format!("App {i}"), sub: String::new(), icon: String::new(), app_id: format!("app{i}"), item: Some(i), cmd: String::new(), id: format!("a{i}"), matches: vec![], why: String::new() });
+        }
+        let h = list_height(&rows);
+        // The capped height must be LIST_PAD_Y + N*ITEM_H + BOTTOM_CLEARANCE
+        // where N is the number of complete rows that fit.
+        let usable = MAX_LIST_H - LIST_PAD_Y - BOTTOM_CLEARANCE;
+        let expected_rows = (usable / ITEM_H).floor();
+        let expected_h = LIST_PAD_Y + expected_rows * ITEM_H + BOTTOM_CLEARANCE;
+        assert!((h - expected_h).abs() < 0.01,
+            "BL9422: list_height must fit complete rows with clearance (got {h}, expected {expected_h})");
+        // Verify no partial row: the height minus padding and clearance must be
+        // an exact multiple of ITEM_H.
+        let content_h = h - LIST_PAD_Y - BOTTOM_CLEARANCE;
+        let remainder = content_h % ITEM_H;
+        assert!(remainder.abs() < 0.01,
+            "BL9422: capped list_height must contain only complete ITEM_H rows (remainder {remainder})");
+    }
+
+    /// BL9422: list_height with few rows still includes bottom padding (no cap needed).
+    #[test]
+    fn bl9422_short_list_keeps_bottom_padding() {
+        let rows = vec![
+            Row { kind: RowKind::Header, title: "Settings".into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: None, cmd: String::new(), id: "h1".into(), matches: vec![], why: String::new() },
+            Row { kind: RowKind::Pane, title: "Display".into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: Some(0), cmd: String::new(), id: "s1".into(), matches: vec![], why: String::new() },
+            Row { kind: RowKind::Pane, title: "Sound".into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: Some(1), cmd: String::new(), id: "s2".into(), matches: vec![], why: String::new() },
+        ];
+        let h = list_height(&rows);
+        let raw = row_ys(&rows).last().map(|(y, rh)| y + rh).unwrap_or(0.0);
+        let expected = LIST_PAD_Y + raw + LIST_PAD_Y;
+        assert!((h - expected).abs() < 0.01,
+            "BL9422: short list must keep bottom padding (got {h}, expected {expected})");
+    }
+
+    /// BL9422: draw_search_list uses scroll-into-view logic (source inspection).
+    #[test]
+    fn bl9422_draw_search_list_has_scroll_into_view() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_search_list(").expect("draw_search_list exists");
+        let fn_end = src[fn_start..].find("\n/// ").or_else(|| src[fn_start..].find("\npub fn ")).unwrap_or(src[fn_start..].len());
+        let body = &src[fn_start..fn_start + fn_end];
+        assert!(body.contains("scroll_offset"),
+            "BL9422: draw_search_list must compute scroll_offset for viewport clipping");
+        assert!(body.contains("visible_top") && body.contains("visible_bottom"),
+            "BL9422: draw_search_list must clip rows to visible viewport bounds");
+        assert!(body.contains("BOTTOM_CLEARANCE"),
+            "BL9422: draw_search_list must use BOTTOM_CLEARANCE for viewport height");
+    }
+
+    /// BL9422: draw_search_list skips rows outside the visible viewport.
+    #[test]
+    fn bl9422_draw_search_list_skips_clipped_rows() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_search_list(").expect("draw_search_list exists");
+        let fn_end = src[fn_start..].find("\n/// ").or_else(|| src[fn_start..].find("\npub fn ")).unwrap_or(src[fn_start..].len());
+        let body = &src[fn_start..fn_start + fn_end];
+        assert!(body.contains("ry + rh <= visible_top || ry >= visible_bottom"),
+            "BL9422: draw_search_list must skip rows entirely outside the visible viewport");
     }
 }

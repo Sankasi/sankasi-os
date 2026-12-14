@@ -1255,12 +1255,22 @@ impl GreeterUi {
                 let init_w = font_body.measure(&initial);
                 draw_text(buf, font_body, &initial, ax + (aw as i32 - init_w as i32) / 2, ay + (ah as i32) / 2 - 6, hc_fg);
             } else {
-                // BL5600: a glass circle with the liquid edge, the selected one with the white ring; hover lifts it, press dims it
+                // BL9234 (astra41/lock-user-picker-rings): selected account
+                // uses solid white circle (64 px) with dark glyph via
+                // active_initial_disc; unselected accounts use clear glass
+                // circle with 1 px rim at α 0.45 and white glyph via
+                // glass_disc. Removes the competing outer accent ring that
+                // undermined the selected white avatar's visual weight.
                 let pressed = self.pressed_avatar == Some(user_idx);
                 glass_pass(buf, (ax as f32, ay as f32, aw as f32, ah as f32), |px, w, h, k, rr| {
                     use sankasi_toolkit::login_glass as lg;
-                    lg::glass_disc(px, w, h, k, rr, lg::tint_for(uname, false), is_selected);
-                    lg::initial_glyph(px, w, h, rr, uname);
+                    let tint = lg::tint_for(uname, false);
+                    lg::glass_disc(px, w, h, k, rr, tint, is_selected);
+                    if is_selected {
+                        lg::active_initial_disc(px, w, h, k, rr, uname, tint);
+                    } else {
+                        lg::initial_glyph(px, w, h, rr, uname);
+                    }
                     if is_hovered && !is_selected { lg::wash(px, w, h, rr, 0.16); }
                     if pressed { lg::press_dim(px, w, h, rr, 0.22); }
                 });
@@ -1357,9 +1367,18 @@ impl GreeterUi {
                 Some(())
             });
         if avatar_loaded.is_some() && !hc && !sw {
-            // BL5600: a picture gets the liquid edge too
+            // BL9243: e3 shadow matching BL9209 top-bar avatar for consistent
+            // visual weight across shell surfaces (dark: offset 1/2, alpha 0.24).
             let r = av_r as f32;
-            glass_pass(buf, (av_cx as f32 - r, av_cy as f32 - r, 2.0 * r, 2.0 * r), |px, w, h, k, rr| {
+            let d = 2.0 * r;
+            buf.fill_rounded_rect(
+                (av_cx as f32 - r + 1.0) as i32,
+                (av_cy as f32 - r + 2.0) as i32,
+                d as u32, d as u32,
+                (d / 2.0) as u32, [0, 0, 0],
+            );
+            // BL5600: a picture gets the liquid edge too
+            glass_pass(buf, (av_cx as f32 - r, av_cy as f32 - r, d, d), |px, w, h, k, rr| {
                 sankasi_toolkit::login_glass::disc_edge(px, w, h, k, rr);
             });
         }
@@ -1372,9 +1391,18 @@ impl GreeterUi {
                 let init_w = font_headline.measure(&initial);
                 draw_text(buf, font_headline, &initial, av_cx - (init_w / 2.0) as i32, av_cy - 8, text_primary);
             } else {
+                // BL9243: e3 shadow matching BL9209 top-bar avatar for consistent
+                // visual weight across shell surfaces (dark: offset 1/2, alpha 0.24).
+                let d = 2.0 * r;
+                buf.fill_rounded_rect(
+                    (av_cx as f32 - r + 1.0) as i32,
+                    (av_cy as f32 - r + 2.0) as i32,
+                    d as u32, d as u32,
+                    (d / 2.0) as u32, [0, 0, 0],
+                );
                 // BL5600: a glass disc with the liquid edge and the initial
                 let uname = username.clone();
-                glass_pass(buf, (av_cx as f32 - r, av_cy as f32 - r, 2.0 * r, 2.0 * r), |px, w, h, k, rr| {
+                glass_pass(buf, (av_cx as f32 - r, av_cy as f32 - r, d, d), |px, w, h, k, rr| {
                     use sankasi_toolkit::login_glass as lg;
                     lg::glass_disc(px, w, h, k, rr, lg::tint_for(&uname, false), false);
                     lg::initial_glyph(px, w, h, rr, &uname);
@@ -1693,7 +1721,7 @@ impl GreeterUi {
 
         // BL1890: the chip that chooses the next session (only when there is a choice)
         if login.sessions.len() > 1 {
-            let (sx, sy, sw, sh) = self.layout.session_selector;
+            let (sel_x, sel_y, sel_w, sel_h) = self.layout.session_selector;
             // BL4370 (greeter-review-4dec): a borderless 13 px text control reading
             // "Session: <name>" — no persistent outline and no shortcut hint; the
             // hint appears only while the control holds the keyboard focus, and F3
@@ -1704,11 +1732,23 @@ impl GreeterUi {
             } else {
                 format!("Session: {}", login.session_name())
             };
+            // BL9244 (pc5/greeter-session-selector-glass-capsule): session selector
+            // uses frosted glass capsule with rim highlight and backdrop transmission
+            // per liquid-glass.md line 6 ("pill and circle geometry, full capsules
+            // radius=height/2"), not an opaque matte dropdown.
+            if !hc && !sw {
+                glass_pass(buf, (sel_x as f32, sel_y as f32, sel_w as f32, sel_h as f32), |px, w, h, k, rr| {
+                    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85);
+                });
+                // 1 px rim highlight for visible glass contour
+                let rim_col = theme.token("text_primary").unwrap_or(theme.fg);
+                crate::glass::stroke_rr(buf, (sel_x as f32, sel_y as f32, sel_w as f32, sel_h as f32), sel_h as f32 / 2.0, 1.0, rim_col, 0.10);
+            }
             if focused {
-                crate::glass::stroke_rr(buf, (sx as f32, sy as f32, sw as f32, sh as f32), 8.0, 2.0, accent, 1.0);
+                crate::glass::stroke_rr(buf, (sel_x as f32, sel_y as f32, sel_w as f32, sel_h as f32), 8.0, 2.0, accent, 1.0);
             }
             let chip_w = font_caption.measure(&chip);
-            draw_text(buf, font_caption, &chip, sx + ((sw as f32 - chip_w) / 2.0) as i32, sy + 7, muted);
+            draw_text(buf, font_caption, &chip, sel_x + ((sel_w as f32 - chip_w) / 2.0) as i32, sel_y + 7, muted);
         }
         // BL1193: with more than two sessions the chip opens a list of them above it, the chosen one marked
         if self.session_menu && login.sessions.len() > 2 {
@@ -4809,3 +4849,117 @@ mod bl5017_tests;
 #[cfg(test)]
 #[path = "bl5307_tests.rs"]
 mod bl5307_tests;
+
+#[cfg(test)]
+mod bl9241_tests {
+ /// BL9241: verify password field uses frost_capsule for frosted glass rendering
+ /// when translucent mode is active (not high contrast, not reduce transparency).
+ #[test]
+ fn bl9241_password_field_uses_frost_capsule_for_glass() {
+ let src = include_str!("ui.rs");
+ assert!(
+ src.contains("sankasi_toolkit::login_glass::frost_capsule"),
+ "BL9241: password field must use frost_capsule for frosted glass rendering"
+ );
+ }
+
+ /// BL9241: verify password field has rim highlight for illuminated glass edge.
+ #[test]
+ fn bl9241_password_field_has_rim_highlight() {
+ let src = include_str!("ui.rs");
+ // The rim highlight is drawn via fill_rr with fg_strong token at 0.35 alpha.
+ assert!(
+ src.contains("theme.token(\"fg_strong\")") && src.contains("0.35"),
+ "BL9241: password field must have rim highlight using fg_strong token"
+ );
+ }
+
+ /// BL9241: verify password field is a full capsule (radius = height/2).
+ #[test]
+ fn bl9241_password_field_is_full_capsule() {
+ let src = include_str!("ui.rs");
+ assert!(
+ src.contains("let cap_r = field.3 / 2.0"),
+ "BL9241: password field must be full capsule with radius = height/2"
+ );
+ }
+
+ /// BL9241: verify glass_pass is called for password field in translucent mode.
+ #[test]
+ fn bl9241_password_field_uses_glass_pass_in_translucent_mode() {
+ let src = include_str!("ui.rs");
+ assert!(
+ src.contains("glass_pass(buf, field,"),
+ "BL9241: password field must use glass_pass for compositor glass pipeline"
+ );
+ }
+}
+
+#[cfg(test)]
+mod bl9243_tests {
+    /// BL9243: greeter avatar uses e3 shadow with offset +1/+2 px matching
+    /// BL9209 top-bar avatar for consistent visual weight across shell surfaces.
+    #[test]
+    fn bl9243_avatar_e3_shadow_offset_matches_top_bar() {
+        let src = include_str!("ui.rs");
+        // Both loaded and fallback avatar paths must have the e3 shadow comment marker
+        let count = src.matches("BL9243: e3 shadow matching BL9209").count();
+        assert!(count >= 2,
+            "BL9243: both loaded and fallback avatar paths must have e3 shadow (found {} markers, need ≥2)", count);
+        // Offset +1/+2 px (dark theme e3 shadow parameters)
+        assert!(src.contains("- r + 1.0") && src.contains("- r + 2.0"),
+            "BL9243: e3 shadow must use offset +1/+2 px matching BL9209 top-bar avatar");
+    }
+
+    /// BL9243: greeter avatar e3 shadow uses black fill [0, 0, 0] matching
+    /// BL9209 top-bar avatar dark-theme e3 shadow parameters.
+    #[test]
+    fn bl9243_avatar_e3_shadow_uses_black_fill() {
+        let src = include_str!("ui.rs");
+        // Find the BL9243 e3 shadow blocks and verify they use black fill
+        let mut search_from = 0;
+        let mut found = 0;
+        while let Some(pos) = src[search_from..].find("BL9243: e3 shadow matching BL9209") {
+            let abs_pos = search_from + pos;
+            let end = (abs_pos + 500).min(src.len());
+            let block = &src[abs_pos..end];
+            if block.contains("[0, 0, 0]") {
+                found += 1;
+            }
+            search_from = abs_pos + 1;
+        }
+        assert!(found >= 2,
+            "BL9243: both avatar e3 shadows must use black fill [0, 0, 0] (found {} of 2)", found);
+    }
+}
+
+#[cfg(test)]
+mod bl9234_tests {
+    /// BL9234 (astra41/lock-user-picker-rings): the greeter's non-HC
+    /// avatar rendering must call `active_initial_disc` for the selected
+    /// account (solid white circle with dark glyph) and `initial_glyph`
+    /// only for unselected accounts (clear glass with 1 px rim). This
+    /// replaces the competing outer accent ring that undermined the
+    /// selected white avatar's visual weight.
+    #[test]
+    fn bl9234_selected_avatar_uses_active_initial_disc() {
+        let src = include_str!("ui.rs");
+        // Anchor on the BL9234 comment in the non-HC avatar branch
+        let marker = "BL9234 (astra41/lock-user-picker-rings): selected account";
+        let pos = src.find(marker)
+            .expect("BL9234: the fix must be documented with the backlog row id");
+        let body = &src[pos..pos + 1000];
+        assert!(
+            body.contains("active_initial_disc"),
+            "BL9234: selected avatar must call active_initial_disc for solid white circle"
+        );
+        assert!(
+            body.contains("if is_selected"),
+            "BL9234: must branch on is_selected to choose disc style"
+        );
+        assert!(
+            body.contains("initial_glyph") && body.contains("} else {"),
+            "BL9234: unselected avatars must use initial_glyph (not active_initial_disc)"
+        );
+    }
+}

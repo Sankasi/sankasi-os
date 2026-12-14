@@ -1902,15 +1902,22 @@ pub fn published_outputs() -> Vec<PublishedOutput> {
 
 /// The monitors from the compositor's inspect report (`$XDG_RUNTIME_DIR/sankasi/compositor.sock` sends one JSON report and
 /// closes). Cached for a second: the Display pane asks on every redraw.
+/// BL9534: inspect_outputs runs on a background thread so the first frame
+/// draw never blocks on the compositor.sock connection (up to 600 ms per
+/// call, but can stall much longer if the compositor is busy). The caller
+/// (published_outputs → monitor_infos → draw_display) gets an empty vec
+/// until the thread finishes, falling back to list_outputs_sysfs which is
+/// pure sysfs reads and fast enough for the first frame.
 fn inspect_outputs() -> Vec<PublishedOutput> {
     use std::io::Read;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, Once};
     use std::time::{Duration, Instant};
+    static INIT: Once = Once::new();
     static CACHE: Mutex<Option<(Instant, Vec<PublishedOutput>)>> = Mutex::new(None);
     if cfg!(test) {
-        // tests have a private runtime dir and no compositor
         return Vec::new();
     }
+    // Return cached result if fresh (< 1 s).
     if let Ok(g) = CACHE.lock() {
         if let Some((t, v)) = g.as_ref() {
             if t.elapsed() < Duration::from_secs(1) {
@@ -1918,20 +1925,33 @@ fn inspect_outputs() -> Vec<PublishedOutput> {
             }
         }
     }
-    let fresh = crate::tenv::var("XDG_RUNTIME_DIR")
-        .ok()
-        .and_then(|d| {
-            let mut sock = std::os::unix::net::UnixStream::connect(PathBuf::from(d).join("sankasi").join("compositor.sock")).ok()?;
-            sock.set_read_timeout(Some(Duration::from_millis(600))).ok()?;
-            let mut text = String::new();
-            sock.read_to_string(&mut text).ok()?;
-            Some(parse_published_outputs(&text))
-        })
-        .unwrap_or_default();
-    if let Ok(mut g) = CACHE.lock() {
-        *g = Some((Instant::now(), fresh.clone()));
-    }
-    fresh
+    // Spawn the blocking socket connect+read exactly once per cache miss.
+    INIT.call_once(|| {
+        std::thread::Builder::new()
+            .name("bl9534-inspect".into())
+            .spawn(|| {
+                let fresh = crate::tenv::var("XDG_RUNTIME_DIR")
+                    .ok()
+                    .and_then(|d| {
+                        let mut sock = std::os::unix::net::UnixStream::connect(
+                            PathBuf::from(d).join("sankasi").join("compositor.sock"),
+                        )
+                        .ok()?;
+                        sock.set_read_timeout(Some(Duration::from_millis(600))).ok()?;
+                        let mut text = String::new();
+                        sock.read_to_string(&mut text).ok()?;
+                        Some(parse_published_outputs(&text))
+                    })
+                    .unwrap_or_default();
+                if let Ok(mut g) = CACHE.lock() {
+                    *g = Some((Instant::now(), fresh));
+                }
+            })
+            .ok();
+    });
+    // Cache miss + thread not yet finished → return empty; the caller falls
+    // back to list_outputs_sysfs which is non-blocking.
+    Vec::new()
 }
 
 /// The connector as a person reads it: "card0-HDMI-A-1" -> "HDMI-1", "DP-2" stays, "eDP-1" -> "Built-in display".

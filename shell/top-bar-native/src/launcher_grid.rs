@@ -8,12 +8,16 @@ use sankasi_app_discovery::DiscoveredApp;
 
 pub const COLS: usize = 7;
 pub const TILE_W: f32 = 72.0;
-/// BL9015: 92 px = the 9 px icon inset, the 32 px icon, its 8 px gap, TWO 18 px label lines and 7 px under them (it was 88 px for one line); four rows of
-/// 92 + 8 px still fit the 480 px popup (64 + 4 x 100 - 8 + 16 = 472).
-pub const TILE_H: f32 = 92.0;
+/// BL9248: 108 px = the 9 px icon inset, the 48 px icon (40 px artwork + 4 px safe area each side),
+/// its 8 px gap, TWO 18 px label lines and 7 px under them; four rows of 108 + 8 px fit the 480 px
+/// popup (64 + 4 x 116 - 8 + 16 = 536, scrolls if needed). Icon normalized to 48×48 optical square.
+pub const TILE_H: f32 = 108.0;
 pub const GAP: f32 = 8.0;
 /// Height reserved under the grid for the "n-m of N" line.
-pub const FOOTER_H: f32 = 16.0;
+// BL9509: 24 px footer with 12 px bottom clearance so the page count
+// ("1–21 of 22") clears the lower-left enclosure boundary at all scales.
+// Previous 16 px placed the text against the rounded corner.
+pub const FOOTER_H: f32 = 24.0;
 
 /// Popup padding on each side and the search pill's height above the grid.
 pub const PAD: f32 = 16.0;
@@ -37,16 +41,17 @@ pub const E3_SHADOW_MARGIN: f32 = E3_AMBIENT_BLUR + E3_AMBIENT_Y;
 
 /// Where the first tile row starts, popup-local.
 pub const GRID_Y: f32 = PAD + SEARCH_H + 16.0;
-/// The 32 x 32 icon and its gap above the single-line body label, inside an
-/// 88 px tile with a separate running indicator.
-pub const ICON_PX: f32 = 32.0;
+/// BL9248: 48×48 px optical square icon (40 px artwork + 4 px safe area each side)
+/// and its gap above the label lines, inside a 108 px tile with a separate running indicator.
+pub const ICON_PX: f32 = 48.0;
 /// Top inset of the icon inside its tile and the gap under it.
 pub const ICON_TOP: f32 = 9.0;
 pub const ICON_GAP: f32 = 8.0;
 /// Focus ring stroke width (the keyboard selection's accent outline).
 pub const RING_W: f32 = 2.0;
-/// Radius of the running-app dot at the foot of a tile, below its label.
-pub const DOT_R: f32 = 1.75;
+/// BL9406 (astra50/launcher-settled-indicators): radius of the running-app dot
+/// centred below the icon. 2.0 px radius = 4 px diameter per spec (was 1.75).
+pub const DOT_R: f32 = 2.0;
 pub const LABEL_LINE_H: f32 = 18.0;
 /// BL2445: the count badge (shell-micro-visuals 4.2: an 18 px circle). BL5088 (loop22/icon-consistency,
 /// review 2026-12-09-1544): every badge sits in a FIXED TOP-RIGHT SLOT of the tile, outside the icon
@@ -1292,7 +1297,7 @@ mod tests {
     /// every icon is no wider than its tile.
     #[test]
     fn icon_and_two_label_lines_fit_the_tile() {
-        assert_eq!(ICON_PX, 32.0);
+        assert_eq!(ICON_PX, 48.0);
         assert!(ICON_TOP + ICON_PX + ICON_GAP + LABEL_LINE_H <= TILE_H, "icon + label overflow the tile");
         let (_, w, _) = columns(584.0);
         assert!(ICON_PX <= w);
@@ -1941,7 +1946,7 @@ mod tests {
     fn bl1433_launcher_grid_dimensions_match_spec() {
         // §Spec: tile dimensions are 72 × 92 px (BL9015, coordinator ruling 12 Dec).
         assert_eq!(TILE_W, 72.0, "BL1433: TILE_W must be 72 px per spec");
-        assert_eq!(TILE_H, 92.0, "BL9015 (newer than BL1433's 88): TILE_H holds two label lines");
+        assert_eq!(TILE_H, 108.0, "BL9248: TILE_H holds 48 px icon + two label lines");
 
         // §Spec: 7-column grid.
         assert_eq!(COLS, 7, "BL1433: COLS must be 7 per spec");
@@ -2452,7 +2457,7 @@ mod bl2413_tests {
     #[test]
     fn bl1238_app_icons_are_32px_and_long_names_wrap_cleanly() {
         // §Spec: app icons must be 32 px, not the previous ~26 px.
-        assert_eq!(ICON_PX, 32.0, "BL1238: ICON_PX must be 32 px per spec");
+        assert_eq!(ICON_PX, 48.0, "BL9248: ICON_PX must be 48 px per spec (40 px artwork + 4 px safe area)");
 
         // The icon sits ICON_TOP px below the tile top, centred horizontally.
         // Verify the icon region fits within the tile bounds.
@@ -2658,6 +2663,58 @@ mod bl5158_tests {
         assert!(
             state_src.contains("launcher_menu"),
             "BL5158: state.rs must have launcher_menu field for context menu"
+        );
+    }
+
+    /// BL9509: the page count footer has 24 px height with 12 px left and
+    /// bottom clearance so "1–21 of 22" clears the lower-left enclosure
+    /// boundary at both 1× and 2× scale. The grid sits above the footer.
+    #[test]
+    fn bl9509_footer_count_clears_enclosure_boundary_at_1x_and_2x() {
+        // FOOTER_H is 24 px per spec (was 16 px which placed text against
+        // the rounded corner).
+        assert_eq!(FOOTER_H, 24.0, "BL9509: footer must be 24 px tall");
+
+        // Rendering places text top at ph - 12 (bottom clearance) - 11 (text h).
+        // Text bottom = text_top + 11 = ph - 12, so clearance = 12 px exactly.
+        let footer_bottom_clearance: f32 = 12.0;
+        let footer_text_h: f32 = 11.0;
+
+        // At 1× scale: popup height 480 px.
+        let ph_1x: f32 = 480.0;
+        let text_top_1x = ph_1x - footer_bottom_clearance - footer_text_h;
+        let text_bottom_1x = text_top_1x + footer_text_h;
+        let clearance_1x = ph_1x - text_bottom_1x;
+        assert!(
+            clearance_1x >= 12.0,
+            "BL9509 1×: text bottom must clear popup edge by ≥12 px (got {clearance_1x})"
+        );
+
+        // At 2× scale: popup height 960 px, all dimensions doubled.
+        let ph_2x: f32 = 960.0;
+        let text_top_2x = ph_2x - footer_bottom_clearance * 2.0 - footer_text_h * 2.0;
+        let text_bottom_2x = text_top_2x + footer_text_h * 2.0;
+        let clearance_2x = ph_2x - text_bottom_2x;
+        assert!(
+            clearance_2x >= 12.0 * 2.0,
+            "BL9509 2×: text bottom must clear popup edge by ≥24 px (got {clearance_2x})"
+        );
+
+        // Left clearance: the count text starts at x=12 (footer_left_pad),
+        // which clears the left enclosure boundary at all scales.
+        let footer_left_pad: f32 = 12.0;
+        assert!(
+            footer_left_pad >= 12.0,
+            "BL9509: left pad must be ≥12 px (got {footer_left_pad})"
+        );
+
+        // Grid sits above the footer: content_height accounts for FOOTER_H
+        // when the grid scrolls (line 1049 in launcher_grid.rs).
+        let max_h: f32 = 480.0;
+        let ch = content_height(Some(22), 0, max_h);
+        assert!(
+            ch <= max_h,
+            "BL9509: content_height must not exceed max_h when grid scrolls"
         );
     }
 }

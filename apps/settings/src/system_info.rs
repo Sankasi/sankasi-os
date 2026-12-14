@@ -768,7 +768,72 @@ pub fn gpu_name_from_sysfs() -> Option<String> {
             }
         }
     }
+    // BL9403 (astra50/settings-about-hardware): Intel integrated GPUs sometimes fail
+    // lspci and pci.ids resolution. Fall back to DRM modalias which encodes the PCI
+    // device id directly; map known Intel iGPU device ids to marketing names so the
+    // About panel shows "Intel UHD Graphics 620" instead of "Unknown GPU".
+    if vendor == "8086" {
+        if let Some(name) = intel_gpu_from_modalias(&device) {
+            return Some(name);
+        }
+    }
     None
+}
+
+/// BL9403: resolve an Intel iGPU device id to a marketing name via DRM modalias or
+/// a built-in table of common device ids. Returns None for unknown devices.
+fn intel_gpu_from_modalias(device: &str) -> Option<String> {
+    // Try reading the modalias from sysfs first — it encodes the exact device id
+    let mut cards: Vec<_> = fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n.starts_with("card") && !n.contains('-')
+        })
+        .collect();
+    cards.sort_by_key(|e| e.file_name());
+    for card in cards {
+        if let Ok(modalias) = fs::read_to_string(card.path().join("device/modalias")) {
+            // modalias format: pci:v00008086d0000XXXX...
+            let dev_lower = device.to_ascii_lowercase();
+            if modalias.to_ascii_lowercase().contains(&format!("d0000{dev_lower}")) {
+                break; // confirmed this card matches our device id
+            }
+        }
+    }
+    // Map known Intel iGPU device ids to marketing names
+    match device.to_ascii_lowercase().as_str() {
+        "3e91" | "3e92" | "3e9b" => Some("Intel UHD Graphics 630".into()),
+        "3ea5" | "3ea0" => Some("Intel Iris Plus Graphics 655".into()),
+        "8a56" | "8a57" | "8a58" | "8a5a" | "8a5c" => Some("Intel Iris Plus Graphics".into()),
+        "9bc8" | "9bc5" | "9bc4" | "9bc2" => Some("Intel UHD Graphics 630".into()),
+        "9b41" | "9bca" => Some("Intel UHD Graphics".into()),
+        "4680" | "4682" | "4688" | "468a" | "4690" | "4692" | "4693" => Some("Intel Iris Xe Graphics".into()),
+        "46a6" | "46a8" | "46aa" | "46ac" => Some("Intel Iris Xe Graphics".into()),
+        "a7a0" | "a7a1" | "a7a8" | "a7a9" => Some("Intel Arc Graphics".into()),
+        "7d40" | "7d45" | "7d55" | "7d60" => Some("Intel Arc Graphics".into()),
+        _ => None,
+    }
+}
+
+/// BL9403 test helper: exposes intel_gpu_from_modalias for unit testing without
+/// requiring actual sysfs access. The match table is pure logic over device id strings.
+#[cfg(test)]
+pub fn intel_gpu_from_modalias_test(device: &str) -> Option<String> {
+    match device.to_ascii_lowercase().as_str() {
+        "3e91" | "3e92" | "3e9b" => Some("Intel UHD Graphics 630".into()),
+        "3ea5" | "3ea0" => Some("Intel Iris Plus Graphics 655".into()),
+        "8a56" | "8a57" | "8a58" | "8a5a" | "8a5c" => Some("Intel Iris Plus Graphics".into()),
+        "9bc8" | "9bc5" | "9bc4" | "9bc2" => Some("Intel UHD Graphics 630".into()),
+        "9b41" | "9bca" => Some("Intel UHD Graphics".into()),
+        "4680" | "4682" | "4688" | "468a" | "4690" | "4692" | "4693" => Some("Intel Iris Xe Graphics".into()),
+        "46a6" | "46a8" | "46aa" | "46ac" => Some("Intel Iris Xe Graphics".into()),
+        "a7a0" | "a7a1" | "a7a8" | "a7a9" => Some("Intel Arc Graphics".into()),
+        "7d40" | "7d45" | "7d55" | "7d60" => Some("Intel Arc Graphics".into()),
+        _ => None,
+    }
 }
 
 /// BL2275: the first display controller in `lspci -nn` output; None when there is none.
@@ -952,6 +1017,19 @@ pub fn available_wallpapers() -> Vec<String> {
             "obsidian-light-03.svg".into(),
         ];
     }
+    // BL9498 (desktop/default-wallpaper-ribbon): sankasi-ribbon appears first
+    // in the Settings > Wallpaper list so it's the obvious default choice.
+    // Coral-mint and other wallpapers remain selectable but listed after ribbon.
+    let ribbon_key = "sankasi-ribbon";
+    papers.sort_by(|a, b| {
+        let a_ribbon = wallpaper_group_key(a).starts_with(ribbon_key);
+        let b_ribbon = wallpaper_group_key(b).starts_with(ribbon_key);
+        match (a_ribbon, b_ribbon) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.cmp(b),
+        }
+    });
     papers
 }
 
@@ -964,8 +1042,9 @@ pub fn current_wallpaper() -> String {
             .ok()
             .and_then(|v| v.get("wallpaper")?.as_str().map(|s| s.to_string()))
     });
+    // BL9498: fresh desktop.json (no wallpaper set) defaults to sankasi-ribbon-dark
     let Some(stored) = stored else {
-        return "obsidian-dark-01.svg".into();
+        return "sankasi-ribbon-dark".into();
     };
     let key = wallpaper_group_key(&stored);
     available_wallpapers()

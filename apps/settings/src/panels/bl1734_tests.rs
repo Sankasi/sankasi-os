@@ -21,6 +21,7 @@ fn state() -> SoundState {
         inputs: vec![dev("51", "G435 Wireless Gaming Headset Mono", SoundDirection::Input, true)],
         input_level: 70,
         app_volumes: Vec::<AppVolume>::new(),
+    discovering: false,
     }
 }
 

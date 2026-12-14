@@ -105,6 +105,9 @@ impl TerminalFocus {
                     tabs::StripButton::SplitStacked => Action::SplitStacked,
                     tabs::StripButton::Split => Action::Split,
                     tabs::StripButton::NewTab => Action::NewTab,
+                    // BL9480 (astra54/terminal-find-entry): Find opens search overlay;
+                    // no dedicated a11y action — handled via pointer hit-test.
+                    tabs::StripButton::Find => Action::NewTab,
                 };
                 add(action, key.into(), name.into(), Role::Button, Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 });
             }

@@ -57,16 +57,19 @@ fn bl5217_wifi_popover_draws_connection_list_and_toggles() {
 /// BL5217: the Wi-Fi popover uses the control_centre liquid glass material
 /// (blur 40-60, sat 1.4-1.8, tint 0.25-0.40, rim light), not the generic popover.
 #[test]
-fn bl5217_wifi_popover_uses_control_centre_glass_material() {
+// BL9386 (astra49/wifi-panel-material): WifiMenu now uses status_popover
+// material (tint 0.25/0.26, sat 2.0/1.8, blur 48/48 px) per depth-text-glass
+// §4.5, matching UserMenu/VolumeMenu. Replaces the old control_centre mapping.
+fn bl5217_wifi_popover_uses_status_popover_glass_material() {
     let src = include_str!("draw.rs");
-    // The material selection for WifiMenu must map to "control_centre".
-    let mat_line = src.find("\"control_centre\"").expect("control_centre material must be referenced");
-    // Find the surrounding context to confirm WifiMenu is included.
-    let ctx_start = mat_line.saturating_sub(300);
-    let ctx = &src[ctx_start..mat_line + 50];
+    // BL9386: the material assignment line must contain both WifiMenu and
+    // "status_popover" on the same line (not just anywhere in the file).
+    let has_mapping = src.lines().any(|line| {
+        line.contains("WifiMenu") && line.contains("\"status_popover\"")
+    });
     assert!(
-        ctx.contains("WifiMenu"),
-        "BL5217: WifiMenu must be mapped to the control_centre glass material"
+        has_mapping,
+        "BL9386: WifiMenu must be mapped to the status_popover glass material"
     );
 }
 /// BL5217: behavioral test — render the Wi-Fi popover chrome via the real

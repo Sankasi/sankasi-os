@@ -261,7 +261,7 @@ mod tests {
     fn glass_parameters_in_the_document_match_the_tokens_and_an_altered_cell_names_material_and_column() {
         assert_eq!(compare_glass_parameters(&doc(), sankasi_ui::theme::tokens()).unwrap(), vec![]);
         // BL9061: the popover row now carries the tokens' values (light blur 48, saturation 1.6, dark tint 0.30 per BL9059)
-        let altered = doc().replacen("| `popover` | 48 | 1.6 | 0.30 |", "| `popover` | 48 | 1.6 | 0.85 |", 1);
+        let altered = doc().replacen("| `popover` | 48 | 1.8 | 0.25 |", "| `popover` | 48 | 1.8 | 0.85 |", 1); // BL9151 values
         let d = compare_glass_parameters(&altered, sankasi_ui::theme::tokens()).unwrap();
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].material.as_str(), d[0].column.as_str()), ("popover", "Tint dark"));

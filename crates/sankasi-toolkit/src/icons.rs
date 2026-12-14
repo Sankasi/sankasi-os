@@ -307,6 +307,9 @@ pub fn blit_icon(
     let kf = buf.scale_f();
     let (mut ox0, mut oy0) = (buf.px(x), buf.px(y));
     let (buf_w, buf_h) = buf.size_px();
+    // BL9500: optional rectangular clip in physical pixels; pixels outside are skipped
+    // so each flat icon gets an independent viewport with internal clearance.
+    let clip = buf.clip_rect();
     let buf_pixels = buf.pixels_mut();
     let (mut dw, mut dh) = ((icon.width as f32 * kf).round() as u32, (icon.height as f32 * kf).round() as u32);
     // BL3272: at a fractional scale an icon is an even number of physical pixels each way (a 20 px icon at 1.25x is 24, not 25), centred
@@ -328,6 +331,15 @@ pub fn blit_icon(
             let px_y = oy0 + gy as i32;
             if px_x < 0 || px_y < 0 || px_x >= buf_w as i32 || px_y >= buf_h as i32 {
                 continue;
+            }
+            // BL9500: skip pixels outside the rectangular clip viewport so each
+            // flat icon paints only within its independent 48×48 area with clearance.
+            if let Some((cx, cy, cw, ch)) = clip {
+                if (px_x as u32) < cx || (px_x as u32) >= cx + cw
+                    || (px_y as u32) < cy || (px_y as u32) >= cy + ch
+                {
+                    continue;
+                }
             }
             let (x0, y0) = ((gx as f32 * ratio) as u32, (gy as f32 * ratio) as u32);
             let (x1, y1) = (

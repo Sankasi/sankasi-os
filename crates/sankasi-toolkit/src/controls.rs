@@ -409,7 +409,9 @@ pub fn draw_acrylic_selection(buf: &mut Renderer, theme: &Theme, x: i32, y: i32,
 /// light) so the capsule reads as a contained luminous shape rather than a
 /// flat rectangular wash.
 pub fn draw_sidebar_selected_capsule(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32) {
-    let inner_radius = 8.0_f32;
+    // BL9222: capsule selection uses radius = height/2 for true pill shape
+    // per spec, replacing the old fixed 8.0 px radius.
+    let inner_radius = (h as f32 / 2.0).min(w as f32 / 2.0);
     let fill_alpha = if theme.dark { 0.18 } else { 0.14 };
     let rim_alpha = if theme.dark { 0.14 } else { 0.18 };
     let fill = theme.token("selected").unwrap_or(theme.accent);
@@ -887,6 +889,38 @@ pub fn aa_round_rect_a(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, r: f3
 }
 
 /// Anti-aliased circle (logical px).
+/// BL9605: glass overlay scrollbar thumb — a 4 px wide rounded bar inset
+/// `edge_inset` px from the pane's right edge. Returns the vibrancy region
+/// `(x, y, w, h, material)` so callers can include it in their
+/// `set_vibrancy` call; `None` when vibrancy is unavailable (the thumb is
+/// drawn as a plain translucent rounded rect instead).
+pub fn draw_glass_scrollbar(
+    buf: &mut Renderer,
+    theme: &Theme,
+    track_x: i32,
+    track_y: i32,
+    track_h: u32,
+    thumb_h: u32,
+    thumb_y: i32,
+    edge_inset: i32,
+) -> Option<(u32, u32, u32, u32, u32)> {
+    let thumb_w: u32 = 4;
+    let tx = track_x - edge_inset - thumb_w as i32;
+    let ty = thumb_y;
+    // Glass path: declare a MATERIAL_CARD vibrancy region and draw with
+    // the theme's glass tint so the compositor frosts the area beneath.
+    if crate::window_focus::glass_key().is_some() && !theme.reduce_transparency {
+        if let Some(tint) = crate::window_focus::glass_tint(theme, 0.42) {
+            aa_round_rect_a(buf, tx as f32, ty as f32, thumb_w as f32, thumb_h as f32, 2.0, tint, 1.0);
+            return Some((tx as u32, ty as u32, thumb_w, thumb_h, crate::vibrancy::MATERIAL_CARD));
+        }
+    }
+    // Fallback: plain translucent muted thumb.
+    let muted = theme.token("muted").unwrap_or(theme.mut_);
+    aa_round_rect_a(buf, tx as f32, ty as f32, thumb_w as f32, thumb_h as f32, 2.0, muted, 0.4);
+    None
+}
+
 pub fn aa_circle(buf: &mut Renderer, cx: f32, cy: f32, r: f32, c: [u8; 3]) {
     aa_round_rect(buf, cx - r, cy - r, r * 2.0, r * 2.0, r, c);
 }
@@ -1028,21 +1062,36 @@ pub fn draw_dropdown(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x:
 }
 
 /// BL3750: a dropdown of height `ctl_h` (the Display pane's 28 px rows).
+/// BL9394 (astra49/settings-display-material): dropdowns are glass capsules
+/// with material.popover tint 0.25/0.30 and white rim × 0.45/0.50, replacing
+/// the previous opaque input fill with solid border that read as white blocks.
 pub fn draw_dropdown_sized(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, ctl_h: i32, value: &str, open: bool, focused: bool) {
-    let border = theme.token("border").unwrap_or([41, 46, 54]);
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    let fill = theme.token("input").unwrap_or(theme.bg);
     let h = ctl_h as f32;
     let r = spec::radius("field");
-    aa_round_rect(buf, x as f32, y as f32, w as f32, h, r, if open { accent } else { border });
-    // BL4410: a closed dropdown's face lifts toward the hover fill on hover
-    let level = crate::hover::level(buf, (x, y, w, ctl_h), theme.reduce_motion);
-    let face = if open { lerp(fill, accent, 0.12) } else { lerp(fill, button_hover_face(theme), level) };
-    aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h - 2.0, spec::inner(r, 1.0), face);
+    // BL9394: glass capsule fill using popover material tint.
+    let tint_alpha = if theme.dark { 0.25_f32 } else { 0.30_f32 };
+    let tint_rgb = if theme.dark { [20u8, 20, 28] } else { [235, 238, 244] };
+    let glass_fill = if open {
+        lerp(tint_rgb, accent, 0.15)
+    } else {
+        tint_rgb
+    };
+    // BL9394: white rim achieved by drawing white base then glass fill 1 px inset.
+    let rim_alpha = if theme.dark { 0.45_f32 } else { 0.50_f32 };
+    let rim_base = [
+        (255.0 * rim_alpha).round() as u8,
+        (255.0 * rim_alpha).round() as u8,
+        (255.0 * rim_alpha).round() as u8,
+    ];
+    aa_round_rect(buf, x as f32, y as f32, w as f32, h, r, rim_base);
+    aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h - 2.0, spec::inner(r, 1.0), glass_fill);
     let base = y + (ctl_h - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
     // BL3940 (design): the value keeps a gutter before the chevron (its left stroke is at w - 25): text that would run into it is cut with an ellipsis
     let value = dropdown_value_fit(font, value, w);
-    draw_text_baseline(buf, font, x + 12, base, &value, body_text_color(theme.fg, face));
+    // BL9394: text uses text_primary on glass capsule for ≥ 4.5:1 contrast.
+    let text_col = theme.token("text_primary").unwrap_or(theme.fg);
+    draw_text_baseline(buf, font, x + 12, base, &value, text_col);
     // chevron: two AA strokes made of small circles along the diagonals
     let (cx, cy) = ((x + w - 20) as f32, y as f32 + h / 2.0 - 1.0);
     let muted = theme.token("muted").unwrap_or([146, 156, 168]);

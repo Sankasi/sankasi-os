@@ -876,8 +876,20 @@ pub fn run(store: NotificationStore) -> bool {
             if pfd.revents & libc::POLLIN != 0 {
                 let _ = guard.read();
             } else {
+                // BL9538: poll timed out with no new events. Without a sleep here
+                // the loop re-enters prepare_read() → poll → timeout in a tight
+                // cycle that burns ~58% CPU on a tokio-rt-worker thread. Sleep
+                // for the same interval so idle CPU stays <2%.
                 drop(guard);
+                std::thread::sleep(std::time::Duration::from_millis(timeout as u64));
             }
+        } else {
+            // BL9538: prepare_read() returns None when pending events are already
+            // queued in the EventQueue. Without a fallback sleep the loop spins
+            // at ~76% CPU calling dispatch_pending() in a tight loop. Sleep for
+            // the same interval the poll would have used so idle CPU stays <2%.
+            let fallback_ms: u64 = if ids.is_empty() { 500 } else { 16 };
+            std::thread::sleep(std::time::Duration::from_millis(fallback_ms));
         }
         if q.dispatch_pending(&mut c).is_err() {
             log::warn!("toast: Wayland dispatch failed, the toast surface ends");

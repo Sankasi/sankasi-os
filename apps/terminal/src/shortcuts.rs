@@ -118,15 +118,22 @@ pub fn handle(
                 // effective_font_size reflects the change immediately.
                 let base = config.font_size;
                 tabs.active_tab_mut().zoom_in(base);
+                // BL9547 (astra56/terminal-transient-zoom-capsule): stamp the
+                // change so the transient capsule overlay appears.
+                tabs.zoom_changed_at = Some(std::time::Instant::now());
                 relayout_zoom(tabs, config, font, win);
             }
             KEY_MINUS => {
                 let base = config.font_size;
                 tabs.active_tab_mut().zoom_out(base);
+                // BL9547 (astra56/terminal-transient-zoom-capsule)
+                tabs.zoom_changed_at = Some(std::time::Instant::now());
                 relayout_zoom(tabs, config, font, win);
             }
             KEY_0 => {
                 tabs.active_tab_mut().zoom_reset(config.font_size);
+                // BL9547 (astra56/terminal-transient-zoom-capsule)
+                tabs.zoom_changed_at = Some(std::time::Instant::now());
                 relayout_zoom(tabs, config, font, win);
             }
             // BL458: Ctrl+Shift+E = vertical split, Ctrl+Shift+O = horizontal split.
@@ -146,18 +153,24 @@ pub fn handle(
         KEY_EQUAL | KEY_KPPLUS => {
             let base = config.font_size;
             tabs.active_tab_mut().zoom_in(base);
+            // BL9547 (astra56/terminal-transient-zoom-capsule)
+            tabs.zoom_changed_at = Some(std::time::Instant::now());
             relayout_zoom(tabs, config, font, win);
             Handled::Redraw
         }
         KEY_MINUS => {
             let base = config.font_size;
             tabs.active_tab_mut().zoom_out(base);
+            // BL9547 (astra56/terminal-transient-zoom-capsule)
+            tabs.zoom_changed_at = Some(std::time::Instant::now());
             relayout_zoom(tabs, config, font, win);
             Handled::Redraw
         }
         KEY_0 => {
             let base = config.font_size;
             tabs.active_tab_mut().zoom_reset(base);
+            // BL9547 (astra56/terminal-transient-zoom-capsule)
+            tabs.zoom_changed_at = Some(std::time::Instant::now());
             relayout_zoom(tabs, config, font, win);
             Handled::Redraw
         }

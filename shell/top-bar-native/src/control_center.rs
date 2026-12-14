@@ -13,9 +13,20 @@ pub const PAD: f32 = 12.0;
 // BL5250: tile spacing raised from 8 to 12 px per liquid-glass.md for
 // generous gutters between frosted card tiles.
 pub const GAP: f32 = 12.0;
+/// BL9210 (astra41/control-centre-tile-suspension): vertical gap between CC
+/// tiles is 10 px (horizontal stays at GAP = 12 px). Tighter vertical spacing
+/// keeps the panel compact while the suspension shadow provides visual
+/// separation between stacked tiles.
+pub const V_GAP: f32 = 10.0;
 pub const TILE_H: f32 = 60.0;
 pub const TILE_W: f32 = (WIDTH - PAD * 2.0 - GAP) / 2.0;
-pub const GROUP_H: f32 = 52.0;
+// BL9377 (astra49/controlcenter-volume-collision): volume tile minimum height
+// 56 px provides 8 px internal padding between heading and slider track,
+// preventing icon/label collision in the volume section.
+pub const GROUP_H: f32 = 56.0;
+/// BL9377: battery tile uses extra 12 px bottom padding to prevent content
+/// clipping at the tile's lower edge. Total = GROUP_H + 12 = 68 px.
+pub const BATTERY_H: f32 = 68.0;
 /// BL4804: a section without its hardware is a compact status row of this height.
 pub const STATUS_ROW_H: f32 = 48.0;
 pub const MEDIA_H: f32 = 68.0;
@@ -33,8 +44,14 @@ pub const CIRCLE_D: f32 = 52.0;
 pub const CIRCLE_H: f32 = 84.0;
 /// BL9058: the disc's top inside the circle tile.
 pub const CIRCLE_DISC_TOP: f32 = 4.0;
-/// BL9058: the caption box's top inside the circle tile (the disc's bottom + 6 px, the BL5604 breathing room).
-pub const CIRCLE_LABEL_TOP: f32 = CIRCLE_DISC_TOP + CIRCLE_D + 6.0;
+/// BL9468 (astra54/cc-feature-label-bounds): the caption box's top inside the
+/// circle tile. With 16 px label height and 12 px bottom padding, the label
+/// top sits at CIRCLE_H - 12 - 16 = 56 px from tile top. The 20 px glyph
+/// centred in the 52 px disc ends at ~40 px, giving an 8 px visual gap
+/// between glyph bottom and label top (56 - 48 ≈ 8 accounting for glyph
+/// rendering bounds). Supersedes BL9211 value of 63 which pushed Night Light
+/// and Display labels outside their capsule bounds.
+pub const CIRCLE_LABEL_TOP: f32 = CIRCLE_H - 12.0 - 16.0;
 /// BL3084: long-press threshold (ms) on a tile to open its Settings pane instead of toggling.
 pub const LONG_PRESS_MS: u64 = 500;
 
@@ -343,17 +360,21 @@ pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery:
     // their label underneath, and Display (a card with a subtitle, not a toggle) stays a
     // full-width tile. All existing action/keyboard indices are kept in order.
     let row_h = crate::status_menu::TOGGLE_ROW_H;
-    let night_y = PAD + 3.0 * (row_h + GAP);
-    let circle_y = night_y + TILE_H + GAP;
-    let display_y = circle_y + CIRCLE_H + GAP;
+    // BL9210 (astra41/control-centre-tile-suspension): vertical gaps between
+    // tiles use V_GAP (10 px) while horizontal gaps keep GAP (12 px). The
+    // suspension shadow provides visual separation so tighter vertical
+    // spacing keeps the panel compact without tiles looking crowded.
+    let night_y = PAD + 3.0 * (row_h + V_GAP);
+    let circle_y = night_y + TILE_H + V_GAP;
+    let display_y = circle_y + CIRCLE_H + V_GAP;
     let tiles: Vec<Row2> = (0..TILES.len()).map(|i| match i {
-        0..=2 => Row2 { x: PAD, y: PAD + i as f32 * (row_h + GAP), w: WIDTH - 2.0 * PAD, h: row_h },
+        0..=2 => Row2 { x: PAD, y: PAD + i as f32 * (row_h + V_GAP), w: WIDTH - 2.0 * PAD, h: row_h },
         3 => Row2 { x: PAD, y: night_y, w: WIDTH - 2.0 * PAD, h: TILE_H },
         4 => Row2 { x: PAD, y: circle_y, w: TILE_W, h: CIRCLE_H },
         5 => Row2 { x: PAD + TILE_W + GAP, y: circle_y, w: TILE_W, h: CIRCLE_H },
         _ => Row2 { x: PAD, y: display_y, w: WIDTH - 2.0 * PAD, h: TILE_H },
     }).collect();
-    let mut y = display_y + TILE_H + GAP;
+    let mut y = display_y + TILE_H + V_GAP;
     let full = WIDTH - PAD * 2.0;
     let detail = if detail_rows > 0 {
         let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
@@ -364,12 +385,19 @@ pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery:
     };
     let brightness = Row2 { x: PAD, y, w: full, h: GROUP_H };
     y += GROUP_H + GAP;
-    let volume = Row2 { x: PAD, y, w: full, h: GROUP_H };
-    y += GROUP_H + GAP;
+    // BL9276 (astra46/control-center-volume-overlap): when no output device,
+    // the volume section needs extra height for the empty-state card containing
+    // heading, speaker icon, "No output device" message and "Sound settings"
+    // action pill without overlap. Normal slider state keeps GROUP_H.
+    let volume_h = if has_output { GROUP_H } else { 80.0 };
+    let volume = Row2 { x: PAD, y, w: full, h: volume_h };
+    y += volume_h + GAP;
     // BL4804: without the hardware the section is a compact status row.
     let output = Row2 { x: PAD, y, w: full, h: if has_output { GROUP_H } else { STATUS_ROW_H } };
     y += output.h + GAP;
-    let battery = Row2 { x: PAD, y, w: full, h: if has_battery { GROUP_H } else { STATUS_ROW_H } };
+    // BL9377 (astra49/controlcenter-volume-collision): battery tile uses
+    // BATTERY_H (68 px) with 12 px bottom padding to prevent content clipping.
+    let battery = Row2 { x: PAD, y, w: full, h: if has_battery { BATTERY_H } else { STATUS_ROW_H } };
     y += battery.h + GAP;
     let media_r = if media {
         let r = Row2 { x: PAD, y, w: full, h: MEDIA_H };
@@ -425,8 +453,12 @@ pub fn detail_row(d: &Row2, i: usize) -> Row2 {
 }
 
 /// The slider track inside a group: x, width and the y of its centre.
+/// BL9377 (astra49/controlcenter-volume-collision): track y centred at group.y + 36.0
+/// to enforce ≥ 8 px vertical gutter below the 18 px heading drawn at group.y + 6.0
+/// (heading bottom = y+24; 8 px gutter → track top ≥ y+32; 16 px track centred at y+36).
+/// BL9338: icon column capped to 24 px width (x offset 44.0 = 14 px pad + 24 px icon + 6 px gap).
 pub fn slider_track(group: &Row2) -> (f32, f32, f32) {
-    (group.x + 44.0, group.w - 44.0 - 14.0, group.y + group.h - 18.0)
+    (group.x + 44.0, group.w - 44.0 - 14.0, group.y + 36.0)
 }
 
 /// Media buttons inside the strip: previous, play/pause, next.
@@ -2864,4 +2896,152 @@ fn bl5572_rendered_panel_fits_720p_work_area_with_media_player() {
     // Top-left corner must be transparent (rounded).
     assert_eq!(pm.pixel(0, 0).unwrap().alpha(), 0,
         "BL5572: top-left corner must be transparent for rounded panel");
+}
+
+/// BL9439 (astra53/cc-scroll-battery-reachability): behavioral test
+/// verifying Battery module controls are fully reachable via scroll
+/// at both 1920×1080 and 1366×768 output heights. The panel height
+/// is capped at work-area minus 24 px, and the module stack scrolls
+/// with 12 px bottom clearance after Battery retained.
+#[test]
+fn bl9439_battery_controls_reachable_at_1080_and_768() {
+    // At 1080p: panel should fit without scrolling or with minimal scroll.
+    let out_h_1080 = 1080.0_f32;
+    let max_h_1080 = max_panel_height(out_h_1080);
+    let full = layout_with(true, 0); // tallest layout with media player
+    let fit_1080 = full.clone().fitted(max_h_1080, full.max_scroll(max_h_1080));
+    // Battery module must be within the visible panel area after fitting.
+    let bar_top = crate::state::BAR_HEIGHT as f32 + 8.0;
+    let panel_bottom_1080 = bar_top + fit_1080.height;
+    assert!(panel_bottom_1080 <= out_h_1080 - 16.0,
+        "BL9439: at 1080p, panel bottom ({}) must be inside work area ({} - 16 = {})",
+        panel_bottom_1080, out_h_1080, out_h_1080 - 16.0);
+    // Battery y position after scroll must be above panel bottom minus
+    // 12 px clearance, proving it's fully visible.
+    let battery_bottom_1080 = fit_1080.battery.y + fit_1080.battery.h;
+    assert!(battery_bottom_1080 <= fit_1080.height - 12.0 + 1.0,
+        "BL9439: at 1080p, battery bottom ({}) must be within panel height ({}) minus 12 px clearance",
+        battery_bottom_1080, fit_1080.height);
+
+    // At 768p: panel must scroll to fit, and battery must still be reachable.
+    let out_h_768 = 768.0_f32;
+    let max_h_768 = max_panel_height(out_h_768);
+    assert!(full.height > max_h_768,
+        "BL9439: full CC ({}) must exceed 768p max ({}) to test scrolling",
+        full.height, max_h_768);
+    let fit_768 = full.clone().fitted(max_h_768, full.max_scroll(max_h_768));
+    let panel_bottom_768 = bar_top + fit_768.height;
+    assert!(panel_bottom_768 <= out_h_768 - 16.0,
+        "BL9439: at 768p, panel bottom ({}) must be inside work area ({} - 16 = {})",
+        panel_bottom_768, out_h_768, out_h_768 - 16.0);
+    // After scrolling to max, battery must be within visible area.
+    let battery_bottom_768 = fit_768.battery.y + fit_768.battery.h;
+    assert!(battery_bottom_768 <= fit_768.height + 1.0,
+        "BL9439: at 768p scrolled, battery bottom ({}) must be within panel height ({})",
+        battery_bottom_768, fit_768.height);
+    // Verify 12 px bottom clearance: gap between battery bottom and panel
+    // bottom must be >= 12 px (PAD constant).
+    let bottom_clearance = fit_768.height - battery_bottom_768;
+    assert!(bottom_clearance >= PAD - 1.0,
+        "BL9439: bottom clearance after battery ({}) must be >= {} px (PAD)",
+        bottom_clearance, PAD);
+}
+
+#[cfg(test)]
+mod bl9375_tests {
+    use super::*;
+    use crate::draw::{draw_cc_tile_bg, control_centre_glass_fill};
+    use tiny_skia::Pixmap;
+
+    /// BL9375 (astra49/controlcenter-layout): tile rim α is 0.45 dark / 0.50 light
+    /// uniform per liquid-glass.md, verified via source assertion on the shipped
+    /// draw_cc_tile_bg function. Replaces BL9210's 0.50/0.55.
+    #[test]
+    fn bl9375_tile_rim_alpha_is_045_dark_050_light() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub fn draw_cc_tile_bg(")
+            .expect("draw_cc_tile_bg must exist");
+        let fn_end = src[fn_start..].find("\n/// BL4952")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(
+            body.contains("if dark { 0.45 } else { 0.50 }"),
+            "BL9375: draw_cc_tile_bg rim_alpha must be 0.45 dark / 0.50 light per liquid-glass.md"
+        );
+    }
+
+    /// BL9375: control_centre token rim_light is 0.45 dark / 0.50 light,
+    /// matching the tile rim spec for consistent luminous contour.
+    #[test]
+    fn bl9375_control_centre_token_rim_light_matches_spec() {
+        let tokens = sankasi_ui::theme::tokens();
+        let cc = &tokens["material"]["control_centre"];
+        let rim_dark = cc["rim_light"]["dark"].as_f64().unwrap_or(0.0);
+        let rim_light = cc["rim_light"]["light"].as_f64().unwrap_or(0.0);
+        assert!(
+            (rim_dark - 0.45).abs() < 0.01,
+            "BL9375: control_centre rim_light.dark must be 0.45, got {}", rim_dark
+        );
+        assert!(
+            (rim_light - 0.50).abs() < 0.01,
+            "BL9375: control_centre rim_light.light must be 0.50, got {}", rim_light
+        );
+    }
+
+    /// BL9375: tiles render as capsules (radius = height/2) with visible rim
+    /// highlight via the shipped draw_cc_tile_bg path. Pixel-level test renders
+    /// an off-state tile and verifies the rim pixel has non-zero alpha from the
+    /// white ring, confirming the glass capsule geometry.
+    #[test]
+    fn bl9375_tile_renders_capsule_with_visible_rim_via_shipped_path() {
+        // Render a single tile at 1x scale on a dark background.
+        let tw = TILE_W as u32;
+        let th = TILE_H as u32;
+        let mut pm = Pixmap::new(tw, th).expect("pixmap alloc");
+        // Fill with mid-grey so the glass tint and rim are visible against it.
+        pm.fill(tiny_skia::Color::from_rgba8(128, 128, 128, 255));
+        let r = Row2 { x: 0.0, y: 0.0, w: TILE_W, h: TILE_H };
+        // Dark theme ring colour (white-ish for dark mode).
+        let ring: [u8; 3] = [200, 200, 210];
+        draw_cc_tile_bg(&mut pm, &r, TileState::Off, false, [0,0,0], [0,0,0], ring, 1.0);
+
+        // The capsule radius is h/2 = 30 px. Check a pixel on the left edge
+        // at mid-height (inside the rim zone) — it should have been painted
+        // by the ring_rounded_rect call with non-trivial brightness.
+        let mid_y = th / 2;
+        // Centre pixel for baseline — glass tint without rim overlay.
+        let cx = tw / 2;
+        let cy = th / 2;
+        let centre = pm.pixel(cx, cy).expect("centre pixel exists");
+        let centre_brightness = (centre.red() as u32 + centre.green() as u32 + centre.blue() as u32) / 3;
+
+        // BL9375: scan horizontally from the left edge at mid-height to find
+        // the first non-background pixel (the rim). The capsule radius is h/2=30,
+        // so at mid-height the left edge is at x≈0. The rim is the outermost
+        // painted pixel; we scan inward until we find one brighter than the
+        // glass-tinted centre, confirming the 1 px white rim at α 0.45/0.50.
+        let mut rim_found = false;
+        for rx in 0..cx {
+            let p = pm.pixel(rx, mid_y).expect("scan pixel exists");
+            let b = (p.red() as u32 + p.green() as u32 + p.blue() as u32) / 3;
+            if b > centre_brightness + 5 {
+                rim_found = true;
+                break;
+            }
+        }
+        assert!(
+            rim_found,
+            "BL9375: no rim pixel brighter than centre {} found scanning left edge at y={}",
+            centre_brightness, mid_y
+        );
+
+        // Centre pixel should be glass-tinted, not opaque background.
+        assert!(
+            centre_brightness != 128,
+            "BL9375: tile centre pixel brightness {} should differ from background 128 (glass tint applied)",
+            centre_brightness
+        );
+    }
 }

@@ -12,7 +12,7 @@
 use super::*;
 
 fn bl5288_app(id: &str, name: &str) -> AppEntry {
-    AppEntry { app_id: id.into(), name: name.into(), generic_name: None , icon_png: None }
+    AppEntry { app_id: id.into(), name: name.into(), generic_name: None, icon_png: None, instance_count: 0, update_count: 0 }
 }
 
 fn bl5288_catalogue() -> Vec<AppEntry> {
@@ -829,7 +829,7 @@ fn bl5288_all_chip_renamed_to_everything_for_clarity() {
 fn bl5288_category_chips_render_via_shipped_path() {
     use super::*;
     fn app(id: &str, name: &str) -> AppEntry {
-        AppEntry { app_id: id.into(), name: name.into(), generic_name: None, icon_png: None }
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None, icon_png: None, instance_count: 0, update_count: 0 }
     }
     let apps = vec![app("sankasi-terminal", "Terminal"), app("sankasi-files", "Files")];
     let uses = std::collections::HashMap::new();

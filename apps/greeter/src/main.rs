@@ -1034,6 +1034,8 @@ mod bl1117_tests;
 #[cfg(test)]
 #[path = "bl5142_tests.rs"]
 mod bl5142_tests;
+#[cfg(test)]
+mod bl9244_tests;
 
 mod bl3401_tests {
     use super::*;

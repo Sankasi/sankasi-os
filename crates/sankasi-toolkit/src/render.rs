@@ -29,6 +29,14 @@ pub struct Renderer {
     /// content never paints into a footer inset band regardless of which primitive
     /// or toolkit function is used. None means no clip (the default).
     clip_y_max: Option<u32>,
+    /// BL9500: optional rectangular clip in physical pixels (x, y, w, h). When set,
+    /// blit_icon skips pixels outside this rect so each flat icon gets an independent
+    /// viewport with internal clearance. None means no rectangular clip (the default).
+    clip_rect: Option<(u32, u32, u32, u32)>,
+    /// BL9584: optional rounded clip in physical pixels (x, y, w, h, radius). When set,
+    /// fill_rect and fill_rounded_rect skip pixels outside the rounded path so content
+    /// corners match the card enclosure. None means no rounded clip (the default).
+    rounded_clip: Option<(u32, u32, u32, u32, u32)>,
 }
 
 impl Renderer {
@@ -87,6 +95,8 @@ impl Renderer {
             scale: 1,
             scale_f: 1.0,
             clip_y_max: None,
+            clip_rect: None,
+            rounded_clip: None,
         }
     }
 
@@ -127,6 +137,42 @@ impl Renderer {
     /// via `pixels_mut()` and cannot go through `fill_rect_px`.
     pub fn clip_y_max(&self) -> Option<u32> {
         self.clip_y_max
+    }
+
+    /// BL9500: set a rectangular clip in logical pixels (x, y, w, h). Pixels
+    /// outside this rect are skipped by blit_icon so each flat icon gets an
+    /// independent viewport. Pass None to clear the clip.
+    pub fn set_clip_rect(&mut self, rect: Option<(i32, i32, i32, i32)>) {
+        self.clip_rect = rect.map(|(x, y, w, h)| {
+            let k = self.scale_f;
+            let px_x = (x as f32 * k).round().max(0.0) as u32;
+            let px_y = (y as f32 * k).round().max(0.0) as u32;
+            let px_w = ((w as f32 * k).round() as u32).max(1);
+            let px_h = ((h as f32 * k).round() as u32).max(1);
+            (px_x, px_y, px_w, px_h)
+        });
+    }
+
+    /// BL9500: the current rectangular clip in physical pixels, if any.
+    pub fn clip_rect(&self) -> Option<(u32, u32, u32, u32)> {
+        self.clip_rect
+    }
+
+    /// BL9584: set a rounded clip region in logical pixels. All subsequent fill_rect and
+    /// fill_rounded_rect calls skip pixels outside the rounded path until cleared.
+    pub fn push_rounded_clip(&mut self, x: i32, y: i32, w: u32, h: u32, r: u32) {
+        let k = self.scale_f;
+        let px_x = ((x as f32 * k).round() as u32).min(self.width);
+        let px_y = ((y as f32 * k).round() as u32).min(self.height);
+        let px_w = ((w as f32 * k).round() as u32).max(1);
+        let px_h = ((h as f32 * k).round() as u32).max(1);
+        let px_r = ((r as f32 * k).round() as u32).max(1);
+        self.rounded_clip = Some((px_x, px_y, px_w, px_h, px_r));
+    }
+
+    /// BL9584: clear the rounded clip region set by push_rounded_clip.
+    pub fn pop_rounded_clip(&mut self) {
+        self.rounded_clip = None;
     }
 
     /// Physical pixels per logical pixel, rounded up (exact at a whole scale; see `scale_f`).
@@ -218,10 +264,51 @@ impl Renderer {
         } else {
             (y + h as i32).min(self.height as i32).max(0) as u32
         };
-        for row in y0..y1 {
-            let base = (row * self.width) as usize;
-            for col in x0..x1 {
-                self.pixels[base + col as usize] = p;
+        // BL9584: if a rounded clip is active, skip pixels outside the rounded path.
+        if let Some((cx, cy, cw, ch, cr)) = self.rounded_clip {
+            let cx1 = cx + cw;
+            let cy1 = cy + ch;
+            let r = cr.min(cw / 2).min(ch / 2);
+            for row in y0..y1 {
+                let base = (row * self.width) as usize;
+                for col in x0..x1 {
+                    // Check if pixel is inside the rounded rect
+                    let inside = if col < cx || col >= cx1 || row < cy || row >= cy1 {
+                        false
+                    } else if col < cx + r && row < cy + r {
+                        // Top-left corner
+                        let dx = (cx + r) as i64 - col as i64;
+                        let dy = (cy + r) as i64 - row as i64;
+                        (dx * dx + dy * dy) <= (r as i64 * r as i64)
+                    } else if col >= cx1 - r && row < cy + r {
+                        // Top-right corner
+                        let dx = col as i64 - (cx1 - r - 1) as i64;
+                        let dy = (cy + r) as i64 - row as i64;
+                        (dx * dx + dy * dy) <= (r as i64 * r as i64)
+                    } else if col < cx + r && row >= cy1 - r {
+                        // Bottom-left corner
+                        let dx = (cx + r) as i64 - col as i64;
+                        let dy = row as i64 - (cy1 - r - 1) as i64;
+                        (dx * dx + dy * dy) <= (r as i64 * r as i64)
+                    } else if col >= cx1 - r && row >= cy1 - r {
+                        // Bottom-right corner
+                        let dx = col as i64 - (cx1 - r - 1) as i64;
+                        let dy = row as i64 - (cy1 - r - 1) as i64;
+                        (dx * dx + dy * dy) <= (r as i64 * r as i64)
+                    } else {
+                        true
+                    };
+                    if inside {
+                        self.pixels[base + col as usize] = p;
+                    }
+                }
+            }
+        } else {
+            for row in y0..y1 {
+                let base = (row * self.width) as usize;
+                for col in x0..x1 {
+                    self.pixels[base + col as usize] = p;
+                }
             }
         }
     }
@@ -460,11 +547,16 @@ impl Renderer {
                     }
                 }
                 let idx = (px_y as u32 * self.width + px_x as u32) as usize;
-                if a == 255 {
-                    self.pixels[idx] = fg_packed;
-                } else {
-                    self.pixels[idx] = blend(self.pixels[idx], fg_packed, a);
-                }
+                // BL9515: always blend through the destination pixel — never
+                // write solid foreground directly. The previous a==255 fast
+                // path produced harsh single-pixel transitions at glyph
+                // boundaries where full-coverage pixels abutted zero-coverage
+                // pixels. Smooth blending at every coverage level keeps glyph
+                // contours single-width and counters open across all backdrop
+                // colours. Premultiplied coverage with zero outline/sharpening
+                // achieves ≥4.5:1 contrast through the canvas contrast treatment
+                // rather than edge enhancement.
+                self.pixels[idx] = blend(self.pixels[idx], fg_packed, a);
             }
         }
     }

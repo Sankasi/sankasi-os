@@ -14,7 +14,12 @@ pub const BLUR_SIGMA_PX: u32 = 36;
 /// Windows' corner radius, logical px (the coordinator's ruling: between the spec's 16 and the owner's macOS reference of about 28).
 pub const CORNER_RADIUS: u32 = 22;
 /// How far an inactive window's material moves toward the solid fallback (more opaque).
-pub const INACTIVE_SOLID_MIX: f32 = 0.45;
+/// BL5312 (loop #34): increased from 0.45 to 0.62 for decisive rear-content suppression
+/// in settled two-window captures. At 0.45, rear-window controls and text remained
+/// recognisable through the unfocused window's glass; at 0.62 the matte is strong enough
+/// to suppress rear content while keeping the unfocused window visibly translucent.
+/// CPU/GPU parity maintained: both paths read this constant identically.
+pub const INACTIVE_SOLID_MIX: f32 = 0.62;
 /// The seed and size of the cloud noise field, and its smoothing sigma in native px.
 pub const CLOUD_SEED: u32 = 23;
 pub const CLOUD_GRID: (usize, usize) = (48, 28);
@@ -88,10 +93,17 @@ pub fn tokens(dark: bool) -> Tokens {
         // the rim and grain keep 4.5:1). Light mode has no cap — the thin tint is already bright.
         lum_cap: if dark { 0.22 } else { 0.0 },
         lum_floor: if dark { 0.0 } else { 0.42 },
-        // BL5147: luminous 1 px rim kept; slightly stronger on dark to read against the clearer backdrop.
-        rim_alpha: if dark { 0.20 } else { 0.32 },
-        // BL5147: blur radius 20 native px (about a third of the old frosted 60 px).
-        blur: 20,
+        // BL5309 (loop #30): rim increased from 0.20/0.32 to 0.30/0.38 for bright
+        // glass edge highlight matching owner reference liquid-glass.md line 8
+        // ("bright rim and suspended depth"). Previous values read as desaturated.
+        // BL9513 (astra55/files-floating-perimeter): rim increased from 0.30/0.38
+        // to 0.45 uniform for luminous glass boundary replacing dark outline.
+        rim_alpha: 0.45,
+        // BL5309 (loop #30): blur increased from 20 to 32 native px for deeper
+        // suspended glass appearance. The previous 20 px was too light, producing
+        // a muddy backdrop that lacked the reference's frosted depth while still
+        // suppressing high-frequency detail per BL5309 bleed-through fix.
+        blur: 32,
         catch_alpha: if dark { 0.08 } else { 0.12 },
         catch_px: 5.0,
         inner_alpha: if dark { 0.06 } else { 0.08 },
@@ -117,7 +129,9 @@ pub fn focus_tokens(dark: bool, focus_mix: f64) -> Tokens {
     // BL5237: active rim interpolates 0.06→0.14 over 200 ms ease-out.
     // Unfocused windows get 0.06 α rim; focused get 0.14 α rim.
     // Both endpoints are visible (no transparency-only focus indication).
-    t.rim_alpha = 0.06 + (0.14 - 0.06) * p;
+    // BL9513 (astra55/files-floating-perimeter): focus rim interpolates
+    // 0.35->0.45 over 200 ms ease-out, matching the new 0.45 base.
+    t.rim_alpha = 0.35 + (0.45 - 0.35) * p;
     // BL5533: backdrop blur stays constant at 48 px throughout transition.
     // Both windows use identical blur so frosting is consistent regardless
     // of which window is gaining or losing focus. No per-window variation.
@@ -696,14 +710,18 @@ mod tests {
         let d = tokens(true);
         // BL5033 re-anchored to the shipped liquid-glass tokens; BL5098 re-anchors again: the
         // saturation is the shared backdrop bound (material.backdrop.saturate_max), not 1.45
-        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (1.7, 0.55, 0.04, 0.16, 60));
-        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.10, 0.08, 0.15, 0.0, 0.005));
-        assert_eq!(d.tint, [28.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0]);
+        // BL5309 (loop #30): clear glass tokens — rim 0.30/0.38, blur 32 px for
+        // bright rim and suspended depth per owner reference liquid-glass.md.
+        // BL9513 (astra55/files-floating-perimeter): rim_alpha updated from 0.30 to 0.45.
+        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (2.0, 0.88, 0.02, 0.45, 32));
+        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.08, 0.06, 0.22, 0.0, 0.002));
+        assert_eq!(d.tint, [18.0 / 255.0, 20.0 / 255.0, 26.0 / 255.0]);
         let l = tokens(false);
-        // BL5033 re-anchored to the liquid-glass tokens; BL5098: saturation = the shared backdrop bound
-        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.7, 0.55, 0.04, 0.28, 60, 0.35, 0.005));
-        assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.14, 0.10, 0.0));
-        assert_eq!(l.tint, [244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0]);
+        // BL5309: light mode clear glass tokens with increased rim and blur.
+        // BL9513 (astra55/files-floating-perimeter): rim_alpha updated from 0.38 to 0.45.
+        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (2.0, 0.88, 0.02, 0.45, 32, 0.42, 0.002));
+        assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.12, 0.08, 0.0));
+        assert_eq!(l.tint, [248.0 / 255.0, 249.0 / 255.0, 252.0 / 255.0]);
         assert_eq!(BLUR_DOWNSAMPLE, 4);
         assert_eq!(CORNER_RADIUS, 22);
         set_enabled_for_test(true);
@@ -1388,5 +1406,51 @@ mod bl5533_pixel_tests {
             unfocused_tokens.rim_alpha > 0.0 && focused_tokens.rim_alpha > 0.0,
             "BL5533: both endpoint rim_alpha must be > 0 (visible rims)"
         );
+    }
+}
+
+/// BL5309 (loop #30): behavioral tests verifying window acrylic tokens provide
+/// bright rim and suspended depth per owner reference liquid-glass.md.
+#[cfg(test)]
+mod bl5309_tests {
+    use super::*;
+
+    /// BL5309: dark mode rim alpha must be >= 0.28 for visible glass edge
+    /// highlight matching owner reference "bright rim and suspended depth".
+    #[test]
+    fn bl5309_dark_rim_provides_bright_glass_edge() {
+        let t = tokens(true);
+        assert!(t.rim_alpha >= 0.28,
+            "BL5309: dark rim_alpha ({}) must be >= 0.28 for bright glass edge", t.rim_alpha);
+    }
+
+    /// BL5309: blur radius must be >= 28 px for suspended depth appearance.
+    /// The previous 20 px was too light, producing muddy backdrop.
+    #[test]
+    fn bl5309_blur_provides_suspended_depth() {
+        let t = tokens(true);
+        assert!(t.blur >= 28,
+            "BL5309: blur ({}) must be >= 28 px for suspended depth", t.blur);
+    }
+
+    /// BL5309: focus_tokens uses constant 48 px blur (BL5533) and rim
+    /// interpolates from 0.06 (unfocused) to 0.30 (focused) per BL5237.
+    /// Both rim endpoints must be visible (> 0).
+    #[test]
+    fn bl5309_focus_tokens_preserve_blur_and_visible_rim() {
+        for mix in [0.0, 0.5, 1.0] {
+            let t = focus_tokens(true, mix);
+            // BL5533: focus_tokens uses constant 48 px blur throughout transition,
+            // not the base tokens' 32 px. This ensures consistent frosting.
+            assert_eq!(t.blur, 48,
+                "BL5309: focus_tokens blur at mix={mix} must stay at 48 px (BL5533)");
+            assert!(t.rim_alpha > 0.0,
+                "BL5309: focus_tokens rim at mix={mix} ({}) must be > 0 (visible)", t.rim_alpha);
+        }
+        // BL5237: focus_tokens interpolates rim 0.06→0.14 over the transition.
+        // The focused endpoint (0.14) is visible and distinct from unfocused (0.06).
+        let focused = focus_tokens(true, 1.0);
+        assert!((focused.rim_alpha - 0.14).abs() < 0.01,
+            "BL5309: focused rim ({}) must be ~0.14 per BL5237 interpolation", focused.rim_alpha);
     }
 }

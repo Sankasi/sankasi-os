@@ -3,9 +3,9 @@
 /// samples pixels to verify the badge shape, size, colour and position.
 use tiny_skia::Pixmap;
 
-/// BL1406: notification badge is a 6 px round dot at the top-right corner
-/// of the notification element, coloured with the danger token. Verifies
-/// shape (round not square), exact dimensions, and colour match.
+/// BL1406: notification badge is a 6 px round dot at the target's upper-right
+/// corner with 2 px clearance from the top edge (BL9512), coloured with the
+/// danger token. Verifies shape (round not square), exact dimensions, and colour.
 #[test]
 fn bl1406_notification_badge_is_6px_round_danger_dot() {
     let scale = 1.0_f32;
@@ -19,10 +19,10 @@ fn bl1406_notification_badge_is_6px_round_danger_dot() {
     // Draw the notification dot at element origin (4, 4) with unread=1.
     crate::glyphs::draw_notification_dot(&mut pm, 4.0, 4.0, elem_w, elem_h, 1, theme.danger, scale);
 
-    // BL5071: the dot hugs the 18 px glyph's top-right corner:
-    // centre at (4 + 28/2 + 18/2 + 2, 4 + 28/2 - 18/2 - 2) = (29, 7), radius 3.
-    let cx = 29_u32;
-    let cy = 7_u32;
+    // BL9512: dot centre is at (x+w-5, y+5) = (4+28-5, 4+5) = (27, 9), radius 3.
+    // Constrained to target's upper-right corner with 2 px clearance from bar top.
+    let cx = 27_u32;
+    let cy = 9_u32;
 
     // Centre pixel must be opaque danger colour.
     let centre = pm.pixel(cx, cy).expect("BL1406: centre pixel");
@@ -73,8 +73,8 @@ fn bl1406_notification_badge_uses_danger_token_in_both_themes() {
         let mut pm = Pixmap::new(40, 40).expect("BL1406: pixmap");
         crate::glyphs::draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 28.0, 1, theme.danger, 1.0);
 
-        // Centre pixel must match this theme's danger token exactly (BL5071 glyph-anchored position).
-        let centre = pm.pixel(29, 7).expect("BL1406: centre pixel");
+        // BL9512: centre pixel at target-corner position (27, 9).
+        let centre = pm.pixel(27, 9).expect("BL1406: centre pixel");
         assert_eq!(
             [centre.red(), centre.green(), centre.blue()],
             [theme.danger[0], theme.danger[1], theme.danger[2]],
@@ -84,15 +84,17 @@ fn bl1406_notification_badge_uses_danger_token_in_both_themes() {
     }
 }
 
-/// BL1406 (BL5071): badge position hugs the 18 px glyph's top-right corner
-/// (x + w/2 + 18/2 + 2, y + h/2 - 18/2 - 2), anchored to the bell glyph.
+/// BL1406 (BL9512): badge position is constrained to the target's upper-right
+/// corner with 2 px clearance from the bar top edge, independent of glyph bounds.
+/// Centre at (x+w-5, y+5) for any target size.
 #[test]
 fn bl1406_notification_badge_position_is_top_right_of_element() {
     let elem_x = 10.0_f32;
     let elem_y = 0.0_f32;
     let (elem_w, elem_h) = (28.0_f32, 28.0_f32);
-    let expected_cx = (elem_x + elem_w / 2.0 + 18.0 / 2.0 + 2.0) as u32; // 35
-    let expected_cy = (elem_y + elem_h / 2.0 - 18.0 / 2.0 - 2.0) as u32; // 3
+    // BL9512: dot centre at (x+w-5, y+5) = (10+28-5, 0+5) = (33, 5).
+    let expected_cx = (elem_x + elem_w - 5.0) as u32; // 33
+    let expected_cy = (elem_y + 5.0) as u32; // 5
 
     let theme = sankasi_ui::theme::Theme::dark();
     let mut pm = Pixmap::new(60, 40).expect("BL1406: pixmap");

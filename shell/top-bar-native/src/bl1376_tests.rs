@@ -73,15 +73,15 @@ fn bl1376_real_headline_ink_ellipsizes_at_480_and_fits_between_clusters() {
                 layout
                     .elements
                     .iter()
-                    .any(|(element, ..)| matches!(element, crate::bar::Element::CentreTitle(_))),
+                    .any(|(element, ..)| matches!(element, crate::bar::Element::CentreTitle { .. })),
                 "a wide bar must retain its title"
             );
         }
         for (element, x, _, w) in &layout.elements {
-            if matches!(element, crate::bar::Element::CentreTitle(_)) {
+            if matches!(element, crate::bar::Element::CentreTitle { .. }) {
                 assert!(*w <= 480.0);
                 for (other, ox, _, ow) in &layout.elements {
-                    if !matches!(other, crate::bar::Element::CentreTitle(_)) {
+                    if !matches!(other, crate::bar::Element::CentreTitle { .. }) {
                         assert!(
                             *x + *w <= *ox + 0.01 || *ox + *ow <= *x + 0.01,
                             "title must never overlap either cluster"

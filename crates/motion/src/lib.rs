@@ -853,11 +853,13 @@ mod curve_fallback_tests {
         assert_eq!(e.ms, 220.0, "BL593: restore must be 220 ms");
     }
 
+    // BL9574 (compositor/professional-close-animation): supersedes BL593's
+    // 80 ms close; macOS-quality close is 200 ms ease-out scale-to-0.92.
     #[test]
-    fn bl593_window_close_is_80ms() {
+    fn bl9574_window_close_is_200ms() {
         let r = registry();
         let e = r.event("window.close").expect("window.close must exist");
-        assert_eq!(e.ms, 80.0, "BL593: press/close must be 80 ms");
+        assert_eq!(e.ms, 200.0, "BL9574: window.close must be 200 ms");
     }
 
     #[test]
@@ -887,19 +889,17 @@ mod curve_fallback_tests {
 
     // ── BL643: Press and close feedback animations — 80 ms ease-in ──
 
+    // BL9574 (compositor/professional-close-animation): supersedes BL643's
+    // crisp_exit curve; macOS-quality close uses standard ease-out at 200 ms.
     #[test]
-    fn bl643_window_close_uses_crisp_exit_curve() {
+    fn bl9574_window_close_uses_standard_ease_out() {
         let r = registry();
         let e = r.event("window.close").expect("window.close must exist");
-        assert_eq!(e.ms, 80.0, "BL643: window.close must be 80 ms");
+        assert_eq!(e.ms, 200.0, "BL9574: window.close must be 200 ms");
         assert_eq!(
             e.curve,
-            r.curves["crisp_exit"],
-            "BL643: window.close must use crisp_exit (ease-in) curve"
-        );
-        assert!(
-            !e.curve.overshoots(),
-            "BL643: crisp_exit curve must not overshoot"
+            r.curves["standard"],
+            "BL9574: window.close must use standard (ease-out) curve"
         );
     }
 

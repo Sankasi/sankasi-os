@@ -2700,7 +2700,10 @@ pub(crate) mod server {
     /// (no EGL, tests) linear, as before.
     pub fn dmabuf_formats_for(probed: Option<&[(u32, Vec<u64>)]>) -> Vec<DrmFormat> {
         let mut out = Vec::new();
-        for code in [Fourcc::Argb8888, Fourcc::Xrgb8888] {
+        // BL9648 (compositor/dmabuf-create-immed-chrome): advertise ABGR8888/XBGR8888
+        // in addition to ARGB8888/XRGB8888 so Chrome on AMD GPUs finds a format
+        // it can use via create_immed.
+        for code in [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888, Fourcc::Xbgr8888] {
             let reported = probed.and_then(|p| p.iter().find(|(f, _)| *f == code as u32).map(|(_, m)| m.as_slice()));
             match reported {
                 Some(mods) if !mods.is_empty() => {
@@ -2754,7 +2757,9 @@ pub(crate) mod server {
     /// or GPU readback fallback in window_pixels().
     fn dmabuf_readable(d: &Dmabuf) -> bool {
         let f = d.format();
-        d.num_planes() == 1 && matches!(f.code, Fourcc::Argb8888 | Fourcc::Xrgb8888)
+        // BL9648 (compositor/dmabuf-create-immed-chrome): accept ABGR8888/XBGR8888
+        // in addition to ARGB8888/XRGB8888 so Chrome on AMD GPUs can import its buffers.
+        d.num_planes() == 1 && matches!(f.code, Fourcc::Argb8888 | Fourcc::Xrgb8888 | Fourcc::Abgr8888 | Fourcc::Xbgr8888)
     }
 
     /// A readable dmabuf's pixels as RGBA (width, height, stride, pixels), read
@@ -9382,6 +9387,10 @@ pub(crate) mod server {
                         );
                     }
                 }
+                // BL9644 (first-launch-flash-fix): track whether this commit is
+                // the window's first real buffer so Kind::Open can be deferred
+                // until after the ws borrow ends (avoids E0499 double mutable borrow).
+                let mut bl9644_deferred_open = false;
                 if let Some(ws) = state.windows.get_mut(&window_id) {
                     // Only overwrite client_pixels if we have real pixel data
                     // (not the placeholder from new_toplevel).
@@ -9543,6 +9552,10 @@ pub(crate) mod server {
                                 state.sustain_compose_until = Some(
                                     std::time::Instant::now() + std::time::Duration::from_secs(1),
                                 );
+                                // BL9644 (first-launch-flash-fix): Kind::Open is
+                                // deferred until after this if-let-ws borrow ends.
+                                // Set the flag here; motion::start fires below.
+                                bl9644_deferred_open = true;
                             }
                         }
                         ws.client_released = false;
@@ -9680,6 +9693,12 @@ let buf_scale = 1u32;
                             }
                         }
                     }
+                }
+                // BL9644 (first-launch-flash-fix): trigger Kind::Open after the
+                // ws borrow has ended, so the launch animation uses real content
+                // instead of a blank placeholder frame on first app launch.
+                if bl9644_deferred_open {
+                    crate::windows::motion::start(state, window_id, crate::windows::motion::Kind::Open);
                 }
                 // design review 22 Nov 03:50 MST: a client's own committed size never takes the window out of the work area
                 // (BL664: not for a menu or tooltip: it stays where the X11 client put it, even at the screen's edge)
@@ -12128,13 +12147,14 @@ impl WaylandSocket {
         use smithay::utils::{Point, Serial};
 
         let events = std::mem::take(&mut state.pending_touch_events);
-        if events.is_empty() && state.portal_sheets.is_empty() {
-            return;
-        }
-
         let Some(ref mut wd) = self.wayland_display else { return };
         let Some(seat) = wd.state.seat.clone() else { return };
         let Some(touch) = seat.get_touch() else { return };
+        // BL9107: which windows' clients take touches themselves; the input seat emulates the pointer for every other target
+        state.touch_capable_windows = wd.state.window_surfaces.iter().filter(|(_, s)| touch.client_has_touch(s)).map(|(id, _)| *id).collect();
+        if events.is_empty() && state.portal_sheets.is_empty() {
+            return;
+        }
 
         let blocked = touch.grab_start_data().and_then(|grab|grab.focus).is_some_and(|(surface,_)| {
             wd.state.surface_ancestors(&surface).iter().any(|ancestor| wd.state.window_surfaces.iter()
@@ -16728,5 +16748,53 @@ mod bl9052_tests {
             state.windows.contains_key(&other_id),
             "BL9052: placeholder with different app_id must NOT be removed"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl9648_tests {
+    use super::*;
+
+    /// BL9648: shipped dmabuf_formats_for iterates over ABGR8888/XBGR8888
+    /// in addition to ARGB8888/XRGB8888, so Chrome on AMD GPUs finds a
+    /// format it can use via create_immed. Verifies shipped source.
+    #[test]
+    fn bl9648_formats_for_includes_abgr_xbgr_in_iteration() {
+        let src = include_str!("wayland_socket.rs");
+        let section = src.find("fn dmabuf_formats_for(probed:")
+            .expect("BL9648: dmabuf_formats_for must exist in shipped code");
+        let block = &src[section..section + 600];
+        assert!(block.contains("Fourcc::Abgr8888"),
+            "BL9648: dmabuf_formats_for must iterate Abgr8888");
+        assert!(block.contains("Fourcc::Xbgr8888"),
+            "BL9648: dmabuf_formats_for must iterate Xbgr8888");
+    }
+
+    /// BL9648: shipped source probes ABGR8888/XBGR8888 in addition to
+    /// ARGB8888/XRGB8888 so Chrome on AMD GPUs finds importable formats.
+    #[test]
+    fn bl9648_probe_includes_abgr_xbgr_fourcc() {
+        let src = include_str!("gpu/egl.rs");
+        let probe_fn = src.find("fn probe_and_cache_import_modifiers")
+            .expect("BL9648: probe function must exist");
+        let block = &src[probe_fn..probe_fn + 800];
+        assert!(block.contains("FOURCC_ABGR8888"),
+            "BL9648: probe must query ABGR8888 modifiers");
+        assert!(block.contains("FOURCC_XBGR8888"),
+            "BL9648: probe must query XBGR8888 modifiers");
+    }
+
+    /// BL9648: dmabuf_readable accepts ABGR8888/XBGR8888 single-plane
+    /// buffers so Chrome on AMD GPUs can import its buffers successfully.
+    #[test]
+    fn bl9648_dmabuf_readable_accepts_abgr_xbgr() {
+        let src = include_str!("wayland_socket.rs");
+        let readable_fn = src.find("fn dmabuf_readable(d: &Dmabuf)")
+            .expect("BL9648: dmabuf_readable function must exist");
+        let block = &src[readable_fn..readable_fn + 500];
+        assert!(block.contains("Fourcc::Abgr8888"),
+            "BL9648: dmabuf_readable must accept Abgr8888");
+        assert!(block.contains("Fourcc::Xbgr8888"),
+            "BL9648: dmabuf_readable must accept Xbgr8888");
     }
 }

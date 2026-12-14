@@ -125,6 +125,9 @@ pub struct AppVolume {
     pub volume_percent: u8,
     /// Whether this stream is muted.
     pub muted: bool,
+    /// BL9633: icon name resolved from desktop entries (empty if unknown).
+    #[serde(default)]
+    pub icon_name: String,
 }
 
 /// Current sound state.
@@ -140,6 +143,11 @@ pub struct SoundState {
     pub input_level: u8,
     /// BL45: per-application volume streams.
     pub app_volumes: Vec<AppVolume>,
+    /// BL9409 (astra51/settings-audio-device-truth): true while the audio
+    /// subsystem is being queried for device node IDs. Device rows show
+    /// "Detecting devices…" instead of fallback labels during this phase.
+    #[serde(default)]
+    pub discovering: bool,
 }
 
 /// BL1860: whether a microphone can be used right now. The device list, the volume slider, the meter and the helper line
@@ -239,7 +247,7 @@ impl FakePipeWire {
             s.default_output = sinks.first().map(|(id, _)| (*id).to_string()).unwrap_or_default();
             s.app_volumes = streams
                 .iter()
-                .map(|(id, app)| AppVolume { id: (*id).into(), app_name: (*app).into(), volume_percent: 80, muted: false })
+                .map(|(id, app)| AppVolume { id: (*id).into(), app_name: (*app).into(), volume_percent: 80, muted: false, icon_name: String::new() })
                 .collect();
             s.app_sinks.clear();
             s.next_stream = streams.iter().filter_map(|(id, _)| id.parse::<u32>().ok()).max().unwrap_or(100) + 1;
@@ -272,7 +280,7 @@ impl FakePipeWire {
         s.app_sinks.remove(&gone.id);
         let id = s.next_stream.to_string();
         s.next_stream += 1;
-        s.app_volumes.push(AppVolume { id: id.clone(), app_name: app_name.to_string(), volume_percent: gone.volume_percent, muted: false });
+        s.app_volumes.push(AppVolume { id: id.clone(), app_name: app_name.to_string(), volume_percent: gone.volume_percent, muted: false, icon_name: String::new() });
         Some(id)
     }
 
@@ -343,9 +351,9 @@ impl FakePipeWire {
                 app_sinks: std::collections::HashMap::new(),
                 next_stream: 103,
                 app_volumes: vec![
-                    AppVolume { id: "100".into(), app_name: "Firefox".into(), volume_percent: 80, muted: false },
-                    AppVolume { id: "101".into(), app_name: "Spotify".into(), volume_percent: 60, muted: false },
-                    AppVolume { id: "102".into(), app_name: "Terminal".into(), volume_percent: 100, muted: false },
+                    AppVolume { id: "100".into(), app_name: "Firefox".into(), volume_percent: 80, muted: false, icon_name: "firefox".into() },
+                    AppVolume { id: "101".into(), app_name: "Spotify".into(), volume_percent: 60, muted: false, icon_name: "spotify".into() },
+                    AppVolume { id: "102".into(), app_name: "Terminal".into(), volume_percent: 100, muted: false, icon_name: "utilities-terminal".into() },
                 ],
             })),
         }
@@ -364,6 +372,7 @@ impl FakePipeWire {
             input_level: s.input_volume.unwrap_or(if s.volume > 0 && !s.muted { 42 } else { 0 }),
             // BL452: per-app volumes from mutable state.
             app_volumes: s.app_volumes.clone(),
+            discovering: false,
         }
     }
 
@@ -654,6 +663,26 @@ fn parse_wpctl_volume(vol_str: &str) -> Option<(u8, bool)> {
     Some((((v * 100.0).round().clamp(0.0, 100.0)) as u8, muted))
 }
 
+/// BL9633: resolve a PipeWire stream's display name to an icon name from installed desktop entries.
+/// Matches by case-insensitive name comparison against desktop entry Name= fields; falls back to
+/// matching the lowercase stream name against the desktop filename stem (e.g. "firefox" matches
+/// "firefox.desktop"). Returns empty string when no match is found.
+fn resolve_stream_icon(stream_name: &str) -> String {
+    let lower = stream_name.to_lowercase();
+    for entry in crate::default_apps::user_apps() {
+        if entry.name.eq_ignore_ascii_case(stream_name) {
+            return entry.icon;
+        }
+        // Match by binary/filename stem: "firefox-esr" matches "firefox-esr.desktop",
+        // "Spotify" matches "spotify.desktop".
+        let stem = entry.filename.strip_suffix(".desktop").unwrap_or(&entry.filename);
+        if lower == stem.to_lowercase() || lower.starts_with(&format!("{}-", stem.to_lowercase())) {
+            return entry.icon;
+        }
+    }
+    String::new()
+}
+
 /// Parse wpctl status output into devices, defaults, and app volumes.
 /// Pure function testable with fixture data — no command execution.
 /// BL385 fix: handles both flat ("Audio/Sink") and tree-formatted ("├─ Sinks:")
@@ -788,9 +817,10 @@ fn parse_wpctl_status(status_text: &str) -> (Vec<SoundDevice>, Vec<SoundDevice>,
                 if !id.is_empty() && !name.is_empty() && id.parse::<u32>().is_ok() {
                     app_volumes.push(AppVolume {
                         id,
-                        app_name: name,
+                        app_name: name.clone(),
                         volume_percent: 50,
                         muted: false,
+                        icon_name: resolve_stream_icon(&name),
                     });
                 }
             }
@@ -867,6 +897,7 @@ fn get_state_wpctl() -> Result<SoundState, String> {
         inputs,
         input_level,
         app_volumes,
+        discovering: false,
     })
 }
 
@@ -990,6 +1021,24 @@ pub(crate) fn empty_sound_state() -> SoundState {
         inputs: Vec::new(),
         input_level: 0,
         app_volumes: Vec::new(),
+        discovering: false,
+    }
+}
+
+/// BL9409 (astra51/settings-audio-device-truth): initial state before the
+/// audio subsystem has been queried. Device rows show "Detecting devices…"
+/// instead of fallback labels until discovery completes.
+pub fn discovering_sound_state() -> SoundState {
+    SoundState {
+        volume_percent: 0,
+        muted: false,
+        default_output: None,
+        default_input: None,
+        outputs: Vec::new(),
+        inputs: Vec::new(),
+        input_level: 0,
+        app_volumes: Vec::new(),
+        discovering: true,
     }
 }
 
@@ -1268,7 +1317,9 @@ mod tests {
                 app_name: "Test App".into(),
                 volume_percent: 70,
                 muted: false,
+                icon_name: String::new(),
             }],
+            discovering: false,
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: SoundState = serde_json::from_str(&json).expect("deserialize");

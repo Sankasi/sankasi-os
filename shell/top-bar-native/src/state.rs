@@ -126,6 +126,12 @@ pub struct State {
     pub theme: Theme,
     /// BL1308: scoped to a bar paint; popovers keep their normal ink.
     pub bar_inactive: bool,
+    /// BL9609 (topbar/login-intro-animation): when the bar island intro
+    /// animation started on session start. None when idle or complete.
+    pub bar_intro_started: Option<std::time::Instant>,
+    /// BL9609: when the bar island outro animation started (lock/logoff).
+    /// None when idle or complete.
+    pub bar_outro_started: Option<std::time::Instant>,
     pub text: TextRenderer,
 
     // Bar state
@@ -198,6 +204,9 @@ pub struct State {
     pub notif_scroll: f32,
     /// BL1829: the apps whose notification group is open in the centre (groups start closed).
     pub notif_expanded: Vec<String>,
+ /// BL9454: the app name of the notification group row currently under the pointer,
+ /// so the per-group Clear button is revealed only on hover/focus.
+ pub notif_group_hover: Option<String>,
     /// BL3369: a group opening (true) or closing (false) and when it began: its rows fade over 220 ms in, 80 ms out; a closing group leaves
     /// `notif_expanded` when its 80 ms are up
     pub notif_group_anim: Vec<(String, bool, std::time::Instant)>,
@@ -329,6 +338,10 @@ pub struct State {
     /// BL3031: Clear All staggered animation — the instant it started and how many rows are clearing.
     /// Each row fades at 80 ms intervals, capped at 200 ms total.
     pub notif_clear_anim: Option<(std::time::Instant, usize)>,
+    /// BL9452: Undo buffer for cleared notifications — retained entries and their expiry instant.
+    /// When Some, the header shows an Undo capsule instead of Clear list; clicking Undo restores
+    /// the entries with original timestamps and ordering. Entries expire after 5 seconds.
+    pub notif_undo: Option<(Vec<NotificationInfo>, std::time::Instant)>,
     /// BL2603: per notification (by index): its item shape, the action label widths and its wrapped body lines.
     pub notif_metrics: Vec<NotifMetrics>,
     /// BL5251: glass notification toast banners — transient overlays on arrival.
@@ -350,6 +363,9 @@ pub struct State {
     pub calendar_app: Option<(String, String)>,
     /// Right-click menu on a tile: (app index, popup-local x, y), the hovered item, and the App info line under the grid.
     pub launcher_menu: Option<(usize, f32, f32)>,
+    /// BL9453: per-app mute menu popup — the app name and the overflow button's
+    /// anchor (x, y) so the menu draws beside the ⋮ that opened it. None when closed.
+    pub notif_mute_menu: Option<(String, f32, f32)>,
     /// The tile being dragged to a new place, and the saved arrangement (order and folders).
     pub launcher_drag: Option<crate::launcher_grid::Drag>,
     pub launcher_layout: crate::launcher_layout::Layout,
@@ -428,6 +444,12 @@ pub struct State {
     pub(crate) volume_mute_announced: Option<bool>,
     /// BL4957: digits typed in the volume popover for an exact percentage; empty when idle.
     pub(crate) volume_typed: String,
+    /// BL9545: true while a volume rescan is in progress; the no-device card shows
+    /// a disabled "Checking…" capsule with spinner instead of the Retry button.
+    pub(crate) volume_rescanning: bool,
+    /// BL9545: when the current rescan started; the Checking… capsule clears
+    /// 800 ms after this instant so the spinner is visible even on instant success.
+    pub(crate) volume_rescanning_since: Option<std::time::Instant>,
     /// BL1257: immediate calendar state and bounded month-heading motion.
     pub calendar: crate::calendar_motion::CalendarNavigation,
     /// A12: Control Center system reads (Bluetooth, airplane, night light, brightness), refreshed when it opens.
@@ -1126,6 +1148,7 @@ impl State {
             notif_reply: None,
             notif_slide: Vec::new(),
             notif_clear_anim: None,
+            notif_undo: None,
             notif_metrics: Vec::new(),
             notif_toasts: crate::notif_toast::ToastQueue::new(),
             launcher_search_list_h: None,
@@ -1137,6 +1160,7 @@ impl State {
             launch_flow: Default::default(),
             calendar_app: None,
             launcher_menu: None,
+            notif_mute_menu: None,
             launcher_drag: None,
             launcher_folder: None,
             launcher_closing: None,
@@ -1174,6 +1198,8 @@ impl State {
             volume_drag: false,
             volume_mute_announced: None,
             volume_typed: String::new(),
+            volume_rescanning: false,
+            volume_rescanning_since: None,
             calendar: Default::default(),
             cc_sys: Default::default(),
             cc_expanded: None,
@@ -1219,6 +1245,10 @@ hub_workspace_indices: vec![0],
             scale: 1,
             theme,
             bar_inactive: false,
+            // BL9609 (topbar/login-intro-animation): bar island intro/outro
+            // animation timestamps; None when idle or complete.
+            bar_intro_started: None,
+            bar_outro_started: None,
             text,
             layout,
             pointer_surface: None,
@@ -1281,6 +1311,7 @@ hub_workspace_indices: vec![0],
             notif_tab: Default::default(),
             notif_scroll: 0.0,
             notif_expanded: Vec::new(),
+            notif_group_hover: None,
             notif_group_anim: Vec::new(),
             notif_reserve: true,
             notif_fit_h: None,
@@ -1368,18 +1399,35 @@ hub_workspace_indices: vec![0],
             self.popup_dirty = true;
         }
         // BL3370: complete the Clear All staggered animation: each row fades in 140 ms, 20 ms apart, all done by 300 ms.
+        // BL9452: instead of clearing via daemon immediately, retain entries in the undo buffer for 5 seconds.
+        // The header shows an Undo capsule during this window; clicking it restores the entries with original timestamps.
         if let Some((start, count)) = self.notif_clear_anim {
             if start.elapsed() >= std::time::Duration::from_millis(crate::popover_data::notif_clear_total_ms(count, self.theme.reduce_motion)) {
-                crate::debug::log("BL3370: Clear All animation complete, clearing notifications");
-                if crate::notif_client::clear_all() {
-                    self.notifications.clear();
-                    self.notification_unread = 0;
-                }
+                crate::debug::log("BL9452: Clear All animation complete, retaining notifications for undo");
+                // Retain a copy for undo before hiding from the list.
+                let retained = self.notifications.clone();
+                self.notifications.clear();
+                self.notification_unread = 0;
+                self.notif_undo = Some((retained, std::time::Instant::now() + std::time::Duration::from_secs(5)));
                 self.notif_clear_anim = None;
                 self.dirty = true;
                 self.popup_dirty = true;
             } else {
                 // Keep redrawing while the staggered fade is in progress.
+                self.dirty = true;
+                self.popup_dirty = true;
+            }
+        }
+        // BL9452: expire the undo buffer after 5 seconds and actually clear via daemon.
+        if let Some((_, expiry)) = self.notif_undo {
+            if std::time::Instant::now() >= expiry {
+                crate::debug::log("BL9452: undo window expired, clearing via daemon");
+                crate::notif_client::clear_all();
+                self.notif_undo = None;
+                self.dirty = true;
+                self.popup_dirty = true;
+            } else {
+                // Keep ticking so the Undo capsule disappears promptly at expiry.
                 self.dirty = true;
                 self.popup_dirty = true;
             }
@@ -1469,22 +1517,65 @@ hub_workspace_indices: vec![0],
     /// When no window is currently active but last_active still points to a
     /// valid non-minimized window on this output, use its title so the bar
     /// does not flicker between Done events.
+    // BL9606 (astra57/bar-focused-app-name): returns "app_name — window_title"
+    // when both parts exist, just "app_name" when there is no window title,
+    // or "" when nothing is focused. Never appends "Sankasi OS". The bar
+    // layout splits on " — " to populate CentreTitle { app_name, window_title }.
     pub fn centre_title_on(&self, output: Option<&ObjectId>) -> String {
-        if output.is_none() { return build_centre_title(self.app_display_names.get(&self.focused_app_id).unwrap_or(&self.focused_app_name)); }
-        // Primary: last-active window that is currently active on this output.
-        let window = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
-            && w.active && !w.minimized && window_on_output(w, output));
-        if let Some(w) = window {
-            return build_centre_title(self.app_display_names.get(&w.app_id).map(String::as_str).unwrap_or(&w.title));
+        let app = if output.is_none() {
+            self.app_display_names.get(&self.focused_app_id).cloned().unwrap_or_else(|| self.focused_app_name.clone())
+        } else {
+            // Primary: last-active window that is currently active on this output.
+            let window = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
+                && w.active && !w.minimized && window_on_output(w, output));
+            if let Some(w) = window {
+                self.app_display_names.get(&w.app_id).cloned().unwrap_or_else(|| w.title.clone())
+            } else {
+                // BL4246 fallback: last-active window exists on this output and is not
+                // minimized, but not yet marked active (inter-batch gap).
+                let fallback = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
+                    && !w.minimized && window_on_output(w, output));
+                if let Some(w) = fallback {
+                    self.app_display_names.get(&w.app_id).cloned().unwrap_or_else(|| w.title.clone())
+                } else {
+                    String::new()
+                }
+            }
+        };
+        // Strip any residual " — Sankasi OS" or " - Sankasi OS" suffix from the
+        // app display name itself (some .desktop files include it).
+        let trimmed = app.trim_end();
+        let app = trimmed
+            .strip_suffix(" \u{2014} Sankasi OS")
+            .or_else(|| trimmed.strip_suffix(" - Sankasi OS"))
+            .map(String::from)
+            .unwrap_or(app);
+        // Window title: only when we have a real window (not just an app name).
+        let win_title = if output.is_some() {
+            let window = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
+                && w.active && !w.minimized && window_on_output(w, output))
+                .or_else(|| self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
+                    && !w.minimized && window_on_output(w, output)));
+            window.and_then(|w| {
+                // Only include window title if it differs from the app name.
+                let t = w.title.trim();
+                if t.is_empty() || t == app.trim() { None } else {
+                    // Strip " - Sankasi OS" / " — Sankasi OS" from window titles too.
+                    let stripped = t.strip_suffix(" \u{2014} Sankasi OS")
+                        .or_else(|| t.strip_suffix(" - Sankasi OS"))
+                        .unwrap_or(t);
+                    Some(stripped.to_string())
+                }
+            })
+        } else {
+            None
+        };
+        match (app.is_empty(), win_title.as_deref().unwrap_or("").is_empty()) {
+            (true, _) => String::new(),
+            (false, true) => app,
+            (false, false) => format!("{} \u{2014} {}", app, win_title.unwrap()),
+            _ => String::new(),
         }
-        // BL4246 fallback: last-active window exists on this output and is not
-        // minimized, but not yet marked active (inter-batch gap).
-        let fallback = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
-            && !w.minimized && window_on_output(w, output));
-        if let Some(w) = fallback {
-            return build_centre_title(self.app_display_names.get(&w.app_id).map(String::as_str).unwrap_or(&w.title));
-        }
-        build_centre_title("")
     }
 
     pub fn app_menu_enabled_on(&self, output: Option<&ObjectId>) -> bool {
@@ -4024,6 +4115,22 @@ impl State {
                 }
             }
         }
+        // BL9656: re-read volume/mute from wpctl each poll cycle so the bar
+        // reflects external changes (Settings, media keys via other paths,
+        // pactl) instead of staying stuck on the startup or last-interaction
+        // value. The "shows muted while unmuted" bug was caused by missing
+        // this re-poll entirely.
+        if let Some((vol, muted)) = crate::dbus::current_volume() {
+            if vol != self.system.volume_level || muted != self.system.volume_muted {
+                self.system.volume_level = vol;
+                self.system.volume_muted = muted;
+                self.dirty = true;
+                if matches!(self.popup_kind(), Some(PopupKind::VolumeMenu)) {
+                    self.popup_dirty = true;
+                }
+            }
+        }
+
         let items = self.tray_state.items();
         let sig: u64 = items.iter().fold(items.len() as u64, |h, i| {
             use std::hash::{Hash, Hasher};
@@ -5238,9 +5345,60 @@ impl State {
                     }
                     return;
                 }
+                // BL9453: mute menu item clicks take priority over notification panel clicks.
+                if let Some((ref app, mx, my)) = self.notif_mute_menu {
+                    let item_h = 32.0_f32;
+                    let menu_w = 160.0_f32;
+                    let menu_x = (mx - menu_w).max(8.0);
+                    let menu_y = my + 28.0;
+                    if x >= menu_x && x < menu_x + menu_w && y >= menu_y && y < menu_y + 3.0 * item_h + 8.0 {
+                        let idx = ((y - menu_y - 4.0) / item_h) as usize;
+                        match idx {
+                            0 => { // 1 hour
+                                crate::notif_client::snooze_app(app, 60);
+                                crate::debug::log(format!("BL9453: muted {app} for 1 hour"));
+                            }
+                            1 => { // Until tomorrow (next midnight)
+                                use chrono::{Local, Timelike};
+                                let now = Local::now();
+                                let tomorrow = now.date_naive().succ_opt().unwrap_or(now.date_naive()).and_hms_opt(0, 0, 0).unwrap();
+                                let mins = (tomorrow - now.naive_local()).num_minutes().max(1) as u64;
+                                crate::notif_client::snooze_app(app, mins);
+                                crate::debug::log(format!("BL9453: muted {app} until tomorrow ({mins}m)"));
+                            }
+                            2 => { // Unmute
+                                crate::notif_client::snooze_app(app, 0);
+                                crate::debug::log(format!("BL9453: unmuted {app}"));
+                            }
+                            _ => {}
+                        }
+                        self.notif_mute_menu = None;
+                        self.dirty = true;
+                        self.popup_dirty = true;
+                        return;
+                    }
+                    // Click outside menu closes it.
+                    self.notif_mute_menu = None;
+                    self.dirty = true;
+                    self.popup_dirty = true;
+                }
                 // BL466: "Clear all" button in the title row.
                 // BL2571: the failed-update card takes its own presses (no dismiss, no swipe); the button retries
                 if self.update_item_press(x, y) {
+                    return;
+                }
+                // BL9452: Undo restores cleared notifications within the 5-second window.
+                // The Undo capsule occupies the same rect as Clear list; it takes priority when the buffer is active.
+                if crate::popover_data::notif_clear_all_hit(kind.width() as f32, x, y)
+                    && self.notif_undo.is_some()
+                {
+                    crate::debug::log("BL9452: popup click Notifications Undo");
+                    if let Some((retained, _)) = self.notif_undo.take() {
+                        self.notifications = retained;
+                        self.notification_unread = self.notifications.iter().filter(|n| !n.read).count() as u32;
+                    }
+                    self.dirty = true;
+                    self.popup_dirty = true;
                     return;
                 }
                 // BL3031: Clear All starts a staggered fade (80 ms/row, max 200 ms), then clears.
@@ -5350,18 +5508,19 @@ impl State {
                             self.popup_dirty = true;
                         }
                     }
-                    // BL3987: overflow menu (⋮) for this app's group; BL4954: it snoozes the app for an hour
-                    // (its toasts go away now, new ones are held back until the snooze ends; clicking it again ends it).
+                    // BL9453: overflow menu opens a per-app mute menu with 1 hour, Until tomorrow, and Unmute actions.
                     Some(crate::popover_data::NotifClick::OverflowGroup(app)) => {
-                        crate::debug::log(format!("popup click Notifications overflow {app}"));
-                        // BL4954: the ⋮ toggles a one-hour snooze for this app (its toasts go away now, new ones are held
-                        // back until the snooze ends; clicking it again while snoozed ends it at once).
-                        let minutes = if crate::notif_client::snoozed_until(&app) > 0 { 0 } else { 60 };
-                        if crate::notif_client::snooze_app(&app, minutes) {
-                            // the bar's next scheduled poll (main.rs) picks up the cleared toasts
-                            self.dirty = true;
-                            self.popup_dirty = true;
-                        }
+                        crate::debug::log(format!("BL9453: popup click Notifications overflow {app}, opening mute menu"));
+                        let (ox, oy, _, _) = crate::popover_data::notif_group_overflow_rect(
+                            kind.width() as f32,
+                            lay.rows.iter().find_map(|r| match r {
+                                crate::popover_data::NotifRow::Group { app: ga, top, .. } if *ga == app => Some(*top),
+                                _ => None,
+                            }).unwrap_or(0.0),
+                        );
+                        self.notif_mute_menu = Some((app.clone(), ox, oy));
+                        self.dirty = true;
+                        self.popup_dirty = true;
                     }
                     // BL3987: History button opens the notification history view.
                     Some(crate::popover_data::NotifClick::History) => {
@@ -5611,17 +5770,37 @@ impl State {
                 if self.set_volume_from_track_x(x, y, true) {
                     return;
                 }
-                // BL5075: the no-device card's Rescan pill re-reads the sinks so a device
-                // plugged in while the popover is open appears without closing it.
+                // BL5075 + BL9545: the no-device card's Rescan pill re-reads the sinks so a
+                // device plugged in while the popover is open appears without closing it.
+                // BL9545: set volume_rescanning so the card shows a disabled "Checking…"
+                // capsule with spinner instead of Retry while discovery runs. After 5 s
+                // (or when sinks are found), clear the flag so Retry reappears on failure.
                 {
                     let popup_w = self.popup.as_ref().map_or(kind.width(), |p| p.w) as f32;
                     let (rx, ry, rw, rh) = crate::draw::volume_rescan_rect(popup_w);
-                    if x >= rx && x < rx + rw && y >= ry && y < ry + rh {
+                    if x >= rx && x < rx + rw && y >= ry && y < ry + rh && !self.volume_rescanning {
+                        self.volume_rescanning = true;
+                        // BL9545: re-read sinks immediately so a newly plugged device
+                        // appears, but keep the Checking… capsule visible for at least
+                        // 800 ms via the rescanning_since timestamp checked in draw.
                         self.system.audio_sinks = crate::dbus::read_wpctl_sinks();
                         self.system.audio_streams = crate::dbus::read_wpctl_streams();
+                        self.volume_rescanning_since = Some(std::time::Instant::now());
                         self.dirty = true;
                         self.popup_dirty = true;
-                        log::info!("BL5075: Rescan re-read the audio sinks ({})", self.system.audio_sinks.len());
+                        log::info!("BL9545: Rescan started, showing Checking… capsule ({} sinks)", self.system.audio_sinks.len());
+                        return;
+                    }
+                    // BL9577 (astra57/volume-settings-recovery): Sound Settings capsule
+                    // beside Retry opens Settings/Sound and dismisses the popover.
+                    let settings_bw = 108.0_f32;
+                    let settings_bh = 32.0_f32;
+                    let settings_bx = rx + rw + 8.0;
+                    let settings_by = ry + (rh - settings_bh) / 2.0;
+                    if x >= settings_bx && x < settings_bx + settings_bw && y >= settings_by && y < settings_by + settings_bh {
+                        crate::debug::log("BL9577: popup click VolumeMenu Sound Settings capsule");
+                        self.open_settings("sound");
+                        self.close_popup();
                         return;
                     }
                 }
@@ -6100,17 +6279,25 @@ mod tb9_theme_tests {
     }
 }
 
+// BL9606 (astra57/bar-focused-app-name): top bar shows ONLY the focused app
+// name — no "Sankasi OS" suffix, no em-dash separator. When no app is
+// focused the title is empty (the bar is clean). Window titles arriving
+// with " - Sankasi OS" or " — Sankasi OS" appended are stripped to the
+// bare title. Semibold weight and left-alignment are applied in the
+// painter (draw.rs CentreTitle arm).
 pub fn build_centre_title(focused_app_name: &str) -> String {
     let focused_app_name = focused_app_name.trim();
     if focused_app_name.is_empty() {
-        "Sankasi OS".to_string()
+        String::new()
     } else {
-        let name = focused_app_name.trim_end();
-        let stripped = name
-            .strip_suffix(" \u{2014} Sankasi OS")
-            .or_else(|| name.strip_suffix(" - Sankasi OS"))
-            .unwrap_or(name);
-        format!("{} \u{2014} Sankasi OS", stripped)
+        {
+            let trimmed = focused_app_name.trim_end();
+            trimmed
+                .strip_suffix(" \u{2014} Sankasi OS")
+                .or_else(|| trimmed.strip_suffix(" - Sankasi OS"))
+                .map(String::from)
+                .unwrap_or_else(|| trimmed.to_string())
+        }
     }
 }
 

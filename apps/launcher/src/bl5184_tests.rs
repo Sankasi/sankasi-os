@@ -15,7 +15,7 @@ fn test_app(id: &str, name: &str) -> AppEntry {
         app_id: id.to_string(),
         name: name.to_string(),
         generic_name: None,
-    icon_png: None }
+    icon_png: None, instance_count: 0, update_count: 0 }
 }
 
 #[test]

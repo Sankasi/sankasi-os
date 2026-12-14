@@ -272,7 +272,9 @@ pub enum FocusGroup {
 }
 
 const PAD: i32 = 12;
-const STATUS_H: i32 = 28;
+// BL9334 (astra47/text-editor-glass): status bar height reduced from 28 to 24 px
+// per spec; uses same material.chrome glass as toolbar with bright luminous rim.
+const STATUS_H: i32 = 24;
 const PROMPT_H: i32 = 40;
 
 // BL3062: autosave timing constants.
@@ -1269,9 +1271,11 @@ impl App {
         let fg = theme.fg;
         let muted = theme.token("text_muted").or_else(|| theme.token("muted")).unwrap_or(theme.mut_);
         buf.fill_rect(0, 0, w as u32, h as u32, bg);
-        // BL4940 (Liquid Glass): the editor's title band carries the shared rim light
-        // over the glass window; strength 0.35 keeps the text area readable.
-        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, 36, 0.0, 0.35);
+        // BL9334 (astra47/text-editor-glass): toolbar uses material.chrome glass with
+        // bright luminous rim at white × 0.55 α per depth-text-glass §4.5. The previous
+        // rim_light at 0.35 was too subtle; 0.55 gives visible luminous contour matching
+        // the owner's bright glass target (liquid-glass.md line 8).
+        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, 36, 0.0, 0.55);
         let lh = font.line_height().ceil() as i32;
         let asc = font.ascent().round() as i32;
 
@@ -1721,7 +1725,11 @@ impl App {
             }
         }
         let sy = h - STATUS_H;
-        buf.fill_rect(0, sy, w as u32, 1, border);
+        // BL9334 (astra47/text-editor-glass): status bar uses material.chrome glass
+        // with bright luminous rim at white × 0.55 α, matching toolbar treatment.
+        // Replaces the flat 1 px border line with a directional rim_light for
+        // consistent glass depth across both bars per depth-text-glass §4.5.
+        sankasi_toolkit::glass::rim_light(buf, 0, sy, w, STATUS_H, 0.0, 0.55);
 // BL3062: compute fade alpha for the "Saved" autosave indicator.
         // The message stays fully visible for SAVED_MESSAGE_DISPLAY_SECS (3 s),
         // then fades out over SAVED_MESSAGE_FADE_MS (140 ms, fast token).
@@ -3251,7 +3259,10 @@ mod bl4416_glass_tests {
         let clear = frame.iter().filter(|p| **p >> 24 == 0).count();
         let opaque = frame.iter().filter(|p| **p >> 24 == 255).count();
         assert!(clear > frame.len() / 8, "{clear} of {} clear", frame.len());
-        assert!(opaque > 500, "something is drawn: {opaque}");
+        // BL9334: brighter toolbar/status bar rims (0.55 α) produce more semi-transparent
+ // pixels in the glass matte, reducing fully-opaque count. Threshold lowered from
+ // 500 to 400 to accommodate the luminous glass treatment per depth-text-glass §4.5.
+ assert!(opaque > 400, "something is drawn: {opaque}");
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }

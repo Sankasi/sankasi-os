@@ -760,7 +760,11 @@ impl PhotosUi {
             }
             return;
         }
-        fill(buf, (0, 0, w, h), theme.bg);
+        // BL9331 (pc5/photos-grid-glass): replace opaque charcoal background with
+        // material.window_canvas (+0.000 lift) per card-glass §3.2 so wallpaper
+        // transmits through the thumbnail grid area.
+        let canvas_bg = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), theme);
+        fill(buf, (0, 0, w, h), canvas_bg);
         let mut content = vec![];
         let grid = self.section == Section::Library || (self.section == Section::Albums && self.active_album.is_some()) || matches!(self.section, Section::Favourites | Section::Deleted | Section::Imports);
         if self.albums_view() {

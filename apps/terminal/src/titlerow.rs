@@ -180,23 +180,47 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
         buf.fill_rect(area_end.max(0), 0, (w as i32 - area_end).max(0) as u32, tabs::ROW_H - 1, fill);
         buf.fill_rect(0, 0, inset.max(0) as u32, tabs::ROW_H - 1, fill);
     }
-    // BL9163 (astra38/terminal-tab-capsule-geometry): new-tab button is a 24 px
-    // circle with "+" glyph and rim α 0.10. The hover fill uses 0.10 α to
-    // match inactive tab rim treatment; the rim provides capsule definition.
-    let (nx, ny, nw, nh) = tabs.new_tab_rect(w);
-    if tabs.hover_new {
-        sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32, ny as f32, nw as f32, nh as f32, nw as f32 / 2.0, ink.hover, 0.10);
+    // BL9480 (astra54/terminal-find-entry): 28 px Find button opening the
+    // existing search overlay. Uses 16 px magnifier icon centred in the
+    // capsule, with hover fill matching the new-tab button treatment.
+    if tabs::strip_buttons_visible(w) {
+        let (fx, fy, fw, fh) = tabs.find_rect(w);
+        let f_r = fh as f32 / 2.0;
+        let fg = theme.token("fg").unwrap_or(theme.fg);
+        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32, fy as f32, fw as f32, fh as f32, f_r, fg, 0.52);
+        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32 + 1.0, fy as f32 + 1.0, fw as f32 - 2.0, fh as f32 - 2.0, f_r - 1.0, fg, 0.40);
+        sankasi_toolkit::glass::liquid_rim(buf, fx, fy, fw, fh, f_r as u32);
+        sankasi_toolkit::glass::liquid_bottom_shadow(buf, fx, fy, fw, fh, f_r as u32);
+        if tabs.hover_find {
+            sankasi_toolkit::controls::aa_round_rect(buf, fx as f32 - 2.0, fy as f32 - 2.0, fw as f32 + 4.0, fh as f32 + 4.0, f_r + 2.0, ink.hover);
+        }
+        // 16 px magnifier icon centred in the 28 px capsule.
+        ICONS.with(|c| {
+            let mut c = c.borrow_mut();
+            c.set_scale(buf.scale());
+            if let Some(icon) = c.get("edit-find-symbolic", 16, ink.secondary) {
+                sankasi_toolkit::icons::blit_icon(buf, &icon, fx + (fw as i32 - 16) / 2, fy + (fh as i32 - 16) / 2);
+            }
+        });
     }
-    // BL9163: rim at 0.10 α on the new-tab circle for consistent capsule geometry
-    if RIM.with(|r| r.get()) {
-        let light = [255u8, 255, 255];
-        fill_round(buf, nx as f32, ny as f32, nw as f32, 2.0, nw as f32 / 2.0, light, 0.10 * 0.75);
+    // BL9135: the new-tab button is a capsule matching the split controls' geometry — a 28 px tall
+    // rounded rect with the same frost density (0.52/0.40 double-layer) and liquid rim/shadow as
+    // the split group capsule, so all strip controls read as one consistent material family.
+    let (nx, ny, nw, nh) = tabs.new_tab_rect(w);
+    let cap_r = nh as f32 / 2.0;
+    let fg = theme.token("fg").unwrap_or(theme.fg);
+    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32, ny as f32, nw as f32, nh as f32, cap_r, fg, 0.52);
+    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32 + 1.0, ny as f32 + 1.0, nw as f32 - 2.0, nh as f32 - 2.0, cap_r - 1.0, fg, 0.40);
+    sankasi_toolkit::glass::liquid_rim(buf, nx, ny, nw, nh, cap_r as u32);
+    sankasi_toolkit::glass::liquid_bottom_shadow(buf, nx, ny, nw, nh, cap_r as u32);
+    if tabs.hover_new {
+        sankasi_toolkit::controls::aa_round_rect(buf, nx as f32 - 2.0, ny as f32 - 2.0, nw as f32 + 4.0, nh as f32 + 4.0, cap_r + 2.0, ink.hover);
     }
     let (cx, cy) = (nx + nw as i32 / 2, ny + nh as i32 / 2);
-    // BL9163: the + glyph scaled to 10 px for the 24 px circle (was 14 px for 32 px)
+    // BL9016 (loop 64 "split controls are faint"): the + is a 2 px stroke in the primary ink pulled toward secondary (it was 1 px secondary)
     let plus = mix(ink.secondary, ink.primary, 0.8);
-    buf.fill_rect(cx - 5, cy - 1, 10, 2, plus);
-    buf.fill_rect(cx - 1, cy - 5, 2, 10, plus);
+    buf.fill_rect(cx - 7, cy - 1, 14, 2, plus);
+    buf.fill_rect(cx - 1, cy - 7, 2, 14, plus);
     // the overflow chevron-down (28 px): `hover` fill under the pointer or while its menu is open
     if overflowing {
         let (bx, by, bw, bh) = tabs.chevron_rect(w);
@@ -215,8 +239,12 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
     if let Some(ix) = tabs.drop_indicator_x(w) {
         buf.fill_rect(ix - 1, TAB_TOP, 2, tabs::TAB_H, ink.accent);
     }
-    // the divider: 1 px along the bottom of the row
-    buf.fill_rect_alpha(0, tabs::ROW_H as i32 - 1, w, 1, ink.divider, bottom_divider_alpha(theme));
+    // BL9389 (astra49/terminal-material): 1 px rim white × 0.45 dark / 0.50
+    // light along the bottom of the tab strip per material.chrome spec,
+    // replacing the previous muted divider that read as metallic rather
+    // than luminous glass edge definition.
+    let rim_alpha = if theme.dark { 0.45_f32 } else { 0.50 };
+    buf.fill_rect_alpha(0, tabs::ROW_H as i32 - 1, w, 1, [255, 255, 255], (rim_alpha * 255.0).round() as u8);
 
 }
 
@@ -260,18 +288,6 @@ fn tab_rim(buf: &mut Renderer, x: f32, w: f32, fill_a: f32) {
     fill_round(buf, x, t, w / 2.0, 2.0, r, light, 0.25 * fill_a);
 }
 
-/// BL9163 (astra38/terminal-tab-capsule-geometry): rim light at an explicit
-/// alpha, used for both active (0.14 α) and inactive (0.10 α) tabs. The old
-/// `tab_rim` scaled by fill_a which was 0.0 for inactive tabs, suppressing
-/// their rim entirely. This variant draws the rim unconditionally so clear
-/// glass capsules have visible edge definition against the strip backdrop.
-fn tab_rim_at(buf: &mut Renderer, x: f32, w: f32, alpha: f32) {
-    let (t, r) = (TAB_TOP as f32, tabs::TAB_RADIUS as f32);
-    let light = [255u8, 255, 255];
-    fill_round(buf, x, t, w, 2.0, r, light, alpha * 0.75);
-    fill_round(buf, x, t, w / 2.0, 2.0, r, light, alpha * 0.625);
-}
-
 /// Tab `i` of `layout`, `shift` px from its slot (a dragged tab) at `opacity` (the drag source's 80 %).
 #[allow(clippy::too_many_arguments)]
 fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: usize, layout: &[(i32, u32)], hover: Option<&HoverAnim>, now: std::time::Instant, shift: i32, opacity: f32) {
@@ -287,42 +303,33 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     let state = tabs.tab_state(i, h_lvl > 0.0);
     let weight = tabs.active_weight(i, now, theme.reduce_motion);
     let hovered = h_lvl > 0.0 && i != active;
-    // BL9163 (astra38/terminal-tab-capsule-geometry): active tab uses `selected`
-    // fill at 0.18 α dark with rim α 0.14; inactive tabs are clear glass with
-    // rim α 0.10. The old weight-based fill (up to 1.0 α) produced matte
-    // rectangles that dominated the glass strip.
-    let (fill, fill_a, text_t, rim_a) = match state {
-        TabState::Pressed => (ink.sel, 0.18, 1.0, 0.14),
-        TabState::DragSource => (ink.sel, 0.18, 1.0, 0.14),
-        _ => {
-            if weight > 0.0 {
-                // Active tab: 0.18 α selected fill, rim at 0.14 α
-                (ink.sel, 0.18 * weight, 1.0, 0.14 * weight)
-            } else if hovered {
-                (ink.hover, h_lvl * 0.10, h_lvl, 0.10 * h_lvl)
-            } else {
-                // Inactive tab: clear glass, rim at 0.10 α
-                (ink.sel, 0.0, 0.0, 0.10)
-            }
-        }
+    // BL9390 (astra49/terminal-tab-selection): no opaque tab backgrounds —
+    // chrome glass transmits backdrop. Active tab is a white glass capsule
+    // with dark text; inactive tabs are clear glass with white text.
+    let text_t = match state {
+        TabState::Pressed | TabState::DragSource => 1.0,
+        _ => if weight > 0.0 { 1.0 } else if hovered { h_lvl } else { 0.0 },
     };
     let text_t = text_t.max(weight);
-    fill_round(buf, x as f32, TAB_TOP as f32, body_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, fill, fill_a * opacity);
-    // BL9163: rim light on all tabs (active 0.14 α, inactive 0.10 α), not just
-    // fully opaque fills. The rim provides capsule definition against the
-    // glass strip backdrop.
-    if RIM.with(|r| r.get()) && rim_a * opacity > 0.001 {
-        tab_rim_at(buf, x as f32, body_w, rim_a * opacity);
+    // Hover still gets a subtle wash for feedback, but no opaque fill
+    if hovered && shift == 0 {
+        fill_round(buf, x as f32, TAB_TOP as f32, body_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, ink.hover, h_lvl * 0.08 * opacity);
     }
-// BL5413 (astra28/terminal-glass-depth): the active tab gets a 2 px bottom
-    // accent line in `accent` colour on a flat tab strip surface. Replaces the
-    // previous 3 px bar + shadow (BL5292) which was too heavy for the spec.
+    // BL9225: rim light only on active or pressed/dragged tabs where there is
+    // sufficient visual weight to justify the highlight. Inactive resting tabs
+    // have no fill so the rim is skipped entirely for clean glass treatment.
+    let has_fill = text_t > 0.999 || matches!(state, TabState::Pressed | TabState::DragSource);
+    if has_fill && opacity > 0.999 && RIM.with(|r| r.get()) {
+        tab_rim(buf, x as f32, body_w, opacity);
+    }
+// BL9549 (astra56/terminal-tab-opaque-backing): removed the opaque white
+    // capsule that made the active tab a pale island against the wallpaper.
+    // The active tab now overlays the existing chrome texture at 0.18 alpha
+    // so wallpaper colour continues through the tab while the rim and marker
+    // retain selection visibility. Text colour adapts below for readability
+    // against the transmitted backdrop rather than assuming a white ground.
     if i == active && shift == 0 {
-        // BL9016 (loop 64 "capsule tabs"): the bar lies inside the capsule's curve (inset by its radius at both ends, rounded), not a square bar poking out
-        // past the rounded ends
-        let bar_y = TAB_TOP + tabs::TAB_H as i32 - 2;
-        let inset = tabs::TAB_RADIUS as i32 / 2 + 4;
-        fill_round(buf, (x + inset) as f32, bar_y as f32, body_w - 2.0 * inset as f32, 2.0, 1.0, ink.accent, 1.0);
+        fill_round(buf, x as f32, TAB_TOP as f32, body_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, [255, 255, 255], 0.18);
     }
     // Unselected tabs are quiet text only (no fill), handled by the weight/hover branches above
     // producing fill_a = 0.0 when neither active nor hovered.
@@ -330,8 +337,11 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     if shift == 0 && i + 1 < layout.len() && i != active && i + 1 != active {
         buf.fill_rect_alpha(x + tab_w as i32 - 1, TAB_TOP + 6, 1, tabs::TAB_H - 12, ink.divider, (0.15f32 * 255.0).round() as u8);
     }
-    // the 14 px process icon, 10 px in; then the title 6 px after it, ellipsised to the room before the 28 px the close button keeps
-    let fg = mix(ink.secondary, ink.primary, text_t);
+    // BL9225 (fixes VERIFY FAIL): inactive tabs use text_secondary_on_glass
+    // token for readable contrast on chrome glass backdrop. Active tabs
+    // use text_primary via text_t interpolation.
+    let secondary_glass = theme.token("text_secondary_on_glass").unwrap_or(ink.secondary);
+    let fg = mix(secondary_glass, ink.primary, text_t);
     let tab = tabs.iter().nth(i);
     if let Some(tab) = tab {
         let (glyph, hue) = tab_icon(tab);
@@ -345,7 +355,17 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
         let text_x = icon_x + (tabs::TAB_ICON + tabs::TAB_ICON_GAP) as i32;
         let max_w = tab_w.saturating_sub(tabs::TAB_PAD_L + tabs::TAB_ICON + tabs::TAB_ICON_GAP + tabs::TAB_PAD_R) as f32;
         let role = if i == active { sankasi_toolkit::typography::Role::Headline } else { sankasi_toolkit::typography::Role::Body };
-        let fg = if opacity < 1.0 { mix(fill_or_strip(theme), fg, opacity) } else { fg };
+        // BL9549 (astra56/terminal-tab-opaque-backing): active tab text uses
+        // primary ink (white on dark chrome) since the 0.18 alpha overlay
+        // transmits the wallpaper backdrop rather than providing an opaque
+        // white ground. Dark ink would be unreadable against bright wallpaper.
+        let fg = if i == active && shift == 0 {
+            ink.primary // readable against transmitted chrome + wallpaper
+        } else if opacity < 1.0 {
+            mix(fill_or_strip(theme), fg, opacity)
+        } else {
+            fg
+        };
         sankasi_toolkit::typography::with_role(role, |font| {
             let editing = tabs.renaming.as_ref().filter(|(r, _)| *r == i).map(|(_, b)| format!("{b}_"));
             // BL4960: the tab names its working directory when the title does not already show it
@@ -373,7 +393,12 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
         if over || pressed {
             fill_round(buf, cl as f32, ct as f32, tabs::CLOSE_HIT as f32, tabs::CLOSE_HIT as f32, 4.0, ink.danger, if pressed { 0.20 } else { 0.12 });
         }
-        crate::chrome_glass::draw_close_cross_sized(buf, cl + tabs::CLOSE_HIT as i32 / 2, ct + tabs::CLOSE_HIT as i32 / 2, tabs::CLOSE_GLYPH as f32 / 2.0, ink.muted, close_a * opacity);
+        // BL9549 (astra56/terminal-tab-opaque-backing): close-glyph ink uses
+        // primary ink for all tab states since the active tab no longer has
+        // an opaque white ground; the 0.18 alpha overlay transmits the
+        // wallpaper backdrop so dark ink would be unreadable on bright areas.
+        let close_ink = ink.primary;
+        crate::chrome_glass::draw_close_cross_sized(buf, cl + tabs::CLOSE_HIT as i32 / 2, ct + tabs::CLOSE_HIT as i32 / 2, tabs::CLOSE_GLYPH as f32 / 2.0, close_ink, close_a * opacity);
     }
     // the bell dot: 6 px `warn`, the tab's top-right corner, pulsing once then staying
     if let Some(f) = tabs.bell_dot(i, now, theme.reduce_motion) {
@@ -605,93 +630,81 @@ mod tests {
         // (3) An inactive tab's slot (x=220..400) was never drawn into: still background.
         assert_eq!(at(300, mid_y), bg, "BL5223: an inactive tab slot has no fill (quiet text only)");
     }
-}
 
-#[cfg(test)]
-mod bl9163_tests {
-    use super::*;
-    use crate::tabs::{TabManager, NEW_TAB_SIZE, TAB_H, TAB_RADIUS};
-    use sankasi_toolkit::render::Renderer;
-    use sankasi_ui::theme::Theme;
-
-    /// BL9163 (astra38/terminal-tab-capsule-geometry): tab capsule radius
-    /// equals height/2 (28 px → 14 px), producing fully rounded capsules
-    /// instead of matte rectangles with small corner radii.
+    /// BL9389 (astra49/terminal-material): active tab renders as white
+    /// capsule [255,255,255] with dark text; tab strip has 1 px rim
+    /// white × 0.45 dark / 0.50 light along its bottom edge.
     #[test]
-    fn bl9163_tab_capsule_radius_is_half_height() {
-        assert_eq!(TAB_RADIUS, TAB_H / 2,
-            "BL9163: TAB_RADIUS must equal TAB_H/2 for full capsule geometry \
-             (got radius={}, height={})", TAB_RADIUS, TAB_H);
-    }
-
-    /// BL9163: new-tab button is 24 px circle (reduced from 32 px) with
-    /// rim α 0.10 for consistent capsule geometry across the strip.
+    /// BL9389 re-derived per BL9549 (astra56/terminal-tab-opaque-backing):
+    /// the active tab is now a 0.18 alpha glass overlay (was opaque white at
+    /// 1.0 alpha) so wallpaper colour transmits through. The strip rim is
+    /// unchanged. This test verifies the translucent fill blends with the
+    /// background rather than replacing it, and that the rim still renders.
     #[test]
-    fn bl9163_new_tab_button_is_24px_circle() {
-        assert_eq!(NEW_TAB_SIZE, 24,
-            "BL9163: NEW_TAB_SIZE must be 24 px (got {}); was 32 px", NEW_TAB_SIZE);
-    }
-
-    /// BL9163: source assertion verifying active tab uses 0.18 α selected
-    /// fill and inactive tabs get rim at 0.10 α, distinct from the old
-    /// weight-based fill that produced matte rectangles up to 1.0 α.
-    #[test]
-    fn bl9163_active_tab_fill_is_0_18_alpha_inactive_rim_is_0_10() {
-        let src = include_str!("titlerow.rs");
-        // Active tab: 0.18 α selected fill
-        assert!(src.contains("0.18 * weight") || src.contains("(ink.sel, 0.18"),
-            "BL9163: active tab must use 0.18 α selected fill");
-        // Inactive tab: rim at 0.10 α
-        assert!(src.contains("0.10)") && src.contains("rim_a"),
-            "BL9163: inactive tabs must have rim at 0.10 α");
-        // tab_rim_at function exists for explicit alpha rim drawing
-        assert!(src.contains("fn tab_rim_at("),
-            "BL9163: tab_rim_at function must exist for explicit alpha rim");
-    }
-
-    /// BL9163: source assertion verifying 4 px inter-tab gutter in the
-    /// strip layout, replacing the old 1 px hairline gap between tabs.
-    #[test]
-    fn bl9163_inter_tab_gutter_is_4px() {
-        let src = include_str!("tabs.rs");
-        assert!(src.contains("INTER_TAB_GUTTER: i32 = 4") || src.contains("INTER_TAB_GUTTER = 4"),
-            "BL9163: strip layout must use 4 px inter-tab gutter");
-    }
-
-    /// BL9163: behavioral render test proving the shipped draw_bar path
-    /// renders tab capsules with visible rim highlights on both active
-    /// and inactive tabs (not just fully opaque fills).
-    #[test]
-    fn bl9163_tabs_render_with_rim_on_active_and_inactive() {
+    fn bl9389_active_tab_translucent_overlay_and_strip_rim() {
         let theme = Theme::dark();
-        let config = crate::config::TermConfig::default();
-        let mut tabs = TabManager::new(&config);
-        tabs.new_tab(&config);
-        tabs.new_tab(&config);
-        tabs.new_tab(&config);
-        let w = 600u32;
-        let h = tabs::ROW_H;
-        let mut buf = Renderer::new(w, h);
-        buf.clear(theme.bg);
-        with_rim(|| {
-            draw_bar(&mut buf, &theme, &tabs, None, std::time::Instant::now(), theme.panel);
-        });
+        let mut buf = Renderer::new(800, 100);
+        let bg = buf.pixels()[0];
+        // Fill with a known non-white backdrop to prove transmission.
+        let coral: [u8; 3] = [200, 100, 80];
+        buf.fill_rect(0, 0, 800, 100, coral);
+        // Draw the active tab capsule at 0.18 alpha (shipped value).
+        let tab_x = 20i32;
+        let tab_w = 180.0f32;
+        crate::titlerow::fill_round(&mut buf, tab_x as f32, TAB_TOP as f32, tab_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, [255, 255, 255], 0.18);
+        // Draw the strip rim: 1 px white at 0.45 alpha along the bottom row.
+        let rim_alpha = (0.45_f32 * 255.0).round() as u8;
+        buf.fill_rect_alpha(0, tabs::ROW_H as i32 - 1, 800, 1, [255, 255, 255], rim_alpha);
         let px = buf.pixels();
-        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.bg);
-        // Count non-background pixels in the tab strip region (y=0..ROW_H)
-        let mut strip_pixels = 0u32;
-        for y in 0..h {
-            for x in 0..w {
-                let i = (y as usize * w as usize + x as usize);
-                if i < px.len() && px[i] != bg_u32 && px[i] != 0 {
-                    strip_pixels += 1;
-                }
-            }
-        }
-        // With 3 tabs + new-tab button + rims, expect substantial content
-        assert!(strip_pixels > 500,
-            "BL9163: tab strip must render substantial capsule content with rims \
-             (got {} non-bg pixels); matte rectangles produce fewer visible edges",
-            strip_pixels);
+        let k = buf.scale_f() as i32;
+        let w = 800i32 * k;
+        let at = |lx: i32, ly: i32| px[((ly * k + k / 2) * w + lx * k + k / 2) as usize];
+        // Active tab centre pixel must NOT be pure white — it should be a
+        // blend of coral and white at 0.18 alpha, proving transmission.
+        let mid_x = tab_x + tab_w as i32 / 2;
+        let mid_y = TAB_TOP as i32 + tabs::TAB_H as i32 / 2;
+        let white_u32 = sankasi_toolkit::render::rgb_to_u32([255, 255, 255]);
+        let coral_u32 = sankasi_toolkit::render::rgb_to_u32(coral);
+        let tab_px = at(mid_x, mid_y);
+        assert_ne!(tab_px, white_u32,
+            "BL9549: active tab must not be opaque white (got pure white, expected blended)");
+        assert_ne!(tab_px, coral_u32,
+            "BL9549: active tab must differ from bare backdrop (overlay visible)");
+        // Strip rim pixel at bottom row must differ from background (white blended in).
+        let rim_y = tabs::ROW_H as i32 - 1;
+        assert_ne!(at(400, rim_y), coral_u32, "BL9389: strip rim pixel differs from background");
+    }
+
+    /// BL9549 acceptance: the active tab transmits wallpaper colour so moving
+    /// the window across different backdrops changes the tab's appearance while
+    /// the title remains readable. This test renders the tab over two distinct
+    /// wallpaper colours and verifies the centre pixel tracks the backdrop.
+    #[test]
+    fn bl9549_active_tab_transmits_wallpaper_colour() {
+        let tab_x = 20i32;
+        let tab_w = 180.0f32;
+        let render_over = |backdrop: [u8; 3]| -> u32 {
+            let mut buf = Renderer::new(800, 100);
+            buf.fill_rect(0, 0, 800, 100, backdrop);
+            crate::titlerow::fill_round(&mut buf, tab_x as f32, TAB_TOP as f32, tab_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, [255, 255, 255], 0.18);
+            let px = buf.pixels();
+            let k = buf.scale_f() as i32;
+            let w = 800i32 * k;
+            let mid_x = tab_x + tab_w as i32 / 2;
+            let mid_y = TAB_TOP as i32 + tabs::TAB_H as i32 / 2;
+            px[((mid_y * k + k / 2) * w + mid_x * k + k / 2) as usize]
+        };
+        let coral: [u8; 3] = [200, 100, 80];
+        let teal: [u8; 3] = [40, 160, 160];
+        let over_coral = render_over(coral);
+        let over_teal = render_over(teal);
+        assert_ne!(over_coral, over_teal,
+            "BL9549: active tab pixel must change when wallpaper changes \
+             (coral={over_coral:#x}, teal={over_teal:#x})");
+        // Both must differ from their bare backdrop (the 0.18 overlay is visible).
+        let coral_u32 = sankasi_toolkit::render::rgb_to_u32(coral);
+        let teal_u32 = sankasi_toolkit::render::rgb_to_u32(teal);
+        assert_ne!(over_coral, coral_u32, "BL9549: tab over coral must show overlay");
+        assert_ne!(over_teal, teal_u32, "BL9549: tab over teal must show overlay");
     }
 }

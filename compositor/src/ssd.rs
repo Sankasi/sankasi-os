@@ -95,9 +95,15 @@ pub fn content_radius(ws: &WindowState) -> u32 {
 }
 
 /// The corner radii the client's buffer is cut to, logical pixels: (top, bottom). Under a title bar it has no top ones.
+/// BL9651 (owner PC5): clip every toplevel surface to the window radius so
+/// sharp square corners never show inside rounded app windows. Previously,
+/// chrome windows returned top radius 0, leaving the top-left and top-right
+/// corners of the client surface unclipped despite the SSD drawing rounded
+/// corners above them. Now both top and bottom always use content_radius so
+/// save_corners/restore_corners masks all four corners with AA edges.
 pub fn client_radii(ws: &WindowState) -> (u32, u32) {
     let r = content_radius(ws);
-    (if ws.chrome { 0 } else { r }, r)
+    (r, r)
 }
 
 /// The window with its border: the box of the corner radius and of the shadow. The frame itself when no border is
@@ -1961,3 +1967,7 @@ mod bl2386_tests;
 #[path = "ssd_bl3403_tests.rs"]
 mod bl3403_tests;
 
+
+#[cfg(test)]
+#[path = "ssd_bl9651_tests.rs"]
+mod bl9651_tests;

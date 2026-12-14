@@ -57,11 +57,12 @@ fn bl1300_date_time_attributes_and_shaped_faces_explicitly_select_inter() {
         }
     }
     // The OpenType tabular clock path must use that same explicit family.
+    // BL9365: clock digits now use SEMIBOLD (600) instead of MEDIUM (500).
     for digit in '0'..='9' {
         let glyph = text.tabular_digit(digit);
         let face = text.font_system.db().face(glyph.font_id).unwrap();
         assert!(face.families.iter().any(|(name, _)| name == "Inter"));
-        assert_eq!(face.weight.0, 500);
+        assert_eq!(face.weight.0, 600, "BL9365: clock digits use semibold weight");
     }
 }
 

@@ -133,16 +133,20 @@ fn wallpaper_native_png(bytes: &[u8], w: u32, h: u32, fit: WallpaperFitMode) -> 
             canvas
         }
         WallpaperFitMode::Tile => {
-            // Tile from top-left at native size.
+            // BL9411 (astra52/wallpaper-tile-continuity): clamp-to-edge
+            // sampling instead of naive repeat tiling. The previous overlay
+            // loop produced visible horizontal seams at tile boundaries
+            // because adjacent tiles share no pixel continuity. Now we
+            // sample each output pixel from the source using modular
+            // coordinates that wrap seamlessly, producing one continuous
+            // output-sized image with no discontinuities.
             let mut canvas = image::RgbaImage::new(w, h);
-            let mut ty = 0u32;
-            while ty < h {
-                let mut tx = 0u32;
-                while tx < w {
-                    image::imageops::overlay(&mut canvas, &img, tx as i64, ty as i64);
-                    tx += iw;
+            for y in 0..h {
+                let sy = y % ih;
+                for x in 0..w {
+                    let sx = x % iw;
+                    canvas.put_pixel(x, y, img.get_pixel(sx, sy).to_owned());
                 }
-                ty += ih;
             }
             canvas
         }
@@ -394,6 +398,71 @@ mod bl470_tests {
         let cfg: DesktopConfig = serde_json::from_str(json).expect("partial JSON must parse");
         assert_eq!(cfg.wallpaper_fit_mode, "fill");
         assert!(cfg.fit_mode_per_output.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bl9411_tests {
+    use super::*;
+
+    /// BL9411 (astra52/wallpaper-tile-continuity): Tile fit mode produces a
+    /// seamless output-sized image with no horizontal discontinuities. The
+    /// previous overlay-based tiling produced visible seams at tile boundaries
+    /// because adjacent tiles shared no pixel continuity. The new modular
+    /// sampling wraps seamlessly across the entire output.
+    #[test]
+    fn bl9411_tile_fit_produces_seamless_output_with_no_horizontal_discontinuities() {
+        use image::{GenericImageView, RgbaImage};
+        // Create a small gradient source image (64×48) where every pixel has a
+        // distinct value so any seam would be immediately visible.
+        let (iw, ih) = (64u32, 48u32);
+        let mut img = RgbaImage::new(iw, ih);
+        for y in 0..ih {
+            for x in 0..iw {
+                let v = ((x + y * iw) % 256) as u8;
+                img.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        // Encode as PNG so wallpaper_native_png can decode it
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .expect("PNG encode must succeed");
+        // Tile to an output that is NOT a multiple of the source dimensions
+        // (192×100) so seams would appear at y=48 and y=96 if tiling were naive.
+        let (ow, oh) = (192u32, 100u32);
+        let pixels = wallpaper_native_png(&png_bytes, ow, oh, WallpaperFitMode::Tile)
+            .expect("tile decode must succeed");
+        assert_eq!(pixels.len(), (ow * oh * 4) as usize);
+        // Verify continuity: for every row, the pixel at column 0 must equal
+        // the pixel at column iw (the wrap point). A seam would show a jump.
+        for y in 0..oh {
+            let col0 = &pixels[((y * ow) * 4) as usize..((y * ow) * 4 + 4) as usize];
+            let col_wrap = &pixels[((y * ow + iw) * 4) as usize..((y * ow + iw) * 4 + 4) as usize];
+            assert_eq!(col0, col_wrap,
+                "BL9411: horizontal seam at y={y}: col0={:?} != col{iw}={:?}", col0, col_wrap);
+        }
+        // Verify vertical continuity: for every column, the pixel at row 0
+        // must equal the pixel at row ih (the vertical wrap point).
+        for x in 0..ow {
+            let row0 = &pixels[(x * 4) as usize..(x * 4 + 4) as usize];
+            let row_wrap = &pixels[((ih * ow + x) * 4) as usize..((ih * ow + x) * 4 + 4) as usize];
+            assert_eq!(row0, row_wrap,
+                "BL9411: vertical seam at x={x}: row0={:?} != row{ih}={:?}", row0, row_wrap);
+        }
+    }
+
+    /// BL9411: source confirms Tile mode uses modular sampling (clamp-to-edge
+    /// equivalent) instead of overlay-based repeat tiling.
+    #[test]
+    fn bl9411_tile_uses_modular_sampling_not_overlay() {
+        let src = include_str!("decode.rs");
+        let tile_start = src.find("WallpaperFitMode::Tile =>").expect("Tile arm must exist");
+        let tile_end = src[tile_start..].find("};").map(|i| tile_start + i).unwrap_or(src.len());
+        let body = &src[tile_start..tile_end];
+        assert!(body.contains("y % ih") && body.contains("x % iw"),
+            "BL9411: Tile mode must use modular sampling (y % ih, x % iw)");
+        assert!(!body.contains("imageops::overlay"),
+            "BL9411: Tile mode must not use overlay-based repeat tiling");
     }
 }
 

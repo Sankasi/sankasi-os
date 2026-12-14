@@ -12,7 +12,8 @@ fn state() -> SoundState {
         outputs: vec![SoundDevice { id: "out".into(), name: "Speakers".into(), is_default: true, direction: crate::sound::SoundDirection::Output , latency_ms: 0, sample_rate: 0, port_type: crate::sound::PortType::Unknown}],
         inputs: vec![SoundDevice { id: "in".into(), name: "Microphone".into(), is_default: true, direction: crate::sound::SoundDirection::Input , latency_ms: 0, sample_rate: 0, port_type: crate::sound::PortType::Unknown}],
         input_level: 70,
-        app_volumes: vec![AppVolume { id: "7".into(), app_name: "Music".into(), volume_percent: 40, muted: false }],
+        app_volumes: vec![AppVolume { id: "7".into(), app_name: "Music".into(), volume_percent: 40, muted: false, icon_name: String::new() }],
+    discovering: false,
     }
 }
 

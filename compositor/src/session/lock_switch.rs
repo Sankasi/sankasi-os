@@ -31,6 +31,10 @@ pub const AVATAR_EXTRA: f32 = 28.0;
 pub const UNLOCK_BOTTOM: f32 = 238.0;
 /// The bottom of the error line (it starts at 240, 18 px line box).
 pub const ERROR_BOTTOM: f32 = UNLOCK_BOTTOM;
+/// BL9272: the password capsule's bottom (relative to the card top): Switch User stands GAP_ABOVE under it when no status line shows.
+pub const CAPSULE_BOTTOM: f32 = FIELD_TOP + FIELD_H;
+/// BL9272: the one gap between the action capsules (Switch User, Log Out) in the auth column.
+pub const ACTION_GAP: f32 = 16.0;
 /// The card's bottom without the button, and the glass card's top is this far above `card_top`.
 // BL5307: reduced from 302 to 260 to eliminate excessive empty vertical space
 // in the lock card. The previous value left ~40 px of unused space below the
@@ -159,7 +163,9 @@ pub fn clock_clearance_met(h: u32, k: f32) -> bool {
 pub fn layout(_w: u32, h: u32, k: f32, has_error: bool) -> Layout {
     let (k, cy) = geometry(h, k);
     let card_top = cy - 40.0 * k;
-    let last = if has_error { ERROR_BOTTOM } else { UNLOCK_BOTTOM };
+    // BL9272 (loop 80: "scattered capsules"): the status line's band is reserved only while a status line shows. Kept empty it left Switch
+    // User 50 px under the capsule while Log Out stood 16 px under Switch User; now the column keeps one 16 px rhythm.
+    let last = if has_error { ERROR_BOTTOM } else { CAPSULE_BOTTOM };
     let top = (last + GAP_ABOVE) * k;
     let bottom = top + H * k;
     let card_bottom = (CARD_BOTTOM * k).max(bottom + BOTTOM_MARGIN * k);

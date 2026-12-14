@@ -122,6 +122,45 @@ if [ -f "$CONTROL" ]; then
  fi
 fi
 
+# --- BL9540 (boot/silent-splash): verify GRUB cmdline suppresses all console text ---
+GRUB_CFG="$REPO_ROOT/image/grub/default-grub.d/90-sankasi.cfg"
+if [ -f "$GRUB_CFG" ]; then
+ for _bl9540_opt in quiet splash loglevel=3 rd.udev.log_level=3 systemd.show_status=false vt.global_cursor_default=0; do
+ if ! grep -q "$_bl9540_opt" "$GRUB_CFG"; then
+ echo "FAIL: BL9540 GRUB cmdline missing $_bl9540_opt" >&2
+ ERRORS=$((ERRORS + 1))
+ else
+ echo " OK: BL9540 GRUB cmdline has $_bl9540_opt"
+ fi
+ done
+else
+ echo "FAIL: BL9540 GRUB config not found at $GRUB_CFG" >&2
+ ERRORS=$((ERRORS + 1))
+fi
+
+# --- BL9540: verify Plymouth theme is set as default in postinst ---
+if [ -f "$POSTINST" ] && ! grep -q 'plymouth-set-default-theme.*sankasi' "$POSTINST"; then
+ echo "FAIL: BL9540 postinst must set sankasi as default Plymouth theme" >&2
+ ERRORS=$((ERRORS + 1))
+fi
+
+# --- BL9540: verify greetd does not wait on plymouth-quit-wait (text flash prevention) ---
+GREETD_DROPIN="$REPO_ROOT/image/systemd-dropin/greetd.service"
+if [ -f "$GREETD_DROPIN" ]; then
+ if grep -q 'plymouth-quit-wait' "$GREETD_DROPIN"; then
+ echo "FAIL: BL9540 greetd.service must NOT order after plymouth-quit-wait (causes text flash)" >&2
+ ERRORS=$((ERRORS + 1))
+ else
+ echo " OK: BL9540 greetd does not wait on plymouth-quit-wait"
+ fi
+ if ! grep -q 'plymouth-start.service' "$GREETD_DROPIN"; then
+ echo "FAIL: BL9540 greetd.service must order after plymouth-start.service" >&2
+ ERRORS=$((ERRORS + 1))
+ else
+ echo " OK: BL9540 greetd orders after plymouth-start"
+ fi
+fi
+
 if [ "$ERRORS" -gt 0 ]; then
  echo ""
  echo "FAIL: $ERRORS error(s) found" >&2

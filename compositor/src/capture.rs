@@ -308,6 +308,9 @@ pub struct Capture {
     pub area_capture: bool,
     /// BL861: the floating thumbnail of the last screenshot the toolbar took
     pub thumb: Option<Thumb>,
+    /// BL9649: Win+PrtScn instant capture — save to ~/Pictures/Screenshots and
+    /// copy to clipboard as image/png immediately, without opening the toolbar.
+    pub instant_save_and_copy: bool,
     /// BL861: a press on the thumbnail, for `CaptureServer::poll`
     pub thumb_action: Option<ThumbAction>,
     /// BL865: the drag in progress, for the drag image (set by the main loop from the Wayland server)
@@ -2348,6 +2351,16 @@ impl CaptureServer {
                     state.wayland_dirty = true;
                 }
                 (_, None) => self.shoot(state, now),
+            }
+        }
+        // BL9649: Win+PrtScn instant full-screen capture — save to
+        // ~/Pictures/Screenshots and copy to clipboard as image/png
+        // immediately, with thumbnail toast. No toolbar, no region select.
+        if std::mem::take(&mut state.capture.instant_save_and_copy) {
+            if blocked(state).is_none() && self.home.is_some() && self.rec.is_none() {
+                tracing::info!("capture: BL9649 Win+PrtScn instant save+copy");
+                state.capture.selected_mode = CaptureMode::Full;
+                self.shoot(state, now);
             }
         }
         // BL860: Super+Shift+S opens the person's toolbar, or closes it when it is open

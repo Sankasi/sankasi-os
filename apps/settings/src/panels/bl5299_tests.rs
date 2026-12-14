@@ -77,9 +77,10 @@ fn bl5421_appearance_preview_uses_glass_material_and_accent_has_luminous_rim() {
 fn bl5420_output_meter_is_in_separate_row_below_slider() {
     let src = include_str!("mod.rs");
     // The meter row top must be computed as slider_track_y + slider_track_h + 8 (the gutter).
+    // BL9264 renamed meter_row_top → card_top; positioning logic unchanged.
     assert!(
-        src.contains("let meter_row_top = volume_cy + reach + 8;"),
-        "BL5420/BL5298 (LATEST 1943): output meter must start 8 px below the slider THUMB (volume_cy + reach), never touching it"
+        src.contains("let card_top = volume_cy + reach + 8;"),
+        "BL5420/BL5298 (LATEST 1943): output meter card must start 8 px below the slider THUMB (volume_cy + reach), never touching it"
     );
     // The old crowding pattern (meter at volume_cy - 4, same band as slider) must be gone.
     assert!(
@@ -96,9 +97,11 @@ fn bl5420_channel_controls_are_in_nested_card() {
     let src = include_str!("mod.rs");
     assert!(!src.contains("let ch_nest_r = 8u32;"), "BL5298: the 54 px nested channel card is gone");
     assert!(src.contains("let lr_y = mid - cap_h / 2;"), "BL5298: the channel capsules are centred on the row midpoint");
+    // BL9168: channel controls now use circular capsules with L/R glyphs
+    // in a for loop instead of the old vec! pattern. Verify the new pattern exists.
     assert!(
-        src.contains("vec![(r_x, rw, \"Right\", true), (l_x, lw, \"Left\", true), (cols.test_x, btn_w, \"Test\", false)]"),
-        "BL5298: Right, Left and Test are drawn inside their capsules"
+        src.contains("for (cx, ch_id, label) in [(r_cx, 1u8, \"R\"), (l_cx, 0u8, \"L\")]"),
+        "BL5298/BL9168: Right and Left channel buttons must be drawn as circular capsules"
     );
 }
 
@@ -136,6 +139,7 @@ fn bl5420_channel_nested_card_encloses_buttons_in_rendered_output() {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     };
 
     super::draw_sound_state(&mut buf, &theme, &mut font, 40, 40, w - 80, &state);
@@ -179,10 +183,10 @@ fn bl5420_meter_contained_within_volume_card_structural() {
         src.contains("volume_cy + reach + meter_row_h - volume_y"),
         "BL5420: volume_card_h must include meter_row_h to contain the meter"
     );
-    // The 8 px gutter between slider and meter must be preserved.
+    // BL9264 renamed meter_row_top → card_top; positioning logic unchanged.
     assert!(
-        src.contains("let meter_row_top = volume_cy + reach + 8;"),
-        "BL5420/BL5298 (LATEST 1943): meter must start 8 px below the slider thumb"
+        src.contains("let card_top = volume_cy + reach + 8;"),
+        "BL5420/BL5298 (LATEST 1943): meter card must start 8 px below the slider thumb"
     );
 }
 

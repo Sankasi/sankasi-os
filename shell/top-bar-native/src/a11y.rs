@@ -32,7 +32,7 @@ pub fn describe(e: &Element) -> Option<(Role, String)> {
     // "Hub — Super" -> "Hub": the shortcut is a hint, not part of the name
     let name = label.split(" — ").next().unwrap_or("").trim().to_string();
     match e {
-        Element::CentreTitle(t) => (!t.trim().is_empty()).then(|| (Role::Label, t.clone())),
+        Element::CentreTitle { app_name: ref t, .. } => (!t.trim().is_empty()).then(|| (Role::Label, t.clone())),
         Element::DateTime(t) => Some((Role::Button, format!("Clock {t}"))),
         Element::KeyboardLayout(t) => Some((Role::Button, format!("Keyboard layout {t}"))),
         // BL2479: the latched modifiers, read out as they change
@@ -671,8 +671,8 @@ mod tests {
         assert_eq!(describe(&Element::AppGrid), Some((Role::Button, "Apps".into())));
         assert_eq!(describe(&Element::Notifications { unread: 3 }), Some((Role::Button, "Notifications (3)".into())));
         assert_eq!(describe(&Element::DateTime("Thu 18:04".into())), Some((Role::Button, "Clock Thu 18:04".into())));
-        assert_eq!(describe(&Element::CentreTitle("Files".into())), Some((Role::Label, "Files".into())));
-        assert_eq!(describe(&Element::CentreTitle(String::new())), None, "an empty title is nothing to say");
+        assert_eq!(describe(&Element::CentreTitle { app_name: "Files".into(), window_title: String::new() }), Some((Role::Label, "Files".into())));
+        assert_eq!(describe(&Element::CentreTitle { app_name: String::new(), window_title: String::new() }), None, "an empty title is nothing to say");
         assert!(describe(&Element::Volume { level: 40, muted: false }).unwrap().1.to_lowercase().contains("volume"));
     }
 

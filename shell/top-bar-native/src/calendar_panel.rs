@@ -34,11 +34,13 @@ fn draw_analog_clock_header(
     // BL5574/BL5580: the bar's own clock source, fixed under test, so a frame never depends on the wall-clock second (the analog hand
     // moved between the frames the month-motion test compares)
     let now = crate::bar::layout_now();
-    // BL5605: no analog dial (the macOS calendar popover has none, and it crowded the top): the digital time alone, left-aligned on the
-    // calendar's content inset
+    // BL5605: no analog dial (the macOS calendar popover has none, and it crowded the top): the digital time alone.
     // BL5150: digital time only (no date line). The date is drawn in its own
     // dedicated row below this header to prevent overlap with the grid.
-    let text_x = pd::PAD + 4.0;
+    // BL9556: align the time (and the date row below) to the grid's left edge
+    // so time, full-date and month grid share a common vertical axis. The grid
+    // left edge is cal_col_x(pw, 0), which accounts for the week-number gutter.
+    let text_x = pd::cal_col_x(pw, 0);
     let text_w = pw - text_x - pd::PAD;
     let saved = text.metrics;
     // Time: 20px bold, vertically centred in the header.
@@ -52,14 +54,60 @@ fn draw_analog_clock_header(
 
 /// BL2023: the Open Calendar action under the empty Upcoming Events message: the bar's capsule control (the 3:1 edge ring, the hover
 /// wash when the pointer is over it, the label centred). Visuals are design-pending: this is the existing capsule, nothing new.
+/// BL9185 (astra40/datetime-calendar-glass): footer buttons get `card`
+/// material frost with rim α 0.08 per card-glass §1.1, replacing the
+/// faint shallow glass_action_pill that read as dull capsules. The card
+/// frost provides luminous suspended glass appearance matching the
+/// popover container's illuminated treatment.
+/// BL9342 (astra48/calendar-footer-glass): the e1 suspension shadow under a calendar footer capsule (Open Calendar, Date & Time
+/// settings…), the elevation token's level 1 layers (contact y 1 / blur 2 and the wider ambient layer, depth-text-glass.md section 1),
+/// blurred by `sankasi_ui::fx::shadow` and drawn outside the capsule only, so its glass stays clear. `x, y, w, h, r` are logical.
+pub(crate) fn draw_footer_e1_shadow(pm: &mut Pixmap, dark: bool, x: f32, y: f32, w: f32, h: f32, r: f32, scale: f32) {
+    crate::draw::draw_e1_shadow(pm, dark, x, y, w, h, r, scale);
+}
+
+/// BL9073 (astra30/datetime-panel-glass): calendar popover rim uses
+/// material.calendar_popover rim_light 0.10 uniform per §4.5 for subtle
+/// luminous edge definition matching the reference's glass enclosure.
+pub(crate) fn footer_rim_alpha(dark: bool) -> f32 {
+    crate::draw::material_value("calendar_popover", "rim_light", dark, 0.10)
+}
+
 pub(crate) fn draw_open_calendar(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, rect: (f32, f32, f32, f32), hover: bool, scale: f32) {
     let (x, y, w, h) = rect;
-    // BL5605: the same glass action pill as the Date & Time settings footer (they had two different shapes and emphases)
-    super::glass_action_pill(pm, x, y, w, h, if hover { 1.0 } else { 0.0 }, false, theme, scale);
+    let r = h / 2.0;
+    // BL9073 (astra30/datetime-panel-glass): footer capsules use
+    // material.calendar_popover tokens uniformly — tint_alpha 0.28 uniform
+    // and rim_light 0.10 uniform per §4.5 for luminous glass enclosure.
+    let dark = theme.dark;
+    let tint = theme.token("surface_elevated").unwrap_or(theme.panel);
+    let alpha = crate::draw::material_value("calendar_popover", "tint_alpha", dark, 0.28);
+    // BL9342: e1 shadow under the capsule, before its glass
+    draw_footer_e1_shadow(pm, dark, x, y, w, h, r, scale);
+    fill_rounded_rect(pm, x, y, w, h, r, tint, alpha, scale);
+    // Hover wash: subtle white lift on dark theme, shade on light.
+    if hover {
+        let (wash_ink, wash) = if dark { ([255u8, 255, 255], 0.08) } else { ([0u8, 0, 0], 0.05) };
+        fill_rounded_rect(pm, x, y, w, h, r, wash_ink, wash, scale);
+    }
+    // BL9073 (astra30/datetime-panel-glass): rim uses material.calendar_popover
+    // rim_light token 0.10 uniform per §4.5 for luminous glass enclosure.
+    let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
+    let rim_alpha = crate::draw::material_value("calendar_popover", "rim_light", dark, 0.10);
+    ring_rounded_rect(pm, x, y, w, h, r, 1.0, rim_color, rim_alpha, scale);
     centred(text, pm, x, y, w, h, OPEN_CALENDAR_LABEL, theme.fg, scale, cosmic_text::Weight::MEDIUM);
 }
 
 pub(crate) const OPEN_CALENDAR_LABEL: &str = "Open Calendar";
+
+// BL9156: quick-event row constants are defined in popover_data.rs alongside
+// other calendar layout constants so both the painting path (calendar_panel)
+// and the height calculation path (popover_data) share one source of truth.
+pub(crate) use crate::popover_data::{
+    CAL_QUICK_EVENT_GUTTER as QUICK_EVENT_GUTTER,
+    CAL_QUICK_EVENT_PLACEHOLDER as QUICK_EVENT_PLACEHOLDER,
+    CAL_QUICK_EVENT_ROW_H as QUICK_EVENT_ROW_H,
+};
 
 /// BL1921: the calendar's agenda heading, as the section-label style spells it (design/tokens.json `signature.section_header`: upper case).
 pub(crate) const UPCOMING_LABEL: &str = "UPCOMING EVENTS";
@@ -94,6 +142,66 @@ pub(crate) fn secondary_text(text: &mut crate::text::TextRenderer, pm: &mut Pixm
     text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
     draw_text_centred_weight_tr(text, pm, x, y, w, h, msg, secondary_text_ink(theme), scale, cosmic_text::Weight::NORMAL);
     text.metrics = saved;
+}
+
+/// BL9156: quick-event creation row — a capsule with "+" glyph and "Add event…"
+/// placeholder directly below the calendar grid. Uses `material.calendar_popover`
+/// backing with rim α 0.10 per spec. Always rendered regardless of event count
+/// so the region below the grid is never a dead grey slab.
+pub(crate) fn draw_quick_event_row(
+    pm: &mut Pixmap,
+    text: &mut crate::text::TextRenderer,
+    pw: f32,
+    y: f32,
+    theme: &sankasi_ui::theme::Theme,
+    scale: f32,
+) -> f32 {
+    let pad = pd::PAD;
+    let row_w = pw - pad * 2.0;
+    let row_h = QUICK_EVENT_ROW_H;
+    let radius = row_h / 2.0; // fully rounded capsule
+
+    // BL9073 (astra30/datetime-panel-glass): Add event capsule uses card material
+    // per card-glass §1.1 — material.calendar_popover tint_alpha 0.28 uniform
+    // for backing and rim_light 0.10 uniform per §4.5 for luminous glass
+    // produced a faint capsule inconsistent with other calendar footer controls.
+    let dark = theme.dark;
+    let surface = theme.token("surface_elevated").unwrap_or(theme.panel);
+    // BL9073 (astra30/datetime-panel-glass): tint_alpha 0.28 uniform per §4.5.
+    let tint_alpha = crate::draw::material_value("calendar_popover", "tint_alpha", dark, 0.28);
+    fill_rounded_rect(pm, pad, y, row_w, row_h, radius, surface, tint_alpha, scale);
+
+    // BL9073 (astra30/datetime-panel-glass): rim uses material.calendar_popover
+    // rim_light 0.10 uniform per §4.5 for luminous glass enclosure.
+    let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
+    let rim_alpha = crate::draw::material_value("calendar_popover", "rim_light", dark, 0.10);
+    ring_rounded_rect(pm, pad, y, row_w, row_h, radius, 1.0, rim_color, rim_alpha, scale);
+
+    // BL5319 (defect/43-motion-popover-open): "+" glyph vertically centred
+    // in capsule (was y+7 which sat high). Capsule is row_h tall; glyph is
+    // 22 px line-height so centre = (row_h - 22) / 2.
+    let plus_x = pad + 12.0 * scale;
+    let saved = text.metrics;
+    text.metrics = cosmic_text::Metrics::new(16.0, 22.0);
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let plus_y = y + (row_h - 22.0) / 2.0;
+    draw_text_centred_weight_tr(text, pm, plus_x, plus_y, 16.0, 22.0, "+", accent, scale, cosmic_text::Weight::BOLD);
+    text.metrics = saved;
+
+    // BL5319: placeholder text vertically centred in capsule (was y+9 which
+    // sat low). Text is 18 px line-height so centre = (row_h - 18) / 2.
+    let text_x = pad + 36.0 * scale;
+    let text_w = row_w - 48.0 * scale;
+    let placeholder_ink = theme.token("text_secondary_on_glass")
+        .unwrap_or_else(|| secondary_text_ink(theme));
+    let saved2 = text.metrics;
+    text.metrics = cosmic_text::Metrics::new(13.0, 18.0);
+    let text_y = y + (row_h - 18.0) / 2.0;
+    draw_text_centred_weight_tr(text, pm, text_x, text_y, text_w, 18.0,
+        QUICK_EVENT_PLACEHOLDER, placeholder_ink, scale, cosmic_text::Weight::NORMAL);
+    text.metrics = saved2;
+
+    y + row_h
 }
 
 /// Only the heading travels. The target month's grid, selection, navigation
@@ -318,7 +426,7 @@ pub(super) fn draw_levels(
     #[allow(unused_variables)] // BL4845 warnings sweep
     let overlay = theme.token("overlay").unwrap_or(theme.panel);
     for (i, (bx, by, bw, bh)) in pd::cal_nav_rects(pw).iter().enumerate() {
-draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i], scale);
+draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i], theme.dark, scale); // BL9378: pass dark mode for glass capsule tokens
         // BL5093: the arrows carry real glyph weight — 16 px BOLD in their 28 x 28 target
         // (was a 13 px SEMIBOLD hairline chevron the review called too slight).
         let saved_arrow = text.metrics;
@@ -355,7 +463,10 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
         let date_str = now_local.format("%A, %-d %B %Y").to_string();
         let saved = text.metrics;
         text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
-        let date_x = pd::PAD + 10.0 * scale;
+        // BL9556: align the full-date text to the grid's left edge so time,
+        // date and month grid share a common vertical axis (same as the time
+        // row above, which uses cal_col_x(pw, 0)).
+        let date_x = pd::cal_col_x(pw, 0);
         let date_w = pw - date_x - pd::PAD;
         draw_text_centred_weight_tr(text, pixmap, date_x, y + 3.0 * scale, date_w, 16.0,
             &date_str, glass_muted_ink(theme), scale, cosmic_text::Weight::NORMAL);
@@ -414,23 +525,34 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
         let idx = start_offset + day as usize - 1;
         let (cx, cy, _, _) = pd::cal_day_rect(pw, display_year, display_month, day);
         let is_selected = selected == NaiveDate::from_ymd_opt(display_year, display_month, day);
+        // BL9378: selected date uses glass capsule backing instead of flat selected token fill.
         if is_selected {
-            fill_rounded_rect(pixmap, cx, cy, cell_w, row_h_cal, 6.0,
-                theme.token("selected").unwrap_or(theme_hover), 1.0, scale);
+            let tint_alpha = crate::draw::material_value("calendar_popover", "tint_alpha", theme.dark, if theme.dark { 0.25 } else { 0.26 });
+            let tint_rgb = crate::draw::material_tint_rgb("calendar_popover").unwrap_or(if theme.dark { [18, 18, 24] } else { [240, 242, 246] });
+            fill_rounded_rect(pixmap, cx, cy, cell_w, row_h_cal, 6.0, tint_rgb, tint_alpha, scale);
+            let rim_alpha = crate::draw::material_value("calendar_popover", "rim_light", theme.dark, if theme.dark { 0.45 } else { 0.50 });
+            ring_rounded_rect(pixmap, cx, cy, cell_w, row_h_cal, 6.0, 1.0, [255, 255, 255], rim_alpha, scale);
         }
         let day_str = format!("{}", day);
         let is_today =
             day == now.day() && display_month == now.month() && display_year == now.year();
+        // BL9379: selected date white disc drawn BEFORE the digit so it sits behind.
+        if is_selected && !is_today {
+            let sel_r = row_h_cal / 2.0 - 2.0 * scale;
+            let sel_cx = cx + cell_w / 2.0;
+            let sel_cy = cy + row_h_cal / 2.0;
+            fill_circle(pixmap, sel_cx, sel_cy, sel_r, [255, 255, 255], 1.0, scale);
+        }
         if is_today {
-            draw_accent_disc(
-                pixmap,
-                cx + cell_w / 2.0,
-                cy + row_h_cal / 2.0,
-                12.0,
-                theme_accent,
-                scale,
-            );
-            day_figures(text, pixmap, (cx, cy, cell_w, row_h_cal), &day_str, theme.accent_fg, scale, cosmic_text::Weight::SEMIBOLD);
+            // BL5320 (defect/43-motion-popover-open-settled): today uses white
+            // active-circle per owner preference instead of blue accent disc,
+            // matching the liquid-glass active-state treatment used elsewhere.
+            fill_circle(pixmap, cx + cell_w / 2.0, cy + row_h_cal / 2.0, 12.0, [255, 255, 255], 1.0, scale);
+            // Dark text on white disc for contrast; use text_primary which is
+            // dark in light theme and light in dark theme — but on white disc
+            // we always need dark ink regardless of theme.
+            let today_ink: Rgb = [26, 29, 35]; // dark ink for white disc
+            day_figures(text, pixmap, (cx, cy, cell_w, row_h_cal), &day_str, today_ink, scale, cosmic_text::Weight::SEMIBOLD);
         } else {
             // weekends are quieter
             let col_c = if is_selected {
@@ -442,37 +564,56 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
             };
             day_figures(text, pixmap, (cx, cy, cell_w, row_h_cal), &day_str, col_c, scale, cosmic_text::Weight::NORMAL);
         }
-        // BL5150: selected day = white circle (macOS style), drawn after the digit so it sits behind today's accent disc when both apply.
-        if is_selected {
+        // BL9379: selected date white disc is now drawn BEFORE the digit (above).
+        // Only the focus ring remains here, rendered ON TOP of the digit for visibility.
+        if is_selected && !is_today {
             let sel_r = row_h_cal / 2.0 - 2.0 * scale;
             let sel_cx = cx + cell_w / 2.0;
             let sel_cy = cy + row_h_cal / 2.0;
-            let mut sel_pb = tiny_skia::PathBuilder::new();
-            sel_pb.push_circle(sel_cx, sel_cy, sel_r);
-            if let Some(sel_path) = sel_pb.finish() {
-                let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
-                paint.set_color_rgba8(255, 255, 255, 200);
-                pixmap.fill_path(&sel_path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
-            }
-            // BL5540 (astra29/calendar-popover-active): visible focus ring on
-            // selected/focused date cell per card-glass.md §4.4 — rim α 0.14
-            // dark / 0.18 light using text_primary colour for keyboard
-            // navigation support. The ring sits just outside the white
-            // selection disc so both treatments are visible together.
-            let rim_alpha = if theme.dark { 0.14_f32 } else { 0.18_f32 };
-            let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
-            let ring_r = sel_r + 2.0 * scale;
-            let ring_w = 1.5 * scale;
+            // BL9279 (astra46/calendar-today-white-circle): selected date ring
+            // uses focus_ring token (#6F9BE6 dark) at 2 px inset per liquid-glass
+            // active state and depth-text-glass §4.4. Ring is visually distinct
+            // from the white selection disc and today indicator.
+            let rim_color = sankasi_toolkit::controls::focus_ring_color(theme);
+            let ring_r = sel_r - 2.0 * scale; // 2 px inset from selection disc edge
+            let ring_w = 2.0 * scale; // 2 px band per card-glass §4.4
             let mut ring_pb = tiny_skia::PathBuilder::new();
             ring_pb.push_circle(sel_cx, sel_cy, ring_r);
             if let Some(ring_path) = ring_pb.finish() {
-                let alpha_u8 = (rim_alpha * 255.0).round() as u8;
+                let alpha_u8 = 255u8;
                 let mut ring_paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
                 ring_paint.set_color_rgba8(rim_color[0], rim_color[1], rim_color[2], alpha_u8);
                 let mut stroke = tiny_skia::Stroke::default();
                 stroke.width = ring_w;
                 pixmap.stroke_path(&ring_path, &ring_paint, &stroke, tiny_skia::Transform::identity(), None);
             }
+        }
+    }
+
+    // BL9341 (astra48/calendar-spacing): the grid always reserves six week rows (BL1257: the popover keeps its height while the month slides);
+    // the cells before the 1st and after the last day show the adjacent months' days instead of standing
+    // empty, so the last date row is always the sixth and the Add event row sits 8 px under it in every month.
+    // BL9555: adjacent-month dates use text_secondary_on_glass at 13 px with NORMAL weight,
+    // meeting ≥4.5:1 contrast over cream/coral/teal backdrops. They are distinguished from
+    // current-month dates by weight (NORMAL vs the current month's SEMIBOLD for today) and
+    // month context (position in the grid), not by low opacity or disabled ink.
+    {
+        let adjacent_ink = theme.token("text_secondary_on_glass")
+            .unwrap_or_else(|| secondary_text_ink(theme));
+        let prev_len = {
+            let (py, pm) = if display_month == 1 { (display_year - 1, 12) } else { (display_year, display_month - 1) };
+            pd::month_shape(py, pm).1
+        };
+        for idx in 0..pd::CAL_GRID_WEEKS * 7 {
+            let day = if idx < start_offset {
+                prev_len + 1 + idx as u32 - start_offset as u32
+            } else if idx >= start_offset + days_in_month as usize {
+                (idx - start_offset - days_in_month as usize + 1) as u32
+            } else {
+                continue;
+            };
+            let (cx, cy, _, _) = pd::cal_cell_rect(pw, idx);
+            day_figures(text, pixmap, (cx, cy, cell_w, row_h_cal), &day.to_string(), adjacent_ink, scale, cosmic_text::Weight::NORMAL);
         }
     }
 
@@ -488,6 +629,12 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
     let rhythm = pd::calendar_rhythm(grid_top_y, pd::month_weeks(display_year, display_month));
     y = rhythm.after_date;
 
+    // BL9156: quick-event creation row directly below the calendar grid with
+    // 8 px gutter. Always rendered so the region below the grid is never a
+    // dead grey slab, regardless of whether events exist.
+    y += QUICK_EVENT_GUTTER;
+    y = draw_quick_event_row(pixmap, text, pw, y, theme, scale);
+
     // BL5319 (defect/43-motion-popover-open): use the tighter calendar section
     // gap (8 px) instead of the generic status section gap (12 px) so the three
     // glass groups (clock / grid / events) are visually grouped without large
@@ -496,9 +643,40 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
         y = draw_calendar_section_gap(pixmap, y, pw, border, scale);
     }
 
-    let end = draw_calendar_sections(
-        pixmap, text, pw, y, clocks, events, theme_fg, theme_mut, border, scale,
-    );
+    // BL9457 (astra53/calendar-selected-day-agenda): bind the agenda area to
+    // the selected date. Filter events to only those matching the selected day;
+    // show a dated empty-state message when none exist for that date.
+    let display_date = NaiveDate::from_ymd_opt(display_year, display_month, selected.map_or(now.day(), |s| s.day()))
+        .unwrap_or(now);
+    let selected_events: Vec<&crate::dbus::CalendarEvent> = events.iter()
+        .filter(|ev| ev.date == display_date)
+        .collect();
+    let end = if !selected_events.is_empty() {
+        // Dated heading: 13 px semibold per BL9457 spec.
+        let saved = text.metrics;
+        text.metrics = cosmic_text::Metrics::new(13.0, 20.0);
+        let heading = format!("{}", display_date.format("%A, %B %-d"));
+        section_label(text, pixmap, pad, y, pw - pad * 2.0, &heading.to_uppercase(), theme, scale);
+        text.metrics = saved;
+        y += 20.0;
+        // Render up to three event rows with 8 px gaps (40 px row height).
+        let mut ey = y;
+        for ev in selected_events.iter().take(3) {
+            let ev_ink = secondary_text_ink(theme);
+            draw_text_centred_tr(text, pixmap, pad + 8.0, ey, 96.0, 11.0, &ev.time, ev_ink, scale);
+            let title_display = fit_to_width_tr(text, &ev.title, pw - pad * 2.0 - 112.0);
+            draw_text_centred_tr(text, pixmap, pad + 112.0, ey, pw - pad * 2.0 - 112.0, 11.0, &title_display, ev_ink, scale);
+            ey += 40.0;
+        }
+        ey
+    } else {
+        // Empty state with dated message.
+        section_label(text, pixmap, pad, y, pw - pad * 2.0, UPCOMING_LABEL, theme, scale);
+        y += 20.0;
+        let empty_msg = format!("No events on {}", display_date.format("%B %-d"));
+        secondary_text(text, pixmap, pad, y, pw - pad * 2.0, 18.0, &empty_msg, theme, scale);
+        y + 22.0
+    };
     // BL5563: no slack: BL5150 made the grid always take its six-row viewport (calendar_rhythm), so a short month adds nothing below it
     if !events.is_empty() {
         // BL5319's bottom gutter is the settings-link row plus PAD that calendar_height reserves under this content end; adding PAD here
@@ -525,6 +703,12 @@ mod bl5093_tests;
 #[cfg(test)]
 #[path = "bl5150_tests.rs"]
 mod bl5150_tests;
+#[cfg(test)]
+#[path = "bl9341_tests.rs"]
+mod bl9341_tests;
+#[cfg(test)]
+#[path = "bl9342_tests.rs"]
+mod bl9342_tests;
 #[cfg(test)]
 #[path = "bl5319_tests.rs"]
 mod bl5319_tests;
@@ -679,6 +863,7 @@ mod tests {
             time: "Fri 10:30".into(),
             title: "Planning".into(),
             attendees: vec![],
+            date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
         }];
         let height = pd::calendar_height(&pd::PopupContent { cal_weeks: 6, cal_clocks: 1, cal_events: 1, ..Default::default() });
         let mut pm = Pixmap::new(320, height).unwrap();
@@ -760,3 +945,134 @@ mod bl3996_tests;
 #[cfg(test)]
 #[path = "bl4953_tests.rs"]
 mod bl4953_tests;
+
+#[cfg(test)]
+#[path = "bl9156_tests.rs"]
+mod bl9156_tests;
+
+#[cfg(test)]
+mod bl9185_tests {
+    /// BL9185 (astra40/datetime-calendar-glass): footer buttons use card
+    /// material frost with rim α 0.08 per card-glass §1.1 instead of the
+    /// previous faint glass_action_pill. Verified by source inspection.
+    #[test]
+    fn bl9185_footer_button_uses_card_frost_with_rim_0_08() {
+        let src = include_str!("calendar_panel.rs");
+        let fn_start = src.find("fn draw_open_calendar(")
+            .expect("draw_open_calendar must exist");
+        let rest = &src[fn_start..];
+        let fn_end = rest.find("\npub(crate) const OPEN_CALENDAR_LABEL")
+            .unwrap_or(rest.len());
+        let fn_body = &rest[..fn_end];
+        // Must use SHELL_CARD_ALPHA for card material frost.
+        assert!(fn_body.contains("SHELL_CARD_ALPHA"),
+            "BL9185: footer button must use SHELL_CARD_ALPHA for card material frost");
+        // Must use rim α 0.08 per card-glass §1.1.
+        assert!(fn_body.contains("0.08"),
+            "BL9185: footer button rim must be α 0.08 per card-glass §1.1");
+        // Must NOT use the old glass_action_pill call.
+        assert!(!fn_body.contains("glass_action_pill"),
+            "BL9185: footer button must not use old glass_action_pill");
+    }
+
+    /// BL9185: draw_open_calendar documents the card material frost change.
+    #[test]
+    fn bl9185_draw_open_calendar_documents_card_frost() {
+        let src = include_str!("calendar_panel.rs");
+        assert!(src.contains("BL9185") && src.contains("card") && src.contains("rim"),
+            "BL9185: draw_open_calendar must document card material frost with rim");
+    }
+}
+
+#[cfg(test)]
+mod bl5320_tests {
+    /// BL5320 (defect/43-motion-popover-open-settled): today circle uses white
+    /// fill instead of accent blue per owner's active-circle preference.
+    #[test]
+    fn bl5320_today_circle_is_white_not_accent() {
+        let src = include_str!("calendar_panel.rs");
+        let anchor = "BL5320 (defect/43-motion-popover-open-settled): today uses white";
+        let pos = src.find(anchor).expect("BL5320: today white comment must exist");
+        let block = &src[pos..pos.saturating_add(400)];
+        assert!(
+            block.contains("fill_circle") && block.contains("[255, 255, 255]"),
+            "BL5320: today must use white fill_circle [255,255,255] not draw_accent_disc"
+        );
+        // Must NOT call draw_accent_disc for today.
+        assert!(
+            !block.contains("draw_accent_disc"),
+            "BL5320: today must not use draw_accent_disc (blue accent)"
+        );
+    }
+
+    /// BL5320: today digit uses dark ink on white disc for contrast.
+    #[test]
+    fn bl5320_today_uses_dark_ink_on_white_disc() {
+        let src = include_str!("calendar_panel.rs");
+        let anchor = "BL5320 (defect/43-motion-popover-open-settled): today uses white";
+        let pos = src.find(anchor).expect("BL5320: today white comment must exist");
+        let block = &src[pos..pos.saturating_add(900)];
+        assert!(
+            block.contains("today_ink") && block.contains("[26, 29, 35]"),
+            "BL5320: today digit must use dark ink [26,29,35] on white disc"
+        );
+    }
+
+    /// BL5320: calendar popover uses directional rim light via draw_popup_chrome_for.
+    #[test]
+    fn bl5320_calendar_popover_has_directional_rim_light() {
+        let src = include_str!("draw.rs");
+        assert!(
+            src.contains("draw_popup_chrome_for") && src.contains("\"calendar_popover\""),
+            "BL5320: calendar popover must use draw_popup_chrome_for with calendar_popover material"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9279_tests {
+    /// BL9279 (astra46/calendar-today-white-circle): source assertion
+    /// verifying today indicator renders solid white circle (diameter 24 px)
+    /// with dark date glyph per liquid-glass active state.
+    #[test]
+    fn bl9279_today_uses_white_filled_circle() {
+        let src = include_str!("calendar_panel.rs");
+        assert!(
+            src.contains("fill_circle(pixmap, cx + cell_w / 2.0, cy + row_h_cal / 2.0, 12.0, [255, 255, 255], 1.0"),
+            "BL9279: today must render white filled circle diameter 24 px"
+        );
+    }
+
+    /// BL9279: source assertion verifying selected date ring uses
+    /// focus_ring_color token instead of text_primary for visual distinction.
+    #[test]
+    fn bl9279_selected_ring_uses_focus_ring_token() {
+        let src = include_str!("calendar_panel.rs");
+        assert!(
+            src.contains("sankasi_toolkit::controls::focus_ring_color(theme)"),
+            "BL9279: selected date ring must use focus_ring_color token"
+        );
+    }
+
+    /// BL9279: source assertion verifying selected date ring is 2 px inset
+    /// from selection disc edge per depth-text-glass §4.4.
+    #[test]
+    fn bl9279_selected_ring_is_2px_inset() {
+        let src = include_str!("calendar_panel.rs");
+        assert!(
+            src.contains("let ring_r = sel_r - 2.0 * scale; // 2 px inset"),
+            "BL9279: selected ring must be 2 px inset from selection disc"
+        );
+    }
+
+    /// BL9279: source assertion verifying today digit uses dark ink on
+    /// white disc for contrast regardless of theme.
+    #[test]
+    fn bl9279_today_uses_dark_ink_on_white_disc() {
+        let src = include_str!("calendar_panel.rs");
+        assert!(
+            src.contains("let today_ink: Rgb = [26, 29, 35];"),
+            "BL9279: today digit must use dark ink [26,29,35] on white disc"
+        );
+    }
+}

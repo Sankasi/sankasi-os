@@ -46,7 +46,9 @@ fn bl2283_the_popover_and_launcher_edge_ring_is_equal_on_all_sides_and_corners_a
     for dark in [true, false] {
         let mut theme = if dark { Theme::dark() } else { Theme::light() };
         theme.reduce_transparency = false;
-        for (material, radius, (lw, lh)) in [("popover", 12.0f32, (260u32, 180u32))] /* BL9004 (newer): the launcher has no client frame ring any more */ {
+        // BL9140 (astra36/launcher-panel-glass-rim): the launcher now has a uniform rim at material.launcher.edge_definition α,
+ // so both popover and launcher are tested here (supersedes BL9004's no-frame rule).
+ for (material, radius, (lw, lh)) in [("popover", 12.0f32, (260u32, 180u32)), ("launcher", crate::popup::PopupKind::Launcher.radius(), (584u32, 480u32))] {
             for scale in [1.0f32, 2.0] {
                 let mut pm = Pixmap::new((lw as f32 * scale) as u32, (lh as f32 * scale) as u32).unwrap();
                 draw_popup_chrome_for(&mut pm, &theme, radius, scale, material);
@@ -91,7 +93,12 @@ fn bl2283_the_popover_and_launcher_edge_ring_is_equal_on_all_sides_and_corners_a
                 for x in (w / 4)..(w * 3 / 4) {
                     let i = (ring_px(scale) * w + x) as usize;
                     let p = bad.pixels_mut()[i];
-                    bad.pixels_mut()[i] = tiny_skia::PremultipliedColorU8::from_rgba(p.red().saturating_add(8), p.green().saturating_add(8), p.blue().saturating_add(8), p.alpha()).unwrap();
+                    // BL9373: the launcher's white rim can sit at the premultiplied alpha
+                // ceiling (rgb == alpha); lift alpha with the RGB so the synthetic
+                // brighter-top pixel stays valid and genuinely brighter.
+                let (r, g, b) = (p.red().saturating_add(8), p.green().saturating_add(8), p.blue().saturating_add(8));
+                let a = p.alpha().max(r).max(g).max(b);
+                bad.pixels_mut()[i] = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, a).unwrap();
                 }
                 let (bad_mid, _) = ring_strength(&bad, radius, scale);
                 assert!(spread(&bad_mid) > 1.0 || bad_mid[0] > bad_mid[1] + 1.0, "{material} dark={dark}: the synthetic top-brighter ring must fail the check {bad_mid:?}");

@@ -13,6 +13,7 @@ fn label(
     weight: cosmic_text::Weight,
     color: Rgb,
     scale: f32,
+    theme: &sankasi_ui::theme::Theme,
 ) {
     let saved = text.metrics;
     text.metrics = cosmic_text::Metrics::new(size, h);
@@ -27,18 +28,14 @@ fn label(
             .fold(0.0_f32, f32::max)
     });
     drop(cell);
-    draw_text_centred_weight_tr(
-        text,
-        pm,
-        pd::PAD + pd::USER_TEXT_X,
-        y,
-        max_w,
-        h,
-        &shown,
-        color,
-        scale,
-        weight,
-    );
+    // BL9559 (astra56/session-label-outline-removal): paint each 13 px label
+    // once with premultiplied glyph coverage and no outline. Retain contrast
+    // through a localized soft glass-ink shadow (0.5 px offset) rather than a
+    // stroked glyph that produces heavy edges at small sizes on glass.
+    let text_x = pd::PAD + pd::USER_TEXT_X;
+    let shadow_col = super::glass_muted_ink(theme);
+    draw_text_centred_weight_tr(text, pm, text_x + 0.5, y + 0.5, max_w, h, &shown, shadow_col, scale, weight);
+    draw_text_centred_weight_tr(text, pm, text_x, y, max_w, h, &shown, color, scale, weight);
     text.metrics = saved;
 }
 
@@ -75,22 +72,33 @@ pub(super) fn draw(
     // account card and action list share one concentric corner treatment
     // instead of unrelated radii.
     let card_r = sankasi_toolkit::controls::spec::radius("popover");
-    // BL9119 (astra36/bar-user-account-capsule): account header uses material.account_card
-    // (blur 48 px, sat 1.8, tint 0.208 dark) with rim α 0.10 for fine luminous contour.
-    // Replaces BL9077 status_popover tint which produced a double-dark region interrupting
-    // the glass material. The rim is text_primary × 0.10 α (uniform, no specular arc).
+    // BL9285 (astra46/session-menu-compaction): account header uses status_popover material
+    // (blur 48/48, sat 2.0/1.8, tint 0.25/0.26, rim_light 0.55) per depth-text-glass §4.5.
+    // Replaces BL9119 account_card material so the header and panel share one glass treatment.
     {
-        let tint = super::material_tint_rgb("account_card").unwrap_or(if theme.dark { [16, 16, 22] } else { [240, 242, 246] });
-        let alpha = super::material_value("account_card", "tint_alpha", theme.dark, if theme.dark { 0.208 } else { 0.32 });
+        let tint = super::material_tint_rgb("status_popover").unwrap_or(if theme.dark { [16, 16, 22] } else { [240, 242, 246] });
+        let alpha = super::material_value("status_popover", "tint_alpha", theme.dark, if theme.dark { 0.25 } else { 0.26 });
         super::fill_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, tint, alpha, scale);
-        // BL9119: 1 px uniform rim at α 0.10 for fine luminous contour per card-glass §2.1
-        super::ring_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, 1.0, theme.fg, 0.10, scale);
+        // BL9316 (astra47/user-menu-glass): rim α 0.45 dark / 0.50 light per
+        // card-glass §1.1 for translucent glass enclosure. Replaces BL9285
+        // rim_light 0.55 which was too bright for the user menu context.
+        let rim_alpha = if theme.dark { 0.45 } else { 0.50 };
+        super::ring_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, 1.0, [255, 255, 255], rim_alpha, scale);
     }
+    // BL9558 (astra56/session-avatar-halo-bounds): removed the e2_lifted shadow
+    // layers that extended beyond the avatar's 40 px circle into the identity
+    // grouping. The avatar decoration is now constrained to one circle with an
+    // 8 px gap to the identity text, without changing the selected fill or rim.
     // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
     // with the initial in the accent's own ink; never a generic grey circle. The 1 px border ring (look-and-feel 1.3) goes over either.
-    let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, super::avatar_rim_alpha(theme.dark));
+    // BL9346: rim_light α 0.50 uniform per depth-text-glass §1.2 active-circle spec.
+    let rim_alpha_bl9346: f32 = 0.50;
+    let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, rim_alpha_bl9346);
+    // BL9286 (astra46/session-menu-avatar-disc): current-user avatar rendered
+    // as white filled circle with dark initials glyph per liquid-glass active
+    // disc language. Replaces navy accent disc that violated white-disc spec.
     if !has_image {
-        glyphs::draw_avatar_disc(pm, cx, cy, d, theme.accent, scale);
+        glyphs::draw_avatar_disc(pm, cx, cy, d, [255, 255, 255], scale);
     }
     // BL4060 / BL3745: apply the popover's glass tint overlay to integrate the
     // avatar into the surrounding frost. The tint colour and alpha match the
@@ -114,6 +122,9 @@ pub(super) fn draw(
                 .layout_runs()
                 .map(|r| r.line_w)
                 .fold(0.0_f32, f32::max);
+            // BL9286: dark initials glyph on white disc for contrast.
+            // accent_fg is light-on-dark; white disc needs dark-on-white.
+            let glyph_color: [u8; 3] = [26, 30, 40];
             draw_text_centred_weight_tr(
                 text,
                 pm,
@@ -122,14 +133,16 @@ pub(super) fn draw(
                 d,
                 24.0,
                 &initial,
-                theme.accent_fg,
+                glyph_color,
                 scale,
                 cosmic_text::Weight::SEMIBOLD,
             );
             text.metrics = saved;
         }
         Some(glyphs::AvatarMark::Silhouette) => {
-            glyphs::draw_silhouette(pm, cx, cy, d, theme.accent_fg, scale)
+            // BL9286: dark silhouette on white disc for contrast.
+            let glyph_color: [u8; 3] = [26, 30, 40];
+            glyphs::draw_silhouette(pm, cx, cy, d, glyph_color, scale)
         }
         None => {}
     }
@@ -137,8 +150,10 @@ pub(super) fn draw(
     let mut circle = tiny_skia::PathBuilder::new();
     circle.push_circle(cx * scale, cy * scale, (d / 2.0 - 0.5) * scale);
     let mut ink = tiny_skia::Paint::default();
-    // BL3955: the rim is the border token at the edge_definition alpha (0.10 dark / 0.14 light), a flat 1 px stroke
-    ink.set_color_rgba8(border[0], border[1], border[2], (super::avatar_rim_alpha(theme.dark) * 255.0).round() as u8);
+    // BL9346: rim_light α 0.50 uniform per depth-text-glass §1.2 active-circle spec.
+    // Replaces BL3955 edge_definition alpha (0.10/0.14) which was too subtle for
+    // the luminous glass treatment.
+    ink.set_color_rgba8(border[0], border[1], border[2], (rim_alpha_bl9346 * 255.0).round() as u8);
     ink.anti_alias = true;
     pm.stroke_path(
         &circle.finish().unwrap(),
@@ -161,14 +176,14 @@ pub(super) fn draw(
     let content_h = pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET;
     let text_y_base = pd::PAD + (pd::USER_CARD_H - content_h) / 2.0;
     if account.trim().is_empty() || account.trim() == full {
-        label(text, pm, pw, text_y_base, content_h, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
+        label(text, pm, pw, text_y_base, content_h, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale, theme);
     } else {
         // BL5037: the two lines stack inside the glass account card — the name in the upper half,
         // the account in the lower half (the old code passed text_x - 8.0, an x value, as the y).
         let half = content_h / 2.0;
         let _ = text_x;
-        label(text, pm, pw, text_y_base, half, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
-        label(text, pm, pw, text_y_base + half, half, account, caption.size(), cosmic_text::Weight::NORMAL, glass_muted_ink(theme), scale);
+        label(text, pm, pw, text_y_base, half, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale, theme);
+        label(text, pm, pw, text_y_base + half, half, account, caption.size(), cosmic_text::Weight::NORMAL, glass_muted_ink(theme), scale, theme);
     }
     // BL4956: the OTHER signed-in accounts with their session status, under the account card.
     // Informational rows: a small avatar disc, the name and the status at the right end; no hover, no click.
@@ -194,6 +209,30 @@ pub(super) fn draw(
     let rows = pd::user_rows_with(other.len());
     for (i, action) in pd::USER_ACTIONS.iter().enumerate() {
         let row = rows[i];
+        // BL9347 (astra48/session-action-grouping): danger-colour divider centred
+        // in the 12 px gap before Shut Down so the destructive action is visually
+        // separated from the safe ending group (Log Out, Restart).
+        if i == 5 {
+            let gap_top = rows[4].top + rows[4].h;
+            let div_y = gap_top + (row.top - gap_top) / 2.0;
+            super::fill_rect(pm, pd::PAD + 12.0, div_y, pw - 2.0 * pd::PAD - 24.0, 1.0, theme.danger, 0.45, scale);
+        }
+        // BL9383 (astra49/user-menu-material): glass capsule per action row —
+        // radius = height/2 (pill shape), status_popover tint at 0.18 α for
+        // resting state, 1 px rim at α 0.45 dark / 0.50 light per card-glass §1.1.
+        // Selected/hovered chrome is drawn by draw_session_row_tr via draw_row_chrome;
+        // the capsule here provides the saturated glass backdrop for all states.
+        {
+            let capsule_r = row.h / 2.0;
+            let capsule_x = pd::PAD;
+            let capsule_w = pw - 2.0 * pd::PAD;
+            let tint = super::material_tint_rgb("status_popover")
+                .unwrap_or(if theme.dark { [16, 16, 22] } else { [240, 242, 246] });
+            let fill_alpha: f32 = 0.18;
+            super::fill_rounded_rect(pm, capsule_x, row.top, capsule_w, row.h, capsule_r, tint, fill_alpha, scale);
+            let rim_alpha = if theme.dark { 0.45 } else { 0.50 };
+            super::ring_rounded_rect(pm, capsule_x, row.top, capsule_w, row.h, capsule_r, 1.0, [255, 255, 255], rim_alpha, scale);
+        }
         draw_session_row_tr(
             text,
             pm,
@@ -295,15 +334,17 @@ mod bl4060_tests {
         let avatar_rgb = [avatar_c.red(), avatar_c.green(), avatar_c.blue()];
         let accent = theme.accent;
 
-        // BL5608: no tint wash means the fallback disc fill matches accent.
+        // BL9346: avatar is now a white disc with dark initials per depth-text-glass §1.2.
+        // The disc fill must be white [255,255,255], not accent-coloured.
         // Allow ±6 tolerance for anti-aliasing blending at the glyph edge.
-        let dr = (avatar_rgb[0] as i32 - accent[0] as i32).abs();
-        let dg = (avatar_rgb[1] as i32 - accent[1] as i32).abs();
-        let db = (avatar_rgb[2] as i32 - accent[2] as i32).abs();
+        let white: [u8; 3] = [255, 255, 255];
+        let dr = (avatar_rgb[0] as i32 - white[0] as i32).abs();
+        let dg = (avatar_rgb[1] as i32 - white[1] as i32).abs();
+        let db = (avatar_rgb[2] as i32 - white[2] as i32).abs();
         assert!(
             dr <= 6 && dg <= 6 && db <= 6,
-            "BL5608: avatar disc fill {:?} must match accent {:?} (no tint wash)",
-            avatar_rgb, accent
+            "BL9346: avatar disc fill {:?} must be white {:?} (depth-text-glass §1.2)",
+            avatar_rgb, white
         );
     }
 
@@ -591,21 +632,21 @@ mod bl4060_tests {
             }
         }
 
-        // (5) Avatar disc centre matches accent colour (no tint wash).
+        // (5) BL9346: avatar disc is white with dark initials per depth-text-glass §1.2.
         let d = super::pd::USER_AVATAR;
         let cx = ((super::pd::PAD + super::pd::USER_CARD_INSET + d / 2.0) * scale) as u32;
         let cy = ((super::pd::PAD + super::pd::USER_CARD_H / 2.0) * scale) as u32;
         let sample_y = cy + (d * scale / 4.0) as u32;
         let px_idx = (sample_y * w + cx) as usize;
         let avatar_c = pixels[px_idx];
-        let accent = theme.accent;
-        let dr = (avatar_c.red() as i32 - accent[0] as i32).abs();
-        let dg = (avatar_c.green() as i32 - accent[1] as i32).abs();
-        let db = (avatar_c.blue() as i32 - accent[2] as i32).abs();
+        let white: [u8; 3] = [255, 255, 255];
+        let dr = (avatar_c.red() as i32 - white[0] as i32).abs();
+        let dg = (avatar_c.green() as i32 - white[1] as i32).abs();
+        let db = (avatar_c.blue() as i32 - white[2] as i32).abs();
         assert!(
             dr <= 6 && dg <= 6 && db <= 6,
-            "BL5608: avatar disc fill [{},{},{}] must match accent {:?} (no tint wash)",
-            avatar_c.red(), avatar_c.green(), avatar_c.blue(), accent
+            "BL9346: avatar disc fill [{},{},{}] must be white {:?} (depth-text-glass §1.2)",
+            avatar_c.red(), avatar_c.green(), avatar_c.blue(), white
         );
     }
 }
@@ -693,5 +734,204 @@ mod bl9159_tests {
             body.contains("if act.danger { theme.danger }"),
             "BL9159: destructive actions must use theme.danger for glyph colour"
         );
+    }
+}
+
+/// BL9316 (astra47/user-menu-glass): account header uses status_popover
+/// material with rim α 0.45 dark / 0.50 light per card-glass §1.1 for
+/// translucent glass enclosure; group lock/switch separated from
+/// logout/restart/shutdown with 8 px divider.
+#[test]
+fn bl9316_user_menu_rim_alpha_is_045_dark_050_light() {
+    let src = include_str!("user_menu.rs");
+    let fn_start = src.find("pub(super) fn draw(")
+        .expect("BL9316: draw function must exist");
+    let fn_end = src[fn_start..].find("\n#[cfg(test)]")
+        .map(|i| fn_start + i)
+        .unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+    assert!(body.contains("if theme.dark { 0.45 } else { 0.50 }"),
+        "BL9316: account header rim must use α 0.45 dark / 0.50 light");
+}
+
+/// BL9316: user menu action rows are grouped with 8 px divider between
+/// safe group (Lock, Switch, Suspend) and ending group (Log Out, Restart,
+/// Shut Down) per USER_GROUP_GAP constant.
+#[test]
+fn bl9316_user_menu_group_gap_is_8px() {
+    let src = include_str!("popover_data.rs");
+    assert!(src.contains("pub const USER_GROUP_GAP: f32 = 8.0;"),
+        "BL9316: USER_GROUP_GAP must be 8.0 px for group separation");
+}
+
+mod bl9286_tests {
+    use super::*;
+    use crate::popover_data as pd;
+    use tiny_skia::Pixmap;
+    use sankasi_ui::theme::Theme;
+
+    fn render_user_menu_dark() -> (Pixmap, f32) {
+        let theme = Theme::dark();
+        let scale = 2.0f32;
+        let pw = 280.0f32;
+        let ph = 400.0f32;
+        let mut pm = Pixmap::new((pw * scale) as u32, (ph * scale) as u32).unwrap();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        for px in pm.pixels_mut() {
+            *px = tiny_skia::ColorU8::from_rgba(bg[0], bg[1], bg[2], 255).premultiply();
+        }
+        draw(
+            &mut pm,
+            &mut crate::text::TextRenderer::new(13.0),
+            pw,
+            "testuser",
+            "Test User",
+            None,
+            None,
+            &theme,
+            "",
+            scale,
+            &[],
+        );
+        (pm, scale)
+    }
+
+    /// BL9286: avatar disc is white filled circle (not navy accent or dark).
+    /// Scans the upper-left quadrant for a cluster of bright white pixels
+    /// (R≥240, G≥240, B≥240) forming the avatar disc. A dark/navy disc
+    /// would produce zero such pixels in this region.
+    #[test]
+    fn bl9286_avatar_disc_is_white_filled_circle() {
+        let (pm, _scale) = render_user_menu_dark();
+        let data = pm.data();
+        let stride = pm.width() as usize * 4;
+        // Scan top-left quadrant where the account card avatar lives.
+        let mut white_count = 0u32;
+        for y in 0..(pm.height() / 2) {
+            for x in 0..(pm.width() / 2) {
+                let idx = (y as usize) * stride + (x as usize) * 4;
+                let b = data[idx] as u32;
+                let g = data[idx + 1] as u32;
+                let r = data[idx + 2] as u32;
+                if r >= 240 && g >= 240 && b >= 240 {
+                    white_count += 1;
+                }
+            }
+        }
+        // A white filled disc of diameter 36 px at scale 2 produces ~1000+
+        // bright pixels. A dark or navy disc would produce zero.
+        assert!(
+            white_count >= 500,
+            "BL9286: avatar disc must be white filled circle (found {white_count} bright pixels)"
+        );
+    }
+
+    /// BL9286: initials glyph on white disc uses dark colour for contrast.
+    /// Finds the white disc by scanning for bright pixels, then counts dark
+    /// pixels (R < 100) within that bounding box — these are the glyph.
+    #[test]
+    fn bl9286_initials_glyph_is_dark_on_white_disc() {
+        let (pm, _scale) = render_user_menu_dark();
+        let data = pm.data();
+        let stride = pm.width() as usize * 4;
+        // First find the white disc bounding box.
+        let mut min_x = u32::MAX;
+        let mut max_x = 0u32;
+        let mut min_y = u32::MAX;
+        let mut max_y = 0u32;
+        for y in 0..(pm.height() / 2) {
+            for x in 0..(pm.width() / 2) {
+                let idx = (y as usize) * stride + (x as usize) * 4;
+                let b = data[idx] as u32;
+                let g = data[idx + 1] as u32;
+                let r = data[idx + 2] as u32;
+                if r >= 240 && g >= 240 && b >= 240 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert!(max_x > min_x, "BL9286: white disc must exist");
+        // Now count dark pixels within the disc bounding box.
+        let mut dark_count = 0u32;
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let idx = (y as usize) * stride + (x as usize) * 4;
+                let r = data[idx + 2] as u32;
+                if r < 100 {
+                    dark_count += 1;
+                }
+            }
+        }
+        assert!(
+            dark_count >= 10,
+            "BL9286: initials glyph must produce dark pixels on white disc (found {dark_count})"
+        );
+    }
+
+    /// BL9286: trigger housing in top bar uses clear glass with rim_light
+    /// 0.50 per liquid-glass active state. Verified via source inspection
+    /// of draw_user_button — no opaque fill, only ring_rounded_rect at α 0.50.
+    #[test]
+    fn bl9286_trigger_housing_uses_clear_glass_rim() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_user_button(").expect("draw_user_button must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("ring_rounded_rect") && body.contains("0.50"),
+            "BL9286: trigger housing must use ring_rounded_rect with rim_light 0.50"
+        );
+        // Must NOT contain the old opaque shadow slab pattern.
+        assert!(
+            !body.contains("fill_rounded_rect(pm, ax + sox"),
+            "BL9286: trigger housing must not use opaque shadow slab"
+        );
+    }
+
+    /// BL9383 (astra49/user-menu-material): action rows render as glass capsules
+    /// with radius = height/2 (pill shape) and status_popover tint fill.
+    #[test]
+    fn bl9383_action_rows_are_glass_capsules_with_pill_radius() {
+        let src = include_str!("user_menu.rs");
+        let marker = src.find("BL9383 (astra49/user-menu-material)")
+            .expect("BL9383: glass capsule comment must exist in shipped draw path");
+        let block = &src[marker..(marker + 1000).min(src.len())];
+        // Radius must be row.h / 2.0 (pill shape).
+        assert!(block.contains("row.h / 2.0"),
+            "BL9383: capsule radius must equal row.h / 2.0 (pill shape)");
+        // Must use status_popover material tint.
+        assert!(block.contains("status_popover"),
+            "BL9383: capsule must use status_popover material tint");
+        // Must call fill_rounded_rect for glass fill (qualified as super::).
+        assert!(block.contains("fill_rounded_rect"),
+            "BL9383: capsule must call fill_rounded_rect for glass fill");
+        // Must call ring_rounded_rect for rim (qualified as super::).
+        assert!(block.contains("ring_rounded_rect"),
+            "BL9383: capsule must call ring_rounded_rect for rim");
+    }
+
+    /// BL9383: action row vertical spacing is 8 px (USER_ACTION_ROW_PITCH = 44).
+    #[test]
+    fn bl9383_action_row_spacing_is_8px() {
+        let src = include_str!("popover_data.rs");
+        let marker = src.find("BL9383 (astra49/user-menu-material)")
+            .expect("BL9383: pitch comment must exist in popover_data.rs");
+        let block = &src[marker..(marker + 300).min(src.len())];
+        assert!(block.contains("USER_ACTION_ROW_H + 8.0"),
+            "BL9383: USER_ACTION_ROW_PITCH must equal USER_ACTION_ROW_H + 8.0 for 8 px spacing");
+    }
+
+    /// BL9383: capsule rim alpha is 0.45 dark / 0.50 light per card-glass §1.1.
+    #[test]
+    fn bl9383_capsule_rim_alpha_matches_card_glass_spec() {
+        let src = include_str!("user_menu.rs");
+        let marker = src.find("BL9383 (astra49/user-menu-material)")
+            .expect("BL9383: capsule comment must exist");
+        let block = &src[marker..(marker + 600).min(src.len())];
+        assert!(block.contains("0.45") && block.contains("0.50"),
+            "BL9383: capsule rim must use α 0.45 dark / 0.50 light per card-glass §1.1");
     }
 }

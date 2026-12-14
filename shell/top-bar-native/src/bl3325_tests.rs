@@ -32,13 +32,16 @@ fn bl3325_item_heights_uniform() {
     assert_eq!(status_menu::TOGGLE_ROW_H, 36.0, "toggle rows are 36 px per look-and-feel §2.4");
     assert_eq!(pd::ROW_H, status_menu::LIST_ROW_H, "list rows read the shared 32 px LIST_ROW_H");
     assert_eq!(status_menu::LIST_ROW_PITCH, 34.0, "the shared list pitch is 34 px (32 px row + 2 px gap)");
-    // The user menu's session rows are built from the shared constants.
+    // BL9254 (astra42/user-menu-compaction): user menu action rows use their own
+    // compact dimensions (36 px height, 40 px pitch with 4 px gutter) instead of
+    // the shared LIST_ROW_H/PITCH. This gives each action more breathing room
+    // while keeping the overall menu compact.
     let rows = pd::user_rows();
     for r in &rows {
-        assert_eq!(r.h, status_menu::LIST_ROW_H, "user session rows are the shared 32 px");
+        assert_eq!(r.h, pd::USER_ACTION_ROW_H, "BL9254: user session rows are 36 px");
     }
     for w in rows.windows(2).take(2) {
-        assert!((w[1].top - w[0].top - status_menu::LIST_ROW_PITCH).abs() < f32::EPSILON, "user rows use the shared pitch");
+        assert!((w[1].top - w[0].top - pd::USER_ACTION_ROW_PITCH).abs() < f32::EPSILON, "BL9254: user rows use the compact pitch");
     }
     // The volume popover's device/track rows share the 32 px height at the wide (non-compact) surface;
     // the compact 200 px slider surface keeps its own 48 px value row per BL1709.

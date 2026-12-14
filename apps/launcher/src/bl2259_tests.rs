@@ -9,7 +9,7 @@ use sankasi_compositor::state::{Rect, ShellKind};
 fn apps() -> Vec<AppEntry> {
     ["Calculator", "Calendar", "Files", "Settings", "Terminal", "Text", "Store", "Browser", "Music", "Photos", "Videos", "Weather"]
         .iter()
-        .map(|n| AppEntry { app_id: format!("sankasi-{}", n.to_lowercase()), name: n.to_string(), generic_name: None, icon_png: None })
+        .map(|n| AppEntry { app_id: format!("sankasi-{}", n.to_lowercase()), name: n.to_string(), generic_name: None, icon_png: None, instance_count: 0, update_count: 0 })
         .collect()
 }
 

@@ -22,11 +22,12 @@ fn bl1383_grid_has_7_columns() {
     assert_eq!(COLS, 7, "§2.2: 7 columns");
 }
 
-/// BL1383: each tile is exactly 72 px wide per §2.2; BL9015 (newer) makes it 92 px tall for the two-line label (it was 88 px for one line).
+/// BL1383: each tile is exactly 72 px wide per §2.2.
+/// BL9365: TILE_H increased from 92 to 108 px to accommodate larger 48 px icons.
 #[test]
-fn bl1383_tile_dimensions_are_72x88() {
+fn bl1383_tile_dimensions_are_72x108() {
     assert_eq!(TILE_W, 72.0, "§2.2: tile width");
-    assert_eq!(TILE_H, 92.0, "BL9015: tile height (two label lines)");
+    assert_eq!(TILE_H, 108.0, "BL9365: tile height (was 92, now 108 for 48 px icons)");
 }
 
 /// BL1383: the gap between tiles is exactly 8 px per §2.2.
@@ -41,10 +42,11 @@ fn bl1383_padding_is_16() {
     assert_eq!(PAD, 16.0, "§2.2: padding");
 }
 
-/// BL1383: app icons are exactly 32×32 px per §2.2.
+/// BL1383: app icons are exactly 48×48 px.
+/// BL9365: ICON_PX increased from 32 to 48 px for larger bar icon sizing.
 #[test]
-fn bl1383_icon_size_is_32() {
-    assert_eq!(ICON_PX, 32.0, "§2.2: icon size");
+fn bl1383_icon_size_is_48() {
+    assert_eq!(ICON_PX, 48.0, "BL9365: icon size (was 32, now 48)");
 }
 
 /// BL1383: at the spec width (584 px), the computed column layout produces tiles
@@ -155,15 +157,18 @@ fn launcher_584_gives_the_exact_tile_values_of_section_2_2() {
     assert_eq!(PopupKind::Launcher.width(), 584);
     let (left, tile_w, gap) = lg::columns(584.0);
     assert_eq!((left, tile_w, gap), (16.0, 72.0, 8.0), "padding, tile width and gap");
-    assert_eq!(lg::TILE_H, 92.0, "BL9015 (newer than §2.2's 88): two label lines");
+    // BL9365: TILE_H increased from 92 to 108 for larger 48 px icons
+    assert_eq!(lg::TILE_H, 108.0, "BL9365: tile height (was 92, now 108 for 48 px icons)");
     assert_eq!(lg::COLS, 7);
     for i in 0..7 {
         let (x, _, w, h) = lg::tile_rect(i, 584.0);
-        assert_eq!((x, w, h), (16.0 + i as f32 * 80.0, 72.0, 92.0), "tile {i}" /* BL9015: 92 px for two label lines */);
+        // BL9365: tile height updated from 92 to 108
+        assert_eq!((x, w, h), (16.0 + i as f32 * 80.0, 72.0, 108.0), "tile {i}" /* BL9365: 108 px for 48 px icons */);
     }
     let (x6, _, w6, _) = lg::tile_rect(6, 584.0);
     assert_eq!(x6 + w6, 584.0 - 16.0, "the last tile ends at the right padding");
-    assert_eq!(lg::ICON_PX, 32.0);
+    // BL9365: ICON_PX increased from 32 to 48
+    assert_eq!(lg::ICON_PX, 48.0, "BL9365: icon size (was 32, now 48)");
     assert_eq!((lg::LABEL_SIZE, lg::LABEL_LINE_H), (13.0, 18.0), "body label 13 px / 18 px");
     // BL5212 (astra27/launcher-search-frost): the launcher panel corner radius role moved from md to lg, 18 px (capsule ends at 18 px)
     assert_eq!(PopupKind::Launcher.radius(), 18.0, "launcher panel corner radius lg (BL5212)");

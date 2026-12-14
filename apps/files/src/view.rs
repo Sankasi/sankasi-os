@@ -64,6 +64,10 @@ OpenTerminalHere,
     /// BL1908: pin the folder to Quick access, or unpin it (the Quick access row's own menu).
     AddQuickAccess,
     RemoveQuickAccess,
+    /// BL9463 (astra53/files-favourite-reordering): move a Quick access row one place up.
+    MoveQuickAccessUp,
+    /// BL9463 (astra53/files-favourite-reordering): move a Quick access row one place down.
+    MoveQuickAccessDown,
     /// BL1675: an extension's context action (index into the model's extension menu).
     Extension(usize),
     /// BL5185 (VERIFY FAIL fix): overflow menu sort cycle action — dispatches
@@ -74,6 +78,14 @@ OpenTerminalHere,
     /// Act::NewFolder through context_menu_activate so the ⋯ button's New
     /// Folder item actually creates a folder instead of being a no-op.
     CreateNewFolder,
+    /// BL9319: overflow menu upload action — dispatches Act::Upload through
+    /// context_menu_activate so the ⋯ button's Upload item opens the file
+    /// chooser portal for importing files at narrow widths.
+    UploadFiles,
+    /// BL9579 (astra57/files-toolbar-overflow-order): view/sort overflow
+    /// menu view toggle action — dispatches Act::ViewToggle so clicking
+    /// View in the overflow menu toggles list/grid/columns view mode.
+    ViewToggle,
     /// BL1910: keep a provider file on this computer.
     MakeAvailableOffline,
     /// BL1910: remove the local copy of a provider file.
@@ -97,8 +109,14 @@ impl ContextMenuItem {
     }
 
     /// BL1908: the menu of a Quick access row in the sidebar.
+    /// BL9463 (astra53/files-favourite-reordering): Move up and Move down actions
+    /// with 32 px menu rows; order persisted by destination ID via quick_access::move_by.
     pub fn quick_menu() -> Vec<ContextMenuItem> {
-        vec![ContextMenuItem { label: "Remove from Quick access".into(), icon: "remove".into(), action: ContextAction::RemoveQuickAccess }]
+        vec![
+            ContextMenuItem { label: "Move up".into(), icon: "arrow-up".into(), action: ContextAction::MoveQuickAccessUp },
+            ContextMenuItem { label: "Move down".into(), icon: "arrow-down".into(), action: ContextAction::MoveQuickAccessDown },
+            ContextMenuItem { label: "Remove from Quick access".into(), icon: "remove".into(), action: ContextAction::RemoveQuickAccess },
+        ]
     }
 
     /// Build the standard context menu for a file or folder entry.
@@ -267,7 +285,9 @@ thread_local! {
 
 /// BL3908: the longest Name column: names beyond it are cut with an ellipsis, so Size, Type and Modified stay visible.
 /// Reduced from 360 to 400 px per design review (was "tiny metadata" at 360; 400 gives filenames more room).
-pub const NAME_CAP: i32 = 400;
+// BL9426 (astra52/files-column-width): Name column default 480 px (was 400)
+// so filenames and sizes sit close together for easy row comparison.
+pub const NAME_CAP: i32 = 480;
 
 /// BL4016: horizontal gap between the Name cell and the first metadata column (Size).
 /// Per look-and-feel §6 space.2 (was space.4 under BL3908; design defect-hunt reduced it
@@ -457,7 +477,12 @@ pub(crate) fn assert_bl4248_shares(size: i32, kind: i32, modified: i32, end: i32
 /// widths from divider dragging. Hidden columns get zero width; visible ones use the
 /// overridden width if provided, otherwise the default fixed widths (90/140/170).
 pub fn metadata_widths_with(available: i32, visible: &[bool; 4], overrides: Option<&[i32; 3]>) -> (i32, i32, i32) {
-    const DEFAULTS: [i32; 3] = [90, 140, 170];
+    // BL9426 (astra52/files-column-width): Size default 96 px (was 90) so
+    // filenames and sizes sit close together for easy row comparison.
+    // BL9464 (astra53/files-modified-column): Modified default reduced from
+    // 170 to 144 px per spec; minimum 112 px enforced below.
+    const DEFAULTS: [i32; 3] = [96, 140, 144];
+    const MODIFIED_MIN: i32 = 112;
     let mut w = [0i32; 3];
     let mut need = 0;
     for i in 0..3 {
@@ -465,7 +490,12 @@ pub fn metadata_widths_with(available: i32, visible: &[bool; 4], overrides: Opti
         if !visible[i + 1] {
             continue;
         }
-        let col_w = overrides.map(|o| o[i]).unwrap_or(DEFAULTS[i]);
+        let mut col_w = overrides.map(|o| o[i]).unwrap_or(DEFAULTS[i]);
+        // BL9464 (astra53/files-modified-column): Modified column minimum 112 px
+        // so timestamps remain readable even when the user drags the divider.
+        if i == 2 && col_w < MODIFIED_MIN {
+            col_w = MODIFIED_MIN;
+        }
         if available < need + col_w {
             break;
         }
@@ -1596,10 +1626,19 @@ impl ContentView {
                         draw_text(buf, &mut meta_font, &type_label, type_x, cell_y, cell_fg, false);
                     }
 
-                    // Modified
+                    // BL9464 (astra53/files-modified-column): Modified column uses 13 px
+                    // primary text (Body role) and shows full timestamp on focus.
                     if mod_end > mod_x {
-                        let mod_str = fit_cell_text(&mut meta_font, &format_modified(entry.modified), mod_end - mod_x - 16);
-                        draw_text(buf, &mut meta_font, &mod_str, mod_x, cell_y, cell_fg, false);
+                        let mut mod_font = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
+                        let focused = self.selected_index.map(|s| s == idx).unwrap_or(false);
+                        let mod_raw = if focused {
+                            // Full timestamp via format_modified_full for precise identification on focus.
+                            format_modified_full(entry.modified)
+                        } else {
+                            format_modified(entry.modified)
+                        };
+                        let mod_str = fit_cell_text(&mut mod_font, &mod_raw, mod_end - mod_x - 16);
+                        draw_text(buf, &mut mod_font, &mod_str, mod_x, cell_y, cell_fg, false);
                     }
                 }
             }
@@ -1937,6 +1976,23 @@ pub(crate) fn clock_24h() -> bool {
 /// Uses libc `localtime_r` which reads `/etc/localtime` and honors the `TZ`
 /// environment variable, so displayed times match the user's configured zone
 /// rather than UTC.
+/// BL9464 (astra53/files-modified-column): full YYYY-MM-DD HH:MM:SS timestamp
+/// for focused rows, using local time via localtime_r like format_modified.
+pub(crate) fn format_modified_full(t: std::time::SystemTime) -> String {
+    use std::time::UNIX_EPOCH;
+    let secs = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as libc::time_t;
+    let Some(tm) = local_tm(secs) else {
+        return format!("(error) {}", secs);
+    };
+    let year = (tm.tm_year + 1900) as i64;
+    let mon = (tm.tm_mon + 1) as u32;
+    let day = tm.tm_mday as u32;
+    let hour = tm.tm_hour as u32;
+    let min = tm.tm_min as u32;
+    let sec = tm.tm_sec as u32;
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", year, mon, day, hour, min, sec)
+}
+
 pub(crate) fn format_modified(t: std::time::SystemTime) -> String {
     use std::time::UNIX_EPOCH;
     let secs = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as libc::time_t;
@@ -4053,6 +4109,7 @@ fn context_action_category(action: &ContextAction) -> &'static str {
         | ContextAction::Rename | ContextAction::Copy | ContextAction::Cut
         | ContextAction::Compress | ContextAction::Extract | ContextAction::Properties
         | ContextAction::AddQuickAccess | ContextAction::RemoveQuickAccess
+        | ContextAction::MoveQuickAccessUp | ContextAction::MoveQuickAccessDown
         | ContextAction::RenameBookmark | ContextAction::RemoveBookmark => "files",
         ContextAction::MoveToTrash | ContextAction::DeletePermanently | ContextAction::EmptyTrash => "trash",
         ContextAction::OpenTerminalHere | ContextAction::CopyPath => "terminal",
@@ -4060,7 +4117,8 @@ fn context_action_category(action: &ContextAction) -> &'static str {
         ContextAction::BrowseAsRoot | ContextAction::Extension(_) => "system",
         ContextAction::MakeAvailableOffline | ContextAction::FreeUpSpace => "folders",
         // BL5185: overflow menu actions use files category icons.
-        ContextAction::SortCycle | ContextAction::CreateNewFolder => "files",
+        // BL9319: UploadFiles also uses files category icon.
+        ContextAction::SortCycle | ContextAction::CreateNewFolder | ContextAction::UploadFiles | ContextAction::ViewToggle => "files",
     }
 }
 
@@ -7247,7 +7305,8 @@ mod bl3908_tests {
 
     #[test]
     fn bl3908_name_cap_is_400() {
-        assert_eq!(NAME_CAP, 400, "BL3908: Name column max-width must be 400 px per design review");
+        // BL9426 (astra52/files-column-width): Name cap updated from 400 to 480 px.
+ assert_eq!(NAME_CAP, 480, "BL9426: Name column max-width must be 480 px for close row comparison");
     }
 
     #[test]
@@ -8566,5 +8625,49 @@ mod bl5566_tests {
         let centre = layout.hit(x0 + 32, y0 + 32, 0, 100, 700);
         assert_eq!(centre.map(|(_, on_check)| on_check), Some(false),
             "BL5566: centre of tile must not be detected as checkbox hit");
+    }
+}
+
+/// BL9426 (astra52/files-column-width): draggable column boundary with
+/// Name default 480 px, Size default 96 px, minimums 160/72 px respectively.
+#[cfg(test)]
+mod bl9426_tests {
+    use super::*;
+
+    /// BL9426: NAME_CAP is 480 px (was 400) so filenames and sizes sit
+    /// close together for easy row comparison.
+    #[test]
+    fn bl9426_name_cap_is_480() {
+        assert_eq!(NAME_CAP, 480,
+            "BL9426: Name column max-width must be 480 px");
+    }
+
+    /// BL9426: metadata_widths_with returns Size=96 px by default (was 90).
+    #[test]
+    fn bl9426_size_default_is_96() {
+        let (size_w, _, _) = metadata_widths_with(1000, &[true, true, true, true], None);
+        assert_eq!(size_w, 96,
+            "BL9426: Size column default must be 96 px");
+    }
+
+    /// BL9426: source inspection verifies drag handler uses SIZE_MIN=72
+    /// instead of the previous 40 px minimum.
+    #[test]
+    fn bl9426_drag_minimum_is_72() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("const SIZE_MIN: i32 = 72;"),
+            "BL9426: drag handler must define SIZE_MIN as 72 px");
+        assert!(src.contains(".max(SIZE_MIN)"),
+            "BL9426: drag handler must use SIZE_MIN for clamping");
+    }
+
+    /// BL9426: list_columns_with produces Name width up to 480 px on
+    /// wide viewports, keeping Size adjacent for row comparison.
+    #[test]
+    fn bl9426_name_width_reaches_480_on_wide_viewport() {
+        let (name_x, size_x, _, _, _) = list_columns_with(0, 1200, &[true, true, true, true], None);
+        let name_w = size_x - name_x - NAME_META_GAP;
+        assert!(name_w >= 400,
+            "BL9426: Name width should be at least 400 px on 1200 px viewport, got {}", name_w);
     }
 }

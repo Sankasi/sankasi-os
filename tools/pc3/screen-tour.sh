@@ -167,7 +167,9 @@ if [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
   # running user, so a user-owned daemon works for user-owned sessions.
   sudo -n "$HERE/sk-press" --serve >/dev/null 2>&1 &
   _TOUR_KEYD_PID=$!
-  for _kd_i in 1 2 3 4 5 6; do
+  # BL9367: extended from 6 to 12 iterations (3 s → 6 s) — the build host's sk-press
+  # takes ~4 s to create the socket when started over non-interactive SSH.
+  for _kd_i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] && break
     sleep 0.5
   done
@@ -177,7 +179,7 @@ if [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
     echo "tour: sudo -n failed for sk-press, trying as current user" >&2
     "$HERE/sk-press" --serve >/dev/null 2>&1 &
     _TOUR_KEYD_PID=$!
-    for _kd_i in 1 2 3 4 5 6; do
+    for _kd_i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] && break
       sleep 0.5
     done
@@ -241,7 +243,9 @@ except OSError: pass
 __TOUR_CLICKD__
     _TOUR_CLICKD_PID=$!
   fi
-  for _cd_i in 1 2 3 4 5 6 7 8; do
+  # BL9367: extended from 8 to 12 iterations (4 s → 6 s) — same slow-start
+ # issue as the key daemon on non-interactive SSH sessions.
+ for _cd_i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     [ -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ] && break
     sleep 0.5
   done
@@ -426,10 +430,13 @@ wait_switcher() {
 }
 # wait_soverlay (BL5048): the Super shortcut help overlay is a compositor-drawn overlay like the switcher (BL4798): its state shows in the inspect report's `shortcut_overlay` a11y record (tour-state.py reports soverlay=1), never as a popup namespace. The injector holds Super past the 300 ms BL2641 hold threshold (a tap at 80 ms opens the launcher instead) and the real state is polled while it is down.
 wait_soverlay() {
+  # BL9243: poll more frequently and longer so the overlay is detected
+  # reliably within 300 ms of the Super hold, even under compositor load.
+  # 30 iterations × 0.15 s = 4.5 s total, with first check at ~150 ms.
   local i s
-  for i in $(seq 1 12); do
+  for i in $(seq 1 30); do
     s=$(tstate_clean); case "$s" in *soverlay=1*) return 0 ;; esac
-    sleep 0.4
+    sleep 0.15
   done
   return 1
 }
@@ -993,7 +1000,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
       key super+down; sleep 1
       ( timeout 25 python3 -I "$HERE/sk-click.py" drag 960 80 16 540 2600 >/dev/null 2>&1 & )  # BL5321: endpoint x=16 lands within 32px left-edge snap zone (was 160, outside threshold)
-      sleep 1.2; shot "$id" 0
+      sleep 2.4; shot "$id" 0   # BL5321: capture at ~2.85s after drag start so pointer is within 32px left-edge snap zone (was 1.2s, too early — pointer still at x≈528)
       sleep 3; shot "$id-settled" 0
       kill "$(cat /tmp/t1)" 2>/dev/null
       sleep 1 ;;

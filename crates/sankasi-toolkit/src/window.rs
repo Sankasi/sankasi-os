@@ -7,7 +7,7 @@
 
 use std::os::fd::{AsFd, FromRawFd};
 use std::sync::{Arc, Mutex};
-use wayland_client::protocol::{wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_registry};
+use wayland_client::protocol::{wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_registry, wl_touch};
 use wayland_client::{Connection, Dispatch, QueueHandle, EventQueue};
 use std::os::unix::net::UnixStream;
 use wayland_protocols::xdg::shell::client::{xdg_wm_base, xdg_surface, xdg_toplevel};
@@ -120,6 +120,10 @@ struct WindowInner {
     /// is the app's to answer: the toolkit no longer covers its frame with the solid background (`present_background`), which put a uniform
     /// 0x1E1E1E window on screen between the Store's first full frame and its redraw at the maximized size (loop 71, 12-store.png).
     app_presented: bool,
+    /// BL9535 (music/idle-cpu-spin): extra FDs (a11y wake, memory-pressure release) whose
+    /// write end was closed report POLLHUP/POLLERR forever; poll then returns at once every
+    /// call and the app spins at 100% CPU. FDs added here are skipped in subsequent polls.
+    dead_extra_fds: Vec<std::os::fd::RawFd>,
     /// BL4439: the compositor's first xdg_toplevel configure has arrived (its size may equal the one asked for).
     toplevel_configured: bool,
     /// The buffer scale the compositor prefers for this surface (wl_surface.preferred_buffer_scale, the integer
@@ -284,6 +288,16 @@ struct WindowState {
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// BL9605: wl_touch for touchscreen drag-to-scroll on PC5 (ASUS ROG Flow Z13).
+    touch: Option<wl_touch::WlTouch>,
+    /// BL9605: position of the active touch-down for drag-to-scroll delta computation.
+    touch_last: Option<(f64, f64)>,
+    /// BL9650: when and where the current touch-down began, for tap-to-click
+    /// detection. A touch that lifts within 300 ms and moved < 8 px is a tap
+    /// (click); otherwise it is a drag (scroll). The button press is deferred
+    /// until the gesture type is determined so taps don't start drags.
+    touch_down_time: Option<std::time::Instant>,
+    touch_down_pos: Option<(f64, f64)>,
     /// BL4348: wp_cursor_shape_v1 (to show the default cursor again after `set_cursor_hidden(true)`), the serial of the pointer's last enter, and whether the app wants the cursor hidden.
     cursor_shape_manager: Option<WpCursorShapeManagerV1>,
     pointer_serial: u32,
@@ -397,6 +411,7 @@ impl Window {
             scale_120: None,
             viewport_dest: None,
             suspended: false,
+            dead_extra_fds: Vec::new(),
         }));
 
         let mut state = WindowState {
@@ -411,6 +426,12 @@ impl Window {
             seat: None,
             keyboard: None,
             pointer: None,
+            // BL9605: touchscreen drag-to-scroll support for PC5 (ASUS ROG Flow Z13).
+            touch: None,
+            touch_last: None,
+            // BL9650: tap-to-click tracking for 8 px / 300 ms slop detection.
+            touch_down_time: None,
+            touch_down_pos: None,
             cursor_shape_manager: None,
             pointer_serial: 0,
             cursor_kind: None,
@@ -882,12 +903,16 @@ impl Window {
         let have = !self.inner.lock().unwrap().pending_events.is_empty();
         if pending == 0 && !have {
             if let Some(guard) = self.queue.prepare_read() {
+                // BL9535 (music/idle-cpu-spin): filter out extra FDs that previously
+                // reported POLLHUP/POLLERR (their write end was closed). Without this,
+                // poll returns immediately every call and the app spins at 100% CPU.
+                let dead = self.inner.lock().unwrap().dead_extra_fds.clone();
                 let mut pfds = vec![libc::pollfd {
                     fd: guard.connection_fd().as_raw_fd(),
                     events: libc::POLLIN,
                     revents: 0,
                 }];
-                pfds.extend(fds.iter().map(|&fd| libc::pollfd {
+                pfds.extend(fds.iter().filter(|fd| !dead.contains(fd)).map(|&fd| libc::pollfd {
                     fd,
                     events: libc::POLLIN,
                     revents: 0,
@@ -908,6 +933,38 @@ impl Window {
                     }
                 } else {
                     drop(guard);
+                }
+                // BL9535: drain extra FDs that fired and record any that are now dead
+                // (POLLHUP/POLLERR with no data) so they are excluded from future polls.
+                if n > 0 {
+                    let mut newly_dead = Vec::new();
+                    for pfd in pfds.iter().skip(1) {
+                        if pfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+                            let mut sink = [0u8; 64];
+                            let mut got_data = false;
+                            loop {
+                                match unsafe {
+                                    libc::read(pfd.fd, sink.as_mut_ptr() as *mut libc::c_void, sink.len())
+                                } {
+                                    n if n > 0 => { got_data = true; }
+                                    _ => break,
+                                }
+                            }
+                            // POLLHUP/POLLERR with no readable data means the write end
+                            // is closed permanently — mark this FD as dead.
+                            if !got_data && pfd.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+                                newly_dead.push(pfd.fd);
+                            }
+                        }
+                    }
+                    if !newly_dead.is_empty() {
+                        let mut inner = self.inner.lock().unwrap();
+                        for fd in newly_dead {
+                            if !inner.dead_extra_fds.contains(&fd) {
+                                inner.dead_extra_fds.push(fd);
+                            }
+                        }
+                    }
                 }
             }
             if let Err(wayland_client::DispatchError::Backend(e)) = self.queue.dispatch_pending(&mut self.state) {
@@ -1677,6 +1734,11 @@ impl Dispatch<wl_seat::WlSeat, ()> for WindowState {
                 let ptr = seat.get_pointer(qh, ());
                 state.pointer = Some(ptr);
             }
+            // BL9605: bind wl_touch for touchscreen drag-to-scroll on PC5 (ASUS ROG Flow Z13).
+            if caps.contains(wl_seat::Capability::Touch) && state.touch.is_none() {
+                let t = seat.get_touch(qh, ());
+                state.touch = Some(t);
+            }
             // Create data device for clipboard support when seat has keyboard or pointer.
             if state.data_device.is_none() {
                 if let Some(ddm) = state.data_device_manager.as_ref() {
@@ -2321,6 +2383,7 @@ mod tests {
             scale_120: None,
             viewport_dest: None,
             suspended: false,
+            dead_extra_fds: Vec::new(),
         }));
 
         // Initially false.
@@ -2371,6 +2434,7 @@ mod tests {
             scale_120: None,
             viewport_dest: None,
             suspended: false,
+            dead_extra_fds: Vec::new(),
         };
         // before the app's first frame: the background is committed for the acked configure
         let mut g = mk();
@@ -2409,6 +2473,7 @@ mod tests {
             scale_120: None,
             viewport_dest: None,
             suspended: false,
+            dead_extra_fds: Vec::new(),
         }));
 
         // The condition used in wait_events/poll_events.
@@ -2491,6 +2556,7 @@ mod tests {
             scale_120: None,
             viewport_dest: None,
             suspended: false,
+            dead_extra_fds: Vec::new(),
         }));
 
         // First iteration: should auto-present.
@@ -2658,6 +2724,95 @@ impl Dispatch<wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDial
     fn event(_: &mut Self, _: &wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1, _: wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
+// BL9605 + BL9650: wl_touch → tap-to-click + drag-to-scroll. Touch-down
+// records position and time but does NOT emit a button press yet. On motion,
+// if the finger has moved > 8 px from the down position the gesture becomes
+// a drag and scroll deltas are emitted (no button press). On touch-up, if
+// the finger moved < 8 px AND lifted within 300 ms it is a tap: a full
+// press+release click is emitted at the down position. Otherwise the up
+// just ends an in-progress drag. This gives every toolkit app working
+// tap-to-click on touchscreen without per-app changes.
+const TAP_SLOP_PX: f64 = 8.0;
+const TAP_MAX_MS: u128 = 300;
+
+impl Dispatch<wl_touch::WlTouch, ()> for WindowState {
+    fn event(
+        state: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down { x, y, .. } => {
+                // Record touch origin; defer button press until gesture type is known.
+                state.touch_down_time = Some(std::time::Instant::now());
+                state.touch_down_pos = Some((x, y));
+                state.touch_last = Some((x, y));
+                let mut g = state.inner.lock().unwrap();
+                g.pending_events.push(WindowEvent::PointerMotion { x, y });
+            }
+            wl_touch::Event::Motion { x, y, .. } => {
+                if let Some((dx0, dy0)) = state.touch_down_pos {
+                    let dist_sq = (x - dx0).powi(2) + (y - dy0).powi(2);
+                    if dist_sq > TAP_SLOP_PX * TAP_SLOP_PX {
+                        // Exceeded slop: this is a drag. Emit scroll deltas.
+                        // No button press is ever sent for drags.
+                        if let Some((lx, ly)) = state.touch_last {
+                            let dy = ly - y;
+                            let dx = lx - x;
+                            let mut g = state.inner.lock().unwrap();
+                            g.pending_events.push(WindowEvent::Scroll { dx, dy });
+                            g.pending_events.push(WindowEvent::PointerMotion { x, y });
+                        }
+                        // Clear down tracking so Up won't emit a click.
+                        state.touch_down_time = None;
+                        state.touch_down_pos = None;
+                    } else {
+                        // Still within slop: update hover position but don't scroll yet.
+                        let mut g = state.inner.lock().unwrap();
+                        g.pending_events.push(WindowEvent::PointerMotion { x, y });
+                    }
+                }
+                state.touch_last = Some((x, y));
+            }
+            wl_touch::Event::Up { .. } => {
+                // BL9650: determine if this was a tap or the end of a drag.
+                // Extract last known position first so it is available in both
+                // the tap-distance check and the click-position fallback.
+                let (ux, uy) = state.touch_last.unwrap_or((0.0, 0.0));
+                let is_tap = if let (Some(t0), Some((dx0, dy0))) =
+                    (state.touch_down_time, state.touch_down_pos)
+                {
+                    let elapsed = t0.elapsed().as_millis();
+                    let dist_sq = (ux - dx0).powi(2) + (uy - dy0).powi(2);
+                    elapsed <= TAP_MAX_MS && dist_sq <= TAP_SLOP_PX * TAP_SLOP_PX
+                } else {
+                    false
+                };
+                if is_tap {
+                    // Tap: emit a full click (press + release) at the down position.
+                    let (cx, cy) = state.touch_down_pos.unwrap_or((ux, uy));
+                    let mut g = state.inner.lock().unwrap();
+                    g.pending_events.push(WindowEvent::PointerMotion { x: cx, y: cy });
+                    g.pending_events.push(WindowEvent::PointerButton { button: 1, pressed: true });
+                    g.pending_events.push(WindowEvent::PointerButton { button: 1, pressed: false });
+                }
+                // End of drag or tap: clear all touch state.
+                state.touch_last = None;
+                state.touch_down_time = None;
+                state.touch_down_pos = None;
+            }
+            wl_touch::Event::Cancel => {
+                state.touch_last = None;
+                state.touch_down_time = None;
+                state.touch_down_pos = None;
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Whether a Wayland error means the connection is gone for good (a broken pipe, a reset, an end of file, a protocol error), not a read that
 /// would merely block or was interrupted.
@@ -2736,5 +2891,53 @@ mod bl4439_first_frame_tests {
         let helper = &src[src.find("fn dispatch_for(").expect("dispatch_for")..];
         let helper = &helper[..helper.find("\n}\n").unwrap()];
         assert!(helper.contains("libc::poll(") && helper.contains("budget"), "dispatch_for polls the socket with the remaining budget");
+    }
+}
+
+#[cfg(test)]
+mod bl9535_tests {
+    /// BL9535: wait_events_or_fds must drain extra FDs (a11y wake, release
+    /// cache) whose write end was closed. Without the drain, poll returns
+    /// immediately on POLLHUP/POLLERR every call and the app spins at 100%
+    /// CPU. The fix reads from each signaled extra FD so the next poll blocks.
+    #[test]
+    fn bl9535_extra_fds_are_drained_after_poll() {
+        let src = include_str!("window.rs");
+        let wait = src.find("pub fn wait_events_or_fds").expect("wait_events_or_fds");
+        let body = &src[wait..wait + 3000];
+        assert!(
+            body.contains("BL9535") && body.contains("extra FDs"),
+            "BL9535: wait_events_or_fds must document the extra-FD drain"
+        );
+        assert!(
+            body.contains("pfds.iter().skip(1)") || body.contains("skip(1)"),
+            "BL9535: must iterate over extra FDs (skip the Wayland FD at index 0)"
+        );
+        assert!(
+            body.contains("POLLHUP") && body.contains("POLLERR"),
+            "BL9535: must check POLLHUP and POLLERR on extra FDs"
+        );
+        assert!(
+            body.contains("libc::read"),
+            "BL9535: must drain signaled extra FDs with libc::read"
+        );
+    }
+
+    /// BL9535 (music/idle-cpu-spin): dead extra FDs must be persistently tracked
+    /// in WindowInner.dead_extra_fds and filtered out before poll so they never
+    /// cause POLLHUP/POLLERR spin on subsequent calls.
+    #[test]
+    fn bl9535_dead_extra_fds_are_filtered_and_tracked() {
+        let src = include_str!("window.rs");
+        let wait = src.find("pub fn wait_events_or_fds").expect("wait_events_or_fds");
+        let body = &src[wait..wait + 4000];
+        assert!(body.contains("dead_extra_fds"),
+            "BL9535: wait_events_or_fds must reference dead_extra_fds for persistent tracking");
+        assert!(body.contains("newly_dead"),
+            "BL9535: must collect newly dead FDs during drain");
+        assert!(body.contains("!dead.contains(fd)") || body.contains("filter"),
+            "BL9535: must filter dead FDs from pfds before poll");
+        assert!(body.contains("inner.dead_extra_fds.push"),
+            "BL9535: must persist newly dead FDs in WindowInner");
     }
 }

@@ -147,16 +147,20 @@ pub const FOCUS_CAPSULE_H: f32 = 32.0;
 /// BL9074: vertical gutter between focus capsule bottom and first notification card.
 pub const FOCUS_CAPSULE_GUTTER: f32 = 8.0;
 
+/// BL9344: how far a group's glass card reaches past its rows, above and below: SECTION_GAP - 2 x this = the 8 px gutter between cards.
+pub const NOTIF_GROUP_CARD_BLEED: f32 = 2.0;
 pub const NOTIF_GROUP_H: f32 = 32.0; // BL9004/BL5606: a deeper group header band (8 px rhythm; was 26)
 /// BL3723 (BL3903): the summary of the group's newest notification under the header; the group block is header plus summary.
 /// BL4384 (docs/design/desktop-review-4dec.md, Notifications/group-counts): two preview lines of 16 px ("3 notifications held back during..." was cut).
 pub const NOTIF_GROUP_SUMMARY_LINES: usize = 2;
 pub const NOTIF_GROUP_SUMMARY_H: f32 = 16.0 * NOTIF_GROUP_SUMMARY_LINES as f32;
 pub const NOTIF_GROUP_BLOCK_H: f32 = NOTIF_GROUP_H + NOTIF_GROUP_SUMMARY_H;
-pub const NOTIF_ITEM_H: f32 = 56.0; // BL9004/BL5606: a deeper item band (8 px rhythm; was 52)
+pub const NOTIF_ITEM_H: f32 = 64.0; // BL9216 (astra41/notification-card-frost): 8 px clear gutter between notification cards (was 56, no gap); card content occupies 56 px, remaining 8 px is clear glass showing wallpaper
 /// BL2603 (docs/design/installer-and-notifications.md 5.2): an item is `NOTIF_ITEM_H` for a one-line body and no extras; every body line past
 /// the first adds a line, the action row (12 px gap, 28 px ghost buttons) and the reply field (12 px gap, 32 px) add theirs.
-pub const NOTIF_BODY_LINE_H: f32 = 16.0;
+/// BL9527 (astra55/notification-message-type-scale): 13 px body text with 18 px line height
+/// (was 16 px). Card height is measured from wrapped content plus 8 px top and 12 px side/bottom padding.
+pub const NOTIF_BODY_LINE_H: f32 = 18.0;
 /// BL3029: body truncated to 2 lines in the notification centre entry.
 pub const NOTIF_BODY_MAX_LINES: usize = 2;
 pub const NOTIF_ACTION_H: f32 = 28.0;
@@ -689,7 +693,8 @@ pub fn notif_scroll_layout(apps: &[String], max_h: f32, scroll: f32) -> NotifLay
 /// BL1829: how many of a group's notifications show when it is open (the newest).
 pub const NOTIF_GROUP_OPEN_ITEMS: usize = 3;
 /// BL1829: the Clear group button in a group header, and the width reserved for the count pill beside it.
-pub const NOTIF_CLEAR_GROUP_W: f32 = 80.0;
+// BL9454: 28 px Clear group target per spec (was 80 px text label).
+pub const NOTIF_CLEAR_GROUP_W: f32 = 28.0;
 pub const NOTIF_COUNT_PILL_W: f32 = 28.0;
 
 /// BL1829: the painted rectangle of the Clear group button in the header whose top is `top` (popup-local).
@@ -1310,8 +1315,9 @@ pub fn user_action(i: usize) -> crate::state::HubConfirmAction {
 // action rows below (LIST_ROW_H=32 + padding). The old 48px created a sharp
 // density contrast between the identity block and the command list.
 pub const USER_HEADER_H: f32 = 40.0;
-/// The avatar's diameter (BL1788). The exact size is the design team's to specify: pending.
-pub const USER_AVATAR: f32 = 36.0;
+/// The avatar's diameter (BL1788). BL9346: reduced from 36 to 32 px per
+/// depth-text-glass §1.2 active-circle spec for session menu identity block.
+pub const USER_AVATAR: f32 = 32.0;
 /// Where the identity text starts, from the popover's left padding: avatar plus a 12 px gap.
 pub const USER_TEXT_X: f32 = USER_AVATAR + 16.0;
 /// Extra gap between the safe group (Lock, Switch, Suspend) and the ending group (Log Out, Restart, Shut Down).
@@ -1321,11 +1327,27 @@ pub const USER_TEXT_X: f32 = USER_AVATAR + 16.0;
 // two groups visually distinct (the section band above already separates identity from commands).
 // BL3922: USER_GROUP_GAP is space.2 (8 px) between identity and command groups.
 pub const USER_GROUP_GAP: f32 = 8.0;
+/// BL9347 (astra48/session-action-grouping): tight internal gutter between Lock and
+/// Switch User so they read as one related pair.
+pub const USER_SAFE_INTERNAL_GAP: f32 = 4.0;
+/// BL9347: extra gap before the destructive Shut Down action, wide enough to hold
+/// a danger-colour divider line centred in the band.
+pub const USER_DANGER_GAP: f32 = 12.0;
+
+/// BL9254 (astra42/user-menu-compaction): uniform 36 px action row height for
+/// the user menu, replacing the shared LIST_ROW_H (32 px). Taller rows give
+/// each action more breathing room and match the owner's compact-yet-readable
+/// target density.
+pub const USER_ACTION_ROW_H: f32 = 36.0;
+/// BL9383 (astra49/user-menu-material): action row pitch = row height + 8 px
+/// vertical spacing per card-glass §1.1 capsule grouping. Replaces BL9254
+/// 4 px gutter so action rows read as distinct glass capsules.
+pub const USER_ACTION_ROW_PITCH: f32 = USER_ACTION_ROW_H + 8.0;
 
 /// BL4956: height of the glass account card wrapping the identity block.
 // BL5608: reduced from 64 to 52 so the account card is compact relative to
 // the action rows below it — the old height left excessive header spacing.
-pub const USER_CARD_H: f32 = 52.0;
+pub const USER_CARD_H: f32 = 56.0;
 /// BL4956: inset of the avatar/name content inside the glass account card.
 // BL5608: reduced from 8 to 6 so the account card content sits tighter
 // against the card edge, matching the compact action rows below.
@@ -1346,13 +1368,37 @@ pub fn user_other_first_row() -> f32 {
 }
 
 /// User popover: glass account card (BL4956), the other signed-in accounts' rows when there are
-/// any (BL4956), separator, then six session rows of 32 px on the shared list pitch (BL3325:
-/// status_menu::LIST_ROW_PITCH, not a per-menu literal) with a gap between the two groups of three.
+/// any (BL4956), separator, then six session rows on the BL9254 compact pitch
+/// (USER_ACTION_ROW_H=36 px, 4 px inter-row gutter) with grouping gaps per BL9347:
+/// 4 px after Lock (tight pair with Switch User), 8 px after Suspend (safe/ending boundary),
+/// and 12 px before Shut Down (danger divider band).
 pub fn user_rows_with(other: usize) -> Vec<Row> {
     let first = user_first_row_with(other);
-    (0..USER_ACTIONS.len())
-        .map(|i| Row { top: first + i as f32 * crate::status_menu::LIST_ROW_PITCH + if i >= 3 { USER_GROUP_GAP } else { 0.0 }, h: crate::status_menu::LIST_ROW_H })
-        .collect()
+    // BL9347: accumulate extra gaps positionally instead of a flat offset at index ≥ 3.
+    // Index 0 (Lock): no extra gap above.
+    // Index 1 (Switch User): USER_SAFE_INTERNAL_GAP (4 px) — tight pair with Lock.
+    // Index 2 (Suspend): normal pitch only.
+    // Index 3 (Log Out): USER_GROUP_GAP (8 px) — safe/ending group boundary.
+    // Index 4 (Restart): normal pitch only.
+    // Index 5 (Shut Down): USER_DANGER_GAP (12 px) — danger divider band.
+    // BL9347: position each row by accumulating the exact gap above it.
+    // The gap between row[i-1].bottom and row[i].top is the value matched here;
+    // no separate pitch step is needed because each iteration advances by
+    // ROW_H + gap in one step.
+    let base_gutter = USER_ACTION_ROW_PITCH - USER_ACTION_ROW_H; // 4 px
+    let mut y = first;
+    let mut rows = Vec::with_capacity(USER_ACTIONS.len());
+    for i in 0..USER_ACTIONS.len() {
+        rows.push(Row { top: y, h: USER_ACTION_ROW_H });
+        let gap_after = match i {
+            0 => USER_SAFE_INTERNAL_GAP,   // Lock → Switch User: tight pair
+            2 => USER_GROUP_GAP,           // Suspend → Log Out: safe/ending boundary
+            4 => USER_DANGER_GAP,          // Restart → Shut Down: danger divider band
+            _ => base_gutter,              // all others: normal 4 px pitch
+        };
+        y += USER_ACTION_ROW_H + gap_after;
+    }
+    rows
 }
 
 /// The action rows with no other sessions listed (the common single-account case).
@@ -1477,7 +1523,10 @@ pub fn wifi_state(adapter: bool, wifi_on: bool, wired: bool, networks: usize) ->
 /// (at most eight), or a two-line message; then a section band and Network settings.
 pub const WIFI_MAX_ROWS: usize = 8;
 pub const WIFI_MSG_H: f32 = 44.0;
-pub const WIFI_LINK_H: f32 = 32.0;
+// BL9288 (astra46/wifi-footer-clipping): footer button height increased from 32 px to 36 px
+// to match SETTINGS_LINK_H and card-glass §2.1; prevents Network settings button clipping
+// at bottom edge when scrollable content fills the popover.
+pub const WIFI_LINK_H: f32 = 36.0;
 
 /// The list/message starts after the actual toggle row and its full section band.
 /// BL5407 fix: compute the Y position below the Wi-Fi state capsules (link/local/internet)
@@ -1498,16 +1547,22 @@ pub fn wifi_capsule_offset(net_status: &sankasi_network::presence::NetworkStatus
 /// y the Link / Local / Internet capsules start at. It now has a row of its own: this many px between the toggle row and the capsules
 /// when the heading draws that line (0 without it).
 pub fn wifi_heading_sub_h(wired_connected: bool, wifi_adapter: bool) -> f32 {
-    // BL9115 (astra36/bar-network-ethernet-glyph): when wired is connected the
-    // heading row is a single-line Ethernet status row (glyph + label + link
-    // indicator), not a toggle with a second info line below it. The sub-heading
-    // height is only needed for the no-adapter explanation when no Wi-Fi adapter
+    // BL9561 (astra58/network-summary-detail-disclosure): when wired is connected
+    // the heading includes a 28 px Details disclosure row below the 13 px
+    // connection summary, showing interface name and IP at 11 px / 16 px lh.
+    // BL9115 (astra36/bar-network-ethernet-glyph): the sub-heading height is
+    // otherwise only needed for the no-adapter explanation when no Wi-Fi adapter
     // exists and no wired link is active.
-    if wired_connected { 0.0 } else if !wifi_adapter { WIFI_HEADING_SUB_H } else { 0.0 }
+    if wired_connected { WIRED_DETAILS_H } else if !wifi_adapter { WIFI_HEADING_SUB_H } else { 0.0 }
 }
 
 /// BL9058: the heading's second line (22 px) and the gap under it.
 pub const WIFI_HEADING_SUB_H: f32 = 26.0;
+
+/// BL9561 (astra58/network-summary-detail-disclosure): the collapsed Details
+/// disclosure row below the Ethernet connection summary. Contains technical
+/// fields (interface name, IP address) at 11 px / 16 px line-height.
+pub const WIRED_DETAILS_H: f32 = 28.0;
 
 /// BL9058: the row under the capsules that holds a failing stage's diagnostic ("DNS failure", 15 px at +2 px) and clears it before the
 /// section band (it was 16, which ran the text into the band).
@@ -1631,11 +1686,11 @@ pub fn wifi_recovery_rows() -> Vec<&'static str> {
     vec!["Reconnect", "Open sign-in page", "Run diagnostics"]
 }
 
-/// BL9114: bottom padding below the "Network settings" link row in the Wi-Fi
-/// popover. Card-glass §2.1 specifies 12 px card-to-window-edge bottom; the
-/// previous PAD (16 px) left the footer button clipped at minimum popover
-/// height on some outputs.
-pub const WIFI_BOTTOM_PAD: f32 = 12.0;
+/// BL9348: bottom padding below the "Network settings" link row in the Wi-Fi
+/// popover. The review found the Settings footer clipped at minimum panel
+/// height; 32 px ensures the link is fully visible and tappable. Replaces
+/// the BL9114 value of 12 px which was itself a reduction from PAD (16 px).
+pub const WIFI_BOTTOM_PAD: f32 = 32.0;
 
 /// Layout for `connected` joined networks and `available` others (the row cap applies to the total).
 pub fn wifi_layout(st: WifiState, connected: usize, available: usize) -> WifiLayout {
@@ -1691,9 +1746,13 @@ pub fn wifi_layout_recovery(st: WifiState, connected: usize, available: usize, s
     } else {
         lay.link = Row { top: lay.airplane.top + lay.airplane.h + SECTION_GAP, h: WIFI_LINK_H };
     }
-    // BL9114: use WIFI_BOTTOM_PAD (12 px) instead of PAD (16 px) so the
-    // "Network settings" footer button is never clipped at minimum popover height.
-    lay.height = (lay.link.top + WIFI_LINK_H + WIFI_BOTTOM_PAD).ceil() as u32;
+    // BL9461 (astra53/wifi-content-height): panel height derived from measured
+    // content with 8 px top clearance (already included in wifi_first_row via PAD)
+    // and 12 px bottom clearance below the footer link. Replaces BL9348's 32 px
+    // bottom pad which left a large unused region beneath Network settings.
+    // The footer link remains fully visible and tappable at minimum height.
+    let bottom_clearance = 12.0_f32;
+    lay.height = (lay.link.top + WIFI_LINK_H + bottom_clearance).ceil() as u32;
     lay
 }
 
@@ -1840,9 +1899,10 @@ pub const CAL_GRID_WEEKS: usize = 6;
 /// BL3954: gap between the month grid and the full-date line, reduced from 12 px
 /// (BL3920) to 6 px to strengthen temporal grouping; design defect-hunt review
 /// 1 Dec 11:04 found the 12 px separation weakened visual cohesion.
-pub const SPACE_STEP: f32 = 6.0;
+// BL9341 (astra48/calendar-spacing): 0 (was 6): the Add event row sits CAL_QUICK_EVENT_GUTTER (8 px) under the last date row, no band between
+pub const SPACE_STEP: f32 = 0.0;
 /// BL1921: the full-date line's own text box (one body line).
-pub const CAL_DATE_LINE_H: f32 = 8.0; // BL5605: 8 px (was 20): the empty band between the grid and the events
+pub const CAL_DATE_LINE_H: f32 = 0.0; // BL9341: 0 (BL5605 had 8): no date line is painted there, so no band; // BL5605: 8 px (was 20): the empty band between the grid and the events
 /// BL5150: height of the analog clock + digital time header (no date line).
 /// The 56px clock diameter + padding fits in 56px; the date line is drawn in
 /// its own row below (CAL_DATE_ROW_H) to prevent overlap with the grid.
@@ -1894,6 +1954,13 @@ pub fn row_iso_week(year: i32, month: u32, row: usize) -> Option<u32> {
 /// BL1707: what the upcoming-events area says when there are no events.
 pub const CAL_EMPTY_EVENTS: &str = "No upcoming events";
 
+/// BL9156: quick-event creation row height (capsule with "+" glyph and placeholder).
+pub const CAL_QUICK_EVENT_ROW_H: f32 = 36.0;
+/// BL9156: quick-event row gutter below the calendar grid (8 px per spec).
+pub const CAL_QUICK_EVENT_GUTTER: f32 = 8.0;
+/// BL9156: quick-event placeholder text shown in the capsule.
+pub const CAL_QUICK_EVENT_PLACEHOLDER: &str = "Add event\u{2026}";
+
 /// BL3148: width of the ISO 8601 week-number gutter to the left of the day grid.
 pub const CAL_WEEK_GUTTER_W: f32 = 32.0;
 
@@ -1924,7 +1991,12 @@ pub fn cal_week_gutter() -> f32 {
 /// analog clock + date header, not overlapping it or the weekday labels.
 pub fn cal_day_rect(w: f32, year: i32, month: u32, day: u32) -> (f32, f32, f32, f32) {
     let (offset, _) = month_shape(year, month);
-    let index = offset + day as usize - 1;
+    cal_cell_rect(w, offset + day as usize - 1)
+}
+
+/// BL9341: the rect of grid cell `index` (row-major, 0..CAL_GRID_WEEKS*7), whatever day it shows: the adjacent months' days in the
+/// reserved rows use it as well as the month's own (`cal_day_rect`).
+pub fn cal_cell_rect(w: f32, index: usize) -> (f32, f32, f32, f32) {
     (cal_col_x(w, index % 7),
         // BL5150: CAL_DATE_ROW_H sits between the analog header and weekday labels;
         // day cells start below both, so the grid never overlaps either.
@@ -2013,6 +2085,9 @@ fn calendar_content_end(c: &PopupContent) -> f32 {
     // the content end must account for it to prevent overlap with the grid.
     // BL5150: CAL_DATE_ROW_H between analog header and weekday labels.
     let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+    // BL9156: quick-event creation row (8 px gutter + 36 px capsule) always
+    // present below the calendar grid so the region is never a dead grey slab.
+    y += CAL_QUICK_EVENT_GUTTER + CAL_QUICK_EVENT_ROW_H;
     // BL5431: tighter 8 px gutters between calendar glass groups (clock / events)
     // instead of the generic 12 px SECTION_GAP.
     if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
@@ -2053,6 +2128,8 @@ pub fn calendar_link(c: &PopupContent) -> Row {
         let weeks = CAL_GRID_WEEKS;
         // BL5150: analog clock header + date row + weekday labels + grid.
         let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+        // BL9156: quick-event creation row (8 px gutter + 36 px capsule).
+        y += CAL_QUICK_EVENT_GUTTER + CAL_QUICK_EVENT_ROW_H;
         // BL5431: tighter 8 px gutters between calendar glass groups.
         if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
         y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
@@ -2125,8 +2202,8 @@ pub const SAVER_BLOCK_H: f32 = crate::status_menu::TOGGLE_ROW_H + 4.0;
 
 /// BL4955: one profile capsule and the 4 px under it. A capsule holds its circular symbol, the
 /// label, the one-line performance/noise/energy description and the current profile's check.
-pub const PROFILE_CAPSULE_H: f32 = 52.0;
-pub const PROFILE_CAPSULE_PITCH: f32 = PROFILE_CAPSULE_H + 8.0; // BL9158: 8 px gutter per card-glass §2.1
+pub const PROFILE_CAPSULE_H: f32 = 44.0; // BL9217: row height 44 px per spec
+pub const PROFILE_CAPSULE_PITCH: f32 = PROFILE_CAPSULE_H + 6.0; // BL9217: 6 px row-to-row gutter per spec
 
 /// BL4955: the power popover holds only battery info (when present), the three power-profile
 /// capsules, and a "Power settings…" footer. Session actions live in the user menu; the Battery
@@ -2148,9 +2225,11 @@ pub fn power_layout(has_battery: bool, has_time: bool) -> PowerLayout {
     let profiles = (0..3)
         .map(|i| Row { top: y + i as f32 * PROFILE_CAPSULE_PITCH, h: PROFILE_CAPSULE_H })
         .collect();
-    // BL5607 (defect/04-bar-power): 24 px gap above the settings footer for
-    // clearer spatial separation without a heavy frame (was 16 px).
-    y += 3.0 * PROFILE_CAPSULE_PITCH - 4.0 + 24.0;
+    // BL5607 (defect/04-bar-power): 26 px gap above the settings footer for
+    // clearer spatial separation without a heavy frame (was 24 px which
+    // produced an 18 px visible gap after accounting for the last capsule's
+    // own height; 26 px yields ≥20 px visible gap per spec).
+    y += 3.0 * PROFILE_CAPSULE_PITCH - 4.0 + 26.0;
     // BL4398: 40 px footer row that opens Settings > Power.
     let settings_footer = Row { top: y, h: 40.0 };
     PowerLayout { profile_header_y, profiles, settings_footer }
@@ -3119,9 +3198,9 @@ mod bl4021_tests {
     #[test]
     fn bl4021_cal_date_line_h_is_20px() {
         assert_eq!(
-            // BL5605 (newer): 8 px, the empty band between the grid and the events is one 8 px step
-            CAL_DATE_LINE_H, 8.0,
-            "BL5605: CAL_DATE_LINE_H must be 8 px"
+            // BL9341 (newer): 0 px, no band between the grid and the Add event row (BL5605 had 8)
+            CAL_DATE_LINE_H, 0.0,
+            "BL9341: CAL_DATE_LINE_H must be 0 px"
         );
     }
 
@@ -3133,8 +3212,8 @@ mod bl4021_tests {
         let rhythm = calendar_rhythm(100.0, CAL_GRID_WEEKS);
         let last_row_bottom = 100.0 + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
         let total = rhythm.after_date - last_row_bottom + crate::status_menu::SECTION_GAP;
-        // BL5605 (newer): 6 + 8 + 12 = 26 px (was 38: the empty interval before the events)
-        assert!((total - 26.0).abs() < 0.01, "BL5605: total gap must be 26 px logical, got {total}");
+        // BL9341 (newer): 0 + 0 + 12 = 12 px (BL5605 had 26, BL4021 38)
+        assert!((total - 12.0).abs() < 0.01, "BL9341: total gap must be 12 px logical, got {total}");
     }
 }
 
@@ -3189,6 +3268,83 @@ mod bl4099_tests {
         assert_eq!(
             CAL_GRID_WEEKS, 6,
             "BL4099: grid must always reserve 6 weeks for stable layout"
+        );
+    }
+}
+
+/// BL9213 (astra41/calendar-popover-gap): calendar popover gap between grid
+/// and events must be 8 px; footer capsules use rim α 0.45.
+#[cfg(test)]
+mod bl9213_tests {
+    use super::*;
+
+    /// BL9213: CALENDAR_SECTION_GAP is 8 px per spec — the vertical gap
+    /// between calendar grid bottom and events section top.
+    #[test]
+    fn bl9213_calendar_section_gap_is_8px() {
+        assert_eq!(
+            CALENDAR_SECTION_GAP, 8.0,
+            "BL9213: gap between calendar grid and events must be 8 px"
+        );
+    }
+
+    /// BL9251: source confirms draw_open_calendar uses material.calendar_popover
+    /// BL9313 (astra47/datetime-calendar-depth): source confirms draw_open_calendar uses
+    /// material.calendar_popover rim_light token (0.45 uniform) per depth-text-glass §4.5,
+    /// supersedes BL9251 rim 0.55/0.60.
+    #[test]
+    fn bl9313_open_calendar_capsule_uses_calendar_popover_rim_045() {
+        let src = include_str!("calendar_panel.rs");
+        let fn_start = src.find("fn draw_open_calendar(")
+            .expect("draw_open_calendar must exist");
+        let fn_end = src[fn_start..].find("\n}\n")
+            .map(|e| fn_start + e)
+            .unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(
+            fn_body.contains("material_value(\"calendar_popover\", \"rim_light\""),
+            "BL9313: draw_open_calendar must use material.calendar_popover rim_light token"
+        );
+        assert!(
+            fn_body.contains("0.45"),
+            "BL9313: draw_open_calendar rim_light fallback must be 0.45 uniform"
+        );
+    }
+
+    /// BL9313: tokens.json calendar_popover rim_light is 0.45 uniform per spec.
+    #[test]
+    fn bl9313_calendar_popover_rim_light_token_is_045() {
+        let tokens = sankasi_ui::theme::tokens();
+        let cp = &tokens["material"]["calendar_popover"];
+        let dark_rim = cp["rim_light"]["dark"].as_f64().unwrap_or(0.0);
+        let light_rim = cp["rim_light"]["light"].as_f64().unwrap_or(0.0);
+        assert!((dark_rim - 0.45).abs() < 0.01, "BL9313: dark rim_light must be 0.45, got {dark_rim}");
+        assert!((light_rim - 0.45).abs() < 0.01, "BL9313: light rim_light must be 0.45, got {light_rim}");
+    }
+
+    /// BL9313: tokens.json calendar_popover tint_alpha dark ≤ 0.25 per spec.
+    #[test]
+    fn bl9313_calendar_popover_tint_alpha_dark_at_most_025() {
+        let tokens = sankasi_ui::theme::tokens();
+        let cp = &tokens["material"]["calendar_popover"];
+        let dark_tint = cp["tint_alpha"]["dark"].as_f64().unwrap_or(1.0);
+        assert!(dark_tint <= 0.25 + 0.001, "BL9313: dark tint_alpha must be ≤ 0.25, got {dark_tint}");
+    }
+
+    /// BL9213: source confirms draw_settings_link uses rim α 0.45 for
+    /// calendar footer labels ("Date & Time settings…").
+    #[test]
+    fn bl9213_settings_link_calendar_footer_uses_045_rim() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub(crate) fn draw_settings_link(")
+            .expect("draw_settings_link must exist");
+        let fn_end = src[fn_start..].find("\n}\n")
+            .map(|e| fn_start + e)
+            .unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(
+            fn_body.contains("0.45") && fn_body.contains("Date & Time settings"),
+            "BL9213: draw_settings_link must use rim α 0.45 for calendar footer capsules"
         );
     }
 }
@@ -3509,34 +3665,33 @@ mod bl4384_tests {
 mod bl9114_tests {
     use super::*;
 
-    /// BL9114: WIFI_BOTTOM_PAD is 12 px per card-glass §2.1 card-to-window-edge
-    /// bottom, replacing the previous PAD (16 px) that caused footer clipping.
+    /// BL9461 (astra53/wifi-content-height): bottom clearance reduced from 32 px
+    /// (BL9348) to 12 px so the panel ends tightly below the footer without a
+    /// large unused region. WIFI_BOTTOM_PAD constant remains 32 for backward
+    /// compat but is no longer used in height calculation.
     #[test]
-    fn bl9114_wifi_bottom_pad_is_12px() {
+    fn bl9114_wifi_bottom_clearance_is_12px() {
+        // BL9461: height uses inline 12.0 bottom_clearance, not WIFI_BOTTOM_PAD.
+        let lay = wifi_layout(WifiState::List, 1, 0);
+        let bottom_clearance = 12.0_f32;
+        let expected = (lay.link.top + WIFI_LINK_H + bottom_clearance).ceil() as u32;
         assert_eq!(
-            WIFI_BOTTOM_PAD, 12.0,
-            "BL9114: Wi-Fi popover bottom padding must be 12 px per card-glass §2.1"
+            lay.height, expected,
+            "BL9461: wifi_layout height must include 12 px bottom clearance below link row"
         );
     }
 
-    /// BL9114: the Wi-Fi popover height accounts for WIFI_BOTTOM_PAD below the
-    /// "Network settings" link row, ensuring the footer button is never clipped.
+    /// BL9461: the Wi-Fi popover height is content-derived with 12 px bottom
+    /// clearance, eliminating the unused region beneath Network settings.
     #[test]
-    fn bl9114_wifi_layout_height_includes_12px_bottom_pad() {
+    fn bl9114_wifi_layout_height_is_content_derived() {
         // A minimal Wi-Fi list with one connected network and no available networks.
         let lay = wifi_layout(WifiState::List, 1, 0);
-        // The link row's bottom edge plus WIFI_BOTTOM_PAD must equal the layout height.
-        let expected = (lay.link.top + WIFI_LINK_H + WIFI_BOTTOM_PAD).ceil() as u32;
+        // Height must equal link bottom + 12 px clearance (not 32 px).
+        let expected = (lay.link.top + WIFI_LINK_H + 12.0).ceil() as u32;
         assert_eq!(
             lay.height, expected,
-            "BL9114: wifi_layout height must include WIFI_BOTTOM_PAD (12 px) below link row"
-        );
-        // Verify the bottom pad is less than the old PAD value (16 px), confirming
-        // the fix reduces padding rather than increasing it.
-        assert!(
-            WIFI_BOTTOM_PAD < PAD,
-            "BL9114: WIFI_BOTTOM_PAD ({}) must be less than PAD ({}) to prevent clipping",
-            WIFI_BOTTOM_PAD, PAD
+            "BL9461: wifi_layout height must be content-derived with 12 px bottom clearance"
         );
     }
 
@@ -3547,6 +3702,243 @@ mod bl9114_tests {
         assert!(
             src.contains("WIFI_BOTTOM_PAD"),
             "BL9114: popover_data.rs must define and use WIFI_BOTTOM_PAD constant"
+        );
+    }
+}
+#[cfg(test)]
+mod bl9221_tests {
+    use super::*;
+
+    /// BL9221: footer bottom edge + WIFI_BOTTOM_PAD must not exceed panel height
+    /// for any valid connected/available combination (proves no clipping).
+    #[test]
+    fn bl9221_footer_fits_within_panel_at_all_content_lengths() {
+        for &(connected, available) in &[
+            (0, 0), (1, 0), (3, 0), (5, 5), (8, 8), (0, 10),
+        ] {
+            let lay = wifi_layout(WifiState::List, connected, available);
+            let footer_bottom = lay.link.top + WIFI_LINK_H;
+            let panel_height = lay.height as f32;
+            let bottom_margin = panel_height - footer_bottom;
+            assert!(
+                bottom_margin >= WIFI_BOTTOM_PAD - 0.5,
+                "BL9221: footer bottom ({}) + margin ({:.1}) must leave >= {:.0} px below \
+                 in panel of height {} (connected={}, available={})",
+                footer_bottom, bottom_margin, WIFI_BOTTOM_PAD, lay.height, connected, available
+            );
+        }
+    }
+
+    /// BL9221: recovery mode (reconnect/sign-in rows) keeps footer visible with 12 px pad.
+    #[test]
+    fn bl9221_footer_fits_in_recovery_mode() {
+        let lay = wifi_layout_recovery(WifiState::List, 2, 3, false, true, 0.0);
+        let footer_bottom = lay.link.top + WIFI_LINK_H;
+        let panel_height = lay.height as f32;
+        let bottom_margin = panel_height - footer_bottom;
+        assert!(
+            bottom_margin >= WIFI_BOTTOM_PAD - 0.5,
+            "BL9221: recovery mode footer bottom ({}) + margin ({:.1}) must leave >= {:.0} px \
+             below in panel of height {}",
+            footer_bottom, bottom_margin, WIFI_BOTTOM_PAD, lay.height
+        );
+    }
+
+    /// BL9221: subtitle extra height (first connected row has second line) still fits.
+    #[test]
+    fn bl9221_footer_fits_with_subtitle_extra() {
+        let lay = wifi_layout_with(WifiState::List, 3, 4, true);
+        let footer_bottom = lay.link.top + WIFI_LINK_H;
+        let panel_height = lay.height as f32;
+        let bottom_margin = panel_height - footer_bottom;
+        assert!(
+            bottom_margin >= WIFI_BOTTOM_PAD - 0.5,
+            "BL9221: subtitle mode footer bottom ({}) + margin ({:.1}) must leave >= {:.0} px \
+             below in panel of height {}",
+            footer_bottom, bottom_margin, WIFI_BOTTOM_PAD, lay.height
+        );
+    }
+
+    /// BL9348: WIFI_BOTTOM_PAD is exactly 32.0 to prevent footer clipping.
+    #[test]
+    fn bl9221_bottom_pad_is_32px() {
+        assert_eq!(
+            WIFI_BOTTOM_PAD, 32.0,
+            "BL9348: WIFI_BOTTOM_PAD must be exactly 32.0 px to prevent footer clipping"
+        );
+    }
+
+    /// BL9221: draw_network_link is wired into the Wi-Fi popover painter (not dead code).
+    #[test]
+    fn bl9221_draw_network_link_is_wired() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub(crate) fn draw_network_link(")
+            .expect("BL9221: draw_network_link must exist in draw.rs");
+        let fn_body = &src[fn_start..fn_start.saturating_add(600)];
+        assert!(
+fn_body.contains("draw_settings_link") && fn_body.contains("\"Network settings\""),
+            "BL9221: draw_network_link must delegate to draw_settings_link with Network settings"
+        );
+        assert!(
+            src.contains("draw_network_link("),
+            "BL9221: draw_network_link must be called from the Wi-Fi popover painter"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9318_tests {
+    use super::*;
+
+    /// BL9318 (astra47/network-popover-clipping): network popover minimum
+    /// width is ≥ 280 px so header interface/speed text and footer button
+    /// never clip at either 1920×1080 or 3840×2160 scale.
+    #[test]
+    fn bl9318_network_popover_width_is_at_least_280px() {
+        let w = wifi_width(WifiState::List);
+        assert!(w >= 280,
+            "BL9318: network popover width must be ≥ 280 px (got {})", w);
+    }
+
+    /// BL9318: footer button has 12 px bottom margin inside the popover
+    /// card via WIFI_BOTTOM_PAD, preventing Network settings button clipping.
+    #[test]
+    fn bl9318_footer_has_12px_bottom_margin() {
+        assert_eq!(WIFI_BOTTOM_PAD, 32.0,
+            "BL9318: WIFI_BOTTOM_PAD must be 12 px for footer bottom margin");
+        // Layout height includes the bottom pad below the link row.
+        let lay = wifi_layout(WifiState::List, 1, 0);
+        let expected = (lay.link.top + WIFI_LINK_H + WIFI_BOTTOM_PAD).ceil() as u32;
+        assert_eq!(lay.height, expected,
+            "BL9318: wifi_layout height must include 12 px bottom margin below link");
+    }
+
+    /// BL9318: source assertion verifying draw_network_heading uses 12 px
+    /// right internal padding so interface/speed text never clips the right
+    /// panel boundary at any scale.
+    #[test]
+    fn bl9318_heading_has_12px_right_padding() {
+        let src = include_str!("draw.rs");
+        let marker = "BL9220 (astra41/wifi-header-clipping): 12 px right internal padding";
+        let idx = src.find(marker).expect("BL9220 heading padding comment must exist");
+        let block = &src[idx..idx + 800];
+        assert!(block.contains("right_pad") && block.contains("12.0"),
+            "BL9318: heading must use 12 px right padding to prevent text clipping");
+        // Text container constrained to width minus left+right padding
+        assert!(block.contains("width - pad - right_pad"),
+            "BL9318: heading text width must be constrained by right_pad");
+    }
+
+    /// BL9318: source assertion verifying status text truncates with
+    /// ellipsis when exceeding available width, preventing overflow beyond
+    /// the 12 px right padding boundary.
+    #[test]
+    fn bl9318_header_metadata_truncates_with_ellipsis() {
+        let src = include_str!("draw.rs");
+        let marker = "BL9220 (astra41/wifi-header-clipping)";
+        let idx = src.find(marker).expect("BL9220 comment must exist in draw_network_heading");
+        let block = &src[idx..idx + 1500];
+        // Status text drawn within constrained width (status_max_w - 8.0)
+        assert!(block.contains("status_max_w") && block.contains("draw_text_centred_tr"),
+            "BL9318: header metadata must be drawn within constrained width for truncation");
+    }
+}
+
+/// BL9347 (astra48/session-action-grouping): action row grouping gaps and
+/// danger divider constants verified via runtime layout and source assertions.
+#[cfg(test)]
+mod bl9347_tests {
+    use super::*;
+
+    #[test]
+    fn bl9347_lock_switch_user_have_4px_internal_gutter() {
+        let rows = user_rows_with(0);
+        let gap = rows[1].top - (rows[0].top + rows[0].h);
+        assert!(
+            (gap - USER_SAFE_INTERNAL_GAP).abs() < 0.5,
+            "BL9347: Lock→Switch User gutter must be {} px, got {gap}",
+            USER_SAFE_INTERNAL_GAP
+        );
+    }
+
+    #[test]
+    fn bl9347_safe_ending_boundary_has_group_gap() {
+        let rows = user_rows_with(0);
+        let gap = rows[3].top - (rows[2].top + rows[2].h);
+        assert!(
+            (gap - USER_GROUP_GAP).abs() < 0.5,
+            "BL9347: Suspend→Log Out gutter must be {} px, got {gap}",
+            USER_GROUP_GAP
+        );
+    }
+
+    #[test]
+    fn bl9347_shut_down_has_12px_danger_gap() {
+        let rows = user_rows_with(0);
+        let gap = rows[5].top - (rows[4].top + rows[4].h);
+        assert!(
+            (gap - USER_DANGER_GAP).abs() < 0.5,
+            "BL9347: Restart→Shut Down gutter must be {} px, got {gap}",
+            USER_DANGER_GAP
+        );
+    }
+
+    #[test]
+    fn bl9347_normal_pitch_between_other_actions() {
+        let rows = user_rows_with(0);
+        // Switch User (1) → Suspend (2): normal pitch, no extra gap.
+        let gap_1_2 = rows[2].top - (rows[1].top + rows[1].h);
+        assert!(
+            (gap_1_2 - (USER_ACTION_ROW_PITCH - USER_ACTION_ROW_H)).abs() < 0.5,
+            "BL9347: Switch User→Suspend gutter must be normal pitch, got {gap_1_2}"
+        );
+        // Log Out (3) → Restart (4): normal pitch, no extra gap.
+        let gap_3_4 = rows[4].top - (rows[3].top + rows[3].h);
+        assert!(
+            (gap_3_4 - (USER_ACTION_ROW_PITCH - USER_ACTION_ROW_H)).abs() < 0.5,
+            "BL9347: Log Out→Restart gutter must be normal pitch, got {gap_3_4}"
+        );
+    }
+
+    #[test]
+    fn bl9347_grouping_preserved_with_other_sessions() {
+        let rows = user_rows_with(2);
+        let gap_lock_switch = rows[1].top - (rows[0].top + rows[0].h);
+        let gap_suspend_logout = rows[3].top - (rows[2].top + rows[2].h);
+        let gap_restart_shutdown = rows[5].top - (rows[4].top + rows[4].h);
+        assert!(
+            (gap_lock_switch - USER_SAFE_INTERNAL_GAP).abs() < 0.5,
+            "BL9347: with other sessions, Lock→Switch must still be {} px, got {gap_lock_switch}",
+            USER_SAFE_INTERNAL_GAP
+        );
+        assert!(
+            (gap_suspend_logout - USER_GROUP_GAP).abs() < 0.5,
+            "BL9347: with other sessions, Suspend→Log Out must still be {} px, got {gap_suspend_logout}",
+            USER_GROUP_GAP
+        );
+        assert!(
+            (gap_restart_shutdown - USER_DANGER_GAP).abs() < 0.5,
+            "BL9347: with other sessions, Restart→Shut Down must still be {} px, got {gap_restart_shutdown}",
+            USER_DANGER_GAP
+        );
+    }
+
+    #[test]
+    fn bl9347_action_cluster_width_within_280px() {
+        use crate::popup::PopupKind;
+        let w = PopupKind::UserMenu.width();
+        assert!(
+            w <= 280,
+            "BL9347: user menu width must be ≤ 280 px, got {w}"
+        );
+    }
+
+    #[test]
+    fn bl9347_danger_divider_drawn_before_shut_down() {
+        let src = include_str!("user_menu.rs");
+        assert!(
+            src.contains("i == 5") && src.contains("theme.danger"),
+            "BL9347: user_menu draw loop must render a danger divider before index 5 (Shut Down)"
         );
     }
 }

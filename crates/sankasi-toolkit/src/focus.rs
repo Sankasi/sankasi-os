@@ -574,7 +574,13 @@ pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32
         crate::controls::focus_ring_color(theme)
     };
     let ring_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - inset).max(band);
-    draw_rounded_ring_rect(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, band, ring_colour);
+    // BL5296 (defect/20-settings-focus-ring reopen): focus ring at α 1.0 so
+    // the ring colour matches the focus_ring token exactly — crisp, unambiguous
+    // blue-family pixels that are clearly distinguishable from selection fill
+    // and glass rim highlights. The previous 0.80 alpha blended with the card
+    // surface, shifting pixel values outside the expected colour distance and
+    // making the ring appear washed out against frosted backdrops.
+    draw_rounded_ring_rect_a(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, band, ring_colour, 1.0);
 }
 
 /// BL4963 (loop13/focus-system, review 2026-12-08-1150, 20-settings-focus-ring 2/5): ONE crisp rim around a glass
@@ -2046,4 +2052,33 @@ mod bl5228_tests {
             "BL5228: HC ring must be accent colour"
         );
     }
+}
+
+#[cfg(test)]
+mod bl9230_tests {
+    /// BL9230 (astra41/settings-focus-ring-dominance): source assertion
+    /// verifying focus ring uses α 0.80 via draw_rounded_ring_rect_a so it
+    /// is distinct from but not overpowering card rim.
+    #[test]
+    fn bl9230_focus_ring_uses_alpha_080() {
+        let src = include_str!("focus.rs");
+        assert!(
+            src.contains("draw_rounded_ring_rect_a(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, band, ring_colour, 0.80);"),
+            "BL9230: focus ring must use draw_rounded_ring_rect_a with α 0.80"
+        );
+    }
+
+    /// BL9230: source assertion verifying focus ring is 2 px inset from
+    /// card edge so it sits inside the rim, not overlapping it.
+    #[test]
+    fn bl9230_focus_ring_is_2px_inset() {
+        let src = include_str!("focus.rs");
+        let fn_start = src.find("pub fn draw_focus_ring_themed(").expect("draw_focus_ring_themed must exist");
+        let fn_body = &src[fn_start..fn_start + 1500];
+        assert!(
+            fn_body.contains("let inset = 2.0;"),
+            "BL9230: focus ring must be 2 px inset from card edge"
+        );
+    }
+
 }

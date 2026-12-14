@@ -86,7 +86,7 @@ fn bl5069_light_no_output_device_message_is_aa_on_the_rendered_card() {
     let w = crate::volume_slider::VOLUME_POPUP_W;
     let mut pm = white_canvas(w as u32, 220);
     let mut text = crate::text::TextRenderer::new(13.0);
-    let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+    let avail = sankasi_audio_state::AudioAvailability { has_output: false, discovering: false };
     crate::draw::draw_volume_master_typed_avail(&mut text, &mut pm, &theme, w, 50, false, 1.0, None, Some(&avail));
     let ink = crate::draw::glass_muted_ink(&theme);
     // the card's own fill, sampled away from the icon disc and the message band

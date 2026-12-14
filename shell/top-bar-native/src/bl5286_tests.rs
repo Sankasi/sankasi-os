@@ -13,7 +13,7 @@ fn luma(p: [u8; 4]) -> f32 { 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.072
 fn bl5286_the_bar_is_lit_from_the_top_and_its_lower_corners_are_rounded() {
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1.0f32, 2.0] {
-            let (w, h) = (800.0f32, 36.0f32);
+            let (w, h) = (800.0f32, 28.0f32); // BL9365: BAR_HEIGHT 36 → 28
             let mut pm = Pixmap::new((w * scale) as u32, (h * scale) as u32).unwrap();
             draw_bar_material(&theme, false, &mut pm, w, h, scale);
             let (pw, ph) = (pm.width(), pm.height());
@@ -40,7 +40,7 @@ fn bl5286_a_status_circle_has_one_delicate_rim() {
         let scale = 2.0f32;
         let mut pm = Pixmap::new((80.0 * scale) as u32, (60.0 * scale) as u32).unwrap();
         let (cx, cy, d) = (40.0f32, 30.0f32, 28.0f32);
-        paint_icon_button_fill(&mut pm, &theme, cx - d / 2.0, cy - d / 2.0, d, d, false, 0.0, scale);
+        paint_icon_button_fill(&mut pm, &theme, cx - d / 2.0, cy - d / 2.0, d, d, false, 0.0, scale, ButtonKind::Status);
         let y = (cy * scale) as u32;
         let left = ((cx - d / 2.0) * scale) as u32;
         // outside the circle, on its left (light from the top left: no shadow there): at most a whisper of alpha
@@ -63,10 +63,10 @@ fn bl5286_a_status_circle_has_one_delicate_rim() {
 fn bl5286_launcher_dots_and_idle_branding_keep_contrast() {
     for theme in [Theme::dark(), Theme::light()] {
         // the dots at rest: at least 80 % of the way from the muted token to the primary ink
-        let mut pm = Pixmap::new(80, 36).unwrap();
+        let mut pm = Pixmap::new(80, 28).unwrap(); // BL9365: BAR_HEIGHT 36 → 28
         pm.fill(tiny_skia::Color::from_rgba8(30, 30, 36, 255));
         draw_launcher_trigger(&mut pm, &theme, 10.0, 2.0, 32.0, 32.0, false, 0.0, 1.0);
-        let lit = (0..80u32).flat_map(|x| (0..36u32).map(move |y| (x, y))).map(|(x, y)| luma(px(&pm, x, y))).fold(0.0f32, f32::max);
+        let lit = (0..80u32).flat_map(|x| (0..28u32).map(move |y| (x, y))).map(|(x, y)| luma(px(&pm, x, y))).fold(0.0f32, f32::max); // BL9365: scan height matches new BAR_HEIGHT
         let want = {
             let c = mix_rgb(theme.token("mut").unwrap_or(theme.mut_), theme.fg, 0.8);
             0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
@@ -87,20 +87,22 @@ fn bl5286_launcher_dots_and_idle_branding_keep_contrast() {
 /// At full opacity the glyph was almost lost inside the white fill.
 #[test]
 fn bl5286_network_active_circle_uses_reduced_alpha_for_glyph_contrast() {
+    // BL9368 supersedes the earlier 0.85-alpha spec: the active network button
+    // is now a solid white disc at full opacity with a dark glyph per
+    // liquid-glass.md active-disc language. The dark glyph provides contrast
+    // against the white housing; reduced alpha is no longer needed.
     let src = include_str!("draw.rs");
-    // Find the paint_network_button function's active state fill_circle call.
     let fn_start = src.find("fn paint_network_button(")
         .expect("paint_network_button must exist");
     let fn_body = &src[fn_start..fn_start + 2000];
-    // The active state fill_circle must use 0.85 alpha, not 1.0.
     assert!(
-        fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 0.85, scale)"),
-        "BL5286: network active circle must use 0.85 alpha for glyph contrast \
-         (was 1.0, glyph lost in white housing)"
+        fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0, scale)"),
+        "BL5286/BL9368: network active circle must be solid white disc at full opacity"
     );
+    // Dark glyph ink via selected_row_solid_fg ensures contrast on white.
     assert!(
-        !fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0, scale)"),
-        "BL5286: network active circle must NOT use 1.0 alpha (glyph lost in white housing)"
+        fn_body.contains("selected_row_solid_fg"),
+        "BL5286/BL9368: active glyph must use dark ink for contrast on white disc"
     );
 }
 

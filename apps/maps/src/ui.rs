@@ -768,7 +768,16 @@ impl MapsUi {
 
     fn draw_search(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, banner: i32, items: &mut Vec<FocusItem>) {
         let r = (FIELD.0, FIELD.1 + banner, FIELD.2, FIELD.3);
-        stroke(buf, r, 18.0, tok(theme, "border"), tok(theme, "surface"));
+        // BL9329 (pc5/maps-sidebar-glass): search capsule uses card material
+        // with radius 12 px and 1 px rim at white × 0.45 alpha per spec.
+        // Replaces opaque stroke+surface fill that produced solid grey.
+        let card_r: u32 = 12;
+        let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.40 } else { 0.48 };
+        let rim_alpha = 0.45_f32;
+        let tint_color = tok(theme, "panel");
+        glass::soft_shadow(buf, r.0, r.1, r.2 as u32, r.3 as u32, card_r);
+        glass::blend_rounded(buf, r.0, r.1, r.2 as u32, r.3 as u32, card_r, tint_color, tint_alpha);
+        glass::rim_light(buf, r.0, r.1, r.2, r.3, card_r as f32, rim_alpha);
         // BL4157: search leading icon is a sky-hued 18×18 tile with white glyph
         // per colourful-everywhere.md §2 (category hue for network/search).
         MAP_ICONS.with(|cache| {
@@ -1938,5 +1947,49 @@ mod bl5549_tests {
         let fn_body = &after[..fn_end];
         assert!(fn_body.contains("self.draw_detail"),
             "BL5549: draw_detail must be called from draw_frame on shipped path");
+    }
+}
+
+#[cfg(test)]
+mod bl9329_tests {
+    use super::*;
+
+    /// BL9329: search capsule uses glass material (blend_rounded + rim_light)
+    /// instead of opaque stroke+surface fill, proving sidebar transmits map colour.
+    #[test]
+    fn bl9329_search_capsule_uses_glass_not_opaque_stroke() {
+        let src = include_str!("ui.rs");
+        let draw_search_start = src.find("fn draw_search").expect("draw_search must exist");
+        let draw_search_end = src[draw_search_start..].find("\n    fn ").unwrap_or(src.len() - draw_search_start);
+        let draw_search_body = &src[draw_search_start..draw_search_start + draw_search_end];
+        // Must NOT contain the old opaque stroke call for the search field rect
+        assert!(!draw_search_body.contains("stroke(buf, r, 18.0, tok(theme, \"border\"), tok(theme, \"surface\"))"),
+            "BL9329: search capsule must not use opaque stroke+surface fill");
+        // Must contain glass material calls
+        assert!(draw_search_body.contains("glass::blend_rounded"),
+            "BL9329: search capsule must use glass::blend_rounded for translucent fill");
+        assert!(draw_search_body.contains("glass::rim_light"),
+            "BL9329: search capsule must use glass::rim_light for 1px rim highlight");
+        // Rim alpha must be 0.45 per spec
+        assert!(draw_search_body.contains("0.45"),
+            "BL9329: search capsule rim alpha must be 0.45");
+        // Card radius must be 12 per spec
+        assert!(draw_search_body.contains("card_r: u32 = 12"),
+            "BL9329: search capsule radius must be 12 px");
+    }
+
+    /// BL9329: vibrancy declaration includes MATERIAL_SIDEBAR for left rail area.
+    #[test]
+    fn bl9329_vibrancy_declares_sidebar_material() {
+        let src = include_str!("app.rs");
+        assert!(src.contains("MATERIAL_SIDEBAR"),
+            "BL9329: app.rs must declare MATERIAL_SIDEBAR vibrancy region for left rail");
+        // Sidebar region must be declared before present_glass
+        let sidebar_pos = src.find("MATERIAL_SIDEBAR")
+            .expect("BL9329: MATERIAL_SIDEBAR must exist in app.rs");
+        let present_pos = src.find("present_glass(")
+            .expect("BL9329: present_glass must exist in app.rs");
+        assert!(sidebar_pos < present_pos,
+            "BL9329: MATERIAL_SIDEBAR must be declared before present_glass");
     }
 }

@@ -21,6 +21,19 @@ pub const COLLAPSE_BELOW: u32 = 1000;
 /// Width of the icon-only sidebar.
 pub const COLLAPSED_W: u32 = 56;
 
+/// BL9174 (astra38/window-tiled-sidebar-intentional): below this sidebar width the
+/// collapsed strip switches to an intentional icon rail with 48 px rows, unique
+/// destination icons, and a restore button at the bottom. Wider collapsed sidebars
+/// keep the existing compact-label strip.
+pub const ICON_RAIL_W: u32 = 200;
+
+/// BL9174: whether the sidebar should render the intentional icon rail instead of
+/// the default collapsed strip. True when collapsed AND the sidebar width is below
+/// ICON_RAIL_W (200 px).
+pub fn icon_rail() -> bool {
+    collapsed() && sidebar_w() < ICON_RAIL_W
+}
+
 /// Below this window width (a tiled half of a 1080p screen is 960) the window is "narrow": the sidebar and the inspector
 /// take less of it so the list keeps a useful width.
 pub const NARROW_BELOW: u32 = 1100;
@@ -170,7 +183,8 @@ pub fn inspector_w() -> u32 {
     let pane = if narrow() {
         260
     } else {
-        sankasi_ui::theme::tokens().get("files").and_then(|f| f.get("inspector")).and_then(|s| s.get("default")).and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(300)
+        // BL9462 (astra53/files-metadata-inspector): fallback reduced from 300 to 240 px.
+        sankasi_ui::theme::tokens().get("files").and_then(|f| f.get("inspector")).and_then(|s| s.get("default")).and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(240)
     };
     let width = window_w();
     let minimum_list = 240 + 2 * space(3) as u32;
@@ -263,7 +277,8 @@ mod narrow_tests {
         set_window_w(0);
         assert_eq!(sidebar_w(), 232, "unknown width: the token default");
         set_window_w(1920);
-        assert_eq!((sidebar_w(), inspector_w(), narrow()), (232, 300, false));
+        // BL9462 (astra53/files-metadata-inspector): inspector default reduced from 300 to 240 px.
+        assert_eq!((sidebar_w(), inspector_w(), narrow()), (232, 240, false));
         set_window_w(960);
         // BL1712: a tiled half (under 1000 px) collapses the sidebar to its icon strip; 1000..1100 keeps the narrow 200
         assert_eq!((sidebar_w(), inspector_w(), narrow()), (COLLAPSED_W, 260, true), "a tiled half: icons only, more room for the list");

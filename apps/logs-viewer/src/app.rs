@@ -8,20 +8,30 @@ use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 use std::time::Instant;
 
 
-/// BL5171 (owner/card-glass-adopt-tools): compute the frosted card region for the
-/// Logs Viewer's log entries container. Pure function — no windowing side effects
-/// — so it can be unit-tested to verify geometry and material values match
-/// docs/design/card-glass.md §2.1 exactly. Returns an empty vec when the window
-/// is too small for any card region.
+/// BL9336 (pc5/logs-viewer-glass): compute vibrancy regions for the Logs Viewer.
+/// Toolbar uses MATERIAL_CHROME (material 2) with tint 0.208 dark / saturation 1.8;
+/// log stream area uses MATERIAL_BODY (window_canvas, material 3) per card-glass §3.2.
+/// Gutters: 12 px sides/bottom, 8 px top between chrome and body per card-glass §2.1.
+/// Pure function — no windowing side effects — so it can be unit-tested.
+/// Returns an empty vec when the window is too small for any region.
 pub fn card_regions(w: u32, h: u32) -> Vec<(i32, i32, u32, u32, u32)> {
-    let card_margin = 12i32;
-    let cw = (w as i32).saturating_sub(card_margin * 2);
-    let ch = (h as i32).saturating_sub(card_margin * 2);
-    if cw > 0 && ch > 0 {
-        vec![(card_margin, card_margin, cw as u32, ch as u32, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
-    } else {
-        vec![]
+    let toolbar_h = crate::ui::TOOLBAR_H;
+    let gutter_top = 8i32; // card-glass §2.1: 8 px top gutter between chrome and body
+    let gutter_side = 12i32; // card-glass §2.1: 12 px side gutters
+    let gutter_bottom = 12i32; // card-glass §2.1: 12 px bottom gutter
+    let mut regions = Vec::new();
+    // Chrome region: full-width toolbar band at top
+    if w > 0 && toolbar_h > 0 {
+        regions.push((0, 0, w, toolbar_h as u32, sankasi_toolkit::vibrancy::MATERIAL_CHROME));
     }
+    // Body region: log stream area below toolbar with gutters
+    let body_y = toolbar_h + gutter_top;
+    let body_w = (w as i32).saturating_sub(gutter_side * 2);
+    let body_h = (h as i32).saturating_sub(body_y + gutter_bottom);
+    if body_w > 0 && body_h > 0 {
+        regions.push((gutter_side, body_y, body_w as u32, body_h as u32, sankasi_toolkit::vibrancy::MATERIAL_BODY));
+    }
+    regions
 }
 
 pub fn run() {

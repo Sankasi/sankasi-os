@@ -55,7 +55,7 @@ fn bl1377_real_target_pixels_measure_28px_four_pixel_gaps_and_eight_pixel_edge()
                         Element::AppGrid
                             | Element::AppMenu
                             | Element::AppIcon { .. }
-                            | Element::CentreTitle(_)
+                            | Element::CentreTitle { .. }
                     )
                 })
                 .collect();

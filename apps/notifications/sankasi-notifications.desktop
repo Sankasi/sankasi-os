@@ -9,5 +9,5 @@ Categories=System;
 StartupWMClass=sankasi-notifications
 StartupNotify=false
 NoDisplay=true
-X-GNOME-Autostart-enabled=true
-X-Sankasi-Session-Service=true
+X-GNOME-Autostart-enabled=false
+X-Sankasi-Session-Service=false

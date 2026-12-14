@@ -3,7 +3,8 @@ use super::*;
 
 #[test]
 fn bl1378_real_clock_pixels_are_thirteen_medium_tabular_and_primary_ink() {
-    let bytes = include_bytes!("../../../crates/sankasi-toolkit/fonts/Inter-Medium.ttf");
+    // BL9365: clock digits now use SEMIBOLD; load Inter-SemiBold for reference comparison.
+    let bytes = include_bytes!("../../../crates/sankasi-toolkit/fonts/Inter-SemiBold.ttf");
     let face = rustybuzz::Face::from_slice(bytes, 0).unwrap();
     let out = std::env::temp_dir().join(format!("sankasi-bl1378-clock-{}", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
@@ -29,7 +30,8 @@ fn bl1378_real_clock_pixels_are_thirteen_medium_tabular_and_primary_ink() {
                     "clock must preserve body metrics"
                 );
                 let mut oracle = TextRenderer::new(13.0);
-                let template = oracle.shape_line_weight("0", cosmic_text::Weight::MEDIUM);
+                // BL9365: clock digits now use SEMIBOLD; template must match.
+                let template = oracle.shape_line_weight("0", cosmic_text::Weight::SEMIBOLD);
                 let template = template.layout_runs().next().unwrap().glyphs[0].clone();
                 let mut input = rustybuzz::UnicodeBuffer::new();
                 input.push_str(label);

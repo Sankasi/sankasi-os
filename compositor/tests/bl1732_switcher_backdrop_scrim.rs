@@ -1,9 +1,11 @@
-//! BL1732 (compositor/switcher, P2): the Alt+Tab switcher draws a backdrop scrim that fades in over 140 ms,
-//! never covers the top bar (44 logical px), is skipped when Reduce transparency is on, and does not block input.
+//! BL1732 (compositor/switcher, P2): the Alt+Tab switcher's backdrop treatment.
 //!
-//! Test: headless compositor render with a bright window under the switcher at three points in the fade
-//! (0 ms, 70 ms, 140 ms) asserting monotonically increasing dimming below the top bar and no dimming above it;
-//! a fourth render with reduced_transparency asserts zero scrim.
+//! BL9273 (astra46/alt-tab-scrim-remove) removed the hard rectangular scrim entirely: the single e4 switcher
+//! overlay (blur 48/52, sat 1.8/1.6, tint 0.40/0.40, rim_light 0.50, radius 20 px) provides sufficient
+//! visual separation without a separate dimming layer. `scrim_workspace_at` is now a no-op.
+//!
+//! Tests verify: (1) no workspace dimming occurs at any point (the old scrim is gone); (2) Reduce transparency
+//! still skips all backdrop effects; (3) the overlay's interactive region is unchanged regardless of backdrop state.
 
 use sankasi_compositor::shell::switcher;
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect, WindowId};
@@ -78,65 +80,26 @@ fn band_luminance(pixels: &[u8], y_start: u32, y_end: u32) -> f64 {
     if n == 0 { 0.0 } else { sum / n as f64 }
 }
 
+/// BL9273 removed the hard rectangular scrim: `scrim_workspace_at` is a no-op and the e4 overlay provides
+/// separation. This test verifies that no workspace dimming occurs at any point during what was previously
+/// the 140 ms fade — the workspace below the top bar stays at full brightness throughout.
 #[test]
-fn bl1732_scrim_fades_in_over_140ms_and_never_covers_the_top_bar() {
+fn bl1732_no_workspace_scrim_after_bl9273_removal() {
     let bar_rows = BAR_H_LOGICAL * SCALE;
-    // Sample bands: one inside the top bar, one well below it where the scrim should be visible.
-    let bar_band = (0, bar_rows);
     let below_band = (bar_rows + 100, bar_rows + 200);
 
-    let baseline_lum = band_luminance(&vec![BRIGHT_BG[0]; 4], 0, 1); // trivially ~240
-    let _ = baseline_lum;
-
-    // At t=0 the scrim has not started fading in yet.
-    let mut s0 = setup();
-    open_switcher_at(&mut s0, Duration::from_millis(0));
-    let now0 = s0.switcher.as_ref().unwrap().opened;
-    let px0 = render_frame(&s0, now0);
-    let bar0 = band_luminance(&px0, bar_band.0, bar_band.1);
-    let below0 = band_luminance(&px0, below_band.0, below_band.1);
-    // Top bar must remain undimmed at every point in the fade.
-    assert!(
-        bar0 > 230.0,
-        "top bar must not be dimmed at t=0: got {bar0}"
-    );
-
-    // At t=70 ms (halfway through the 140 ms fade) the scrim is partially visible below the bar.
-    let mut s1 = setup();
-    open_switcher_at(&mut s1, Duration::from_millis(70));
-    let now1 = s1.switcher.as_ref().unwrap().opened + Duration::from_millis(70);
-    let px1 = render_frame(&s1, now1);
-    let bar1 = band_luminance(&px1, bar_band.0, bar_band.1);
-    let below1 = band_luminance(&px1, below_band.0, below_band.1);
-    assert!(
-        bar1 > 230.0,
-        "top bar must not be dimmed at t=70 ms: got {bar1}"
-    );
-    assert!(
-        below1 < below0,
-        "scrim must darken the workspace below the bar by t=70 ms: {below1} vs {below0}"
-    );
-
-    // At t=140 ms the scrim is at full strength.
-    let mut s2 = setup();
-    open_switcher_at(&mut s2, Duration::from_millis(FADE_MS as u64));
-    let now2 = s2.switcher.as_ref().unwrap().opened + Duration::from_millis(FADE_MS as u64);
-    let px2 = render_frame(&s2, now2);
-    let bar2 = band_luminance(&px2, bar_band.0, bar_band.1);
-    let below2 = band_luminance(&px2, below_band.0, below_band.1);
-    assert!(
-        bar2 > 230.0,
-        "top bar must not be dimmed at full fade: got {bar2}"
-    );
-    assert!(
-        below2 < below1,
-        "scrim must be stronger at t=140 ms than at t=70 ms: {below2} vs {below1}"
-    );
-    // Full-strength scrim keeps ~70 % of the original luminance (SCRIM_ALPHA = 77 ≈ 30 %).
-    assert!(
-        below2 > 100.0 && below2 < 200.0,
-        "full scrim should leave workspace visible but dimmed: got {below2}"
-    );
+    // At t=0, t=70 ms and t=140 ms the workspace must remain undimmed (no scrim layer exists).
+    for age_ms in [0u64, 70, FADE_MS as u64] {
+        let mut state = setup();
+        open_switcher_at(&mut state, Duration::from_millis(age_ms));
+        let now = state.switcher.as_ref().unwrap().opened + Duration::from_millis(age_ms);
+        let pixels = render_frame(&state, now);
+        let below = band_luminance(&pixels, below_band.0, below_band.1);
+        assert!(
+            below > 230.0,
+            "BL9273: no workspace scrim at t={age_ms} ms, expected >230 got {below}"
+        );
+    }
 }
 
 #[test]

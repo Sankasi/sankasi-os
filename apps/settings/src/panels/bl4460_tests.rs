@@ -42,6 +42,7 @@ fn bl4460_long_device_names_render_without_ellipsis_at_900x508() {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     };
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);

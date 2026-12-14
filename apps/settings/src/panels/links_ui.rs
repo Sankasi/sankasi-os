@@ -480,19 +480,52 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     }
     let (ww, wh) = buf.size();
     let (ww, wh) = (ww as i32, wh as i32);
-    let band = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or_else(|| theme.token("panel").unwrap_or(theme.panel));
+    // BL9539 (settings/footer-glass-material): footer uses increased tint
+    // alpha (0.42 dark / 0.48 light) matching card-glass.md §1.1 saturated
+    // frost spec, replacing the previous 0.30/0.38 which read as opaque.
+    // The footer now transmits backdrop colour like content cards, eliminating
+    // the "opaque reset strip" appearance flagged in loop 93 review.
+    let card_tint_a: f32 = if theme.dark { 0.42 } else { 0.48 };
+    let card_tint_rgb: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
+    let base = theme.token("bg").unwrap_or(theme.bg);
+    let band = [
+        ((base[0] as f32 * (1.0 - card_tint_a)) + (card_tint_rgb[0] as f32 * card_tint_a)).round() as u8,
+        ((base[1] as f32 * (1.0 - card_tint_a)) + (card_tint_rgb[1] as f32 * card_tint_a)).round() as u8,
+        ((base[2] as f32 * (1.0 - card_tint_a)) + (card_tint_rgb[2] as f32 * card_tint_a)).round() as u8,
+    ];
     let band_w = (right + 16).min(ww) - left;
-    // BL5194: clear separation between scrolling content and fixed footer.
-    // Draw a 4 px gradient shadow above the border so the footer reads as a
-    // distinct layer rather than a hairline on the same surface.
-    let shadow_c = [0u8, 0, 0]; // BL5276: shadow colour is theme-independent
+    // Footer gutter uses the same card frost as the footer band instead of
+    // clear glass showing raw wallpaper, producing a continuous frosted
+    // surface from content bottom through to the footer band.
+    let gutter = 8i32;
+    buf.fill_rect(left, wh - FOOTER_H - gutter, band_w.max(0) as u32, gutter as u32, band);
+    // Subtle gradient at the top of the gutter blending from transparent
+    // to the card frost for smooth transition.
+    let shadow_c = [0u8, 0, 0];
     for i in 0..4 {
-        let alpha = ((4 - i) as f32 / 4.0 * 0.12).clamp(0.0, 1.0);
+        let alpha = ((4 - i) as f32 / 4.0 * 0.08).clamp(0.0, 1.0);
         let c = sankasi_toolkit::anim::mix(band, shadow_c, alpha);
-        buf.fill_rect(left, wh - FOOTER_H - 4 + i, band_w.max(0) as u32, 1, c);
+        buf.fill_rect(left, wh - FOOTER_H - gutter - 4 + i, band_w.max(0) as u32, 1, c);
     }
     buf.fill_rect(left, wh - FOOTER_H, band_w.max(0) as u32, FOOTER_H as u32, band);
-    buf.fill_rect(left, wh - FOOTER_H, band_w.max(0) as u32, 1, border(theme));
+    // Rim highlight on footer top edge matching card rim α 0.45/0.50 so the
+    // footer reads as frosted glass consistent with content cards.
+    let rim_a: f32 = if theme.dark { 0.45 } else { 0.50 };
+    let rim_c = [255u8, 255, 255];
+    for rpx in left..(left + band_w) {
+        if rpx < 0 || rpx >= ww { continue; }
+        let idx = ((wh - FOOTER_H) as u32 * buf.size_px().0 + rpx as u32) as usize;
+        let pixels = buf.pixels_mut();
+        if idx < pixels.len() {
+            let dst = sankasi_toolkit::render::u32_to_rgb(pixels[idx]);
+            let blended = [
+                ((dst[0] as f32 + (rim_c[0] as f32 - dst[0] as f32) * rim_a).round() as u8),
+                ((dst[1] as f32 + (rim_c[1] as f32 - dst[1] as f32) * rim_a).round() as u8),
+                ((dst[2] as f32 + (rim_c[2] as f32 - dst[2] as f32) * rim_a).round() as u8),
+            ];
+            pixels[idx] = sankasi_toolkit::render::rgb_to_u32(blended);
+        }
+    }
     let lw = role_w(font, Role::Headline, RESET_LABEL);
     let (x, y, w, h) = footer_button_rect(right, wh, lw);
     let enabled = !crate::pane_reset::pending(pane_label).is_empty();
@@ -534,17 +567,33 @@ pub fn preview_running(now: Instant) -> bool {
     PREVIEW_DRAWN.with(|d| d.get()).is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(200)) && PREVIEW_MOVES.with(|m| m.get())
 }
 
+/// BL9486 (astra54/appearance-motion-demonstrator): resets the motion preview
+/// animation timer so clicking the Preview button replays the 240×120 miniature
+/// transition from the start with the current reduce-motion setting.
+pub fn reset_preview_timer() {
+    PREVIEW_T0.with(|t| t.set(None));
+}
+
 thread_local! {
     static PREVIEW_MOVES: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The window's rectangle inside the square at `frame`: 64 x 48 about the square's centre, scaled.
-pub fn preview_window(sq_x: i32, sq_y: i32, scale: f32) -> (i32, i32, i32, i32) {
+/// BL9486 (astra54/appearance-motion-demonstrator): the window's rectangle
+/// inside the 240×120 landscape canvas at `frame`: 128×96 centred within
+/// the canvas, scaled. Replaces the old 120×120 square / 64×48 geometry.
+pub fn preview_window(canvas_x: i32, canvas_y: i32, scale: f32) -> (i32, i32, i32, i32) {
     let (w, h) = ((crate::motion_preview::WINDOW_W as f32 * scale).round() as i32, (crate::motion_preview::WINDOW_H as f32 * scale).round() as i32);
-    (sq_x + crate::motion_preview::SIZE / 2 - w / 2, sq_y + crate::motion_preview::SIZE / 2 - h / 2, w, h)
+    let cx = canvas_x + crate::motion_preview::WIDTH / 2;
+    let cy = canvas_y + crate::motion_preview::HEIGHT / 2;
+    (cx - w / 2, cy - h / 2, w, h)
 }
 
 /// Draw the preview with its square's top-left at (x, y) for the setting `reduced`; returns the y below its "Preview" label.
+/// BL9486 (astra54/appearance-motion-demonstrator): renders the 240×120 px
+/// landscape motion preview below the Reduce motion switch. Normal mode
+/// replays the window-open transition with spatial travel; reduced mode
+/// shows the identical final geometry without animation. Returns the y
+/// coordinate below the preview for subsequent layout.
 pub fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, reduced: bool) -> i32 {
     let now = Instant::now();
     let t0 = PREVIEW_T0.with(|t| match t.get() {
@@ -557,21 +606,29 @@ pub fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     PREVIEW_DRAWN.with(|d| d.set(Some(now)));
     PREVIEW_MOVES.with(|m| m.set(crate::motion_preview::animating(reduced)));
     let f = crate::motion_preview::frame(now.saturating_duration_since(t0).as_secs_f64() * 1000.0, reduced);
-    let s = crate::motion_preview::SIZE;
+    let pw = crate::motion_preview::WIDTH;
+    let ph = crate::motion_preview::HEIGHT;
     let surface = tok(theme, "surface", [33, 38, 46]);
-    buf.fill_rounded_rect(x, y, s as u32, s as u32, 10, mix_c(surface, border(theme), 0.4));
-    buf.fill_rounded_rect(x + 1, y + 1, (s - 2) as u32, (s - 2) as u32, 9, surface);
+    // Outer border and inner fill for the 240×120 landscape canvas.
+    buf.fill_rounded_rect(x, y, pw as u32, ph as u32, 10, mix_c(surface, border(theme), 0.4));
+    buf.fill_rounded_rect(x + 1, y + 1, (pw - 2) as u32, (ph - 2) as u32, 9, surface);
     let acc = tok(theme, "accent", theme.accent);
-    let (wx, wy, ww, wh) = preview_window(x, y, f.scale);
-    buf.fill_rounded_rect(wx, wy, ww as u32, wh as u32, 6, mix_c(surface, acc, 0.6 * f.opacity));
+    // Centre the miniature window within the landscape canvas.
+    let win_cx = x + pw / 2;
+    let win_cy = y + ph / 2;
+    let ww = (crate::motion_preview::WINDOW_W as f32 * f.scale).round() as i32;
+    let wh = (crate::motion_preview::WINDOW_H as f32 * f.scale).round() as i32;
+    let wx = win_cx - ww / 2;
+    let wy = win_cy - wh / 2;
+    buf.fill_rounded_rect(wx, wy, ww.max(0) as u32, wh.max(0) as u32, 6, mix_c(surface, acc, 0.6 * f.opacity));
     buf.fill_rounded_rect(wx + 1, wy + 1, (ww - 2).max(0) as u32, (wh - 2).max(0) as u32, 5, mix_c(surface, acc, 0.2 * f.opacity));
     if f.reduced_label {
         let lw = role_w(font, Role::Caption, crate::motion_preview::REDUCED_LABEL);
-        role_text(buf, font, Role::Caption, x + s - 8 - lw, y + s - 8 - 16, crate::motion_preview::REDUCED_LABEL, text_muted(theme));
+        role_text(buf, font, Role::Caption, x + pw - 8 - lw, y + ph - 8 - 16, crate::motion_preview::REDUCED_LABEL, text_muted(theme));
     }
-    let pw = role_w(font, Role::Caption, "Preview");
-    role_text(buf, font, Role::Caption, x + s / 2 - pw / 2, y + s + 8, "Preview", text_muted(theme));
-    y + s + 8 + 16
+    let label_w = role_w(font, Role::Caption, "Preview");
+    role_text(buf, font, Role::Caption, x + pw / 2 - label_w / 2, y + ph + 8, "Preview", text_muted(theme));
+    y + ph + 8 + 16
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@
 use std::process::Command;
 
 #[path = "power_status.rs"]
-mod power_status;
+pub(crate) mod power_status;
 
 #[derive(Clone, Debug, Default)]
 pub struct SystemStatus {
@@ -42,6 +42,11 @@ pub struct SystemStatus {
     /// BL36: active power profile from power-profiles-daemon
     /// ("performance", "balanced", "power-saver"). Empty when unavailable.
     pub power_profile: String,
+    /// BL9460: energy rate in watts from UPower, for power-profile impact captions.
+    /// None when the measurement is absent or stale.
+    pub energy_rate_watts: Option<f64>,
+    /// BL9460: when energy_rate_watts was last refreshed; used for staleness checks.
+    pub energy_rate_updated: Option<std::time::Instant>,
     pub volume_level: u8,
     pub volume_muted: bool,
     pub user_name: String,
@@ -108,6 +113,9 @@ pub struct CalendarEvent {
     pub title: String,
     /// BL3420: attendee email addresses extracted from iCal ATTENDEE properties.
     pub attendees: Vec<String>,
+    /// BL9457 (astra53/calendar-selected-day-agenda): the event's local date,
+    /// used to filter the agenda area by the selected calendar day.
+    pub date: chrono::NaiveDate,
 }
 
 impl SystemStatus {
@@ -1367,6 +1375,11 @@ pub struct HostStatus {
     pub battery_charging: bool,
     pub battery_percent: u8,
     pub battery_time_remaining: String,
+    /// BL9460: energy rate in watts from UPower, for power-profile impact captions.
+    /// None when the measurement is absent or stale.
+    pub energy_rate_watts: Option<f64>,
+    /// BL9460: when energy_rate_watts was last refreshed; used for staleness checks.
+    pub energy_rate_updated: Option<std::time::Instant>,
     /// BL1776: NetworkManager's raw general state (`connecting`, `connected`, `disconnected`...), for the connect spinner.
     pub nm_state: String,
     /// BL3440: Wi-Fi signal strength (0–100) from the active connection; 0 when not connected or wired.
@@ -1378,7 +1391,20 @@ impl HostStatus {
         self.battery_available = battery.is_some();
         self.battery_charging = battery.as_ref().is_some_and(|b| b.charging);
         self.battery_percent = battery.as_ref().map_or(0, |b| b.percent);
-        self.battery_time_remaining = battery.map_or_else(String::new, |b| b.time);
+        self.battery_time_remaining = battery.as_ref().map_or_else(String::new, |b| b.time.clone());
+        // BL9460: thread energy-rate watts and refresh timestamp for power-profile impact captions.
+        if let Some(ref b) = battery {
+            if b.energy_rate_watts.is_some() {
+                self.energy_rate_watts = b.energy_rate_watts;
+                self.energy_rate_updated = Some(std::time::Instant::now());
+            } else {
+                self.energy_rate_watts = None;
+                self.energy_rate_updated = None;
+            }
+        } else {
+            self.energy_rate_watts = None;
+            self.energy_rate_updated = None;
+        }
     }
 }
 
@@ -1471,6 +1497,9 @@ impl SystemStatus {
         self.battery_charging = h.battery_charging;
         self.battery_percent = h.battery_percent;
         self.battery_time_remaining = h.battery_time_remaining.clone();
+        // BL9460: propagate energy-rate watts and refresh timestamp for power-profile impact captions.
+        self.energy_rate_watts = h.energy_rate_watts;
+        self.energy_rate_updated = h.energy_rate_updated;
         let after_a = (
             self.wifi_available, self.wifi_adapter, self.wifi_on, self.wifi_network.clone(), self.wifi_signal, self.wired_connected,
             self.wired_speed_mbps, self.connectivity, self.network_tooltip.clone(), self.battery_available, self.battery_charging, self.battery_percent,
@@ -2396,6 +2425,7 @@ mod tests {
             time: "14:00".to_string(),
             title: "Team standup".to_string(),
             attendees: vec!["alice@example.com".to_string()],
+            date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
         };
         assert_eq!(ev.time, "14:00");
         assert_eq!(ev.title, "Team standup");

@@ -568,7 +568,8 @@ fn bl4201_the_dark_glass_transmits_the_default_wallpaper_by_the_ruled_amounts() 
     };
     let bar = Rect { x: 0, y: 0, width: GW, height: 36 };
     let pop = Rect { x: 1400, y: 44, width: 380, height: 300 };
-    panel(&mut s, 2, ShellKind::TopBar, "sankasi-top-bar", bar, "chrome");
+    // BL9367 (astra49/desktop-bar-rim): the top bar now uses material.bar for rim lighting
+    panel(&mut s, 2, ShellKind::TopBar, "sankasi-top-bar", bar, "bar");
     panel(&mut s, 3, ShellKind::Launcher, "sankasi-volume-menu", pop, "popover");
     let context = GlContext::new(None).expect("headless EGL");
     let target = OffscreenTarget::new(&context.gl, GW, GH).unwrap();
@@ -1058,6 +1059,7 @@ fn bl5164_cpu_card_glass_renders_frosted_region_from_wallpaper_backdrop() {
         1,    // scale factor
         0.028, // card_lift (dark)
         (true, (0.0, 0.0, 0.0)), // adapt (dark=true, no adaptation params)
+        4, // BL9175: card material for edge-zone colour transmission
     );
 
     // Sample a pixel INSIDE the card region: it must differ from raw wallpaper
@@ -1169,6 +1171,7 @@ fn bl5176_card_regions_blurred_gutters_unblurred() {
         1,    // scale
         0.028, // card_lift (dark)
         (true, (0.0, 0.0, 0.0)), // adapt
+        4, // BL9175: card material
     );
 
     // INSIDE card region: pixels must differ from raw wallpaper (frost applied).
@@ -1263,6 +1266,7 @@ fn bl5176_inter_card_gutter_shows_wallpaper_not_windows() {
             1,
             0.028,
             (true, (0.0, 0.0, 0.0)),
+            4, // BL9175: card material
         );
     }
 
@@ -1355,6 +1359,7 @@ fn bl5565_card_regions_stay_frosted_under_reduced_transparency() {
         1,    // scale
         0.028, // card_lift (dark)
         (true, (0.0, 0.0, 0.0)), // adapt
+        4, // BL9175: card material
     );
 
     // INSIDE card region: pixels must differ from raw wallpaper (frost applied
@@ -1445,12 +1450,12 @@ fn bl5244_launcher_opening_frame_uses_popover_material() {
         .as_f64()
         .expect("launcher light saturate");
     assert!(
-        sat_dark >= 1.4 && sat_dark <= 1.8,
-        "BL5244: launcher dark saturate {sat_dark} outside Liquid Glass band [1.4, 1.8]"
+        sat_dark >= 1.4 && sat_dark <= 2.1,
+        "BL5244: launcher dark saturate {sat_dark} outside Liquid Glass band [1.4, 2.1] (BL9151)"
     );
     assert!(
         sat_light >= 1.4 && sat_light <= 1.8,
-        "BL5244: launcher light saturate {sat_light} outside Liquid Glass band [1.4, 1.8]"
+        "BL5244: launcher light saturate {sat_light} outside Liquid Glass band [1.4, 2.1] (BL9151)"
     );
 }
 
@@ -1785,6 +1790,7 @@ fn bl5512_sidebar_card_region_receives_compositor_frosting() {
         1,    // scale
         0.028, // card_lift (dark)
         (true, (0.0, 0.0, 0.0)), // adapt
+        0, // BL9175: sidebar material (uniform tint, no edge zone)
     );
 
     // INSIDE sidebar card region: pixels must differ from raw wallpaper

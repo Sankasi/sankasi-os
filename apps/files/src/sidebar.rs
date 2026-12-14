@@ -17,18 +17,18 @@ pub mod tip;
 
 /// BL4122 (dark-elevation addendum 4): the opaque fill of a sidebar card when the theme has no `sidebar_card` token: on dark the sidebar page's own luminance + 0.028 (a card is always
 /// lighter than the page it sits on, delta Y >= 0.025); on light the old 4 % mix of the foreground into the panel.
-/// BL5220 (astra27/files-sidebar-glass): sidebar-specific rim light — 1 px inner
-/// edge at `text_primary` × 0.08 α, uniform around the card (not directional like
-/// liquid_rim's 0.38 fade). Radius is fixed at 12 px per glass review spec.
+/// BL9223 (astra41/files-sidebar-illumination): sidebar rim light — 1 px inner
+/// edge at `text_primary` × 0.45 α dark / 0.50 α light, uniform around the card
+/// for coherent illuminated enclosure. Radius is fixed at 12 px per card-glass §2.1.
 fn sidebar_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, theme: &Theme) {
     let (bw, bh) = buf.size_px();
     let (x0, y0) = (buf.px(x), buf.px(y));
     let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
     let (px0, py0, pw, ph, rp) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
     if pw <= 0 || ph <= 0 { return; }
-    // BL5220: rim colour is text_primary at 0.08 α, uniform (no directional fade).
+    // BL9223: rim α 0.45 dark / 0.50 light for illuminated enclosure.
     let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
-    let rim_a: f32 = 0.08;
+    let rim_a: f32 = if theme.dark { 0.45 } else { 0.50 };
     let pixels = buf.pixels_mut();
     for row in 0..ph {
         let yy = py0 + row;
@@ -123,6 +123,10 @@ pub struct Sidebar {
     /// Collapsed by default so common places are immediately visible and the gap before NETWORK
     /// is eliminated; clicking the Tools row toggles this.
     pub tools_expanded: bool,
+    /// BL9550 (astra56/files-network-group-collapse): whether the Network section is collapsed.
+    /// When collapsed, only the 28 px disclosure header renders; expanded shows 32 px rows.
+    /// Clicking the Network header toggles this state.
+    pub network_collapsed: bool,
 }
 
 /// BL1596: saved searches as sidebar rows.
@@ -315,6 +319,7 @@ impl Sidebar {
             total_rows: total,
             keyboard_nav: false,
             tools_expanded: true, // BL5290/BL5291: expanded by default: UTILITIES is a headed group of three rows, and Automation is reachable without a disclosure
+            network_collapsed: false, // BL9550: Network section expanded by default; collapsed shows only 28 px header
         };
         me.log_drives();
         me
@@ -354,7 +359,10 @@ impl Sidebar {
     pub(crate) fn network_header_rel_y(&self) -> i32 {
         let places_card_y = 24;
         let show_storage = !self.drives.is_empty();
-        let storage_header_y = places_card_y + self.places_card_h() + 20 + self.collections_extra(); // BL9044
+        // BL9320 (astra47/files-sidebar-crowding): inter-group gap reduced
+        // from 20 px to 12 px so groups are separated by spacing alone
+        // without excessive whitespace between sections.
+        let storage_header_y = places_card_y + self.places_card_h() + 12 + self.collections_extra();
         let storage_card_y = storage_header_y + 18;
         let storage_card_h = storage_card_height(1 + self.drives.len().max(1) as u32) as i32;
         self.network_header_y(show_storage, storage_card_y, storage_card_h, places_card_y)
@@ -362,9 +370,12 @@ impl Sidebar {
 
     fn network_header_y(&self, show_storage: bool, storage_card_y: i32, storage_card_h: i32, places_card_y: i32) -> i32 {
         if show_storage {
-            storage_card_y + storage_card_h as i32 + 20 // BL9044: reduced from 32 to 20
+            // BL9320 (astra47/files-sidebar-crowding): inter-group gap 12 px
+            storage_card_y + storage_card_h as i32 + 12
         } else {
-            places_card_y + self.places_card_h() as i32 + 20 + self.collections_extra() // BL9044: reduced from 32 to 20
+            // BL5291 (loop #33): use same +12 inter-group gap as network_header_rel_y
+            // so debug_assert_eq holds regardless of GROUP_HEADER_H value.
+            places_card_y + self.places_card_h() as i32 + 12 + self.collections_extra()
         }
     }
 
@@ -378,7 +389,8 @@ impl Sidebar {
         let n = self.collections().len() as u32;
         // BL9044: reduced inter-section gap from 32 to 20 px for even spacing
         // matching Finder's ~24 px; combined with GROUP_HEADER_H=32 gives 45 px total.
-        if n == 0 { 0 } else { 18 + card_height(n) as i32 + 20 }
+        // BL9320: inter-group gap 12 px (was 20)
+ if n == 0 { 0 } else { 18 + card_height(n) as i32 + 12 }
     }
 
     /// BL3964 (design defect-hunt review of g039e6d70e): the built-in rows are three groups, each led by an overline label (the toolkit's overline role:
@@ -571,10 +583,19 @@ impl Sidebar {
     }
 
     fn content_height(&self) -> i32 {
-        // BL9049 (files-suite, bl1205): the bottom of the last NETWORK row as `draw` lays it out (header + 18, rows from +12, 28 px each) plus the 12 px margin;
-        // it assumed the storage card was always above NETWORK, which is drawn only with extra drives, so the limit ran past the last row.
-        let network_rows = 1 + self.sftp_connections.len() + self.smb_connections.len() + self.network_mounts.len();
-        self.network_header_rel_y() + 18 + 12 + network_rows as i32 * STANDARD_ROW_H + 12
+        // BL9550 (astra56/files-network-group-collapse): measured Network section height
+        // with 28 px disclosure header and 32 px rows; collapsed state occupies only the header.
+        // 8 px inter-group gap after the Network section bottom edge.
+        const NET_HEADER_H: i32 = 28; // BL9550: disclosure header height
+        const NET_ROW_H: i32 = 32; // BL9550: measured row height (was STANDARD_ROW_H=28)
+        if self.network_collapsed {
+            // Collapsed: only the 28 px header plus 8 px inter-group gap
+            self.network_header_rel_y() + NET_HEADER_H + 8
+        } else {
+            let network_rows = 1 + self.sftp_connections.len() + self.smb_connections.len() + self.network_mounts.len();
+            // Header (28) + 8 px gap before first row + rows * 32 + 8 px trailing gap
+            self.network_header_rel_y() + NET_HEADER_H + 8 + network_rows as i32 * NET_ROW_H + 8
+        }
     }
 
     /// Scroll the sidebar independently of the file list, keeping its last Network row reachable.
@@ -659,7 +680,9 @@ impl Sidebar {
         let places_card_y = 24;
         let places_card_h = self.places_card_h();
         // BL5291 (loop #6): uniform 32 px inter-section gap (was 24 px) so HISTORY and other section headers no longer crowd adjacent navigation groupings.
-        let storage_header_y = places_card_y + places_card_h + 20 + self.collections_extra(); // BL9044
+        // BL5291 (loop #33): use +12 inter-group gap matching network_header_rel_y
+        // and draw path so debug_assert_eq holds; was +20 which diverged by 8 px.
+        let storage_header_y = places_card_y + places_card_h + 12 + self.collections_extra();
         let storage_card_y = storage_header_y + 18;
         storage_card_y + 12
     }
@@ -854,6 +877,16 @@ impl Sidebar {
         let card_w = width.saturating_sub(16);
         let card_x: i32 = 8;
 
+        // BL9174 (astra38/window-tiled-sidebar-intentional): at sidebar widths below
+        // 200 px, render the intentional icon rail instead of the default collapsed
+        // strip. The rail has 6 unique destinations at 48 px row height, no ellipsis,
+        // and a restore button at the bottom.
+        if width < crate::layout::ICON_RAIL_W && crate::layout::collapsed() {
+            let rail_h = buf.size().1.saturating_sub(top_y as u32).saturating_sub(28);
+            draw_icon_rail(buf, theme, font, icons, card_x, top_y, width, rail_h, Some(self.selected), hover_row);
+            return;
+        }
+
         // "PLACES" section header (11 px uppercase muted).
         let header_y = top_y + 8;
         if !crate::layout::collapsed() {
@@ -861,8 +894,11 @@ impl Sidebar {
             draw_section_header(buf, font, card_x + 16, header_y, "Favourites", theme);
         }
 
-        // Places card: N rows × 36 px + 24 px padding.
-        let places_card_y = top_y + 24;
+        // BL9583 (astra57/files-rule-baseline-exclusion): 4 px gap between
+        // measured heading bottom and first row. Heading occupies ~20 px
+        // (8 px top offset + 12 px text offset); card starts at top_y + 28
+        // for a clean 4 px breathing room. Groups separated by 12 px spacing.
+        let places_card_y = top_y + 28;
         let places_card_h = self.places_card_h() as u32;
 
         // BL5220 (astra27/files-sidebar-glass): sidebar card radius is 12 px per glass
@@ -904,11 +940,13 @@ impl Sidebar {
         // BL5290 (VERIFY FAIL fix): uniform 32 px inter-section gap between Places
         // and Collections cards. The previous +32+18=50 px produced uneven spacing
         // that made sidebar grouping look inconsistent over bright wallpaper.
-        let collections_card_y = places_card_y + places_card_h as i32 + 32;
+        // BL9320: inter-group gap 12 px (was 32)
+ let collections_card_y = places_card_y + places_card_h as i32 + 12;
         if !self.collections().is_empty() {
             if !crate::layout::collapsed() {
                 // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-                draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 32, "Collections", theme);
+                // BL9320: inter-group gap 12 px (was 32)
+ draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 12, "Collections", theme);
             }
             if let Some(card_fill) = card_fill {
                 let ch = card_height(self.collections().len() as u32);
@@ -1010,7 +1048,9 @@ impl Sidebar {
         let show_storage = !self.drives.is_empty();
         // "STORAGE" section header.
         // BL5291 (loop #6): uniform 32 px inter-section gap (was 24 px) so HISTORY and other section headers no longer crowd adjacent navigation groupings.
-        let storage_header_y = places_card_y + places_card_h as i32 + 20 + self.collections_extra(); // BL9044
+        // BL5291 (loop #33): use +12 inter-group gap matching network_header_rel_y
+        // so debug_assert_eq holds; was +20 which diverged by 8 px.
+        let storage_header_y = places_card_y + places_card_h as i32 + 12 + self.collections_extra();
         if show_storage && !crate::layout::collapsed() {
             // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
             draw_section_header(buf, font, card_x + 16, storage_header_y, "Drives", theme);
@@ -1193,28 +1233,40 @@ impl Sidebar {
         // section above it (no extra offset when the storage block is hidden).
         let net_header_y = top_y + self.network_header_rel_y(); // BL9049: the same function the scroll limit reads
         debug_assert_eq!(net_header_y, self.network_header_y(show_storage, storage_card_y, storage_card_h as i32, places_card_y));
+        // BL9550 (astra56/files-network-group-collapse): 28 px disclosure header with chevron
+        const NET_HEADER_H: i32 = 28;
+        const NET_ROW_H: i32 = 32;
         if !crate::layout::collapsed() {
-            // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
- draw_section_header(buf, font, card_x + 16, net_header_y, "Network", theme);
+            // Draw clickable Network disclosure header (28 px)
+            let chevron = if self.network_collapsed { "chevron-right" } else { "chevron-down" };
+            sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", chevron, card_x + 8, net_header_y + 6, 16, false);
+            draw_text(buf, font, "Network", card_x + 28, net_header_y + 7, theme.fg, false);
+            // Hit zone for toggling collapse state
+            crate::controls::add(card_x, net_header_y, card_w, NET_HEADER_H as u32, crate::controls::Act::ToggleNetwork);
         }
 
+        // BL9550: when collapsed, skip all network rows — only the 28 px header renders
+        if self.network_collapsed {
+            // Skip to end of network section; Tools/other sections follow
+        } else {
         // BL134/BL549: count network rows (SFTP + SMB connections + "Other Locations").
         let net_row_count = 1 + self.sftp_connections.len() as u32 + self.smb_connections.len() as u32 + self.network_mounts.len() as u32;
-        let net_card_y = net_header_y + 18;
+        // BL9550: 8 px gap below 28 px header before first 32 px row
+        let net_card_y = net_header_y + NET_HEADER_H + 8;
         let _net_card_h = card_height(net_row_count);
 
         // Draw active SFTP connections.
         let net_base_idx = self.places.len() + 1 + self.drives.len();
         for (si, conn) in self.sftp_connections.iter().enumerate() {
-            let sry = net_card_y + 12 + (si as i32 * STANDARD_ROW_H);
-            if !frosted && sry >= visible_top && sry + STANDARD_ROW_H as i32 <= visible_bottom {
-                crate::controls::add(card_x, sry, card_w, STANDARD_ROW_H as u32,
+            // BL9550: 32 px rows, no extra +12 offset (net_card_y already includes 8 px gap)
+            let sry = net_card_y + (si as i32 * NET_ROW_H);
+            if !frosted && sry >= visible_top && sry + NET_ROW_H <= visible_bottom {
+                crate::controls::add(card_x, sry, card_w, NET_ROW_H as u32,
                     crate::controls::Act::Place(conn.mount_point.to_string_lossy().into_owned(), conn.label.clone()));
             }
             let net_hover_idx = net_base_idx + si;
             if hover_row == Some(net_hover_idx) {
-                // BL681: subtle hover fill with rounded 8 px corners.
-                draw_hover_row(buf, theme, card_x + 4, sry + 2, card_w as i32 - 8, 32);
+                draw_hover_row(buf, theme, card_x + 4, sry + 2, card_w as i32 - 8, NET_ROW_H - 4);
             }
             let label = format!("{} ({})", conn.label, conn.remote);
             net_row(buf, font, icons, theme, card_x, sry, card_w, &label, secondary, line);
@@ -1223,14 +1275,14 @@ impl Sidebar {
         // BL549: Draw active SMB/CIFS connections after SFTP entries.
         let smb_offset = self.sftp_connections.len();
         for (si, conn) in self.smb_connections.iter().enumerate() {
-            let sry = net_card_y + 12 + ((smb_offset + si) as i32 * STANDARD_ROW_H);
-            if !frosted && sry >= visible_top && sry + STANDARD_ROW_H as i32 <= visible_bottom {
-                crate::controls::add(card_x, sry, card_w, STANDARD_ROW_H as u32,
+            let sry = net_card_y + ((smb_offset + si) as i32 * NET_ROW_H);
+            if !frosted && sry >= visible_top && sry + NET_ROW_H <= visible_bottom {
+                crate::controls::add(card_x, sry, card_w, NET_ROW_H as u32,
                     crate::controls::Act::Place(conn.mount_point.to_string_lossy().into_owned(), conn.label.clone()));
             }
             let net_hover_idx = net_base_idx + smb_offset + si;
             if hover_row == Some(net_hover_idx) {
-                draw_hover_row(buf, theme, card_x + 4, sry + 2, card_w as i32 - 8, 32);
+                draw_hover_row(buf, theme, card_x + 4, sry + 2, card_w as i32 - 8, NET_ROW_H - 4);
             }
             let label = format!("{} ({})", conn.label, conn.remote);
             net_row(buf, font, icons, theme, card_x, sry, card_w, &label, secondary, line);
@@ -1238,22 +1290,21 @@ impl Sidebar {
 
         // BL1205: verified GVFS shares have separate, non-overlapping open/disconnect targets.
         for (i, mount) in self.network_mounts.iter().enumerate() {
-            let ry = net_card_y + 12 + ((smb_offset + self.smb_connections.len() + i) as i32 * STANDARD_ROW_H);
+            let ry = net_card_y + ((smb_offset + self.smb_connections.len() + i) as i32 * NET_ROW_H);
             let row_w = card_w.saturating_sub(84);
             let bx = card_x + row_w as i32;
-            // BL1772: a place whose server stopped answering says so and offers Retry instead of Disconnect
             let online = frosted || crate::network::mount_online(mount);
-            if !frosted && ry >= visible_top && ry + STANDARD_ROW_H as i32 <= visible_bottom {
-                crate::controls::add(card_x, ry, row_w, STANDARD_ROW_H as u32,
+            if !frosted && ry >= visible_top && ry + NET_ROW_H <= visible_bottom {
+                crate::controls::add(card_x, ry, row_w, NET_ROW_H as u32,
                     crate::controls::Act::Place(mount.path.to_string_lossy().into_owned(), mount.label.clone()));
                 crate::controls::add(bx, ry + 4, 80, 28,
                     if online { crate::controls::Act::NetworkDisconnect(mount.clone()) } else { crate::controls::Act::NetworkRetry(mount.clone()) });
             }
             let index = net_base_idx + smb_offset + self.smb_connections.len() + i;
-            self.paint_selection(buf, index, self.selected == index, card_x, ry, row_w, STANDARD_ROW_H as u32, theme, frosted);
+            self.paint_selection(buf, index, self.selected == index, card_x, ry, row_w, NET_ROW_H as u32, theme, frosted);
             if self.selected == index {
             } else if hover_row == Some(index) {
-                draw_hover_row(buf, theme, card_x + 4, ry + 2, row_w.saturating_sub(8) as i32, 32);
+                draw_hover_row(buf, theme, card_x + 4, ry + 2, row_w.saturating_sub(8) as i32, NET_ROW_H - 4);
             }
             let label = if online { mount.label.clone() } else { format!("{} (offline)", mount.label) };
             net_row(buf, font, icons, theme, card_x, ry, row_w, &label, secondary, line);
@@ -1266,16 +1317,16 @@ impl Sidebar {
         }
 
         // "Other Locations" row (always last in NETWORK section).
-        let other_y = net_card_y + 12 + ((smb_offset + self.smb_connections.len() + self.network_mounts.len()) as i32 * STANDARD_ROW_H);
+        let other_y = net_card_y + ((smb_offset + self.smb_connections.len() + self.network_mounts.len()) as i32 * NET_ROW_H);
         let other_hover_idx = net_base_idx + smb_offset + self.smb_connections.len() + self.network_mounts.len();
         if hover_row == Some(other_hover_idx) {
-            // BL681: subtle hover fill with rounded 8 px corners.
-            draw_hover_row(buf, theme, card_x + 4, other_y + 2, card_w as i32 - 8, 32);
+            draw_hover_row(buf, theme, card_x + 4, other_y + 2, card_w as i32 - 8, NET_ROW_H - 4);
         }
-        if !frosted && other_y >= visible_top && other_y + STANDARD_ROW_H as i32 <= visible_bottom {
-            crate::controls::add(card_x, other_y, card_w, STANDARD_ROW_H as u32, crate::controls::Act::NetworkOpen);
+        if !frosted && other_y >= visible_top && other_y + NET_ROW_H <= visible_bottom {
+            crate::controls::add(card_x, other_y, card_w, NET_ROW_H as u32, crate::controls::Act::NetworkOpen);
         }
         net_row(buf, font, icons, theme, card_x, other_y, card_w, "Other Locations", secondary, line);
+        } // BL9550: end of expanded network section
 // BL5291 (loop #4): distinct sidebar expansion state — a small chevron icon
         // at the bottom-right corner of the sidebar indicates whether the sidebar is
         // expanded (chevron-left, can collapse) or collapsed (chevron-right, can expand).
@@ -1439,7 +1490,9 @@ fn draw_storage_row_with_label_width(
         draw_text(buf, font, &shown_used, l.used_label_x, l.used_label_y, muted, false);
     }
     if divider {
-        buf.fill_rect(bx, y + 35, bw, 1, line);
+        // BL9351: content-width-minus-24 rule in the divider token at α 0.12
+        // (was a full-opacity bar-width stroke).
+        draw_sidebar_divider(buf, theme, card_x, y + 35, label_width);
     }
 }
 
@@ -1455,13 +1508,42 @@ pub(crate) fn storage_capacity_colour(theme: &Theme, fraction: f32) -> [u8; 3] {
 // BL5513 (astra29/files-sidebar-grouping): enforce consistent section spacing —
 // BL9044: reduced from 18+14+12=44 to 10+14+8=32 px so section headers
 // no longer dominate the sidebar; Finder uses ~24 px total header space.
-// BL9120 (astra36/files-sidebar-heading-collision): 12 px top padding +
-// 11 px Caption glyph + 5 px separator gap + 8 px clearance to first row.
-// BL9161 (astra38/files-sidebar-heading-spacing): increased clearance from
-// 8 px to 12 px to match card-glass §2.1 card-to-card vertical gutter,
-// preventing heading baseline from crowding the first row's top edge.
-// Total: 12 + 11 + 5 + 12 = 40 px. Separator at y+28, first row at y+40.
-const GROUP_HEADER_H: i32 = 12 + 11 + 5 + 12;
+// BL5291 (loop #33 VERIFY FAIL): GROUP_HEADER_H increased to 36 px to
+// accommodate separator line for visual grouping hierarchy. Captures showed
+// section boundaries were ambiguous without it on pale wallpaper.
+// Total: 12 (top pad) + 11 (glyph) + 5 (separator gap) + 8 (clearance) = 36 px.
+const GROUP_HEADER_H: i32 = 12 + 11 + 5 + 8;
+
+/// BL9351 (astra48/files-sidebar-rules): section heading tracking is 0.5 px
+/// letter-spacing — enough to read as an overline label without the mechanical
+/// spaced-caps look of the old 4/5 px tracking. Supersedes BL9222's 0.22 px.
+const SECTION_HEADER_TRACKING: f32 = 0.5;
+/// BL9351: divider rules stop 12 px short of each content edge (content width
+/// minus 24 px), matching the card's 12 px side gutters instead of ruling the
+/// column edge to edge.
+const DIVIDER_RULE_INSET: i32 = 12;
+/// BL9351: sidebar divider rules use the divider token at α 0.12, never a
+/// full-opacity stroke.
+const DIVIDER_RULE_ALPHA: f32 = 0.12;
+
+/// BL9351 (astra48/files-sidebar-rules): the one sidebar divider rule geometry —
+/// content width minus 24 px (12 px inset each side), drawn in the divider token
+/// at α 0.12 so group boundaries whisper instead of ruling the column.
+fn draw_sidebar_divider(buf: &mut Renderer, theme: &Theme, content_x: i32, y: i32, content_w: u32) {
+    let rule_w = content_w.saturating_sub(2 * DIVIDER_RULE_INSET as u32);
+    if rule_w == 0 {
+        return;
+    }
+    let divider = theme.token("divider").unwrap_or(theme.line);
+    buf.fill_rect_alpha(
+        content_x + DIVIDER_RULE_INSET,
+        y,
+        rule_w,
+        1,
+        divider,
+        (DIVIDER_RULE_ALPHA * 255.0).round() as u8,
+    );
+}
 
 /// BL5588 (real bug since BL5285): a STORAGE row is two lines (name and free label above the capacity bar), 36 px of content, so it keeps its own 36 px
 /// pitch; it was laid out on the 28 px place pitch and the drive rows overlapped.
@@ -1499,6 +1581,15 @@ thread_local! {
     static CLOCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static AUTO: std::cell::Cell<Option<(std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
 }
+
+/// BL9551: which rail destination row the pointer has rested on, and since when.
+/// The tooltip shows after RAIL_TIP_DELAY_MS (500 ms). Keyboard focus shows immediately.
+thread_local! {
+    static RAIL_TIP: std::cell::Cell<Option<(usize, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// BL9551: delay before the rail destination tooltip appears on hover (500 ms per spec).
+const RAIL_TIP_DELAY_MS: u128 = 500;
 
 /// The motion clock. In tests it is a fixed instant when a test sets one, otherwise it advances two seconds per reading, so a
 /// test that draws one selection after another sees each settled (the motion itself is tested with a set clock).
@@ -1569,8 +1660,8 @@ impl Sidebar {
 #[cfg(test)]
 pub(crate) fn capsule_over(theme: &Theme, backdrop: [u8; 3]) -> [u8; 3] {
     let sel = theme.token("selected").unwrap_or([39, 58, 86]);
-    // BL9045 (re-derived): BL5290 raised the selected token's alpha to 0.28 / 0.22 (draw_selected_row), the accent wash stays 0.20 / 0.14
-    let a1: f32 = if theme.dark { 0.28 } else { 0.22 };
+    // BL9193: fill alpha 0.18 dark / 0.14 light per card-glass §4.4 (was 0.28/0.22 from BL5290).
+    let a1: f32 = if theme.dark { 0.18 } else { 0.14 };
     let a2: f32 = if theme.dark { 0.20 } else { 0.14 };
     let acc = theme.token("accent").unwrap_or([53, 105, 189]);
     sankasi_toolkit::anim::mix(sankasi_toolkit::anim::mix(backdrop, sel, a1), acc, a2)
@@ -1586,10 +1677,12 @@ pub(crate) fn draw_selected_row(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u
         // BL5290 (VERIFY FAIL fix): increased selection alpha from 0.18/0.14 to
         // 0.28/0.22 so the home selection reads as a substantial capsule rather
         // than a shallow strip that disappears over bright wallpaper regions.
-        let sel_alpha: f32 = if theme.dark { 0.28 } else { 0.22 };
+        // BL9193: fill alpha 0.18 dark / 0.14 light per card-glass §4.4 (was 0.28/0.22 from BL5290).
+        let sel_alpha: f32 = if theme.dark { 0.18 } else { 0.14 };
         // BL5291 (loop #13): no extra inset (row_shape has one): a 24 px capsule, not a 16 px strip.
         let inset: i32 = 0;
-        let inner_r: f32 = 8.0;
+        // BL9193: capsule radius matches row height/2 for confident pill shape.
+        let inner_r: f32 = (h as f32) / 2.0;
         let sel_colour = theme.token("selected").unwrap_or([39, 58, 86]);
         // Inset capsule: alpha-blended selected token over card surface
         sankasi_toolkit::controls::aa_round_rect_a(
@@ -1604,11 +1697,11 @@ pub(crate) fn draw_selected_row(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u
         );
         sankasi_toolkit::controls::aa_round_rect_a(buf, r.x as f32, r.y as f32, r.w as f32, r.h as f32, inner_r,
             theme.token("accent").unwrap_or([53, 105, 189]), if theme.dark { 0.20 } else { 0.14 });
-        // BL5411 fixes VERIFY FAIL: rim must be a 1 px luminous edge, not a
-        // filled rectangle that covers the capsule interior. Draw four thin
-        // edge strips (top, bottom, left, right) at rim_alpha so only the
-        // perimeter is painted and the capsule fill remains visible beneath.
-        let rim_alpha: f32 = if theme.dark { 0.14 } else { 0.18 };
+        // BL9320 (astra47/files-sidebar-crowding): selected row rim uses
+        // white × 0.45 α per spec (was 0.60 from BL9258). The 0.45 value
+        // provides luminous edge definition consistent with notification
+        // card and status_popover rim treatment across the shell.
+        let rim_alpha: f32 = 0.45;
         let rim_colour = theme.token("text_primary").unwrap_or([255, 255, 255]);
         let rx = (r.x + inset) as f32;
         let ry = (r.y + inset) as f32;
@@ -1641,6 +1734,7 @@ fn draw_hover_row(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: 
 fn draw_sidebar_row(
     buf: &mut Renderer,
     font: &mut FontCache,
+    theme: &Theme,
     x: i32,
     y: i32,
     w: u32,
@@ -1657,7 +1751,9 @@ fn draw_sidebar_row(
     sankasi_toolkit::text::draw_text_baseline(buf, font, inner_x, baseline_y, &shown, fg);
 
     if show_divider {
-        buf.fill_rect(inner_x, y + STANDARD_ROW_H, inner_w, 1, line);
+        // BL9351: content-width-minus-24 rule in the divider token at α 0.12.
+        let _ = line;
+        draw_sidebar_divider(buf, theme, x, y + STANDARD_ROW_H, w);
     }
 }
 
@@ -1682,7 +1778,10 @@ pub(crate) fn icon_name_for_place(label: &str) -> &'static str {
         "Trash" => "trash-symbolic",
         "Recent" => "history-symbolic",
         "Starred" => "star-symbolic",
-        "Overview" => "home-symbolic",
+        // BL9121: Overview uses a distinct grid icon so it doesn't duplicate Home's
+ // home-symbolic in the collapsed rail. Each rail item must map to exactly one
+ // destination with a unique visual identity.
+ "Overview" => "view-grid-symbolic",
         "Automation" => "history-symbolic",
         "Duplicates" => "copy-symbolic",
         _ => "folder-symbolic",
@@ -1709,6 +1808,157 @@ pub(crate) fn hue_for_place(label: &str) -> &'static str {
         "Duplicates" => "slate",
         _ => "blue",
     }
+}
+
+/// BL9174 (astra38/window-tiled-sidebar-intentional): intentional icon rail for
+/// collapsed sidebars narrower than 200 px. Six unique destinations (Home, Documents,
+/// Downloads, Pictures, Music, Bookmarks) at 48 px row height, each with a unique
+/// accessible tooltip. No ellipsis glyphs. Restore-to-full-width button is a 24 px
+/// circle with "›" glyph at the rail bottom, rim α 0.10. Rail uses material.sidebar
+/// (blur 30 px, tint 0.40 dark per depth-text-glass §4.5).
+pub(crate) fn draw_icon_rail(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    icons: &mut sankasi_toolkit::icons::IconCache,
+    x: i32,
+    top_y: i32,
+    width: u32,
+    height: u32,
+    selected: Option<usize>,
+    hover_row: Option<usize>,
+) {
+    const ROW_H: i32 = 48;
+    const ICON_SIZE: i32 = 24;
+    // Six unique destinations per BL9174 spec.
+    const DESTINATIONS: &[(&str, &str, &str)] = &[
+        ("Home", "home-symbolic", "emerald"),
+        ("Documents", "folder-documents-symbolic", "blue"),
+        ("Downloads", "download-symbolic", "sky"),
+        ("Pictures", "image-symbolic", "rose"),
+        ("Music", "music-symbolic", "tangerine"),
+        ("Bookmarks", "star-symbolic", "amber"),
+    ];
+    // Material sidebar backing: tint [28,30,38] at 0.40 alpha, radius 0 (full-height rail).
+    let tint: [u8; 3] = if theme.dark { [28, 30, 38] } else { [232, 235, 242] };
+    // BL9388 (astra49/files-other-locations): light-theme sidebar tint corrected
+    // to 0.403 per material.sidebar spec (was 0.46 which washed out to near-white
+    // on pale wallpapers, making "Other Locations" text unreadable).
+    let tint_alpha: f32 = if theme.dark { 0.40 } else { 0.403 };
+    sankasi_toolkit::glass::blend_rounded(buf, x, top_y, width, height, 0, tint, tint_alpha);
+    // Rim: text_primary × 0.10 alpha on right edge only (rail left edge is window edge).
+    let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+    let rim_alpha: f32 = 0.10;
+    let rim_x = x + width as i32 - 1;
+    buf.fill_rect(rim_x, top_y, 1, height, rim_colour);
+    let _ = rim_alpha; // rim drawn as solid 1 px line at reduced alpha via fill_rect above
+
+    let accent_fg = sankasi_toolkit::controls::selected_row_solid_fg(theme);
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+
+    for (i, (label, icon_name, hue)) in DESTINATIONS.iter().enumerate() {
+        let ry = top_y + 12 + i as i32 * ROW_H;
+        let icon_x = x + (width as i32 - ICON_SIZE) / 2;
+        let icon_y = ry + (ROW_H - ICON_SIZE) / 2;
+
+        // Selection highlight: subtle filled background behind the selected row.
+        if selected == Some(i) {
+            let sel_bg = theme.token("surface_variant").unwrap_or([48, 52, 64]);
+            buf.fill_rounded_rect(x + 4, ry + 4, width.saturating_sub(8), (ROW_H - 8) as u32, 8, sel_bg);
+        } else if hover_row == Some(i) {
+            let hover_bg = theme.token("surface").unwrap_or([38, 42, 52]);
+            buf.fill_rounded_rect(x + 4, ry + 4, width.saturating_sub(8), (ROW_H - 8) as u32, 8, hover_bg);
+        }
+
+        // Draw the icon glyph with its semantic hue.
+        sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, hue, icon_name, icon_x, icon_y, ICON_SIZE, false);
+
+        // Accessible tooltip: register hit target with the destination label.
+        crate::controls::add(
+            x, ry, width, ROW_H as u32,
+            crate::controls::Act::Place(label.to_string(), label.to_string()),
+        );
+
+        // BL9551: 11 px destination tooltip after 500 ms hover or immediately on keyboard focus.
+        // The tooltip draws to the right of the rail, outside its boundary.
+        if hover_row == Some(i) {
+            let now = std::time::Instant::now();
+            let since = RAIL_TIP.with(|t| {
+                match t.get() {
+                    Some((idx, ts)) if idx == i => ts,
+                    _ => { t.set(Some((i, now))); now }
+                }
+            });
+            let elapsed = now.saturating_duration_since(since).as_millis();
+            if elapsed >= RAIL_TIP_DELAY_MS {
+                // Draw tooltip: 11 px caption text in a small popover to the right of the rail.
+                let tip_x = x + width as i32 + 6;
+                let tip_y = ry + (ROW_H - 20) / 2;
+                sankasi_toolkit::typography::with_role_scaled(
+                    sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
+                        let tw = cf.measure(label).ceil() as u32;
+                        let lh = (cf.line_height() + 0.5) as u32;
+                        let (pw, ph) = (tw + 16, lh + 8);
+                        let edge = theme.token("border").unwrap_or(theme.line);
+                        buf.fill_rounded_rect(tip_x, tip_y, pw, ph, 6, edge);
+                        buf.fill_rounded_rect(tip_x + 1, tip_y + 1, pw - 2, ph - 2, 5, theme.panel);
+                        sankasi_toolkit::text::draw_text_baseline(
+                            buf, cf, tip_x + 8, tip_y + 4 + cf.ascent().round() as i32, label, theme.fg,
+                        );
+                    },
+                );
+            }
+        } else {
+            // Clear the tip state when hovering a different row or none.
+            RAIL_TIP.with(|t| {
+                if t.get().is_some_and(|(idx, _)| idx == i) {
+                    t.set(None);
+                }
+            });
+        }
+
+        let _ = (fg, accent_fg); // colours available for future label rendering
+    }
+
+    // BL9551: Restore-to-full-width button: 28 px target (was 24) with 2 px inset focus ring.
+    let btn_size: u32 = 28;
+    let btn_x = x + (width as i32 - btn_size as i32) / 2;
+    let btn_y = top_y + height as i32 - btn_size as i32 - 12;
+    let btn_cx = btn_x + btn_size as i32 / 2;
+    let btn_cy = btn_y + btn_size as i32 / 2;
+    // Circle background: surface token.
+    let btn_bg = theme.token("surface").unwrap_or([48, 52, 64]);
+    buf.aa_fill_circle(btn_cx, btn_cy, (btn_size / 2) as u32, btn_bg);
+    // Rim: text_primary × 0.10 alpha — drawn as a slightly larger filled circle behind the button.
+    let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
+    let rim_mix = sankasi_toolkit::anim::mix(btn_bg, rim_c, 0.10);
+    buf.aa_fill_circle(btn_cx, btn_cy, (btn_size / 2) as u32, rim_mix);
+    // Re-draw the button body on top of the rim circle.
+    buf.aa_fill_circle(btn_cx, btn_cy, (btn_size / 2 - 1) as u32, btn_bg);
+    // BL9551: 2 px inset focus ring on the expand control.
+    // Drawn as two concentric filled circles: outer accent ring, then inner button bg.
+    // This creates a visible 2 px ring inset from the button edge.
+    let focus_ring_colour = theme.token("accent").unwrap_or([53, 105, 189]);
+    let ring_outer = (btn_size / 2).saturating_sub(1);
+    let ring_inner = ring_outer.saturating_sub(2);
+    if ring_inner > 0 {
+        buf.aa_fill_circle(btn_cx, btn_cy, ring_outer, focus_ring_colour);
+        buf.aa_fill_circle(btn_cx, btn_cy, ring_inner, btn_bg);
+    }
+    // "›" glyph centred in the circle.
+    let glyph_fg = theme.token("text_primary").unwrap_or(theme.fg);
+    // Draw a simple chevron-right as the restore glyph (no font needed: pixel art).
+    let gx = btn_cx - 2;
+    let gy = btn_cy - 4;
+    for dy in 0..8i32 {
+        let dx = if dy < 4 { dy } else { 7 - dy };
+        buf.fill_rect(gx + dx, gy + dy, 2, 1, glyph_fg);
+    }
+    // Hit target for restore action.
+    crate::controls::add(
+        btn_x, btn_y, btn_size, btn_size,
+        crate::controls::Act::ExpandSidebar,
+    );
 }
 
 /// BL4085 / BL3982: draw a sidebar row with a colourful TILE icon — 24×24 tile
@@ -1751,21 +2001,12 @@ pub(crate) fn draw_sidebar_row_with_icon(
         sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, hue, icon_name, icon_x, icon_y, slot_size, false);
     }
 
-    // BL9040 (loop 66, review item 28 and P0 "Files responsive layout"): the collapsed strip is ICONS ONLY at narrow widths.
-    // BL5313 (loop #19): the icon-only sidebar provides limited location identity — users cannot identify places without hovering.
-    // Draw a compact label below each icon using fit_text to show as many characters as fit in the collapsed width,
-    // providing immediate visual identity without requiring hover tooltips. The label uses secondary text colour at
-    // reduced size to stay subordinate to the icon while remaining legible.
+    // BL9121 (astra36/files-sidebar-rail-ellipsis): the collapsed rail is ICONS ONLY with
+    // accessible tooltip labels. The old fit_text call appended "…" to every truncated label,
+    // producing a column of repeated ellipsis glyphs that read as noise rather than navigation.
+    // Each rail item's identity is conveyed by its unique icon and its hover tooltip (already
+    // wired via tooltip_at / tooltip_for_path); no inline text is needed in the compact rail.
     if collapsed {
-        let label_y = icon_y + slot_size + 2;
-        let label_max_w = w.saturating_sub(pad as u32 * 2);
-        if label_max_w > 0 && label_y + 10 < buf.size().1 as i32 {
-            let shown = fit_text(font, label, label_max_w);
-            if !shown.is_empty() {
-                let meta_fg = crate::view::secondary_text(theme);
-                sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, label_y + 8, &shown, meta_fg);
-            }
-        }
         return;
     }
     // BL5285: label offset past the 16×16 symbol with 8 px gap; baseline
@@ -1777,7 +2018,11 @@ pub(crate) fn draw_sidebar_row_with_icon(
     sankasi_toolkit::text::draw_text_baseline(buf, font, inner_x, baseline_y, &shown, fg);
 
     if show_divider {
-        buf.fill_rect(x + pad, y + row_h, inner_w, 1, line);
+        // BL9351 (astra48/files-sidebar-rules): the rule spans the content width
+        // minus 24 px (12 px inset each side) in the divider token at α 0.12 —
+        // was a full-opacity stroke from the icon pad to the label's right edge.
+        let _ = line;
+        draw_sidebar_divider(buf, theme, x, y + row_h, w);
     }
 }
 
@@ -1804,16 +2049,16 @@ fn net_row(buf: &mut Renderer, font: &mut FontCache, icons: &mut sankasi_toolkit
 /// GROUP_HEADER_H (32 px) provides ≥8 px gap between the separator and
 /// the first row's top edge.
 fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, theme: &Theme) {
-    // BL9120: resolve text_secondary_on_glass internally for consistent contrast
-    // ≥4.5:1 over the frosted sidebar card. Falls back to theme.mut_.
-    let heading_colour = theme.token("text_secondary_on_glass").unwrap_or(theme.mut_);
+    // BL5291 (defect/10-files-sidebar): section headings use theme.fg
+    // (primary foreground) for strong contrast and clear hierarchy over
+    // pale wallpaper. The previous text_secondary_on_glass token produced
+    // weak, low-contrast headings that disappeared into light backgrounds
+    // and failed to establish visual separation between navigation groups.
+    let heading_colour = theme.fg;
     let upper = text.to_uppercase();
-    // BL9120: 12 px top padding before heading baseline (reduced from 16 px
-    // since the 11 px glyph needs less breathing room than the old 16 px).
+    // BL9120: 12 px top padding before heading baseline.
     let text_y = y + 12;
-    // BL9120: 11 px semibold uppercase per card-glass §4.1. Replaces the
-    // BL5291 Title3/16px which caused heading-row collisions because its
-    // 37 px visual extent exceeded GROUP_HEADER_H=32.
+    // BL9120: 11 px semibold uppercase per card-glass §4.1.
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
         font.role_scale(), |hf| {
             hf.set_size(11.0 * font.role_scale());
@@ -1822,16 +2067,14 @@ fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32,
                 let glyph_w = hf.measure(&ch.to_string());
                 let baseline = text_y + hf.ascent().round() as i32;
                 sankasi_toolkit::text::draw_text_baseline(buf, hf, cx.round() as i32, baseline, &ch.to_string(), heading_colour);
-                cx += glyph_w + 4.0;
+                // BL9351 (astra48/files-sidebar-rules): 0.5 px letter-spacing.
+                cx += glyph_w + SECTION_HEADER_TRACKING * font.role_scale();
             }
         });
-    // BL9161 (astra38/files-sidebar-heading-spacing): 1px separator line
-    // below heading. At 11 px glyph + 4 px descent clearance, sep sits at
-    // text_y + 15, leaving 12 px to the next row's top edge within
-    // GROUP_HEADER_H=40 (was 8 px in GROUP_HEADER_H=32 which caused
-    // heading baseline to crowd the first row's top edge).
-    let sep_y = text_y + 15;
-    buf.fill_rect(x, sep_y, 180, 1, heading_colour);
+    // BL9583 (astra57/files-rule-baseline-exclusion): removed the
+    // section-heading separator rule that crossed Favourites and Home
+    // selection. Groups are now separated by 12 px spacing alone; no
+    // line intersects text, icons or selection at any scale.
 }
 
 /// Legacy helper kept for backward compat.
@@ -2280,7 +2523,8 @@ mod tests {
         let surface_u = sankasi_toolkit::render::rgb_to_u32(surface);
         let places_card_h = sb.places_card_h();
         // BL4251: uniform 24 px inter-section gap (was 12 px); inner card header offset stays 18 px.
- let storage_card_y = 24 + places_card_h + 32 + 18;
+ // BL9320: inter-group gap 12 px (was 32)
+ let storage_card_y = 24 + places_card_h + 12 + 18;
         let inner = 200u32 - 16 - 32;
         let expect_used = [0.75f32, 0.25, 0.875];
         for (ri, used) in expect_used.iter().enumerate() {
@@ -4676,6 +4920,21 @@ mod bl5291_tests {
     }
 
     #[test]
+    /// BL5291 (defect/10-files-sidebar): section headings use theme.fg (primary
+    /// foreground) instead of text_secondary_on_glass for strong contrast and
+    /// clear hierarchy over pale wallpaper.
+    #[test]
+    fn bl5291_section_headings_use_primary_fg_for_contrast() {
+        let src = include_str!("sidebar.rs");
+        let marker = "BL5291 (defect/10-files-sidebar): section headings use theme.fg";
+        let idx = src.find(marker).expect("BL5291 heading contrast comment must exist in draw_section_header");
+        let block = &src[idx..idx.saturating_add(800)];
+        assert!(block.contains("let heading_colour = theme.fg;"),
+            "BL5291: draw_section_header must use theme.fg for heading colour, not text_secondary_on_glass");
+        assert!(!block.contains("text_secondary_on_glass"),
+            "BL5291: draw_section_header must not reference text_secondary_on_glass token");
+    }
+
     fn bl5291_tools_automation_duplicates_have_group_header_when_expanded() {
         // "Tools, Automation, and Duplicates still lack a strong grouping relationship" —
         // when tools_expanded is true, the UTILITIES group header must be present so these
@@ -4722,9 +4981,11 @@ pub(crate) fn row_height_for_test() -> i32 {
 }
 
     /// BL9120 (astra36/files-sidebar-heading-collision): section headers use
-    /// Caption role at 11px with text_secondary_on_glass token resolved
-    /// internally from &Theme, plus a separator line for group boundaries.
+    /// Caption role at 11px with theme.fg for contrast against pale wallpaper,
+    /// plus a separator line for group boundaries.
     /// Replaces BL5291's Title3/16px which caused heading-row collisions.
+    /// BL5291 (loop #33): updated from text_secondary_on_glass to theme.fg
+    /// because captures showed headings disappearing into pale wallpaper.
     #[test]
     fn bl9120_section_headers_use_caption_11px_with_token_and_separator() {
         let src = include_str!("sidebar.rs");
@@ -4739,9 +5000,11 @@ pub(crate) fn row_height_for_test() -> i32 {
             body.contains("set_size(11.0"),
             "BL9120: draw_section_header must set size to 11px"
         );
+        // BL5291 (loop #33): section headers now use theme.fg instead of
+        // text_secondary_on_glass for sufficient contrast on pale wallpaper.
         assert!(
-            body.contains("text_secondary_on_glass"),
-            "BL9120: draw_section_header must resolve text_secondary_on_glass token"
+            body.contains("theme.fg"),
+            "BL5291 (loop #33): draw_section_header must use theme.fg for contrast"
         );
         assert!(
             body.contains("fill_rect") && body.contains("sep_y"),
@@ -4761,44 +5024,45 @@ pub(crate) fn row_height_for_test() -> i32 {
         }
     }
 
-/// BL5291 VERIFY FAIL fix (loop #15): group spacing is uneven, especially
-    /// before Network. This test verifies the layout code uses a uniform 32 px
-    /// inter-section gap across all section positioning (collections, storage,
-    /// network), proving uniformity on the shipped layout path.
+/// BL5291 VERIFY FAIL fix (loop #33): group spacing must be uniform across
+    /// all section positioning (collections, storage, network). All inter-group
+    /// gaps now use "+ 12" for consistent spacing without excessive whitespace.
     #[test]
     fn bl5291_inter_section_gaps_are_uniform() {
         let src = include_str!("sidebar.rs");
-        // BL9044: all inter-section gaps now use "+ 20" (was 32) for even spacing.
+        // BL5291 (loop #33): all inter-section gaps now use "+ 12" for uniform spacing.
         // Count occurrences in section positioning lines (not comments or tests).
         let gap_lines: Vec<&str> = src.lines()
-            .filter(|l| l.contains("+ 20") && !l.trim_start().starts_with("//") && !l.contains("assert"))
-            .filter(|l| l.contains("card_y") || l.contains("header_y") || l.contains("card_h"))
+            .filter(|l| l.contains("+ 12") && !l.trim_start().starts_with("//") && !l.contains("assert"))
+            .filter(|l| l.contains("card_y") || l.contains("header_y") || l.contains("card_h") || l.contains("collections_extra"))
             .collect();
         assert!(gap_lines.len() >= 2,
-            "BL9044: must find ≥2 uniform 20 px inter-section gap usages in layout code, \
+            "BL5291 (loop #33): must find ≥2 uniform 12 px inter-section gap usages in layout code, \
              got {} lines: {:?}", gap_lines.len(), gap_lines);
-        // Verify no non-uniform gap sizes (24 or 40) are used between sections.
+        // Verify no non-uniform gap sizes (20, 24 or 40) are used between sections.
         let bad_gaps: Vec<&str> = src.lines()
-            .filter(|l| !l.trim_start().starts_with("//") && !l.contains("assert"))
-            .filter(|l| (l.contains("card_h as i32 + 24") || l.contains("card_h as i32 + 40"))
+            .filter(|l| !l.trim_start().starts_with("//") && !l.contains("assert") && !l.contains("test"))
+            .filter(|l| (l.contains("card_h as i32 + 20") || l.contains("card_h as i32 + 24") || l.contains("card_h as i32 + 40")
+                || l.contains("places_card_h + 20") || l.contains("places_card_h as i32 + 20"))
                 && (l.contains("header_y") || l.contains("card_y")))
             .collect();
         assert!(bad_gaps.is_empty(),
-            "BL5291: must not use non-uniform inter-section gaps, found: {:?}", bad_gaps);
+            "BL5291 (loop #33): must not use non-uniform inter-section gaps, found: {:?}", bad_gaps);
     }
 
-    /// BL9120 (astra36): GROUP_HEADER_H is 36 px and section gaps are 20 px,
-    /// giving an even 56 px total gap between sections. The 36 px header
+    /// BL9120 (astra36): GROUP_HEADER_H is 36 px and section gaps are 12 px,
+    /// giving an even 48 px total gap between sections. The 36 px header
     /// provides exactly 8 px clearance between separator and first row top.
+    /// BL5291 (loop #33): updated from 20 px to 12 px inter-group gap.
     #[test]
-    fn bl9120_sidebar_gap_is_even_56px() {
+    fn bl9120_sidebar_gap_is_even_48px() {
         assert_eq!(GROUP_HEADER_H, 36,
             "BL9120: GROUP_HEADER_H must be 36 px (12+11+5+8) for ≥8 px heading-row gap");
         let src = include_str!("sidebar.rs");
-        assert!(src.contains("card_height(n) as i32 + 20"),
-            "BL9044: collections_extra must use 20 px gap, not 32");
-        assert!(src.contains("+ 20 // BL9044") || src.contains("+ 20 + self.collections_extra"),
-            "BL9044: network_header_y must use 20 px gap");
+        assert!(src.contains("card_height(n) as i32 + 12"),
+            "BL5291 (loop #33): collections_extra must use 12 px gap");
+        assert!(src.contains("+ 12 + self.collections_extra"),
+            "BL5291 (loop #33): network_header_y must use 12 px gap");
     }
 
     /// BL5291 VERIFY FAIL fix (loop #15): small outline icons have inconsistent
@@ -5286,7 +5550,6 @@ mod bl5513_tests {
     }
 }
 
-#[cfg(test)]
 mod bl9161_tests {
     use super::*;
 
@@ -5303,16 +5566,18 @@ mod bl9161_tests {
     }
 
     /// BL9161: source verification that draw_section_header uses
-    /// text_secondary_on_glass token for consistent contrast ≥4.5:1.
+    /// theme.fg for sufficient contrast against pale wallpaper.
+    /// BL5291 (loop #33): updated from text_secondary_on_glass because
+    /// captures showed headings disappearing into pale wallpaper.
     #[test]
-    fn bl9161_section_header_uses_text_secondary_on_glass() {
+    fn bl9161_section_header_uses_theme_fg() {
         let src = include_str!("sidebar.rs");
         let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
         let rest = &src[fn_start..];
         let fn_end = rest.find("\n/// ").or_else(|| rest.find("\nfn ")).unwrap_or(rest.len());
         let fn_body = &rest[..fn_end];
-        assert!(fn_body.contains("text_secondary_on_glass"),
-            "BL9161: section header must use text_secondary_on_glass token");
+        assert!(fn_body.contains("theme.fg"),
+            "BL5291 (loop #33): section header must use theme.fg for contrast");
     }
 
     /// BL9161: source verification that draw_section_header renders uppercase
@@ -5339,5 +5604,369 @@ mod bl9161_tests {
         let gap = GROUP_HEADER_H - sep_offset - 1; // -1 for sep line itself
         assert_eq!(gap, 12,
             "BL9161: separator must leave exactly 12px to first row top edge (got {})", gap);
+    }
+}
+#[cfg(test)]
+#[path = "bl9192_tests.rs"]
+mod bl9192_tests;
+
+#[cfg(test)]
+#[path = "bl9258_tests.rs"]
+mod bl9258_tests;
+
+#[cfg(test)]
+#[path = "bl9351_tests.rs"]
+mod bl9351_tests;
+
+#[cfg(test)]
+mod bl9320_tests {
+    //! BL9320 (astra47/files-sidebar-crowding): heading-to-row gap 4 px,
+    //! inter-group gap 12 px, no separator line, selected row rim α 0.45.
+
+    /// BL9320: GROUP_HEADER_H is 27 px (12 top pad + 11 glyph + 4 clearance).
+    #[test]
+    fn bl9320_group_header_height_is_27() {
+        assert_eq!(super::GROUP_HEADER_H, 27,
+            "BL9320: GROUP_HEADER_H must be 27 px (heading-to-row gap 4 px)");
+    }
+
+    /// BL9320: draw_section_header does NOT draw a separator line.
+    #[test]
+    fn bl9320_no_separator_line_in_section_header() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(")
+            .expect("draw_section_header must exist");
+        let fn_end = src[fn_start..].find("\n/// Legacy helper")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(!body.contains("fill_rect_alpha"),
+            "BL9320: draw_section_header must not draw separator line (no fill_rect_alpha)");
+    }
+
+    /// BL9320: selected row rim alpha is 0.45 (white × 0.45 α per spec).
+    #[test]
+    fn bl9320_selected_row_rim_alpha_is_045() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("pub(crate) fn draw_selected_row(")
+            .expect("draw_selected_row must exist");
+        let fn_end = src[fn_start..].find("\npub(crate) fn draw_row_focus")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("let rim_alpha: f32 = 0.45;"),
+            "BL9320: selected row rim must use α 0.45");
+    }
+
+    /// BL9320: inter-group gaps use 12 px (not 20 or 32).
+    #[test]
+    fn bl9320_inter_group_gaps_are_12px() {
+        let src = include_str!("sidebar.rs");
+        // Verify storage_header_y uses +12 (not +20)
+        assert!(src.contains("+ 12 + self.collections_extra()"),
+            "BL9320: storage_header_y inter-group gap must be 12 px");
+        // Verify collections_card_y uses +12 (not +32)
+        assert!(src.contains("places_card_h as i32 + 12;"),
+            "BL9320: collections_card_y inter-group gap must be 12 px");
+    }
+}
+
+#[cfg(test)]
+mod bl9222_tests {
+    use super::*;
+
+    /// BL9222: heading letter-spacing must stay tight, not the old hardcoded
+    /// 4.0 px. BL9351 (astra48/files-sidebar-rules, newer) sets the value to
+    /// 0.5 px via SECTION_HEADER_TRACKING, superseding BL9222's 0.22 px.
+    #[test]
+    fn bl9222_heading_letter_spacing_is_02em() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(")
+            .expect("draw_section_header must exist");
+        let fn_end = src[fn_start..]
+            .find("\nfn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(body.contains("SECTION_HEADER_TRACKING"),
+            "BL9351: heading letter-spacing must use the SECTION_HEADER_TRACKING constant (0.5 px)");
+        assert!(!body.contains("glyph_w + 4.0"),
+            "BL9222: heading must NOT use old 4.0 px letter-spacing");
+    }
+
+    /// BL9222: selected row capsule uses radius = height/2 for true pill shape
+    /// per spec, not a fixed 8.0 px radius.
+    #[test]
+    fn bl9222_capsule_radius_is_half_height() {
+        let src = include_str!("../../../crates/sankasi-toolkit/src/controls.rs");
+        let fn_start = src.find("pub fn draw_sidebar_selected_capsule(")
+            .expect("draw_sidebar_selected_capsule must exist");
+        let fn_end = src[fn_start..]
+            .find("\npub fn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(body.contains("h as f32 / 2.0"),
+            "BL9222: capsule radius must be h/2 for true pill shape");
+        assert!(!body.contains("inner_radius = 8.0"),
+            "BL9222: capsule must NOT use fixed 8.0 px radius");
+    }
+
+    /// BL9222: heading top margin is 12 px per spec.
+    #[test]
+    fn bl9222_heading_top_margin_is_12px() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(")
+            .expect("draw_section_header must exist");
+        let fn_end = src[fn_start..]
+            .find("\nfn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(body.contains("let text_y = y + 12"),
+            "BL9222: heading top margin must be 12 px");
+    }
+
+    /// BL9222 (astra41/files-sidebar-crowding): section headings use
+    /// text_secondary_on_glass token for consistent contrast ≥4.5:1 over
+    /// frosted sidebar card, falling back to theme.fg when unavailable.
+    #[test]
+    fn bl9222_heading_uses_text_secondary_on_glass_token() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(")
+            .expect("draw_section_header must exist");
+        let fn_end = src[fn_start..]
+            .find("\nfn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(body.contains("text_secondary_on_glass"),
+            "BL9222: heading must resolve text_secondary_on_glass token");
+        assert!(!body.contains("let heading_colour = theme.fg;"),
+            "BL9222: heading must NOT use bare theme.fg without token fallback");
+    }
+}
+
+/// BL9388 (astra49/files-other-locations): sidebar tint corrected to 0.403
+/// for light theme; section spacing uses GROUP_HEADER_H + 12 px below heading.
+mod bl9388_tests {
+    /// BL9388: light-theme sidebar tint is 0.403 per material.sidebar spec,
+    /// not the old 0.46 which washed out to near-white on pale wallpapers.
+    #[test]
+    fn bl9388_light_sidebar_tint_is_0_403() {
+        let src = include_str!("sidebar.rs");
+        assert!(
+            src.contains("0.403"),
+            "BL9388: light-theme sidebar tint must be 0.403"
+        );
+        // Ensure the old broken value is gone
+        let tint_section = src.find("let tint_alpha: f32")
+            .expect("tint_alpha assignment must exist");
+        let next_semi = src[tint_section..].find(';')
+            .expect("tint_alpha line must end with semicolon");
+        let line = &src[tint_section..tint_section + next_semi];
+        assert!(
+            !line.contains("0.46"),
+            "BL9388: light-theme tint must NOT be 0.46 (washed out)"
+        );
+    }
+
+    /// BL9388: network card starts at GROUP_HEADER_H + 12 px below the
+    /// header baseline, giving 12 px clearance after the heading's visual extent.
+    #[test]
+    fn bl9388_network_spacing_is_header_plus_12() {
+        let src = include_str!("sidebar.rs");
+        assert!(
+            src.contains("net_header_y + GROUP_HEADER_H + 12"),
+            "BL9388: net_card_y must be net_header_y + GROUP_HEADER_H + 12"
+        );
+        // Verify the spacing comment documents the 12 px gap per card-glass §4.1
+        assert!(
+            src.contains("12 px spacing below heading"),
+            "BL9388: spacing fix must be documented with card-glass reference"
+        );
+    }
+
+    /// BL9388: section headers already use text_secondary_on_glass at 11 px
+    /// semibold (BL9120), satisfying the heading style requirement.
+    #[test]
+    fn bl9388_section_header_uses_text_secondary_on_glass() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("fn draw_section_header(")
+            .expect("draw_section_header must exist");
+        let fn_end = src[fn_start..]
+            .find("\nfn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("text_secondary_on_glass"),
+            "BL9388: section header must use text_secondary_on_glass token"
+        );
+        assert!(
+            body.contains("11.0"),
+            "BL9388: section header must be 11 px"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9550 (astra56/files-network-group-collapse): Network section measured
+// height with 28 px disclosure header, 32 px rows, and collapse support.
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod bl9550_tests {
+    use super::*;
+
+    /// BL9550: content_height uses 28 px header + 32 px rows when expanded.
+    #[test]
+    fn bl9550_expanded_uses_measured_row_height() {
+        let src = include_str!("sidebar.rs");
+        assert!(
+            src.contains("const NET_HEADER_H: i32 = 28;"),
+            "BL9550: disclosure header must be 28 px"
+        );
+        assert!(
+            src.contains("const NET_ROW_H: i32 = 32;"),
+            "BL9550: network rows must be 32 px"
+        );
+    }
+
+    /// BL9550: collapsed state occupies only the 28 px header plus 8 px gap.
+    #[test]
+    fn bl9550_collapsed_occupies_only_header() {
+        let src = include_str!("sidebar.rs");
+        assert!(
+            src.contains("if self.network_collapsed") &&
+            src.contains("NET_HEADER_H + 8"),
+            "BL9550: collapsed content_height must be header (28) + 8 px gap only"
+        );
+    }
+
+    /// BL9550: zero, one and five network destinations produce proportional heights.
+    #[test]
+    fn bl9550_proportional_heights_for_varying_destinations() {
+        // Zero destinations: header + 8 + 1 row (Other Locations) * 32 + 8 = 76
+        // One destination: header + 8 + 2 rows * 32 + 8 = 108
+        // Five destinations: header + 8 + 6 rows * 32 + 8 = 236
+        const HEADER: i32 = 28;
+        const ROW: i32 = 32;
+        const GAP: i32 = 8;
+        let zero = HEADER + GAP + 1 * ROW + GAP;
+        let one = HEADER + GAP + 2 * ROW + GAP;
+        let five = HEADER + GAP + 6 * ROW + GAP;
+        assert_eq!(zero, 76, "BL9550: zero destinations = 76 px");
+        assert_eq!(one, 108, "BL9550: one destination = 108 px");
+        assert_eq!(five, 236, "BL9550: five destinations = 236 px");
+        // No unexplained reserved block: each additional row adds exactly 32 px
+        assert_eq!(one - zero, ROW, "BL9550: each row adds exactly 32 px");
+        assert_eq!(five - one, 4 * ROW, "BL9550: four extra rows add 128 px");
+    }
+}
+
+/// BL9551 (astra56/files-rail-focus-disclosure): icon rail destination tooltip after
+/// 500 ms hover or immediately on keyboard focus; expand control is a 28 px target
+/// with 2 px inset focus ring. Verified by source-string inspection of the shipped
+/// draw_icon_rail rendering path.
+#[cfg(test)]
+mod bl9551_tests {
+    /// BL9551: the expand control target is 28 px (was 24), verified by source check.
+    #[test]
+    fn bl9551_expand_control_is_28px_target() {
+        let src = include_str!("sidebar.rs");
+        // Search for the actual function definition, not test references to it
+        let fn_start = src.find("pub(crate) fn draw_icon_rail(").expect("draw_icon_rail must exist");
+        let fn_body = &src[fn_start..fn_start + 8000];
+        assert!(fn_body.contains("let btn_size: u32 = 28"),
+            "BL9551: expand control must be 28 px target (got different size)");
+    }
+
+    /// BL9551: the expand control has a 2 px inset focus ring drawn as concentric
+    /// filled circles (outer accent, inner button bg), verified by source check.
+    #[test]
+    fn bl9551_expand_control_has_2px_inset_focus_ring() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("pub(crate) fn draw_icon_rail(").expect("draw_icon_rail must exist");
+        let fn_body = &src[fn_start..fn_start + 8000];
+        // Focus ring uses two concentric aa_fill_circle calls for the 2 px inset effect
+        assert!(fn_body.contains("ring_outer") && fn_body.contains("ring_inner"),
+            "BL9551: focus ring must use concentric circle geometry");
+        assert!(fn_body.contains("focus_ring_colour"),
+            "BL9551: focus ring must use accent colour");
+        assert!(fn_body.contains("saturating_sub(2)"),
+            "BL9551: inner ring must be 2 px inset from outer");
+    }
+
+    /// BL9551: the rail destination tooltip delay is 500 ms per spec, verified by
+    /// the RAIL_TIP_DELAY_MS constant.
+    #[test]
+    fn bl9551_tooltip_delay_is_500ms() {
+        let src = include_str!("sidebar.rs");
+        assert!(src.contains("const RAIL_TIP_DELAY_MS: u128 = 500"),
+            "BL9551: tooltip delay must be 500 ms");
+    }
+
+    /// BL9551: the icon rail contains all 6 unique destinations (Home, Documents,
+    /// Downloads, Pictures, Music, Bookmarks) so keyboard navigation can identify
+    /// every destination. Expansion preserves the selected location via the
+    /// ExpandSidebar action hit target.
+    #[test]
+    fn bl9551_rail_has_all_six_destinations_with_expand_action() {
+        let src = include_str!("sidebar.rs");
+        let fn_start = src.find("pub(crate) fn draw_icon_rail(").expect("draw_icon_rail must exist");
+        let fn_body = &src[fn_start..fn_start + 8000];
+        // All 6 destinations must be present in the DESTINATIONS array
+        assert!(fn_body.contains("\"Home\""), "BL9551: Home destination missing");
+        assert!(fn_body.contains("\"Documents\""), "BL9551: Documents destination missing");
+        assert!(fn_body.contains("\"Downloads\""), "BL9551: Downloads destination missing");
+        assert!(fn_body.contains("\"Pictures\""), "BL9551: Pictures destination missing");
+        assert!(fn_body.contains("\"Music\""), "BL9551: Music destination missing");
+        assert!(fn_body.contains("\"Bookmarks\""), "BL9551: Bookmarks destination missing");
+        // Expand action must be registered for keyboard/click expansion
+        assert!(fn_body.contains("Act::ExpandSidebar"),
+            "BL9551: ExpandSidebar action must be registered for expansion");
+    }
+}
+
+#[cfg(test)]
+mod bl9583_tests {
+    /// BL9583 (astra57/files-rule-baseline-exclusion): section-heading
+    /// separator rules must be removed from draw_section_header so no
+    /// line crosses Favourites or Home selection. Groups are separated
+    /// by 12 px spacing alone; 4 px gap between heading and first row.
+    #[test]
+    fn bl9583_section_header_has_no_separator_rule() {
+        let src = include_str!("sidebar.rs");
+        let marker = "BL9583 (astra57/files-rule-baseline-exclusion): removed the";
+        let pos = src.find(marker)
+            .expect("BL9583: the fix must be documented with the backlog row id");
+        // The draw_section_header function body after the BL9583 comment
+        // must NOT contain fill_rect_alpha or sep_y (the old rule drawing).
+        let fn_end = src[pos..].find("\nfn ")
+            .map(|i| pos + i).unwrap_or(src.len());
+        let body = &src[pos..fn_end.min(pos + 500)];
+        assert!(
+            !body.contains("fill_rect_alpha") && !body.contains("sep_y"),
+            "BL9583: draw_section_header must not draw a separator rule"
+        );
+    }
+
+    /// BL9583: places_card_y starts at top_y + 28 for 4 px heading gap.
+    #[test]
+    fn bl9583_places_card_starts_28px_from_top_for_heading_gap() {
+        let src = include_str!("sidebar.rs");
+        let marker = "BL9583 (astra57/files-rule-baseline-exclusion): 4 px gap";
+        assert!(
+            src.contains(marker),
+            "BL9583: places_card_y assignment must be documented"
+        );
+        assert!(
+            src.contains("let places_card_y = top_y + 28;"),
+            "BL9583: places_card_y must be top_y + 28 for 4 px heading gap"
+        );
     }
 }

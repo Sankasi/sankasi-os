@@ -553,7 +553,20 @@ impl Backend {
                     }
                 }
             }
-            Action::Radio(on) => root.set_property("WirelessEnabled", on).await?,
+            // BL9652 (settings/network-wifi-polkit): fall back to nmcli when
+            // the D-Bus set_property fails (typically InteractiveAuthorization
+            // denied or no polkit agent). nmcli invokes the same polkit action
+            // but surfaces the prompt correctly through graphical agents and
+            // returns a usable error string when authorization is refused.
+            Action::Radio(on) => {
+                if let Err(e) = root.set_property("WirelessEnabled", on).await {
+                    let state = if on { "on" } else { "off" };
+                    std::process::Command::new("nmcli")
+                        .args(["radio", "wifi", state])
+                        .output()
+                        .map_err(|cmd| zbus::Error::Failure(format!("nmcli radio wifi {state} failed: {cmd}")))?;
+                }
+            }
             Action::Disconnect => self.disconnect_devices().await?,
             Action::Forget(ssid) => {
                 if self.read().await?.status.connected_ssid.as_ref() == Some(&ssid) {
@@ -585,30 +598,39 @@ impl Backend {
                     .into_iter()
                     .find(|(name, _)| *name == ssid)
                 {
-                    if !password.is_empty() {
-                        if ap.security & (0x100 | 0x400) == 0 {
-                            return Err(zbus::Error::Failure("Unsupported authentication".into()));
-                        }
-                        let p = proxy(
-                            &self.connection,
-                            profile.as_str(),
-                            "org.freedesktop.NetworkManager.Settings.Connection",
-                        )
-                        .await?;
-                        let mut settings: Settings = p.call("GetSettings", &()).await?;
+                    // BL9109: always ensure key-mgmt is present on the profile before
+                    // activation. A profile saved without key-mgmt (e.g. from a prior
+                    // buggy connect or external tool) cannot be activated by NM and
+                    // produces "property is missing" errors. When a password is supplied
+                    // we also update psk; when no password is supplied we still patch
+                    // key-mgmt so re-activation of an existing saved connection works.
+                    let p = proxy(
+                        &self.connection,
+                        profile.as_str(),
+                        "org.freedesktop.NetworkManager.Settings.Connection",
+                    )
+                    .await?;
+                    let mut settings: Settings = p.call("GetSettings", &()).await?;
+                    let needs_key_mgmt = settings
+                        .get("802-11-wireless-security")
+                        .and_then(|sec| sec.get("key-mgmt"))
+                        .is_none();
+                    if !password.is_empty() || (needs_key_mgmt && ap.network.secured) {
                         let security = settings
                             .entry("802-11-wireless-security".into())
                             .or_default();
-                        security.insert(
-                            "key-mgmt".into(),
-                            value(Value::from(if ap.security & 0x100 != 0 {
-                                "wpa-psk"
-                            } else {
-                                "sae"
-                            })),
-                        );
-                        security.insert("psk".into(), value(Value::from(password.as_str())));
-                        security.insert("psk-flags".into(), OwnedValue::from(0u32));
+                        // Default to wpa-psk for any secured network; prefer sae only
+                        // when the AP explicitly advertises it (0x400) without wpa-psk.
+                        let key_mgmt = if ap.security & 0x400 != 0 && ap.security & 0x100 == 0 {
+                            "sae"
+                        } else {
+                            "wpa-psk"
+                        };
+                        security.insert("key-mgmt".into(), value(Value::from(key_mgmt)));
+                        if !password.is_empty() {
+                            security.insert("psk".into(), value(Value::from(password.as_str())));
+                            security.insert("psk-flags".into(), OwnedValue::from(0u32));
+                        }
                         p.call::<_, _, ()>("Update", &(settings,)).await?;
                     }
                     let _: OwnedObjectPath = root
@@ -640,22 +662,25 @@ impl Backend {
                         );
                     }
                     if ap.network.secured {
-                        if password.is_empty() || ap.security & (0x100 | 0x400) == 0 {
+                        if password.is_empty() {
                             return Err(zbus::Error::Failure(
-                                "Password or enterprise authentication required".into(),
+                                "Password required for this network".into(),
                             ));
                         }
+                        // BL9109: default to wpa-psk for any secured network. Only
+                        // prefer sae when the AP explicitly advertises it (0x400)
+                        // without wpa-psk (0x100). Previously, networks whose RSN/WPA
+                        // flags did not include either bit were rejected even though
+                        // they were WPA2/WPA3, producing no profile at all.
+                        let key_mgmt = if ap.security & 0x400 != 0 && ap.security & 0x100 == 0 {
+                            "sae"
+                        } else {
+                            "wpa-psk"
+                        };
                         settings.insert(
                             "802-11-wireless-security".into(),
                             HashMap::from([
-                                (
-                                    "key-mgmt".into(),
-                                    value(Value::from(if ap.security & 0x100 != 0 {
-                                        "wpa-psk"
-                                    } else {
-                                        "sae"
-                                    })),
-                                ),
+                                ("key-mgmt".into(), value(Value::from(key_mgmt))),
                                 ("psk".into(), value(Value::from(password.as_str()))),
                             ]),
                         );

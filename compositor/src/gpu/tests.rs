@@ -1278,11 +1278,16 @@ fn the_switcher_is_frosted_on_the_gpu_as_on_the_cpu() {
     assert!(step_cpu <= 10, "the CPU panel is frosted over the edge: step {step_cpu}");
     assert!(step_gpu <= 10, "the GPU panel is frosted over the edge: step {step_gpu} (CPU {step_cpu})");
     assert!(worst <= 14, "the GPU switcher differs from the CPU's by up to {worst}");
-    // BL4031 / BL4076: the switcher has no shadow — only the edge_definition line forms its perimeter.
-    // Pixels below the panel must equal the desktop (no darkening from a shadow).
-    let below = ((panel.y as u32 + panel.height + 6 * k) * w + 640 - 200) as usize * 4;
-    let far = ((panel.y as u32 + panel.height + 60 * k) * w + 640 - 200) as usize * 4;
-    assert_eq!(gpu_px[below], gpu_px[far], "BL4076: no shadow under the switcher panel ({} vs {})", gpu_px[below], gpu_px[far]);
+    // BL9337 (astra48/alt-tab-scrim): the switcher is lifted by its e4 shadow on the GPU as on the CPU frame (BL4076 had dropped it on
+    // the GPU only), and nothing rectangular sits behind it: the desktop far from the panel is untouched (no scrim).
+    let at = |x: u32, y: u32| ((y * w + x) * 4) as usize;
+    let below = at(640 - 200, panel.y as u32 + panel.height + 6 * k);
+    let far = at(640 - 200, (panel.y as u32 + panel.height + 60 * k).min(h - 1));
+    assert!(gpu_px[below] < gpu_px[far], "BL9337: the e4 shadow darkens the desktop just under the panel ({} vs {})", gpu_px[below], gpu_px[far]);
+    assert!(gpu_px[below].abs_diff(cpu[below]) <= 14, "BL9337: GPU shadow {} vs CPU {}", gpu_px[below], cpu[below]);
+    // no scrim: a desktop pixel well away from the panel and its shadow is the desktop itself (white half)
+    let corner = at(8, h - 8);
+    assert!(gpu_px[corner] >= 250 && cpu[corner] >= 250, "BL9337: no scrim over the desktop ({} / {})", gpu_px[corner], cpu[corner]);
 }
 
 /// One frame of a glass surface of `kind`/`ns` (premultiplied tint `tint` at `alpha`) over a desktop that is white on the left and dark on
@@ -5376,6 +5381,10 @@ mod bl1014;
 mod bl1333;
 
 mod bl984;
+
+#[cfg(test)]
+#[path = "tests/bl9531_tests.rs"]
+mod bl9531_tests;
 
 #[path = "tests/bl1227_fallback.rs"]
 mod bl1227_fallback;

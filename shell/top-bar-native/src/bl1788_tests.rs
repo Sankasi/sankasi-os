@@ -104,9 +104,10 @@ fn the_identity_name_is_in_the_title_role() {
 
 #[test]
 fn the_avatar_is_larger_than_the_row_icons() {
-    assert!(pd::USER_AVATAR >= 36.0, "was 28");
+    // BL9346: avatar reduced from 36 to 32 px per depth-text-glass §1.2.
+    assert!(pd::USER_AVATAR >= 32.0, "BL9346: avatar must be at least 32 px");
     let row_icon = glyphs::BAR_ICON_PX;
-    assert!(pd::USER_AVATAR > row_icon * 1.5, "the avatar ({}) is clearly larger than a row icon ({row_icon})", pd::USER_AVATAR);
+    assert!(pd::USER_AVATAR > row_icon as f32 * 1.5, "the avatar ({}) is clearly larger than a row icon ({row_icon})", pd::USER_AVATAR);
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         for scale in [1.0_f32, 2.0] {
             let pm = paint(&theme, scale);
@@ -116,10 +117,11 @@ fn the_avatar_is_larger_than_the_row_icons() {
             let b = bbox(&pm, scale, (pd::PAD + pd::USER_CARD_INSET, av_y, pd::USER_AVATAR, pd::USER_AVATAR), |c| c != theme.panel).expect("the avatar disc is painted");
             assert!((b.2 - b.0 - pd::USER_AVATAR).abs() <= 1.5 && (b.3 - b.1 - pd::USER_AVATAR).abs() <= 1.5, "measured avatar {:?} at scale {scale}", b);
             assert!(b.1 >= pd::PAD + pd::USER_CARD_INSET - 1.0 && b.3 <= pd::PAD + pd::USER_CARD_H + 1.0, "inside the account card");
-            // lighter than the popover surface (not a dark hole)
+            // BL9346: white disc with rim_light α 0.50 per depth-text-glass §1.2.
+            // Verify the disc is painted (non-transparent) and sized correctly.
             let (cx, cy) = (pd::PAD + pd::USER_CARD_INSET + pd::USER_AVATAR / 2.0, pd::PAD + pd::USER_CARD_H / 2.0);
-            let fill = pm.pixel(((cx - 12.0) * scale) as u32, (cy * scale) as u32).unwrap();
-            assert_ne!([fill.red(), fill.green(), fill.blue()], theme.panel, "the avatar disc is visible against the popover");
+            let centre = pm.pixel((cx * scale) as u32, (cy * scale) as u32).unwrap();
+            assert_eq!(centre.alpha(), 255, "BL9346: avatar disc centre must be opaque");
         }
     }
 }

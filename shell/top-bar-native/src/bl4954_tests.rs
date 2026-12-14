@@ -14,7 +14,7 @@ fn bl4954_group_header_shows_the_unread_count_in_accent() {
         let mut pm = Pixmap::new((pw * scale) as u32, ((top + crate::popover_data::NOTIF_GROUP_H + 4.0) * scale) as u32).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
         let mut t = crate::text::TextRenderer::new(13.0);
-        let v = GroupRowView { app: "Mail", count: 5, expanded: false, top, icon: None, summary: None, unread };
+        let v = GroupRowView { app: "Mail", count: 5, expanded: false, top, icon: None, summary: None, unread, age_secs: 0 };
         draw_notif_group_row(&mut pm, &mut t, &theme, false, pw, pad, &v, (theme.fg, theme.token("text_secondary").unwrap_or(theme.mut_), theme.hover, theme.accent), scale);
         pm
     };
@@ -61,7 +61,7 @@ fn bl5039_group_header_paints_no_gear_glyph() {
     let mut pm = Pixmap::new((pw * scale) as u32, ((top + crate::popover_data::NOTIF_GROUP_H + 4.0) * scale) as u32).unwrap();
     pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
     let mut t = crate::text::TextRenderer::new(13.0);
-    let v = GroupRowView { app: "Mail", count: 5, expanded: false, top, icon: None, summary: None, unread: 0 };
+    let v = GroupRowView { app: "Mail", count: 5, expanded: false, top, icon: None, summary: None, unread: 0, age_secs: 0 };
     draw_notif_group_row(&mut pm, &mut t, &theme, false, pw, pad, &v, (theme.fg, theme.token("text_secondary").unwrap_or(theme.mut_), theme.hover, theme.accent), scale);
     let (gx, gy, gw, gh) = crate::popover_data::notif_group_gear_rect(pw, top);
     let cx = (((gx + gw / 2.0) * scale) as u32, ((gy + gh / 2.0) * scale) as u32);
@@ -95,7 +95,7 @@ fn bl5039_capture_group_header() {
         let mut pm = Pixmap::new((pw * scale) as u32, ((top + crate::popover_data::NOTIF_GROUP_H + 8.0) * scale) as u32).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
         let mut t = crate::text::TextRenderer::new(13.0);
-        let v = GroupRowView { app: "Mail", count: 5, expanded: false, top, icon: None, summary: Some("Quarterly report is ready for review"), unread: 2 };
+        let v = GroupRowView { app: "Mail", count: 5, expanded: false, top, icon: None, summary: Some("Quarterly report is ready for review"), unread: 2, age_secs: 0 };
         draw_notif_group_row(&mut pm, &mut t, &theme, false, pw, pad, &v, (theme.fg, theme.token("text_secondary").unwrap_or(theme.mut_), theme.hover, theme.accent), scale);
         pm.save_png(&path).unwrap();
     }

@@ -56,10 +56,11 @@ fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_abs
     for dark in [true, false] {
         let mut theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
         theme.reduce_transparency = false;
-        // BL9004 (newer): the launcher has no uniform 1 px frame (its edge is the compositor's BL5590 liquid edge), so only the popover ring is measured
-        for material in ["popover"] {
+        // BL9140 (astra36/launcher-panel-glass-rim): both popover and launcher now have a uniform rim at their material's edge_definition α.
+        for material in ["popover", "launcher"] {
             let alpha = crate::draw::material_value(material, "edge_definition", dark, 0.0) as f64;
-            assert!((alpha - if dark { 0.10 } else { 0.14 }).abs() < 1e-6, "{material} dark={dark}: the spec's alpha {alpha}");
+            let expected = if material == "launcher" { 0.10 } else if dark { 0.10 } else { 0.14 };
+            assert!((alpha - expected).abs() < 1e-6, "{material} dark={dark}: the spec's alpha {alpha} (expected {expected})");
             let pm = panel(&theme, material);
             let (mids, corners, inner) = ring_effects(&pm);
             // the ring moves the panel toward the text colour by `alpha` of the way
@@ -112,8 +113,8 @@ fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_abs
         }
         // Reduce transparency: opaque, and no ring at the inset line
         theme.reduce_transparency = true;
-        // BL9004 (newer): the launcher has no uniform 1 px frame (its edge is the compositor's BL5590 liquid edge), so only the popover ring is measured
-        for material in ["popover"] {
+        // BL9140 (astra36/launcher-panel-glass-rim): both popover and launcher are tested under Reduce transparency (solid panel keeps its outline).
+        for material in ["popover", "launcher"] {
             let pm = panel(&theme, material);
             let (mids, corners, _) = ring_effects(&pm);
             for v in mids.iter().chain(corners.iter()) {

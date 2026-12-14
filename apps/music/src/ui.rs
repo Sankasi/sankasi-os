@@ -788,10 +788,15 @@ impl MusicUi {
         const ART_PAD: i32 = 8;
         let inner = (r.0 + ART_PAD, r.1 + ART_PAD, r.2 - 2 * ART_PAD, r.3 - 2 * ART_PAD);
         let inner_radius = (radius - ART_PAD as f32).max(0.0);
-        // Frosted card background behind the artwork.
-        let card_surface = mix(tok(theme, "surface"), [255, 255, 255], 0.12);
+        // BL9330 (pc5/music-player-glass): album art frame uses material.card
+        // tint 0.30 dark / 0.38 light with rim α 0.50 per card-glass §1.1
+        // for bright frosted glass with luminous contour.
+        let tint_alpha = if theme.dark { 0.30_f32 } else { 0.38_f32 };
+        let tint_rgb = theme.token("card_tint").unwrap_or(if theme.dark { [16, 16, 22] } else { [240, 242, 246] });
+        let window_bg = sankasi_toolkit::window_focus::window_bg(theme, std::time::Instant::now());
+        let card_surface = sankasi_toolkit::anim::mix(window_bg, tint_rgb, tint_alpha);
         buf.fill_rounded_rect(r.0, r.1, r.2.max(0) as u32, r.3.max(0) as u32, radius as u32, card_surface);
-        sankasi_toolkit::glass::rim_light(buf, r.0, r.1, r.2, r.3, radius, 0.35);
+        sankasi_toolkit::glass::rim_light(buf, r.0, r.1, r.2, r.3, radius, 0.50);
         match albums::cover_of(album) {
             Cover::File(p) => {
                 let side = (inner.2 as f32 * buf.scale_f()).ceil() as u32;
@@ -1276,7 +1281,8 @@ impl MusicUi {
         if sankasi_toolkit::window_focus::glass_key().is_some() {
             let band = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_BAND).unwrap_or(tok(theme, "surface"));
             fill(buf, (0, b.bar.1, w, b.bar.3 as i32), band);
-            sankasi_toolkit::glass::rim_light(buf, 0, b.bar.1, w, b.bar.3 as i32, 0.0, 0.35);
+            // BL9330 (pc5/music-player-glass): transport bar rim α 0.50 per card-glass §1.1.
+        sankasi_toolkit::glass::rim_light(buf, 0, b.bar.1, w, b.bar.3 as i32, 0.0, 0.50);
         } else {
             fill_vertical_gradient(buf, 0, b.bar.1, w as u32, b.bar.3 as u32, mix(tok(theme, "surface"), [255, 255, 255], 0.05), tok(theme, "surface"));
         }
@@ -2510,5 +2516,39 @@ mod bl4416_glass_tests {
                 "BL5547: rim pixel lum {} must be >= interior lum {} (glass rim light)",
                 rim_lum, int_lum);
         }
+    }
+}
+
+/// BL9330 (pc5/music-player-glass): album art frame uses material.card
+/// tint 0.30 dark / 0.38 light with rim α 0.50 per card-glass §1.1;
+/// transport bar rim also at α 0.50 for luminous glass contour.
+#[cfg(test)]
+mod bl9330_tests {
+    #[test]
+    fn bl9330_album_art_card_uses_material_card_tint_and_rim_050() {
+        let src = include_str!("ui.rs");
+        let cover_fn = src.find("fn cover_rect")
+            .expect("BL9330: cover_rect function must exist");
+        let fn_end = src[cover_fn..].find("\n    fn ")
+            .map(|i| cover_fn + i)
+            .unwrap_or(src.len());
+        let body = &src[cover_fn..fn_end];
+        assert!(body.contains("0.30_f32") && body.contains("0.38_f32"),
+            "BL9330: album art card must use tint 0.30 dark / 0.38 light");
+        assert!(body.contains("rim_light(buf, r.0, r.1, r.2, r.3, radius, 0.50)"),
+            "BL9330: album art card rim must use α 0.50");
+    }
+
+    #[test]
+    fn bl9330_transport_bar_rim_is_050() {
+        let src = include_str!("ui.rs");
+        let draw_bar = src.find("fn draw_bar")
+            .expect("BL9330: draw_bar function must exist");
+        let fn_end = src[draw_bar..].find("\n    fn ")
+            .map(|i| draw_bar + i)
+            .unwrap_or(src.len());
+        let body = &src[draw_bar..fn_end];
+        assert!(body.contains("rim_light(buf, 0, b.bar.1, w, b.bar.3 as i32, 0.0, 0.50)"),
+            "BL9330: transport bar rim must use α 0.50");
     }
 }

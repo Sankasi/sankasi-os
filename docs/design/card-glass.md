@@ -16,12 +16,12 @@ All values are exact at scale factor 1. The compositor scales uniformly. Colours
 | Parameter | Dark (Obsidian Black) | Light (Sankasi Silver) | Notes |
 |---|---|---|---|
 | Backdrop blur radius | 28 px | 24 px | Tighter than popover (60/48) to keep card content sharp against frosted field; looser than chrome (44/48) so cards read as distinct from title bar |
-| Saturation | 1.5 | 1.3 | Matches popover sat in each theme; preserves wallpaper chroma through frost |
+| Saturation | 1.8 | 1.6 | BL9151 bright glass (was 1.5/1.3); preserves wallpaper chroma through frost so the wallpaper colour shows brightly |
 | Tint colour | [18, 18, 24] | [240, 242, 246] | Neutral-cool dark / neutral-warm light; avoids warming Obsidian or cooling Silver |
-| Tint opacity | 0.42 | 0.48 | Higher than popover (0.40/0.40) because cards are larger and need more text contrast headroom; lower than old pre-BL4916 values (0.68+) so wallpaper still reads through |
+| Tint opacity | 0.30 | 0.38 | BL9151 bright glass (was 0.42/0.48, which read grey-brown); still higher than popover (0.18/0.30) because cards are larger and need more text contrast headroom; lower than old pre-BL4916 values (0.68+) so wallpaper still reads through |
 | Noise alpha | 0.018 | 0.014 | Monochromatic, static, post-tint; breaks banding without visible grain at 1× |
 | Rim highlight width | 1 px | 1 px | Inner stroke, uniform all four sides; never directional |
-| Rim highlight colour | `text_primary` × 0.08 | `text_primary` × 0.10 | Additive over frosted output; defines card edge without gloss |
+| Rim highlight colour | white × 0.45 | white × 0.50 | BL9151 specular rim (`material.card.rim_light`, was 0.08/0.10): a bright 1 px inner highlight, softer at the bottom (`bottom_shadow`); never a dark outer stroke |
 | Rim highlight edges | All four | All four | Uniform perimeter only; no top-only catch-light |
 | Inner shadow | None | None | Banned per look-and-feel §11; depth via elevation tokens only |
 | Outer shadow (dark) | Contact: 1/2/0.18; Ambient: 4/12/0.16 | — | e1 dark shadow from dark-elevation addendum 2; shadow colour [12,12,18] |
@@ -34,7 +34,8 @@ All values are exact at scale factor 1. The compositor scales uniformly. Colours
 ### 1.2 Why these values
 
 - **Blur 28/24 px:** Enough to obscure wallpaper detail behind text while preserving colour and luminance variation. At 28 px dark / 24 px light, 13 px body text achieves ≥ 4.5:1 against worst-case bright wallpaper region without requiring tint > 0.50.
-- **Tint 0.42/0.48:** Transmits ~58%/52% of backdrop luma. Below 0.40, text contrast fails on bright wallpaper regions; above 0.52, the surface reads as opaque panel rather than frosted glass. These values sit in the perceptual "glass" window validated in BL4916/BL5010 owner reference (25–40% tint range for liquid glass class, adjusted upward for card's larger area and text density).
+- **BL9151 (owner P0, 12 Dec):** cards are now 0.30/0.38 tint, saturation 1.8/1.6 and rim 0.45/0.50 so they read as bright frost instead of muddy grey-brown housings; the shared bright-glass set lives in `design/tokens.json` and depth-text-glass.md §4.5. Text keeps 4.5:1 through the bright-wallpaper clamp (§3) and the local tint boost under text (§4.2), not by darkening the whole card. Gutters are unchanged (12 px sides and bottom, 8 px top).
+- **Tint 0.42/0.48 (pre-BL9151 rationale):** Transmits ~58%/52% of backdrop luma. Below 0.40, text contrast fails on bright wallpaper regions; above 0.52, the surface reads as opaque panel rather than frosted glass. These values sit in the perceptual "glass" window validated in BL4916/BL5010 owner reference (25–40% tint range for liquid glass class, adjusted upward for card's larger area and text density).
 - **BL9059 (newer, loop 73 P0 #1):** the shell's own cards drawn by top-bar-native `card_glass_fill` (Control Centre tiles and groups, popover cards, Notification Centre cards) are a light frost, 0.20 dark / 0.28 light (`draw::SHELL_CARD_ALPHA_*`), because they sit on the popover's own glass and 0.42/0.48 read as dense grey-brown housings against the owner reference. Their text keeps 4.5:1 through the popover tint, its bright-wallpaper clamp and the glass-ink shadow (BL9003). In-window app cards keep 0.42/0.48.
 - **Saturation 1.5/1.3:** Compensates for saturation loss in the blur pass. Cards transmit enough chroma that wallpaper hue shifts are visible but not distracting. Matches popover saturation per theme.
 - **Rim 0.08/0.10 α:** Below the outline-perception threshold (0.035 peak-row ΔY cap from dark-elevation addendum 2) when composited additively over frosted output. Defines edge for shape recognition without reading as a border or gloss. Uniform on all sides to avoid directional light-source implication.

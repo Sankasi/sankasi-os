@@ -153,7 +153,7 @@ mod bl5273_coherence_launcher_integration {
             app_id: "coherence-notepad".into(),
             name: "Notepad".into(),
             generic_name: Some("Windows App".into()),
-            icon_png: Some(png_bytes),
+            icon_png: Some(png_bytes), instance_count: 0, update_count: 0,
         }];
         let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
         let w: u32 = 400;

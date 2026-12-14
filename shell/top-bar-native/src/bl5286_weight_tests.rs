@@ -50,10 +50,10 @@ fn bl5286_bar_glyphs_share_one_size_box_and_ink_weight() {
         let rows: Vec<(&str, u32, u32, f32)> = PAIRS.iter().filter_map(|(v, t)| measure(v, t, scale).map(|(w, h, c)| (*v, w, h, c))).collect();
         for r in &rows { eprintln!("WEIGHT|x{scale}|{}|{}x{}|stroke {:.2} px", r.0, r.1, r.2, r.3); }
         assert!(rows.len() >= 6, "most glyphs resolve ({} of {})", rows.len(), PAIRS.len());
-        // one size box: the longer side of every glyph is the 18 px bar box (within a pixel)
+        // BL9365: BAR_ICON_PX changed from 18 to 24; the longer side of every glyph is the 24 px bar box (within a pixel)
         for (name, w, h, _) in &rows {
             let long = (*w).max(*h) as f32 / scale;
-            assert!((long - glyphs::BAR_ICON_PX).abs() <= 1.0, "{name} x{scale}: ink box {w}x{h} is not the 18 px box");
+            assert!((long - glyphs::BAR_ICON_PX).abs() <= 1.0, "{name} x{scale}: ink box {w}x{h} is not the 24 px box");
         }
         // one ink weight: the mean stroke width of every glyph is within 30 % of the median
         let mut cov: Vec<f32> = rows.iter().map(|r| r.3).collect();
@@ -63,4 +63,32 @@ fn bl5286_bar_glyphs_share_one_size_box_and_ink_weight() {
             assert!((c / median - 1.0).abs() <= 0.30, "{name} x{scale}: stroke {c:.2} px vs median {median:.2} px (uneven optical weight)");
         }
     }
+}
+
+/// BL9292 (astra46/desktop-status-rim-fineness): superseded by BL9368 which
+/// changed the active network button to a solid white disc with dark glyph
+/// per liquid-glass.md active-disc language. The earlier glass-tint + rim
+/// treatment no longer applies; this test now verifies the BL9368 spec.
+#[test]
+fn bl9292_status_circle_uses_clear_glass_with_fine_rim() {
+    let src = include_str!("draw.rs");
+    let fn_start = src.find("fn paint_network_button(")
+        .expect("paint_network_button must exist");
+    let after = &src[fn_start..];
+    let mut depth = 0i32;
+    let mut fn_end = 0;
+    for (i, ch) in after.char_indices() {
+        if ch == '{' { depth += 1; }
+        if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+    }
+    let fn_body = &after[..fn_end];
+    // BL9368: solid white disc at full opacity replaces glass-tint fill.
+    assert!(fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0"),
+        "BL9292/BL9368: active circle must be solid white disc at full opacity");
+    // Dark glyph ink via selected_row_solid_fg ensures contrast on white.
+    assert!(fn_body.contains("selected_row_solid_fg"),
+        "BL9292/BL9368: active glyph must use dark ink for contrast on white disc");
+    // Must not use the old thick-outline bar_capsule_edge path.
+    assert!(!fn_body.contains("bar_capsule_edge(pm, theme.dark, cx - r"),
+        "BL9292: active circle must not use bar_capsule_edge (thick outline)");
 }

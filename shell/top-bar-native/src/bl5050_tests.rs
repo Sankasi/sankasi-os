@@ -12,7 +12,7 @@ fn px(pm: &tiny_skia::Pixmap, x: f32, y: f32) -> [u8; 4] {
 fn render_no_device(theme: &sankasi_ui::theme::Theme) -> tiny_skia::Pixmap {
     let mut pm = tiny_skia::Pixmap::new(200, 160).unwrap();
     let mut text = crate::text::TextRenderer::new(13.0);
-    let avail = sankasi_audio_state::AudioAvailability { has_output: false };
+    let avail = sankasi_audio_state::AudioAvailability { has_output: false, discovering: false };
     crate::draw::draw_volume_master_typed_avail(&mut text, &mut pm, theme, 200.0, 50, false, 1.0, None, Some(&avail));
     pm
 }

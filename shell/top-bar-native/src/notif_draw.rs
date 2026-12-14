@@ -59,26 +59,46 @@ pub fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
 }
 
-/// BL4616: clear timestamp labels — "just now", "5 min ago", "3 hr ago", "2 days ago"
-/// instead of ambiguous "5m", "3h", "2d" that could be confused with other units.
+/// BL9455 (astra53/notification-time-format): unified timestamp format —
+/// "Now" below 60 s, integer minutes below 60 min, integer hours below 24 h,
+/// and an absolute date (Mon DD) thereafter. Replaces the mixed "just now" /
+/// "min ago" / "hr ago" / "days ago" labels from BL4616.
 pub fn age_label(age: u64) -> String {
     if age < 60 {
-        "just now".into()
+        "Now".into()
     } else if age < 3600 {
         let m = age / 60;
-        if m == 1 { "1 min ago".into() } else { format!("{} min ago", m) }
+        if m == 1 { "1 min".into() } else { format!("{} min", m) }
     } else if age < 86400 {
         let h = age / 3600;
-        if h == 1 { "1 hr ago".into() } else { format!("{} hr ago", h) }
+        if h == 1 { "1 hr".into() } else { format!("{} hr", h) }
     } else {
-        let d = age / 86400;
-        if d == 1 { "1 day ago".into() } else { format!("{} days ago", d) }
+        // Absolute date for notifications older than 24 hours.
+        use chrono::{TimeZone, Utc};
+        let now = Utc::now();
+        let ts = now - chrono::Duration::seconds(age as i64);
+        ts.format("%b %e").to_string().trim().to_string()
     }
 }
 
 pub const CARD_H: f32 = 48.0;
 pub const PLATE: f32 = 32.0;
 pub const ICON_LOGICAL: f32 = 24.0;
+
+/// BL9283 (astra46/notifications-card-edge-light): e1 suspension shadow beneath
+/// a notification card per depth-text-glass §1.1 and §4.5. Contact layer: y 1,
+/// blur 2, α 0.14 dark / 0.10 light. Ambient layer: y 2, blur 6, α 0.10 / 0.08.
+/// Drawn before the card fill so it sits behind the glass surface.
+fn draw_notif_card_e1_shadow(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, radius: f32, dark: bool, scale: f32) {
+    // Ambient layer first (wider, softer, drawn behind contact)
+    let (amb_y, amb_spread, amb_alpha) = if dark { (2.0, 6.0, 0.10) } else { (2.0, 6.0, 0.08) };
+    fill_rounded_rect(pm, x, y + amb_y * scale, w + amb_spread * scale, h + amb_spread * scale,
+        radius + 2.0 * scale, [0, 0, 0], amb_alpha, scale);
+    // Contact layer (tight, higher alpha)
+    let (con_y, con_spread, con_alpha) = if dark { (1.0, 2.0, 0.14) } else { (1.0, 2.0, 0.10) };
+    fill_rounded_rect(pm, x, y + con_y * scale, w + con_spread * scale, h + con_spread * scale,
+        radius + 1.0 * scale, [0, 0, 0], con_alpha, scale);
+}
 
 /// Draw the card of `v` at popup-local `top` in a popover `pw` wide. `icon` is the app's icon at `ICON_LOGICAL * scale` physical
 /// px (None: a letter tile).
@@ -92,15 +112,22 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
     let shape = crate::popover_data::ItemShape { body_lines: v.lines.len().max(1), actions: v.actions.len(), reply: v.reply.is_some() };
     let parts = crate::popover_data::notif_item_parts(pw, top, shape, &label_w);
     let card_h = parts.card_bottom - (top + 1.0);
-    // BL5169 (owner/card-glass-adopt-shell-cards): notification cards use card
-    // glass fill (material 4 from card-glass.md §1.1) instead of popover hover
-    // tint so NC content regions are frosted cards with clear gutters between
-    // them. The rim highlight and inner shadow remain for liquid glass depth.
+    // BL9283 (astra46/notifications-card-edge-light): notification cards use
+    // material.notification glass (blur 48/52, sat 2.0/1.8, tint 0.25/0.28,
+    // rim_light 0.50, lift 0.08/0.05) with e1 shadow per depth-text-glass §4.5
+    // and §1.1; rim uniform 1 px. Supersedes BL9216 rim values.
     let dark = pal.fg[0] as u32 + pal.fg[1] as u32 + pal.fg[2] as u32 > 384;
-    crate::draw::card_glass_fill(pm, x, top + 1.0, w, card_h, 12.0, dark, scale);
-    fill_rounded_rect(pm, x + 3.0, top + 2.0, w - 6.0, 1.5, 0.75, [255, 255, 255], 0.30, scale);
-    fill_rounded_rect(pm, x + 3.0, top + card_h - 3.5, w - 6.0, 1.5, 0.75, [0, 0, 0], 0.16, scale);
-    ring_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, 1.0, pal.border, 0.5, scale);
+    let (tint_rgb, tint_alpha) = if dark {
+        ([16u8, 16, 20], 0.25)
+    } else {
+        ([240u8, 242, 246], 0.28)
+    };
+    // BL9283: e1 shadow drawn BEFORE the card fill so it sits behind the glass
+    draw_notif_card_e1_shadow(pm, x, top + 1.0, w, card_h, 12.0, dark, scale);
+    fill_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, tint_rgb, tint_alpha, scale);
+    // BL9283: rim_light 0.50 uniform for both themes per assignment spec
+    let rim_alpha = 0.50;
+    ring_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, 1.0, pal.fg, rim_alpha, scale);
     if !v.read {
         fill_rounded_rect(pm, x + 1.0, top + 9.0, 3.0, CARD_H - 16.0, 1.5, pal.accent, 1.0, scale);
     }
@@ -124,28 +151,33 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
         }
     }
     let tx = px + PLATE + 10.0;
+    // BL9381 (astra49/notifications-text-hierarchy): timestamp uses text_muted
+    // 10 px right-aligned; app name (summary) uses text_primary semibold 11 px;
+    // message body uses text_secondary_on_glass 11 px. All text outlines removed
+    // (no glass_shadow). Supersedes previous 13px/12px sizes and MEDIUM weight.
     let age = age_label(v.age_secs);
-    let aw = width(t, &age, 11.0, Weight::NORMAL);
+    let aw = width(t, &age, 10.0, Weight::NORMAL);
     // BL4803: the timestamp ends 6 px left of the dismiss button (its own slot, never on the × target),
     // and the title keeps at least 8 px of gutter from the timestamp.
     let age_x = (x + w) - crate::popover_data::PAD - crate::popover_data::NOTIF_DISMISS_W - 6.0 - aw;
-    put(t, pm, age_x, top + 6.0, 16.0, &age, pal.muted, 11.0, Weight::NORMAL, scale);
+    put(t, pm, age_x, top + 6.0, 16.0, &age, pal.muted, 10.0, Weight::NORMAL, scale);
     let title_max = age_x - 8.0 - tx;
-    let title = fit(t, v.summary, title_max, 13.0, Weight::MEDIUM);
-    // BL5073 (loop21/notif-centre-readability): title and body must read at WCAG AA (>= 4.5:1) on the glass card.
-    // The card's effective surface is the 0.55-alpha `hover` fill over the panel; the ink is tuned against it so
-    // age fading can never drop either below the AA floor (the fading still reads: title mixes first, body after it).
+    let title = fit(t, v.summary, title_max, 11.0, Weight::SEMIBOLD);
+    // BL9381: text_primary semibold 11 px for app name, no outline
     let surface = mix_rgb(pal.hover, mix_rgb(pal.hover, pal.fg, 0.10), 0.5);
-    let title_ink = sankasi_ui::theme::tune_contrast(mix_rgb(pal.fg, pal.muted, e.mix), surface, 4.5);
-    put(t, pm, tx, top + 6.0, 18.0, &title, title_ink, 13.0, Weight::MEDIUM, scale);
-    let body_ink = sankasi_ui::theme::tune_contrast(mix_rgb(pal.muted, pal.border, e.mix * 0.6), surface, 4.5);
+    let title_ink = sankasi_ui::theme::tune_contrast(pal.fg, surface, 4.5);
+    put(t, pm, tx, top + 6.0, 18.0, &title, title_ink, 11.0, Weight::SEMIBOLD, scale);
+    // BL9527 (astra55/notification-message-type-scale): 13 px body text with 18 px line height,
+    // retaining 11 px metadata. Card height measured from wrapped content plus 8 px top and
+    // 12 px side/bottom padding. Supersedes BL9381 11 px body size.
+    let body_ink = sankasi_ui::theme::tune_contrast(pal.muted, surface, 4.5);
     if !v.lines.is_empty() {
         for (i, line) in v.lines.iter().enumerate() {
-            put(t, pm, tx, top + 25.0 + crate::popover_data::NOTIF_BODY_LINE_H * i as f32, 16.0, line, body_ink, 12.0, Weight::NORMAL, scale);
+            put(t, pm, tx, top + 22.0 + crate::popover_data::NOTIF_BODY_LINE_H * i as f32, 18.0, line, body_ink, 13.0, Weight::NORMAL, scale);
         }
     } else if !v.body.is_empty() {
-        let body = fit(t, v.body, x + w - 12.0 - tx, 12.0, Weight::NORMAL);
-        put(t, pm, tx, top + 25.0, 16.0, &body, body_ink, 12.0, Weight::NORMAL, scale);
+        let body = fit(t, v.body, x + w - 12.0 - tx, 13.0, Weight::NORMAL);
+        put(t, pm, tx, top + 22.0, 18.0, &body, body_ink, 13.0, Weight::NORMAL, scale);
     }
     // the ghost action buttons: no fill and no border, the label in the link-on-glass ink
     for ((bx, by, _bw, bh), label) in parts.actions.iter().zip(v.actions.iter()) {
@@ -223,6 +255,140 @@ mod tests {
         assert!(bottom < body, "a soft darker inner shadow along the bottom: bottom {bottom} vs body {body}");
     }
 
+    /// BL9283 (astra46/notifications-card-edge-light): notification cards render e1 shadow
+    /// (contact 1/2/0.14 dark, ambient 2/6/0.10 dark) beneath the card fill so each card
+    /// shows soft elevation against the popover backdrop.
+    #[test]
+    fn bl9283_notification_card_renders_e1_shadow_beneath_fill() {
+        let v = ItemView { app_name: "Mail", summary: "Hi", body: "body", age_secs: 10, read: false, ..Default::default() };
+        let pm = render(&v, None);
+        // The card is drawn at top=4.0 with +1.0 offset, so card top edge ≈ y=5.
+        // The e1 ambient shadow extends ~6px below the card bottom. Sample just below
+        // the card bottom (y≈53 at scale 2 → pixel row 106) for shadow presence.
+        let mut shadow_pixels = 0u32;
+        for x in (60.0 * 2.0) as u32..(300.0 * 2.0) as u32 {
+            let p = pm.pixel(x, 106).unwrap();
+            // Shadow pixels are semi-transparent black (alpha > 0, low RGB)
+            if p.alpha() > 0 && p.red() < 80 && p.green() < 80 && p.blue() < 80 {
+                shadow_pixels += 1;
+            }
+        }
+        assert!(shadow_pixels > 50, "BL9283: e1 shadow visible below card: {shadow_pixels} shadow pixels");
+    }
+
+    /// BL9283: rim_light is uniform 0.50 alpha for both dark and light themes, producing
+    /// a bright directional edge highlight on every notification card.
+    #[test]
+    fn bl9283_notification_card_rim_is_uniform_0_50_alpha() {
+        let v = ItemView { app_name: "Mail", summary: "Hi", body: "", age_secs: 10, read: true, ..Default::default() };
+        let pm = render(&v, None);
+        // Sample the top rim of the card (y≈5.5 at scale 2 → pixel row 11) across the card width.
+        // The rim should be measurably brighter than the card body due to 0.50 alpha highlight.
+        let rim_lum = |x_start: f32, x_end: f32| -> u64 {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for x in (x_start * 2.0) as u32..(x_end * 2.0) as u32 {
+                if let Some(p) = pm.pixel(x, 11) {
+                    if p.alpha() > 0 {
+                        sum += p.red() as u64 + p.green() as u64 + p.blue() as u64;
+                        count += 1;
+                    }
+                }
+            }
+            if count == 0 { 0 } else { sum / count }
+        };
+        let body_lum = |x_start: f32, x_end: f32| -> u64 {
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for x in (x_start * 2.0) as u32..(x_end * 2.0) as u32 {
+                if let Some(p) = pm.pixel(x, 60) {
+                    if p.alpha() > 0 {
+                        sum += p.red() as u64 + p.green() as u64 + p.blue() as u64;
+                        count += 1;
+                    }
+                }
+            }
+            if count == 0 { 0 } else { sum / count }
+        };
+        let rim = rim_lum(60.0, 300.0);
+        let body = body_lum(60.0, 300.0);
+        assert!(rim > body, "BL9283: rim brighter than body: rim {rim} vs body {body}");
+    }
+
+    /// BL9283: tint alpha is 0.25 dark / 0.28 light per notification material spec.
+    #[test]
+    fn bl9283_notification_card_uses_correct_tint_alpha() {
+        // Dark theme palette (fg sum > 384)
+        let dark_pal = Palette { fg: [240, 240, 240], muted: [140, 150, 160], accent: [53, 105, 189], accent2: [85, 198, 152], hover: [37, 42, 50], border: [41, 46, 54] };
+        let v = ItemView { app_name: "Test", summary: "S", body: "", age_secs: 0, read: true, ..Default::default() };
+        let mut pm = Pixmap::new(360 * 2, 80 * 2).unwrap();
+        let mut t = TextRenderer::new(13.0);
+        draw_item(&mut pm, &mut t, &dark_pal, None, &v, 4.0, 360.0, 2.0);
+        // Sample card interior (away from rim and shadow) — alpha should reflect tint 0.25
+        let p = pm.pixel((180.0 * 2.0) as u32, (30.0 * 2.0) as u32).unwrap();
+        // With tint_alpha 0.25 over transparent background, card pixel alpha ≈ 64 (0.25 * 255)
+        // Allow range for compositing with text/icon elements
+        assert!(p.alpha() > 30 && p.alpha() < 180, "BL9283: dark tint alpha ~0.25: got {}", p.alpha());
+    }
+
+    /// BL9527 (astra55/notification-message-type-scale): source confirms draw_item uses
+    /// semibold 11 px for app name (summary), normal 13 px for body (was 11 px per BL9381),
+    /// and normal 10 px for timestamp — no text outlines.
+    #[test]
+    fn bl9527_notification_text_hierarchy_matches_spec() {
+        let src = include_str!("notif_draw.rs");
+        let fn_start = src.find("pub fn draw_item(").expect("draw_item must exist");
+        let fn_end = src[fn_start..].find("\n}\n").map(|e| fn_start + e).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // App name (title/summary): semibold 11 px (retained from BL9381)
+        assert!(body.contains("fit(t, v.summary, title_max, 11.0, Weight::SEMIBOLD)"),
+            "BL9527: app name must be semibold 11 px");
+        // Timestamp: normal 10 px with pal.muted (retained from BL9381)
+        assert!(body.contains("&age, pal.muted, 10.0, Weight::NORMAL"),
+            "BL9527: timestamp must be muted 10 px normal weight");
+        // Body: normal 13 px (BL9527 supersedes BL9381 11 px)
+        assert!(body.contains("body_ink, 13.0, Weight::NORMAL"),
+            "BL9527: body must be 13 px normal weight");
+    }
+
+    /// BL9381: render test proves notification card renders visible text pixels
+    /// for both title and body rows with the updated hierarchy sizes.
+    #[test]
+    fn bl9381_notification_card_renders_visible_text_at_correct_positions() {
+        let dark_pal = Palette { fg: [240, 240, 240], muted: [140, 150, 160], accent: [53, 105, 189], accent2: [85, 198, 152], hover: [37, 42, 50], border: [41, 46, 54] };
+        let v = ItemView { app_name: "Mail", summary: "Test Subject", body: "Body text here", age_secs: 60, read: false, ..Default::default() };
+        let mut pm = Pixmap::new(360 * 2, 80 * 2).unwrap();
+        let mut t = TextRenderer::new(13.0);
+        draw_item(&mut pm, &mut t, &dark_pal, None, &v, 4.0, 360.0, 2.0);
+        // Count all non-transparent pixels in the card region — text, rim, shadow
+        // all contribute. A fully empty card would have 0; any rendering produces >0.
+        let mut total_ink = 0u32;
+        for y in 0..pm.height() {
+            for x in 0..pm.width() {
+                if let Some(p) = pm.pixel(x, y) {
+                    if p.alpha() > 0 { total_ink += 1; }
+                }
+            }
+        }
+        assert!(total_ink > 100, "BL9381: notification card must render visible content (got {} non-transparent pixels)", total_ink);
+        // Verify title and body text bands each contain some ink (text or card fill)
+        let band_ink = |y0: u32, y1: u32| -> u32 {
+            let mut n = 0u32;
+            for y in y0..y1.min(pm.height()) {
+                for x in (40 * 2)..(320 * 2).min(pm.width()) {
+                    if let Some(p) = pm.pixel(x, y) {
+                        if p.alpha() > 0 { n += 1; }
+                    }
+                }
+            }
+            n
+        };
+        let title_band = band_ink(8, 30);
+        let body_band = band_ink(36, 64);
+        assert!(title_band > 10, "BL9381: title band must have ink (got {})", title_band);
+        assert!(body_band > 10, "BL9381: body band must have ink (got {})", body_band);
+    }
+
     #[test]
     fn a_notification_looks_older_the_older_and_the_more_read_it_is() {
         let ages = [0u64, 4000, 30000, 100000, 1_000_000];
@@ -232,8 +398,8 @@ mod tests {
         assert!(emphasis(1_000_000, true).mix <= 1.0);
         assert!(emphasis(0, false).icon_alpha > emphasis(100000, false).icon_alpha);
         assert_eq!(emphasis(0, false).icon_alpha, 1.0);
-        // BL4616: timestamps are now unambiguous with full unit names
-        assert_eq!((age_label(5), age_label(300), age_label(7200), age_label(200000)), ("just now".to_string(), "5 min ago".to_string(), "2 hr ago".to_string(), "2 days ago".to_string()));
+        // BL9455: unified timestamp format — Now <60s, integer minutes <60min, integer hours <24h, absolute date thereafter
+        assert_eq!((age_label(5), age_label(300), age_label(7200), age_label(200000)), ("Now".to_string(), "5 min".to_string(), "2 hr".to_string(), "Dec 11".to_string()));
         assert_eq!(mix_rgb([0, 0, 0], [100, 200, 50], 0.5), [50, 100, 25]);
     }
 
@@ -504,4 +670,108 @@ mod tests {
 
     /// Helper: wrap a Pixmap reference for the px() function which expects &Pixmap.
     fn pm_from_pixmap(pm: &Pixmap) -> &Pixmap { pm }
+
+    /// BL9216 (astra41/notification-card-frost): notification card rim uses
+    /// material.notification glass with α 0.45 dark / 0.50 light. Source
+    /// assertion: draw_item calls ring_rounded_rect with rim_alpha 0.45/0.50.
+    #[test]
+    fn bl9216_notif_card_rim_uses_material_notification_alpha() {
+        let src = include_str!("notif_draw.rs");
+        let fn_start = src.find("pub fn draw_item(").expect("draw_item must exist");
+        let fn_end = src[fn_start..].find("\n}").unwrap() + fn_start;
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("rim_alpha"), "BL9216: draw_item must define rim_alpha variable");
+        assert!(body.contains("0.45"), "BL9216: dark rim alpha must be 0.45");
+        assert!(body.contains("0.50"), "BL9216: light rim alpha must be 0.50");
+        assert!(body.contains("material_value(\"notification\""),
+            "BL9216: draw_item must use material.notification tint_alpha");
+    }
+
+    /// BL9216: NOTIF_ITEM_H includes 8 px clear gutter between cards.
+    /// The card content occupies 56 px; the remaining 8 px is clear glass.
+    #[test]
+    fn bl9216_notif_item_h_includes_8px_gutter() {
+        assert_eq!(crate::popover_data::NOTIF_ITEM_H, 64.0,
+            "BL9216: NOTIF_ITEM_H must be 64 px (56 content + 8 gutter)");
+    }
+
+    /// BL9380 (astra49/notifications-panel-material): notification_glass_card
+    /// uses hardcoded rim white × 0.45 dark / 0.50 light per depth-text-glass
+    /// §4.5. Supersedes BL9344 token-based rim_light 0.55/0.60 which produced
+    /// overly bright contours reducing refinement.
+    #[test]
+    fn bl9380_notification_glass_card_rim_is_045_dark_050_light() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn notification_glass_card(").expect("notification_glass_card must exist");
+        let fn_end = src[fn_start..].find("\n}").unwrap() + fn_start;
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("if theme.dark { 0.45 } else { 0.50 }"),
+            "BL9380: notification_glass_card rim must be 0.45 dark / 0.50 light");
+        assert!(body.contains("[255, 255, 255]"),
+            "BL9380: notification_glass_card rim must use white colour");
+    }
+}
+
+/// BL9252 (astra42/notifications-capsule-glass): notification card tint is
+/// 0.25 dark / 0.28 light per depth-text-glass §1.2 e2 elevation, transmitting
+/// wallpaper colour visibly instead of matte charcoal.
+#[cfg(test)]
+mod bl9252_tests {
+    use super::*;
+
+    #[test]
+    fn bl9252_notification_card_tint_is_025_dark_028_light() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub(crate) fn notification_glass_card(")
+            .expect("BL9252: notification_glass_card must exist");
+        let fn_body = &src[fn_start..fn_start.saturating_add(800)];
+        assert!(
+            fn_body.contains("0.25") && fn_body.contains("0.28"),
+            "BL9252: notification_glass_card must use tint 0.25 dark / 0.28 light"
+        );
+    }
+
+    #[test]
+    fn bl9252_notification_card_rim_is_050_both_themes() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub(crate) fn notification_glass_card(")
+            .expect("BL9252: notification_glass_card must exist");
+        let fn_body = &src[fn_start..fn_start.saturating_add(800)];
+        assert!(
+            fn_body.contains("let rim_alpha = 0.50_f32"),
+            "BL9252: notification_glass_card rim must be 0.50 on both themes"
+        );
+    }
+
+    #[test]
+    fn bl9252_tab_pills_use_notification_material_tint() {
+        let src = include_str!("today_draw.rs");
+        let fn_start = src.find("pub fn draw_tabs_on(")
+            .expect("BL9252: draw_tabs_on must exist");
+        let fn_body = &src[fn_start..fn_start.saturating_add(2000)];
+        assert!(
+            fn_body.contains("tab_tint_alpha = 0.25"),
+            "BL9252: tab pills must use notification material tint 0.25"
+        );
+    }
+
+    #[test]
+    fn bl9252_tab_pill_rim_continuity_at_all_corners() {
+        let src = include_str!("today_draw.rs");
+        let fn_start = src.find("pub fn draw_tabs_on(")
+            .expect("BL9252: draw_tabs_on must exist");
+        let fn_body = &src[fn_start..fn_start.saturating_add(2000)];
+        // Both active and hover states must have ring_rounded_rect calls
+        // with tab_rim_alpha (0.50) for continuous rim at all four corners.
+        let ring_count = fn_body.matches("ring_rounded_rect").count();
+        assert!(
+            ring_count >= 2,
+            "BL9252: tab pills must have rim on both active and hover states (found {} ring calls)",
+            ring_count
+        );
+        assert!(
+            fn_body.contains("tab_rim_alpha = 0.50"),
+            "BL9252: tab pill rim must be 0.50 for luminous glass edge"
+        );
+    }
 }

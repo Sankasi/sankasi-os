@@ -100,3 +100,101 @@ fn bl9083_card_declares_chrome_vibrancy() {
         "BL9083: terminal card must declare MATERIAL_CHROME vibrancy region"
     );
 }
+// ── BL9225 (astra41/terminal-tab-material) ──────────────────────────────
+
+/// BL9225 (fixes VERIFY FAIL): TAB_H is 36 px per spec for proper glass
+/// capsule geometry with radius = height/2 = 18.
+#[test]
+fn bl9225_tab_height_is_36px() {
+    assert_eq!(crate::tabs::TAB_H, 36,
+        "BL9225: TAB_H must be 36 px per spec");
+    assert_eq!(crate::tabs::TAB_RADIUS, 18,
+        "BL9225: TAB_RADIUS must be height/2 = 18 for full pill geometry");
+}
+
+/// BL9354 (astra48/terminal-toolbar-contrast): active tab indicator is an
+/// accent underline spanning full tab width (supersedes BL9225 white underline).
+/// Verifies shipped draw_tab code uses fill_rect_alpha with ink.accent and full tab_w.
+#[test]
+fn bl9225_active_indicator_is_white_underline_full_width() {
+    let src = include_str!("titlerow.rs");
+    let fn_start = src.find("fn draw_tab(").expect("draw_tab must exist");
+    let after = &src[fn_start..];
+    // Find the function body end (next top-level fn or pub)
+    let fn_end = after.find("\nfn ").or_else(|| after.find("\npub "))
+        .map(|i| fn_start + i).unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+    // BL9354: must use accent underline via fill_rect_alpha with ink.accent
+    assert!(body.contains("fill_rect_alpha") && body.contains("ink.accent"),
+        "BL9354: active indicator must be accent underline via fill_rect_alpha");
+    // Must span full tab_w (not inset)
+    assert!(body.contains("tab_w, 2, ink.accent"),
+        "BL9354: accent underline must span full tab_w at 2px height");
+}
+
+/// BL9225 (fixes VERIFY FAIL): inactive tabs use text_secondary_on_glass
+/// token for readable contrast on chrome glass backdrop. Verifies shipped
+/// draw_tab code references the token.
+#[test]
+fn bl9225_inactive_tabs_use_text_secondary_on_glass() {
+    let src = include_str!("titlerow.rs");
+    let fn_start = src.find("fn draw_tab(").expect("draw_tab must exist");
+    let after = &src[fn_start..];
+    let fn_end = after.find("\nfn ").or_else(|| after.find("\npub "))
+        .map(|i| fn_start + i).unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+    assert!(body.contains("text_secondary_on_glass"),
+        "BL9225: inactive tab text must use text_secondary_on_glass token");
+}
+
+/// BL9225 (fixes VERIFY FAIL): no opaque tab fill backgrounds in resting
+/// state. Verifies shipped draw_tab does not call fill_round with ink.sel
+/// at full opacity for non-hovered, non-active tabs.
+#[test]
+fn bl9225_no_opaque_tab_fill_in_resting_state() {
+    let src = include_str!("titlerow.rs");
+    let fn_start = src.find("fn draw_tab(").expect("draw_tab must exist");
+    let after = &src[fn_start..];
+    let fn_end = after.find("\nfn ").or_else(|| after.find("\npub "))
+        .map(|i| fn_start + i).unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+    // The old pattern filled with ink.sel at weight/h_lvl alpha; now only
+    // hover gets a subtle wash at 0.08 alpha. Verify no high-alpha sel fill.
+    assert!(!body.contains("(ink.sel, weight, 1.0)"),
+        "BL9225: must not fill active tab with ink.sel at weight alpha");
+    assert!(!body.contains("(ink.sel, 0.60, 1.0)"),
+        "BL9225: must not fill pressed tab with ink.sel at 0.60 alpha");
+}
+
+/// BL9390 (astra49/terminal-tab-selection): active tab is a white glass
+/// capsule with dark text [26,29,35], radius = height/2 (TAB_RADIUS=18 for
+/// TAB_H=36), minimum width ≥ 80 px (MIN_TAB_W=120), 4 px gutter between
+/// tabs (NEW_TAB_GAP=4), and no underline indicator.
+#[test]
+fn bl9390_active_tab_is_white_glass_capsule_with_dark_text() {
+    let src = include_str!("titlerow.rs");
+    let fn_start = src.find("fn draw_tab(").expect("draw_tab must exist");
+    let after = &src[fn_start..];
+    let fn_end = after.find("\nfn ").or_else(|| after.find("\npub "))
+        .map(|i| fn_start + i).unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+    // Active tab uses white fill [255,255,255] at full opacity
+    assert!(body.contains("[255, 255, 255], 1.0"),
+        "BL9390: active tab must use white fill at full opacity");
+    // Active tab text uses dark ink [26,29,35] on white capsule
+    assert!(body.contains("[26, 29, 35]"),
+        "BL9390: active tab text must use dark ink [26,29,35]");
+    // No accent underline indicator remains
+    assert!(!body.contains("accent.*underline") && !body.contains("fill_rect_alpha.*accent"),
+        "BL9390: must not draw accent underline indicator");
+    // Tab constants verify spec compliance
+    let tabs_src = include_str!("tabs.rs");
+    assert!(tabs_src.contains("pub const TAB_H: u32 = 36;"),
+        "BL9390: TAB_H must be 36 px");
+    assert!(tabs_src.contains("pub const TAB_RADIUS: u32 = 18;"),
+        "BL9390: TAB_RADIUS must be 18 (height/2 for pill shape)");
+    assert!(tabs_src.contains("pub const MIN_TAB_W: u32 = 120;"),
+        "BL9390: MIN_TAB_W must be ≥ 80 px (actual: 120)");
+    assert!(tabs_src.contains("const NEW_TAB_GAP: u32 = 4;"),
+        "BL9390: tab gutter must be 4 px");
+}

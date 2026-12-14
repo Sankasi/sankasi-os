@@ -152,20 +152,26 @@ impl ToastQueue {
     }
 }
 
+/// BL9541: gap between bar bottom edge and first toast (logical px).
+pub const TOAST_BAR_GAP: f32 = 12.0;
+
 /// Draw all active toasts onto `pm` (the bar/shell pixmap), stacked from top-right
-/// with 8 px vertical gutter. Each toast uses frosted card glass material per BL5251.
+/// below the bar with 12 px clearance. Each toast uses frosted card glass material per BL5251.
+/// `bar_h` is the bar height in logical px; toasts start at bar_h + TOAST_BAR_GAP.
 pub fn draw_toasts(
     pm: &mut Pixmap,
     t: &mut TextRenderer,
     pal: &Palette,
     queue: &ToastQueue,
     pw: f32,
+    bar_h: f32,
     scale: f32,
     now: std::time::Instant,
 ) {
     let dark = pal.fg[0] as u32 + pal.fg[1] as u32 + pal.fg[2] as u32 > 384;
     let margin_x = 16.0_f32;
-    let margin_top = 8.0_f32;
+    // BL9541: toasts sit below the bar with 12 px gap, not overlapping tray/clock.
+    let y_origin = bar_h + TOAST_BAR_GAP;
 
     for (i, toast) in queue.toasts.iter().enumerate() {
         let progress = toast.anim_progress(now);
@@ -173,9 +179,9 @@ pub fn draw_toasts(
             continue;
         }
 
-        // Position: right-aligned, stacked downward.
+        // Position: right-aligned, stacked downward from below the bar.
         let tx = pw - margin_x - TOAST_W;
-        let ty = margin_top + i as f32 * (TOAST_H + TOAST_GUTTER);
+        let ty = y_origin + i as f32 * (TOAST_H + TOAST_GUTTER);
 
         // Slide offset: enter slides down from -20px, exit slides up to -20px.
         let slide_offset = -20.0 * (1.0 - progress);
@@ -640,12 +646,14 @@ mod tests {
         let now = std::time::Instant::now();
         // Call the shipped entry point — this is the real rendering path wired
         // into draw.rs:2695, not a standalone helper.
-        draw_toasts(&mut pm, &mut t, &PAL, &queue, 400.0, 1.0, now);
+        // BL9541: pass bar_h=28 so toasts render below the bar with 12 px gap.
+        draw_toasts(&mut pm, &mut t, &PAL, &queue, 400.0, 28.0, 1.0, now);
 
         // Verify glass fill: sample center of first toast (right-aligned at pw-margin-W).
+        // BL9541: toast starts at bar_h(28) + TOAST_BAR_GAP(12) = 40, not y=8.
         let tx = 400.0 - 16.0 - TOAST_W;
         let cx = (tx + TOAST_W / 2.0) as u32;
-        let cy = (8.0 + TOAST_H / 2.0) as u32;
+        let cy = (28.0 + TOAST_BAR_GAP + TOAST_H / 2.0) as u32;
         let center_px = pm.pixel(cx, cy).expect("BL5251: center pixel");
         assert!(
             center_px.alpha() > 0,
@@ -764,16 +772,17 @@ mod tests {
             border: [80, 80, 90],
         };
         let mut text = crate::text::TextRenderer::new(14.0);
-        draw_toasts(&mut pm, &mut text, &pal, &q, pw, scale, now);
+        // BL9541: pass bar_h=28 so toasts render below the bar with 12 px gap.
+        draw_toasts(&mut pm, &mut text, &pal, &q, pw, 28.0, scale, now);
 
-        // Count non-background pixels in the region below BAR_HEIGHT.
-        // Toast content must produce visible pixels here, proving it renders
-        // outside the clipped bar buffer.
+        // BL9541: count non-background pixels in the toast region below the bar.
+        // Toasts now start at BAR_HEIGHT + TOAST_BAR_GAP, so scan from there.
         let bg_r: u8 = 20;
         let bg_g: u8 = 20;
         let bg_b: u8 = 28;
         let mut non_bg_below_bar: u32 = 0;
-        for y in BAR_HEIGHT..pixmap_h {
+        let toast_start = BAR_HEIGHT + TOAST_BAR_GAP as u32;
+        for y in toast_start..pixmap_h {
             for x in 0..(pw as u32) {
                 if let Some(px) = pm.pixel(x, y) {
                     if px.red() != bg_r || px.green() != bg_g || px.blue() != bg_b {
@@ -787,6 +796,22 @@ mod tests {
             "BL5251: draw_toasts must render ≥50 non-bg pixels below BAR_HEIGHT={} \
              (found {}), proving toast banners render outside clipped bar pixmap",
             BAR_HEIGHT, non_bg_below_bar
+        );
+    }
+
+    /// BL9541: toasts start below the bar with 12 px gap, not overlapping tray/clock.
+    #[test]
+    fn bl9541_toast_starts_below_bar_with_12px_gap() {
+        assert_eq!(TOAST_BAR_GAP, 12.0, "BL9541: toast-to-bar gap must be 12 px");
+        // Verify the draw_toasts signature accepts bar_h and positions toasts at bar_h + gap.
+        let src = include_str!("notif_toast.rs");
+        assert!(
+            src.contains("let y_origin = bar_h + TOAST_BAR_GAP;"),
+            "BL9541: draw_toasts must position toasts at bar_h + TOAST_BAR_GAP"
+        );
+        assert!(
+            src.contains("bar_h: f32,"),
+            "BL9541: draw_toasts must accept bar_h parameter"
         );
     }
 

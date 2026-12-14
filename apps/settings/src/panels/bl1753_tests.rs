@@ -13,6 +13,7 @@ fn state(volume: u8) -> SoundState {
         inputs: vec![],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     }
 }
 

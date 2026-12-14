@@ -1236,3 +1236,26 @@ fn bl3180_followup_the_dialog_grows_from_96_percent_blurs_what_is_behind_it_and_
     assert_eq!(crate::bl3180_missing_folder::MATERIAL_BLUR_PX, 18.0);
     assert_eq!((crate::bl3180_missing_folder::ENTRY_SCALE_START, crate::bl3180_missing_folder::ENTRY_SCALE_END), (0.96, 1.0));
 }
+
+/// BL9270 (PC5 touch): the first tap of a double tap moves the pointer onto the row, which offers the row's selection check
+/// right after the name; the second tap landed on the check and only unselected the row. The second press of a double click is the row's:
+/// it opens the folder. A single click on the check still toggles the selection.
+#[test]
+fn bl9270_a_double_click_on_the_selected_rows_check_opens_the_folder() {
+    let d = fixture();
+    let mut w = Win::new(d.path());
+    let idx = (0..4).find(|&i| { w.model.select_index(i); w.model.selected_name().as_deref() == Some("alpha") }).expect("alpha is listed");
+    // the tap moved the pointer onto the row: the hovered row offers its check at the end of the name
+    w.content.hovered_index = Some(idx);
+    w.draw();
+    let (x, y) = controls::centre_of(&Act::RowCheck(idx)).expect("the hovered row shows its check");
+    // a single click on the check toggles the selection, as before
+    crate::dispatch_click(&mut w.model, &mut w.sidebar, &mut w.toolbar, &mut w.content, x, y, (W, H), false);
+    assert!(!w.path().ends_with("alpha"), "a single click on the check does not open");
+    w.model.select_index(idx);
+    w.content.hovered_index = Some(idx);
+    w.draw();
+    // the second press of a double click on the same spot opens the folder
+    crate::dispatch_click(&mut w.model, &mut w.sidebar, &mut w.toolbar, &mut w.content, x, y, (W, H), true);
+    assert!(w.path().ends_with("alpha"), "a double click on the selected row's check enters the folder");
+}

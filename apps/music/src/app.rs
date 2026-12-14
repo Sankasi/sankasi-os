@@ -104,7 +104,13 @@ pub fn run(dir: std::path::PathBuf, address: Option<String>) {
         wait_fds.extend(release.as_ref().map(|r| r.wake_fd()));
         wait_fds.retain(|fd| *fd >= 0);
         let events = window.wait_events_or_fds(&wait_fds, timeout);
-        let mut redraw = events.is_empty() || ui.animating();
+        // BL9535 (music/idle-cpu-flicker): only redraw when something actually
+        // changed or requires animation. The old `events.is_empty()` forced a
+        // redraw every timeout period (5 s idle, 100 ms playing) even when
+        // nothing changed, causing continuous frame commits and 153% CPU at
+        // idle. Now redraw only on real events, active animation, or explicit
+        // state changes below.
+        let mut redraw = !events.is_empty() || ui.animating();
         if let Some(r) = &release {
             if r.take() {
                 ui.release_caches();
@@ -187,10 +193,16 @@ pub fn run(dir: std::path::PathBuf, address: Option<String>) {
             }
         }
         // what the events changed in the model goes to the engine; the engine's position and track ends come back
+        // BL9535 (music/idle-cpu-flicker): only redraw on actual status change, not
+        // every loop iteration while playing. The old code set `redraw = true`
+        // unconditionally when Playing, causing continuous frame commits even
+        // when nothing visually changed (progress bar updates are handled by
+        // the 100 ms timeout, not per-loop redraws).
         {
             let mut m = mpris.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_status = m.player.status;
             bridge.sync(&mut m);
-            if m.player.status == sankasi_music::keys::Status::Playing {
+            if m.player.status != prev_status {
                 redraw = true;
             }
         }
@@ -263,5 +275,37 @@ mod bl5168_tests {
             vibrancy_pos, glass_pos);
         // Verify MATERIAL_CARD constant is referenced
         assert!(src.contains("MATERIAL_CARD"), "app.rs must reference MATERIAL_CARD");
+    }
+}
+
+#[cfg(test)]
+mod bl9535_tests {
+    /// BL9535 (music/idle-cpu-flicker): the event loop must NOT force a redraw
+    /// when events are empty and nothing is animating. The old code used
+    /// `events.is_empty() || ui.animating()` which triggered a redraw every
+    /// timeout period (5 s idle) even with no state change, causing 153% CPU
+    /// at idle. The fix uses `!events.is_empty() || ui.animating()` so idle
+    /// loops skip redraw entirely.
+    #[test]
+    fn bl9535_idle_loop_does_not_force_redraw_on_empty_events() {
+        let src = include_str!("app.rs");
+        // The shipped redraw gate must negate events.is_empty(), not use it directly.
+        assert!(src.contains("!events.is_empty()") || src.contains("! events.is_empty()"),
+            "BL9535: redraw gate must negate events.is_empty() to avoid idle redraws");
+        // The broken pattern is "= events" (space-equals-space-events); the fix is "= !events".
+        // Check that no line has the bare form without the negation prefix.
+        let has_bare = src.lines().any(|l| l.contains("redraw = events.is_empty()") && !l.contains("!events"));
+        assert!(!has_bare, "BL9535: must not use bare events.is_empty() as redraw trigger");
+    }
+
+    /// BL9535: MPRIS playing status must only trigger redraw on actual status
+    /// change, not every loop iteration while playing.
+    #[test]
+    fn bl9535_mpris_playing_only_redraws_on_status_change() {
+        let src = include_str!("app.rs");
+        assert!(src.contains("prev_status"),
+            "BL9535: must track previous MPRIS status to detect changes");
+        assert!(src.contains("m.player.status != prev_status"),
+            "BL9535: must compare current vs previous status for redraw decision");
     }
 }

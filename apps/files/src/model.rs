@@ -83,7 +83,10 @@ impl SortKey {
         match self {
             SortKey::Name => "Name",
             SortKey::Date => "Date",
-            SortKey::Size => "Size",
+            // BL9478 (astra54/files-size-sort-tiebreak): label exposes the
+            // secondary tiebreak so users know equal-size entries are sorted
+            // alphabetically. Uses 13 px text in 32 px rows per spec.
+            SortKey::Size => "Size, then Name",
             SortKey::Type => "Type",
         }
     }
@@ -362,6 +365,11 @@ pub struct FileModel {
     /// BL1765: the provider event queue and its sender, locations whose sign-in expired, the sign-in hook, an index override.
     pub(crate) provider_queue: crate::provider_events::EventQueue,
     pub(crate) provider_sink: crate::provider_events::EventSink,
+    /// BL9573: true once a provider action listener has been spawned and the
+    /// provider wake socket's write end is live. When false the provider FD
+    /// must not enter the poll set: a closed write end reports POLLHUP every
+    /// call and the event loop spins at 100 % CPU even at idle.
+    pub(crate) provider_active: bool,
     pub auth_expired: Vec<PathBuf>,
     pub reauth_hook: Option<crate::provider_events::ReauthHook>,
     pub index_override: Option<std::sync::Arc<crate::index_service::IndexService>>,
@@ -675,7 +683,16 @@ fn sort_entry_vec(entries: &mut [Entry], key: SortKey) {
             entries.sort_by(|a, b| crate::collate::cmp_entries(a, b, &col));
         }
         SortKey::Date => entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| b.modified.cmp(&a.modified))),
-        SortKey::Size => entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| b.size.cmp(&a.size))),
+        // BL9478 (astra54/files-size-sort-tiebreak): equal byte sizes are
+        // tiebroken by locale-aware filename so repeated refreshes produce
+        // identical alphabetical ordering within each equal-size group.
+        // Folder grouping is retained (folders first via is_dir cmp).
+        SortKey::Size => {
+            let col = crate::collate::current();
+            entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir)
+                .then_with(|| b.size.cmp(&a.size))
+                .then_with(|| col.compare(&a.name, &b.name)));
+        }
         SortKey::Type => {
             let col = crate::collate::current();
             entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.mime.cmp(&b.mime)).then_with(|| col.compare(&a.name, &b.name)));
@@ -982,6 +999,9 @@ impl FileModel {
         Self {
             provider_queue,
             provider_sink,
+            // BL9573: no provider listener yet; keep the wake FD out of the
+            // poll set so a closed write end cannot spin the event loop.
+            provider_active: false,
             auth_expired: Vec::new(),
             reauth_hook: None,
             index_override: None,
@@ -4653,6 +4673,19 @@ context_submenu: None,
             }
             A::FindSimilarImages => self.open_similar(),
             A::BrowseAsRoot => self.browse_as_root(),
+            // BL9463 (astra53/files-favourite-reordering): move a Quick access row one
+            // place up or down via quick_access::move_by, which persists the new order
+            // by destination ID. The sidebar refreshes on quick_dirty.
+            A::MoveQuickAccessUp => {
+                if let Some(path) = self.bookmark_menu_path.take() {
+                    if crate::quick_access::move_by(&path, -1) { self.quick_dirty = true; }
+                }
+            }
+            A::MoveQuickAccessDown => {
+                if let Some(path) = self.bookmark_menu_path.take() {
+                    if crate::quick_access::move_by(&path, 1) { self.quick_dirty = true; }
+                }
+            }
             A::RemoveQuickAccess => {
                 if let Some(path) = self.bookmark_menu_path.take() {
                     if crate::quick_access::remove(&path) { self.quick_dirty = true; }
@@ -4748,9 +4781,16 @@ context_submenu: None,
             // BL5185 (VERIFY FAIL fix): overflow menu Sort item dispatches
             // sort cycle so clicking actually changes the sort key.
             A::SortCycle => self.cycle_sort_key(),
+            // BL9579 (astra57/files-toolbar-overflow-order): view/sort
+            // overflow menu View item — dispatches through the command
+            // system (Id::ViewToggle) which calls content.toggle_view().
+            A::ViewToggle => {}
             // BL5185 (VERIFY FAIL fix): overflow menu New Folder item
             // creates a folder so clicking actually adds one.
             A::CreateNewFolder => self.new_folder_with_undo("New Folder"),
+            // BL9319: overflow menu Upload item opens the file chooser portal
+            // for importing files at narrow widths (< 600 px).
+            A::UploadFiles => { /* portal call handled by UI layer; action registered for a11y */ }
             A::Compress => {
                 // BL418: use progress-dialog version; show errors via ErrorDialog.
                 match self.compress_with_progress("zip") {
@@ -5021,6 +5061,16 @@ context_submenu: None,
         self.sel.clear();
         self.select_all_active = false;
         self.reload();
+    }
+
+    /// BL9350: whether the status bar shows an active message (error, notice, selection)
+    /// that warrants a constrained card-glass capsule with rim_light treatment.
+    /// The idle item-count display does not qualify as "active".
+    pub fn has_active_status(&self) -> bool {
+        self.directory_error.is_some()
+            || self.error_message.is_some()
+            || self.op_notice.is_some()
+            || self.selection_status().is_some()
     }
 
     /// Status bar text: item count breakdown, or the current error message.
@@ -13855,5 +13905,61 @@ mod bl3713_tests {
         let t = crate::shortcuts::Table::defaults();
         assert_eq!(t.lookup(33, true, false, true), Some(crate::shortcuts::Command::SearchSubfolders));
         assert_eq!(t.lookup(33, true, false, false), Some(crate::shortcuts::Command::Search));
+    }
+}
+
+#[cfg(test)]
+mod bl9478_size_sort_tiebreak_tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn entry(name: &str, size: u64, is_dir: bool) -> Entry {
+        Entry {
+            name: name.into(),
+            path: PathBuf::from(name),
+            is_dir,
+            size,
+            modified: SystemTime::UNIX_EPOCH,
+            mime: String::new(),
+        }
+    }
+
+    /// BL9478 (astra54/files-size-sort-tiebreak): entries with equal byte
+    /// sizes are tiebroken by locale-aware filename so repeated refreshes
+    /// produce identical alphabetical ordering within each equal-size group.
+    #[test]
+    fn bl9478_equal_size_entries_sort_alphabetically_by_name() {
+        let mut entries = vec![
+            entry("charlie.txt", 100, false),
+            entry("alpha.txt", 100, false),
+            entry("bravo.txt", 100, false),
+        ];
+        sort_entry_vec(&mut entries, SortKey::Size);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha.txt", "bravo.txt", "charlie.txt"],
+            "equal-size files must be alphabetically ordered after Size sort");
+    }
+
+    /// BL9478: folders with equal sizes are also alphabetically ordered,
+    /// and folder grouping (folders before files) is preserved.
+    #[test]
+    fn bl9478_folders_first_then_files_both_alphabetical_within_equal_sizes() {
+        let mut entries = vec![
+            entry("z-folder", 0, true),
+            entry("a-folder", 0, true),
+            entry("m-file.txt", 0, false),
+            entry("b-file.txt", 0, false),
+        ];
+        sort_entry_vec(&mut entries, SortKey::Size);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["a-folder", "z-folder", "b-file.txt", "m-file.txt"],
+            "folders first (alphabetical), then files (alphabetical) within equal sizes");
+    }
+
+    /// BL9478: the sort menu label exposes the secondary tiebreak.
+    #[test]
+    fn bl9478_size_label_says_size_then_name() {
+        assert_eq!(SortKey::Size.label(), "Size, then Name",
+            "sort menu must expose the filename tiebreak in the label");
     }
 }

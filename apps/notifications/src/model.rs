@@ -656,14 +656,26 @@ impl NotificationStore {
                 return;
             }
         };
-        // BL3402: restore all queued toasts in FIFO order. These were active toasts before
+        // BL3402: restore queued toasts in FIFO order. These were active toasts before
         // the daemon was killed, so restore them directly without MAX_TOASTS eviction or
         // dedup against history (toasts are transient and not persisted in the history file).
-        let count = queue.len();
+        // BL9532: only restore notifications younger than 30 seconds. Older entries are
+        // stale banners from hours ago that must stay in history, never re-pop as toasts.
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut restored = 0usize;
+        let mut stale = 0usize;
         for n in queue {
+            if now_secs.saturating_sub(n.timestamp) > 30 {
+                stale += 1;
+                continue;
+            }
             inner.toasts.push_back(n);
+            restored += 1;
         }
-        log::info!("BL3402: restored {} pending notifications from queue", count);
+        log::info!("BL9532: restored {} pending notifications, dropped {} stale (>30s)", restored, stale);
         // Remove the file after successful load to prevent duplicates on next restart.
         let _ = std::fs::remove_file(path);
     }

@@ -28,8 +28,12 @@ pub enum Act {
     NetworkRemember,
     /// BL4401: toggle the Tools disclosure (Overview, Automation, Duplicates) in the sidebar.
     ToggleTools,
+    /// BL9550: toggle the Network section collapse state in the sidebar.
+    ToggleNetwork,
     /// BL5206: toggle the sidebar between expanded and collapsed (icon-only rail).
     ToggleSidebar,
+    /// BL9174: expand the icon rail back to the full-width sidebar.
+    ExpandSidebar,
     /// BL1848: retry the eject in the busy dialog / give up.
     DriveBusyRetry,
     DriveBusyCancel,
@@ -99,6 +103,10 @@ pub enum Act {
     /// BL5185: overflow menu button — opens a context menu with hidden actions
     /// (Sort, New Folder) when the toolbar is too narrow to show them directly.
     OverflowMenu,
+    /// BL9579 (astra57/files-toolbar-overflow-order): view/sort overflow
+    /// target below 840 px — opens a menu with View Toggle and Sort Cycle
+    /// so Back, Forward, Up, location and Search retain 8 px separation.
+    ViewSortOverflow,
     // tab strip (FX3)
     Tab(usize),
     TabClose(usize),
@@ -371,6 +379,8 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         Act::NetworkRemember => model.network_toggle_remember(),
         // BL4401: ToggleTools is dispatched in main.rs where the Sidebar is available; this arm is a no-op.
         Act::ToggleTools => {}
+        // BL9550: ToggleNetwork is dispatched in main.rs where the Sidebar is available; this arm is a no-op.
+        Act::ToggleNetwork => {}
         // BL5206: toggle sidebar between expanded and collapsed (icon-only rail).
         // BL5588: the width change lives here (the layout state is thread-local), so every caller of
         // `perform` (click, keyboard, automation) toggles the sidebar; main.rs no longer does it separately.
@@ -381,6 +391,10 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
                 crate::layout::COLLAPSED_W as i64
             };
             crate::layout::set_sidebar_w(new_w);
+        }
+        // BL9174: expand the icon rail back to the default sidebar width.
+        Act::ExpandSidebar => {
+            crate::layout::set_sidebar_w(crate::layout::sidebar_default() as i64);
         }
         Act::DriveBusyRetry => model.retry_eject(),
         Act::DriveBusyCancel => model.cancel_eject(),
@@ -507,9 +521,32 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
             // context menu with Sort cycle and New Folder actions that
             // dispatch through context_menu_activate so clicking actually
             // sorts or creates a folder — not a no-op placeholder.
+            // BL9319: include Upload in the overflow menu alongside Sort and
+            // New Folder so secondary controls are accessible at < 600 px widths.
             let items = vec![
+                ContextMenuItem { label: "Upload".into(), icon: "upload".into(), action: ContextAction::UploadFiles },
                 ContextMenuItem { label: "Sort".into(), icon: "sort".into(), action: ContextAction::SortCycle },
                 ContextMenuItem { label: "New Folder".into(), icon: "folder-new".into(), action: ContextAction::CreateNewFolder },
+            ];
+            model.context_menu = Some(crate::model::ContextMenuState {
+                items,
+                selected: 0,
+                x: 0,
+                y: 0,
+                type_ahead_buf: String::new(),
+                type_ahead_last: std::time::Instant::now(),
+            });
+            model.context_disabled = vec![None; 3];
+        }
+        // BL9579 (astra57/files-toolbar-overflow-order): view/sort overflow
+        // opens a context menu with View Toggle and Sort Cycle when the
+        // toolbar is below 840 px and those controls are hidden behind
+        // the single 32 px overflow target.
+        Act::ViewSortOverflow => {
+            use crate::view::{ContextMenuItem, ContextAction};
+            let items = vec![
+                ContextMenuItem { label: "View".into(), icon: "view-list".into(), action: ContextAction::ViewToggle },
+                ContextMenuItem { label: "Sort".into(), icon: "sort".into(), action: ContextAction::SortCycle },
             ];
             model.context_menu = Some(crate::model::ContextMenuState {
                 items,

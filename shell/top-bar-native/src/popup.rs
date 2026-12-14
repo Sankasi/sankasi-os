@@ -81,7 +81,11 @@ impl PopupKind {
             // BL5077: 400 px so the BL4955 capsules' one-line explanations never ellipsize (the longest, Balanced, measured 256.4 px against the 198 px band the 320 px width left)
             PopupKind::BatteryMenu => 400,
             PopupKind::KeyboardSwitcher => 200, // BL297: layout list
-            PopupKind::UserMenu => crate::status_menu::WIDTH,
+            // BL9285 (astra46/session-menu-compaction): compact width — content + 24 px
+            // padding per side. The longest action label ("Switch User") plus its icon
+            // and the avatar disc fit within 220 px; the previous 440 px left excessive
+            // whitespace on either side of the menu content.
+            PopupKind::UserMenu => 220,
             PopupKind::TrayMenu => 260,
             PopupKind::TrayOverflow => 240,
             PopupKind::AppOverflow => 240,
@@ -122,6 +126,10 @@ impl PopupKind {
     pub fn radius(self) -> f32 {
         match self {
             PopupKind::Launcher => sankasi_toolkit::controls::spec::radius("launcher"),
+            // BL9073 (astra30/datetime-panel-glass): calendar popover uses 16 px
+            // corner radius per §4.5 for luminous glass enclosure matching the
+            // reference's rounded shapes, not the generic 10 px popover radius.
+            PopupKind::Calendar => sankasi_toolkit::controls::spec::radius("calendar"),
             _ => sankasi_toolkit::controls::spec::radius("popover"),
         }
     }
@@ -205,7 +213,7 @@ impl State {
                     return;
                 }
                 if !popup.compositor_dismissed {
-                    let displayed = self.popup_frame().unwrap_or(motion_from);
+                    let displayed = self.popup_frame(self.popup_configured).unwrap_or(motion_from);
                     let popup = self.popup.as_mut().unwrap();
                     popup.motion_from = displayed;
                     popup.closing_since = None;
@@ -288,7 +296,10 @@ impl State {
         // (was 4 px; the review found the popover visually glued to the bar).
         // keep the popup on screen: a right-cluster button (Wi-Fi at x=1676 on 1920 px) put a 400 px menu past the
         // right edge (the test machine 25 Nov); 8 px from the edge, as on the left
-        let left = popup_left(anchor_x, w, self.popup_bar_width());
+        // BL9525-cc-fix: Control Centre needs ≥12 px left margin so circle
+        // tiles at PAD=12 are never clipped; other popups keep 8 px minimum.
+        let min_left = if kind == PopupKind::ControlCentre { crate::control_center::PAD.ceil() as u32 } else { 8 };
+        let left = popup_left_with_min(anchor_x, w, self.popup_bar_width(), min_left);
         layer_surface.set_margin(crate::state::BAR_HEIGHT as i32 + 8, 0, 0, left as i32);
         layer_surface.set_keyboard_interactivity(
             smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity::OnDemand,
@@ -744,7 +755,10 @@ let output = self.clicked_output_slot();
         p.w = w;
         p.h = h;
         p.layer_surface.set_size(w, h);
-        let left = popup_left(p.anchor_x, w, bar_w);
+        // BL9525-cc-fix: Control Centre needs ≥12 px left margin so circle
+        // tiles at PAD=12 are never clipped on resize.
+        let min_left = if p.kind == PopupKind::ControlCentre { crate::control_center::PAD.ceil() as u32 } else { 8 };
+        let left = popup_left_with_min(p.anchor_x, w, bar_w, min_left);
         p.layer_surface.set_margin(crate::state::BAR_HEIGHT as i32 + 8, 0, 0, left as i32);
         // no commit here: draw_popup attaches the buffer of this size and commits once
     }
@@ -784,7 +798,10 @@ let output = self.clicked_output_slot();
     /// through its glass (the test machine 26 Nov, TB7 evidence). Written only when the content changes.
     pub fn sync_popover_rect_file(&mut self) {
         let want = self.popup.as_ref().filter(|p| p.closing_since.is_none()).map(|p| {
-            let left = popup_left(p.anchor_x, p.w, self.popup_bar_width()) as i32;
+            // BL9525-cc-fix: Control Centre needs ≥12 px left margin so the
+            // popover rect file matches the actual on-screen position.
+            let min_left = if p.kind == PopupKind::ControlCentre { crate::control_center::PAD.ceil() as u32 } else { 8 };
+            let left = popup_left_with_min(p.anchor_x, p.w, self.popup_bar_width(), min_left) as i32;
             Self::popover_rect_json(p.kind.name(), left, crate::state::BAR_HEIGHT as i32 + 8, p.w, p.h)
         });
         if want == self.popover_rect_written {
@@ -818,7 +835,7 @@ let output = self.clicked_output_slot();
         }
         let reduce = self.theme.reduce_motion;
         let configured = self.popup_configured;
-        let displayed = self.popup_frame();
+        let displayed = self.popup_frame(configured);
         if let Some(popup) = self.popup.as_mut() {
             if popup.closing_since.is_some() {
                 return;
@@ -1102,10 +1119,18 @@ let output = self.clicked_output_slot();
     }
 
     /// BL711: how the open popup looks now (opacity and vertical offset), None with no popup.
-    pub fn popup_frame(&mut self) -> Option<crate::motion::PopoverFrame> {
+    /// BL5319 (defect/43-motion-popover-open): `configured` gates the animation
+    /// start so the 140 ms open motion does not elapse before the popup surface
+    /// receives its first Wayland configure and is ready to draw. Without this
+    /// gate, `tick_popup()` calls `popup_frame()` every 16 ms immediately after
+    /// `toggle_popup()`, resetting `opened_at` on the first call — by the time
+    /// the configure arrives (>140 ms later on busy compositors), `endpoint_painted`
+    /// is already true, `popup_animating()` returns false, and no redraw ever
+    /// shows the popover (the defect: "Launcher remains visible; intended popover absent").
+    pub fn popup_frame(&mut self, configured: bool) -> Option<crate::motion::PopoverFrame> {
         let reduce = self.theme.reduce_motion;
         self.popup.as_mut().map(|p| {
-            if p.closing_since.is_none() && !p.opening_started {
+            if p.closing_since.is_none() && !p.opening_started && configured {
                 // Configure round-trips and initial backend/content work must not
                 // consume the animation before the user sees its first buffer.
                 p.opened_at = std::time::Instant::now();
@@ -1133,9 +1158,18 @@ let output = self.clicked_output_slot();
 }
 /// Left edge of a popup `w` wide anchored at `anchor_x` on a bar `bar_w` wide: at the anchor, but moved left so the popup
 /// ends at least 8 px before the right edge (and never left of 8 px).
+/// BL9525-cc-fix: Control Centre uses 12 px internal padding (PAD), so its
+/// left edge must be ≥12 px from the screen edge to prevent circle tiles
+/// from being clipped. Other popups keep the original 8 px minimum.
 pub fn popup_left(anchor_x: u32, w: u32, bar_w: u32) -> u32 {
+    popup_left_with_min(anchor_x, w, bar_w, 8)
+}
+
+/// Variant with a configurable minimum left margin. Used by Control Centre
+/// which needs ≥12 px to avoid clipping circle tiles at PAD offset.
+pub fn popup_left_with_min(anchor_x: u32, w: u32, bar_w: u32, min_left: u32) -> u32 {
     let max_left = bar_w.saturating_sub(w + 8);
-    anchor_x.min(max_left).max(8.min(max_left))
+    anchor_x.min(max_left).max(min_left.min(max_left))
 }
 
 #[cfg(test)]

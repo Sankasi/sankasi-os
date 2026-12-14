@@ -342,14 +342,23 @@ impl input::LibinputInterface for LibinputInterface {
             None => {}
         }
         // non-blocking whatever libinput asked: a read that waits would stop the whole compositor
+        // BL9367: log the direct-open attempt so hotplug failures on virtual
+        // uinput devices (sk-press, sk-click) are diagnosable in the journal.
+        // A seat-managed session may revoke group access for devices not tagged
+        // with the active seat; the direct open is the last chance for devices
+        // whose owner granted group read/write (root:input 0660).
+        info!(path = ?path, "input: trying direct open after seat path unavailable or failed");
         match open(
             path,
             oflags | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         ) {
-            Ok(fd) => Ok(fd),
+            Ok(fd) => {
+                info!(path = ?path, "input: direct open succeeded (hotplug device accepted)");
+                Ok(fd)
+            }
             Err(e) => {
-                warn!(path = ?path, error = %e, "failed to open input device");
+                warn!(path = ?path, error = %e, "input: direct open failed — hotplug device rejected (check device permissions and seat tagging)");
                 Err(e.raw_os_error())
             }
         }
@@ -600,7 +609,7 @@ pub fn write_launcher_search_char(runtime_dir: &std::path::Path, ch: char) -> st
 
 /// BL5599: true when a shell surface other than the wallpaper or desktop icon surface (the top bar, the dock,
 /// a popover) is under the pointer: such a right-click belongs to that surface, not to the desktop menu.
-fn right_click_is_over_a_shell_surface(state: &CompositorState, x: f64, y: f64) -> bool {
+pub(crate) fn right_click_is_over_a_shell_surface(state: &CompositorState, x: f64, y: f64) -> bool {
     crate::shell::client_surface_at(state, x, y)
         .and_then(|(id, _)| state.shell_surfaces.get(&id))
         .is_some_and(|ss| !matches!(ss.kind, ShellKind::Wallpaper | ShellKind::DesktopSurface))
@@ -1147,6 +1156,9 @@ pub struct InputSeat {
     /// OR1: some pointer event has set the cursor's place since the seat started. Until then the place is the
     /// initial centre, and a device appearing may re-centre it; afterwards a new device keeps the cursor where it is.
     pointer_placed: bool,
+    /// BL9107: the tablet tool type currently in proximity (pen vs eraser), so tip-down can
+    /// distinguish eraser right-click from pen left-click.
+    current_tool_kind: Option<input::event::tablet_tool::TabletToolType>,
 }
 
 /// Pointer speed multiplier applied to relative mouse motion: env SANKASI_POINTER_SPEED, else the file
@@ -1261,6 +1273,7 @@ impl InputSeat {
             lock_num: false,
                 pointer_synced: false,
                 pointer_placed: false,
+                current_tool_kind: None,
             });
         }
 
@@ -1312,6 +1325,7 @@ impl InputSeat {
             lock_num: led_on("numlock"),
             pointer_synced: false,
             pointer_placed: false,
+            current_tool_kind: None,
         })
     }
 
@@ -1375,6 +1389,7 @@ impl InputSeat {
             lock_num: false,
             pointer_synced: false,
             pointer_placed: false,
+            current_tool_kind: None,
         }
     }
 
@@ -2057,6 +2072,36 @@ impl InputSeat {
                 self.act_on(vec![event], state);
             }
             CollectedEvent::KeyboardKey { keycode, pressed } if device => {
+                // BL9530: Fn keys (brightness, volume, mic mute, kbd backlight, rfkill)
+                // must work on the lock screen. Route them through their handlers before
+                // the password-field dispatch so the owner can adjust brightness/volume
+                // without unlocking first.
+                if pressed && matches!(keycode, 224 | 225) {
+                    self.handle_brightness_key(keycode, state);
+                    return;
+                }
+                if pressed && matches!(keycode, 113 | 114 | 115) {
+                    self.handle_volume_key(keycode, state);
+                    return;
+                }
+                if pressed && keycode == 256 {
+                    self.handle_mic_mute_key(state);
+                    return;
+                }
+                if pressed && matches!(keycode, 229 | 230 | 231) {
+                    self.handle_kbd_backlight_key(keycode, state);
+                    return;
+                }
+                if pressed && keycode == 247 {
+                    // RFKILL / airplane mode toggle
+                    let _ = std::process::Command::new("rfkill")
+                        .args(["toggle", "all"])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    tracing::info!("BL9530: rfkill toggle from lock screen");
+                    return;
+                }
                 // BL2710: a modifier the keymap thinks is held while no such key is down (its release was lost) types capitals or drops
                 // characters: the wrong password reaches PAM. After the first moments of the lock (a Super+L's own keys are still coming up)
                 // the keymap is put back in step with the keys that are down.
@@ -3123,6 +3168,13 @@ impl InputSeat {
                             // Alt (and possibly Shift) is held to keep the switcher open.
                             // Print captures that overlay rather than cropping to the focused window.
                             state.capture.selected_mode = crate::capture::CaptureMode::Full;
+                        } else if mods.super_key && !mods.shift && !mods.ctrl && !mods.alt {
+                            // BL9649: Win+PrtScn — instant full-screen capture saved to
+                            // ~/Pictures/Screenshots and copied to clipboard as image/png,
+                            // with thumbnail toast notification. No toolbar, no region select.
+                            info!("input: Super+Print pressed, instant full-screen capture (BL9649)");
+                            state.capture.selected_mode = crate::capture::CaptureMode::Full;
+                            state.capture.instant_save_and_copy = true;
                         } else if mods.shift && !mods.ctrl && !mods.alt && !mods.super_key {
                             // BL1820/BL267: Shift+Print is the instant full-screen capture
                             info!("input: Shift+Print pressed, taking the full screen at once");
@@ -3975,6 +4027,17 @@ impl InputSeat {
                     slider,
                     distance,
                 } => {
+                    // BL9107: track current tool kind so eraser tip-down can open context menu.
+                    // The Identity event preceding this proximity carries the tool type;
+                    // read it from pending_tablet_events (last Identity pushed this frame).
+                    if let Some(crate::state::PendingTabletEvent::Identity { tool, .. }) =
+                        state.pending_tablet_events.last()
+                    {
+                        self.current_tool_kind = tool.kind.clone();
+                    }
+                    if !in_proximity {
+                        self.current_tool_kind = None;
+                    }
                     if in_proximity {
                         (self.cursor.x, self.cursor.y) = self.tablet_point(state, x, y);
                         state.cursor_position = (self.cursor.x, self.cursor.y);
@@ -4043,7 +4106,18 @@ impl InputSeat {
                     crate::windows::update_hover(state, self.cursor.x as i32, self.cursor.y as i32);
                     let target = self.pointer_target(state);
                     if tip_down {
-                        if let Some(id) = target { crate::windows::activate(state, id); }
+                        // BL9107: eraser tip-down on desktop opens context menu (right-click equivalent).
+                        let is_eraser = matches!(self.current_tool_kind, Some(input::event::tablet_tool::TabletToolType::Eraser));
+                        if is_eraser && target.is_none() && state.desktop_menu.is_none()
+                            && !crate::input::right_click_is_over_a_shell_surface(state, self.cursor.x, self.cursor.y)
+                        {
+                            state.desktop_menu = Some(crate::desktop_menu::DesktopMenu::open(
+                                self.cursor.x as i32, self.cursor.y as i32, crate::desktop_menu::SortBy::Name,
+                            ));
+                            state.wayland_dirty = true;
+                        } else if let Some(id) = target {
+                            crate::windows::activate(state, id);
+                        }
                     }
                     state
                         .pending_tablet_events
@@ -4092,6 +4166,7 @@ impl InputSeat {
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Down {
                         slot, x, y, time, target,
                     });
+                    self.drain_touch_pointer(state);
                 }
                 CollectedEvent::TouchUp { slot, time } => {
                     // BL3561: the finger lifting resolves the press (a plain key, a picked
@@ -4101,6 +4176,7 @@ impl InputSeat {
                     }
                     crate::touch_gesture::up(state, slot, time);
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Up { slot, time });
+                    self.drain_touch_pointer(state);
                 }
                 CollectedEvent::TouchMotion { slot, x, y, time } => {
                     let (x, y) = self.desktop_point(state, x, y);
@@ -4113,10 +4189,12 @@ impl InputSeat {
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Motion {
                         slot, x, y, time, target,
                     });
+                    self.drain_touch_pointer(state);
                 }
                 CollectedEvent::TouchCancel => {
                     crate::touch_gesture::cancel(state);
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Cancel);
+                    self.drain_touch_pointer(state);
                 }
                 CollectedEvent::TouchFrame => {
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Frame);
@@ -4820,21 +4898,17 @@ impl InputSeat {
             _ => return,
         };
 
-        // BL436: prefer logind SetBrightness over direct sysfs write. The dedicated
-        // brightness thread (main.rs) calls logind asynchronously; we only fall back
-        // to sysfs when the channel is not wired up (tests, headless without logind)
-        // or the send fails (thread shut down).
-        let logind_ok = state
-            .brightness_tx
-            .as_ref()
-            .map(|tx| tx.send(new_pct).is_ok())
-            .unwrap_or(false);
-        if !logind_ok {
-            let new_raw = ((new_pct as f64 / 100.0) * max as f64).round() as u64;
-            if let Err(e) = std::fs::write(bl_dir.join("brightness"), format!("{}", new_raw)) {
-                tracing::warn!("BL122: failed to write brightness: {}", e);
-            }
+        // BL9530: always write to sysfs directly. The logind SetBrightness path
+        // (BL436) sends asynchronously via brightness_tx but can fail with
+        // InvalidArgs on some systems (e.g. PC5 ROG Flow Z13 where logind expects
+        // 'ssu' but receives 'su'). Writing sysfs directly guarantees the backlight
+        // changes regardless of logind status. The OSD still updates below.
+        let new_raw = ((new_pct as f64 / 100.0) * max as f64).round() as u64;
+        if let Err(e) = std::fs::write(bl_dir.join("brightness"), format!("{}", new_raw)) {
+            tracing::warn!("BL9530: sysfs brightness write failed: {}", e);
         }
+        // Also send to logind for systems where it works (best-effort, non-blocking).
+        let _ = state.brightness_tx.as_ref().map(|tx| tx.send(new_pct));
 
         state.brightness_osd = Some(BrightnessOsd {
             at: now,
@@ -5689,6 +5763,19 @@ impl InputSeat {
         state.clamp_desktop_pointer(
             left + x * ((right - left) / self.output_size.0.max(1) as f64),
             top + y * ((bottom - top) / self.output_size.1.max(1) as f64))
+    }
+
+    /// BL9107: the pointer events a touch emulates (a tap's click, a pan's press, drag and release) go through the same pointer
+    /// path as a mouse, so the compositor's own menus and title-bar buttons and every client without wl_touch respond to a finger.
+    pub(crate) fn drain_touch_pointer(&mut self, state: &mut CompositorState) {
+        for intent in std::mem::take(&mut state.touch_pointer_intents) {
+            let ev = match intent {
+                crate::state::TouchPointerIntent::Move(x, y) => CollectedEvent::PointerMotionAbsolute { x, y },
+                crate::state::TouchPointerIntent::Left(pressed) => CollectedEvent::PointerButton { button: 0x110, pressed },
+                crate::state::TouchPointerIntent::Right(pressed) => CollectedEvent::PointerButton { button: 0x111, pressed },
+            };
+            self.act_on(vec![ev], state);
+        }
     }
 
     fn desktop_point(&self, state: &CompositorState, x: f64, y: f64) -> (f64, f64) {
@@ -9594,6 +9681,49 @@ app_id: format!("com.test.window-{id}"),
                 Some(WindowId(1))
             ))
         ));
+    }
+
+    /// BL9367: a keyboard plugged in mid-session (a virtual uinput device created
+    /// after compositor start, or a real USB keyboard) must deliver key events to
+    /// the focused window. This locks in the contract that DeviceAdded followed by
+    /// KeyboardKey reaches the same dispatch path as keys from the initial device.
+    #[test]
+    fn a_keyboard_added_mid_session_delivers_keys_to_focused_window() {
+        let mut state = CompositorState::new(test_output());
+        add_test_window(&mut state, 1, 0, 0, 1920, 1080);
+        let mut seat = InputSeat::new_test(1920, 1080);
+        // Place the pointer so the window gets focus.
+        seat.act_on(
+            vec![CollectedEvent::PointerMotionAbsolute { x: 960.0, y: 540.0 }],
+            &mut state,
+        );
+        state.pending_pointer_events.clear();
+        // A new keyboard appears mid-session and immediately sends a key press.
+        seat.act_on(
+            vec![
+                CollectedEvent::DeviceAdded {
+                    name: "late-keyboard".into(),
+                },
+                CollectedEvent::KeyboardKey {
+                    keycode: 32, // KEY_D
+                    pressed: true,
+                },
+            ],
+            &mut state,
+        );
+        // The key must have been dispatched to the focused window (WindowId(1)).
+        assert!(
+            state.pending_key_events.iter().any(|e| matches!(e, crate::state::PendingKeyEvent { keycode: 32, pressed: true, .. })),
+            "a keyboard added mid-session must deliver its first key to the focused window"
+        );
+        // Release the key to avoid leaking modifier state.
+        seat.act_on(
+            vec![CollectedEvent::KeyboardKey {
+                keycode: 32,
+                pressed: false,
+            }],
+            &mut state,
+        );
     }
 
     #[test]

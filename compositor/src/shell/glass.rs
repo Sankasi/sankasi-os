@@ -15,7 +15,7 @@ pub const RADIUS: u32 = 16;
 /// BL716: the top bar's glass is a stronger blur than the other surfaces (macOS-like): radius in logical px, and a
 /// muted saturation (0.6) of the blurred wallpaper: its hue is capped so a red wallpaper cannot take the bar from neutral Obsidian frost to burgundy (26 Nov review).
 pub const BAR_BLUR_RADIUS: u32 = 44;
-pub const BAR_SATURATION: f32 = 1.8; // BL9003: dark glass saturation 1.8 (was 1.7)
+pub const BAR_SATURATION: f32 = 2.0; // BL9151: bright glass dark saturation 2.0 (BL9003 1.8, was 1.7)
 
 /// Boost the saturation of RGBA pixels by `k` (1.0 = unchanged) around each pixel's Rec. 709 luma.
 pub fn saturate(rgba: &mut [u8], k: f32) {
@@ -290,6 +290,12 @@ pub fn draw_vibrancy(
     // the material's lift toward white and its adaptation to the theme (dark theme, cap/floor/strength): the sidebar's own tokens
     lift: f32,
     adapt: (bool, (f32, f32, f32)),
+    // BL9175 (astra38/motion-wallpaper-colour-transmission): vibrancy material
+    // index. Materials 3 (window body) and 4 (card) use edge-zone colour
+    // transmission so glass edges transmit vivid backdrop colour while the
+    // central content area keeps stable tint for text readability. Other
+    // materials (sidebar, popover, chrome, launcher) keep uniform tint.
+    material: u32,
 ) {
     let (clip, blurred) = blurred_region_cached(key, backdrop, w, h, area, radius);
     if clip.width == 0 || clip.height == 0 || blurred.len() < (clip.width * clip.height * 4) as usize {
@@ -305,6 +311,14 @@ pub fn draw_vibrancy(
     // pulled toward the theme: a light sidebar over a dark, saturated wallpaper is lifted so its labels keep their contrast
     adapt_pixels_with(&mut v, adapt.0, adapt.1);
     let a = alpha.clamp(0.0, 1.0);
+    // BL9175: edge-zone colour transmission for window body (3) and card (4)
+    // materials. Within 12 logical px of any edge the tint alpha scales from
+    // 0.3× at the rim to 0.7× at 12 px, preserving vivid backdrop colour.
+    // Between 12–24 px it interpolates to full alpha. Beyond 24 px the full
+    // content-area tint applies for text readability. Other materials keep
+    // uniform tint since they don't overlay large text content areas.
+    let edge_zone = matches!(material, 3 | 4);
+    let sf = s.max(1) as f32;
     for row in 0..clip.height {
         let fy = clip.y as u32 + row;
         // the 1 px (s frame px) top highlight on the region's own top edge (the sidebar vibrancy material's own value)
@@ -313,8 +327,20 @@ pub fn draw_vibrancy(
             let fx = clip.x as u32 + col;
             let i = ((row * clip.width + col) * 4) as usize;
             let o = ((fy * w + fx) * 4) as usize;
+            // BL9175: per-pixel edge distance modulates tint alpha for body/card
+            // materials so glass edges transmit vivid backdrop colour.
+            let pa = if edge_zone {
+                let dx = ((fx as i32 - area.x).max(0) as f32 / sf)
+                    .min((area.x + area.width as i32 - fx as i32).max(0) as f32 / sf);
+                let dy = ((fy as i32 - area.y).max(0) as f32 / sf)
+                    .min((area.y + area.height as i32 - fy as i32).max(0) as f32 / sf);
+                let dist = dx.min(dy);
+                if dist < 12.0 { a * (0.3 + 0.4 * (dist / 12.0)) }
+                else if dist < 24.0 { a * (0.7 + 0.3 * ((dist - 12.0) / 12.0)) }
+                else { a }
+            } else { a };
             for c in 0..3 {
-                let mut x = v[i + c] as f32 * (1.0 - a) + tint[c] as f32 * a;
+                let mut x = v[i + c] as f32 * (1.0 - pa) + tint[c] as f32 * pa;
                 if hi > 0.0 {
                     x = x * (1.0 - hi) + 255.0 * hi;
                 }
@@ -480,8 +506,11 @@ pub fn gpu_blur_boost() -> u32 {
 /// depth-text-glass.md section 4.1: the material table row a layer-shell glass surface is drawn with: the top bar `chrome`, the app
 /// launcher `launcher`, the notification cards `notification`, the bar's other popovers `popover`. None for the other glass kinds.
 pub fn material_of(kind: ShellKind, namespace: &str) -> Option<&'static str> {
+    // BL9367 (astra49/desktop-bar-rim): the top bar uses material.bar (tint 0.16/0.28,
+    // saturation 2.0/1.8, blur 44/48 px) with a 1 px inner rim highlight per liquid-glass.md,
+    // replacing the prior chrome material which read as a disconnected grey strip.
     if kind == ShellKind::TopBar {
-        Some("chrome")
+        Some("bar")
     } else if kind == ShellKind::Toast || namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
         Some("notification")
     } else if kind == ShellKind::Launcher && namespace == "sankasi-launcher" {
@@ -663,6 +692,13 @@ pub fn liquid_bottom_inner_shading(pixels: &mut [u8], w: u32, h: u32, r: (u32, u
 /// rounded corners (a covered pixel with an uncovered neighbour within 2 px is on the edge; the outside of the buffer is uncovered).
 /// Only the band round the perimeter is visited (the bottom 26 rows, the edges' 4 px, the top corners' 26 px), so the cost does not grow with the area.
 pub fn liquid_edge_client(pixels: &mut [u8], w: u32, h: u32, name: &str, dark: bool) {
+    // BL9373 (astra49/launcher-grid-material): the launcher grid paints its own uniform
+    // 1 px white rim (top-bar draw_popup_chrome_for) at the full rim_light alpha; this
+    // body-alpha-scaled edge would mute it to ~0.09 on the 0.20-alpha frost and double
+    // the contour. The launcher's bottom shadow/shading tokens are gone too.
+    if name == "launcher" {
+        return;
+    }
     let rim = material_mode_num(name, "rim_light", dark).unwrap_or(0.0);
     let shadow = material_mode_num(name, "bottom_shadow", dark).unwrap_or(0.0);
     let shading = material_mode_num(name, "bottom_inner_shading", dark).unwrap_or(0.0);
@@ -980,10 +1016,11 @@ pub fn grain_and_saturate(pixels: &mut [u8], w: u32, dark: bool, name: &str) {
 /// The elevation level (0..=4) a layer-shell glass surface floats on: the top bar, the launcher and notifications e3, the bar's other
 /// popovers e2 (the same answer as `shell::layer_shadow`).
 pub fn layer_elevation_level(kind: ShellKind, namespace: &str) -> u8 {
-    // BL5214: the launcher grid panel uses e1 shadow (contact 1/2/0.18, ambient 4/12/0.16)
-    // instead of e3 — lighter suspension for the grid's frosted card appearance.
+    // BL9373 (astra49/launcher-grid-material): the launcher grid floats on e3
+    // (contact 1/2/0.24 dark, ambient 14/28/0.28) per depth-text-glass.md §1.2,
+    // the same level layer_shadow_for already draws; supersedes BL5214's e1.
     if kind == ShellKind::Launcher && namespace == "sankasi-launcher" {
-        1
+        3
     } else if kind == ShellKind::TopBar || namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
         3
     } else if kind == ShellKind::ControlCentre || bar_material(kind, namespace) {
@@ -1152,6 +1189,12 @@ pub fn measure_clamp(state: &crate::state::CompositorState, id: u64, rect: Rect,
 pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: Rect, client: &[u8], dark: bool, name: &str, scale: u32, max_steps: i32) -> Option<TintClamp> {
     let clamp = (|| {
         if state.display_modes.reduced_transparency {
+            return None;
+        }
+        // BL9151 (owner P0 bright glass): the dark top bar (`chrome`, ShellKind::TopBar) raises its own tint under its text and icons only
+        // (top-bar-native `pad_under_bar_ink`, material.chrome.bar_text_alpha = the chrome tint + this clamp's cap); a clamp or pull here would
+        // darken the whole strip again, so the dark bar has neither. The light bar keeps the clamp.
+        if dark && name == "chrome" {
             return None;
         }
         // BL5033: the wallpaper may be more than one layer surface (per-half desktop
@@ -3889,7 +3932,7 @@ mod bl716_tests {
         let blur = material_blur("control_centre");
         assert!((40..=60).contains(&blur), "blur 40-60 px per liquid-glass.md: {blur}");
         let sat = material_saturation("control_centre");
-        assert!((1.4..=1.8).contains(&sat), "saturation 1.4-1.8 per liquid-glass.md: {sat}");
+        assert!((1.4..=2.1).contains(&sat), "saturation 1.4-2.1 per liquid-glass.md and BL9151: {sat}");
         let rim = material_mode_num("control_centre", "rim_light", true).unwrap();
         assert!(rim > 0.0, "the material has a rim light");
         let tint = material_mode_num("control_centre", "tint_alpha", true).unwrap();
@@ -4563,9 +4606,8 @@ mod bl1120_tests {
             // BL5500 (astra29/desktop-bar-glass): chrome is blur 48, sat 1.6, tint 0.32 in both looks; BL5452/BL5137: popover sat 1.5, tint 0.40
             ("chrome", 48.0, 1.6, 0.32, 0.32, 0.012, 0.010, Some(0.10), Some(0.14)),
             ("popover", 60.0, 1.5, 0.40, 0.40, 0.014, 0.012, Some(0.10), Some(0.14)),
-            // BL9066: launcher search panel frost — blur 52, sat 1.8/1.6, tint 0.34/0.34, noise 0.016, edge 0.10 / 0.14, rim 0.10
-            // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap; BL9066 restores 52 and raises rim to 0.10
-            ("launcher", 52.0, 1.8, 0.34, 0.34, 0.016, 0.016, Some(0.10), Some(0.10)),
+            // BL9294: launcher grid enclosure — blur 52/52, sat 2.0/1.8, tint 0.20/0.26, noise 0.016, edge 0.10/0.14, rim 0.55
+            ("launcher", 52.0, 2.0, 0.20, 0.26, 0.016, 0.016, Some(0.10), Some(0.14)),
             ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
             ("notification", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
             ("bar", 44.0, 1.7, 0.32, 0.38, 0.010, 0.008, None, None),
@@ -4983,15 +5025,15 @@ mod bl2385_tests {
     fn bl2385_launcher_material_matches_rev1_spec() {
         let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
         let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
-        // BL9066: launcher search panel frost — blur 52, sat 1.8/1.6, tint 0.34/0.34, noise 0.016, rim 0.10
-        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL9066: launcher dark blur must be 52 px per spec");
-        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL9066: launcher light blur must be 52 px per spec");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.8), "BL9066: launcher dark saturation");
-        assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL9066: launcher light saturation must be 1.6");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL9066: launcher tint dark α");
-        assert_eq!(v(&["tint_alpha", "light"]), Some(0.34), "BL9066: launcher tint light α must be 0.34");
-        assert_eq!(v(&["noise", "dark"]), Some(0.016), "BL9066: launcher noise dark α must be 0.016");
-        assert_eq!(v(&["noise", "light"]), Some(0.016), "BL9066: launcher noise light α must be 0.016");
+        // BL9294: launcher grid enclosure — blur 52/52, sat 2.0/1.8, tint 0.20/0.26, noise 0.016, rim 0.55, edge 0.10/0.14
+        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL9294: launcher dark blur must be 52 px per spec");
+        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL9294: launcher light blur must be 52 px per spec");
+        assert_eq!(v(&["saturate", "dark"]), Some(2.0), "BL9294: launcher dark saturation");
+        assert_eq!(v(&["saturate", "light"]), Some(1.8), "BL9294: launcher light saturation must be 1.8");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.2), "BL9294: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.26), "BL9294: launcher tint light α must be 0.26");
+        assert_eq!(v(&["noise", "dark"]), Some(0.016), "BL9294: launcher noise dark α must be 0.016");
+        assert_eq!(v(&["noise", "light"]), Some(0.016), "BL9294: launcher noise light α must be 0.016");
     }
 
     // -----------------------------------------------------------------------
@@ -5207,7 +5249,8 @@ mod bl4916_part3 {
     #[test]
     fn bl4916_one_shared_material_api_serves_bar_popovers_control_centre_notifications_launcher() {
         // every consumer resolves to a table row
-        assert_eq!(material_of(ShellKind::TopBar, ""), Some("chrome"));
+        // BL9367 (astra49/desktop-bar-rim): the top bar now uses material.bar for rim lighting
+        assert_eq!(material_of(ShellKind::TopBar, ""), Some("bar"));
         assert_eq!(material_of(ShellKind::Launcher, "sankasi-volume"), Some("popover"));
         assert_eq!(material_of(ShellKind::ControlCentre, "sankasi-control-centre"), Some("control_centre"));
         assert_eq!(material_of(ShellKind::Toast, "sankasi-toast"), Some("notification"));
@@ -5223,17 +5266,20 @@ mod bl4916_part3 {
                 assert!((40.0..=60.0).contains(&blur), "{name} dark={dark}: blur {blur} outside the 40-60 px Liquid Glass band");
                 let sat = material_mode_num(name, "saturate", dark).expect("saturate token") as f64;
                 // BL5452 (newer): the popover and Control Centre light saturation is 1.3, below the old 1.4 floor
-                assert!((1.25..=1.8).contains(&sat), "{name} dark={dark}: saturation {sat} outside 1.25-1.8");
+                // BL9151: bright glass raises the shell glass saturation to 2.0 dark / 1.8 light
+                assert!((1.25..=2.1).contains(&sat), "{name} dark={dark}: saturation {sat} outside 1.25-2.1");
                 let tint = material_mode_num(name, "tint_alpha", dark).expect("tint token") as f64;
                 // BL5127: popovers use a stronger tint (0.6) so text behind is unreadable on the CPU path;
                 // other materials stay in the 25-40% Liquid Glass band.
                 // BL5452/BL5137 (newer than BL5127): the popover tint is 0.40, inside the common band; text behind a popover is made
                 // unreadable by the doubled frost blur (BL5096) and the contrast check of bl5127, not by a stronger tint
-                assert!((0.16..=0.405).contains(&tint), "{name} dark={dark}: BL9003 tint {tint} outside 16-40 percent (0.40 is stored as an f32, 0.4000000059)");
+                // BL9151: the bright-glass bar is 0.12 dark, so the band starts at 10 percent
+                assert!((0.10..=0.405).contains(&tint), "{name} dark={dark}: BL9003 tint {tint} outside 10-40 percent (0.40 is stored as an f32, 0.4000000059)");
             }
             // and the shared blur radius reaches the renderer through surface_blur_radius
+            // BL9367 (astra49/desktop-bar-rim): the top bar now uses material.bar (blur 44/48)
             let r = surface_blur_radius(ShellKind::TopBar, "", 8);
-            assert_eq!(r, material_blur("chrome"), "the renderer takes the table's blur, not the generic output radius");
+            assert_eq!(r, material_blur("bar"), "the renderer takes the table's blur, not the generic output radius");
         }
     }
 
@@ -5566,22 +5612,23 @@ mod bl5214_tests {
     use super::*;
     use crate::state::ShellKind;
 
-    /// BL5214: the launcher grid panel uses e1 shadow (elevation level 1),
-    /// not e3 — lighter suspension for the frosted card appearance.
+    /// BL9373 (astra49/launcher-grid-material): the launcher grid panel floats on
+    /// e3 per depth-text-glass.md §1.2 (supersedes BL5214's e1), matching the
+    /// shadow layers layer_shadow_for draws for it.
     #[test]
-    fn bl5214_launcher_grid_uses_e1_elevation() {
+    fn bl9373_launcher_grid_uses_e3_elevation() {
         let level = layer_elevation_level(ShellKind::Launcher, "sankasi-launcher");
         assert_eq!(
-            level, 1,
-            "BL5214: launcher grid panel must use e1 elevation (level 1), got {}",
+            level, 3,
+            "BL9373: launcher grid panel must use e3 elevation (level 3), got {}",
             level
         );
-        // Verify dark_edge_level maps to "e1" for the launcher.
+        // Verify dark_edge_level maps to "e3" for the launcher.
         let edge = dark_edge_level(ShellKind::Launcher, "sankasi-launcher");
         assert_eq!(
             edge,
-            Some("e1"),
-            "BL5214: launcher dark edge level must be e1, got {:?}",
+            Some("e3"),
+            "BL9373: launcher dark edge level must be e3, got {:?}",
             edge
         );
     }
@@ -5598,91 +5645,109 @@ mod bl5214_tests {
         );
     }
 
-    /// BL9066: the launcher search panel frost rim light is 0.10 α in both
-    /// themes (single clean 1 px text_primary × 0.10 α rim per BL9066 spec).
-    /// Supersedes BL5212 (0.09) and BL5505/BL5590 rim values (0.50/0.60).
+    /// BL9373 (astra49/launcher-grid-material): the launcher grid rim light is
+    /// white × 0.45 dark / 0.50 light, uniform on all four sides (supersedes
+    /// BL9294's 0.55 directional specular rim).
     #[test]
-    fn bl9066_launcher_search_panel_rim_light_is_0_10() {
+    fn bl9373_launcher_grid_rim_light_is_0_45_dark_0_50_light() {
         let dark_rim = material_mode_num("launcher", "rim_light", true);
         let light_rim = material_mode_num("launcher", "rim_light", false);
         assert_eq!(
             dark_rim,
-            Some(0.10),
-            "BL9066: launcher dark rim_light must be 0.10, got {:?}",
+            Some(0.45),
+            "BL9373: launcher dark rim_light must be 0.45, got {:?}",
             dark_rim
         );
         assert_eq!(
             light_rim,
-            Some(0.10),
-            "BL9066: launcher light rim_light must be 0.10, got {:?}",
+            Some(0.50),
+            "BL9373: launcher light rim_light must be 0.50, got {:?}",
             light_rim
         );
     }
 
-    /// BL5505: the launcher grid glass has a bottom inner shading gradient
-    /// (0.06 α over 24 px) for lower-edge depth definition.
+    /// BL9294: launcher grid edge_definition is 0.10 dark / 0.14 light per spec.
     #[test]
-    fn bl5505_launcher_grid_glass_bottom_inner_shading_token() {
-        let dark_shading = material_mode_num("launcher", "bottom_inner_shading", true);
-        let light_shading = material_mode_num("launcher", "bottom_inner_shading", false);
+    fn bl9294_launcher_grid_edge_definition_matches_spec() {
+        let dark_edge = material_mode_num("launcher", "edge_definition", true);
+        let light_edge = material_mode_num("launcher", "edge_definition", false);
         assert_eq!(
-            dark_shading,
-            Some(0.06),
-            "BL5505: launcher dark bottom_inner_shading must be 0.06, got {:?}",
-            dark_shading
+            dark_edge,
+            Some(0.10),
+            "BL9294: launcher dark edge_definition must be 0.10, got {:?}",
+            dark_edge
         );
         assert_eq!(
-            light_shading,
-            Some(0.06),
-            "BL5505: launcher light bottom_inner_shading must be 0.06, got {:?}",
-            light_shading
+            light_edge,
+            Some(0.14),
+            "BL9294: launcher light edge_definition must be 0.14, got {:?}",
+            light_edge
         );
     }
 
-    /// BL5214: the launcher grid panel material tokens match the spec; BL5505 (newer) retuned them to
-    /// blur 52, sat 1.7, tint 0.30, rim 0.10.
+    /// BL9373 (astra49/launcher-grid-material): the heavy lower edge is gone —
+    /// the launcher material carries no bottom_shadow and no bottom_inner_shading
+    /// (supersedes BL5505's 0.06 α / 24 px shading and the 0.22 bottom shadow).
     #[test]
-    /// BL5505: liquid_bottom_inner_shading actually darkens the bottom 24 px of a
-    /// surface when the launcher material's bottom_inner_shading token is 0.06.
-    /// This proves the shading function is wired through liquid_surface_lights
-    /// and produces visible pixel changes, not just token presence.
+    fn bl9373_launcher_has_no_bottom_shadow_or_shading() {
+        for dark in [true, false] {
+            for key in ["bottom_shadow", "bottom_inner_shading"] {
+                let v = material_mode_num("launcher", key, dark).unwrap_or(0.0);
+                assert_eq!(v, 0.0,
+                    "BL9373: launcher {key} must be absent/0 (dark={dark}), got {v}");
+            }
+        }
+    }
+
+    /// BL9373: liquid_edge_client adds NOTHING to a launcher buffer — its uniform
+    /// rim is client-drawn at full rim_light (the body-alpha-scaled compositor edge
+    /// would mute it on the 0.20 frost), and the bottom shadow/shading are gone.
     #[test]
-    fn bl5505_launcher_bottom_inner_shading_darkens_bottom_24px() {
-        let w = 100u32;
-        let h = 100u32;
-        let mut pixels = vec![128u8; (w * h * 4) as usize];
+    fn bl9373_launcher_edge_is_client_drawn_compositor_adds_none() {
+        let (w, h) = (100u32, 100u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
         for i in 0..(w * h) as usize {
             pixels[i * 4] = 128;
             pixels[i * 4 + 1] = 128;
             pixels[i * 4 + 2] = 128;
-            pixels[i * 4 + 3] = 255;
+            pixels[i * 4 + 3] = 51; // the 0.20-alpha frost body
         }
-        let r = (0u32, 0u32, w, h);
-        liquid_bottom_inner_shading(&mut pixels, w, h, r, 0, "launcher", true);
-        let top_px = pixels[0 * 4];
-        let bot_px = pixels[(h as usize - 1) * w as usize * 4];
-        assert!(bot_px < top_px,
-            "BL5505: bottom pixel ({}) must be darker than top pixel ({}) after shading",
-            bot_px, top_px);
-        let above_shading = pixels[((h - 25) as usize) * w as usize * 4];
-        assert_eq!(above_shading, 128,
-            "BL5505: pixel above 24px shading zone must remain unchanged");
-        assert!(bot_px < 128,
-            "BL5505: bottom pixel must be darkened below 128, got {}", bot_px);
+        let before = pixels.clone();
+        liquid_edge_client(&mut pixels, w, h, "launcher", true);
+        assert_eq!(pixels, before,
+            "BL9373: the compositor must not add an edge to the launcher (client paints the uniform rim)");
     }
 
-    fn bl5214_launcher_grid_material_tokens() {
+    /// BL9373: the launcher's drawn shadow layers are exactly depth-text-glass
+    /// §1.2 e3 in both looks (contact 1/2/0.24 dk / 0.16 lt, ambient 14/28/0.28 dk / 0.22 lt).
+    #[test]
+    fn bl9373_launcher_shadow_layers_match_depth_text_glass_e3() {
+        let cases: [(bool, &[(f64, f64, f64)]); 2] = [
+            (true, &[(1.0, 2.0, 0.24), (14.0, 28.0, 0.28)]),
+            (false, &[(1.0, 2.0, 0.16), (14.0, 28.0, 0.22)]),
+        ];
+        for (dark, want) in cases {
+            let got = crate::shell::layer_shadow_for(ShellKind::Launcher, "sankasi-launcher", dark)
+                .expect("BL9373: launcher must have an e3 shadow");
+            assert_eq!(got, want,
+                "BL9373: launcher shadow layers (dark={dark}) must match depth-text-glass §1.2 e3");
+        }
+    }
+
+    /// BL9373: the launcher grid material tokens — blur 52/52, sat 2.0/1.8,
+    /// tint 0.20/0.26, uniform rim 0.45/0.50 (supersedes the BL5505/BL5590 pins).
+    #[test]
+    fn bl9373_launcher_grid_material_tokens() {
         let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
         let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
-        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL5505: blur dark");
-        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL5505: blur light");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.7), "BL5505: sat dark");
-        assert_eq!(v(&["saturate", "light"]), Some(1.7), "BL5505: sat light");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.30), "BL5505: tint dark");
-        assert_eq!(v(&["tint_alpha", "light"]), Some(0.30), "BL5505: tint light");
-        // BL5590 (newer): the launcher is a Liquid Glass surface like the popovers: rim 0.50 dark / 0.60 light (0.10 was not visible)
-        assert_eq!(v(&["rim_light", "dark"]), Some(0.50), "BL5590: rim dark");
-        assert_eq!(v(&["rim_light", "light"]), Some(0.60), "BL5590: rim light");
+        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL9373: blur dark");
+        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL9373: blur light");
+        assert_eq!(v(&["saturate", "dark"]), Some(2.0), "BL9373: sat dark");
+        assert_eq!(v(&["saturate", "light"]), Some(1.8), "BL9373: sat light");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.20), "BL9373: tint dark");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.26), "BL9373: tint light");
+        assert_eq!(v(&["rim_light", "dark"]), Some(0.45), "BL9373: rim dark");
+        assert_eq!(v(&["rim_light", "light"]), Some(0.50), "BL9373: rim light");
     }
 }
 
@@ -5711,13 +5776,13 @@ mod bl5409_tests {
         let light = material_mode_num("card", "tint_alpha", false)
             .expect("BL5409: card tint_alpha light token must exist");
         assert!(
-            (dark - 0.42).abs() < 0.01,
-            "BL5409: card tint_alpha dark must be 0.42 ±0.01, got {}",
+            (dark - 0.30).abs() < 0.01,
+            "BL5409: card tint_alpha dark must be 0.30 ±0.01 (BL9151), got {}",
             dark
         );
         assert!(
-            (light - 0.48).abs() < 0.01,
-            "BL5409: card tint_alpha light must be 0.48 ±0.01, got {}",
+            (light - 0.38).abs() < 0.01,
+            "BL5409: card tint_alpha light must be 0.38 ±0.01 (BL9151), got {}",
             light
         );
     }
@@ -5730,13 +5795,13 @@ mod bl5409_tests {
         let light = material_mode_num("card", "saturate", false)
             .expect("BL5409: card saturate light token must exist");
         assert!(
-            (dark - 1.5).abs() < 0.01,
-            "BL5409: card saturate dark must be 1.5 ±0.01, got {}",
+            (dark - 1.8).abs() < 0.01,
+            "BL5409: card saturate dark must be 1.8 (BL9151) ±0.01, got {}",
             dark
         );
         assert!(
-            (light - 1.3).abs() < 0.01,
-            "BL5409: card saturate light must be 1.3 ±0.01, got {}",
+            (light - 1.6).abs() < 0.01,
+            "BL5409: card saturate light must be 1.6 (BL9151) ±0.01, got {}",
             light
         );
     }
@@ -5769,13 +5834,13 @@ mod bl5409_tests {
         let light = material_mode_num("card", "rim_light", false)
             .expect("BL5409: card rim_light light token must exist");
         assert!(
-            (dark - 0.08).abs() < 0.01,
-            "BL5409: card rim_light dark must be 0.08 ±0.01, got {}",
+            (dark - 0.45).abs() < 0.01,
+            "BL5409: card rim_light dark must be 0.45 (BL9151) ±0.01, got {}",
             dark
         );
         assert!(
-            (light - 0.10).abs() < 0.01,
-            "BL5409: card rim_light light must be 0.10 ±0.01, got {}",
+            (light - 0.50).abs() < 0.01,
+            "BL5409: card rim_light light must be 0.50 (BL9151) ±0.01, got {}",
             light
         );
     }
@@ -6033,5 +6098,43 @@ mod bl5409_tests {
             "BL5590 window chrome: lower inner shadow ({:.1}) must be darker than body ({:.1})",
             bottom, body
         );
+    }
+
+    /// BL9367 (astra49/desktop-bar-rim): the top bar uses material.bar and its rim_light
+    /// token produces a visible 1 px inner highlight on the CPU path. The test composites
+    /// a dark wallpaper backdrop through the shipped bar glass pipeline and asserts the
+    /// rim pixel at the top edge is brighter than the interior by at least the token's
+    /// alpha contribution, proving liquid_rim_light runs on the bar material.
+    #[test]
+    fn bl9367_top_bar_uses_bar_material_and_renders_rim_highlight() {
+        set_dark(true);
+        // 1. The top bar maps to material.bar, not chrome
+        assert_eq!(material_of(ShellKind::TopBar, ""), Some("bar"),
+            "BL9367: TopBar must use material.bar for rim lighting");
+        // 2. The bar material carries a rim_light token in the spec range
+        let rim = material_mode_num("bar", "rim_light", true)
+            .expect("bar rim_light token must exist");
+        assert!(rim >= 0.40 && rim <= 0.55,
+            "bar rim_light dark {rim} outside 0.40-0.55 per BL9367 spec");
+        // 3. The rim is visible on the CPU path: compose a 64x8 bar panel over a
+        //    dark backdrop and measure the top-edge pixel vs the centre pixel
+        let (w, h) = (64u32, 8u32);
+        let mut pixels = vec![20u8; (w * h * 4) as usize]; // dark backdrop
+        for i in 0..(w * h) as usize { pixels[i * 4 + 3] = 255; }
+        let r = (0u32, 0u32, w, h);
+        liquid_rim_light(&mut pixels, w, h, r, 0, "bar", true);
+        // top-left corner pixel should be brighter than centre due to rim
+        let top_px = |x: u32| -> u8 { pixels[((x) * 4) as usize] };
+        let centre_px = |x: u32| -> u8 { pixels[(((h / 2) * w + x) * 4) as usize] };
+        let top_brightness = top_px(w / 2);
+        let centre_brightness = centre_px(w / 2);
+        assert!(top_brightness > centre_brightness,
+            "BL9367: rim pixel ({top_brightness}) must be brighter than centre ({centre_brightness})");
+        // 4. Light theme also has a rim token
+        set_dark(false);
+        let rim_light = material_mode_num("bar", "rim_light", false)
+            .expect("bar rim_light light token must exist");
+        assert!(rim_light >= 0.40 && rim_light <= 0.55,
+            "bar rim_light light {rim_light} outside 0.40-0.55 per BL9367 spec");
     }
 }

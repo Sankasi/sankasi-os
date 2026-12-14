@@ -41,7 +41,7 @@ fn bl1438_longest_date_string_slot_encloses_shaped_advance_without_overlap() {
         // BL4125: edge_pad is 13 px per design defect-hunt review (was 8 px)
         assert!(w >= t.measure_line(&label) + 13.0 - 0.001);
         let mut right: Vec<_> = layout.elements.iter()
-            .filter(|e| !matches!(e.0, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle(_)))
+            .filter(|e| !matches!(e.0, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle { .. }))
             .map(|e| (e.1, e.1 + e.3)).collect();
         right.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         for p in right.windows(2) {

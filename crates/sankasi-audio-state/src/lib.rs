@@ -10,20 +10,35 @@
 pub const NO_OUTPUT_DEVICE: &str = "No output device";
 
 /// Whether the machine has a usable audio output, from one read of the audio state.
+/// BL9160 (astra38/bar-volume-discovery-progress): `discovering` is true while
+/// the audio subsystem is actively searching for output devices (e.g. Bluetooth
+/// pairing scan). The volume popover shows a spinner during this phase instead
+/// of the bare Retry button, providing discovery feedback to the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioAvailability {
     pub has_output: bool,
+    /// True while the audio subsystem is actively searching for output devices.
+    /// When true and `has_output` is false, the volume popover shows a spinner
+    /// with "Searching…" text instead of the failure state.
+    pub discovering: bool,
 }
 
 impl AudioAvailability {
     /// The shell's read: how many sinks `wpctl status` lists (0 when PipeWire is gone).
     pub fn from_sink_count(sinks: usize) -> Self {
-        Self { has_output: sinks > 0 }
+        Self { has_output: sinks > 0, discovering: false }
     }
 
     /// Settings' read: whether wpctl status names a default sink.
     pub fn from_default_sink(default_output: Option<&str>) -> Self {
-        Self { has_output: default_output.is_some() }
+        Self { has_output: default_output.is_some(), discovering: false }
+    }
+
+    /// BL9160: construct an availability state representing active device discovery.
+    /// Used by the volume popover to show the searching spinner instead of the
+    /// bare Retry button while Bluetooth or other audio devices are being scanned.
+    pub fn discovering() -> Self {
+        Self { has_output: false, discovering: true }
     }
 
     /// `None` when audio is available (each surface then shows its own normal

@@ -27,8 +27,8 @@ fn dir() -> Dir {
 fn layout(saver: bool) -> BarLayout {
     let mut l = BarLayout::default();
     l.battery_saver = saver;
-    // BL4395: BAR_HEIGHT changed from 28 to 36.
-    l.compute(1280.0, 36.0, &[], "Sankasi OS", &|s| s.len() as f32 * 7.0, 0, "", &[], ClockFormat::TwentyFour);
+    // BL9365: BAR_HEIGHT changed from 36 to 28.
+    l.compute(1280.0, 28.0, &[], "Sankasi OS", &|s| s.len() as f32 * 7.0, 0, "", &[], ClockFormat::TwentyFour);
     l
 }
 

@@ -12,6 +12,7 @@ fn cal_event(title: &str, time: &str, attendees: &[&str]) -> CalendarEvent {
         time: time.to_string(),
         title: title.to_string(),
         attendees: attendees.iter().map(|s| s.to_string()).collect(),
+        date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
     }
 }
 

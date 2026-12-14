@@ -137,7 +137,17 @@ pub fn card_progress(dir: Direction, i: usize, n: usize, t_ms: f64) -> f64 {
 /// rotation, which is the arc's geometry) and cross-fade over the reduced fade length: opacity 0 to 1 when unfurling, 1 to
 /// 0 when gathering. The tablet does not contract.
 pub fn reduced_card_opacity(dir: Direction, t_ms: f64) -> f64 {
-    let u = (t_ms / tokens().reduced_fade_ms).clamp(0.0, 1.0);
+    // BL5534 (astra29/motion-reduced-material): when reduced_fade_ms is 0 the
+    // transition is instant — return final-state opacity immediately so no
+    // intermediate cross-fade frames with grey planes are ever composed.
+    let fade = tokens().reduced_fade_ms;
+    if fade <= 0.0 {
+        return match dir {
+            Direction::Unfurl => 1.0,
+            Direction::Gather => 0.0,
+        };
+    }
+    let u = (t_ms / fade).clamp(0.0, 1.0);
     match dir {
         Direction::Unfurl => u,
         Direction::Gather => 1.0 - u,
@@ -191,7 +201,10 @@ mod tests {
         assert_eq!(t.unfurl.curve, [0.22, 1.0, 0.30, 1.0]);
         assert_eq!(t.gather.curve, t.unfurl.curve);
         assert_eq!(t.opacity_ramp, 0.45);
-        assert_eq!((t.tablet_scale_unfurled, t.tablet_opacity_unfurled, t.reduced_fade_ms), (0.55, 0.30, 140.0));
+        // BL5534 (astra29/motion-reduced-material): reduced fade is instant (0 ms) so
+        // only the final-state glass material is ever shown — no intermediate
+        // cross-fade frames with grey planes.
+        assert_eq!((t.tablet_scale_unfurled, t.tablet_opacity_unfurled, t.reduced_fade_ms), (0.55, 0.30, 0.0));
     }
 
     #[test]
@@ -262,5 +275,50 @@ mod tests {
             let (s, o) = tablet_pose(tablet_unfurled_fraction(Direction::Unfurl, ms as f64));
             assert!((0.55 - 1e-9..=1.0).contains(&s) && (0.30 - 1e-9..=1.0).contains(&o));
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5534_tests {
+    use super::*;
+
+    /// BL5534 (astra29/motion-reduced-material): reduced_card_opacity returns
+    /// final-state opacity instantly when reduced_fade_ms is 0, so no
+    /// intermediate cross-fade frames with grey planes are ever composed.
+    #[test]
+    fn bl5534_reduced_opacity_is_final_state_when_fade_is_zero() {
+        // The shipped token has reduced_fade_ms = 0 (set by BL5534).
+        assert_eq!(tokens().reduced_fade_ms, 0.0,
+            "BL5534: reduced_fade_ms must be 0 for instant transition");
+        // Unfurl: cards appear at full opacity immediately.
+        assert_eq!(reduced_card_opacity(Direction::Unfurl, 0.0), 1.0,
+            "BL5534: unfurl opacity must be 1.0 at t=0");
+        // Gather: cards disappear immediately.
+        assert_eq!(reduced_card_opacity(Direction::Gather, 0.0), 0.0,
+            "BL5534: gather opacity must be 0.0 at t=0");
+    }
+
+    /// BL5534: shipped source guards against division-by-zero in
+    /// reduced_card_opacity when reduced_fade_ms is 0.
+    #[test]
+    fn bl5534_source_guards_zero_fade_division() {
+        let src = include_str!("sheaf.rs");
+        let fn_start = src.find("pub fn reduced_card_opacity(dir: Direction, t_ms: f64)")
+            .expect("BL5534: reduced_card_opacity must exist");
+        let block = &src[fn_start..fn_start + 500];
+        assert!(block.contains("fade <= 0.0"),
+            "BL5534: reduced_card_opacity must guard against zero fade_ms");
+    }
+
+    /// BL5534: shipped motion token JSON has sheaf.reduced.fade_ms = 0.
+    #[test]
+    fn bl5534_token_json_has_zero_reduced_fade() {
+        let json = include_str!("../data/motion.json");
+        let v: serde_json::Value = serde_json::from_str(json)
+            .expect("BL5534: motion.json must parse");
+        let fade = v["sheaf"]["reduced"]["fade_ms"].as_f64()
+            .expect("BL5534: sheaf.reduced.fade_ms must exist");
+        assert_eq!(fade, 0.0,
+            "BL5534: sheaf.reduced.fade_ms must be 0 in token JSON");
     }
 }

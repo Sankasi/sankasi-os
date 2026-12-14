@@ -4,7 +4,7 @@ use sankasi_a11y::{atspi_role_of, Node};
 use sankasi_toolkit::focus::Role;
 
 fn apps(n: usize) -> Vec<AppEntry> {
-    (0..n).map(|i| AppEntry { app_id: format!("app{i}"), name: format!("App{i:02}"), generic_name: None, icon_png: None }).collect()
+    (0..n).map(|i| AppEntry { app_id: format!("app{i}"), name: format!("App{i:02}"), generic_name: None, icon_png: None, instance_count: 0, update_count: 0 }).collect()
 }
 
 fn uses(recent: usize) -> std::collections::HashMap<String, u64> {

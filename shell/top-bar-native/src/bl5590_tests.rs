@@ -117,13 +117,15 @@ fn bl5590_every_glass_material_has_a_rim_an_inner_shadow_and_cut_corners_on_both
 fn bl5590_the_bar_has_a_bright_upper_rim_on_both_paths() {
     for dark in [true, false] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
-        let mut pm = Pixmap::new(800, 36).unwrap();
-        draw_bar_material_for_test(&theme, false, &mut pm, 800.0, 36.0, 1.0);
+        // BL9365: BAR_HEIGHT changed from 36 to 28.
+        let mut pm = Pixmap::new(800, 28).unwrap();
+        draw_bar_material_for_test(&theme, false, &mut pm, 800.0, 28.0, 1.0);
         let (cpu, gpu) = composite(&pm, ShellKind::TopBar, "sankasi-top-bar", (200, 100), dark);
         let at = |f: &[u8], x: u32, y: u32| luma3(&f[(((100 + y) * FW + 200 + x) * 4) as usize..]);
         for (path, f) in [("CPU", Some(cpu)), ("GPU", gpu)] {
             let Some(f) = f else { continue };
-            let (row0, body) = (at(&f, 400, 0), at(&f, 400, 18));
+            // BL9365: BAR_HEIGHT changed from 36 to 28; body centre moves from 18 to 14.
+ let (row0, body) = (at(&f, 400, 0), at(&f, 400, 14));
             eprintln!("BL5590 {} bar {path}: rim row {row0:.1}, body {body:.1}", if dark { "dark" } else { "light" });
             if dark {
                 assert!(row0 >= body + 8.0, "bar {path}: the upper rim ({row0:.1}) is brighter than the body ({body:.1})");

@@ -3569,6 +3569,7 @@ fn bl5176_cpu_gutter_shows_wallpaper_not_other_windows() {
             1,    // scale
             0.028, // card_lift
             (true, (0.0, 0.0, 0.0)), // adapt
+            4, // BL9175: card material
         );
     }
 

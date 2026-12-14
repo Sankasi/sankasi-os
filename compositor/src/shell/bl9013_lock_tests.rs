@@ -324,8 +324,11 @@ fn bl9046_the_lock_avatar_is_104_px_and_the_band_under_the_capsule_is_no_longer_
     // the capsule's bottom (was 72: the old Unlock button's band), so the note under Log Out is no longer pushed to the edge.
     use crate::session::lock_switch::{AVATAR_EXTRA, FIELD_H, FIELD_TOP, GAP_ABOVE, PREMIUM_AVATAR_DIAMETER, UNLOCK_BOTTOM};
     assert_eq!(PREMIUM_AVATAR_DIAMETER, 104.0);
-    assert_eq!(UNLOCK_BOTTOM - (FIELD_TOP + FIELD_H) + GAP_ABOVE, 50.0, "Switch User is 50 px under the capsule");
-    assert_eq!(crate::session::lock_switch::ERROR_BOTTOM, UNLOCK_BOTTOM, "an error line does not push Switch User down");
+    // BL9272: with an error or fingerprint line Switch User stands 50 px under the capsule (the line's band and the gap); without one the band is
+    // not reserved (loop 80 read the empty band as scattered capsules) and Switch User is GAP_ABOVE under it, the column's one 16 px rhythm
+    assert_eq!(UNLOCK_BOTTOM - (FIELD_TOP + FIELD_H) + GAP_ABOVE, 50.0, "Switch User is 50 px under the capsule when a status line shows");
+    assert_eq!(crate::session::lock_switch::ERROR_BOTTOM, UNLOCK_BOTTOM, "the error line's band");
+    assert_eq!(crate::session::lock_switch::CAPSULE_BOTTOM + GAP_ABOVE, FIELD_TOP + FIELD_H + 16.0, "without a status line Switch User is 16 px under the capsule");
     // measured on the frame: the avatar's disc through its centre column, and the footer note's bottom margin at 1920x1080 scale 1
     let (w, h, scale) = (1920u32, 1080u32, 1u32);
     let (k, cy) = geometry(h, scale as f32);
@@ -334,4 +337,26 @@ fn bl9046_the_lock_avatar_is_104_px_and_the_band_under_the_capsule_is_no_longer_
     let _ = (w, AVATAR_EXTRA);
     let gap_before = 72.0f32; // 276 + 16 - (172 + 48): the old band under the capsule
     assert!(50.0 < gap_before);
+}
+
+/// BL9272 (loop 80, lock 1/5): one centred column with consistent spacing: without a status line the capsule, Switch User and Log Out
+/// stand 16 px apart, all centred on the screen's middle; with an error line Switch User moves under it, never onto it.
+#[test]
+fn bl9272_the_auth_column_is_centred_with_one_16_px_rhythm() {
+    use crate::session::lock_switch::{layout, ACTION_GAP, CAPSULE_BOTTOM, GAP_ABOVE, ERROR_BOTTOM, FIELD_W};
+    for (w, h, s) in [(1920u32, 1080u32, 1.0f32), (2560, 1600, 2.0)] {
+        let (k, cy) = geometry(h, s);
+        let card_top = cy - 40.0 * k;
+        let capsule_bottom = card_top + CAPSULE_BOTTOM * k;
+        let l = layout(w, h, s, false);
+        let (bx, by, bw, bh) = l.button;
+        assert!((by - capsule_bottom - GAP_ABOVE * k).abs() < 0.5, "Switch User is 16 px under the capsule at {w}x{h}: {}", (by - capsule_bottom) / k);
+        assert_eq!(GAP_ABOVE, ACTION_GAP, "the capsule-to-Switch gap and the Switch-to-Log-Out gap are the same rhythm");
+        assert!((bx + bw / 2.0 - w as f32 / 2.0).abs() < 0.5, "Switch User is centred");
+        let capsule_x = (w as f32 - FIELD_W * k) / 2.0;
+        assert!((capsule_x + FIELD_W * k / 2.0 - w as f32 / 2.0).abs() < 0.5, "the capsule is centred");
+        let e = layout(w, h, s, true).button;
+        assert!(e.1 >= card_top + ERROR_BOTTOM * k + GAP_ABOVE * k - 0.5, "with an error line Switch User sits under it");
+        let _ = bh;
+    }
 }

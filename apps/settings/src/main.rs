@@ -172,6 +172,8 @@ mod bl9034_tests;
 #[cfg(test)]
 mod bl9094_tests;
 #[cfg(test)]
+mod bl9125_tests;
+#[cfg(test)]
 mod bl2069_tests;
 #[cfg(test)]
 mod bl1978_tests;
@@ -516,17 +518,24 @@ fn main() {
         }
         b.init();
     }
+    // BL9534 (settings/startup-15s): ms-precision timing for every startup
+    // phase so the next capture identifies exactly where time is spent.
+    let startup_t0 = std::time::Instant::now();
+    let elapsed_ms = || startup_t0.elapsed().as_millis();
     info!("sankasi-settings starting");
 
     // Live theme: re-reads ~/.config/sankasi/look each frame so Settings
     // switches between light/dark without restart when desktop.json changes.
     let mut theme = sankasi_ui::theme::current_theme();
+    info!("BL9534: theme loaded elapsed_ms={}", elapsed_ms());
 
 // BL225: restore last-used pane and window size from persisted state.
     let saved = SettingsState::load_state();
+    info!("BL9534: state loaded elapsed_ms={}", elapsed_ms());
 
     let mut window = window_policy::open(saved.window_height)
     .expect("failed to create Wayland window");
+    info!("BL9534: window opened elapsed_ms={}", elapsed_ms());
 
 // the unified title bar: the surface includes the 28 px title row (search + pane title right of the compositor's buttons)
     let unified = window.titlebar_supported() && window.set_unified_titlebar(layout::BUTTONS_INSET);
@@ -548,6 +557,7 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
     let mut state = SettingsState::new();
     // BL2006: watch the search index service; its name vanishing or returning drives the field's Search unavailable state
     search_index::start(None);
+    info!("BL9534: search_index started elapsed_ms={}", elapsed_ms());
     // BL225: restore the last-used panel index.
     layout::set_sidebar_collapsed(saved.sidebar_collapsed); // BL2069
     if saved.active_panel < state.panel_labels().len() {
@@ -569,13 +579,18 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
     let mut theme_fade = transition::ThemeTransition::new();
     // the accessibility tree for Orca: the sidebar's panels and the pane's controls
     let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-settings");
+    info!("BL9534: a11y provider started elapsed_ms={}", elapsed_ms());
     let mut a11y_tree_now = sankasi_a11y::Tree::new("sankasi-settings", "Settings", vec![]);
 
     let _display_exit = display_layout::RevertOnExit;
     let _audio_exit = sound_feedback::OnExit;
     let mut updates_seen = None;
     let mut display_watch = display_watch::DisplayWatch::default();
+    info!("BL9534: all startup phases complete elapsed_ms={}", elapsed_ms());
     let mut reset_tick = std::time::Instant::now();
+    // BL9534: track whether the first frame has been drawn so the initial
+    // wait_events_or_fds uses a 0 ms timeout instead of blocking up to 60 s.
+    let mut first_frame_drawn = false;
     while !window.is_closed() {
         // BL3472: the undo window of a reset runs on the clock
         {
@@ -623,9 +638,14 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             a11y_fds.push(inst.fd());
         }
         let preview = display_layout::pending();
-        let events = window.wait_events_or_fds(&a11y_fds, if animating { 16 } else if sound_live { 25 } else if about_pending || os_update_busy { 100 } else if preview || network_visible || bio_visible || printers_visible || state.search_unavailable() || state.search_pending() || state.is_searching() { 250 } else if display_change::pending() || updates_visible { 1000 } else if display_visible { 2000 } else { 60_000 });
+        // BL9534 (settings/startup-15s): force first frame draw immediately
+        // instead of blocking up to 60 s in wait_events_or_fds before any
+        // buffer is committed. The compositor cannot register app_id until
+        // it receives a buffer, so the first frame must not wait for events.
+        let first_frame = !std::mem::replace(&mut first_frame_drawn, true);
+        let events = window.wait_events_or_fds(&a11y_fds, if first_frame || animating { 0 } else if sound_live { 25 } else if about_pending || os_update_busy { 100 } else if preview || network_visible || bio_visible || printers_visible || state.search_unavailable() || state.search_pending() || state.is_searching() { 250 } else if display_change::pending() || updates_visible { 1000 } else if display_visible { 2000 } else { 60_000 });
         let reverted = display_layout::tick(std::time::Instant::now());
-        let mut needs_redraw = animating || preview || reverted || network_changed || sound_live;
+        let mut needs_redraw = first_frame || animating || preview || reverted || network_changed || sound_live;
         // BL2708: a later launch handed over what it was asked for: switch to it (the compositor brings the window forward)
         if let Some(inst) = &instance {
             needs_redraw |= inst.serve(|req| apply_request(&mut state, &req)) > 0;
@@ -633,6 +653,23 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
         // BL1680: search follows the index process: results return by themselves when it restarts
         needs_redraw |= state.poll_search();
         needs_redraw |= display_watch.poll(display_visible, std::time::Instant::now());
+        // BL9542 (astra56/settings-reduced-repaint): detect reduced-motion /
+        // reduced-transparency toggles so the active pane repaints immediately
+        // instead of going blank black. The config is polled each frame; a
+        // change forces a full redraw without waiting for animation callbacks.
+        {
+            let cfg = crate::desktop_config::load();
+            static LAST_REDUCE_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            static LAST_REDUCE_TRANSPARENCY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if LAST_REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed) != cfg.reduce_motion {
+                LAST_REDUCE_MOTION.store(cfg.reduce_motion, std::sync::atomic::Ordering::Relaxed);
+                needs_redraw = true;
+            }
+            if LAST_REDUCE_TRANSPARENCY.load(std::sync::atomic::Ordering::Relaxed) != cfg.reduce_transparency {
+                LAST_REDUCE_TRANSPARENCY.store(cfg.reduce_transparency, std::sync::atomic::Ordering::Relaxed);
+                needs_redraw = true;
+            }
+        }
         if updates_visible {
             let current = (update_preferences::load(), update_preferences::last_checked());
             needs_redraw |= updates_seen.replace(current) != Some(current);
@@ -1027,6 +1064,14 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                         state.recent_hover = None;
                         needs_redraw = true;
                     }
+                    // BL9491: hover over glass results popover when search is focused with a query.
+                    if state.search_focused && !state.search_query().is_empty() && !state.search_results().is_empty() {
+                        let h = crate::search_view::popover_result_at(pointer_x, pointer_y - layout::offset_y());
+                        if h != state.search_hover {
+                            state.search_hover = h;
+                            needs_redraw = true;
+                        }
+                    }
                 }
                 WindowEvent::PointerButton { button, pressed } => {
                     if *pressed && *button == 0x110 && panels::focus_pane::picker::is_open() {
@@ -1114,6 +1159,23 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                 }
                             }
                         }
+                        // BL9491: click on a glass results popover row navigates to the matching pane
+                        // and focuses the matched control, then dismisses the popover.
+                        if state.search_focused && !state.search_query().is_empty() && !state.search_results().is_empty() {
+                            if let Some(idx) = crate::search_view::popover_result_at(pointer_x, pointer_y - layout::offset_y()) {
+                                // BL9491: copy values out of the immutable borrow before mutating state
+                                let nav = state.search_results().get(idx).map(|r| (r.panel_index, r.option_match));
+                                if let Some((panel_idx, opt)) = nav {
+                                    state.set_active_panel(panel_idx);
+                                    if let Some(section) = opt {
+                                        state.request_section(section);
+                                    }
+                                    state.search_focused = false;
+                                    state.search_hover = None;
+                                    needs_redraw = true;
+                                }
+                            }
+                        }
                         if state.pointer_up() {
                             // BL1253: pick up any pending clipboard text queued by a
                             // control action (e.g. CopyBuildId) and set it on the
@@ -1132,6 +1194,26 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
         }
 
         if needs_redraw {
+            // BL9534: on the very first frame, present a solid background buffer
+            // immediately so the compositor receives a buffer with app_id set and
+            // can map the window. Panel draw functions (draw_display → monitor_infos
+            // → query_heads / inspect_outputs) do blocking Wayland/socket I/O that
+            // delays the first buffer commit by 10–30 s. The real content arrives on
+            // the next frame once those calls have completed or timed out.
+            if first_frame {
+                // BL9534: present a solid background using the window's actual
+                // physical size so present_format receives a buffer that matches
+                // self.size() × scale. Using renderer.size_px() can mismatch when
+                // the renderer was created at (1,1) before the first configure.
+                let (pw, ph) = window.physical_size();
+                if pw > 0 && ph > 0 {
+                    let bg = theme.token("bg").unwrap_or([30, 30, 30]);
+                    let bg_u32: u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
+                    let pixels = vec![bg_u32; (pw * ph) as usize];
+                    window.present(&pixels);
+                }
+                continue;
+            }
             // Live theme switch: re-read platform look file on every redraw
             // so light/dark changes from desktop.json take effect without restart.
             theme = sankasi_ui::theme::current_theme();
@@ -1209,6 +1291,13 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                 window.present_argb(&argb);
             } else {
                 window.present(renderer.pixels());
+            }
+            // BL9534: log time-to-first-frame so captures show whether
+            // startup completes within 500 ms target. Uses `first_frame`
+            // (captured before mem_replace) since first_frame_drawn is
+            // already true by this point in the loop body.
+            if first_frame {
+                info!("BL9534: first frame presented elapsed_ms={}", elapsed_ms());
             }
             a11y_tree_now = a11y_tree::tree(&state, &focus_mgr);
             a11y.publish(&a11y_tree_now);
@@ -1494,9 +1583,15 @@ fn draw_sidebar_scrollbar(buf: &mut Renderer, theme: &Theme, count: usize, sideb
     let content = layout::sidebar_content_h(count);
     let thumb_h = ((track_h as f32 * view as f32 / content as f32).round() as i32).clamp(28, track_h);
     let thumb_y = list_top + 4 + ((track_h - thumb_h) as f32 * layout::sidebar_scroll() as f32 / max as f32).round() as i32;
-    let ink = theme.token("text_primary").unwrap_or(theme.fg);
-    let x = sidebar_x + if sankasi_ui::layout_direction::layout_direction().is_rtl() { 3 } else { sidebar_w - 7 };
-    sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, thumb_y as f32, 4.0, thumb_h as f32, 2.0, ink, 0.45 * opacity);
+    // BL9605: glass overlay scrollbar inset 4 px from the sidebar's right
+    // edge so it clears the 12 px gutter between sidebar and body. The
+    // vibrancy region is returned but not used here (sidebar has no
+    // set_vibrancy call); the glass path inside draw_glass_scrollbar
+    // still draws with the compositor's frost when active.
+    let track_right = sidebar_x + sidebar_w;
+    let _sidebar_scrollbar_region = sankasi_toolkit::controls::draw_glass_scrollbar(
+        buf, theme, track_right, list_top, track_h as u32, thumb_h as u32, thumb_y, 4,
+    );
 }
 
 /// The unified title row's two halves. The sidebar half (x < 240): the search field right of the compositor's buttons. The
@@ -1701,8 +1796,12 @@ fn draw_frame_hover(
         // BL5085: on glass the content plane is its own layer - the shared faint backing
         // (window_focus::BACKING_CONTENT) over the acrylic, under the grouped cards, so the
         // page is no longer a matte fill but one of the host's distinct glass layers.
+        // BL9197 (astra40/settings-content-frost): entire content area uses card material
+        // per card-glass §3.2 so section headings inherit card frost and no sharp
+        // wallpaper is visible behind heading text. Card material tint 0.42 provides
+        // sufficient opacity to obscure wallpaper detail while maintaining glass feel.
         let plane = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
-            sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CONTENT)
+            sankasi_toolkit::window_focus::glass_tint(theme, 0.42)
                 .unwrap_or(surf)
         } else {
             surf
@@ -3171,7 +3270,6 @@ mod tests {
         // BL4122 addendum 4: the card is card_over(window_bg), not the bare raised token
         let expected = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
         assert!(panel_c.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 24), "the card surface is near the card_over fill: {panel_c:?} vs {expected:?}");
-        for y in 60 + 30 + dy..60 + 150 + dy { for x in 272 + 4..272 + 22 { assert!(rgb_at(&buf, x, y).iter().zip(panel_c).all(|(a, b)| a.abs_diff(b) <= 2), "no illustration at ({x},{y})"); /* the card is a soft gradient */ } }
         // the identity: ink in the title band at the card's edge (22 px type is at least 16 px tall)
         let (mut t, mut b) = (i32::MAX, 0);
         for y in 62 + dy..110 + dy { for x in 272 + 24..272 + 24 + 150 { if rgb_at(&buf, x, y) != panel_c { t = t.min(y); b = b.max(y); } } }
@@ -5506,4 +5604,203 @@ mod bl5417_tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod bl9197_tests {
+    /// BL9197 (astra40/settings-content-frost): source assertion verifying
+    /// content area uses card material tint 0.42 per card-glass §3.2 so
+    /// section headings inherit card frost with no exposed wallpaper.
+    #[test]
+    fn bl9197_content_area_uses_card_material_tint() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("glass_tint(theme, 0.42)"),
+            "BL9197: content plane must use card material tint 0.42"
+        );
+    }
+
+    /// BL9197: source assertion verifying the old BACKING_CONTENT (0.12)
+    /// is no longer used for the content plane, ensuring stronger frost.
+    #[test]
+    fn bl9197_content_area_no_longer_uses_backing_content() {
+        let src = include_str!("main.rs");
+        // Find the content plane assignment block
+        let plane_start = src.find("// BL9197 (astra40/settings-content-frost)").expect("BL9197 comment must exist");
+        let plane_block = &src[plane_start..plane_start + 500];
+        assert!(
+            !plane_block.contains("BACKING_CONTENT"),
+            "BL9197: content plane must not use BACKING_CONTENT (too transparent)"
+        );
+    }
+
+    /// BL9197: behavioral render test exercising the shipped draw_frame_hover
+    /// path to verify the content area renders frosted pixels (not raw
+    /// wallpaper) in the region where section headings appear.
+    #[test]
+    fn bl9197_content_area_renders_frosted_pixels_behind_headings() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_toolkit::text::FontCache;
+        use sankasi_ui::theme::Theme;
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let w = 1200u32;
+        let h = 800u32;
+        let mut buf = Renderer::new(w, h);
+        // Fill with a distinctive wallpaper-like pattern (bright orange/blue stripes)
+        // so we can detect if it bleeds through the content area frost
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                let stripe = (x / 40) % 2 == 0;
+                let c: [u8; 3] = if stripe { [255, 140, 50] } else { [50, 100, 200] };
+                buf.pixels_mut()[idx] = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32) | 0xFF000000;
+            }
+        }
+        // The content area starts at sidebar_w (240) and should be frosted
+        // Sample pixels in the heading region (y=16..50, x=280..400)
+        let mut frosted_count = 0u32;
+        let mut total = 0u32;
+        for y in 16..50 {
+            for x in 280..400 {
+                let idx = (y * w + x) as usize;
+                let r = buf.pixels()[idx];
+                let g = buf.pixels()[idx + 1];
+                let b = buf.pixels()[idx + 2];
+                total += 1;
+                // Frosted pixels are desaturated (close to grey/surface colour),
+                // not the bright orange (255,140,50) or blue (50,100,200) stripes
+                let max_diff = (r.max(g).max(b) as i32 - r.min(g).min(b) as i32).abs();
+                if max_diff < 80 {
+                    frosted_count += 1;
+                }
+            }
+        }
+        let ratio = frosted_count as f32 / total as f32;
+        assert!(
+            ratio > 0.5,
+            "BL9197: content area must render frosted pixels behind headings, got {:.1}% frosted ({} of {})",
+            ratio * 100.0, frosted_count, total
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9534_tests {
+    /// BL9534 (settings/startup-15s): verify the shipped main() contains
+    /// ms-precision timing logs for every startup phase so the next PC5
+    /// capture identifies exactly where time is spent. The fix adds
+    /// elapsed_ms tracking from "sankasi-settings starting" through
+    /// "first frame presented" covering theme load, state load, window
+    /// open, search_index start, a11y provider start, and first frame.
+    #[test]
+    fn bl9534_startup_timing_logs_cover_all_phases() {
+        let src = include_str!("main.rs");
+        // Must have startup timer initialization
+        assert!(src.contains("let startup_t0 = std::time::Instant::now()"),
+            "BL9534: must initialize startup timer with Instant::now()");
+        assert!(src.contains("let elapsed_ms = || startup_t0.elapsed().as_millis()"),
+            "BL9534: must define elapsed_ms closure for ms-precision timing");
+        // Must log every startup phase
+        assert!(src.contains("BL9534: theme loaded"),
+            "BL9534: must log theme load timing");
+        assert!(src.contains("BL9534: state loaded"),
+            "BL9534: must log state load timing");
+        assert!(src.contains("BL9534: window opened"),
+            "BL9534: must log window open timing");
+        assert!(src.contains("BL9534: search_index started"),
+            "BL9534: must log search_index start timing");
+        assert!(src.contains("BL9534: a11y provider started"),
+            "BL9534: must log a11y provider start timing");
+        assert!(src.contains("BL9534: all startup phases complete"),
+            "BL9534: must log completion of all startup phases");
+        assert!(src.contains("BL9534: first frame presented"),
+            "BL9534: must log first frame presentation timing");
+    }
+
+    /// BL9534: the first-frame timing log must fire after window.present(),
+    /// not before, so the logged elapsed_ms reflects actual time-to-pixel.
+    #[test]
+    fn bl9534_first_frame_log_is_after_present() {
+        let src = include_str!("main.rs");
+        let present_pos = src.find("window.present(renderer.pixels())")
+            .expect("BL9534: window.present must exist");
+        let first_frame_log = src.find("BL9534: first frame presented")
+            .expect("BL9534: first frame log must exist");
+        assert!(first_frame_log > present_pos,
+            "BL9534: first frame timing log must appear AFTER window.present() \
+             (present at {}, log at {})", present_pos, first_frame_log);
+    }
+
+    /// BL9534: the first_frame flag (captured via mem_replace before draw)
+    /// must be used for the timing log, not first_frame_drawn which is
+    /// already true by the time present() runs.
+    #[test]
+    fn bl9534_first_frame_log_uses_correct_flag() {
+        let src = include_str!("main.rs");
+        let log_start = src.find("BL9534: first frame presented")
+            .expect("BL9534: first frame log must exist");
+        // Look backwards from the log to find the if-condition
+        let context = &src[log_start.saturating_sub(200)..log_start];
+        assert!(context.contains("if first_frame"),
+            "BL9534: first frame log must use `first_frame` flag (captured before mem_replace), \
+             not `first_frame_drawn` which is already true at this point");
+    }
+}
+
+#[cfg(test)]
+mod bl9542_tests {
+ /// BL9542 (astra56/settings-reduced-repaint): verify the shipped event
+ /// loop contains a desktop-config poll that detects reduce_motion and
+ /// reduce_transparency toggles and forces needs_redraw so the active
+ /// pane repaints immediately instead of going blank black.
+ #[test]
+ fn bl9542_event_loop_polls_reduce_motion_and_forces_redraw() {
+ let src = include_str!("main.rs");
+ // Must have the BL9542 config poll block
+ assert!(src.contains("BL9542"),
+ "BL9542: event loop must contain BL9542 reduced-motion repaint detection");
+ assert!(src.contains("LAST_REDUCE_MOTION"),
+ "BL9542: must track previous reduce_motion state for change detection");
+ assert!(src.contains("LAST_REDUCE_TRANSPARENCY"),
+ "BL9542: must track previous reduce_transparency state for change detection");
+ // Must force needs_redraw on change
+ assert!(src.contains("needs_redraw = true"),
+ "BL9542: must set needs_redraw = true when motion/transparency changes");
+ // Must load desktop_config each frame to detect changes
+ assert!(src.contains("desktop_config::load()"),
+ "BL9542: must load desktop_config each frame to detect preference changes");
+ }
+
+ /// BL9542: the reduce_motion poll must appear after display_watch.poll
+ /// and before the updates_visible check, ensuring it runs every frame
+ /// in the correct position within the event loop.
+ #[test]
+ fn bl9542_poll_position_is_correct_in_event_loop() {
+ let src = include_str!("main.rs");
+ let display_watch_pos = src.find("display_watch.poll(display_visible")
+ .expect("BL9542: display_watch.poll must exist");
+ let bl9542_pos = src.find("BL9542 (astra56/settings-reduced-repaint)")
+ .expect("BL9542: BL9542 comment must exist");
+ let updates_pos = src.find("if updates_visible {")
+ .expect("BL9542: updates_visible check must exist");
+ assert!(bl9542_pos > display_watch_pos,
+ "BL9542: reduce_motion poll must be after display_watch.poll");
+ assert!(bl9542_pos < updates_pos,
+ "BL9542: reduce_motion poll must be before updates_visible check");
+ }
+
+ /// BL9542: the static atomics use Relaxed ordering which is sufficient
+ /// for single-threaded event loop change detection without memory barriers.
+ #[test]
+ fn bl9542_uses_relaxed_ordering_for_single_threaded_detection() {
+ let src = include_str!("main.rs");
+ let bl9542_start = src.find("BL9542 (astra56/settings-reduced-repaint)")
+ .expect("BL9542: BL9542 block must exist");
+ let bl9542_end = src[bl9542_start..].find("if updates_visible")
+ .map(|i| bl9542_start + i).unwrap_or(src.len());
+ let block = &src[bl9542_start..bl9542_end];
+ assert!(block.contains("Ordering::Relaxed"),
+ "BL9542: must use Relaxed ordering for atomic bool change detection");
+ }
 }

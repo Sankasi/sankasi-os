@@ -28,6 +28,7 @@ pub(crate) fn home_guard() -> std::sync::MutexGuard<'static, ()> {
 #[cfg(test)]
 #[path = "../../apps/settings/src/tenv.rs"]
 mod tenv;
+
 /// BL1826: the environment lookup `seat::clip_ctl` (one file shared with Settings) reads through: the per-thread test
 /// environment under test, the process environment otherwise.
 pub(crate) mod clip_env {
@@ -80,6 +81,7 @@ mod gpu_power;
 /// BL3438: Intel UHD 620 GPU frequency capping and frame budget enforcement.
 mod intel_gpu_budget;
 mod hang;
+mod icon_theme;
 mod ime;
 mod input;
 mod vt;
@@ -646,6 +648,27 @@ fn run_compositor() -> Result<()> {
     // the previous output config. If not confirmed within 15 seconds, the
     // compositor reverts automatically.
     let mut pending_display: Option<config::platform_files::PendingDisplayChange> = None;
+    // BL9108: when the startup probe ran with an older binary that didn't have the
+    // sysfs EDID fallback, primary_physical_mm may have been set during backend::init's
+    // runtime enumeration but fit_scale already ran with mm=None. Recompute now.
+    if let Some(mm) = crate::output::looks_like::primary_physical_mm() {
+        let requested = crate::output::looks_like::default_scale(state.output.physical_size, Some(mm));
+        let new_scale = state::OutputConfig::fit_scale(state.output.physical_size, requested);
+        if (new_scale - state.output.scale).abs() > 0.01 {
+            info!(
+                old_scale = state.output.scale,
+                new_scale,
+                phys = ?state.output.physical_size,
+                mm = ?mm,
+                "BL9108: recomputed output scale after backend init (startup probe missed EDID mm)"
+            );
+            state.output.scale = new_scale;
+            if let Some(primary) = state.outputs.iter_mut().find(|o| o.primary) {
+                primary.config = state.output.clone();
+            }
+            crate::shell::relayout_shell_surfaces(&mut state);
+        }
+    }
     // backend::init may pick a different DRM mode (and so scale) than probed:
     // re-advertise wl_output so clients size and scale buffers for the real output.
     wayland_socket.set_output(&state.output);
@@ -915,9 +938,16 @@ fn run_compositor() -> Result<()> {
                                 continue;
                             }
                         };
-                        match sp.call_method("SetBrightness", &("backlight", pct as u32)).await {
-                            Ok(_) => tracing::info!(brightness = pct, "BL436: brightness set via logind"),
-                            Err(e) => tracing::warn!(error = %e, brightness = pct, "BL436: SetBrightness failed"),
+                        // BL9642: logind SetBrightness requires ssu (subsystem, device, brightness).
+                        let bl_device = std::fs::read_dir("/sys/class/backlight")
+                            .ok()
+                            .and_then(|mut d| d.next())
+                            .and_then(|e| e.ok())
+                            .map(|e| e.file_name().to_string_lossy().to_string())
+                            .unwrap_or_else(|| "amdgpu_bl0".into());
+                        match sp.call_method("SetBrightness", &("backlight", bl_device.as_str(), pct as u32)).await {
+                            Ok(_) => tracing::info!(brightness = pct, "BL9642: brightness set via logind (ssu)"),
+                            Err(e) => tracing::warn!(error = %e, brightness = pct, "BL9642: SetBrightness failed"),
                         }
                     }
                 });
@@ -1461,6 +1491,13 @@ fn run_compositor() -> Result<()> {
                 state.gesture_feedback.tick(t);
 // BL3561: advance OSK key feedback timers (long-press detection).
                 state.osk_feedback.tick(t);
+                // BL9107: a finger held still on the desktop becomes a long-press (context menu)
+                if touch_gesture::tick(&mut state, t) {
+                    // BL9270: a long-press over an app is a right-click, sent now (at 500 ms), not when the finger lifts
+                    backend_handle.drain_touch_pointer(&mut state);
+                    backend_handle.mark_dirty();
+                    state.wayland_dirty = true;
+                }
                 let bell = state.visual_bell.is_some_and(|b| t.saturating_duration_since(b) < shell::sysui::VISUAL_BELL);
                 if state.visual_bell.is_some() && !bell {
                     state.visual_bell = None;
@@ -1855,6 +1892,11 @@ fn run_compositor() -> Result<()> {
         }
         // the lock screen is still fading in: draw it again (and drop the cached frame)
         let lock_entering = locked_now && state.lock_prompt.entering_ms().is_some();
+        // BL9609 (topbar/login-intro-animation): start bar island outro
+        // animation when lock screen begins entering.
+        if lock_entering && state.bar_outro_started.is_none() {
+            state.bar_outro_started = Some(std::time::Instant::now());
+        }
         // BL3455: the media card entering over 360 ms or leaving over 140 ms
         let media_moving = locked_now && (shell::lock_extras_paint::media_animating(&state) || state.lock_prompt.picker_animating(windows::motion::reduced(&state)));
         if lock_entering || media_moving || (locked_now && state.lock_prompt.card_animating()) || (locked_now && state.lock_prompt.fp.animating(std::time::Instant::now(), crate::windows::motion::reduced(&state))) {
@@ -3249,6 +3291,11 @@ fn run_compositor() -> Result<()> {
                 // a crash replay reports itself (session_restore::report_restart) with the windows it put back
                 if !state.restoration.replay_armed() {
                     state.telemetry.compositor_restarted("session_start", restored as u32);
+                    // BL9609 (topbar/login-intro-animation): start bar island
+                    // intro animation on first session start (not crash replay).
+                    if state.bar_intro_started.is_none() {
+                        state.bar_intro_started = Some(std::time::Instant::now());
+                    }
                 }
             }
         }
@@ -3667,6 +3714,9 @@ fn run_compositor() -> Result<()> {
             // the workspace pill is on the screen, and must be taken off it: the loop sleeps only until it is due (below)
             || state.workspace_osd.is_some_and(|o| !o.drawn)
             || state.hud_osd.as_ref().is_some_and(|o| !o.drawn)
+            // BL9107: a finger resting still sends nothing; the loop stays awake until its long-press is decided (the touch's
+            // press timer fires at 500 ms or the finger lifts), so the frame loop's touch_gesture::tick can open the menu
+            || state.touch_down_at.is_some()
             // CG2: sustain composition at display rate for 1 second after a new
             // window's first buffer commit, so fps_log captures active frame
             // rates instead of idle-wait values when checks read tail -1.
@@ -3939,6 +3989,14 @@ fn main() -> Result<()> {
     raise_nofile_limit();
     // BL5139: file-based checkpoints to pinpoint crash location (serial/console not writable from _greetd)
     let _ = std::fs::write("/tmp/bl5139-ckpt", "after_raise_nofile\n");
+    // BL9536 (compositor/survive-panel-replay-hpd): ignore SIGPIPE so the compositor
+    // does not die when a DRM ioctl or write fails during an internal panel link-loss /
+    // HPD glitch (amdgpu handle_hpd_irq_replay_sink DPCD read failed). Without this,
+    // writing to an invalidated DRM fd sends SIGPIPE whose default action is process
+    // termination, causing greetd to respawn the session. The DRM error paths already
+    // handle EIO/ENODEV gracefully; we just need to survive the signal.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN); }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_sigpipe_ignore\n");
     // SC8: install panic hook before anything else so any early panic writes
     // the crash marker and triggers greeter recovery on systemd restart.
     install_panic_hook();
@@ -4366,3 +4424,18 @@ impl session::power_mgr::BatterySink for MainBatterySink<'_> {
 mod workspace_thumbnails;
 
 mod portal_sheets;
+
+#[cfg(test)]
+mod bl9536_tests {
+    /// BL9536 (compositor/survive-panel-replay-hpd): source confirms main() ignores
+    /// SIGPIPE so the compositor survives DRM fd writes during internal panel
+    /// link-loss / HPD glitches without dying and triggering session restart.
+    #[test]
+    fn bl9536_main_ignores_sigpipe_to_survive_drm_link_loss() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("libc::signal(libc::SIGPIPE, libc::SIG_IGN)"),
+            "BL9536: main() must ignore SIGPIPE to survive DRM link-loss"
+        );
+    }
+}

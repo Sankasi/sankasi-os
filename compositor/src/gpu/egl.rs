@@ -28,6 +28,10 @@ const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
 /// DRM_FORMAT_ARGB8888 ('AR24'), the other format clients draw in
 pub const FOURCC_ARGB8888: u32 = 0x3432_5241;
+/// DRM_FORMAT_ABGR8888 ('AB24'), used by Chrome on AMD GPUs
+pub const FOURCC_ABGR8888: u32 = 0x3432_4241;
+/// DRM_FORMAT_XBGR8888 ('XB24'), opaque variant of ABGR8888
+pub const FOURCC_XBGR8888: u32 = 0x3432_4258;
 /// DRM_FORMAT_MOD_LINEAR
 pub const MOD_LINEAR: u64 = 0;
 
@@ -77,12 +81,18 @@ pub fn probe_and_cache_import_modifiers() {
     let probed = (|| -> Option<Vec<(u32, Vec<u64>)>> {
         let ctx = GlContext::new(None).ok()?;
         let mut all = Vec::new();
-        for fourcc in [FOURCC_ARGB8888, FOURCC_XRGB8888] {
+        // BL9648 (compositor/dmabuf-create-immed-chrome): probe ABGR8888/XBGR8888
+        // in addition to ARGB8888/XRGB8888 so Chrome on AMD GPUs finds a format
+        // it can use. Each format is optional — only formats the driver reports
+        // are advertised. If none are reported at all, fall back to linear as before.
+        for fourcc in [FOURCC_ARGB8888, FOURCC_XRGB8888, FOURCC_ABGR8888, FOURCC_XBGR8888] {
             let m = negotiate_modifiers(&ctx.query_dmabuf_modifiers(fourcc));
-            if m.is_empty() {
-                return None; // nothing reported: keep the plain default rather than advertise nothing
+            if !m.is_empty() {
+                all.push((fourcc, m));
             }
-            all.push((fourcc, m));
+        }
+        if all.is_empty() {
+            return None; // nothing reported: keep the plain default rather than advertise nothing
         }
         tracing::info!(renderer = %ctx.renderer, formats = ?all, "BL498: dmabuf layouts the EGL driver imports");
         Some(all)

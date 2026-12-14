@@ -72,11 +72,11 @@ The Blur and Saturation columns are the light look's; the dark look's blur and s
 | Material | Blur (px) | Saturation | Tint α dark | Tint α light | Notes |
 |---|---|---|---|---|---|
 | `material.chrome` (top bar) | 48 | 1.6 | 0.208 | 0.32 | Was 14 / 1.0 / 0.72 / 0.78 here; BL5010 keeps the dark tint at 0.32 and the dark saturation to 1.7 (the dark look, glass-dark-transmission.md); the bar glass is 38 (BL3981), saturation 1.05 (BL4141) and the dark tint 0.52 (BL4201) |
-| `material.popover` | 48 | 1.6 | 0.30 | 0.40 | Liquid Glass (owner reference 8 Dec, BL4918): blur 40-60, sat 1.4-1.8, light tint 25-40 %; BL5065 raises blur to the 60 ceiling and tint to 0.40 so window text behind a popover is never legible |
-| `material.launcher` | 52 | 1.6 | 0.34 | 0.34 | Liquid Glass (owner reference 8 Dec, BL4918) |
+| `material.popover` | 48 | 1.8 | 0.25 | 0.30 | Liquid Glass (owner reference 8 Dec, BL4918): blur 40-60, sat 1.4-1.8, light tint 25-40 %; BL5065 raises blur to the 60 ceiling and tint to 0.40 so window text behind a popover is never legible; BL9151 bright glass: 0.25 dark / 0.30 light, saturation 2.0 dark / 1.8 light |
+| `material.launcher` | 52 | 1.8 | 0.20 | 0.26 | Liquid Glass (owner reference 8 Dec, BL4918); BL9151 bright glass |
 | `material.hud` (OSD) | 24 | 0.8 | 0.78 | 0.82 | Unchanged; HUD legibility requires heavier tint |
-| `material.notification` | 52 | 1.7 | 0.28 | 0.38 | Matches popover (Liquid Glass, BL4918) |
-| Window title bar (SSD) and top bar glass (`material.bar`) | 48 | 1.6 | 0.208 | 0.38 | Liquid Glass class: BL4916 (dark tint 0.32), was 38 / 0.80 / 0.52 / 0.70 (BL3981/BL4201) |
+| `material.notification` | 52 | 1.8 | 0.25 | 0.28 | Matches popover (Liquid Glass, BL4918) |
+| Window title bar (SSD) and top bar glass (`material.bar`) | 48 | 1.8 | 0.16 | 0.28 | BL9151 bright glass (was 0.208 / 0.38, sat 1.6); Liquid Glass class: BL4916 (dark tint 0.32), was 38 / 0.80 / 0.52 / 0.70 (BL3981/BL4201) |
 | Switcher overlay | 52 | 1.6 | 0.40 | 0.40 | Liquid Glass (owner reference 8 Dec, BL5045): blur 40-60, sat 1.4-1.8, tint 25-40 %, the shared BL4916 band; was 26 / 0.90 / 0.64 / 0.70 |
 
 ### 2.2 Contrast revalidation requirement

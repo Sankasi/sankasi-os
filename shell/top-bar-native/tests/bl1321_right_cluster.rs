@@ -10,7 +10,7 @@ use tiny_skia::{Pixmap, PixmapPaint, Transform};
 fn right(element: &Element) -> bool {
     !matches!(
         element,
-        Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle(_)
+        Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle { .. }
     )
 }
 fn trays(n: usize) -> Vec<Element> {

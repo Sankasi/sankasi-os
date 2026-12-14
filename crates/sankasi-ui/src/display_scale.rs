@@ -25,15 +25,29 @@ pub fn ppi(native: (u32, u32), mm: Option<(u32, u32)>) -> Option<f64> {
     Some(diag_px / diag_in)
 }
 
+/// The smallest logical desktop a default scale may leave (BL9269): a 2x that would go below it stays at 1x.
+pub const MIN_DEFAULT_LOGICAL: (u32, u32) = (1280, 720);
+
 /// The default scale: 2.0 at 150 PPI or more, else 1.0; never fractional. With no usable physical size the panel's pixel
-/// count decides, conservatively: only a 4K-class width (3840 or more) is taken for a HiDPI panel.
+/// count decides, conservatively: only a 4K-class width (3840 or more) is taken for a HiDPI panel. BL9269: never a scale
+/// whose logical desktop is smaller than `MIN_DEFAULT_LOGICAL` (a 13.3-inch 1080p laptop stays at 1x, not 960 x 540).
 pub fn default_scale(native: (u32, u32), mm: Option<(u32, u32)>) -> f64 {
-    match ppi(native, mm) {
-        Some(p) if p >= HIDPI_PPI => 2.0,
-        Some(_) => 1.0,
-        None if native.0 >= 3840 => 2.0,
-        None => 1.0,
-    }
+    let hidpi = match ppi(native, mm) {
+        Some(p) => p >= HIDPI_PPI,
+        None => native.0 >= 3840,
+    };
+    let fits = native.0 / 2 >= MIN_DEFAULT_LOGICAL.0 && native.1 / 2 >= MIN_DEFAULT_LOGICAL.1;
+    if hidpi && fits { 2.0 } else { 1.0 }
+}
+
+/// BL9269: whether the backend may drive a panel at its largest mode instead of the mode the driver prefers. Only an
+/// internal panel (eDP/LVDS) whose largest mode is itself HiDPI on its measured size qualifies: PC5's amdgpu eDP prefers
+/// 1920x1080@180Hz while its native 2560x1600 is 225 PPI. An external monitor's preferred mode is its native one; a 1080p
+/// monitor that also accepts a 3840x2160 input (the test machine's 27-inch LG ULTRAGEAR) must stay at 1920x1080.
+pub fn prefer_largest_mode(internal: bool, preferred: (u32, u32), largest: (u32, u32), mm: Option<(u32, u32)>) -> bool {
+    internal
+        && (largest.0 > preferred.0 || largest.1 > preferred.1)
+        && ppi(largest, mm).is_some_and(|p| p >= HIDPI_PPI)
 }
 
 /// One "Looks like" mode of a monitor.
@@ -168,15 +182,57 @@ mod tests {
 
     #[test]
     fn the_threshold_is_150_and_the_default_is_never_fractional() {
-        // 1920x1080 on 325 x 183 mm is 150.0 PPI: 2x; a hair under is 1x
-        assert_eq!(default_scale((1920, 1080), Some((325, 183))), 2.0);
-        assert_eq!(default_scale((1920, 1080), Some((330, 186))), 1.0);
+        // 2560x1440 on 433 x 244 mm is 150.2 PPI: 2x; a hair under is 1x
+        assert_eq!(default_scale((2560, 1440), Some((433, 244))), 2.0);
+        assert_eq!(default_scale((2560, 1440), Some((437, 246))), 1.0);
         for w in (1280..=7680).step_by(160) {
             for mm in [(300, 170), (400, 225), (600, 340), (700, 395)] {
                 let s = default_scale((w, w * 9 / 16), Some(mm));
                 assert!(s == 1.0 || s == 2.0, "{w} {mm:?}: {s}");
             }
         }
+    }
+
+    /// BL9269: the PPI-to-scale rule on the fleet. the test machine: 27-inch LG ULTRAGEAR at 1920x1080 (82 PPI) is 1x; the test laptop: Dell Latitude
+    /// 7300, 13.3-inch 1920x1080 (166 PPI, but 2x would leave a 960 x 540 desktop) is 1x; PC5: ASUS ROG Flow Z13, 13.4-inch
+    /// 2560x1600 (EDID 29 x 18 cm, 225 PPI) is 2x.
+    #[test]
+    fn bl9269_fleet_panels_get_the_right_default_scale() {
+        let pc3 = ((1920, 1080), (600, 340));
+        let pc4 = ((1920, 1080), (294, 165));
+        let pc5 = ((2560, 1600), (290, 180));
+        assert!((ppi(pc3.0, Some(pc3.1)).unwrap() - 81.6).abs() < 2.0);
+        assert_eq!(default_scale(pc3.0, Some(pc3.1)), 1.0, "the test machine 27in 1080p");
+        assert!(ppi(pc4.0, Some(pc4.1)).unwrap() > HIDPI_PPI);
+        assert_eq!(default_scale(pc4.0, Some(pc4.1)), 1.0, "the test laptop 13.3in 1080p: 2x would be 960 x 540");
+        assert!((ppi(pc5.0, Some(pc5.1)).unwrap() - 224.7).abs() < 2.0);
+        assert_eq!(default_scale(pc5.0, Some(pc5.1)), 2.0, "PC5 13.4in 2560x1600");
+        // the 4K mode the test machine's monitor also accepts is still 1x at its own (the test machine) size if it were ever chosen: 163 PPI is 2x, so
+        // the backend must never choose it (prefer_largest_mode below)
+        assert_eq!(default_scale((3840, 2160), Some(pc3.1)), 2.0);
+        // whatever the size, no default leaves a desktop under 1280 x 720
+        for native in [(1366, 768), (1600, 900), (1920, 1080), (2048, 1152), (2560, 1440), (2560, 1600), (3840, 2160)] {
+            for mm in [(200, 120), (290, 180), (600, 340)] {
+                let sc = default_scale(native, Some(mm));
+                assert!(native.0 as f64 / sc >= 1280.0 && native.1 as f64 / sc >= 720.0, "{native:?} {mm:?}: {sc}");
+            }
+        }
+    }
+
+    /// BL9269: only an internal HiDPI panel is driven at its largest mode over the driver's preferred one.
+    #[test]
+    fn bl9269_only_an_internal_hidpi_panel_overrides_the_preferred_mode() {
+        // PC5 eDP: amdgpu prefers 1920x1080@180Hz, native 2560x1600 at 225 PPI
+        assert!(prefer_largest_mode(true, (1920, 1080), (2560, 1600), Some((290, 180))));
+        // the test machine HDMI 27in 1080p monitor that also lists a 3840x2160 input mode: never
+        assert!(!prefer_largest_mode(false, (1920, 1080), (3840, 2160), Some((600, 340))));
+        // even with a bogus small size reported, an external monitor keeps its preferred mode
+        assert!(!prefer_largest_mode(false, (1920, 1080), (3840, 2160), Some((290, 180))));
+        // an internal panel already at its largest mode, or with an unknown size, keeps the preferred mode
+        assert!(!prefer_largest_mode(true, (2560, 1600), (2560, 1600), Some((290, 180))));
+        assert!(!prefer_largest_mode(true, (1920, 1080), (2560, 1600), None));
+        // an internal panel whose largest mode is not HiDPI on its size (a 15.6in 1366x768 panel listing 1920x1080 scaled)
+        assert!(!prefer_largest_mode(true, (1366, 768), (1920, 1080), Some((344, 194))));
     }
 
     #[test]

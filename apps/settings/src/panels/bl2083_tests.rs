@@ -27,7 +27,7 @@ fn bl2083_the_volume_slider_thumb_text_and_sink_gain_equal_the_input_in_the_firs
         let mut buf = Renderer::new(w + 304, 900);
         buf.clear(theme.bg);
         hits::clear();
-        draw_sound_state(&mut buf, &theme, &mut font, x, y, w, &SoundState { volume_percent: volume, default_output: Some("out".into()), outputs: vec![crate::sound::SoundDevice { id: "out".into(), name: "Speakers".into(), is_default: true, direction: crate::sound::SoundDirection::Output , latency_ms: 0, sample_rate: 0, port_type: crate::sound::PortType::Unknown}], muted: false, default_input: None, inputs: vec![], input_level: 0, app_volumes: vec![] });
+        draw_sound_state(&mut buf, &theme, &mut font, x, y, w, &SoundState { volume_percent: volume, default_output: Some("out".into()), outputs: vec![crate::sound::SoundDevice { id: "out".into(), name: "Speakers".into(), is_default: true, direction: crate::sound::SoundDirection::Output , latency_ms: 0, sample_rate: 0, port_type: crate::sound::PortType::Unknown}], muted: false, default_input: None, inputs: vec![], input_level: 0, app_volumes: vec![], discovering: false });
         buf
     };
     let first = draw(10, t0);

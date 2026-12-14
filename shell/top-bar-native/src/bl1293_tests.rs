@@ -23,7 +23,7 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
                 3, "us", &["us".into(), "de".into()], ClockFormat::TwentyFour);
             for (element, x, y, w) in &layout.elements {
                 // Text regions have measured widths; this row concerns icon buttons.
-                if matches!(element, Element::CentreTitle(_) | Element::DateTime(_) | Element::KeyboardLayout(_)) {
+                if matches!(element, Element::CentreTitle { .. } | Element::DateTime(_) | Element::KeyboardLayout(_)) {
                     continue;
                 }
                 let kind = BarLayout::kind_name(element);
@@ -50,8 +50,8 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
                     }
                 }
                 assert!(element_at(&layout.elements, *x, 14.0).is_some_and(|e| std::ptr::eq(e, element)));
-                // BL4395: BAR_HEIGHT changed from 28 to 36; bottom edge exclusion moves accordingly.
-                for (px, py) in [(x - 0.01, 14.0), (x + w, 14.0), (*x, -0.01), (*x, 36.0)] {
+                // BL9365: BAR_HEIGHT changed from 36 to 28; bottom edge exclusion moves accordingly.
+                for (px, py) in [(x - 0.01, 14.0), (x + w, 14.0), (*x, -0.01), (*x, 28.0)] {
                     assert!(!element_at(&layout.elements, px, py).is_some_and(|e| std::ptr::eq(e, element)),
                         "{kind} must exclude outside/upper edges ({px}, {py})");
                 }

@@ -15,6 +15,7 @@ fn output_only() -> SoundState {
         inputs: vec![SoundDevice { id: "48".into(), name: CARD.into(), is_default: false, direction: SoundDirection::Input , latency_ms: 0, sample_rate: 0, port_type: crate::sound::PortType::Unknown}],
         input_level: 70,
         app_volumes: Vec::<AppVolume>::new(),
+    discovering: false,
     }
 }
 

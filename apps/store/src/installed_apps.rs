@@ -203,9 +203,18 @@ pub fn parse_apt_upgradable(out: &str) -> Vec<AptUpdate> {
 }
 
 /// Run `apt list --upgradable` (C locale) and parse it; None if apt could not be run.
+/// BL9366 (reopened): tests must never spawn apt — return None in test builds
+/// to prevent orphan child processes that exhaust system resources.
 pub fn apt_upgradable() -> Option<Vec<AptUpdate>> {
-    let o = std::process::Command::new("apt").args(["list", "--upgradable"]).env("LC_ALL", "C").output().ok()?;
-    o.status.success().then(|| parse_apt_upgradable(&String::from_utf8_lossy(&o.stdout)))
+    #[cfg(test)]
+    {
+        return None;
+    }
+    #[cfg(not(test))]
+    {
+        let o = std::process::Command::new("apt").args(["list", "--upgradable"]).env("LC_ALL", "C").output().ok()?;
+        o.status.success().then(|| parse_apt_upgradable(&String::from_utf8_lossy(&o.stdout)))
+    }
 }
 
 // ── Search results (Discover tab) and Updates tab geometry, shared by drawing and clicks ──

@@ -218,7 +218,10 @@ fn bl5319_inter_section_spacing_uses_calendar_gap() {
     // which would be exceeded if 12 px gaps were used with all sections.
     // BL5580: the "< 500" guess did not hold (554 with 2 clocks and 2 events), so the test states the height: the fixed six-row grid block
     // plus the two sections at the 8 px CALENDAR_SECTION_GAP, then the settings link and PAD; the generic 12 px gap would add 8 px per section.
-    let base = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0 + 6.0 * pd::CAL_ROW_H + pd::SPACE_STEP + pd::CAL_DATE_LINE_H;
+    // BL9156: calendar_height now includes quick-event row (8 px gutter + 36 px
+    // capsule) below the grid, so the base must account for it.
+    let base = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0 + 6.0 * pd::CAL_ROW_H + pd::SPACE_STEP + pd::CAL_DATE_LINE_H
+        + pd::CAL_QUICK_EVENT_GUTTER + pd::CAL_QUICK_EVENT_ROW_H;
     let sections = |gap: f32| 2.0 * gap + 2.0 * 20.0 + 22.0 * 2.0 + 22.0 * 2.0;
     let height = |gap: f32| (base + sections(gap) + pd::SECTION_GAP + pd::SETTINGS_LINK_H + pd::PAD).ceil() as u32;
     assert_eq!(h, height(pd::CALENDAR_SECTION_GAP), "BL5319: calendar height {h} must be the 8 px-gap height");
@@ -668,9 +671,12 @@ fn bl5605_calendar_sections_have_distinct_spacing_and_consistent_action() {
         if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
     }
     let fn_body = &after[..fn_end];
-    assert!(fn_body.contains("glass_action_pill"),
-        "BL5605: draw_open_calendar must use glass_action_pill for \
-         consistent action treatment with settings footers");
+    // BL9185: draw_open_calendar now uses card material frost (fill_rounded_rect
+    // with surface_elevated tint + SHELL_CARD_ALPHA) and rim α 0.08 per
+    // card-glass §1.1, replacing the previous glass_action_pill.
+    assert!(fn_body.contains("fill_rounded_rect") && fn_body.contains("ring_rounded_rect"),
+        "BL5605/BL9185: draw_open_calendar must use card frost (fill_rounded_rect + ring_rounded_rect) \
+         for consistent glass pill treatment with settings footers");
 }
 
 /// BL5605 fixes VERIFY FAIL: "Cited commit retains analog clock and old
@@ -989,4 +995,295 @@ fn bl9155_cc_tile_divider_at_60_percent_with_alpha_008() {
             "BL9155: no divider expected at x={wx} (pixel={wp_lum}, neighbour={wn_lum})"
         );
     }
+}
+
+/// BL9183 (astra40/control-center-capsules): CC tiles use full capsule
+/// geometry (radius = height/2) with control_centre material tint and
+/// 1 px rim at α 0.10. This test verifies rim continuity by scanning
+/// the tile perimeter for rim pixels and confirming no gap exceeds 2 px.
+#[test]
+fn bl9183_cc_tile_capsule_rim_continuous_no_gaps_over_2px() {
+    use tiny_skia::Pixmap;
+    let theme = sankasi_ui::theme::Theme::dark();
+    let scale = 1.0_f32;
+    // Standard CC tile: 160×60 px → capsule radius = 30 px.
+    let tile_w = 160.0_f32;
+    let tile_h = 60.0_f32;
+    let r = crate::control_center::Row2 { x: 10.0, y: 10.0, w: tile_w, h: tile_h };
+    let pw = (r.x + tile_w + 10.0) as u32;
+    let ph = (r.y + tile_h + 10.0) as u32;
+    let mut pm = Pixmap::new(pw, ph).unwrap();
+    pm.fill(tiny_skia::Color::from_rgba8(20, 20, 20, 255));
+
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let hover = theme.token("hover").unwrap_or(theme.hover);
+    let fg = theme.fg;
+    // Draw an Off-state tile via the shipped draw_cc_tile_bg path.
+    crate::draw::draw_cc_tile_bg(&mut pm, &r, crate::control_center::TileState::Off, false, accent, hover, fg, scale);
+
+    // Scan the top edge of the capsule for rim pixels. The rim is drawn
+    // by ring_rounded_rect at α 0.10 over the glass fill, producing pixels
+    // slightly brighter than the fill. We check that along the top arc
+    // (y = r.y, x from r.x+tile_r to r.x+tile_w-tile_r), every column
+    // has at least one rim-brightened pixel within 3 px of the edge,
+    // ensuring no gap > 2 px.
+    let bg_lum = 20u32 * 3; // background luminance [20,20,20]
+    let tile_r = (tile_h / 2.0).min(tile_w / 2.0);
+    let straight_start = (r.x + tile_r) as u32;
+    let straight_end = (r.x + tile_w - tile_r) as u32;
+    let top_y = r.y as u32;
+
+    let mut max_gap = 0u32;
+    let mut consecutive_no_rim = 0u32;
+    for x in straight_start..=straight_end {
+        let mut found_rim = false;
+        // Check 4 pixels downward from the top edge for rim brightening.
+        for dy in 0..4u32 {
+            if let Some(c) = pm.pixel(x, top_y + dy) {
+                let lum = c.red() as u32 + c.green() as u32 + c.blue() as u32;
+                // Rim at α 0.10 over dark fill produces ~10-30 luminance above bg.
+                if lum > bg_lum + 8 {
+                    found_rim = true;
+                    break;
+                }
+            }
+        }
+        if found_rim {
+            consecutive_no_rim = 0;
+        } else {
+            consecutive_no_rim += 1;
+            max_gap = max_gap.max(consecutive_no_rim);
+        }
+    }
+    assert!(
+        max_gap <= 2,
+        "BL9183: CC tile rim must have no gaps > 2 px along top edge, got max_gap={max_gap}"
+    );
+
+    // Also verify the capsule radius is height/2 (full pill shape).
+    assert!(
+        (tile_r - tile_h / 2.0).abs() < f32::EPSILON,
+        "BL9183: tile radius must equal height/2 for full capsule, got r={tile_r} h/2={}", tile_h / 2.0
+    );
+}
+
+/// BL5319 (defect/43-motion-popover-open): Add event capsule text is
+/// vertically centred — "+" glyph and placeholder use (row_h - line_h) / 2
+/// offset instead of hardcoded y+7/y+9 which caused low-sitting text.
+#[test]
+fn bl5319_add_event_text_vertically_centred() {
+    let src = include_str!("calendar_panel.rs");
+    let fn_start = src.find("fn draw_quick_event_row(")
+        .expect("draw_quick_event_row must exist");
+    let after = &src[fn_start..];
+    let mut depth = 0i32;
+    let mut fn_end = 0;
+    for (i, ch) in after.char_indices() {
+        if ch == '{' { depth += 1; }
+        if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+    }
+    let fn_body = &after[..fn_end];
+    assert!(fn_body.contains("(row_h - 22.0) / 2.0"),
+        "BL5319: plus glyph must use (row_h - 22) / 2 for vertical centering");
+    assert!(fn_body.contains("(row_h - 18.0) / 2.0"),
+        "BL5319: placeholder text must use (row_h - 18) / 2 for vertical centering");
+}
+
+/// BL5319: calendar section gap hairline uses 0.5 alpha (strengthened from
+/// 0.3) so time/calendar groups read as visually connected rather than
+/// disconnected floating sections.
+#[test]
+fn bl5319_section_gap_hairline_alpha_is_0_5() {
+    let src = include_str!("draw.rs");
+    let fn_start = src.find("fn draw_calendar_section_gap(")
+        .expect("draw_calendar_section_gap must exist");
+    let after = &src[fn_start..];
+    let mut depth = 0i32;
+    let mut fn_end = 0;
+    for (i, ch) in after.char_indices() {
+        if ch == '{' { depth += 1; }
+        if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+    }
+    let fn_body = &after[..fn_end];
+    assert!(fn_body.contains("0.5"),
+        "BL5319: section gap hairline must use 0.5 alpha for visual connectivity");
+}
+
+/// BL5319 (defect/43-motion-popover-open): popup_frame must gate the animation
+/// timer start on the `configured` flag so the 140 ms open motion does not
+/// elapse before the popup surface receives its first Wayland configure.
+/// Without this gate, tick_popup() calls popup_frame() every 16 ms immediately
+/// after toggle_popup(), resetting opened_at on the first call — by the time
+/// the configure arrives (>140 ms later on busy compositors), endpoint_painted
+/// is already true, popup_animating() returns false, and no redraw ever shows
+/// the popover (the defect: "Launcher remains visible; intended popover absent").
+#[test]
+fn bl5319_popup_frame_gates_animation_on_configured_flag() {
+    let src = include_str!("popup.rs");
+    // The popup_frame signature must accept a `configured: bool` parameter.
+    assert!(
+        src.contains("pub fn popup_frame(&mut self, configured: bool)"),
+        "BL5319: popup_frame must accept configured: bool parameter"
+    );
+    // The opening_started reset must be gated on `configured`.
+    let marker = src.find("!p.opening_started && configured")
+        .expect("BL5319: opening_started reset must be gated on configured flag");
+    // Verify the gate is in the right context (inside popup_frame, checking closing_since.is_none()).
+    let before = &src[marker.saturating_sub(200)..marker];
+    assert!(
+        before.contains("closing_since.is_none()"),
+        "BL5319: configured gate must be alongside closing_since check in popup_frame"
+    );
+}
+
+/// BL5319: draw.rs must pass popup_configured to popup_frame() so the main
+/// render path respects the configure gate.
+#[test]
+fn bl5319_draw_passes_configured_to_popup_frame() {
+    let src = include_str!("draw.rs");
+    assert!(
+        src.contains("state.popup_frame(state.popup_configured)"),
+        "BL5319: draw.rs must pass state.popup_configured to popup_frame()"
+    );
+}
+
+/// BL5319: close_popup must pass popup_configured to popup_frame() so the
+/// close path also respects the configure gate.
+#[test]
+fn bl5319_close_popup_passes_configured_to_popup_frame() {
+    let src = include_str!("popup.rs");
+    // Find the close_popup function and verify it passes configured to popup_frame.
+    let close_fn = src.find("pub fn close_popup(")
+        .expect("BL5319: close_popup must exist");
+    let block = &src[close_fn..close_fn + 800];
+    assert!(
+        block.contains("self.popup_frame(configured)"),
+        "BL5319: close_popup must pass configured to popup_frame()"
+    );
+}
+
+/// BL5320 (defect/43-motion-popover-open-settled): the calendar popover
+/// enclosure must read as a distinct luminous glass endpoint, not a smoky
+/// uniform perimeter. This test renders via the shipped draw_popup_chrome_for
+/// + draw_levels path and verifies:
+/// (1) rim pixels at the panel perimeter are bright enough to establish a
+///     visible glass edge (≥20 luminance above interior fill);
+/// (2) the bottom shadow band is darker than adjacent interior, proving
+///     directional depth rather than uniform tint;
+/// (3) the overall surface modifies >60% of backdrop pixels so the popover
+///     is unmistakably distinct from the desktop behind it.
+#[test]
+fn bl5320_calendar_popover_enclosure_is_distinct_glass_endpoint() {
+    use tiny_skia::Pixmap;
+    use chrono::NaiveDate;
+
+    let theme = sankasi_ui::theme::Theme::dark();
+    let scale = 1.0_f32;
+    let kind = crate::popup::PopupKind::Calendar;
+    let pw = kind.width() as f32;
+    let content = pd::PopupContent {
+        cal_weeks: 6,
+        cal_clocks: 2,
+        cal_events: 2,
+        cal_action: true,
+        ..Default::default()
+    };
+    let h = pd::calendar_height(&content);
+    let buf_w = kind.width();
+    let buf_h = h;
+    let mut pm = Pixmap::new(buf_w, buf_h).unwrap();
+
+    // Paint a bright checkered backdrop so glass transparency is measurable.
+    for y in 0..buf_h {
+        for x in 0..buf_w {
+            let checker = ((x / 32) + (y / 32)) % 2;
+            let c: [u8; 4] = if checker == 0 {
+                [200, 180, 160, 255]
+            } else {
+                [60, 50, 40, 255]
+            };
+            let idx = (y * buf_w + x) as usize * 4;
+            pm.data_mut()[idx..idx + 4].copy_from_slice(&c);
+        }
+    }
+    let backdrop_saved: Vec<u8> = pm.data().to_vec();
+
+    // Render glass chrome via the shipped path.
+    crate::draw::draw_popup_chrome_for(&mut pm, &theme, kind.radius(), scale, "calendar");
+
+    // Render calendar body via the shipped draw_levels path.
+    let mut text = crate::text::TextRenderer::new(13.0);
+    let now = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+    calendar_panel::draw_levels(
+        &mut pm, &mut text, pw, now, 0, None, &theme,
+        &[], &[], [0.0, 0.0], scale,
+    );
+
+    let data = pm.data();
+    let stride = buf_w as usize * 4;
+
+    // (1) RIM VISIBILITY: scan the top edge for bright rim pixels.
+    // The strengthened rim_light (0.468 dark) should produce pixels ≥20
+    // luminance above the interior fill average.
+    let interior_y = 30u32;
+    let mut interior_lum_sum = 0u64;
+    let mut interior_count = 0u64;
+    for x in 40..(buf_w - 40) {
+        let idx = interior_y as usize * stride + x as usize * 4;
+        interior_lum_sum += data[idx] as u64 + data[idx+1] as u64 + data[idx+2] as u64;
+        interior_count += 1;
+    }
+    let interior_avg = interior_lum_sum / interior_count.max(1);
+
+    let rim_y = 2u32;
+    let mut rim_bright = 0u32;
+    for x in 20..(buf_w - 20) {
+        let idx = rim_y as usize * stride + x as usize * 4;
+        let lum = data[idx] as u64 + data[idx+1] as u64 + data[idx+2] as u64;
+        if lum >= interior_avg + 20 {
+            rim_bright += 1;
+        }
+    }
+    assert!(rim_bright > 100,
+        "BL5320 VERIFY FAIL: calendar popover rim must have >100 bright \
+         pixels along top edge (got {}); enclosure reads as smoky uniform \
+         perimeter without visible glass edge", rim_bright);
+
+    // (2) BOTTOM SHADOW: the bottom 8px band must be darker than the
+    // interior, proving directional depth cue.
+    let bottom_band_start = buf_h.saturating_sub(8);
+    let mut bottom_lum_sum = 0u64;
+    let mut bottom_count = 0u64;
+    for y in bottom_band_start..buf_h {
+        for x in 40..(buf_w - 40) {
+            let idx = y as usize * stride + x as usize * 4;
+            bottom_lum_sum += data[idx] as u64 + data[idx+1] as u64 + data[idx+2] as u64;
+            bottom_count += 1;
+        }
+    }
+    let bottom_avg = bottom_lum_sum / bottom_count.max(1);
+    assert!(bottom_avg < interior_avg,
+        "BL5320 VERIFY FAIL: bottom shadow band (avg {}) must be darker \
+         than interior (avg {}); popover lacks directional depth cue",
+        bottom_avg, interior_avg);
+
+    // (3) SURFACE DISTINCTNESS: >60% of interior pixels must differ from
+    // the saved backdrop, proving the popover is unmistakably present.
+    let inset = 20u32;
+    let mut differs = 0u32;
+    let mut total = 0u32;
+    for y in inset..(buf_h - inset) {
+        for x in inset..(buf_w - inset) {
+            total += 1;
+            let idx = y as usize * stride + x as usize * 4;
+            if data[idx..idx + 4] != backdrop_saved[idx..idx + 4] {
+                differs += 1;
+            }
+        }
+    }
+    let ratio = differs as f64 / total.max(1) as f64;
+    assert!(ratio > 0.60,
+        "BL5320 VERIFY FAIL: calendar popover must modify >60% of interior \
+         backdrop pixels ({:.1}% differ); surface not visually distinct \
+         from desktop in settled captures", ratio * 100.0);
 }

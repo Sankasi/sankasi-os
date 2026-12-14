@@ -29,27 +29,31 @@ fn bl5320_draw_date_time_checks_datetime_hover_for_active_state() {
     );
 }
 
-/// BL5320: draw_date_time must render white text ([255, 255, 255]) when active.
+/// BL5320: draw_date_time must render accent_fg text when active (the token
+/// resolves to white [255, 255, 255] in both dark and light themes).
 #[test]
-fn bl5320_draw_date_time_uses_white_text_when_active() {
+fn bl5320_draw_date_time_uses_accent_fg_when_active() {
     let src = include_str!("draw.rs");
     let fn_start = src.find("fn draw_date_time(").expect("draw_date_time must exist");
     let fn_body = &src[fn_start..fn_start + 2000];
     assert!(
-        fn_body.contains("[255, 255, 255]"),
-        "BL5320: draw_date_time must use white [255, 255, 255] for active emphasis"
+        fn_body.contains("accent_fg"),
+        "BL5320: draw_date_time must use accent_fg token for active emphasis"
     );
 }
 
-/// BL5320: draw_date_time must render a white ring (ring_rounded_rect) when active.
+/// BL5320: draw_date_time must render a luminous rim (bar_capsule_edge) when
+/// active, providing capsule definition against the bar backdrop.
 #[test]
-fn bl5320_draw_date_time_draws_white_ring_when_active() {
+fn bl5320_draw_date_time_draws_rim_when_active() {
     let src = include_str!("draw.rs");
     let fn_start = src.find("fn draw_date_time(").expect("draw_date_time must exist");
-    let fn_body = &src[fn_start..fn_start + 2000];
+    let fn_body = &src[fn_start..fn_start + 3000];
+    // BL9475 replaced bar_capsule_edge with ring_rounded_rect + [0,0,0] at 0.18α
+    // for the active white capsule rim; verify the shipped rim drawing exists.
     assert!(
         fn_body.contains("ring_rounded_rect") && fn_body.contains("if active"),
-        "BL5320: draw_date_time must draw a white ring via ring_rounded_rect when active"
+        "BL5320: draw_date_time must draw a rim via ring_rounded_rect when active"
     );
 }
 /// BL5320: the draw_popup chrome dispatch must use the "calendar" material for
@@ -139,3 +143,4 @@ fn bl5320_calendar_popover_renders_visible_content_via_shipped_path() {
          popover endpoint is demonstrated — not absent as the defect reported",
         bg_match_count);
 }
+

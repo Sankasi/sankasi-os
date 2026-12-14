@@ -460,10 +460,12 @@ impl LogsUi {
         let muted = tok(theme, "text_muted");
         let hover_c = tok(theme, "hover");
         let accent = tok(theme, "accent");
-        fill(buf, (0, 0, w, h), surface);
-        // BL4940 (Liquid Glass): the toolbar band carries the shared rim light over the
-        // glass window; strength 0.35 keeps text bands readable.
-        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, TOOLBAR_H, 0.0, 0.35);
+        // BL9336: clear the window with transparent black so vibrancy glass shows through;
+        // the compositor's MATERIAL_CHROME and MATERIAL_BODY regions provide the backdrop.
+        fill(buf, (0, 0, w, h), [0, 0, 0]);
+        // BL9336 (pc5/logs-viewer-glass): toolbar rim_light at 0.45 α white per
+        // depth-text-glass §4.5 for bright luminous chrome treatment.
+        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, TOOLBAR_H, 0.0, 0.45);
         let view = self.model.view();
         let hovered = |s: &Option<String>, id: &str| s.as_deref() == Some(id);
         // ---- the toolbar ------------------------------------------------------------------------------------------------------

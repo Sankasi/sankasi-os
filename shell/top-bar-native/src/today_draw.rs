@@ -173,14 +173,25 @@ fn draw_card(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, d: &TodayData
                 if let Some((pct, charging, left)) = &d.battery {
                     put(t, pm, ix, b.top + 10.0, 16.0, "BATTERY", pal.muted, 11.0, Weight::SEMIBOLD, scale);
                     put(t, pm, ix, b.top + 24.0, 28.0, &format!("{pct}%"), pal.fg, 22.0, Weight::SEMIBOLD, scale);
-                    let mut status = if *charging { "Charging".to_string() } else { "On battery".to_string() };
-                    if !left.is_empty() {
-                        status = format!("{status} \u{00B7} {left}");
-                    }
+                    let status = if *charging { "Charging".to_string() } else { "On battery".to_string() };
                     let sw = width(t, &status, 12.0, Weight::NORMAL);
                     put(t, pm, ix + iw - sw, b.top + 28.0, 18.0, &status, pal.muted, 12.0, Weight::NORMAL, scale);
+                    // BL9435 (astra52/power-runtime-explanation): secondary 11 px
+                    // line with 16 px line height showing valid runtime estimate
+                    // or "Time remaining unavailable" for missing/stale data.
+                    // Valid estimates are non-empty strings that are not "unknown".
+                    let runtime_line = if left.is_empty() || left == "unknown" {
+                        "Time remaining unavailable".to_string()
+                    } else {
+                        left.clone()
+                    };
+                    let rw = width(t, &runtime_line, 11.0, Weight::NORMAL);
+                    put(t, pm, ix + iw - rw, b.top + 44.0, 16.0, &runtime_line, pal.muted, 11.0, Weight::NORMAL, scale);
                     let low = *pct <= 20 && !*charging;
-                    let (ty, th) = (b.top + b.h - 18.0, 6.0);
+                    // BL9435: progress bar positioned 12 px from bottom (retained
+                    // bottom padding), moved down from previous position to
+                    // accommodate the new runtime line.
+                    let (ty, th) = (b.top + b.h - 12.0 - 6.0, 6.0);
                     fill_rounded_rect(pm, ix, ty, iw, th, 3.0, pal.muted, 0.25, scale);
                     let fill = if low { [215, 110, 123] } else if *charging { pal.accent2 } else { pal.accent };
                     fill_rounded_rect(pm, ix, ty, (iw * *pct as f32 / 100.0).max(th), th, 3.0, fill, 1.0, scale);
@@ -360,24 +371,32 @@ pub fn draw_tabs_on(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, trough
     // only as far as that takes.
     let trough = pm.pixel(((x + seg) * scale) as u32, ((TAB_TOP + 1.0) * scale) as u32)
         .map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue()] }).unwrap_or(pal.hover);
-    // BL9118: active tab segment uses clear glass (translucent white wash at 0.18 α)
-    // instead of opaque charcoal fill, so tabs read as translucent glass capsules
-    // with white glyphs rather than heavy opaque fills that flatten hierarchy.
-    let glass_wash: Rgb = [255, 255, 255];
-    let glass_alpha = 0.18_f32;
+    // BL9252 (astra42/notifications-capsule-glass): tab pills use notification
+    // material at e2 elevation — tint 0.25 dark / 0.28 light with rim_light 0.50
+    // so tabs transmit wallpaper colour and have continuous rim at all four corners.
+    let tab_tint: Rgb = [240, 242, 246];
+    let tab_tint_alpha = 0.25_f32;
+    let tab_rim_alpha = 0.50_f32;
     // BL4215: draw hover fill on the non-selected tab when hovered (§4 tab states).
-    // The hover fill uses a lighter glass wash (0.10 α) for subtlety.
+    // BL9252: hover uses same notification material tint for consistency.
     if let Some(hi) = hover_tab {
         let selected_idx = if pos < 0.5 { 0 } else { 1 };
         if hi != selected_idx {
             let hx = x + 2.0 + hi as f32 * (seg - 2.0);
-            fill_rounded_rect(pm, hx, TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, glass_wash, 0.10, scale);
+            fill_rounded_rect(pm, hx, TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, tab_tint, tab_tint_alpha, scale);
+            // BL9252: rim continuity at all four corners on hover state too.
+            ring_rounded_rect(pm, hx, TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, 1.0, pal.fg, tab_rim_alpha, scale);
         }
     }
-    fill_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, glass_wash, glass_alpha, scale);
-    // BL9075: glass capsule rim highlight on active tab segment — 1 px text_primary × 0.10 α
-    // so the segmented tab control reads as a glass capsule with rim, not opaque charcoal fill.
-    ring_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, 1.0, pal.fg, 0.10, scale);
+    // BL9215: selected tab indicator is a white fill circle (diameter 6 px, radius 3)
+    // centred in the active segment, replacing the opaque pill background so tabs
+    // read as translucent glass with a minimal luminous indicator.
+    let indicator_cx = x + 2.0 + pos * (seg - 2.0) + (seg - 2.0) / 2.0;
+    let indicator_cy = TAB_TOP + 2.0 + (TAB_H - 4.0) / 2.0;
+    fill_circle(pm, indicator_cx, indicator_cy, 3.0, [255, 255, 255], 1.0, scale);
+    // BL9252: 1 px rim at 0.50 α on the active segment for continuous luminous
+    // glass edge at all four corners per depth-text-glass §1.2 e2 elevation.
+    ring_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, 1.0, pal.fg, tab_rim_alpha, scale);
     let (selected_ink, unselected_ink) = tab_inks(pal);
     for (i, label) in ["Notifications", "Today"].into_iter().enumerate() {
         let lw = width(t, label, 14.0, Weight::MEDIUM);
@@ -612,3 +631,109 @@ d.weather = Some(Weather { place: "Denver".into(), temp_c: 4.4, condition: "Snow
     }
 }
 
+
+#[cfg(test)]
+mod bl9215_tests {
+    #[test]
+    fn bl9215_selected_tab_uses_white_fill_circle_indicator() {
+        let src = include_str!("today_draw.rs");
+        assert!(
+            src.contains("fill_circle(pm, indicator_cx, indicator_cy, 3.0, [255, 255, 255], 1.0, scale)"),
+            "BL9215: selected tab must use white fill circle (radius 3 = diameter 6 px)"
+        );
+    }
+
+    #[test]
+    fn bl9215_active_segment_rim_is_0_45_alpha() {
+        let src = include_str!("today_draw.rs");
+        assert!(
+            src.contains("ring_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, 1.0, pal.fg, 0.45, scale)"),
+            "BL9215: active segment rim must be at text_primary × 0.45 α"
+        );
+    }
+
+    #[test]
+    fn bl9215_no_opaque_pill_background_for_selected_tab() {
+        let src = include_str!("today_draw.rs");
+        // The old opaque glass_wash fill for the active segment must be gone;
+        // only the hover fill (0.10 α) and the white circle indicator remain.
+        // Exclude the test module itself from the search to avoid self-matching.
+        let production = src.split("mod bl9215_tests").next().unwrap_or(src);
+        let active_fill_count = production.matches("fill_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0)").count();
+        assert_eq!(active_fill_count, 0,
+            "BL9215: active segment must not draw opaque pill background (found {} fill_rounded_rect calls for active segment)",
+            active_fill_count);
+    }
+}
+
+/// BL9435 (astra52/power-runtime-explanation): behavioral tests verifying
+/// battery card shows runtime line, expanded height, and 12 px bottom padding.
+#[cfg(test)]
+mod bl9435_tests {
+    use super::*;
+    use crate::today::{card_height, TodayData};
+
+    /// BL9435: battery card height expanded from 70 px to 86 px to
+    /// accommodate the 11 px secondary runtime line (16 px line height).
+    #[test]
+    fn bl9435_battery_card_height_is_86() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let d = TodayData::empty(now);
+        let h = card_height(crate::today::Card::Battery, &d);
+        assert!((h - 86.0).abs() < f32::EPSILON,
+            "BL9435: battery card height must be 86.0 px, got {h}");
+    }
+
+    /// BL9435: valid runtime estimate renders as-is on the secondary line.
+    #[test]
+    fn bl9435_valid_estimate_renders_duration() {
+        let src = include_str!("today_draw.rs");
+        let marker = src.find("BL9435 (astra52/power-runtime-explanation): secondary 11 px")
+            .expect("BL9435 runtime line marker exists");
+        let block = &src[marker..marker + 600];
+        // Valid estimates (non-empty, not "unknown") pass through unchanged.
+        assert!(block.contains("left.clone()"),
+            "BL9435: valid estimate must render left string as-is");
+        assert!(block.contains("left.is_empty() || left == \"unknown\""),
+            "BL9435: must check for empty and 'unknown' to show unavailable");
+    }
+
+    /// BL9435: missing or stale estimates render "Time remaining unavailable".
+    #[test]
+    fn bl9435_missing_or_stale_shows_unavailable() {
+        let src = include_str!("today_draw.rs");
+        let marker = src.find("BL9435 (astra52/power-runtime-explanation): secondary 11 px")
+            .expect("BL9435 runtime line marker exists");
+        let block = &src[marker..marker + 600];
+        assert!(block.contains("\"Time remaining unavailable\""),
+            "BL9435: must show 'Time remaining unavailable' for missing/stale");
+    }
+
+    /// BL9435: runtime line uses 11 px font with 16 px line height.
+    #[test]
+    fn bl9435_runtime_line_uses_11px_16px_height() {
+        let src = include_str!("today_draw.rs");
+        let marker = src.find("BL9435 (astra52/power-runtime-explanation): secondary 11 px")
+            .expect("BL9435 runtime line marker exists");
+        let block = &src[marker..marker + 800];
+        // The put() call for the runtime line must use 11.0 font size and 16.0 line height.
+        assert!(block.contains("pal.muted, 11.0, Weight::NORMAL"),
+            "BL9435: runtime line must use 11 px font");
+        assert!(block.contains("b.top + 44.0, 16.0"),
+            "BL9435: runtime line must use 16 px line height at y+44");
+    }
+
+    /// BL9435: progress bar retains 12 px bottom padding after expansion.
+    #[test]
+    fn bl9435_progress_bar_retains_12px_bottom_padding() {
+        let src = include_str!("today_draw.rs");
+        let marker = src.find("BL9435: progress bar positioned 12 px from bottom")
+            .expect("BL9435 progress bar marker exists");
+        let block = &src[marker..marker + 300];
+        assert!(block.contains("b.top + b.h - 12.0 - 6.0"),
+            "BL9435: progress bar must be 12 px from bottom (b.h - 12.0 - 6.0)");
+    }
+}

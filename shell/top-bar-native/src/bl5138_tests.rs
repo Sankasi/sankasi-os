@@ -75,7 +75,7 @@ fn app_to_title_gap(layout: &crate::bar::BarLayout) -> Option<(f32, f32)> {
     let title_x = layout
         .elements
         .iter()
-        .find(|(e, ..)| matches!(e, crate::bar::Element::CentreTitle(_)))
+        .find(|(e, ..)| matches!(e, crate::bar::Element::CentreTitle { .. }))
         .map(|(_, x, ..)| *x)?;
     if title_x > last_app {
         Some((last_app, title_x))

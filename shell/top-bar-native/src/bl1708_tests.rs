@@ -26,7 +26,7 @@ fn render(theme: &sankasi_ui::theme::Theme, scale: f32, checks: [f32; 3], pointe
     let lay = crate::popover_data::power_layout(true, false);
     let mut pm = panel(theme, scale);
     let mut text = crate::text::TextRenderer::new(13.0);
-    draw_power_profiles(&mut pm, &mut text, theme, &lay, PAD, PW, checks, pointer, selected, kbd, &|_| RowFrame::default(), None, scale);
+    draw_power_profiles(&mut pm, &mut text, theme, &lay, PAD, PW, checks, pointer, selected, kbd, &|_| RowFrame::default(), None, scale, None, None);
     (pm, lay)
 }
 
@@ -165,7 +165,7 @@ fn clicking_a_profile_marks_it_pending_and_the_check_stays_until_the_service_con
         let lay = crate::popover_data::power_layout(true, false);
         let mut pm = panel(&theme, scale);
         let mut text = crate::text::TextRenderer::new(13.0);
-        draw_power_profiles(&mut pm, &mut text, &theme, &lay, PAD, PW, pending, None, 0, false, &|i| feedback.row(i, now, true), None, scale);
+        draw_power_profiles(&mut pm, &mut text, &theme, &lay, PAD, PW, pending, None, 0, false, &|i| feedback.row(i, now, true), None, scale, None, None);
         assert!(has_check(&pm, &lay, 1, scale, theme.panel) && !has_check(&pm, &lay, 0, scale, theme.panel));
     }
     assert_eq!(service_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(), "performance", "the power service received the change");
@@ -237,7 +237,7 @@ fn bl4041_the_balanced_check_is_8_px_after_its_label() {
 fn bl4041_the_off_saver_leaf_is_the_secondary_icon_colour_at_scale_2() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         let scale = 2.0_f32;
-        let mut leaf = Pixmap::new((200.0 * scale) as u32, (36.0 * scale) as u32).unwrap();
+        let mut leaf = Pixmap::new((200.0 * scale) as u32, (28.0 * scale) as u32).unwrap(); // BL9365: BAR_HEIGHT 36 → 28
         leaf.fill(Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
         draw_battery_saver_row(&mut leaf, &mut crate::text::TextRenderer::new(13.0), &theme, 0.0, 0.0, 200.0, false, false, false, scale);
         let secondary = theme.token("text_secondary").unwrap_or([160, 160, 160]);

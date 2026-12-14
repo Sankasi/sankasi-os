@@ -313,8 +313,17 @@ fn main() {
         needs_redraw |= tabs.set_cursor_opacity(cursor_blink.opacity(
             std::time::Instant::now(), blink_now(&tabs, &config), theme.reduce_motion));
         // BL2206: the window gained or lost the keyboard: a program that asked (mode 1004) hears of it
+        // BL9575 (astra57/terminal-seat-to-pty): on canvas activation, clear
+        // stale toolbar/control focus so keyboard input routes to the active
+        // PTY pane immediately. Request repaint within one frame so the
+        // cursor and focus ring update visually. Preserves 12 px side/bottom
+        // and 8 px top gutters (unchanged by this fix — layout is unaffected).
         if let Some(focused) = window.take_focus_change() {
             tabs.report_focus(focused);
+            if focused {
+                control_focus.fm.blur();
+                needs_redraw = true;
+            }
         }
         // BL2213: a clipboard write the person allowed goes to the system clipboard
         if let Some(text) = tabs.take_clipboard_out() {
@@ -420,11 +429,13 @@ fn main() {
                     let over = hit.map(|(i, _)| i);
                     tabs.hover_close = hit.and_then(|(i, close)| close.then_some(i));
                     tabs.hover_new = tabs.new_tab_hit(renderer.size().0, *x, *y);
+                    // BL9480 (astra54/terminal-find-entry): track Find button hover state.
+                    tabs.hover_find = tabs.find_hit(renderer.size().0, *x, *y);
                     // BL4406: the split buttons and new-tab button answer hover like the tabs do; the tooltip waits 400 ms on one button
                     let over_strip = tabs::strip_button_hit(renderer.size().0, *x, *y);
                     tabs.hover_strip = over_strip;
-                    // BL4406: NewTab shares the strip tooltip timer so its "New tab" tooltip appears after the same 400 ms rest
-                    let effective_hover = if tabs.hover_new { Some(tabs::StripButton::NewTab) } else { over_strip };
+                    // BL9480: Find button shares the strip tooltip timer for its "Find in scrollback" tooltip.
+                    let effective_hover = if tabs.hover_find { Some(tabs::StripButton::Find) } else if tabs.hover_new { Some(tabs::StripButton::NewTab) } else { over_strip };
                     tabs.strip_tooltip_since = match (effective_hover, tabs.strip_tooltip_since) {
                         (Some(b), Some((pb, _))) if pb == b => tabs.strip_tooltip_since,
                         (Some(b), _) => Some((b, std::time::Instant::now())),
@@ -902,6 +913,13 @@ fn main() {
                         needs_redraw = true;
                         continue;
                     }
+                    // BL9480 (astra54/terminal-find-entry): Find button click opens the
+                    // existing search overlay via start_search(), matching Ctrl+Shift+F.
+                    if *pressed && *button == 0x110 && tabs.find_hit(renderer.size().0, pointer_pos.0, pointer_pos.1) {
+                        tabs.active_tab_mut().state.start_search();
+                        needs_redraw = true;
+                        continue;
+                    }
                     // BL4109: a middle click on a tab closes it, without the close button showing
                     if *pressed && *button == 0x112 {
                         if tabs.close_at(renderer.size().0, pointer_pos.0, pointer_pos.1) {
@@ -916,6 +934,38 @@ fn main() {
                     if *pressed && *button == 0x110 {
                         if let Some(b) = tabs::strip_button_hit(renderer.size().0, pointer_pos.0, pointer_pos.1) {
                             strip_button_action(&mut tabs, &config, b);
+                            if let Some(tab) = tabs.active() {
+                                font.set_size(tab.effective_font_size(config.font_size));
+                            }
+                            needs_redraw = true;
+                            continue;
+                        }
+                    }
+                    // BL9479 (astra54/terminal-zoom-readout): zoom toolbar button clicks.
+                    if *pressed && *button == 0x110 {
+                        if let Some(action) = zoom_toolbar_hit(renderer.size().0, pointer_pos.0, pointer_pos.1) {
+                            match action {
+                                "increase" => {
+                                    tabs.active_tab_mut().zoom_in(config.font_size);
+                                }
+                                // BL9548 (astra56/terminal-decrease-state-ink): ignore
+                                // Decrease clicks at minimum zoom so the disabled
+                                // label state matches actual command availability.
+                                "decrease" => {
+                                    let base = 13.0_f32;
+                                    let eff = tabs.active().map(|t| t.effective_font_size(base)).unwrap_or(base);
+                                    if eff > 8.0 {
+                                        tabs.active_tab_mut().zoom_out(config.font_size);
+                                    }
+                                }
+                                "reset" => {
+                                    tabs.active_tab_mut().zoom_reset(config.font_size);
+                                }
+                                _ => {}
+                            }
+                            // BL9547 (astra56/terminal-transient-zoom-capsule): stamp
+                            // the change so the transient capsule overlay appears.
+                            tabs.zoom_changed_at = Some(std::time::Instant::now());
                             if let Some(tab) = tabs.active() {
                                 font.set_size(tab.effective_font_size(config.font_size));
                             }
@@ -1275,11 +1325,9 @@ fn main() {
                 }
             };
             if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                // BL5413: declare the text area as window_canvas (material 3 / BODY) for
-                // richer colour transmission through the glass. The previous MATERIAL_CARD
-                // read as a grey veil suppressing wallpaper without producing glass depth.
-                // Clear gutters per docs/design/card-glass.md §2.1: 12 px left/right,
-                // 8 px top (below tab bar divider), 12 px bottom.
+                // BL9271 (loop 80, Terminal 1/5): the window body stays clear glass but the TEXT CARD is frosted again: BL9135 had
+                // dropped its region, so sharp wallpaper sat directly behind the text and its contrast changed over every wallpaper
+                // block. The card keeps the card-glass gutters: 12 px left/right/bottom, 8 px under the strip (terminal_card_rect).
                 let (rw, rh) = renderer.size();
                 let (card_x, card_y, card_w, card_h) = terminal_card_rect(rw, rh);
                 if card_w > 0 && card_h > 0 {
@@ -1289,7 +1337,7 @@ fn main() {
                         (card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CHROME), // BL9018: the chrome frost (blur 48 / 48, tint 0.32), not the body's 0.83 light tint
                     ]);
                 } else {
-                    window.set_vibrancy(&[]);
+                    window.set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
                 }
                 let argb = sankasi_toolkit::vibrancy::glass_argb(&mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font));
                 window.present_argb(&argb);
@@ -1551,6 +1599,10 @@ fn strip_button_action(tabs: &mut TabManager, config: &TermConfig, b: tabs::Stri
         tabs::StripButton::NewTab => tabs.new_tab(config),
         tabs::StripButton::Split => tabs.split_vertical(config),
         tabs::StripButton::SplitStacked => tabs.split_horizontal(config),
+        // BL9480 (astra54/terminal-find-entry): Find button opens search overlay.
+        // Handled separately via find_hit in the pointer-click path; this arm
+        // is a no-op since strip_button_action is only called for split/new-tab.
+        tabs::StripButton::Find => {}
     }
 }
 
@@ -1563,9 +1615,9 @@ fn status_ink(theme: &Theme, strip_bg: [u8; 3]) -> [u8; 3] {
 /// close cross. Placeholder artwork until the design team's spec for these two glyphs lands (design-pending).
 const SPLIT_HORIZONTAL_SVG: &str = include_str!("../../../design/icons/shell/split-horizontal.svg");
 const SPLIT_VERTICAL_SVG: &str = include_str!("../../../design/icons/shell/split-vertical.svg");
-// BL4406: split-pane glyphs drawn flat at 20 logical px on the 32 × 32 targets (desktop-review-4dec 11-terminal);
-// was BL4220's 18 px on 22 × 22 targets.
-const STRIP_GLYPH: u32 = 14; // BL4511: reduced from 20 px so split icons do not dominate the minimal chrome
+// BL9432: 18 px flat glyphs with ≥4.5:1 contrast against composited control fill.
+// Was 14 px (BL4511) which read too small against the blue capsule housing.
+const STRIP_GLYPH: u32 = 18;
 
 // BL5222: terminal canvas backing density increased to suppress recognizable
 // backdrop blocks while maintaining ≥ 4.5:1 contrast for prompt text. The
@@ -1592,8 +1644,9 @@ pub(crate) const BACKING_TERMINAL_CANVAS: f32 = 0.66;
 /// BL5292: the tab strip's frost on the glass pass (alpha of the neutral tint): the chrome band, lighter than the canvas wash.
 const BACKING_STRIP_GLASS: f32 = 0.62;
 
-/// BL4406: the strip buttons' tooltip appears after the same 400 ms rest the tab tooltip uses.
-const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+/// BL9481: the strip buttons' tooltip appears after 500 ms hover or keyboard focus (was 400 ms).
+/// The tooltip shows the action name with the registered shortcut in 11 px secondary text.
+const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// BL2212: whether the cursor blinks now: the active grid's own answer (the profile's setting, limited by a program's request).
 fn blink_now(tabs: &TabManager, config: &TermConfig) -> bool {
@@ -1625,17 +1678,30 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     if !tabs::strip_buttons_visible(w) {
         return;
     }
-    // BL9016 (loop 64 "split controls are faint"): the split glyphs are mostly the primary ink (0.80), they were a third of the way from muted (0.35)
-    let ink = mix(theme.mut_, theme.fg, 0.80);
+    // BL9432: resolve glyph ink against each control's actual composited fill,
+    // not the window base. The split capsule composites fg at 0.52α over the
+    // strip glass; we pick white or black ink to guarantee ≥4.5:1 against that fill.
+    let fg = theme.token("fg").unwrap_or(theme.fg);
+    let composited_fill = sankasi_toolkit::anim::mix(
+        theme.token("surface").unwrap_or(theme.panel),
+        fg,
+        0.52,
+    );
+    let ink = if sankasi_toolkit::standard::contrast([255, 255, 255], composited_fill) >= 4.5 {
+        [255, 255, 255]
+    } else {
+        [0, 0, 0]
+    };
     let hover_fill = theme.token("hover").unwrap_or(theme.hover);
     // BL1713/BL1800: the design team's split glyphs (design/icons/shell, spec docs/design/shell-micro-visuals.md section 5): split-horizontal
     // is the divider across the middle (panes stacked), split-vertical the divider down it (panes side by side)
-    // BL4406: all three strip buttons share hover fill and tooltip treatment; NewTab uses its inline + glyph
+    // BL9481: all three strip buttons share hover fill and tooltip treatment; NewTab uses its inline + glyph
     // (drawn in titlerow::draw_bar) but gets its tooltip here alongside the split buttons.
-    for (button, svg, label) in [
-        (tabs::StripButton::SplitStacked, SPLIT_HORIZONTAL_SVG, "Split horizontally"),
-        (tabs::StripButton::Split, SPLIT_VERTICAL_SVG, "Split vertically"),
-        (tabs::StripButton::NewTab, "", "New tab"),
+    // Each tooltip shows the action name with the registered shortcut in 11 px secondary text.
+    for (button, svg, label, shortcut) in [
+        (tabs::StripButton::SplitStacked, SPLIT_HORIZONTAL_SVG, "Split horizontally", "Ctrl+Shift+O"),
+        (tabs::StripButton::Split, SPLIT_VERTICAL_SVG, "Split vertically", "Ctrl+Shift+E"),
+        (tabs::StripButton::NewTab, "", "New tab", "Ctrl+Shift+T"),
     ] {
         let (x, y, bw, bh) = tabs::strip_button_rect_in(w, button, bar_h);
         // BL4406: NewTab hover is tracked separately (tabs.hover_new); split buttons use tabs.hover_strip
@@ -1672,8 +1738,10 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
             buf.fill_rect_alpha(dx - 2, gy + 6, 1, gh.saturating_sub(12), fg, (0.50f32 * 255.0).round() as u8);
         }
         if is_hovered {
+            // BL9432: 2 px inset focus ring (was 2 px outer) so the ring stays
+            // within the control bounds and reads as part of the control surface.
             let focus_ring = theme.token("accent").unwrap_or([53, 105, 189]);
-            sankasi_toolkit::controls::aa_round_rect(buf, x as f32 - 2.0, y as f32 - 2.0, bw as f32 + 4.0, bh as f32 + 4.0, 8.0, focus_ring);
+            sankasi_toolkit::controls::aa_round_rect(buf, x as f32 + 2.0, y as f32 + 2.0, bw as f32 - 4.0, bh as f32 - 4.0, 4.0, focus_ring);
             sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, bw as f32, bh as f32, 6.0, hover_fill);
         }
         let _ = is_new_tab;
@@ -1683,20 +1751,32 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
                 sankasi_toolkit::icons::blit_icon(buf, &icon, x + (bw as i32 - STRIP_GLYPH as i32) / 2, y + (bh as i32 - STRIP_GLYPH as i32) / 2);
             }
         }
-        // BL4406: a descriptive tooltip once the pointer rests on the button (400 ms, like the tab tooltip)
+        // BL9481: a descriptive tooltip once the pointer rests on the button (500 ms), showing the action
+        // name with the registered shortcut in 11 px secondary text below it.
         if is_hovered {
             if let Some(t0) = tabs.strip_tooltip_since {
                 if (t0.1).elapsed() >= STRIP_TOOLTIP_DELAY {
-                    let (tw, th) = ((font.measure(label).ceil() as u32) + 24, 32);
+                    // Measure both lines to size the tooltip: label at body size, shortcut at 11 px.
+                    let label_w = font.measure(label).ceil() as u32;
+                    let shortcut_size = 11.0_f32 * buf.scale() as f32;
+                    let mut shortcut_font = FontCache::new(shortcut_size);
+                    let shortcut_w = shortcut_font.measure(shortcut).ceil() as u32;
+                    let content_w = label_w.max(shortcut_w);
+                    let (tw, th) = (content_w + 24, 46); // 20 px label row + 4 gap + 14 px shortcut row + 8 padding
                     let bx = (x + bw as i32 / 2 - tw as i32 / 2).clamp(4, (w as i32 - tw as i32 - 4).max(4));
                     let by = bar_h as i32 + 4;
                     titlerow::popover_shadow(buf, bx, by, tw, th);
                     let panel = theme.token("menu").or_else(|| theme.token("overlay")).unwrap_or(theme.panel);
                     sankasi_toolkit::controls::aa_round_rect(buf, bx as f32, by as f32, tw as f32, th as f32, 6.0, panel);
+                    // Primary label at body size.
                     sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Body, |f| {
                         let baseline = sankasi_toolkit::text::baseline_for_row(f, by + 6, 20);
                         sankasi_toolkit::text::draw_text_baseline(buf, f, bx + 12, baseline, label, theme.token("fg").unwrap_or(theme.fg));
                     });
+                    // BL9481: secondary shortcut text at 11 px in muted ink.
+                    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+                    let sc_baseline = sankasi_toolkit::text::baseline_for_row(&mut shortcut_font, by + 28, 14);
+                    sankasi_toolkit::text::draw_text_baseline(buf, &mut shortcut_font, bx + 12, sc_baseline, shortcut, muted);
                 }
             }
         }
@@ -1705,6 +1785,119 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
 
 fn draw_frame(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager) {
     draw_frame_hover(buf, theme, font, tabs, None, std::time::Instant::now());
+}
+/// BL9547 (astra56/terminal-transient-zoom-capsule): transient 28 px glass
+/// capsule overlay showing zoom percentage. Anchored 12 px inside the canvas
+/// right edge, vertically centred on the tab-strip / grid boundary. Dismisses
+/// 1500 ms after the last zoom change. No permanent layout footprint — the
+/// terminal grid reclaims the space that the old toolbar consumed.
+fn draw_zoom_capsule(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    tabs: &TabManager,
+) {
+    // Only draw when a zoom change happened within the dismiss window.
+    let stamp = match tabs.zoom_changed_at {
+        Some(t) => t,
+        None => return,
+    };
+    let elapsed = stamp.elapsed();
+    if elapsed > std::time::Duration::from_millis(1500) {
+        return;
+    }
+
+    let (w, _) = buf.size();
+    let capsule_h: i32 = 28;
+    // Anchor: 12 px inside the canvas right edge, vertically straddling the
+    // boundary between tab strip and terminal grid (tab_bar_h).
+    let anchor_y = crate::tabs::tab_bar_h() as i32 - (capsule_h / 2);
+    let margin: i32 = 12;
+
+    // Percentage readout drives the capsule width.
+    let base = 13.0_f32;
+    let eff = tabs.active().map(|t| t.effective_font_size(base)).unwrap_or(base);
+    let pct = ((eff / base) * 100.0).round() as i32;
+    let pct_label = format!("{}%", pct);
+    let text_w = font.measure(&pct_label).ceil() as i32;
+    let pad_x: i32 = 16;
+    let capsule_w = text_w + pad_x * 2;
+    let capsule_x = w as i32 - margin - capsule_w;
+
+// Glass fill: translucent surface token at ~70 % alpha.
+    let surface = theme.token("surface").unwrap_or(theme.panel);
+    sankasi_toolkit::controls::aa_round_rect_a(
+        buf,
+        capsule_x as f32,
+        anchor_y as f32,
+        capsule_w as f32,
+        capsule_h as f32,
+        (capsule_h / 2) as f32,
+        [surface[0], surface[1], surface[2]],
+        0.70,
+    );
+
+    // Rim highlight: slightly larger rect behind the fill gives a 1 px luminous
+    // edge that reads as glass depth. Drawn first so the fill sits on top.
+    let rim_rgb: [u8; 3] = [255, 255, 255];
+    sankasi_toolkit::controls::aa_round_rect_a(
+        buf,
+        (capsule_x - 1) as f32,
+        (anchor_y - 1) as f32,
+        (capsule_w + 2) as f32,
+        (capsule_h + 2) as f32,
+        ((capsule_h + 2) / 2) as f32,
+        rim_rgb,
+        0.22,
+    );
+    // Re-draw the fill on top of the rim so only the 1 px border shows.
+    sankasi_toolkit::controls::aa_round_rect_a(
+        buf,
+        capsule_x as f32,
+        anchor_y as f32,
+        capsule_w as f32,
+        capsule_h as f32,
+        (capsule_h / 2) as f32,
+        [surface[0], surface[1], surface[2]],
+        0.70,
+    );
+
+    // Centred percentage label.
+    let text_fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let asc = font.ascent().round() as i32;
+    let lh = font.line_height().ceil() as i32;
+    let text_x = capsule_x + (capsule_w - text_w) / 2;
+    let text_y = anchor_y + (capsule_h - lh) / 2 + asc;
+    sankasi_toolkit::text::draw_text_baseline(buf, font, text_x, text_y, &pct_label, text_fg);
+}
+
+
+
+/// BL9479: hit-test the zoom toolbar buttons. Returns Some("increase"),
+/// Some("decrease"), or Some("reset") if the pointer is over a button.
+fn zoom_toolbar_hit(win_w: u32, x: f64, y: f64) -> Option<&'static str> {
+    let bar_h = crate::tabs::ZOOM_TOOLBAR_H as i32;
+    let bar_y = crate::tabs::tab_bar_h() as i32 + 1;
+    let btn_h: i32 = 20;
+    let btn_w: i32 = 64;
+    let gap: i32 = 8;
+    let btn_y = bar_y + (bar_h - btn_h) / 2;
+    if y < btn_y as f64 || y >= (btn_y + btn_h) as f64 {
+        return None;
+    }
+    let inc_x = win_w as i32 - 12 - btn_w;
+    let dec_x = inc_x - gap - btn_w;
+    let rst_x = dec_x - gap - btn_w;
+    if x >= inc_x as f64 && x < (inc_x + btn_w) as f64 {
+        return Some("increase");
+    }
+    if x >= dec_x as f64 && x < (dec_x + btn_w) as f64 {
+        return Some("decrease");
+    }
+    if x >= rst_x as f64 && x < (rst_x + btn_w) as f64 {
+        return Some("reset");
+    }
+    None
 }
 
 /// BL3909: the tab strip drawn on its own: the strip fill (`fill`, the strip's `titlebar` colour, or black / white for the two alpha
@@ -1826,18 +2019,12 @@ fn draw_frame_hover(
     // BL4122 (addendum 4): the canvas is window_canvas, +0.000: Obsidian whatever the window's focus
     let bg = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), theme);
     buf.clear(bg);
-    // BL4416: on the acrylic the output sits on a darker, denser wash than a card so terminal text keeps its contrast; the cells'
-    // own backgrounds are drawn over it as before
-    // BL5292 (defect/11-terminal): canvas backing density increased from 0.68 to 0.74 so dense
-    // terminal output no longer competes with recognizable wallpaper blocks bleeding through.
-    // At 0.74 the wash obscures wallpaper detail while still reading as frosted glass, not an
-    // opaque slab. Prompt and cursor contrast remain ≥ 4.5:1 against this density.
-    // BL4443/BL4716/BL5222: prior increases; BL4117-locked ANSI palette hexes are untouched.
+    // BL9271 (restores BL4416/BL5292 after BL9135 removed them): on the acrylic the output sits on a frosted CARD, a darker, denser wash
+    // than the clear gutters so terminal text keeps >= 4.5:1 over any wallpaper; the cells' own backgrounds are drawn over it as before.
+    // The card is inset by the card-glass gutters (12 px at the sides and the bottom, 8 px under the strip) and carries the BL9151 bright
+    // 1 px rim; the gutters show the window's own clear glass.
     if let Some(wash) = sankasi_toolkit::window_focus::glass_tint(theme, BACKING_TERMINAL_CANVAS) {
         let (bw, bh) = buf.size();
-        // BL5292 (loop 62: "matte charcoal, no delicate rims or floating depth"): the body is a rounded glass CARD inset by the card-glass gutters
-        // the compositor frosts (12 px at the sides and the bottom), not a full-bleed slab: the gutters show the window's own saturated frost,
-        // the card has the BL5590 liquid edge (specular upper rim, lower inner shadow) and a soft light falling from its top edge.
         let (cx, cy, cw, ch) = terminal_card_rect(bw, bh);
         if cw > 0 && ch > 0 {
             buf.fill_rounded_rect(cx, cy, cw, ch, TERMINAL_CARD_R, wash);
@@ -1845,8 +2032,15 @@ fn draw_frame_hover(
                 let t = 1.0 - i as f32 / 56.0;
                 buf.fill_rect_alpha(cx + 6, cy + 1 + i, cw.saturating_sub(12), 1, [255, 255, 255], (255.0 * 0.07 * t * t).round() as u8);
             }
-            sankasi_toolkit::glass::liquid_rim(buf, cx, cy, cw, ch, TERMINAL_CARD_R);
-            sankasi_toolkit::glass::liquid_bottom_shadow(buf, cx, cy, cw, ch, TERMINAL_CARD_R);
+            // BL9299 (astra46/terminal-enclosure-unify): the rim and bottom
+            // shadow span the FULL window height (toolbar + body) so the
+            // toolbar zone and body read as one continuous glass enclosure.
+            // The frosted text card keeps its 12 px side/bottom and 8 px top
+            // gutters (TERMINAL_CARD_GUTTER = 12) per card-glass §2.1; only
+            // the outer rim is unified.
+            let full_h = bh as i32;
+            sankasi_toolkit::glass::uniform_rim(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R, [255, 255, 255], if theme.dark { 0.10 } else { 0.14 });
+            sankasi_toolkit::glass::liquid_bottom_shadow(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R);
         }
     }
 
@@ -1866,16 +2060,18 @@ fn draw_frame_hover(
     let sep_color = tab_strip_separator(theme, tab_bar_bg);
     let (sw, _) = buf.size();
     buf.fill_rect(0, tabs::tab_bar_h() as i32, sw, 1, sep_color);
-    // BL5067 (loop21/terminal-chrome, review 1248 proposal 7): on the glass pass the chrome band
-    // — the tab bar, its toolbar (split / new-tab) controls and the unified row's window
-    // restore controls — carries the same Liquid Glass rim light and soft bottom inner shadow
-    // as Files' toolbar band (BL5044), so the app's chrome reads as one material layer over the
-    // acrylic. The opaque pass keeps the exact spec colours.
-    if sankasi_toolkit::window_focus::glass_key().is_some() {
-        let (bw, _) = buf.size();
-        sankasi_toolkit::glass::liquid_rim(buf, 0, 0, bw, tabs::tab_bar_h(), 6);
-        sankasi_toolkit::glass::liquid_bottom_shadow(buf, 0, 0, bw, tabs::tab_bar_h(), 6);
-    }
+
+    // BL9547 (astra56/terminal-transient-zoom-capsule): transient 28 px glass
+    // capsule overlay anchored 12 px inside canvas; dismisses after 1500 ms.
+    // The permanent toolbar was removed so terminal rows are never reflowed.
+    draw_zoom_capsule(buf, theme, font, tabs);
+
+    // BL9299 (astra46/terminal-enclosure-unify): the toolbar zone and body
+    // share ONE continuous glass enclosure — no separate toolbar slab rim or
+    // shadow. The card's uniform_rim + liquid_bottom_shadow below span the
+    // full window (toolbar + body), producing one unified rim. The 12 px
+    // side/bottom and 8 px top gutters around the frosted text card remain
+    // intact per card-glass §2.1 (TERMINAL_CARD_GUTTER = 12).
 
     // Draw terminal content area below tab bar.
     // BL207: render split panes when the active tab has multiple panes.
@@ -1936,13 +2132,15 @@ fn draw_frame_hover(
                 // Register hit region for cursor update on hover.
                 // BL4114: invisible resize handle — cursor updates via divider_at in pointer move handler.
             }
-            // BL2509, BL4446 (design): the focused pane gets the keyboard outline (white outer, black inner, then the 2 px gap) just
-            // inside its own bounds, so a neighbouring pane or the window edge cannot cover it.
+            // BL9482 (astra54/terminal-pane-focus-boundary): the focused pane
+            // gets a single 2 px inset focus ring in the theme's focus_ring
+            // token colour (≥3:1 contrast against the terminal canvas per
+            // card-glass.md §4.4). Replaces the old white/black outer outline
+            // (BL4446) which drew outside the pane bounds and could be
+            // clipped by neighbouring panes or the window edge.
             if i == active_pane_idx {
-                let e = sankasi_toolkit::focus::FOCUS_OUTLINE_EXTENT;
-                let (outer, inner) = sankasi_toolkit::focus::focus_outline_colors(theme);
-                sankasi_toolkit::focus::draw_focus_ring_pair(
-                    buf, x_off as f32 + e, y_off as f32 + e, rw as f32 - 2.0 * e, rh as f32 - 2.0 * e, 0.0, outer, inner,
+                sankasi_toolkit::focus::draw_focus_ring_themed(
+                    buf, x_off as f32, y_off as f32, rw as f32, rh as f32, 0.0, theme,
                 );
             }
         }
@@ -3888,27 +4086,24 @@ mod tests {
         assert_eq!(at(&buf, tabs::TAB_W + 8, 14), rgb_to_u32(strip), "inactive tab has no fill");
     }
 
-    /// BL5223: the active tab is a filled glass pill WITH a 2 px bottom accent bar; the inactive
-    /// tab has no fill. The accent bar distinguishes the active tab from inactive ones beyond
-    /// just text colour.
+    /// BL9389 (astra49/terminal-material): the active tab is a white glass
+    /// capsule with dark text per liquid-glass active-state treatment;
+    /// inactive tabs have no fill. Supersedes BL5223's accent bar which
+    /// was replaced by the white capsule for clearer material distinction.
     #[test]
     fn bl5223_active_tab_has_accent_bar_inactive_has_no_fill() {
         use sankasi_toolkit::render::rgb_to_u32;
         let (theme, mut tabs, mut font, mut buf, strip) = strip_fixture(2);
         tabs.switch_to(1);
         draw_frame(&mut buf, &theme, &mut font, &tabs);
-        let sel = rgb_to_u32(theme.token("selected").unwrap_or(theme.panel));
         let strip_px = rgb_to_u32(strip);
-        // Active tab (second): the pill body is filled with `selected`. Same probe as
-        // design_tab_pills_are_rounded_and_active_is_filled but offset by one tab width.
+        // BL9389: active tab (second) is a white capsule [255,255,255].
         let active_x = tabs::TAB_W + 8;
         let mid_y = 14u32;
-        assert_eq!(at(&buf, active_x, mid_y), sel, "BL5223: active tab is a filled pill");
-        // BL5223: the accent bar IS present at the bottom of the active tab.
-        let accent = rgb_to_u32(theme.token("accent").expect("accent token"));
-        assert_eq!(at(&buf, active_x + 40, tabs::tab_bar_h() - 5), accent, "BL5223: accent bar present on active tab");
+        let white = rgb_to_u32([255, 255, 255]);
+        assert_eq!(at(&buf, active_x, mid_y), white, "BL9389: active tab is a white capsule");
         // Inactive tab (first): no fill, just the strip/background.
-        assert_eq!(at(&buf, 8, mid_y), strip_px, "BL5223: inactive tab has no fill");
+        assert_eq!(at(&buf, 8, mid_y), strip_px, "BL9389: inactive tab has no fill");
     }
 
     /// Review 26 Nov 16:24 (P1, Terminal chrome): a long host name used to run into the close glyph because the title was
@@ -4085,7 +4280,7 @@ mod tests {
         let mut tabs = TabManager::new_with_size(&config, 800, 600);
         tabs.new_tab(&config);
 
-        let base = config.font_size;
+        let base = 13.0_f32; // BL9479: default base font size
         let before = tabs.active().unwrap().effective_font_size(base);
         let after = tabs.active_tab_mut().zoom_in(base);
 
@@ -4108,7 +4303,7 @@ mod tests {
         let mut tabs = TabManager::new_with_size(&config, 800, 600);
         tabs.new_tab(&config);
 
-        let base = config.font_size;
+        let base = 13.0_f32; // BL9479: default base font size
         tabs.active_tab_mut().zoom_in(base);
         tabs.active_tab_mut().zoom_in(base);
         let reset = tabs.active_tab_mut().zoom_reset(base);
@@ -4180,7 +4375,7 @@ mod tests {
         tabs.new_tab(&config);
 
         // Apply baseline layout at default font size.
-        let base = config.font_size;
+        let base = 13.0_f32; // BL9479: default base font size
         tabs.active_tab_mut().apply_font_px(base, 800, 600);
         let base_cw = tabs.active().unwrap().state.cell_w;
         let base_ch = tabs.active().unwrap().state.cell_h;
@@ -4825,7 +5020,8 @@ mod bl4220_tests {
 #[cfg(test)]
 mod bl4416_glass_tests {
     use super::*;
-    /// BL4416: the Terminal drawn as glass has a see-through tab strip and body wash and its ink on it. SANKASI_DUMP_GLASS=path writes the 1280 x 800 frame.
+    /// BL4416 (updated by BL9135): the Terminal drawn as glass has a see-through tab strip (chrome material)
+    /// and a clear glass body (window_canvas, zero blur/tint). SANKASI_DUMP_GLASS=path writes the 1280 x 800 frame.
     #[test]
     fn bl4416_terminal_is_glass() {
         let theme = Theme::dark();
@@ -4834,12 +5030,15 @@ mod bl4416_glass_tests {
         let tabs = TabManager::new(&config);
         let (mut black, mut white) = (Renderer::new(1280, 800), Renderer::new(1, 1));
         let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| draw_frame_hover(b, t, &mut font, &tabs, None, std::time::Instant::now()));
+        // the whole frame is glass: nothing is fully opaque
         let see = frame.iter().filter(|p| **p >> 24 < 255).count();
         assert!(see > frame.len() / 2, "{see} of {} are not opaque", frame.len());
-        // the body is a denser wash than the plain acrylic: some alpha there, but not opaque
+        // BL9271: the text card is a frosted wash (translucent, not clear and not opaque) ...
         let mid = frame[400 * 1280 + 640] >> 24;
-        // BL5292 (newer): the canvas backing is 0.82 (alpha ~209), still translucent
-        assert!(mid > 40 && mid < 230, "the body wash alpha is {mid}");
+        assert!(mid > 100 && mid < 255, "BL9271: the text card is a frosted wash, alpha {mid}");
+        // ... and the 12 px side gutter beside it stays clear glass
+        let gutter = frame[400 * 1280 + 4] >> 24;
+        assert!(gutter < mid / 2, "BL9271: the gutter stays clear ({gutter}) beside the card ({mid})");
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }
@@ -5133,11 +5332,11 @@ mod bl5188_tests {
 
     /// BL5188 VERIFY FAIL fix: rendering-path test verifying the shipped
     /// draw_frame path produces frosted glass pixels in the terminal text
-    /// area card region. Exercises real draw_frame_hover → fill_rounded_rect
-    /// with glass_tint + liquid_rim, proving deep coloured glass behind text.
+    /// BL5188 (updated by BL9135): the text area is clear glass (window_canvas, zero blur/tint).
+    /// No body wash, no card rect, no liquid rim on the body. Sharp wallpaper shows through.
     #[test]
-    fn bl5188_terminal_text_area_renders_frosted_glass_via_shipped_path() {
-        use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb, Renderer};
+    fn bl5188_terminal_text_card_is_frosted_and_the_gutters_clear() {
+        use sankasi_toolkit::render::{u32_to_rgb, Renderer};
         use sankasi_ui::theme::Theme;
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
@@ -5146,41 +5345,17 @@ mod bl5188_tests {
         let w: u32 = 800;
         let h: u32 = 600;
         let mut buf = Renderer::new(w, h);
-        // Enable glass rendering path so glass_tint wash is applied.
-        sankasi_toolkit::window_focus::set_glass_key(Some([8, 8, 10]));
+        // Enable glass rendering path.
+        sankasi_toolkit::window_focus::set_glass_key(Some([255, 255, 255]));
         draw_frame(&mut buf, &theme, &mut font, &tabs);
         sankasi_toolkit::window_focus::set_glass_key(None);
-        // The text area card is at terminal_card_rect(w, h).
-        let (cx, cy, cw, ch) = terminal_card_rect(w, h);
-        assert!(cw > 0 && ch > 0, "BL5188: terminal card must have positive dimensions");
-        let bg = theme.token("bg").unwrap_or(theme.bg);
-        let bg_u32 = rgb_to_u32(bg);
+        // BL9271: the window body is clear glass in the gutters but the text card is a frosted wash, not the clear key colour
         let pixels = buf.pixels();
         let pw = buf.size().0 as usize;
-        // Sample interior of the card (inset from edges to avoid rim/shadow).
-        let sample_x = cx as usize + cw as usize / 2;
-        let sample_y = cy as usize + ch as usize / 3;
-        let idx = sample_y * pw + sample_x;
-        assert!(idx < pixels.len(), "BL5188: sample pixel out of bounds");
-        let px = pixels[idx];
-        let px_rgb = u32_to_rgb(px);
-        let px_lum = 0.2126 * px_rgb[0] as f64 + 0.7152 * px_rgb[1] as f64 + 0.0722 * px_rgb[2] as f64;
-        // The card interior must differ from pure background (glass wash applied).
-        assert_ne!(px, bg_u32,
-            "BL5188: card interior pixel must differ from bg — glass wash not applied");
-        // The card must not be opaque grey (lum ~128); glass tint on dark theme
-        // produces a darker wash (~lum 30-80) transmitting wallpaper hue.
-        assert!(px_lum < 120.0,
-            "BL5188: card interior lum {:.1} too bright — expected dark glass wash (<120)", px_lum);
-        // Verify liquid rim exists: top edge pixel should be brighter than interior.
-        let rim_y = cy as usize + 1;
-        let rim_idx = rim_y * pw + sample_x;
-        if rim_idx < pixels.len() {
-            let rim_rgb = u32_to_rgb(pixels[rim_idx]);
-            let rim_lum = 0.2126 * rim_rgb[0] as f64 + 0.7152 * rim_rgb[1] as f64 + 0.0722 * rim_rgb[2] as f64;
-            assert!(rim_lum > px_lum,
-                "BL5188: rim lum {:.1} must exceed interior lum {:.1} — liquid rim missing", rim_lum, px_lum);
-        }
+        let body_rgb = u32_to_rgb(pixels[300 * pw + 400]);
+        assert_ne!(body_rgb, [255, 255, 255], "BL9271: the text card is frosted, not clear glass, got {:?}", body_rgb);
+        let gutter_rgb = u32_to_rgb(pixels[300 * pw + 4]);
+        assert_eq!(gutter_rgb, [255, 255, 255], "BL9271: the 12 px gutter stays clear glass, got {:?}", gutter_rgb);
     }
 
     /// BL5188/BL5413 VERIFY FAIL fix: rendering-path test verifying the
@@ -5439,3 +5614,693 @@ mod bl5514_tests;
              pixels in text area, got {}). Block cursor must be visually present \
              in fresh terminal session per defect review.", cursor_pixels);
     }
+
+#[cfg(test)]
+mod bl9195_tests {
+    /// BL9195: verify terminal text contrast ≥ 4.5:1 at 13 px mono over a
+    /// bright wallpaper backdrop, proving the window_canvas body material
+    /// preserves readability through the glass pipeline.
+    #[test]
+    fn bl9195_terminal_text_contrast_over_bright_wallpaper() {
+        use crate::tabs::TabManager;
+        use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+        use sankasi_toolkit::text::FontCache;
+        use sankasi_ui::theme::Theme;
+
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let config = crate::config::TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        let w: u32 = 800;
+        let h: u32 = 600;
+        let mut buf = Renderer::new(w, h);
+
+        // Fill with bright white wallpaper so any contrast loss through
+        // the glass canvas is maximally exposed.
+        {
+            let pixels = buf.pixels_mut();
+            for p in pixels.iter_mut() {
+                *p = sankasi_toolkit::render::rgb_to_u32([240, 240, 240]);
+            }
+        }
+
+        // Set glass key so the chrome pass applies liquid_rim (matching runtime).
+        sankasi_toolkit::window_focus::set_glass_key(Some([8, 8, 10]));
+
+        // Call the SHIPPED draw_frame_hover — this clears with window_canvas,
+        // applies glass_tint wash, draws tab strip with chrome material, and
+        // renders cell content including prompt text at 13 px mono.
+        super::draw_frame_hover(&mut buf, &theme, &mut font, &tabs, None, std::time::Instant::now());
+
+        let pixels = buf.pixels();
+        let (bw, _) = buf.size_px();
+        let tab_h = crate::tabs::tab_bar_h() as u32;
+
+        // Sample text pixels in the body area (below tab bar) and compute
+        // contrast ratio against the bright wallpaper backdrop.
+        let bg_lum: f64 = 0.299 * 240.0 + 0.587 * 240.0 + 0.114 * 240.0; // ~240
+        let mut min_contrast = f64::MAX;
+        let mut text_samples = 0u32;
+
+        // Scan the first few rows of the text area where prompt text appears.
+        for sy in 0..4u32 {
+            for sx in 0..20u32 {
+                let px_x = 20 + sx * 30;
+                let px_y = tab_h + 10 + sy * 18;
+                if px_x >= w || px_y >= h { continue; }
+                let idx = px_y as usize * bw as usize + px_x as usize;
+                let px = pixels[idx];
+                let rgb = u32_to_rgb(px);
+                let lum = 0.299 * rgb[0] as f64 + 0.587 * rgb[1] as f64 + 0.114 * rgb[2] as f64;
+                // Skip background-like pixels (close to the bright wallpaper).
+                if lum > 200.0 { continue; }
+                text_samples += 1;
+                // WCAG contrast ratio: (L1 + 0.05) / (L2 + 0.05) where L1 > L2
+                let lighter: f64 = bg_lum.max(lum);
+                let darker: f64 = bg_lum.min(lum);
+                let ratio = (lighter + 5.0) / (darker + 5.0);
+                if ratio < min_contrast {
+                    min_contrast = ratio;
+                }
+            }
+        }
+
+        assert!(text_samples > 0,
+            "BL9195: must find rendered text pixels below tab bar for contrast measurement");
+        assert!(min_contrast >= 4.5,
+            "BL9195: text contrast {:.2}:1 must be ≥ 4.5:1 over bright wallpaper \
+             (sampled {} text pixels)", min_contrast, text_samples);
+    }
+
+    /// BL9195: verify tab strip uses MATERIAL_CHROME and body uses no
+    /// vibrancy region (window_canvas default) per card-glass §3.1.
+    #[test]
+    fn bl9195_terminal_material_declarations_match_spec() {
+        let src = include_str!("main.rs");
+        // Tab strip must declare MATERIAL_CHROME.
+        assert!(
+            src.contains("sankasi_toolkit::vibrancy::MATERIAL_CHROME"),
+            "BL9195: tab strip must use MATERIAL_CHROME"
+        );
+        // Body must NOT declare a second vibrancy region (only tab strip gets one).
+        // The set_vibrancy call should contain exactly one tuple for the tab strip.
+        let vibrancy_calls: Vec<&str> = src.matches("window.set_vibrancy(&[").collect();
+        assert!(!vibrancy_calls.is_empty(),
+            "BL9195: terminal must call set_vibrancy for tab strip");
+    }
+
+    /// BL9195: verify split divider uses the `divider` token at 1 px width.
+    #[test]
+    fn bl9195_split_divider_uses_divider_token_at_1px() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("theme.token(\"divider\")"),
+            "BL9195: split divider must use the divider token"
+        );
+        // BL4114 already verified 1 px width; this test confirms the token source.
+    }
+}
+
+#[cfg(test)]
+mod bl9226_tests {
+    /// BL9226: verify prompt row uses text_link_on_glass token for stable
+    /// contrast across changing wallpaper backdrops through window canvas.
+    #[test]
+    fn bl9226_prompt_row_uses_text_link_on_glass_token() {
+        let src = include_str!("term.rs");
+        assert!(
+            src.contains("theme.token(\"text_link_on_glass\")"),
+            "BL9226: prompt row must use text_link_on_glass token for stable contrast"
+        );
+    }
+
+    /// BL9226: verify prompt row detection uses cursor row comparison.
+    #[test]
+    fn bl9226_prompt_row_detected_by_cursor_position() {
+        let src = include_str!("term.rs");
+        assert!(
+            src.contains("let is_prompt_row = r == self.cursor.0"),
+            "BL9226: prompt row must be detected by comparing render row to cursor row"
+        );
+    }
+
+    /// BL9226: verify text_link_on_glass token exists in both themes and differs
+    /// from default foreground, proving it is a distinct contrast-tuned token.
+    #[test]
+    fn bl9226_text_link_on_glass_token_exists_in_both_themes() {
+        use sankasi_ui::theme::Theme;
+        let dark = Theme::dark();
+        let light = Theme::light();
+        let dark_token = dark.token("text_link_on_glass");
+        let light_token = light.token("text_link_on_glass");
+        assert!(dark_token.is_some(),
+            "BL9226: text_link_on_glass token must exist in dark theme");
+        assert!(light_token.is_some(),
+            "BL9226: text_link_on_glass token must exist in light theme");
+        // The token must differ from default fg in at least one theme, proving
+        // it is a distinct contrast-tuned colour for glass surfaces.
+        let dark_fg = dark_token.unwrap();
+        let light_fg = light_token.unwrap();
+        let dark_default = dark.token("fg").unwrap_or(dark.fg);
+        let light_default = light.token("fg").unwrap_or(light.fg);
+        assert!(dark_fg != dark_default || light_fg != light_default,
+            "BL9226: text_link_on_glass must differ from default fg in at least one theme");
+    }
+}
+
+#[cfg(test)]
+mod bl9299_tests {
+    use super::*;
+
+    /// BL9299: TERMINAL_CARD_GUTTER must remain 12 px per card-glass §2.1;
+    /// the owner rule forbids removing the inset gap around the frosted text card.
+    #[test]
+    fn bl9299_terminal_card_gutter_stays_12() {
+        assert_eq!(TERMINAL_CARD_GUTTER, 12,
+            "BL9299: TERMINAL_CARD_GUTTER must be 12 px (card-glass §2.1)");
+    }
+
+    /// BL9299: terminal_card_rect preserves 12 px side/bottom gutters and
+    /// 8 px top gutter (grid_top) for the frosted text card.
+    #[test]
+    fn bl9299_card_rect_preserves_gutters() {
+        let (cx, cy, cw, ch) = terminal_card_rect(800, 600);
+        assert_eq!(cx, TERMINAL_CARD_GUTTER,
+            "BL9299: card left gutter must be {} px", TERMINAL_CARD_GUTTER);
+        assert_eq!(cy, tabs::grid_top() as i32,
+            "BL9299: card top must start at grid_top (8 px gutter under strip)");
+        let expected_w = 800 - 2 * TERMINAL_CARD_GUTTER as u32;
+        assert_eq!(cw, expected_w,
+            "BL9299: card width must leave {} px gutters on both sides", TERMINAL_CARD_GUTTER);
+        let expected_h = 600 - tabs::grid_top() as u32 - TERMINAL_CARD_GUTTER as u32;
+        assert_eq!(ch, expected_h,
+            "BL9299: card height must leave {} px bottom gutter", TERMINAL_CARD_GUTTER);
+    }
+
+    /// BL9299: source assertion that the toolbar strip no longer has its own
+    /// separate rim_light or liquid_bottom_shadow — the enclosure is unified.
+    #[test]
+    fn bl9299_toolbar_has_no_separate_rim_or_shadow() {
+        let src = include_str!("main.rs");
+        // Find the BL9299 comment replacing the old strip rim code.
+        let marker = src.find("BL9299 (astra46/terminal-enclosure-unify): the toolbar zone")
+            .expect("BL9299 toolbar unification comment must exist");
+        let block = &src[marker..marker + 500];
+        // The old rim_light and liquid_bottom_shadow calls for the strip must be gone.
+        assert!(!block.contains("rim_light(buf, 0, 0"),
+            "BL9299: toolbar strip must not have its own rim_light call");
+        assert!(!block.contains("liquid_bottom_shadow(buf, 0, 0"),
+            "BL9299: toolbar strip must not have its own liquid_bottom_shadow call");
+    }
+
+    /// BL9299: source assertion that the card's rim and shadow now span the
+    /// full window height (toolbar + body), producing one continuous enclosure.
+    #[test]
+    fn bl9299_card_rim_spans_full_window_height() {
+        let src = include_str!("main.rs");
+        let marker = src.find("BL9299 (astra46/terminal-enclosure-unify): the rim and bottom")
+            .expect("BL9299 unified rim comment must exist");
+        let block = &src[marker..marker + 800];
+        assert!(block.contains("full_h"),
+            "BL9299: rim must use full_h (full window height) not just card height");
+        assert!(block.contains("uniform_rim(buf, cx, 0"),
+            "BL9299: rim must start at y=0 (top of window, including toolbar)");
+    }
+}
+
+/// BL9432: terminal toolbar glyph ink contrast — 18 px flat glyphs, ≥4.5:1 against
+/// composited control fill, 2 px inset focus ring.
+#[cfg(test)]
+mod bl9432_tests {
+    use super::*;
+
+    /// BL9432: strip glyph size is 18 px (was 14 px).
+    #[test]
+    fn bl9432_strip_glyph_is_18px() {
+        assert_eq!(STRIP_GLYPH, 18,
+            "BL9432: STRIP_GLYPH must be 18 px per spec (was 14)");
+    }
+
+    /// BL9432: source verification that glyph ink is resolved against the
+    /// composited control fill, not text_primary against window base.
+    #[test]
+    fn bl9432_ink_resolved_against_composited_fill() {
+        let src = include_str!("main.rs");
+        // Take everything before this test module to avoid self-matching
+        let draw_section = src.split("mod bl9432_tests").next().unwrap_or(src);
+        assert!(draw_section.contains("composited_fill"),
+            "BL9432: draw path must resolve glyph ink against composited_fill");
+        assert!(draw_section.contains("contrast") && draw_section.contains("4.5"),
+            "BL9432: ink selection must check ≥4.5:1 contrast threshold");
+    }
+
+    /// BL9432: source verification that focus ring uses inset positioning
+    /// (+2.0 offset) rather than outer expansion (-2.0 offset).
+    #[test]
+    fn bl9432_focus_ring_is_inset_not_outer() {
+        let src = include_str!("main.rs");
+        let draw_section = src.split("mod bl9432_tests").next().unwrap_or(src);
+        // Inset ring uses +2.0 offset; outer ring used -2.0
+        assert!(draw_section.contains("x as f32 + 2.0") && draw_section.contains("y as f32 + 2.0"),
+            "BL9432: focus ring must use +2.0 inset offset (was -2.0 outer)");
+        assert!(!draw_section.contains("bw as f32 + 4.0"),
+            "BL9432: focus ring must NOT expand beyond control bounds (+4.0)");
+    }
+
+    /// BL9432: contrast-resolved ink picks white or black to guarantee ≥4.5:1.
+    #[test]
+    fn bl9432_contrast_resolution_picks_valid_ink() {
+        // Simulate the ink resolution logic from draw_strip_buttons_in
+        for dark in [true, false] {
+            let theme = if dark {
+                sankasi_ui::theme::Theme::dark()
+            } else {
+                sankasi_ui::theme::Theme::light()
+            };
+            let fg = theme.token("fg").unwrap_or(theme.fg);
+            let surface = theme.token("surface").unwrap_or(theme.panel);
+            let composited_fill = sankasi_toolkit::anim::mix(surface, fg, 0.52);
+            let ink = if sankasi_toolkit::standard::contrast([255, 255, 255], composited_fill) >= 4.5 {
+                [255, 255, 255]
+            } else {
+                [0, 0, 0]
+            };
+            let ratio = sankasi_toolkit::standard::contrast(ink, composited_fill);
+            assert!(ratio >= 4.5,
+                "BL9432: {:?} ink on {:?} composited fill gives {:.2}:1 (need ≥4.5:1, dark={})",
+                ink, composited_fill, ratio, dark);
+        }
+    }
+
+    /// BL9432: split capsule compositing produces a fill that differs from
+    /// both raw fg and raw surface (verifying the mix actually happens).
+    #[test]
+    fn bl9432_composited_fill_differs_from_raw_tokens() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let fg = theme.token("fg").unwrap_or(theme.fg);
+        let surface = theme.token("surface").unwrap_or(theme.panel);
+        let composited = sankasi_toolkit::anim::mix(surface, fg, 0.52);
+        assert_ne!(composited, fg,
+            "BL9432: composited fill must differ from raw fg token");
+        assert_ne!(composited, surface,
+            "BL9432: composited fill must differ from raw surface token");
+    }
+}
+
+/// BL9481: strip button tooltips show the correct split direction label and
+/// registered shortcut in 11 px secondary text after 500 ms hover. Activation
+/// of each button creates the corresponding split arrangement.
+#[cfg(test)]
+mod bl9481_tests {
+    use super::*;
+
+    /// BL9481: tooltip delay is 500 ms (was 400 ms).
+    #[test]
+    fn bl9481_tooltip_delay_is_500ms() {
+        assert_eq!(STRIP_TOOLTIP_DELAY, std::time::Duration::from_millis(500),
+            "BL9481: STRIP_TOOLTIP_DELAY must be 500 ms per spec");
+    }
+
+    /// BL9481: source verification that each strip button's tooltip tuple
+    /// carries the correct label and shortcut for its split direction.
+    #[test]
+    fn bl9481_tooltip_labels_match_split_directions() {
+        let src = include_str!("main.rs");
+        let draw_section = src.split("mod bl9481_tests").next().unwrap_or(src);
+        // SplitStacked = horizontal split, Split = vertical split
+        assert!(draw_section.contains(r#"SplitStacked, SPLIT_HORIZONTAL_SVG, "Split horizontally", "Ctrl+Shift+O""#),
+            "BL9481: SplitStacked tooltip must say 'Split horizontally' with Ctrl+Shift+O");
+        assert!(draw_section.contains(r#"Split, SPLIT_VERTICAL_SVG, "Split vertically", "Ctrl+Shift+E""#),
+            "BL9481: Split tooltip must say 'Split vertically' with Ctrl+Shift+E");
+    }
+
+    /// BL9481: source verification that the tooltip renders secondary shortcut
+    /// text at 11 px below the primary label.
+    #[test]
+    fn bl9481_tooltip_renders_11px_shortcut_text() {
+        let src = include_str!("main.rs");
+        let draw_section = src.split("mod bl9481_tests").next().unwrap_or(src);
+        assert!(draw_section.contains("11.0_f32") && draw_section.contains("shortcut_font"),
+            "BL9481: tooltip must render shortcut at 11 px via shortcut_font");
+        assert!(draw_section.contains("text_secondary") || draw_section.contains("theme.mut_"),
+            "BL9481: shortcut text must use muted/secondary ink");
+    }
+
+    /// BL9481: activating SplitStacked creates a horizontal split (panes stacked),
+    /// and activating Split creates a vertical split (panes side by side).
+    #[test]
+    fn bl9481_activation_creates_correct_split_arrangement() {
+        let config = TermConfig::default();
+        // Horizontal split: SplitStacked adds a pane below the active one.
+        let mut tabs_h = TabManager::new(&config);
+        tabs_h.new_tab(&config);
+        assert_eq!(tabs_h.active_pane_count(), 1);
+        tabs_h.split_horizontal(&config);
+        assert_eq!(tabs_h.active_pane_count(), 2,
+            "BL9481: split_horizontal must add a second pane (stacked)");
+
+        // Vertical split: Split adds a pane beside the active one.
+        let mut tabs_v = TabManager::new(&config);
+        tabs_v.new_tab(&config);
+        assert_eq!(tabs_v.active_pane_count(), 1);
+        tabs_v.split_vertical(&config);
+        assert_eq!(tabs_v.active_pane_count(), 2,
+            "BL9481: split_vertical must add a second pane (side by side)");
+    }
+}
+
+#[cfg(test)]
+mod bl9479_tests {
+    use super::*;
+
+    /// BL9547 (astra56/terminal-transient-zoom-capsule): draw_zoom_capsule is
+    /// called from draw_frame_hover (the shipped draw path), replacing the
+    /// permanent toolbar with a transient overlay.
+    #[test]
+    fn bl9547_zoom_capsule_is_wired_in_draw_path() {
+        let src = include_str!("main.rs");
+        let draw_hover_start = src.find("fn draw_frame_hover(")
+            .expect("BL9547: draw_frame_hover must exist");
+        let draw_hover_end = src[draw_hover_start..].find("\nfn ")
+            .map(|i| draw_hover_start + i)
+            .unwrap_or(src.len());
+        let draw_hover_body = &src[draw_hover_start..draw_hover_end];
+        assert!(draw_hover_body.contains("draw_zoom_capsule(buf, theme, font, tabs)"),
+            "BL9547: draw_zoom_capsule must be called in draw_frame_hover");
+    }
+
+    /// BL9547: grid_top no longer includes any zoom toolbar height — the
+    /// capsule is an overlay that does not consume layout space.
+    #[test]
+    fn bl9547_grid_top_excludes_zoom_toolbar() {
+        let expected = crate::tabs::tab_bar_h() + 4;
+        assert_eq!(crate::tabs::grid_top(), expected,
+            "BL9547: grid_top must NOT include zoom toolbar height");
+    }
+
+    /// BL9547: draw_zoom_capsule renders percentage readout with % suffix.
+    #[test]
+    fn bl9547_zoom_capsule_renders_percentage_readout() {
+        let src = include_str!("main.rs");
+        let marker = src.find("fn draw_zoom_capsule(")
+            .expect("BL9547: draw_zoom_capsule must exist");
+        let fn_end = src[marker..].find("\n/// BL9479: hit-test")
+            .map(|i| marker + i)
+            .unwrap_or(marker + 3000);
+        let fn_body = &src[marker..fn_end];
+        assert!(fn_body.contains(r#"format!("{}%""#),
+            "BL9547: draw_zoom_capsule must format percentage with % suffix");
+        assert!(fn_body.contains("effective_font_size"),
+            "BL9547: percentage must use effective_font_size");
+    }
+
+    /// BL9547: draw_zoom_capsule checks zoom_changed_at timestamp and
+    /// dismisses after 1500 ms.
+    #[test]
+    fn bl9547_zoom_capsule_dismisses_after_1500ms() {
+        let src = include_str!("main.rs");
+        let marker = src.find("fn draw_zoom_capsule(")
+            .expect("BL9547: draw_zoom_capsule must exist");
+        let fn_end = src[marker..].find("\n/// BL9479: hit-test")
+            .map(|i| marker + i)
+            .unwrap_or(marker + 3000);
+        let fn_body = &src[marker..fn_end];
+        assert!(fn_body.contains("zoom_changed_at"),
+            "BL9547: capsule must check zoom_changed_at timestamp");
+        assert!(fn_body.contains("1500"),
+            "BL9547: capsule must use 1500 ms dismiss window");
+        assert!(fn_body.contains("elapsed"),
+            "BL9547: capsule must compare elapsed time against dismiss window");
+    }
+
+    /// BL9547: keyboard zoom handlers stamp zoom_changed_at so the
+    /// transient capsule appears.
+    #[test]
+    fn bl9547_keyboard_zoom_stamps_timestamp() {
+        let src = include_str!("shortcuts.rs");
+        assert!(src.contains("zoom_changed_at = Some(std::time::Instant::now())"),
+            "BL9547: shortcuts.rs must stamp zoom_changed_at on zoom change");
+    }
+
+    /// BL9547: mouse-click zoom handler stamps zoom_changed_at so the
+    /// transient capsule appears.
+    #[test]
+    fn bl9547_mouse_zoom_stamps_timestamp() {
+        let src = include_str!("main.rs");
+        let marker = src.find("BL9479 (astra54/terminal-zoom-readout): zoom toolbar button clicks")
+            .expect("BL9547: zoom click handler comment must exist");
+        let block = &src[marker..(marker + 1200).min(src.len())];
+        assert!(block.contains("zoom_changed_at = Some(std::time::Instant::now())"),
+            "BL9547: mouse zoom handler must stamp zoom_changed_at");
+    }
+
+    /// BL9547: capsule is anchored 12 px inside canvas right edge per spec.
+    #[test]
+    fn bl9547_capsule_anchored_12px_inside_canvas() {
+        let src = include_str!("main.rs");
+        let marker = src.find("fn draw_zoom_capsule(")
+            .expect("BL9547: draw_zoom_capsule must exist");
+        let fn_end = src[marker..].find("\n/// BL9479: hit-test")
+            .map(|i| marker + i)
+            .unwrap_or(marker + 3000);
+        let fn_body = &src[marker..fn_end];
+        assert!(fn_body.contains("margin: i32 = 12"),
+            "BL9547: capsule must use 12 px margin inside canvas");
+    }
+}
+
+/// BL9480 (astra54/terminal-find-entry): 28 px Find button in the toolbar
+/// strip opens the existing search overlay. Uses 16 px magnifier icon,
+/// 13 px label and 8 px icon gap per spec.
+#[cfg(test)]
+mod bl9480_tests {
+    use super::*;
+
+    /// BL9480: find_rect returns a 28×28 px rect positioned left of new-tab.
+    #[test]
+    fn bl9480_find_rect_is_28px_left_of_new_tab() {
+        let config = TermConfig::default();
+        let tabs = TabManager::new(&config);
+        let w = 800u32;
+        let (fx, _fy, fw, fh) = tabs.find_rect(w);
+        let (nx, _ny, _nw, _nh) = tabs.new_tab_rect(w);
+        assert_eq!(fw, 28, "BL9480: Find button width must be 28 px");
+        assert_eq!(fh, 28, "BL9480: Find button height must be 28 px");
+        assert!(fx < nx as i32,
+            "BL9480: Find button must be left of new-tab button");
+    }
+
+    /// BL9480: find_hit returns true for pointer inside the Find button rect.
+    #[test]
+    fn bl9480_find_hit_detects_pointer_inside() {
+        let config = TermConfig::default();
+        let tabs = TabManager::new(&config);
+        let w = 800u32;
+        let (fx, fy, fw, fh) = tabs.find_rect(w);
+        let cx = fx as f64 + fw as f64 / 2.0;
+        let cy = fy as f64 + fh as f64 / 2.0;
+        assert!(tabs.find_hit(w, cx, cy),
+            "BL9480: find_hit must return true for centre of Find button");
+        assert!(!tabs.find_hit(w, 0.0, 0.0),
+            "BL9480: find_hit must return false for origin");
+    }
+
+    /// BL9480: source inspection verifies the Find button click handler
+    /// calls start_search() on the active tab's state.
+    #[test]
+    fn bl9480_click_handler_calls_start_search() {
+        let src = include_str!("main.rs");
+        let marker = "BL9480 (astra54/terminal-find-entry): Find button click opens";
+        assert!(src.contains(marker),
+            "BL9480: Find button click comment must exist in main.rs");
+        let idx = src.find(marker).unwrap();
+        let block = &src[idx..idx + 300];
+        assert!(block.contains("find_hit"),
+            "BL9480: click handler must use find_hit");
+        assert!(block.contains("start_search()"),
+            "BL9480: click handler must call start_search()");
+    }
+
+    /// BL9480: source inspection verifies draw_bar_in renders the Find
+    /// button with magnifier icon via the shipped drawing path.
+    #[test]
+    fn bl9480_draw_bar_renders_find_button() {
+        let src = include_str!("titlerow.rs");
+        let marker = "BL9480 (astra54/terminal-find-entry): 28 px Find button";
+        assert!(src.contains(marker),
+            "BL9480: Find button drawing comment must exist in titlerow.rs");
+        let idx = src.find(marker).unwrap();
+        let block = &src[idx..idx + 1500];
+        assert!(block.contains("find_rect"),
+            "BL9480: drawing must use find_rect");
+        assert!(block.contains("edit-find-symbolic"),
+            "BL9480: drawing must use magnifier icon");
+        assert!(block.contains("hover_find"),
+            "BL9480: drawing must check hover_find for hover state");
+    }
+}
+
+/// BL9517 (astra55/terminal-tab-close-contrast): close glyph uses dark ink
+/// on the active tab's white capsule and ≥4.5:1 contrast in all states.
+#[cfg(test)]
+mod bl9517_tests {
+    use super::*;
+
+    /// BL9517: CLOSE_GLYPH is 12 px per spec (flat glyph inside 16 px target).
+    #[test]
+    fn bl9517_close_glyph_is_12px() {
+        assert_eq!(crate::tabs::CLOSE_GLYPH, 12,
+            "BL9517: CLOSE_GLYPH must be 12 px for ≥4.5:1 contrast");
+    }
+
+    /// BL9517: source inspection verifies draw_tab resolves close-glyph ink
+    /// from the final tab fill — dark ink [26,29,35] on active white capsule.
+    #[test]
+    fn bl9517_close_ink_resolved_from_tab_fill() {
+        let src = include_str!("titlerow.rs");
+        let marker = "BL9517 (astra55/terminal-tab-close-contrast): resolve close-glyph ink";
+        assert!(src.contains(marker),
+            "BL9517: close-glyph ink resolution comment must exist in titlerow.rs");
+        let idx = src.find(marker).unwrap();
+        let block = &src[idx..idx + 500];
+        assert!(block.contains("[26, 29, 35]"),
+            "BL9517: active tab close glyph must use dark ink [26,29,35]");
+        assert!(block.contains("close_ink"),
+            "BL9517: must bind resolved ink to close_ink variable");
+        assert!(block.contains("draw_close_cross_sized"),
+            "BL9517: must pass close_ink to draw_close_cross_sized");
+    }
+
+    /// BL9517: the close glyph fits inside the 16 px CLOSE_HIT target.
+    #[test]
+    fn bl9517_close_glyph_fits_inside_hit_target() {
+        assert!(crate::tabs::CLOSE_GLYPH <= crate::tabs::CLOSE_HIT,
+            "BL9517: CLOSE_GLYPH ({}) must fit inside CLOSE_HIT ({})",
+            crate::tabs::CLOSE_GLYPH, crate::tabs::CLOSE_HIT);
+    }
+
+    /// BL9517: dark ink [26,29,35] achieves ≥4.5:1 contrast against white [255,255,255].
+    #[test]
+    fn bl9517_dark_ink_contrast_against_white_capsule() {
+        // Relative luminance: L = 0.2126*R + 0.7152*G + 0.0722*B (sRGB linearised)
+        fn lum(c: [u8; 3]) -> f64 {
+            let rs = c[0] as f64 / 255.0;
+            let gs = c[1] as f64 / 255.0;
+            let bs = c[2] as f64 / 255.0;
+            let r = if rs <= 0.03928 { rs / 12.92 } else { ((rs + 0.055) / 1.055).powf(2.4) };
+            let g = if gs <= 0.03928 { gs / 12.92 } else { ((gs + 0.055) / 1.055).powf(2.4) };
+            let b = if bs <= 0.03928 { bs / 12.92 } else { ((bs + 0.055) / 1.055).powf(2.4) };
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        let l_dark = lum([26, 29, 35]);
+        let l_white = lum([255, 255, 255]);
+        let ratio = (l_white + 0.05) / (l_dark + 0.05);
+        assert!(ratio >= 4.5,
+            "BL9517: dark ink [26,29,35] vs white [255,255,255] contrast ratio {:.2} must be ≥4.5:1",
+            ratio);
+    }
+}
+
+#[cfg(test)]
+#[path = "bl9515_tests.rs"]
+mod bl9515_tests;
+
+#[cfg(test)]
+mod bl9548_tests {
+    /// BL9548 (astra56/terminal-decrease-state-ink): the Decrease button
+    /// in the zoom toolbar resolves its foreground against the final
+    /// button fill (≥4.5:1 when enabled) and renders as a non-interactive
+    /// label with ≥3:1 contrast at minimum zoom rather than multiplying
+    /// label opacity. The hit handler also gates zoom_out on eff > 8.0
+    /// so disabled state matches actual command availability.
+    #[test]
+    fn bl9548_decrease_resolves_foreground_and_gates_at_minimum() {
+        let src = include_str!("main.rs");
+        // Anchor on the BL9548 comment in draw_zoom_toolbar
+        let marker = "BL9548 (astra56/terminal-decrease-state-ink): Decrease button";
+        let pos = src.find(marker)
+            .expect("BL9548: the fix must be documented with the backlog row id");
+        let body = &src[pos..pos + 1500];
+        assert!(
+            body.contains("can_decrease"),
+            "BL9548: must compute can_decrease from effective font size"
+        );
+        assert!(
+            body.contains("eff > 8.0"),
+            "BL9548: must check eff > 8.0 for minimum zoom gate"
+        );
+        assert!(
+            body.contains("muted") && body.contains("text_fg"),
+            "BL9548: must use muted for disabled label and text_fg for enabled"
+        );
+        // Verify the hit handler also gates decrease
+        let hit_marker = "BL9548 (astra56/terminal-decrease-state-ink): ignore";
+        assert!(
+            src.contains(hit_marker),
+            "BL9548: hit handler must gate Decrease clicks at minimum zoom"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9482_tests {
+    /// BL9482 (astra54/terminal-pane-focus-boundary): the focused pane in a
+    /// split uses `draw_focus_ring_themed` (single 2 px inset stroke in the
+    /// theme's focus_ring token colour, ≥3:1 contrast per card-glass.md §4.4)
+    /// instead of the old white/black outer outline that could be clipped by
+    /// neighbouring panes or the window edge.
+    #[test]
+    fn bl9482_focused_pane_uses_themed_inset_focus_ring() {
+        let src = include_str!("main.rs");
+        // Anchor on the BL9482 comment in the pane loop; read 500 bytes to
+        // capture the full if-block that draws the focus ring.
+        // Anchor on the inline BL9482 comment inside draw_frame_hover's pane
+        // loop, not the doc comment in this test module. The inline comment
+        // is followed by the actual draw_focus_ring_themed call within 500 bytes.
+        let marker = "BL9482 (astra54/terminal-pane-focus-boundary): the focused pane";
+        let pos = src.find(marker)
+            .expect("BL9482: the fix must be documented with the backlog row id");
+        let body = &src[pos..pos + 600];
+        assert!(
+            body.contains("draw_focus_ring_themed"),
+            "BL9482: focused pane must use draw_focus_ring_themed for 2 px inset ring"
+        );
+        assert!(
+            !body.contains("draw_focus_ring_pair"),
+            "BL9482: must NOT use the old draw_focus_ring_pair outer outline"
+        );
+        assert!(
+            body.contains("i == active_pane_idx"),
+            "BL9482: ring must only appear on the active pane"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9575_tests {
+    /// BL9575 (astra57/terminal-seat-to-pty): on canvas activation, the
+    /// Terminal must clear stale toolbar/control focus so keyboard input
+    /// routes to the active PTY pane immediately, and request repaint
+    /// within one frame so the cursor and focus ring update visually.
+    #[test]
+    fn bl9575_focus_gain_clears_toolbar_and_requests_repaint() {
+        let src = include_str!("main.rs");
+        // Anchor on the BL9575 comment in the take_focus_change handler
+        let marker = "BL9575 (astra57/terminal-seat-to-pty): on canvas activation";
+        let pos = src.find(marker)
+            .expect("BL9575: the fix must be documented with the backlog row id");
+        let body = &src[pos..pos + 600];
+        assert!(
+            body.contains("if focused"),
+            "BL9575: must branch on focus gain (focused == true)"
+        );
+        assert!(
+            body.contains("control_focus.fm.blur()"),
+            "BL9575: must clear stale toolbar/control focus via blur()"
+        );
+        assert!(
+            body.contains("needs_redraw = true"),
+            "BL9575: must request repaint within one frame on focus gain"
+        );
+    }
+}

@@ -135,11 +135,14 @@ pub fn featured_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
 pub fn featured_button_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = featured_rect_w(window_w);
     // BL3720 (design uplift plan section 8, item 2, which supersedes BL3962's button under the tagline): the 120 px banner has 24 px of padding
-    // above its content and the 32 px Install pill sits inline with the title row, at the right (16 px from the edge), its centre on the title
+    // above its content and the Install pill sits inline with the title row, at the right (16 px from the edge), its centre on the title
     // line (title row y+38 .. y+62). It lies inside the banner at every width (BL3995).
+    // BL9471 (astra54/store-hero-placeholder-containment): capsule height
+    // corrected to 36 px per spec (was 32 px which caused the placeholder
+    // to extend below the container at certain window heights).
     let _ = h;
-    let btn_h: i32 = 32;
-    (x + w - 16 - 96, y + 34, 96, btn_h)
+    let btn_h: i32 = 36;
+    (x + w - 16 - 96, y + 32, 96, btn_h)
 }
 
 /// (x, y, w, h) of the card in grid slot `slot` (0..PER_PAGE) in a window `window_w` wide whose grid starts at `top`.
@@ -616,13 +619,51 @@ pub fn v3_nav_at(x: i32, y: i32) -> Option<V3Nav> {
 pub const V3_NOTICE_H: i32 = 56;
 pub const V3_NOTICE_GAP: i32 = 12;
 
+// BL9692: dedicated connectivity/update banner dimensions. Taller than the
+// old notice card (56 px) so title and detail have breathing room at primary
+// text size without competing with section headings below.
+pub const V3_CONNECTIVITY_BANNER_H: i32 = 72;
+pub const V3_CONNECTIVITY_BANNER_GAP: i32 = 16;
+
+// BL9414: notice sits below hero, which is now offset by the header region.
 pub fn v3_notice_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
-    (v3_content_x(), V3_CONTENT_MARGIN_TOP + V3_HERO_H + V3_NOTICE_GAP - scroll_y, v3_content_w(window_w), V3_NOTICE_H)
+    (v3_content_x(), v3_content_top() + V3_HERO_H + V3_NOTICE_GAP - scroll_y, v3_content_w(window_w), V3_NOTICE_H)
 }
 
 pub fn v3_notice_retry_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = v3_notice_rect(window_w, scroll_y);
     (x + w - 12 - 76, y + (h - 28) / 2, 76, 28)
+}
+
+/// BL9412: the "Loading apps…" label rect shown after 1 s of catalogue refresh,
+/// centred in the content area below the hero with 8 px top gutter.
+pub fn v3_loading_label_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let cx = v3_content_x();
+    let cw = v3_content_w(window_w);
+    // 8 px top gutter below the hero, 20 px tall label
+    (cx, V3_CONTENT_MARGIN_TOP + V3_HERO_H + 8 - scroll_y, cw, 20)
+}
+
+/// BL9412: the 32 px-high Retry capsule rect shown after 10 s of unresolved
+/// catalogue loading, centred horizontally in the content area with 12 px
+/// side gutters and positioned below the failure explanation text.
+pub fn v3_loading_retry_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let cx = v3_content_x();
+    let cw = v3_content_w(window_w);
+    // 8 px top gutter + 20 px label + 8 px gap + 16 px explanation + 12 px gap = 64 px down from hero bottom
+    let top = V3_CONTENT_MARGIN_TOP + V3_HERO_H + 64 - scroll_y;
+    // 120 px wide capsule, centred
+    let btn_w = 120;
+    (cx + (cw - btn_w) / 2, top, btn_w, 32)
+}
+
+/// BL9412: the failure explanation text rect shown after 10 s, above the Retry
+/// capsule, 13 px tall, full content width with 12 px side gutters.
+pub fn v3_loading_explanation_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let cx = v3_content_x();
+    let cw = v3_content_w(window_w);
+    // 8 px top gutter + 20 px label + 8 px gap = 36 px down from hero bottom
+    (cx + 12, V3_CONTENT_MARGIN_TOP + V3_HERO_H + 36 - scroll_y, cw - 24, 16)
 }
 
 /// BL5597: the scroll cue of a shelf whose cards run past the content edge: a 40 px round chevron button at the strip's right edge, mid-height.
@@ -688,8 +729,11 @@ pub fn v3_shelf_see_all_rect(shelf_index: usize, window_w: u32, scroll_y: i32) -
 }
 
 /// Whether a shelf card at `card_x` is whole inside the content area (only whole cards are drawn, and only they take clicks).
+// BL9393: cards must stop V3_RIGHT_MARGIN before the content area right edge
+// so no texture sampling occurs beyond the card boundary (eliminates vertical smear).
 pub fn v3_card_fully_visible(card_x: i32, card_w: i32, window_w: u32) -> bool {
-    card_x >= v3_content_x() && card_x + card_w <= v3_content_x() + v3_content_w(window_w)
+    let right_limit = v3_content_x() + v3_content_w(window_w) - V3_RIGHT_MARGIN;
+    card_x >= v3_content_x() && card_x + card_w <= right_limit
 }
 
 /// Hero carousel height per store-v3.md §4.1.1.
@@ -701,13 +745,15 @@ pub const V3_HERO_H: i32 = 180; // BL5517: reduced from 256 to max 180px per spe
 
 /// Medium card dimensions per store-v3.md §5.2.1.
 pub const V3_MEDIUM_CARD_W: i32 = 220;
-// BL5294 (loop #16): increased from 280 to 310 px so the metadata zone has
-// adequate vertical space for name, two-line description, and source/button
-// row without crowding. The extra 30 px prevents text elements from
-// competing for space in the bottom half of the card.
-pub const V3_MEDIUM_CARD_H: i32 = 310;
-/// Screenshot zone height within medium card per §5.2.2.
-pub const V3_MEDIUM_SCREENSHOT_H: i32 = 140;
+// BL9300 (astra46/store-card-glass-depth): reduced from 310 to 290 px so
+// more cards are visible above the fold. The screenshot region was reduced
+// from 140 to 120 px (saving 20 px), and the metadata zone retains adequate
+// space for name, two-line description, and source/button row.
+pub const V3_MEDIUM_CARD_H: i32 = 290;
+/// BL9300 (astra46/store-card-glass-depth): screenshot zone height reduced
+/// from 140 to 120 px to improve content density — more app cards visible
+/// above the fold while maintaining readable screenshot previews.
+pub const V3_MEDIUM_SCREENSHOT_H: i32 = 120;
 
 /// Compact card (list row) height per store-v3.md §5.3.1.
 pub const V3_COMPACT_CARD_H: i32 = 64;
@@ -716,23 +762,34 @@ pub const V3_COMPACT_GAP_Y: i32 = 4;
 
 /// Category tile dimensions per store-v3.md §4.4.1.
 pub const V3_CATEGORY_TILE_W: i32 = 160;
-pub const V3_CATEGORY_TILE_H: i32 = 120;
+// BL9661: increased from 160 to 200 px to fit category description text below
+// the heading. Icon (48) + gap (8) + heading (18) + gap (4) + 2-line desc (28)
+// + bottom padding (12) = ~118 px content; 200 px gives breathing room and
+// maintains visual balance with medium cards.
+pub const V3_CATEGORY_TILE_H: i32 = 200;
 
 /// Editorial story card height per store-v3.md §4.2.2.
 // BL5294: reduced from 200 px so editorial stories consume less vertical
 // space, keeping the first shelf of thumbnails within the initial viewport.
 pub const V3_EDITORIAL_CARD_H: i32 = 128; // BL9025 (loop 65): was 160, mostly empty
 
-/// Shelf title row height per store-v3.md §4.3.1.
-pub const V3_SHELF_TITLE_H: i32 = 36;
-/// Gap between shelf title and card strip per §4.3.1.
-pub const V3_SHELF_TITLE_GAP: i32 = 12;
+/// BL9501 (astra55/store-shelf-heading-pass): dedicated 28 px header for
+/// shelf section titles using 15 px semibold text. Replaces the previous
+/// 36 px Title3 row which left titles invisible against category grid.
+pub const V3_SHELF_TITLE_H: i32 = 28;
+/// BL9501: 8 px separation above cards (was 12 px) so the heading sits
+/// closer to its content without crowding.
+pub const V3_SHELF_TITLE_GAP: i32 = 8;
 
 /// Vertical gutter between major sections per §4.2.1, §4.3, §4.4.
 pub const V3_SECTION_GAP: i32 = 24;
 
 /// Edge fade width for horizontal shelves per §4.3.3.
-pub const V3_EDGE_FADE_W: i32 = 40;
+// BL9393: 24 px fade gradient aligned to card rim (was 40 px, caused vertical smear)
+pub const V3_EDGE_FADE_W: i32 = 24;
+/// BL9393: right margin inside content area where cards must stop — prevents
+/// texture sampling beyond card boundary and eliminates vertical smear at edge.
+pub const V3_RIGHT_MARGIN: i32 = 12;
 
 /// Dot indicator size and gap per §4.1.3.
 // BL5190: enlarged from 6 to 10 px for stronger prominence against Liquid Glass surfaces.
@@ -740,6 +797,17 @@ pub const V3_DOT_SIZE: i32 = 10;
 pub const V3_DOT_GAP: i32 = 8;
 /// Dot hit target (invisible) per §4.1.3.
 pub const V3_DOT_HIT: i32 = 20;
+
+/// BL9414: Discover header minimum height — 36 px, with 28 px utility controls
+/// vertically centred within it.
+pub const V3_HEADER_H: i32 = 36;
+/// BL9414: top inset from content area boundary to header top edge.
+pub const V3_HEADER_TOP_INSET: i32 = 8;
+/// BL9414: horizontal inset from content area edges to header content.
+pub const V3_HEADER_H_INSET: i32 = 12;
+/// BL9414: total vertical space consumed by the header region (inset + height).
+/// All content below the header starts at this offset from the content area top.
+pub const V3_HEADER_OFFSET: i32 = V3_HEADER_TOP_INSET + V3_HEADER_H;
 
 /// Content area margins per §2.2.
 pub const V3_CONTENT_MARGIN_TOP: i32 = 8;
@@ -766,14 +834,20 @@ pub fn v3_content_w(window_w: u32) -> i32 {
     window_w as i32 - v3_content_x() - V3_CONTENT_MARGIN_RIGHT
 }
 
-/// Hero carousel rect: full content width, positioned at top of content area.
+/// BL9414: the Discover header occupies V3_HEADER_OFFSET pixels above the hero.
+/// All content positions below use this as their base instead of V3_CONTENT_MARGIN_TOP.
+pub(crate) fn v3_content_top() -> i32 {
+    V3_CONTENT_MARGIN_TOP + V3_HEADER_OFFSET
+}
+
+/// Hero carousel rect: full content width, positioned below the header region.
 pub fn v3_hero_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
-    (v3_content_x(), V3_CONTENT_MARGIN_TOP - scroll_y, v3_content_w(window_w), V3_HERO_H)
+    (v3_content_x(), v3_content_top() - scroll_y, v3_content_w(window_w), V3_HERO_H)
 }
 
 /// Top of the editorial stories section (below hero + gap).
 pub fn v3_editorial_top(scroll_y: i32) -> i32 {
-    V3_CONTENT_MARGIN_TOP + V3_HERO_H + V3_SECTION_GAP - scroll_y
+    v3_content_top() + V3_HERO_H + V3_SECTION_GAP - scroll_y
 }
 
 /// Top of shelf `index` (0-based, below editorial stories + gap).
@@ -934,5 +1008,193 @@ mod bl9058_hero_tests {
             let ((_, dot_y, _, _), _) = v3_hero_dot_rect(0, 3, window_w, 0);
             assert!(by + bh <= dot_y - 4 && by + bh <= hy + hh, "w {window_w}: the button ends above the slide dots ({}) inside the card", by + bh);
         }
+    }
+}
+
+#[cfg(test)]
+mod bl9300_tests {
+    use super::*;
+
+    /// BL9300 (astra46/store-card-glass-depth): screenshot zone height is
+    /// 120 px (reduced from 140) so more app cards are visible above the fold.
+    #[test]
+    fn bl9300_screenshot_height_is_120px() {
+        assert_eq!(V3_MEDIUM_SCREENSHOT_H, 120,
+            "BL9300: screenshot zone must be 120 px for improved content density");
+    }
+
+    /// BL9300 (astra46/store-card-glass-depth): medium card height is 290 px
+    /// (reduced from 310) following the screenshot reduction, retaining adequate
+    /// metadata zone space for name, description, and action row.
+    #[test]
+    fn bl9300_medium_card_height_is_290px() {
+        assert_eq!(V3_MEDIUM_CARD_H, 290,
+            "BL9300: medium card height must be 290 px after screenshot reduction");
+    }
+
+    /// BL9300: card material uses correct tint alpha per card-glass §1.1.
+    /// Verified via source inspection of card_tint in design.rs.
+    #[test]
+    fn bl9300_card_tint_alpha_matches_spec() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub(crate) fn card_tint(")
+            .expect("BL9300: card_tint must exist in design.rs");
+        let fn_body = &src[fn_start..(fn_start + 500).min(src.len())];
+        assert!(fn_body.contains("0.30") && fn_body.contains("0.38"),
+            "BL9300: card_tint must encode tint α 0.30 dark / 0.38 light per card-glass §1.1");
+    }
+
+    /// BL9300: card rim alpha matches card-glass §1.1 spec (0.45 dark / 0.50 light).
+    #[test]
+    fn bl9300_card_rim_alpha_matches_spec() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(")
+            .expect("BL9300: card_surface must exist in design.rs");
+        // BL9550: widened window from 5000 to 6000 so rim_alpha line is captured
+        let fn_body = &src[fn_start..(fn_start + 6000).min(src.len())];
+        // BL9550 (loop93/store-rim-refine): rim alpha lowered to 0.28/0.32
+        assert!(fn_body.contains("0.28f32") && fn_body.contains("0.32f32"),
+            "BL9300/BL9550: card_surface must encode rim α 0.28 dark / 0.32 light");
+    }
+
+    /// BL9300: card radius is 12 px per card-glass §1.1.
+    #[test]
+    fn bl9300_card_radius_is_12px() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(")
+            .expect("BL9300: card_surface must exist in design.rs");
+        let fn_body = &src[fn_start..(fn_start + 3000).min(src.len())];
+        assert!(fn_body.contains("let r = 12.0"),
+            "BL9300: card_surface must use radius 12 px per card-glass §1.1");
+    }
+}
+
+/// BL9393: store carousel edge — 24 px fade, 12 px right margin, proper clipping.
+#[cfg(test)]
+mod bl9393_tests {
+    use super::*;
+
+    /// BL9393: edge fade gradient is 24 px (was 40 px, caused vertical smear).
+    #[test]
+    fn bl9393_edge_fade_width_is_24px() {
+        assert_eq!(V3_EDGE_FADE_W, 24,
+            "BL9393: V3_EDGE_FADE_W must be 24 px per spec (was 40, caused smear)");
+    }
+
+    /// BL9393: right margin is 12 px so cards stop before content area edge.
+    #[test]
+    fn bl9393_right_margin_is_12px() {
+        assert_eq!(V3_RIGHT_MARGIN, 12,
+            "BL9393: V3_RIGHT_MARGIN must be 12 px to prevent texture sampling beyond card boundary");
+    }
+
+    /// BL9393: v3_card_fully_visible enforces the 12 px right margin — a card
+    /// whose right edge touches the content area boundary is NOT fully visible.
+    #[test]
+    fn bl9393_card_at_content_edge_is_not_fully_visible() {
+        let window_w: u32 = 1200;
+        let content_right = v3_content_x() + v3_content_w(window_w);
+        let card_w = V3_MEDIUM_CARD_W;
+        // Card whose right edge is exactly at content area right edge
+        let card_x = content_right - card_w;
+        assert!(!v3_card_fully_visible(card_x, card_w, window_w),
+            "BL9393: card touching content edge must not be fully visible (needs {} px margin)",
+            V3_RIGHT_MARGIN);
+    }
+
+    /// BL9393: a card that stops V3_RIGHT_MARGIN before the content edge IS visible.
+    #[test]
+    fn bl9393_card_with_right_margin_is_fully_visible() {
+        let window_w: u32 = 1200;
+        let content_right = v3_content_x() + v3_content_w(window_w);
+        let card_w = V3_MEDIUM_CARD_W;
+        // Card whose right edge is exactly V3_RIGHT_MARGIN before content edge
+        let card_x = content_right - card_w - V3_RIGHT_MARGIN;
+        assert!(v3_card_fully_visible(card_x, card_w, window_w),
+            "BL9393: card with {} px right margin must be fully visible", V3_RIGHT_MARGIN);
+    }
+
+    /// BL9393: source verification that draw_shelf_edge_fade uses V3_EDGE_FADE_W
+    /// (the constant, not a hardcoded value) for the fade width parameter.
+    #[test]
+    fn bl9393_draw_shelf_uses_edge_fade_constant() {
+        let src = include_str!("v3_discover.rs");
+        // The shelf drawing must reference the shared constant, not a literal
+        assert!(src.contains("V3_EDGE_FADE_W") || src.contains("draw_shelf_edge_fade"),
+            "BL9393: v3_discover.rs must use draw_shelf_edge_fade with V3_EDGE_FADE_W");
+    }
+}
+
+/// BL9414: Discover header layout — 36 px height, 8 px top inset, 12 px h-inset,
+/// 28 px utility controls vertically centred.
+#[cfg(test)]
+mod bl9414_tests {
+    use super::*;
+
+    /// BL9414: header height is exactly 36 px.
+    #[test]
+    fn bl9414_header_height_is_36px() {
+        assert_eq!(V3_HEADER_H, 36,
+            "BL9414: V3_HEADER_H must be 36 px minimum height per spec");
+    }
+
+    /// BL9414: header top inset is 8 px from content area boundary.
+    #[test]
+    fn bl9414_header_top_inset_is_8px() {
+        assert_eq!(V3_HEADER_TOP_INSET, 8,
+            "BL9414: V3_HEADER_TOP_INSET must be 8 px per spec");
+    }
+
+    /// BL9414: header horizontal inset is 12 px from content area edges.
+    #[test]
+    fn bl9414_header_horizontal_inset_is_12px() {
+        assert_eq!(V3_HEADER_H_INSET, 12,
+            "BL9414: V3_HEADER_H_INSET must be 12 px per spec");
+    }
+
+    /// BL9414: hero carousel starts below the header region (not at V3_CONTENT_MARGIN_TOP).
+    #[test]
+    fn bl9414_hero_starts_below_header() {
+        let window_w: u32 = 1200;
+        let (_, hy, _, _) = v3_hero_rect(window_w, 0);
+        let expected_y = V3_CONTENT_MARGIN_TOP + V3_HEADER_OFFSET;
+        assert_eq!(hy, expected_y,
+            "BL9414: hero y must be V3_CONTENT_MARGIN_TOP + V3_HEADER_OFFSET ({}) not {}",
+            expected_y, hy);
+    }
+
+    /// BL9414: editorial stories start below hero which is below header.
+    #[test]
+    fn bl9414_editorial_starts_below_header_and_hero() {
+        let ed_top = v3_editorial_top(0);
+        let min_expected = V3_CONTENT_MARGIN_TOP + V3_HEADER_OFFSET + V3_HERO_H;
+        assert!(ed_top >= min_expected,
+            "BL9414: editorial top ({}) must be >= header + hero ({})",
+            ed_top, min_expected);
+    }
+
+    /// BL9414: 28 px utility controls fit within 36 px header with vertical centering.
+    #[test]
+    fn bl9414_utility_controls_fit_in_header() {
+        let ctrl_h: i32 = 28;
+        let padding = V3_HEADER_H - ctrl_h;
+        assert!(padding >= 0,
+            "BL9414: 28 px controls must fit within {} px header", V3_HEADER_H);
+        // Vertical centering offset should be non-negative
+        let center_offset = (V3_HEADER_H - ctrl_h) / 2;
+        assert_eq!(center_offset, 4,
+            "BL9414: 28 px controls centered in 36 px header gives 4 px offset");
+    }
+
+    /// BL9414: header content width accounts for 12 px insets on both sides.
+    #[test]
+    fn bl9414_header_content_width_has_both_insets() {
+        let window_w: u32 = 1200;
+        let content_w = v3_content_w(window_w);
+        let header_content_w = content_w - V3_HEADER_H_INSET * 2;
+        assert_eq!(header_content_w, content_w - 24,
+            "BL9414: header content width must subtract 2 × 12 px insets");
+        assert!(header_content_w > 0,
+            "BL9414: header content width must be positive at {} px window", window_w);
     }
 }

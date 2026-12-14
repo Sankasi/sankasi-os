@@ -591,13 +591,24 @@ pub async fn list_installed_packages_via_dbus() -> PkResult<Vec<(String, String,
 /// Synchronous entry point for startup use. Blocks on a tokio runtime.
 /// Falls back to pkcon if D-Bus is unavailable.
 pub fn list_installed_packages_sync() -> PkResult<Vec<(String, String, String)>> {
+ // BL9366 (infra/pkcon-leak-in-tests): tests must never spawn the real
+ // pkcon or build a tokio runtime for D-Bus — they exhaust system resources
+ // when hundreds of test cases each launch child processes. Production code
+ // uses new_for_test() which skips this path; this guard catches any test
+ // that accidentally calls StoreState::new().
+ #[cfg(test)]
+ {
+ return Ok(Vec::new());
+ }
+ #[cfg(not(test))]
+ {
  // Try D-Bus first via a temporary runtime
  let rt = tokio::runtime::Builder::new_current_thread()
  .enable_all()
  .build()
  .map_err(|e| PkError::ConnectionError(format!("tokio runtime: {}", e)))?;
 
- match rt.block_on(list_installed_packages_via_dbus()) {
+ return match rt.block_on(list_installed_packages_via_dbus()) {
  Ok(pkgs) if !pkgs.is_empty() => Ok(pkgs),
  Ok(_) => {
  // D-Bus returned empty — fall back to pkcon
@@ -608,7 +619,10 @@ pub fn list_installed_packages_sync() -> PkResult<Vec<(String, String, String)>>
  log::warn!("D-Bus GetPackages failed ({}); falling back to pkcon", e.user_message());
  list_installed_packages_pkcon()
  }
+ };
  }
+ #[cfg(test)]
+ Ok(Vec::new())
 }
 
 /// Fallback: list installed packages via pkcon CLI.
@@ -644,6 +658,14 @@ pub async fn list_installed_packages(_pk: &RealPackageKit) -> PkResult<Vec<(Stri
 /// Used at StoreState init to populate the Updates tab with real data.
 /// Times out after 5 seconds to avoid blocking startup or test init.
 pub fn get_updates_sync() -> PkResult<Vec<(String, String, String)>> {
+ // BL9366 (reopened): tests must never spawn the real pkcon — orphaned
+ // get-packages processes accumulated on the build host within minutes of test runs.
+ #[cfg(test)]
+ {
+ return Ok(Vec::new());
+ }
+ #[cfg(not(test))]
+ {
  let child = std::process::Command::new("pkcon")
  .args(["get-updates"])
  .env("LC_ALL", "C")
@@ -684,6 +706,7 @@ pub fn get_updates_sync() -> PkResult<Vec<(String, String, String)>> {
  Err(e) => return Err(PkError::ConnectionError(format!("pkcon wait: {}", e))),
  }
  }
+ } // end #[cfg(not(test))]
 }
 
 fn parse_get_updates_output(output: &str) -> PkResult<Vec<(String, String, String)>> {

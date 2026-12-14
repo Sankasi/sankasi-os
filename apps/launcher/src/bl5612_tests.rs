@@ -4,7 +4,7 @@ use super::*;
 
 fn frame(name: &str) -> Vec<u32> {
     let theme = Theme::dark();
-    let apps = vec![AppEntry { app_id: "bl5612-app".into(), name: name.into(), generic_name: None, icon_png: None }];
+    let apps = vec![AppEntry { app_id: "bl5612-app".into(), name: name.into(), generic_name: None, icon_png: None, instance_count: 0, update_count: 0 }];
     let mut buf = Renderer::new(400, 500);
     let u = std::collections::HashMap::new();
     draw_frame_with(&mut buf, &theme, &apps, "term", 0, FocusRegion::Results, CategoryFilter::All, &u);

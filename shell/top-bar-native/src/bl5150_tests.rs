@@ -105,17 +105,12 @@ fn bl5150_selected_day_is_white_circle_not_bar() {
 #[test]
 fn bl5150_no_duplicate_date_line_below_grid() {
     let pm = render_calendar(1.0);
-    let weeks = pd::month_weeks(2026, 12);
-    let grid_bottom = pd::PAD
-        + pd::ROW_H
-        + 4.0
-        + pd::CAL_ANALOG_HEADER_H
-        + 22.0
-        + weeks as f32 * pd::CAL_ROW_H;
-    // The old date line sat at rhythm.date_top (~12px below grid bottom).
-    // Check a 20px band there — it should be mostly empty now.
-    let date_line_y = (grid_bottom + 12.0).ceil() as u32;
-    let has_text = band_has_ink(&pm, date_line_y, 20, 30 + sankasi_compositor::shell::glass::TEXT_SHADOW_MAX_ALPHA); // BL9003
+    // BL9341: the six reserved rows are all painted (adjacent months' days) and the Add event row follows 8 px under them: the gutter
+    // between is where a date line below the grid would show, and it stays empty.
+    let grid_bottom = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0
+        + pd::CAL_GRID_WEEKS as f32 * pd::CAL_ROW_H;
+    let date_line_y = grid_bottom.ceil() as u32 + 1;
+    let has_text = band_has_ink(&pm, date_line_y, pd::CAL_QUICK_EVENT_GUTTER as u32 - 2, 30 + sankasi_compositor::shell::glass::TEXT_SHADOW_MAX_ALPHA); // BL9003
     assert!(
         !has_text,
         "old date line region at y={} should be empty (date moved to header)",
@@ -157,7 +152,9 @@ fn bl5150_no_vertical_overlap_at_real_popover_size_1x_and_2x() {
         let analog_top = nav_bot + 4.0;
         let analog_bot = analog_top + pd::CAL_ANALOG_HEADER_H;
         // Weekday labels: analog_bot .. analog_bot + 22
-        let weekday_top = analog_bot;
+        // BL9341: the date row (CAL_DATE_ROW_H) sits between the header and the weekday labels, as cal_day_rect places the grid; leaving it
+        // out put this test's "gap" on the grid's fifth and sixth rows (empty in December only while the reserved rows were unpainted)
+        let weekday_top = analog_bot + pd::CAL_DATE_ROW_H;
         let weekday_bot = weekday_top + 22.0;
         // Grid: weekday_bot .. weekday_bot + 6 * CAL_ROW_H
         let grid_top = weekday_bot;
@@ -165,7 +162,8 @@ fn bl5150_no_vertical_overlap_at_real_popover_size_1x_and_2x() {
         // After grid: SPACE_STEP gap, then date line (should be empty now),
         // then section gap, then UPCOMING EVENTS label.
         let rhythm = pd::calendar_rhythm(grid_top, pd::month_weeks(2026, 12));
-        let upcoming_top = rhythm.after_date + pd::SECTION_GAP;
+        // BL9341: the Add event row is the next zone, CAL_QUICK_EVENT_GUTTER under the grid; the gap checked is that gutter
+        let upcoming_top = rhythm.after_date + pd::CAL_QUICK_EVENT_GUTTER;
 
         // Assert strict vertical ordering: each zone starts >= previous zone end.
         assert!(

@@ -62,7 +62,7 @@ fn an_empty_events_area_says_there_are_no_upcoming_events() {
             }
             assert!(ink > 30, "the empty state has visible text at y={text_y} ({ink} ink pixels)");
             // with an event the message is gone
-            let ev = [crate::dbus::CalendarEvent { time: "Fri 10:30".into(), title: "Planning".into(), attendees: vec![] }];
+            let ev = [crate::dbus::CalendarEvent { time: "Fri 10:30".into(), title: "Planning".into(), attendees: vec![], date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() }];
             let busy = render(&theme, scale, date, &ev, None);
             let differs = (((text_y * scale) as u32)..(((text_y + 18.0) * scale) as u32)).any(|y| (((24.0 * scale) as u32)..((304.0 * scale) as u32)).any(|x| pm.pixel(x, y) != busy.pixel(x, y)));
             assert!(differs, "events replace the empty state");

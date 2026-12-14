@@ -426,3 +426,63 @@ fn bl5289_loop25_network_rows_render_ssid_signal_and_security_pixels() {
         security_pixels
     );
 }
+
+/// BL5289 (loop #28): connectivity and diagnostic capsules read
+/// status_popover material tokens for tint colour and alpha instead of
+/// hardcoded grey fills ([30,34,42]/0.50 dark, [230,234,240]/0.55 light),
+/// so they transmit backdrop colour through the compositor's frost and
+/// read as frosted glass rather than opaque brown-grey blocks.
+#[test]
+fn bl5289_loop28_capsules_use_status_popover_material_tokens() {
+    let src = include_str!("draw.rs");
+    // The old hardcoded fills must be gone from draw_wifi_state_capsules.
+    assert!(
+        !src.contains("([30u8, 34, 42], 0.50_f32)"),
+        "BL5289 loop #28: connectivity capsule must NOT use hardcoded dark grey fill"
+    );
+    assert!(
+        !src.contains("([230u8, 234, 240], 0.55_f32)"),
+        "BL5289 loop #28: connectivity capsule must NOT use hardcoded light grey fill"
+    );
+    // Both connectivity and diagnostic capsules must read status_popover tokens.
+    let capsule_section = src.find("fn draw_wifi_state_capsules(")
+        .expect("BL5289: draw_wifi_state_capsules must exist");
+    let section = &src[capsule_section..capsule_section + 3000];
+    let token_reads = section.matches(r#"material_value("status_popover", "tint_alpha""#).count();
+    assert!(
+        token_reads >= 2,
+        "BL5289 loop #28: draw_wifi_state_capsules must read status_popover tint_alpha \
+         at least twice (connectivity + diagnostic capsules), found {}",
+        token_reads
+    );
+    let rgb_reads = section.matches(r#"material_tint_rgb("status_popover")"#).count();
+    assert!(
+        rgb_reads >= 2,
+        "BL5289 loop #28: draw_wifi_state_capsules must read status_popover tint_rgb \
+         at least twice (connectivity + diagnostic capsules), found {}",
+        rgb_reads
+    );
+}
+
+/// BL9256 (astra42/network-footer-clip): Wi-Fi toggle heading path uses
+/// 12 px right internal padding so label and detail text never clip the
+/// right panel boundary, matching the wired Ethernet heading's BL9220
+/// treatment. Source assertion verifies the shipped draw_network_heading
+/// code constrains the Wi-Fi toggle row width to `width - pad - right_pad - pad`.
+#[test]
+fn bl9256_wifi_heading_uses_12px_right_padding() {
+    let src = include_str!("draw.rs");
+    // The Wi-Fi heading path must define right_pad = 12.0 for non-wired case.
+    let heading_fn = src.find("fn draw_network_heading(")
+        .expect("BL9256: draw_network_heading must exist");
+    let section = &src[heading_fn..heading_fn + 3000];
+    assert!(
+        section.contains("let right_pad = 12.0_f32;"),
+        "BL9256: Wi-Fi heading must define right_pad = 12.0 px"
+    );
+    // The toggle row width must use right_pad in its calculation.
+    assert!(
+        section.contains("width - pad - right_pad - pad"),
+        "BL9256: Wi-Fi toggle row width must subtract right_pad from available width"
+    );
+}

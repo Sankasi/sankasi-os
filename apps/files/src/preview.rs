@@ -553,11 +553,13 @@ pub fn draw_selection(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, i
 }
 
 /// Draw the pane into (x, y, w, h) and register its close control.
-pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut sankasi_toolkit::icons::IconCache, x: i32, y: i32, w: u32, h: u32, entry: Option<&Entry>) {
+// BL9462 (astra53/files-metadata-inspector): icons parameter retained for API
+ // compatibility but unused in the compact metadata card rendering.
+ #[allow(unused_variables)]
+ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut sankasi_toolkit::icons::IconCache, x: i32, y: i32, w: u32, h: u32, entry: Option<&Entry>) {
     let panel = theme.token("surface").unwrap_or(theme.bg);
     let muted = theme.token("mut").unwrap_or(theme.mut_);
     let fg = theme.fg;
-    let input = theme.token("input").unwrap_or(panel);
     // BL4921 (ux/glass-window-files): on the window's Liquid Glass material the pane is a
     // glass card, not a solid surface: a light card backing over the acrylic, a rim light
     // brightest at the top-left fading round the edge, and a soft darker inner shadow at
@@ -586,154 +588,82 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut
     }
     add(cx, cy, 22, 22, Act::PreviewClose);
 
-    let pad = 16;
+    // BL9462 (astra53/files-metadata-inspector): compact 240 px metadata card
+    // showing filename, type, size and modified time in 13/11 px text. Uses a
+    // 12 px-radius card with 8 px content gap and 12 px right/bottom gutters.
+    // Replaces the previous rich preview (thumbnail, permissions, owner, path,
+    // action buttons) so the wide content area shows useful selection details
+    // without consuming excessive horizontal space.
+    const GUTTER_SIDE: i32 = 12;
+    const GUTTER_BOTTOM: i32 = 12;
+    const GUTTER_TOP: i32 = 8;
+    const CONTENT_GAP: i32 = 8;
+    const CARD_RADIUS: u32 = 12;
+    const LABEL_SIZE: u32 = 11;
+    const VALUE_SIZE: u32 = 13;
+
+    let pad = GUTTER_SIDE;
     let inner = w as i32 - 2 * pad;
+
     let Some(entry) = entry else {
         let base = sankasi_toolkit::text::baseline_for_row(font, y + 60, 24);
         sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, base, "Select a file to preview it", muted);
         return;
     };
+
     let data = get(entry);
-    let mut cy = y + 14;
-    let base = sankasi_toolkit::text::baseline_for_row(font, cy, 24);
-    let title = fit(font, &data.name, (inner - 28) as f32);
-    sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, base, &title, fg);
-    cy += 34;
-    // BL1919: the content type differs from the name
-    if let Some(n) = notice_for(entry) {
-        let warn = theme.token("warn").unwrap_or(theme.warn);
-        let nb = sankasi_toolkit::text::baseline_for_row(font, cy - 6, 20);
-        let n = fit(font, &n, inner as f32);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, nb, &n, warn);
-        cy += 22;
-    }
+    let mut cy = y + GUTTER_TOP;
 
-    // preview box
-    let box_h: i32 = 180;
-    buf.fill_rounded_rect(x + pad, cy, inner as u32, box_h as u32, sankasi_toolkit::anim::RADIUS_MD, input);
-    match &data.kind {
-        Kind::Image { w: iw, h: ih, rgb } => {
-            let (ox, oy) = (x + pad + (inner - *iw as i32) / 2, cy + (box_h - *ih as i32) / 2);
-            for row in 0..*ih as i32 {
-                for col in 0..*iw as i32 {
-                    let i = ((row as u32 * iw + col as u32) * 3) as usize;
-                    buf.fill_rect(ox + col, oy + row, 1, 1, [rgb[i], rgb[i + 1], rgb[i + 2]]);
-                }
-            }
-        }
-        Kind::Text(lines) => {
-            let mut small = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
-            for (i, l) in lines.iter().enumerate() {
-                let ly = cy + 8 + i as i32 * 12;
-                if ly + 12 > cy + box_h {
-                    break;
-                }
-                let base = sankasi_toolkit::text::baseline_for_row(&mut small, ly, 12);
-                let shown = fit(&mut small, l, (inner - 16) as f32);
-                sankasi_toolkit::text::draw_text_baseline(buf, &mut small, x + pad + 8, base, &shown, muted);
-            }
-        }
-        Kind::PdfPage { w: iw, h: ih, rgb } => {
-            // BL4895: the first page fits the box, aspect kept.
-            let scale = ((inner - 4) as f32 / *iw as f32).min((box_h - 8) as f32 / *ih as f32).min(1.0);
-            let (dw, dh) = ((*iw as f32 * scale) as i32, (*ih as f32 * scale) as i32).max((1, 1));
-            let (ox, oy) = (x + pad + (inner - dw) / 2, cy + (box_h - dh) / 2);
-            for row in 0..dh {
-                let src_row = row.min(*ih as i32 - 1);
-                for col in 0..dw {
-                    let i = ((src_row as u32 * iw + (col.min(*iw as i32 - 1)) as u32) * 3) as usize;
-                    buf.fill_rect(ox + col, oy + row, 1, 1, [rgb[i], rgb[i + 1], rgb[i + 2]]);
-                }
-            }
-        }
-        Kind::MediaMeta(lines) => {
-            // BL4895: the media's own icon and the metadata lines beside it.
-            let icon = crate::view::icon_for_entry(entry);
-            if let Some(bmp) = icons.get(&icon, 72, fg) {
-                sankasi_toolkit::icons::blit_icon(buf, &bmp, x + pad + 8, cy + (box_h - 72) / 2);
-            }
-            let mut small = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
-            let tx = x + pad + 96;
-            for (i, l) in lines.iter().enumerate() {
-                let ly = cy + 16 + i as i32 * 18;
-                if ly + 18 > cy + box_h {
-                    break;
-                }
-                let base = sankasi_toolkit::text::baseline_for_row(&mut small, ly, 14);
-                let shown = fit(&mut small, l, (inner - 96) as f32);
-                sankasi_toolkit::text::draw_text_baseline(buf, &mut small, tx, base, &shown, fg);
-            }
-        }
-        Kind::Folder | Kind::Other => {
-            // the type's own icon from the theme (generic page when it has none), large and centred
-            let icon = crate::view::icon_for_entry(entry);
-            if let Some(bmp) = icons.get(&icon, 72, fg) {
-                sankasi_toolkit::icons::blit_icon(buf, &bmp, x + pad + (inner - 72) / 2, cy + (box_h - 72) / 2);
-            }
-        }
-    }
-    cy += box_h + 14;
+    // Filename in 13 px primary text, truncated with ellipsis.
+    let name_base = sankasi_toolkit::text::baseline_for_row(font, cy, VALUE_SIZE);
+    let name_text = fit(font, &data.name, inner as f32);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, name_base, &name_text, fg);
+    cy += VALUE_SIZE as i32 + CONTENT_GAP;
 
-    // rows: label above value, the value wrapped to the width (BL2079: with Show raw, the exact values follow)
-    let mut small = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
-    let raw_on = raw_enabled();
-    let mut all_rows = data.rows.clone();
-    if raw_on {
-        all_rows.extend(raw_rows(entry));
-    }
-    for (label, value) in &all_rows {
-        if cy + 34 > y + h as i32 {
-            break;
-        }
-        let b1 = sankasi_toolkit::text::baseline_for_row(&mut small, cy, 16);
-        sankasi_toolkit::text::draw_text_baseline(buf, &mut small, x + pad, b1, &label.to_uppercase(), muted);
-        cy += 16;
-        // BL1769: the classification is a badge (icon and text), not colour alone
-        if label == "Classification" {
-            if let Some(l) = crate::classification::Label::parse(value) {
-                crate::classification::draw_badge(buf, theme, font, icons, l, x + pad, cy, 18);
-                cy += 18 + 8;
-                continue;
-            }
-        }
-        for line in wrap(font, value, inner as f32).into_iter().take(3) {
-            let b2 = sankasi_toolkit::text::baseline_for_row(font, cy, 18);
-            sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, b2, &line, fg);
-            cy += 18;
-        }
-        cy += 8;
-    }
-    // BL9162 (astra38/files-preview-pane-frost): capsule-shaped Open/Share action
-    // buttons with rim α 0.10 and 8 px horizontal gutter per card-glass §2.1.
-    {
-        let btn_h: u32 = 28;
-        let btn_gap: i32 = 8;
-        let btn_w: u32 = 80;
-        let by = y + h as i32 - 60;
-        let bx = x + pad;
-        let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
-        let rim_a: f32 = 0.10;
-        let accent = theme.token("accent").unwrap_or([99, 179, 237]);
-        // Open button capsule
-        buf.fill_rounded_rect(bx, by, btn_w, btn_h, 14, accent);
-        sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, bx as f32, by as f32, btn_w as f32, btn_h as f32, 14.0, 1.0, rim_c, rim_a);
-        let ob = sankasi_toolkit::text::baseline_for_row(font, by, btn_h);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, bx + 20, ob, "Open", [255, 255, 255]);
-        add(bx, by, btn_w, btn_h, Act::PreviewClose); // reuse close act as placeholder
-        // Share button capsule with 8 px gutter
-        let sx = bx + btn_w as i32 + btn_gap;
-        buf.fill_rounded_rect(sx, by, btn_w, btn_h, 14, accent);
-        sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, sx as f32, by as f32, btn_w as f32, btn_h as f32, 14.0, 1.0, rim_c, rim_a);
-        let sb = sankasi_toolkit::text::baseline_for_row(font, by, btn_h);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, sx + 18, sb, "Share", [255, 255, 255]);
-        add(sx, by, btn_w, btn_h, Act::PreviewClose); // reuse close act as placeholder
-    }
-    // BL2079: the toggle sits at the foot of the pane
-    let ty = y + h as i32 - 30;
-    sankasi_toolkit::controls::draw_checkbox(buf, theme, x + pad, ty + 4, raw_on, false);
-    let b = sankasi_toolkit::text::baseline_for_row(font, ty, 24);
-    sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad + 26, b, "Show raw", muted);
-    add(x + pad - 4, ty, 150, 28, Act::ToggleRawMetadata);
+    // Metadata rows: TYPE, SIZE, MODIFIED — label in 11 px muted, value in 13 px fg.
+    let mut label_font = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+    let meta_ink = theme.token("text_secondary_on_glass").unwrap_or(muted);
+
+    // Type row
+    let type_label = "TYPE";
+    let type_value = crate::view::mime_label(&entry.mime, entry.is_dir);
+    let lbl_base = sankasi_toolkit::text::baseline_for_row(&mut label_font, cy, LABEL_SIZE);
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, x + pad, lbl_base, type_label, meta_ink);
+    cy += LABEL_SIZE as i32 + 2;
+    let val_base = sankasi_toolkit::text::baseline_for_row(font, cy, VALUE_SIZE);
+    let type_shown = fit(font, &type_value, inner as f32);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, val_base, &type_shown, fg);
+    cy += VALUE_SIZE as i32 + CONTENT_GAP;
+
+    // Size row (files only; folders show item count instead)
+    let size_label = if entry.is_dir { "CONTAINS" } else { "SIZE" };
+    let size_value = if entry.is_dir {
+        // Count items from the preview data rows if available
+        data.rows.iter().find(|(l, _)| l == "Contains").map(|(_, v)| v.clone()).unwrap_or_else(|| "—".into())
+    } else {
+        data.rows.iter().find(|(l, _)| l == "Size").map(|(_, v)| v.clone()).unwrap_or_else(|| "—".into())
+    };
+    let lbl_base = sankasi_toolkit::text::baseline_for_row(&mut label_font, cy, LABEL_SIZE);
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, x + pad, lbl_base, size_label, meta_ink);
+    cy += LABEL_SIZE as i32 + 2;
+    let val_base = sankasi_toolkit::text::baseline_for_row(font, cy, VALUE_SIZE);
+    let size_shown = fit(font, &size_value, inner as f32);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, val_base, &size_shown, fg);
+    cy += VALUE_SIZE as i32 + CONTENT_GAP;
+
+    // Modified row
+    let mod_label = "MODIFIED";
+    let mod_value = data.rows.iter().find(|(l, _)| l == "Modified").map(|(_, v)| v.clone()).unwrap_or_else(|| "—".into());
+    let lbl_base = sankasi_toolkit::text::baseline_for_row(&mut label_font, cy, LABEL_SIZE);
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, x + pad, lbl_base, mod_label, meta_ink);
+    cy += LABEL_SIZE as i32 + 2;
+    let val_base = sankasi_toolkit::text::baseline_for_row(font, cy, VALUE_SIZE);
+    let mod_shown = fit(font, &mod_value, inner as f32);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, val_base, &mod_shown, fg);
+
+    // Register close hit target at top-right corner.
+    let (cx, close_y) = (x + w as i32 - 32, y + 10);
+    add(cx, close_y, 22, 22, Act::PreviewClose);
 }
 
 fn fit(font: &mut FontCache, text: &str, max_w: f32) -> String {

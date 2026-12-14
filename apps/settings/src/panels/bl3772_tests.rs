@@ -103,6 +103,7 @@ fn sound_state() -> crate::sound::SoundState {
         inputs: vec![crate::sound::SoundDevice { id: "mic".into(), name: "Built-in Microphone".into(), is_default: true, direction: crate::sound::SoundDirection::Input, latency_ms: 0, sample_rate: 0, port_type: crate::sound::PortType::Unknown }],
         input_level: 0,
         app_volumes: vec![],
+    discovering: false,
     }
 }
 

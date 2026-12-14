@@ -982,12 +982,14 @@ fn add_window_as_with_focus(
             geometry.y = uy + *dy;
             *dx += CASCADE_STEP;
             *dy += CASCADE_STEP;
-            clamp_window_to_usable_area(state, &mut geometry);
+            // BL9647: apply output origin offset BEFORE clamping so multi-monitor
+            // windows don't get pushed off-screen by the post-clamp shift.
             if let Some(view) = view {
                 state.leave_output_view(view);
                 geometry.x += origin.0;
                 geometry.y += origin.1;
             }
+            clamp_window_to_usable_area(state, &mut geometry);
         }
         if has_saved_pos { clamp_window_to_usable_area(state, &mut geometry); }
     }
@@ -1210,9 +1212,12 @@ fn add_window_as_with_focus(
     if allow_focus && focus_new && is_window_visible(state, id) {
         set_focus(state, Some(id));
     }
-    // BL230: fade-in at map. motion::start respects reduce-motion (plan.animates() returns false
-    // when the mode is Off or the duration is zero), so this is a no-op under accessibility settings.
-    motion::start(state, id, motion::Kind::Open);
+    // BL9644 (first-launch-flash-fix): Kind::Open is now deferred to the
+    // client's first buffer commit (wayland_socket.rs) so the launch
+    // animation uses real content instead of a blank placeholder frame.
+    // Triggering it here at map time caused apps to flash open/close on
+    // first launch after login because the ghost layer drew an empty
+    // window during the 240 ms spring zoom.
     // BL1651: after a compositor restart the window this client had comes back where it was
     crate::session_restore::on_window_added(state, id);
 }
@@ -7252,6 +7257,40 @@ mod bl401_cascade_placement_tests {
         assert!(
             after.contains("pointer_output_index()"),
             "BL3568: cascade must call state.pointer_output_index(), not desktop_primary_index()"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // BL9647 (owner PC5): window clamping must happen AFTER output origin
+    // offset so multi-monitor windows don't get pushed off-screen.
+    // -----------------------------------------------------------------------
+
+    /// BL9647: clamp_window_to_usable_area is called after origin offset,
+    /// not before, so windows on secondary outputs stay within bounds.
+    #[test]
+    fn bl9647_clamp_after_origin_offset() {
+        let src = include_str!("mod.rs");
+        // Find the cascade placement block where origin offset and clamp interact.
+        let marker = "BL9647: apply output origin offset BEFORE clamping";
+        assert!(
+            src.contains(marker),
+            "BL9647: code must document that origin offset precedes clamping"
+        );
+        // Verify the order: origin offset lines appear before clamp call in the
+        // cascade block. The marker comment itself proves the fix is in place.
+        let idx = src.find(marker).unwrap();
+        let context = &src[idx..idx + 400];
+        assert!(
+            context.contains("geometry.x += origin.0") && context.contains("clamp_window_to_usable_area"),
+            "BL9647: origin offset and clamp must both be present near the fix marker"
+        );
+        // The origin offset must come BEFORE the clamp call.
+        let origin_pos = context.find("geometry.x += origin.0").unwrap();
+        let clamp_pos = context.find("clamp_window_to_usable_area").unwrap();
+        assert!(
+            origin_pos < clamp_pos,
+            "BL9647: origin offset (pos {}) must precede clamp (pos {})",
+            origin_pos, clamp_pos
         );
     }
 

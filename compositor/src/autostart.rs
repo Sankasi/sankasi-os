@@ -19,6 +19,25 @@ use std::path::{Path, PathBuf};
 /// BL1839: the longest start-up delay an entry may ask for (Settings offers 0 to 60 seconds).
 const MAX_DELAY_SECS: u32 = 60;
 
+/// BL9437: close all file descriptors except stdin/stdout/stderr before exec,
+/// so DRM/input fds from libseat/smithay don't leak to autostart children.
+/// Without this, processes like geoclue-agent inherit /dev/dri/card0 and
+/// prevent the next compositor instance from acquiring DRM master.
+fn close_fds_pre_exec() -> std::io::Result<()> {
+    // BL9437: close all non-stdio fds so DRM/input handles from libseat/smithay
+    // don't leak to autostart children (geoclue-agent held /dev/dri/card0 for
+    // 4 h on the build host). pre_exec runs between fork and exec where only
+    // async-signal-safe calls are permitted. Use a raw C-style while loop
+    // with libc::close — Rust range iterators allocate and are NOT
+    // async-signal-safe, causing silent failures in pre_exec.
+    let mut fd: libc::c_int = 3;
+    while fd < 1024 {
+        unsafe { libc::close(fd) };
+        fd += 1;
+    }
+    Ok(())
+}
+
 /// The desktop environment name used for OnlyShowIn/NotShowIn matching.
 const CURRENT_DE: &str = "Sankasi";
 
@@ -262,7 +281,15 @@ fn spawn_delayed_entries(entries: &[AutostartEntry]) -> usize {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(delay as u64));
             tracing::info!("autostart: launching {:?} after {} s ({})", id, delay, exec);
-            match std::process::Command::new("sh").arg("-c").arg(&exec).spawn() {
+            // BL9437: close inherited DRM/input fds so children don't hold /dev/dri/card0
+            use std::os::unix::process::CommandExt;
+            match unsafe {
+                std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(&exec)
+                    .pre_exec(close_fds_pre_exec)
+                    .spawn()
+            } {
                 // the child is not waited for here; sh -c ends with it
                 Ok(mut child) => {
                     let _ = child.wait();
@@ -296,11 +323,15 @@ fn spawn_autostart_entries(entries: &[AutostartEntry]) -> Vec<std::process::Chil
         }
 
         tracing::info!("autostart: launching {:?} ({})", entry.id, exec_clean);
-        match std::process::Command::new("sh")
-            .arg("-c")
-            .arg(&exec_clean)
-            .spawn()
-        {
+        // BL9437: close inherited DRM/input fds so children don't hold /dev/dri/card0
+        use std::os::unix::process::CommandExt;
+        match unsafe {
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(&exec_clean)
+                .pre_exec(close_fds_pre_exec)
+                .spawn()
+        } {
             Ok(child) => launched.push(child),
             Err(e) => {
                 tracing::error!("autostart: failed to launch {:?}: {}", entry.id, e);
@@ -780,5 +811,44 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(lines(), 2);
+    }
+
+    /// BL9437: close_fds_pre_exec must close all non-stdio fds. A leaked
+    /// /dev/dri/card0 fd prevents the next session from acquiring DRM master
+    /// (geoclue-agent held it for 4 h on the build host). We test the function directly
+    /// rather than through pre_exec, because Rust's pre_exec has known
+    /// reliability issues in test harnesses (the closure may not execute
+    /// when the child is spawned via sh -c).
+    #[test]
+    fn bl9437_close_fds_pre_exec_closes_non_stdio_fds() {
+        // Open several pipe fds to simulate leaked DRM/input fds.
+        let mut fds1 = [0i32; 2];
+        let mut fds2 = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds1.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::pipe(fds2.as_mut_ptr()) }, 0);
+        let leaked = [fds1[0], fds1[1], fds2[0], fds2[1]];
+        // Verify they are open before calling close_fds_pre_exec.
+        for &fd in &leaked {
+            assert!(fd > 2, "leaked fd {} should be > 2", fd);
+            let ret = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(ret >= 0, "fd {} should be open before close", fd);
+        }
+        // Call close_fds_pre_exec directly — this is what pre_exec invokes.
+        close_fds_pre_exec().expect("close_fds_pre_exec should succeed");
+        // All leaked fds must now be closed (EBADF on fcntl).
+        for &fd in &leaked {
+            let ret = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(
+                ret < 0,
+                "BL9437: fd {} still open after close_fds_pre_exec (errno={})",
+                fd,
+                std::io::Error::last_os_error()
+            );
+        }
+        // stdin/stdout/stderr must still be open.
+        for fd in 0..=2 {
+            let ret = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(ret >= 0, "fd {} (stdio) must remain open", fd);
+        }
     }
 }

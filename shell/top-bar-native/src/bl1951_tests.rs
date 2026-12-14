@@ -35,10 +35,13 @@ fn bl1951_panel_height_is_content_height_for_one_and_six_results_and_the_maximum
     assert_eq!(h6, (GRID_Y + list_height(&six) + PAD).ceil(), "six results: no empty area under the last row (it was 480 px)");
     assert!(h1 < h6 && h6 < MAX_H, "{h1} < {h6} < {MAX_H}");
     assert_eq!((s1, s6), (false, false));
-    assert_eq!((h40, s40), (MAX_H, true), "forty results fill the maximum and scroll");
-    // the last row ends exactly where the padding starts: nothing is left empty below it
-    let last = row_ys(&six).last().copied().unwrap();
-    assert_eq!(h6, (GRID_Y + last.0 + last.1 + PAD).ceil());
+    // BL9153: list_height caps at MAX_LIST_H (272 px) so the panel never exceeds
+    // 6 visible rows; forty results hit that cap and scroll, not the old 480 px max.
+    let bl9153_max = crate::launcher_grid::GRID_Y + crate::search_all::MAX_LIST_H + crate::launcher_grid::PAD;
+    assert_eq!((h40, s40), (bl9153_max.ceil(), true), "BL9153: forty results cap at MAX_LIST_H and scroll");
+    // BL9153: list_height includes internal padding, so panel_height uses it directly;
+    // the panel is GRID_Y + list_height(six) + PAD, not raw row positions + outer PAD.
+    assert_eq!(h6, (GRID_Y + list_height(&six) + PAD).ceil(), "BL9153: six results use list_height with internal padding");
     // the search field is the same rectangle whatever the height
     let w = crate::popup::PopupKind::Launcher.width() as f32;
     let field = crate::launcher_grid::search_field_rect(w);

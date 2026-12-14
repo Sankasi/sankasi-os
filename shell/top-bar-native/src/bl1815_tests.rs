@@ -140,7 +140,8 @@ fn bl1815_the_network_settings_outline_meets_3_to_1_at_rest() {
 #[test]
 fn bl3954_the_full_date_line_is_12_px_under_the_last_painted_week_row_and_nothing_below_it_moves() {
     let step = pd::SPACE_STEP;
-    assert_eq!(step, 6.0, "BL3954: 6 px between the grid and the date line");
+    // BL9341 (newer): 0 px, the Add event row follows the grid 8 px under it (CAL_QUICK_EVENT_GUTTER); BL3954 had 6
+    assert_eq!(step, 0.0, "BL9341: no step between the grid and the block below");
     // BL5150: grid starts after analog header (56) and date row (22)
     let grid_top = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
     let fixed = pd::calendar_rhythm(grid_top, 6);

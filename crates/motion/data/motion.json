@@ -351,8 +351,8 @@
       "live": true
     },
     "window.open": {
-      "ms": 220,
-      "curve": "settle",
+      "ms": 240,
+      "curve": "spring",
       "owner": "compositor",
       "fallback": "fade",
       "reduced": {
@@ -374,15 +374,15 @@
       }
     },
     "window.close": {
-      "ms": 80,
-      "curve": "crisp_exit",
+      "ms": 200,
+      "curve": "standard",
       "owner": "compositor",
       "fallback": "instant",
       "reduced": {
         "mode": "instant"
       },
       "spatial": true,
-      "to_scale": 0.985,
+      "to_scale": 0.92,
       "to_alpha": 0
     },
     "window.minimize": {
@@ -1361,7 +1361,7 @@
       "opacity_unfurled": 0.3
     },
     "reduced": {
-      "fade_ms": 140,
+      "fade_ms": 0,
       "stagger_ms": 0,
       "tablet_contracts": false
     }

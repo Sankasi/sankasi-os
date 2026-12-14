@@ -44,6 +44,7 @@ fn bl5178_cpu_vibrancy_region_has_rim_highlight_and_bottom_shadow() {
         scale,
         lift,
         adapt,
+        1, // BL9175: popover material (uniform tint, no edge zone)
     );
 
     // Apply rim and shadow — this is what motion.rs now does after draw_vibrancy.

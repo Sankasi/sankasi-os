@@ -54,7 +54,7 @@ fn bl4068_the_notification_count_pill_is_at_least_18_px_tall_at_scale_2() {
     let ink = (theme.fg, glass_muted_ink(&theme), theme.hover, theme.accent);
     let h = crate::popover_data::NOTIF_GROUP_H;
     for (count, top) in [(3usize, 8.0f32), (12usize, 70.0f32)] {
-        let v = GroupRowView { app: "Mail", count, expanded: false, top, icon: None, summary: None, unread: 0 };
+        let v = GroupRowView { app: "Mail", count, expanded: false, top, icon: None, summary: None, unread: 0, age_secs: 0 };
         draw_notif_group_row(&mut pm, &mut text, &theme, false, pw, pad, &v, ink, scale);
         // BL4384 (desktop-review-4dec.md) supersedes the count pill: the count is the heading's " · N" in text_secondary; it stays legible
         // (the digits are at least 12 px of ink tall at scale 2, the 13 px body face) and no pill fill is painted at the header's right

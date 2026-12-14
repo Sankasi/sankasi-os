@@ -117,3 +117,104 @@ fn bl9127_text_primary_contrast_over_frosted_surface() {
         text_primary, frosted_tint_dark, ratio
     );
 }
+
+/// BL9399 (astra50/settings-network-summary): state_word_with_internet
+/// distinguishes "Connected (no internet)" from "Connected" so the sidebar
+/// reflects actual reachability, not just link status.
+#[test]
+fn bl9399_state_word_distinguishes_degraded_from_connected() {
+    let connected_snap = crate::network::Snapshot {
+        available: true,
+        pending: false,
+        stopped: false,
+        message: None,
+        failed: None,
+        connecting: None,
+        adapter: true,
+        enterprise: vec![],
+        status: crate::network::NetworkStatus {
+            wired_connected: true,
+            wired_interface: Some("eth0".into()),
+            wired_ip: Some("10.10.1.10".into()),
+            wired_mac: Some("aa:bb:cc:dd:ee:ff".into()),
+            wired_speed: Some(1000),
+            wifi_enabled: false,
+            connected_ssid: None,
+            ip_address: Some("10.10.1.10".into()),
+        },
+        networks: vec![],
+        saved: vec![],
+    };
+    // Connected with internet → "Connected"
+    assert_eq!(
+        crate::network::state_word_with_internet(&connected_snap, Some(true)),
+        "Connected",
+        "BL9399: connected + internet reachable must say 'Connected'"
+    );
+    // Connected without internet → "Connected (no internet)"
+    assert_eq!(
+        crate::network::state_word_with_internet(&connected_snap, Some(false)),
+        "Connected (no internet)",
+        "BL9399: connected + no internet must say 'Connected (no internet)'"
+    );
+    // Connected, internet unknown → "Connected" (no measurement yet)
+    assert_eq!(
+        crate::network::state_word_with_internet(&connected_snap, None),
+        "Connected",
+        "BL9399: connected + unknown internet must say 'Connected'"
+    );
+    // Disconnected → "Not connected" regardless of internet param
+    let disconnected_snap = crate::network::Snapshot {
+        status: crate::network::NetworkStatus {
+            wired_connected: false,
+            wired_interface: None,
+            wired_ip: None,
+            wired_mac: None,
+            wired_speed: None,
+            wifi_enabled: true,
+            connected_ssid: None,
+            ip_address: None,
+        },
+        ..connected_snap.clone()
+    };
+    assert_eq!(
+        crate::network::state_word_with_internet(&disconnected_snap, Some(true)),
+        "Not connected",
+        "BL9399: disconnected must say 'Not connected' even with internet=true"
+    );
+}
+
+/// BL9399: source confirms draw_network_snapshot renders separate link and
+/// internet indicator dots, and Configure/Forget buttons are positioned at
+/// card bottom (y + 56) with 12 px right padding.
+#[test]
+fn bl9399_summary_card_has_separate_indicators_and_bottom_actions() {
+    let src = include_str!("mod.rs");
+    let fn_start = src.find("pub(crate) fn draw_network_snapshot(")
+        .expect("draw_network_snapshot must exist");
+    let fn_end = src[fn_start..].find("\nfn ").or_else(|| src[fn_start..].find("\npub "))
+        .map(|i| fn_start + i).unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+    // Separate link status dot (row 1) and internet reachability dot (row 2)
+    assert!(body.contains("link_dot"),
+        "BL9399: must have separate link_dot indicator for link status");
+    assert!(body.contains("inet_dot"),
+        "BL9399: must have separate inet_dot indicator for internet reachability");
+    // Internet reachability labels
+    assert!(body.contains("Internet reachable"),
+        "BL9399: must label internet-reachable state");
+    assert!(body.contains("Connected, no internet"),
+        "BL9399: must label degraded (no internet) state");
+    // Card height increased to 88 px for two indicator rows + bottom actions
+    assert!(body.contains("card_w,\n        88,"),
+        "BL9399: status card height must be 88 px (was 64)");
+    // Action buttons at card bottom (y + 64 for text, y + 56 for hit targets)
+    assert!(body.contains("y + 64, label"),
+        "BL9399: action button text must be at y + 64 (card bottom row)");
+    // Configure button also at card bottom
+    assert!(body.contains("y + 56, 28"),
+        "BL9399: Configure button must be at y + 56 with 28 px height");
+    // Sidebar uses state_word_with_internet
+    assert!(src.contains("state_word_with_internet"),
+        "BL9399: sidebar must use state_word_with_internet for degraded distinction");
+}

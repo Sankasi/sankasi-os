@@ -21,7 +21,7 @@ fn bl5125_power_popover_uses_radio_not_checkmark() {
         &mut pm, &mut text, &theme, &lay, crate::popover_data::PAD, 320.0,
         checks, None, -1, false,
         &|_| crate::power_feedback::RowFrame::default(),
-        None, 1.0,
+        None, 1.0, None, None,
     );
     // Scan the ENTIRE active profile row for any non-panel ink.
     let ry = lay.profiles[1].top;

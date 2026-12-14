@@ -55,8 +55,9 @@ fn composite_layer(pm: Option<&Pixmap>, kind: ShellKind, ns: &str, visible: bool
 /// The bar pixmap with `paint` drawn on it, composited: CPU and GPU frames.
 fn bar_with(dark: bool, paint: impl Fn(&mut Pixmap, &Theme)) -> (Vec<u8>, Option<Vec<u8>>) {
     let theme = if dark { Theme::dark() } else { Theme::light() };
-    let mut pm = Pixmap::new(800, 36).unwrap();
-    draw_bar_material_for_test(&theme, false, &mut pm, 800.0, 36.0, 1.0);
+    // BL9365: BAR_HEIGHT changed from 36 to 28.
+    let mut pm = Pixmap::new(800, 28).unwrap();
+    draw_bar_material_for_test(&theme, false, &mut pm, 800.0, 28.0, 1.0);
     paint(&mut pm, &theme);
     composite_bar(&pm, dark)
 }
@@ -68,15 +69,16 @@ fn mode(dark: bool) -> &'static str { if dark { "dark" } else { "light" } }
 #[test]
 fn bl5591_the_bar_and_its_circles_and_clock_capsule_wear_the_liquid_edge_on_both_paths() {
     for dark in [true, false] {
-        // a 28 px glass circle at (100, 4), the white active circle at (200, 4), a clock capsule 96 x 28 at (320, 4), all on the bar
+        // BL9365: BAR_BTN_Y changed from 4 to 2; BAR_BTN_H and clock capsule height now 24.
+        // a 24 px glass circle at (100, 2), the white active circle at (200, 2), a clock capsule 96 x 24 at (320, 2), all on the bar
         let (cpu, gpu) = bar_with(dark, |pm, theme| {
-            paint_network_button(theme, false, pm, 100.0, 4.0, 28.0, 28.0, "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic", None, 1.0, 0.0, false);
-            paint_network_button(theme, false, pm, 200.0, 4.0, 28.0, 28.0, "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic", None, 1.0, 0.0, true);
+            paint_network_button(theme, false, pm, 100.0, 2.0, 24.0, 24.0, "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic", None, 1.0, 0.0, false);
+            paint_network_button(theme, false, pm, 200.0, 2.0, 24.0, 24.0, "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic", None, 1.0, 0.0, true);
             // BL9143: clock capsule uses material.bar glass treatment (0.32 α
             // fill + bar_capsule_edge rim) matching the production painter.
             let base = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-            fill_rounded_rect(pm, 320.0, 4.0, 96.0, 28.0, 14.0, base, 0.32, 1.0);
-            bar_capsule_edge(pm, theme.dark, 320.0, 4.0, 96.0, 28.0, 14.0, 1.0);
+            fill_rounded_rect(pm, 320.0, 2.0, 96.0, 24.0, 12.0, base, 0.32, 1.0);
+            bar_capsule_edge(pm, theme.dark, 320.0, 2.0, 96.0, 24.0, 12.0, 1.0);
         });
         let mut frames = vec![("CPU", cpu)];
         if let Some(g) = gpu { frames.push(("GPU", g)); }
@@ -84,8 +86,9 @@ fn bl5591_the_bar_and_its_circles_and_clock_capsule_wear_the_liquid_edge_on_both
         for (path, f) in &frames {
             let (bx, by) = BAR_AT;
             // the bar: the upper rim row against the body (the bar centre row at an empty x)
-            let (row0, body) = ((0..4).map(|y| at(f, bx + 600, by + y)).fold(0.0, f64::max), at(f, bx + 600, by + 18));
-            let bottom = (30..35).map(|y| at(f, bx + 600, by + y)).fold(f64::MAX, f64::min);
+            // BL9365: BAR_HEIGHT changed from 36 to 28; body centre moves from 18 to 14, bottom scan from 30..35 to 22..27.
+            let (row0, body) = ((0..4).map(|y| at(f, bx + 600, by + y)).fold(0.0, f64::max), at(f, bx + 600, by + 14));
+            let bottom = (22..27).map(|y| at(f, bx + 600, by + y)).fold(f64::MAX, f64::min);
             eprintln!("TABLE|{}|bar|{path}|rim {row0:.1}|body {body:.1}|lower shadow {bottom:.1}", mode(dark));
             if dark {
                 assert!(row0 >= body + 8.0, "bar {path}: the upper rim ({row0:.1}) is brighter than the body ({body:.1})");
@@ -93,14 +96,15 @@ fn bl5591_the_bar_and_its_circles_and_clock_capsule_wear_the_liquid_edge_on_both
             assert!(bottom <= body - 1.0, "bar {path}: the lower inner shadow ({bottom:.1}) is darker than the body ({body:.1})");
             bar_rim.push(row0);
             // the glass circle: rim at the top of the circle, body beside the glyph, lower inner shadow near the bottom
+            // BL9365: BAR_BTN_Y changed from 4 to 2; BAR_BTN_H from 28 to 24.
             for (name, cx, active) in [("circle", 100u32, false), ("circle-active", 200, true), ("clock-capsule", 320, false)] {
-                let (cw, ch) = if name == "clock-capsule" { (96u32, 28u32) } else { (28, 28) };
+                let (cw, ch) = if name == "clock-capsule" { (96u32, 24u32) } else { (24, 24) };
                 let mid = cx + cw / 2;
-                let rim = (mid - 4..=mid + 4).flat_map(|x| (0..3).map(move |y| (x, y))).map(|(x, y)| at(f, bx + x, by + 4 + y)).fold(0.0, f64::max);
+                let rim = (mid - 4..=mid + 4).flat_map(|x| (0..3).map(move |y| (x, y))).map(|(x, y)| at(f, bx + x, by + 2 + y)).fold(0.0, f64::max);
                 // body: left of the glyph for a circle (6 px in from the edge), the left third for the clock capsule
-                let body = at(f, bx + cx + if name == "clock-capsule" { 16 } else { 6 }, by + 4 + ch / 2);
-                let shadow = (ch - 5..ch - 1).map(|y| at(f, bx + mid, by + 4 + y)).fold(f64::MAX, f64::min);
-                let outside = at(f, bx + mid, by + 4 + ch + 2);
+                let body = at(f, bx + cx + if name == "clock-capsule" { 16 } else { 6 }, by + 2 + ch / 2);
+                let shadow = (ch - 5..ch - 1).map(|y| at(f, bx + mid, by + 2 + y)).fold(f64::MAX, f64::min);
+                let outside = at(f, bx + mid, by + 2 + ch + 2);
                 eprintln!("TABLE|{}|{name}|{path}|rim {rim:.1}|body {body:.1}|lower shadow {shadow:.1}|outside below {outside:.1}", mode(dark));
                 // BL9143: bar capsules (circles, clock) use material.bar which
                 // has no bottom_shadow — they sit flat on the bar glass. Only

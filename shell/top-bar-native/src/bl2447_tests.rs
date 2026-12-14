@@ -8,7 +8,7 @@ use sankasi_toolkit::focus::Role;
 const PW: f32 = 320.0;
 
 fn events() -> Vec<CalendarEvent> {
-    vec![CalendarEvent { time: "14:00".into(), title: "Stand-up".into(), attendees: vec![] }, CalendarEvent { time: "Fri, all day".into(), title: "Thanksgiving".into(), attendees: vec![] }]
+    vec![CalendarEvent { time: "14:00".into(), title: "Stand-up".into(), attendees: vec![], date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() }, CalendarEvent { time: "Fri, all day".into(), title: "Thanksgiving".into(), attendees: vec![], date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() }]
 }
 
 #[test]

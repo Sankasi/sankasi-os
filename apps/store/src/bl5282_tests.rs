@@ -31,12 +31,12 @@ fn bl5282_medium_card_is_220x280() {
     assert_eq!(ch, bm::V3_MEDIUM_CARD_H, "BL5282: medium card height must be 280px");
 }
 
-/// BL5282: category tiles are 160×120px per §4.4.1.
+/// BL5282: category tiles are 160×160px per §4.4.1 (BL9355: min-height 160 px).
 #[test]
-fn bl5282_category_tile_is_160x120() {
+fn bl5282_category_tile_is_160x160() {
     let (_, _, tw, th) = bm::v3_category_tile_rect(0, 1400, 0);
     assert_eq!(tw, bm::V3_CATEGORY_TILE_W, "BL5282: category tile width must be 160px");
-    assert_eq!(th, bm::V3_CATEGORY_TILE_H, "BL5282: category tile height must be 120px");
+    assert_eq!(th, bm::V3_CATEGORY_TILE_H, "BL9355: category tile height must be 160px");
 }
 
 /// BL5282: category columns respond to content width per §4.4.1.

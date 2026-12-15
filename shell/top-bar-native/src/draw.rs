@@ -95,6 +95,7 @@ mod bl1257_tests;
 #[path = "draw_bl1368_tests.rs"]
 mod bl1368_tests;
 
+use sankasi_toolkit::speaker::{self, Speaker};
 use crate::bar::Element;
 use crate::glyphs;
 use crate::output::OutputBar;
@@ -501,9 +502,8 @@ pub(crate) fn draw_volume_master_typed_avail(text: &mut crate::text::TextRendere
     if muted {
         fill_rounded_rect(pm, mx, my, mw, mh, mh / 2.0, theme.accent, 0.25, scale);
     }
-    let glyph = glyphs::volume_icon(level, muted);
     let glyph_col = if muted { theme.fg } else { theme.mut_ };
-    glyphs::draw_glyph_sized(pm, glyph, mx + mw / 2.0, my + mh / 2.0, 16.0, glyph_col, 1.0, scale);
+    speaker::draw(pm, Speaker::of(level, muted), mx + mw / 2.0, my + mh / 2.0, 14.0, glyph_col, 1.0, scale);
     let track = crate::volume_slider::volume_track(width);
     draw_volume_slider(pm, track.x, track.row_top + track.row_h / 2.0, track.w,
         if muted { 0.0 } else { level.min(100) as f32 / 100.0 }, theme, scale);
@@ -795,8 +795,12 @@ thread_local! {
     static CLOCK_TEXT: std::cell::RefCell<Option<crate::text::TextRenderer>> = const { std::cell::RefCell::new(None) };
 }
 
-/// BL9802: the battery body (w, h) in logical px.
-pub(crate) const BATTERY_BODY: (f32, f32) = (28.0, 16.0);
+/// BL9802, BL9873: the battery body (w, h) in logical px, as tall as the other tray glyphs.
+pub(crate) const BATTERY_BODY: (f32, f32) = (27.0, 16.0);
+/// BL9873: the terminal right of the body: the gap before it, its width and its height.
+const BATTERY_NUB: (f32, f32, f32) = (1.0, 2.0, 6.0);
+/// BL9873: between the percentage (when it is shown) and the battery.
+const BATTERY_LABEL_GAP: f32 = 5.0;
 /// BL9802: the overflow chevron's ink height (a chevron 16 px tall would shout).
 pub(crate) const CHEVRON_INK_H: f32 = 8.0;
 /// BL9802: a third-party tray icon may be at most this wide at 16 px tall.
@@ -804,11 +808,27 @@ pub(crate) const TRAY_ART_MAX_W: f32 = 22.0;
 /// BL9802: the clock's unread dot and the 3 px before it.
 pub(crate) const CLOCK_DOT_W: f32 = 8.0;
 
-/// BL9802: the battery's ink width: the body and its terminal (2 px), or with the bolt / plug notch.
-pub(crate) fn battery_ink_w(notch: bool) -> f32 {
-    BATTERY_BODY.0 + if notch { 3.5 + 5.0 } else { 2.0 }
+/// BL9802: the battery's ink width: the body and its terminal. The plug and the bolt are cut out of the body (BL9873).
+pub(crate) const BATTERY_INK_W: f32 = BATTERY_BODY.0 + BATTERY_NUB.0 + BATTERY_NUB.1;
+
+thread_local! {
+    /// BL9873: the renderer of the percentage left of the battery.
+    static BATTERY_LABEL_TEXT: std::cell::RefCell<Option<crate::text::TextRenderer>> = const { std::cell::RefCell::new(None) };
 }
 
+/// BL9873: the percentage left of the battery, when Settings > Battery > Show percentage asks for it: its width, logical px.
+fn battery_label_w(percent: u8) -> f32 {
+    with_battery_label(percent, |_, b| b.layout_runs().next().map_or(0.0, |r| r.line_w).ceil())
+}
+
+fn with_battery_label<R>(percent: u8, f: impl FnOnce(&mut crate::text::TextRenderer, &cosmic_text::Buffer) -> R) -> R {
+    BATTERY_LABEL_TEXT.with(|c| {
+        let mut c = c.borrow_mut();
+        let r = c.get_or_insert_with(|| crate::text::TextRenderer::new(13.0));
+        let b = r.shape_line_weight(&format!("{}%", percent.min(100)), cosmic_text::Weight::MEDIUM);
+        f(r, &b)
+    })
+}
 
 /// BL9802: draw `art` (premultiplied, any size) with its ink (alpha >= 64) cropped and scaled to `ink_h` logical px tall
 /// (at most `max_w` wide), centred on (cx, cy). Returns the ink width drawn, logical px.
@@ -843,12 +863,10 @@ pub(crate) fn island_ink_w(state: &State, e: &crate::bar::Element, scale: f32) -
         Element::ControlCenter => Some(17.0),
         Element::OskButton { .. } => glyphs::bar_glyph_ink_w("keyboard", scale),
         Element::OverflowChevron => glyphs::bar_glyph_ink_w_h("chevron-down", scale, CHEVRON_INK_H),
-        Element::Power { .. } if state.system.battery_available =>
-            Some(battery_ink_w(state.system.battery_charging || state.system.battery_ac_online)),
-        Element::Volume { .. } => {
-            let (icon, theme_icon) = crate::status_buttons::volume_glyphs(state.system.volume_level, state.system.volume_muted);
-            status(icon, theme_icon)
-        }
+        Element::Power { percent, .. } if state.system.battery_available =>
+            Some(BATTERY_INK_W + if crate::bar::battery_percent_shown() { battery_label_w(*percent) + BATTERY_LABEL_GAP } else { 0.0 }),
+        // BL9917: the arcs a lower level does not draw keep their space, so the tray does not move with the volume
+        Element::Volume { .. } => Some(sankasi_toolkit::speaker::width(glyphs::BAR_ICON_PX)),
         Element::Wifi { signal_level, .. } if state.airplane_level() <= 0.0 => {
             let (icon, theme_icon) = if state.system.wifi_on && !state.system.wifi_network.is_empty() {
                 let sig = glyphs::wifi_signal_icon(*signal_level);
@@ -1980,8 +1998,10 @@ pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRend
     let (tx, ty, tw, th) = sm::track_rect(lay);
     let enabled = !lay.empty;
     fill_rounded_rect(pm, tx, ty, tw, th, th / 2.0, theme.fg, if enabled { 0.16 } else { 0.08 }, scale);
-    // the bar's own vector speaker (the freedesktop volume_icon names are not in that set)
-    let glyph = crate::status_buttons::volume_glyphs(p.level, p.muted).0;
+    // BL9917: the bar's speaker, small enough to stand whole in the capsule's round end
+    let glyph = Speaker::of(p.level, p.muted);
+    const SPEAKER_H: f32 = 11.0;
+    let speaker_x = tx + 4.0 + speaker::width(SPEAKER_H) / 2.0;
     if enabled {
         let lvl = if p.muted { 0.0 } else { p.level.min(100) as f32 / 100.0 };
         let fill = (th + (tw - th) * lvl).min(tw);
@@ -1991,10 +2011,11 @@ pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRend
         let kx = tx + fill - th / 2.0;
         fill_circle(pm, kx, ty + th / 2.0, th / 2.0, [255, 255, 255], 1.0, scale);
         stroke_circle(pm, kx, ty + th / 2.0, th / 2.0 - 0.5, 1.0, [0, 0, 0], 0.18, scale);
-        let ink: Rgb = if p.muted { fg } else { [40, 40, 48] };
-        glyphs::draw_glyph_sized(pm, glyph, tx + th / 2.0 + 1.0, ty + th / 2.0, 14.0, ink, 0.9, scale);
+        // dark on the white of the fill or, muted, of the knob, which then stands under it (BL9917: it was white on white)
+        let ink: Rgb = [40, 40, 48];
+        speaker::draw(pm, glyph, speaker_x, ty + th / 2.0, SPEAKER_H, ink, 0.9, scale);
     } else {
-        glyphs::draw_glyph_sized(pm, glyph, tx + th / 2.0 + 1.0, ty + th / 2.0, 14.0, grey, 0.6, scale);
+        speaker::draw(pm, glyph, speaker_x, ty + th / 2.0, SPEAKER_H, grey, 0.6, scale);
     }
 
     for &s in &lay.seps {
@@ -5229,13 +5250,12 @@ pub(crate) fn paint_status_button(theme: &sankasi_ui::theme::Theme, inactive: bo
     draw_icon_button_inner(theme, inactive, pm, x, y, w, h, icon_name, false, scale, None, hover_alpha, Some(theme_name), hue_colour, ButtonKind::Status);
 }
 
-/// BL1775: the volume button. The speaker shows the mute glyph when the level is 0 or muted; level bars otherwise.
-/// BL4086: volume uses the "sound" category hue (teal) for GLYPH-only treatment.
+/// BL1775, BL9917: the volume button: the system's one speaker, solid, with an arc for each third of the range and a slash when muted.
 pub(crate) fn paint_volume_button(theme: &sankasi_ui::theme::Theme, inactive: bool, pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, level: u8, muted: bool, scale: f32, hover_alpha: f64) {
-    let (icon, theme_icon) = crate::status_buttons::volume_glyphs(level, muted);
     // BL9800: one ink for every tray glyph (macOS menu bar), not the sound category's teal
     let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(theme.fg));
-    paint_status_button(theme, inactive, pm, x, y, w, h, icon, theme_icon, scale, hover_alpha, Some(ink));
+    paint_icon_button_fill(pm, theme, x, y, w, h, false, hover_alpha, scale, ButtonKind::Status);
+    speaker::draw(pm, Speaker::of(level, muted), x + w / 2.0, y + h / 2.0, glyphs::BAR_ICON_PX, ink, 1.0, scale);
 }
 
 /// BL1776: the network button: the signal icon, or while a connection attempt runs (`spin` is its rotation) a spinner in its place.
@@ -6058,9 +6078,12 @@ fn draw_power_status(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32,
     // BL9802: the slot as laid out (the island packs it by the battery's ink), not a fixed 28 px box
     let btn = w;
     if battery {
-        // BL9787 (owner/battery-single-glyph): ONE glyph — percent inside the body,
-        // bolt/plug overlaid in the same glyph, no separate label (design review 14 Dec 8:21).
-        paint_battery_glyph(pm, &state.theme, state.bar_inactive, x, y, btn, h, charging, percent, ac_online, scale, hover);
+        // BL9873 (owner, macOS): the battery alone; the percentage left of it only when the maintainers asks for it in Settings
+        if crate::bar::battery_percent_shown() {
+            paint_labelled_battery(pm, &state.theme, state.bar_inactive, x, y, btn, h, charging, percent, ac_online, scale, hover);
+        } else {
+            paint_battery_glyph(pm, &state.theme, state.bar_inactive, x, y, btn, h, charging, percent, ac_online, scale, hover);
+        }
     } else {
         let icon = crate::bar::power_icon(battery, charging, ac_online);
         draw_icon_button_animated(state, pm, x, y, btn, h, icon, false, scale, hover);
@@ -6070,90 +6093,101 @@ fn draw_power_status(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32,
     let _ = w;
 }
 
-thread_local! {
-    /// BL9787: semibold renderers for the percentage inside the battery body, keyed by
-    /// size: 9 px normally, stepped down only when the bolt/plug shares the body.
-    static BATTERY_TEXT: std::cell::RefCell<std::collections::HashMap<u32, crate::text::TextRenderer>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+/// BL9873: "80%" and the battery right of it, together in the slot as `island_ink_w` packs them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_labelled_battery(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, inactive: bool,
+    x: f32, y: f32, w: f32, h: f32, charging: bool, percent: u8, ac_online: bool, scale: f32, hover: f64) {
+    let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(theme.fg));
+    paint_icon_button_fill(pm, theme, x, y, w, h, false, hover, scale, ButtonKind::Status);
+    let lw = battery_label_w(percent);
+    let left = x + (w - lw - BATTERY_LABEL_GAP - BATTERY_INK_W) / 2.0;
+    with_battery_label(percent, |r, b| {
+        // the digits' middle (cap height about 0.72 of 13 px) on the battery's
+        let base = y + h / 2.0 + 13.0 * 0.36;
+        r.draw_buffer_scaled(pm, b, (left * scale).round() as i32, (base * scale).round() as i32, ink, scale);
+    });
+    paint_battery_glyph(pm, theme, inactive, left + lw + BATTERY_LABEL_GAP, y, BATTERY_INK_W, h, charging, percent, ac_online, scale, 0.0);
 }
 
-/// BL9787 (owner/battery-single-glyph): the whole battery state in ONE glyph at the
-/// uniform tray slot: a 24x14 body with the percentage in white 9 px semibold centred
-/// inside, a small bolt at the right inside while charging, a small plug there when on
-/// AC and full. Green fill while charging, red under 20 %, the normal dark interior
-/// otherwise; the outline carries the same state colour (power hue at rest).
+/// BL9873 (design review 15 Dec: "battery at 100% should look like macOS - a FULL solid white battery"): an outline body with its terminal in
+/// the tray's ink and stroke, filled solid from the left by the charge (100 % is one solid shape), red below 20 %, no number inside. On
+/// AC a bolt (charging) or a plug is cut out of the fill; where the body is empty there is nothing to cut, so that part of it is drawn
+/// in ink: it reads at every level.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_battery_glyph(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, inactive: bool,
     x: f32, y: f32, w: f32, h: f32, charging: bool, percent: u8, ac_online: bool, scale: f32, hover: f64) {
-    // BL9799 (design review 14 Dec: "100%" overflowed the body, the bolt sat on the digits, an orange block among line glyphs):
-    // the macOS battery: an outline body in the tray's ink and stroke weight, the level as a fill inside, the number in
-    // bold digits that fit it (no % sign: the tooltip says it), the bolt or plug in its own notch right of the terminal.
+    use sankasi_toolkit::controls_skia::round_rect_path;
     let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(theme.fg));
     paint_icon_button_fill(pm, theme, x, y, w, h, false, hover, scale, ButtonKind::Status);
-    // BL9802: 15 px tall (the tray's 16 px glyph height within 1 px), the digits bigger to match
-    let (bw, bh) = (BATTERY_BODY.0, BATTERY_BODY.1);
-    let notch = charging || ac_online;
-    // the body and its terminal, then (on AC) the notch: centred together in the slot by their ink
-    let total = battery_ink_w(notch);
-    let bx = (x + (w - total) / 2.0).round();
-    let by = (y + (h - bh) / 2.0).round();
-    let success = theme.token("success").unwrap_or([52, 168, 83]);
-    let danger = theme.token("danger").unwrap_or([224, 82, 82]);
-    // the ring lies inside its rect: the body's own rect, so the outline is the full 16 px
-    ring_rounded_rect(pm, bx, by, bw, bh, 4.0, glyphs::STROKE_PX, ink, 0.55, scale);
-    fill_rounded_rect(pm, bx + bw + 0.5, by + bh / 2.0 - 2.25, 1.5, 4.5, 0.75, ink, 0.55, scale);
-    // the level, inside a 2 px inset
+    let (bw, bh) = BATTERY_BODY;
+    let (gap, nw, nh) = BATTERY_NUB;
+    // a layer of its own, on whole pixels: the cut-out goes through the battery, not through the bar under it
+    let (lw, lh) = ((BATTERY_INK_W * scale).ceil() as u32, (bh * scale).ceil() as u32);
+    let Some(mut layer) = Pixmap::new(lw, lh) else { return };
+    let stroke = glyphs::bar_stroke_px(scale);
+    let radius = 5.0;
+    let solid = |c: Rgb| {
+        let mut p = Paint::default();
+        p.set_color(skia_color(c, 1.0));
+        p.anti_alias = true;
+        p
+    };
+    // the charge, under the outline, whose inner edge it meets without a seam
     let p = percent.min(100) as f32 / 100.0;
-    let (fill, fill_a) = if charging { (success, 0.9) } else if percent < 20 { (danger, 0.9) } else { (ink, 0.32) };
-    let (ix, iy, iw, ih) = (bx + 2.0, by + 2.0, bw - 4.0, bh - 4.0);
-    let fw = (iw * p).max(if percent > 0 { 1.5 } else { 0.0 });
-    if fw > 0.0 {
-        fill_rounded_rect(pm, ix, iy, fw, ih, 1.5, fill, fill_a, scale);
-    }
-    if charging {
-        draw_battery_bolt(pm, bx + bw + 3.5, by + (bh - 8.0) / 2.0, ink, scale);
-    } else if notch {
-        draw_battery_plug(pm, bx + bw + 3.5, by + (bh - 8.0) / 2.0, ink, scale);
-    }
-    let label = format!("{}", percent.min(100));
-    BATTERY_TEXT.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let (mut size, mut mw) = (9.0_f32, 0.0_f32);
-        for sz in [10.0_f32, 9.0] {
-            let r = cache.entry(sz as u32).or_insert_with(|| crate::text::TextRenderer::new(sz));
-            mw = r.measure_width(&label);
-            size = sz;
-            if mw <= iw - 1.0 { break; }
+    if p > 0.0 {
+        let fill = if percent < 20 { theme.token("danger").unwrap_or([224, 82, 82]) } else { ink };
+        let end = if percent >= 100 { bw } else { stroke + ((bw - 2.0 * stroke) * p).max(1.0) };
+        // ends on a whole pixel: a blurred edge would leave a seam in the plug it passes through
+        let level = tiny_skia::Rect::from_xywh(0.0, 0.0, (end * scale).round(), (bh * scale).ceil()).map(PathBuilder::from_rect);
+        let (body, mask) = (round_rect_path(scale, 0.25, 0.25, bw - 0.5, bh - 0.5, radius - 0.25), tiny_skia::Mask::new(lw, lh));
+        if let (Some(level), Some(body), Some(mut mask)) = (level, body, mask) {
+            mask.fill_path(&level, FillRule::Winding, true, Transform::identity());
+            layer.fill_path(&body, &solid(fill), FillRule::Winding, Transform::identity(), Some(&mask));
         }
-        let r = cache.get_mut(&(size as u32)).expect("size inserted above");
-        let buffer = r.shape_line_weight(&label, cosmic_text::Weight::BOLD);
-        let oy = by + (bh - size) / 2.0 + size * 0.8;
-        let ox = ix + (iw - mw) / 2.0;
-        r.draw_buffer_scaled(pm, &buffer, (ox * scale).round() as i32, (oy * scale).round() as i32, ink, scale);
-    });
-}
-
-/// BL9787: the small charging bolt inside the battery body (6x8 px polygon).
-pub(crate) fn draw_battery_bolt(pm: &mut Pixmap, x: f32, y: f32, color: Rgb, scale: f32) {
-    let pts = [(3.4, 0.0), (0.0, 4.6), (2.3, 4.6), (1.6, 8.0), (5.0, 3.2), (2.7, 3.2)];
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + pts[0].0, y + pts[0].1);
-    for p in &pts[1..] { pb.line_to(x + p.0, y + p.1); }
-    pb.close();
-    if let Some(path) = pb.finish() {
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(color[0], color[1], color[2], 255);
-        paint.anti_alias = true;
-        pm.fill_path(&path, &paint, FillRule::Winding, Transform::from_scale(scale, scale), None);
     }
+    ring_rounded_rect(&mut layer, 0.0, 0.0, bw, bh, radius, stroke, ink, 1.0, scale);
+    fill_rounded_rect(&mut layer, bw + gap, (bh - nh) / 2.0, nw, nh, nw / 2.0, ink, 1.0, scale);
+    if charging || ac_online {
+        if let Some(path) = if charging { battery_bolt_path() } else { battery_plug_path() } {
+            let b = path.bounds();
+            let (ox, oy) = ((bw - b.width()) / 2.0, (bh - b.height()) / 2.0);
+            let mut paint = solid(ink);
+            paint.blend_mode = tiny_skia::BlendMode::Xor;
+            layer.fill_path(&path, &paint, FillRule::Winding, Transform::from_translate(ox, oy).post_scale(scale, scale), None);
+        }
+    }
+    let at = |v: f32| (v * scale).round() as i32;
+    pm.draw_pixmap(at(x + (w - BATTERY_INK_W) / 2.0), at(y + (h - bh) / 2.0), layer.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
 }
 
-/// BL9787: the small plug (on AC and full) inside the battery body: two prongs, body, cord.
-pub(crate) fn draw_battery_plug(pm: &mut Pixmap, x: f32, y: f32, color: Rgb, scale: f32) {
-    fill_rect(pm, x + 1.0, y, 1.0, 2.0, color, 1.0, scale);
-    fill_rect(pm, x + 3.0, y, 1.0, 2.0, color, 1.0, scale);
-    fill_rect(pm, x, y + 2.0, 5.0, 3.0, color, 1.0, scale);
-    fill_rect(pm, x + 2.0, y + 5.0, 1.0, 3.0, color, 1.0, scale);
+/// BL9873: the charging bolt, 7 x 10 logical px, from the origin.
+fn battery_bolt_path() -> Option<tiny_skia::Path> {
+    let mut pb = PathBuilder::new();
+    pb.move_to(4.9, 0.0);
+    for (x, y) in [(0.0, 5.7), (3.1, 5.7), (2.1, 10.0), (7.0, 4.2), (3.9, 4.2)] {
+        pb.line_to(x, y);
+    }
+    pb.close();
+    pb.finish()
+}
+
+/// BL9873: the plug (on AC, not charging), 8 x 10 logical px, from the origin: two prongs, the head, the cord. One outline, so its parts
+/// do not cancel each other out.
+fn battery_plug_path() -> Option<tiny_skia::Path> {
+    let mut pb = PathBuilder::new();
+    pb.move_to(1.2, 0.0);
+    for (x, y) in [(2.8, 0.0), (2.8, 2.8), (5.2, 2.8), (5.2, 0.0), (6.8, 0.0), (6.8, 2.8), (8.0, 2.8), (8.0, 4.6)] {
+        pb.line_to(x, y);
+    }
+    pb.cubic_to(8.0, 6.4, 6.6, 7.4, 4.8, 7.6);
+    pb.line_to(4.8, 10.0);
+    pb.line_to(3.2, 10.0);
+    pb.line_to(3.2, 7.6);
+    pb.cubic_to(1.4, 7.4, 0.0, 6.4, 0.0, 4.6);
+    pb.line_to(0.0, 2.8);
+    pb.line_to(1.2, 2.8);
+    pb.close();
+    pb.finish()
 }
 
 /// BL1295/BL702: active date/time uses text_primary and tabular figures;
@@ -21378,11 +21412,10 @@ mod bl9802_draw_tests {
             let mut pm = new(); glyphs::draw_show_desktop_icon(&mut pm, 40.0, 20.0, [255; 3], 1.0, scale); drawn.push(("show desktop", pm));
             let mut pm = new(); glyphs::draw_warning_triangle(&mut pm, 40.0, 20.0, [255; 3], scale); drawn.push(("gpu warning", pm));
             for (level, muted) in [(95u8, false), (50, false), (10, false), (0, true)] {
-                let (icon, theme_icon) = crate::status_buttons::volume_glyphs(level, muted);
+                // BL9917: as drawn: the box is 16 px tall at every level, the three arcs and the slash fill it
+                if !muted && level < 67 { continue; }
                 let mut pm = new();
-                if !glyphs::draw_bar_theme_glyph(&mut pm, theme_icon, 40.0, 20.0, [255; 3], 1.0, scale) {
-                    glyphs::draw_bar_glyph(&mut pm, icon, 40.0, 20.0, [255; 3], 1.0, scale);
-                }
+                speaker::draw(&mut pm, Speaker::of(level, muted), 40.0, 20.0, glyphs::BAR_ICON_PX, [255; 3], 1.0, scale);
                 drawn.push(("speaker", pm));
             }
             for (name, pm) in &drawn {
@@ -21391,12 +21424,12 @@ mod bl9802_draw_tests {
             }
             // the battery: its body 16 px tall with the stroke's antialiasing, centred by ink in its packed slot
             for notch in [false, true] {
-                let slot = battery_ink_w(notch).ceil() + 2.0 * crate::bar::ISLAND_INK_PAD;
+                let slot = BATTERY_INK_W.ceil() + 2.0 * crate::bar::ISLAND_INK_PAD;
                 let mut pm = Pixmap::new(((slot + 20.0) * scale) as u32, (40.0 * scale) as u32).unwrap();
                 paint_battery_glyph(&mut pm, &sankasi_ui::theme::Theme::dark(), false, 10.0, 0.0, slot, 40.0, notch, 80, notch, scale, 0.0);
                 let (x, _, w, h) = ink(&pm, scale).unwrap();
                 assert!((h - 16.0).abs() <= 1.0, "battery {notch} at {scale}x: {w}x{h}");
-                assert!((w - battery_ink_w(notch)).abs() <= 1.0, "battery {notch}: ink {w} vs packed {}", battery_ink_w(notch));
+                assert!((w - BATTERY_INK_W).abs() <= 1.0, "battery {notch}: ink {w} vs packed {BATTERY_INK_W}");
                 assert!((x - 10.0 - crate::bar::ISLAND_INK_PAD).abs() <= 1.0, "battery {notch}: ink starts at {x}, slot at 10");
             }
         }

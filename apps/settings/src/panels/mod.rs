@@ -6197,6 +6197,11 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         draw_card(buf, theme, x, ry, card_w, ROOMY_ROW_HEIGHT);
         draw_card_row_height(buf, font, x, ry, card_w, "Battery", &bat_label, theme, false, ROOMY_ROW_HEIGHT);
         ry += ROOMY_ROW_HEIGHT as i32 + 12; // 12 px gap between cards
+        // BL9873: the percentage beside the battery in the top bar (owner default: off)
+        draw_card(buf, theme, x, ry, card_w, card_height(1));
+        draw_switch_row(buf, font, theme, x, ry, card_w, "Show percentage", crate::desktop_config::load().show_battery_percentage, false);
+        hits::add(x, ry, card_w, CONTROL_ROW_HEIGHT, Act::ToggleBatteryPercentage);
+        ry += card_height(1) as i32 + 12;
     }
     // Card 2: Battery Health (if present).
     if health.present {

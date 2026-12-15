@@ -54,17 +54,20 @@ fn bl1775_wheel_over_the_closed_volume_button_steps_5_percent_and_never_opens_th
     assert_eq!(r, (100, false));
 }
 
+/// BL9917: muted is the slash, 0 % the body alone, and each third of the range adds an arc.
 #[test]
-fn bl1775_level_zero_draws_the_muted_glyph_and_other_levels_draw_level_bars() {
-    let theme = Theme::dark();
-    for scale in [1.0f32, 2.0] {
-        let zero = volume(&theme, 0, false, scale);
-        let five = volume(&theme, 5, false, scale);
-        let muted = volume(&theme, 50, true, scale);
-        assert!(ink(&zero) > 0 && ink(&five) > 0);
-        assert_ne!(bytes(&zero), bytes(&five), "level 0 differs from 5 % @{scale}x");
-        assert_eq!(bytes(&zero), bytes(&muted), "level 0 is the muted glyph @{scale}x");
-        assert_ne!(bytes(&volume(&theme, 5, false, scale)), bytes(&volume(&theme, 90, false, scale)), "bars follow the level");
+fn bl1775_muted_zero_and_the_three_levels_are_five_pictures() {
+    for theme in [Theme::dark(), Theme::light()] {
+        for scale in [1.0f32, 2.0] {
+            let at = |level, muted| volume(&theme, level, muted, scale);
+            assert_eq!(bytes(&at(0, true)), bytes(&at(50, true)), "muted looks the same at every level @{scale}x");
+            assert_ne!(bytes(&at(0, false)), bytes(&at(0, true)), "0 % is not muted @{scale}x");
+            for same in [[1, 33], [34, 66], [67, 100]] {
+                assert_eq!(bytes(&at(same[0], false)), bytes(&at(same[1], false)), "{same:?} @{scale}x");
+            }
+            let n: Vec<usize> = [0, 20, 45, 100].iter().map(|l| ink(&at(*l, false))).collect();
+            assert!(n[0] > 0 && n.windows(2).all(|p| p[0] < p[1]), "an arc more each time @{scale}x: {n:?}");
+        }
     }
 }
 

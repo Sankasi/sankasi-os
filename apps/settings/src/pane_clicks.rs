@@ -267,6 +267,13 @@ fn power_rows_tiles_and_confirm_requests() {
     crate::power::install_fake_power(crate::power::FakePowerManager::new());
     let mut s = open("Power");
     let before = crate::desktop_config::load();
+    // BL9873: the percentage in the bar is off until it is asked for
+    assert!(!before.show_battery_percentage);
+    for on in [true, false] {
+        assert!(click(&mut s, &Act::ToggleBatteryPercentage));
+        assert_eq!(crate::desktop_config::load().show_battery_percentage, on);
+        redraw(&s);
+    }
     assert!(click(&mut s, &Act::IdleLockCycle));
     assert_ne!(crate::desktop_config::load().idle_lock_timeout_secs, before.idle_lock_timeout_secs);
     redraw(&s);

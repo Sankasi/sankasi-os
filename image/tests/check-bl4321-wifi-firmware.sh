@@ -22,10 +22,11 @@ if has 'usr/lib/firmware/amdgpu/gc_11_5_1*' 'lib/firmware/amdgpu/gc_11_5_1*'; th
 else
     need "BL9103: no amdgpu gc_11_5_1* firmware (firmware-amd-graphics missing or too old)"
 fi
-if has 'usr/lib/firmware/mediatek/WIFI_RAM_CODE_MT7925*' 'lib/firmware/mediatek/WIFI_RAM_CODE_MT7925*'; then
+# BL9935: the package keeps them in a directory of their own, mediatek/mt7925/; the driver needs the patch as well as the RAM code
+if has 'usr/lib/firmware/mediatek/mt7925/WIFI_RAM_CODE_MT7925*' && has 'usr/lib/firmware/mediatek/mt7925/WIFI_MT7925_PATCH_MCU*'; then
     ok "BL9103: MediaTek MT7925 Wi-Fi firmware is in /lib/firmware"
 else
-    need "BL9103: no MT7925 firmware (firmware-mediatek missing)"
+    need "BL9103: no MT7925 firmware in /lib/firmware/mediatek/mt7925 (firmware-mediatek missing or moved its files)"
 fi
 # Kernel version check: must be >= 6.16 for gfx1151 support.
 KVER=$(ls "$ROOT"/lib/modules/ 2>/dev/null | sort -V | tail -1)

@@ -52,6 +52,8 @@ pub mod widgets;
 pub mod focus;
 pub mod link;
 pub mod controls;
+/// BL9917: the speaker of the bar, the Sound popover and the volume display.
+pub mod speaker;
 /// BL4446: the standard control tokens (buttons, field, switch, the neutral disabled treatment).
 pub mod standard;
 /// Shared primary/secondary button states and contrast-safe labels.

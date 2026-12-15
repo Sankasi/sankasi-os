@@ -69,6 +69,8 @@ pub enum Act {
     ClockCustomEdit,
     /// BL9656: toggle whether the top bar shows the date alongside the time.
     ToggleShowDateInBar,
+    /// BL9873: the percentage left of the battery in the top bar
+    ToggleBatteryPercentage,
     NtpServerEdit,
     Timezone(String),
     /// Date & Time: show the previous (-1) or next (+1) page of time zones
@@ -992,6 +994,12 @@ pub fn perform(act: &Act) -> Result<String, String> {
             cfg.show_date_in_bar = !cfg.show_date_in_bar;
             crate::desktop_config::save(&cfg);
             Ok(format!("show date in bar {}", if cfg.show_date_in_bar { "on" } else { "off" }))
+        }
+        Act::ToggleBatteryPercentage => {
+            let mut cfg = crate::desktop_config::load();
+            cfg.show_battery_percentage = !cfg.show_battery_percentage;
+            crate::desktop_config::save(&cfg);
+            Ok(format!("battery percentage in the bar {}", if cfg.show_battery_percentage { "on" } else { "off" }))
         }
         Act::NtpServerEdit => {
             super::datetime::begin_server();

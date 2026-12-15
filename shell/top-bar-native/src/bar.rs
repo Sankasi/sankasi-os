@@ -327,6 +327,20 @@ thread_local! {
     pub static CAPTURE_LABEL_EXTRA: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// BL9873: Settings > Battery > Show percentage. Per thread like the one above.
+    static BATTERY_PERCENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// BL9873: whether the percentage stands left of the battery (off unless the owner turns it on).
+pub fn battery_percent_shown() -> bool {
+    BATTERY_PERCENT.with(|c| c.get())
+}
+
+pub fn show_battery_percent(on: bool) {
+    BATTERY_PERCENT.with(|c| c.set(on));
+}
+
 /// The width the indicator takes beyond a plain 28 px button.
 pub fn capture_label_extra() -> f32 {
     CAPTURE_LABEL_EXTRA.with(|c| c.get()) as f32
@@ -496,12 +510,9 @@ impl BarLayout {
             measure_clock(&dt_text) + edge_pad
         };
         // BL9654: ac_online threads sysfs AC state for plugged-in glyph variants.
-        // BL9787 (owner/battery-single-glyph): the percentage lives INSIDE the one
-        // battery glyph (paint_battery_glyph), so the Power slot reserves no separate
-        // label width — it is the uniform tray slot like every other island icon.
-        // battery_label survives for the tooltip / assistive text only.
-        // BL9799: the bolt / plug sits in its own notch right of the battery's terminal, never over the digits
-        let power_extra = 10.0;
+        // BL9873: the battery is one glyph of 30 px, the bolt and the plug cut out of it, with room for "100%" and its gap left of it
+        // when Settings asks for the percentage. The island is packed by the ink as drawn (`repack_island`).
+        let power_extra = 10.0 + if power.0 && battery_percent_shown() { 40.0 } else { 0.0 };
         let kbd_w = (!keyboard_layout.is_empty() && keyboard_layouts.len() > 1)
             .then(|| (measure_text(&keyboard_layout.to_uppercase()) + edge_pad).max(tray_w));
 

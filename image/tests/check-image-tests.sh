@@ -28,6 +28,18 @@ if [ "$rc" = 3 ] && ! echo "$out" | grep -qi "command not found"; then ok "test-
 e=$(mktemp -d)
 bash "$here/tests/check-bl4321-wifi-firmware.sh" "$e" >/dev/null 2>&1; [ $? = 1 ] && ok "check-bl4321 fails an empty rootfs" || fail "check-bl4321 did not fail an empty rootfs"
 bash "$here/tests/check-bl4321-wifi-firmware.sh" "$e/none" >/dev/null 2>&1; [ $? = 2 ] && ok "check-bl4321 refuses a path that is not a directory" || fail "check-bl4321 on a missing directory"
+# BL9935: the gate knows where Debian's packages put their files (it looked for MT7925 one directory too high and failed a good image)
+mkdir -p "$e/usr/sbin" "$e/usr/lib/modules/7.3.4+deb13-amd64" "$e/usr/lib/firmware/rtw89" "$e/usr/lib/firmware/ath11k" "$e/usr/lib/firmware/amdgpu" "$e/usr/lib/firmware/mediatek/mt7925"
+ln -s usr/lib "$e/lib"
+touch "$e/usr/sbin/wpa_supplicant" "$e/usr/lib/firmware/iwlwifi-so-a0-gf-a0-89.ucode" "$e/usr/lib/firmware/amdgpu/gc_11_5_1_pfp.bin" "$e/usr/lib/firmware/mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin" "$e/usr/lib/firmware/mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin"
+out=$(bash "$here/tests/check-bl4321-wifi-firmware.sh" "$e" 2>&1) && ok "check-bl4321 passes a rootfs with the packages' files" || fail "check-bl4321 on a good rootfs: $(echo "$out" | grep FAIL | head -2)"
+rm "$e/usr/lib/firmware/mediatek/mt7925/"*
+bash "$here/tests/check-bl4321-wifi-firmware.sh" "$e" 2>&1 | grep -q "^FAIL: BL9103: no MT7925" && ok "check-bl4321 fails without the MT7925 firmware" || fail "check-bl4321 passed a rootfs without the MT7925 firmware"
+# BL9935: a failed package step of build-live.sh stops it and shows the whole error, not its last lines
+out=$(bash -c "set -euo pipefail; $(sed -n '/^loud() {/,/^}/p' "$here/build-live.sh")
+loud 1 sh -c 'echo E: the reason; seq 50; exit 100'; echo went on" 2>&1); rc=$?
+if [ "$rc" = 100 ] && echo "$out" | grep -q "^E: the reason" && ! echo "$out" | grep -q "went on"; then ok "a failed package step stops build-live.sh with its error"; else fail "a failed package step: rc=$rc: $out"; fi
+if grep -nE '(apt-get (update|install)|mmdebstrap --)' "$here/build-live.sh" | grep -v 'loud [0-9]'; then fail "build-live.sh runs a package step without loud (above)"; else ok "every package step of build-live.sh goes through loud"; fi
 rm -rf "$e"
 [ "$bad" = 0 ] && echo "PASS: image tests check" || echo "FAIL: image tests check"
 exit "$bad"

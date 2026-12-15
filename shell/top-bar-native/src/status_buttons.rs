@@ -24,12 +24,6 @@ pub fn bar_wheel(
     }
 }
 
-/// The glyph names the volume button draws: the bar's vector icon and the theme icon. A level of 0 is drawn as muted.
-pub fn volume_glyphs(level: u8, muted: bool) -> (&'static str, &'static str) {
-    let silent = muted || level == 0;
-    (if silent { "volume-x" } else { "volume-2" }, crate::glyphs::volume_icon(level, muted))
-}
-
 /// BL1776: what NetworkManager is doing about a connection attempt.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum NetPhase {
@@ -115,11 +109,5 @@ mod tests {
         assert_ne!(spinner_angle(0, false), spinner_angle(150, false));
         assert_eq!(spinner_angle(0, false), spinner_angle(900, false));
         assert_eq!(spinner_angle(0, true), spinner_angle(450, true));
-    }
-
-    #[test]
-    fn level_zero_is_the_muted_glyph() {
-        assert_eq!(volume_glyphs(0, false), volume_glyphs(50, true));
-        assert_ne!(volume_glyphs(5, false), volume_glyphs(0, false));
     }
 }

@@ -731,6 +731,15 @@ pub fn clock_mode_from_desktop_json(text: &str) -> crate::bar::TopBarClockMode {
     if json_bool(text, "show_date_in_bar").unwrap_or(false) && mode == M::TimeOnly { M::TimeAndDate } else { mode }
 }
 
+/// BL9873: Settings > Battery > Show percentage (`show_battery_percentage`): off unless it is turned on.
+pub fn load_battery_percent_shown() -> bool {
+    std::fs::read_to_string(desktop_json_path()).is_ok_and(|t| battery_percent_in(&t))
+}
+
+pub(crate) fn battery_percent_in(json: &str) -> bool {
+    json_bool(json, "show_battery_percentage").unwrap_or(false)
+}
+
 /// BL9774: desktop.json's modification time when the clock mode was last read: the poll cycle re-reads the mode when
 /// the file changes, so toggling the date in Settings (or by hand) shows at once, without restarting the bar.
 static DESKTOP_JSON_SEEN: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
@@ -4474,6 +4483,12 @@ impl State {
         }
         // BL9774: the clock follows desktop.json live (show_date_in_bar, top_bar_clock_mode)
         if let Some(mode) = reload_clock_mode_if_changed() {
+            // BL9873: the battery percentage likewise
+            let percent = load_battery_percent_shown();
+            if percent != crate::bar::battery_percent_shown() {
+                crate::bar::show_battery_percent(percent);
+                self.dirty = true;
+            }
             if mode != self.top_bar_clock_mode {
                 log::info!("BL9774: clock mode {:?} -> {:?} from desktop.json", self.top_bar_clock_mode, mode);
                 self.top_bar_clock_mode = mode;

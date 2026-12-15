@@ -589,6 +589,9 @@ pub settings_last_panel: usize,
     /// Owner default OFF; 12-hour time remains the standing default.
     #[serde(default)]
     pub show_date_in_bar: bool,
+    /// BL9873: whether the top bar writes the charge left of the battery. Owner default OFF, as on macOS.
+    #[serde(default)]
+    pub show_battery_percentage: bool,
     /// BL2629: the NTP server the clock is kept right with.
     #[serde(default = "default_ntp_server")]
     pub ntp_server: String,
@@ -866,6 +869,7 @@ impl Default for DesktopConfig {
             night_light_now_until: None,
             do_not_disturb: false,
             dnd_schedule: DndScheduleCfg::default(),
+            show_battery_percentage: false,
             show_date_in_bar: false, // BL9772: owner default OFF — the bar clock shows the time only
             notification_apps: std::collections::HashMap::new(),
             notification_app_options: std::collections::HashMap::new(),

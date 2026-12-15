@@ -160,7 +160,7 @@ fn bl2232_the_osd_pill_draws_e3_around_its_capsule_with_no_inner_edge_line() {
     s.display_modes.reduced_transparency = false;
     let tint = SsdLook::for_state(&s).shadow_tint;
     let mut px = [PLATE, PLATE, PLATE, 255].repeat((w * h) as usize);
-    osd::draw_level_pill(&mut px, w, h, 1, &s, osd::Glyph::Speaker { waves: 1, muted: false }, 0.5, "50%", 1.0);
+    osd::draw_level_pill(&mut px, w, h, 1, &s, osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)), 0.5, "50%", 1.0);
     let (x, y, pw, ph) = osd::pill_rect(w, 1);
     let rect = (x as f64, y as f64, pw as f64, ph as f64);
     let radius = ph as f64 / 2.0;

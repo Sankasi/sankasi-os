@@ -956,8 +956,11 @@ mod bl5138_tests;
 #[path = "bl9772_tests.rs"]
 mod bl9772_tests;
 #[cfg(test)]
-#[path = "bl9787_tests.rs"]
-mod bl9787_tests;
+#[path = "bl9873_tests.rs"]
+mod bl9873_tests;
+#[cfg(test)]
+#[path = "bl9917_tests.rs"]
+mod bl9917_tests;
 #[cfg(test)]
 #[path = "bl9792_tests.rs"]
 mod bl9792_tests;

@@ -783,7 +783,7 @@ pub fn draw_volume_osd(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &Co
     let _ = text;
     let fraction = if osd.muted { 0.0 } else { osd.volume as f32 / 100.0 };
     let label = if osd.muted { "Muted".to_string() } else { format!("{}%", osd.volume) };
-    let glyph = osd::Glyph::Speaker { waves: osd::waves_for(osd.volume), muted: osd.muted || osd.volume == 0 };
+    let glyph = osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::of(osd.volume, osd.muted));
     draw_level_osd(pixels, w, h, scale, state, glyph, &label, osd.at, crate::state::VolumeOsd::SHOWN_MS, fraction);
 }
 

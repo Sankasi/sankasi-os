@@ -8,6 +8,7 @@
 
 use super::{blend_px, draw_aa_text, hex3, inter_font_weight};
 use crate::state::CompositorState;
+use sankasi_toolkit::speaker::{self, Speaker};
 
 /// Logical px: pill size, offset below the output top, inner padding, icon box, gap, label width, bar height.
 pub const PILL_W: u32 = 240;
@@ -24,18 +25,9 @@ pub const TINT_ALPHA: f32 = 0.78;
 /// Which glyph leads the pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Glyph {
-    /// Speaker; `waves` 0..=2 arcs, `muted` draws a cross instead.
-    Speaker { waves: u8, muted: bool },
+    /// BL9917: the system's one speaker, as in the bar.
+    Speaker(Speaker),
     Sun,
-}
-
-/// Number of sound waves drawn for a volume percentage.
-pub fn waves_for(volume: u8) -> u8 {
-    match volume {
-        0 => 0,
-        1..=50 => 1,
-        _ => 2,
-    }
 }
 
 /// The pill rectangle in device px (x, y, w, h) for an output of `w` device px.
@@ -97,47 +89,43 @@ fn seg_dist(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     ((px - a.0 - t * dx).powi(2) + (py - a.1 - t * dy).powi(2)).sqrt()
 }
 
-/// Is the 20 x 20 icon grid point (`u`, `v`) inside the glyph's shape?
-fn glyph_hit(g: Glyph, u: f32, v: f32) -> bool {
-    match g {
-        Glyph::Sun => {
-            let (dx, dy) = (u - 10.0, v - 10.0);
-            let r = (dx * dx + dy * dy).sqrt();
-            if r <= 3.6 {
-                return true;
+/// Is the 20 x 20 icon grid point (`u`, `v`) inside the sun?
+fn sun_hit(u: f32, v: f32) -> bool {
+    let (dx, dy) = (u - 10.0, v - 10.0);
+    let r = (dx * dx + dy * dy).sqrt();
+    if r <= 3.6 {
+        return true;
+    }
+    if !(5.8..=8.4).contains(&r) {
+        return false;
+    }
+    // eight rays, 1.5 wide
+    (0..8).any(|k| {
+        let a = k as f32 * std::f32::consts::FRAC_PI_4;
+        seg_dist(u, v, (10.0 + 5.8 * a.cos(), 10.0 + 5.8 * a.sin()), (10.0 + 8.4 * a.cos(), 10.0 + 8.4 * a.sin())) <= 0.75
+    })
+}
+
+/// The speaker across the 20 px icon box, centred in it.
+fn draw_speaker(px: &mut [u8], w: u32, h: u32, scale: u32, x: u32, y: u32, s: Speaker, c: [u8; 3], alpha: f32) {
+    let tall = ICON as f32 / speaker::width(1.0);
+    let Some(art) = speaker::render(s, tall, c, scale as f32) else { return };
+    let top = y + (ICON * scale).saturating_sub(art.height()) / 2;
+    for ay in 0..art.height() {
+        for ax in 0..art.width() {
+            let a = art.pixel(ax, ay).map_or(0, |p| p.alpha());
+            if a > 0 && x + ax < w && top + ay < h {
+                blend_px(px, (((top + ay) * w + x + ax) * 4) as usize, c, alpha * a as f32 / 255.0);
             }
-            if !(5.8..=8.4).contains(&r) {
-                return false;
-            }
-            // eight rays, 1.5 wide
-            (0..8).any(|k| {
-                let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                seg_dist(u, v, (10.0 + 5.8 * a.cos(), 10.0 + 5.8 * a.sin()), (10.0 + 8.4 * a.cos(), 10.0 + 8.4 * a.sin())) <= 0.75
-            })
-        }
-        Glyph::Speaker { waves, muted } => {
-            // body and cone
-            if (2.0..=6.0).contains(&u) && (7.5..=12.5).contains(&v) {
-                return true;
-            }
-            if (6.0..=11.5).contains(&u) && (v - 10.0).abs() <= 2.5 + (u - 6.0) * 0.8 {
-                return true;
-            }
-            if muted {
-                return seg_dist(u, v, (13.5, 7.5), (18.0, 12.5)) <= 0.8 || seg_dist(u, v, (18.0, 7.5), (13.5, 12.5)) <= 0.8;
-            }
-            (0..waves).any(|k| {
-                let r0 = 5.0 + 3.2 * k as f32;
-                let (dx, dy) = (u - 9.0, v - 10.0);
-                let r = (dx * dx + dy * dy).sqrt();
-                (r - r0).abs() <= 0.75 && dx > 0.0 && dy.abs() <= dx * 1.1
-            })
         }
     }
 }
 
 /// Draw the glyph in its 20 x 20 box at device (`x`, `y`), 4 x 4 supersampled.
 fn draw_glyph(px: &mut [u8], w: u32, h: u32, scale: u32, x: u32, y: u32, g: Glyph, c: [u8; 3], alpha: f32) {
+    if let Glyph::Speaker(s) = g {
+        return draw_speaker(px, w, h, scale, x, y, s, c, alpha);
+    }
     let s = (ICON * scale) as f32;
     let k = 4;
     for iy in 0..ICON * scale {
@@ -147,7 +135,7 @@ fn draw_glyph(px: &mut [u8], w: u32, h: u32, scale: u32, x: u32, y: u32, g: Glyp
                 for sx in 0..k {
                     let u = (ix as f32 + (sx as f32 + 0.5) / k as f32) * 20.0 / s;
                     let v = (iy as f32 + (sy as f32 + 0.5) / k as f32) * 20.0 / s;
-                    if glyph_hit(g, u, v) {
+                    if sun_hit(u, v) {
                         n += 1;
                     }
                 }
@@ -636,17 +624,53 @@ mod tests {
 
     #[test]
     fn the_icon_has_ink_and_louder_means_more_waves() {
-        assert_eq!((waves_for(0), waves_for(30), waves_for(80)), (0, 1, 2));
         let ink = |g: Glyph| {
             let mut p = vec![0u8; 20 * 20 * 4];
             draw_glyph(&mut p, 20, 20, 1, 0, 0, g, [255, 255, 255], 1.0);
             p.chunks(4).filter(|c| c[0] > 0).count()
         };
-        let s0 = ink(Glyph::Speaker { waves: 0, muted: false });
-        let s1 = ink(Glyph::Speaker { waves: 1, muted: false });
-        let s2 = ink(Glyph::Speaker { waves: 2, muted: false });
-        assert!(s0 > 20 && s0 < s1 && s1 < s2, "{s0} {s1} {s2}");
+        let s: Vec<usize> = [0, 30, 60, 80].iter().map(|v| ink(Glyph::Speaker(Speaker::of(*v, false)))).collect();
+        assert!(s[0] > 20 && s.windows(2).all(|p| p[0] < p[1]), "{s:?}");
         assert!(ink(Glyph::Sun) > 40);
+    }
+
+    /// BL9917: the display shows the bar's speaker, whole, at every level, its body in the same place. SANKASI_BL9917_OSD=<file.png> keeps
+    /// the five pills (2x) for a look.
+    #[test]
+    fn bl9917_the_speaker_is_the_bars_at_every_level() {
+        let (white, black) = ([255u8; 3], vec![0u8; 40 * 40 * 4]);
+        for scale in [1u32, 2] {
+            let side = ICON * scale;
+            let draw = |s: Speaker| {
+                let mut p = black[..(side * side * 4) as usize].to_vec();
+                draw_glyph(&mut p, side, side, scale, 0, 0, Glyph::Speaker(s), white, 1.0);
+                p.chunks(4).map(|c| c[0]).collect::<Vec<u8>>()
+            };
+            let body = draw(Speaker::Waves(0));
+            for s in [Speaker::Muted, Speaker::Waves(0), Speaker::Waves(1), Speaker::Waves(2), Speaker::Waves(3)] {
+                let art = speaker::render(s, ICON as f32 / speaker::width(1.0), white, scale as f32).unwrap();
+                let (got, want) = (draw(s), art.pixels().iter().map(|p| p.alpha() as u32).sum::<u32>());
+                let got_sum: u32 = got.iter().map(|v| *v as u32).sum();
+                assert!(got_sum.abs_diff(want) <= want / 50, "{s:?} at {scale}x is drawn whole: {got_sum} of {want}");
+                if s != Speaker::Muted {
+                    let left = |p: &[u8]| (0..side).flat_map(|y| (0..7 * scale).map(move |x| (x, y))).map(|(x, y)| p[(y * side + x) as usize]).collect::<Vec<u8>>();
+                    assert_eq!(left(&got), left(&body), "{s:?} at {scale}x");
+                }
+            }
+        }
+        let Ok(path) = std::env::var("SANKASI_BL9917_OSD") else { return };
+        let mut sheet = tiny_skia::Pixmap::new(520, 5 * 110).unwrap();
+        for (i, (v, m)) in [(60u8, true), (0, false), (20, false), (45, false), (90, false)].into_iter().enumerate() {
+            let (p, w, _) = vol(v, m, 2);
+            let (x, y, ..) = pill_rect(w, 2);
+            for dy in 0..110u32 {
+                for dx in 0..520u32 {
+                    let c = pix(&p, w, x - 20 + dx, y - 11 + dy);
+                    sheet.pixels_mut()[((i as u32 * 110 + dy) * 520 + dx) as usize] = tiny_skia::PremultipliedColorU8::from_rgba(c[0], c[1], c[2], 255).unwrap();
+                }
+            }
+        }
+        sheet.save_png(path).unwrap();
     }
 
     #[test]

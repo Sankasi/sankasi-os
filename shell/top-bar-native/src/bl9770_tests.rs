@@ -21,10 +21,10 @@ fn bl9770_sink_and_stream_writes_are_recorded_not_run_in_tests() {
     );
 }
 
-/// The glyph half of BL9770: a muted sink at a normal level reads as muted in the bar (the speaker with the cross), the
-/// same glyph as 0 %, never the level bars.
+/// The glyph half of BL9770: a muted sink at a normal level reads as muted in the bar (the speaker with the slash), never the arcs.
 #[test]
 fn bl9770_a_muted_sink_at_80_percent_shows_the_muted_glyph() {
-    assert_eq!(crate::status_buttons::volume_glyphs(80, true), ("volume-x", "audio-volume-muted-symbolic"));
-    assert_eq!(crate::status_buttons::volume_glyphs(80, false).0, "volume-2");
+    use sankasi_toolkit::speaker::Speaker;
+    assert_eq!(Speaker::of(80, true), Speaker::Muted);
+    assert_eq!(Speaker::of(80, false), Speaker::Waves(3));
 }

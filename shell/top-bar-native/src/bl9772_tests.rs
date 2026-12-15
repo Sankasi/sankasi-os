@@ -40,16 +40,14 @@ fn slot<'a>(l: &'a BarLayout, pick: impl Fn(&Element) -> bool) -> &'a (Element, 
     l.elements.iter().find(|(e, ..)| pick(e)).expect("element present")
 }
 
-/// BL9787 (owner/battery-single-glyph) supersedes BL9772's separate-label reservation:
-/// the percent lives inside the one battery glyph, so the Power slot is the uniform
-/// tray slot in EVERY battery state (AC full, AC charging, on battery, low) and the
-/// clock keeps the island's 8 px gap to it.
+/// BL9873 supersedes BL9772's separate-label reservation: the battery is one glyph without a number, so its slot is the same in EVERY
+/// battery state (AC full, AC charging, on battery, low) and the clock keeps the island's 8 px gap to it.
 #[test]
 fn bl9772_full_battery_on_ac_reserves_separate_percent_text() {
     for power in [(true, false, 100), (true, true, 82), (true, false, 82), (true, false, 15)] {
         let l = island(true, power, 0);
         let (_, px, _, pw) = slot(&l, |e| matches!(e, Element::Power { .. }));
-        assert_eq!(*pw, BAR_TRAY_W, "one glyph, no separate label width: {power:?}");
+        assert_eq!(*pw, BAR_TRAY_W + 10.0, "one glyph, no separate label width: {power:?}");
         let (_, dx, _, _) = slot(&l, |e| matches!(e, Element::DateTime(_)));
         assert!(*dx >= *px + *pw + 8.0 - 0.01, "clock clears the power slot by the 8 px gap");
     }
@@ -104,8 +102,8 @@ fn bl9772_island_slots_are_uniform_28_with_8_px_gaps() {
     assert_eq!(trays[2] - trays[1], BAR_TRAY_W + 8.0);
 }
 
-/// Pixel proof on the shipped single-glyph battery painter (BL9787 over BL9772):
-/// all ink — body, percent, bolt — stays inside the 28 px tray slot; nothing is
+/// Pixel proof on the shipped battery painter (BL9873 over BL9772):
+/// all ink stays inside the slot packed by its ink; nothing is
 /// painted to its right, because there is no separate percent label any more.
 #[test]
 fn bl9772_battery_glyph_leaves_the_4_px_text_gap_clean() {
@@ -114,14 +112,14 @@ fn bl9772_battery_glyph_leaves_the_4_px_text_gap_clean() {
         let scale = 2.0_f32;
         let mut pm = tiny_skia::Pixmap::new((64.0 * scale) as u32, (28.0 * scale) as u32).unwrap();
         crate::draw::paint_battery_glyph(
-            &mut pm, &theme, true, 0.0, 0.0, BAR_TRAY_W, 28.0, true, 82, true, scale, 0.0,
+            &mut pm, &theme, true, 0.0, 0.0, crate::draw::BATTERY_INK_W, 28.0, true, 82, true, scale, 0.0,
         );
         let w = pm.width() as usize;
         let ink = |col: usize| -> bool {
             (0..pm.height() as usize).any(|row| pm.data()[(row * w + col) * 4 + 3] > 0)
         };
-        let box_end = (BAR_TRAY_W * scale) as usize;
-        assert!((0..box_end).any(ink), "the battery glyph draws inside its 28 px box");
+        let box_end = (crate::draw::BATTERY_INK_W * scale) as usize;
+        assert!((0..box_end).any(ink), "the battery glyph draws inside its slot");
         assert!(!(box_end..(64.0 * scale) as usize).any(ink), "no separate label: nothing paints right of the slot");
     }
 }

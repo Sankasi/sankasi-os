@@ -554,17 +554,6 @@ fn draw_theme_glyph_at(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb
     true
 }
 
-/// The theme icon for the speaker at `level` percent.
-pub fn volume_icon(level: u8, muted: bool) -> &'static str {
-    match (muted, level) {
-        (true, _) | (_, 0) => "audio-volume-muted-symbolic",
-        (_, 1..=33) => "audio-volume-low-symbolic",
-        (_, 34..=66) => "audio-volume-medium-symbolic",
-        (_, 67..=100) => "audio-volume-high-symbolic",
-        _ => "audio-volume-overamplified-symbolic",
-    }
-}
-
 /// BL9654: the theme icon for the battery at `percent`, with macOS-like states:
 /// - on AC and charging → green fill + bolt (`battery-charging-symbolic`)
 /// - on AC and full (≥90%) → green full + plug glyph (`battery-full-charging-symbolic`)
@@ -984,9 +973,6 @@ mod tests {
     fn theme_status_icons_share_one_optical_size_and_follow_scale_and_colour() {
         use crate::bar::ConnectivityState::*;
         let mut names: Vec<&str> = vec!["notifications-symbolic"];
-        for (l, m) in [(0u8, true), (20, false), (50, false), (90, false), (120, false)] {
-            names.push(volume_icon(l, m));
-        }
         // BL9654: ac_online defaults to false in existing icon-existence tests.
         for (b, c, p) in [(true, false, 3u8), (true, false, 15), (true, false, 40), (true, false, 70), (true, false, 95), (true, true, 50), (true, true, 95)] {
             names.push(battery_icon(b, c, p, false).unwrap());
@@ -1047,12 +1033,7 @@ mod tests {
     }
 
     #[test]
-    fn volume_and_battery_icons_follow_the_level() {
-        assert_eq!(volume_icon(0, false), "audio-volume-muted-symbolic");
-        assert_eq!(volume_icon(75, true), "audio-volume-muted-symbolic");
-        assert_eq!(volume_icon(30, false), "audio-volume-low-symbolic");
-        assert_eq!(volume_icon(50, false), "audio-volume-medium-symbolic");
-        assert_eq!(volume_icon(100, false), "audio-volume-high-symbolic");
+    fn battery_icons_follow_the_level() {
         assert_eq!(battery_icon(true, false, 4, false), Some("battery-empty-symbolic"));
         assert_eq!(battery_icon(true, true, 40, false), Some("battery-charging-symbolic"));
         assert_eq!(battery_icon(true, false, 100, false), Some("battery-full-symbolic"));

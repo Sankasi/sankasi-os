@@ -45,6 +45,23 @@ if [ "$BUILD_ISO" = true ]; then
     OUTPUT_IMG="${OUTPUT_IMG%.img}.iso"
 fi
 
+# BL9935: run a package step; its output is kept short (the last lines) while it works, and shown whole with the failed command when it
+# does not, so the build stops with apt's own error.
+# Usage: loud <lines to show> <command...>
+loud() {
+    local lines="$1" log rc=0; shift
+    log="$(mktemp)"
+    "$@" >"$log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+        tail -n "$lines" "$log"
+    else
+        cat "$log" >&2
+        echo "ERROR: exit status $rc from: $*" >&2
+    fi
+    rm -f "$log"
+    return "$rc"
+}
+
 echo "==> Sankasi OS Live Image Builder (mmdebstrap + grub-efi)"
 echo "    Build dir: ${BUILD_DIR}"
 echo "    Release dir: ${RELEASE_DIR}"
@@ -105,8 +122,8 @@ if [ "${SANKASI_LIVE_REUSE_ROOTFS:-0}" = 1 ] && [ -f "${BUILD_DIR}/rootfs/.sanka
         (cd "${LOCAL_REPO}" && dpkg-scanpackages . /dev/null 2>/dev/null > Packages)
         echo 'deb [trusted=yes] file:///var/cache/sankasi-local-repo ./' > "${BUILD_DIR}/rootfs/etc/apt/sources.list.d/sankasi-local.list"
         echo force-unsafe-io > "${BUILD_DIR}/rootfs/etc/dpkg/dpkg.cfg.d/unsafe-io"
-        chroot "${BUILD_DIR}/rootfs" apt-get update -qq 2>&1 | tail -2
-        chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold ${SANKASI_LIVE_EXTRA_PKGS} 2>&1 | tail -5
+        loud 2 chroot "${BUILD_DIR}/rootfs" apt-get update -qq
+        loud 5 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold ${SANKASI_LIVE_EXTRA_PKGS}
     fi
 else
 # Clean previous build
@@ -115,9 +132,9 @@ mkdir -p "${BUILD_DIR}/rootfs" "${BUILD_DIR}/efi"
 
 # --- Step 1: Bootstrap Debian 13 (trixie) rootfs ---
 echo "==> Bootstrapping Debian trixie rootfs..."
-mmdebstrap --architectures amd64 --components main,contrib,non-free,non-free-firmware \
+loud 5 mmdebstrap --architectures amd64 --components main,contrib,non-free,non-free-firmware \
     trixie "${BUILD_DIR}/rootfs" \
-    http://deb.debian.org/debian 2>&1 | tail -5
+    http://deb.debian.org/debian
 
 # --- Step 2: Configure apt repo and install Sankasi packages ---
 echo "==> Configuring apt sources..."
@@ -189,8 +206,9 @@ Pin-Priority: 990
 EOF
 
 echo "==> Installing Sankasi packages..."
-chroot "${BUILD_DIR}/rootfs" apt-get update -qq 2>&1 | tail -3
-chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+# an index that cannot be fetched is only a warning here: the release runner has no Sankasi repo and installs from the local one
+loud 3 chroot "${BUILD_DIR}/rootfs" apt-get update -qq
+loud 10 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     -o Dpkg::Options::=--force-confold \
     sankasi-core sankasi-installer openssh-server \
     network-manager pulseaudio dbus-user-session polkitd \
@@ -198,19 +216,16 @@ chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install 
     linux-image-amd64 grub-efi-amd64-bin efibootmgr \
     live-boot live-boot-initramfs-tools initramfs-tools cryptsetup cryptsetup-initramfs systemd-cryptsetup plymouth plymouth-label os-prober ntfs-3g \
     grub-efi-amd64 grub-common gdisk parted dosfstools e2fsprogs squashfs-tools util-linux sudo locales xterm \
-    systemd-timesyncd wpasupplicant firmware-iwlwifi firmware-realtek firmware-atheros firmware-misc-nonfree firmware-intel-sound firmware-sof-signed \
-    2>&1 | tail -10
+    systemd-timesyncd wpasupplicant firmware-iwlwifi firmware-realtek firmware-atheros firmware-misc-nonfree firmware-intel-sound firmware-sof-signed
 
 # BL9103: install PC5 hardware packages from trixie-backports (kernel >= 6.16,
 # AMD gfx1151 firmware, MediaTek MT7925 Wi-Fi firmware, current mesa).
 echo "==> Installing BL9103 PC5 hardware packages from trixie-backports..."
-chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+loud 10 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     -o Dpkg::Options::=--force-confold \
     -t trixie-backports \
     linux-image-amd64 firmware-amd-graphics firmware-mediatek \
-    libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1 \
-    2>&1 | tail -10
-
+    libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1
 
     touch "${BUILD_DIR}/rootfs/.sankasi-installed"
 fi
@@ -258,7 +273,7 @@ install -m755 "$IMAGE_DIR/live/installer-terminal" "${BUILD_DIR}/rootfs/usr/libe
 install -d -m755 "${BUILD_DIR}/rootfs/etc/sudoers.d"
 install -m440 "$IMAGE_DIR/live/sankasi-installer-sudoers" "${BUILD_DIR}/rootfs/etc/sudoers.d/sankasi-installer"
 # BL4356: the installed system runs sshd (the installer enables it in the target); the live image itself does not, and carries no host keys
-chroot "${BUILD_DIR}/rootfs" sh -c 'dpkg -s openssh-server >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server openssh-client; }' 2>&1 | tail -2 || true
+loud 2 chroot "${BUILD_DIR}/rootfs" sh -c 'dpkg -s openssh-server >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server openssh-client; }'
 chroot "${BUILD_DIR}/rootfs" systemctl disable ssh.service ssh.socket 2>&1 | tail -1 || true
 rm -f "${BUILD_DIR}"/rootfs/etc/ssh/ssh_host_*
 # BL4353: the kiosk (_greetd) may power off / restart through logind (polkit rule), and a failed install's mounts are detached lazily at shutdown

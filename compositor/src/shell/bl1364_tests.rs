@@ -357,10 +357,7 @@ fn bl1364_actual_osd_e3_pixels_match_tokens_and_solid_mode_has_no_shadow() {
                     h,
                     scale,
                     &state,
-                    osd::Glyph::Speaker {
-                        waves: 1,
-                        muted: false,
-                    },
+                    osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)),
                     0.5,
                     "50%",
                     alpha,
@@ -397,10 +394,7 @@ fn bl1364_actual_osd_e3_pixels_match_tokens_and_solid_mode_has_no_shadow() {
                     h,
                     scale,
                     &state,
-                    osd::Glyph::Speaker {
-                        waves: 1,
-                        muted: false,
-                    },
+                    osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)),
                     0.5,
                     "50%",
                     alpha,

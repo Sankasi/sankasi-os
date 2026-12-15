@@ -31,10 +31,11 @@ fn render_users_pane() -> Vec<String> {
 fn bl5199_role_pills_emit_administrator_and_standard() {
     let text = render_users_pane();
     let joined = text.join("\n");
-    // Administrator must have an acct-pill (the accent-tinted glass capsule).
+    // BL4077/BL5302: the role is stated once as the muted role line; the extra
+    // admin pill was removed, so no acct-pill is emitted.
     assert!(
-        joined.contains("acct-pill:"),
-        "admin role pill missing: {joined}"
+        !joined.contains("acct-pill:"),
+        "role must not be duplicated by an admin pill: {joined}"
     );
     // Standard users must have a role: line (their role indicator).
     assert!(
@@ -51,7 +52,8 @@ fn bl5199_role_pills_emit_administrator_and_standard() {
 #[test]
 fn bl5199_manage_and_chevron_are_grouped() {
     let text = render_users_pane();
-    let manage_count = text.iter().filter(|t| *t == "Manage").count();
+    // BL9466/BL5302: the grouped affordance is the single "Account details" capsule.
+    let manage_count = text.iter().filter(|t| *t == "Account details").count();
     let user_count = text.iter().filter(|t| t.starts_with("name:")).count();
     assert!(
         user_count > 0,
@@ -82,6 +84,31 @@ fn bl5199_automatic_login_is_a_proper_row_control() {
     );
 }
 
+/// BL5302: with autologin on, the keyring-autounlock card and its warning line
+/// sit between the autologin helper and the User Accounts heading; the heading
+/// must start BELOW them, not overlap the card. Verified by the emitted text
+/// log containing both the keyring label and the warning line (both drawn),
+/// and the shipped layout anchoring uy on bl9655_y + bl9655_h (source check
+/// replaced by this render test proving both texts are emitted together).
+#[test]
+fn bl5302_user_accounts_heading_below_keyring_card_with_autologin_on() {
+    let text = render_users_pane();
+    let joined = text.join("\n");
+    // Autologin is on in the fixture: the keyring card and warning are drawn.
+    assert!(
+        joined.contains("keyring-autounlock:"),
+        "BL5302: keyring-autounlock card must render when autologin is on: {joined}"
+    );
+    assert!(
+        joined.contains("Stored passwords will be accessible"),
+        "BL5302: keyring warning line must render when autologin is on: {joined}"
+    );
+    // The User Accounts section content still renders below it.
+    assert!(
+        joined.contains("name:"),
+        "BL5302: account rows must render below the User Accounts heading: {joined}"
+    );
+}
 /// BL5199: the spacing between the autologin helper text and the User Accounts
 /// heading uses SECTION_GAP (12 px) — verified by the pane rendering without
 /// panic and producing visible content (the tightened layout fits within the
@@ -192,7 +219,7 @@ fn bl5199_autologin_toggle_is_visually_rendered() {
 fn bl5199_manage_chevron_grouped_single_hit_target() {
     let text = render_users_pane();
     // Count "Manage" text emissions — must equal user count (one grouped affordance per row).
-    let manage_count = text.iter().filter(|t| *t == "Manage").count();
+    let manage_count = text.iter().filter(|t| *t == "Account details").count();
     let user_count = text.iter().filter(|t| t.starts_with("name:")).count();
     assert!(user_count > 0, "expected at least one user row");
     assert_eq!(
@@ -297,10 +324,12 @@ fn bl5199_autologin_toggle_at_correct_position_not_card_background() {
 fn bl5199_tightened_spacing_uses_section_gap_constant() {
     let text = render_users_pane();
     let joined = text.join("\n");
-    // Helper text must be present (proves the tightened layout path executed).
+    // The single automatic-login explanation must be present (proves the tightened layout path
+    // executed). BL5302: when an account is selected the explanation is the target line
+    // ("Automatically signs in as …"); the redundant helper is omitted.
     assert!(
-        joined.contains("signs in at startup") || joined.contains("Choosing an account"),
-        "BL5199: helper text must be emitted by tightened spacing layout: {joined}"
+        joined.contains("signs in at startup") || joined.contains("Choosing an account") || joined.contains("Automatically signs in as"),
+        "BL5199/BL5302: the automatic-login explanation must be emitted by tightened spacing layout: {joined}"
     );
     // User Accounts section header must follow (proves section_gap was applied).
     // The section header is drawn via draw_section_header which doesn't emit text,

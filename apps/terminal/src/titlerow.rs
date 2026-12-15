@@ -113,6 +113,33 @@ struct Ink {
     divider: [u8; 3],
 }
 
+/// BL5292 (defect/11-terminal, loop #42): ONE resolved glyph ink for every strip control (split,
+/// plus, search). The theme-derived shared ink (text_secondary pulled 80% toward text_primary) is
+/// used when it meets the 3:1 non-text contrast against the composited capsule fill; otherwise white
+/// (which meets 3:1 on the medium frost), and only then black. Previously the split glyphs auto-picked
+/// black/white at 4.5:1 (BL9432) while plus/search used theme ink, so black split glyphs dominated and
+/// the strip read as inconsistent construction.
+pub(crate) fn strip_glyph_ink(theme: &Theme) -> [u8; 3] {
+    let fg = theme.token("fg").unwrap_or(theme.fg);
+    let composited_fill = sankasi_toolkit::anim::mix(
+        theme.token("surface").unwrap_or(theme.panel),
+        fg,
+        0.52,
+    );
+    let shared = sankasi_toolkit::anim::mix(
+        theme.token("text_secondary").unwrap_or(theme.mut_),
+        theme.token("text_primary").unwrap_or(theme.fg),
+        0.8,
+    );
+    if sankasi_toolkit::standard::contrast(shared, composited_fill) >= 3.0 {
+        shared
+    } else if sankasi_toolkit::standard::contrast([255, 255, 255], composited_fill) >= 3.0 {
+        [255, 255, 255]
+    } else {
+        [0, 0, 0]
+    }
+}
+
 fn ink(theme: &Theme) -> Ink {
     let sel = theme.token("selected").unwrap_or(theme.panel);
     Ink {
@@ -185,7 +212,7 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
     // capsule, with hover fill matching the new-tab button treatment.
     if tabs::strip_buttons_visible(w) {
         let (fx, fy, fw, fh) = tabs.find_rect(w);
-        let f_r = fh as f32 / 2.0;
+        let f_r = 8.0_f32; // BL9735: compact rounded-rect, same family as new-tab/split
         let fg = theme.token("fg").unwrap_or(theme.fg);
         sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32, fy as f32, fw as f32, fh as f32, f_r, fg, 0.52);
         sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32 + 1.0, fy as f32 + 1.0, fw as f32 - 2.0, fh as f32 - 2.0, f_r - 1.0, fg, 0.40);
@@ -198,7 +225,7 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
         ICONS.with(|c| {
             let mut c = c.borrow_mut();
             c.set_scale(buf.scale());
-            if let Some(icon) = c.get("edit-find-symbolic", 16, ink.secondary) {
+            if let Some(icon) = c.get("edit-find-symbolic", 16, strip_glyph_ink(theme)) {
                 sankasi_toolkit::icons::blit_icon(buf, &icon, fx + (fw as i32 - 16) / 2, fy + (fh as i32 - 16) / 2);
             }
         });
@@ -207,7 +234,9 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
     // rounded rect with the same frost density (0.52/0.40 double-layer) and liquid rim/shadow as
     // the split group capsule, so all strip controls read as one consistent material family.
     let (nx, ny, nw, nh) = tabs.new_tab_rect(w);
-    let cap_r = nh as f32 / 2.0;
+    // BL9735: compact rounded-rect (radius 8), not a full circle, matching the
+    // split/find capsules so every strip action shares one compact geometry.
+    let cap_r = 8.0_f32;
     let fg = theme.token("fg").unwrap_or(theme.fg);
     sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32, ny as f32, nw as f32, nh as f32, cap_r, fg, 0.52);
     sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32 + 1.0, ny as f32 + 1.0, nw as f32 - 2.0, nh as f32 - 2.0, cap_r - 1.0, fg, 0.40);
@@ -217,10 +246,14 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
         sankasi_toolkit::controls::aa_round_rect(buf, nx as f32 - 2.0, ny as f32 - 2.0, nw as f32 + 4.0, nh as f32 + 4.0, cap_r + 2.0, ink.hover);
     }
     let (cx, cy) = (nx + nw as i32 / 2, ny + nh as i32 / 2);
-    // BL9016 (loop 64 "split controls are faint"): the + is a 2 px stroke in the primary ink pulled toward secondary (it was 1 px secondary)
-    let plus = mix(ink.secondary, ink.primary, 0.8);
-    buf.fill_rect(cx - 7, cy - 1, 14, 2, plus);
-    buf.fill_rect(cx - 1, cy - 7, 2, 14, plus);
+    // BL9016 (loop 64 "split controls are faint"): the + is a 2 px stroke; BL5292 resolves it to the
+    // same shared strip glyph ink as the split/search glyphs so the strip is one consistent family.
+    let plus = strip_glyph_ink(theme);
+    // BL9590 (astra57/terminal-new-tab-geometry): a flat 16 px plus on the
+    // 28 px circular target — one 16x16 glyph extent, 2 px stroke, centred
+    // on the control so it reads flat against the strip like the split glyphs.
+    buf.fill_rect(cx - 8, cy - 1, 16, 2, plus);
+    buf.fill_rect(cx - 1, cy - 8, 2, 16, plus);
     // the overflow chevron-down (28 px): `hover` fill under the pointer or while its menu is open
     if overflowing {
         let (bx, by, bw, bh) = tabs.chevron_rect(w);
@@ -245,7 +278,20 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
     // than luminous glass edge definition.
     let rim_alpha = if theme.dark { 0.45_f32 } else { 0.50 };
     buf.fill_rect_alpha(0, tabs::ROW_H as i32 - 1, w, 1, [255, 255, 255], (rim_alpha * 255.0).round() as u8);
-
+    // BL5292 (defect/11-terminal "active tab lacks a clearly visible bottom accent
+    // indicator"): the selection marker the review asks for — a 2 px accent bar
+    // along the active tab's bottom, inset inside the capsule (half the radius +
+    // 4 px, BL9016) so it never pokes past the rounded ends. Drawn after the
+    // strip's bottom rim so the bar's last row stays pure accent instead of being
+    // washed by the rim's white overlay.
+    let active = tabs.active_index();
+    if dragging.map_or(true, |(d, _)| d != active) {
+        if let Some(&(ax, aw)) = layout.get(active) {
+            let bar_inset = (tabs::TAB_RADIUS / 2 + 4) as i32;
+            let bar_w = aw.saturating_sub(2 * bar_inset as u32);
+            buf.fill_rect(ax + bar_inset, TAB_TOP + tabs::TAB_H as i32 - 2, bar_w, 2, ink.accent);
+        }
+    }
 }
 
 thread_local! {
@@ -378,6 +424,14 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
                 if !base.is_empty() {
                     dt = format!("{dt} \u{2022} {base}");
                 }
+            }
+            // BL9695 (pc5audit/terminal-chrome): when multiple tabs share the
+            // same display title (e.g. identical shell + cwd), append a 1-based
+            // index so each tab is visually distinct in the strip.
+            let dup_count = tabs.iter().filter(|t| t.display_title() == tab.display_title()).count();
+            if dup_count > 1 {
+                let idx = tabs.iter().take(i + 1).filter(|t| t.display_title() == tab.display_title()).count();
+                dt = format!("{dt} · {idx}");
             }
             let title = fit_title(font, editing.as_deref().unwrap_or(&dt), max_w);
             let baseline = sankasi_toolkit::text::baseline_for_row(font, TAB_TOP, tabs::TAB_H);

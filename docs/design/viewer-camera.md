@@ -220,8 +220,9 @@ Identical to Image Viewer §1.1 except:
 | Icon | 48 × 48 px camera-with-slash, `text_muted` | Status icon convention |
 | Heading | `title3` 18 px / 24 px weight 650, `text_primary`, "Camera access denied" | `look-and-feel.md` §5 |
 | Body | `body` 13 px / 18 px, `text_secondary`, "Grant camera permission in Settings to use Camera." | `look-and-feel.md` §5 |
-| Action | Filled button "Open Settings" with `accent` fill + `accent_fg` label | `look-and-feel.md` §4 (primary action) |
-| Layout | Centred vertically and horizontally in preview area | — |
+| Action | Filled button "Open Settings" with `accent` fill + `accent_fg` label (primary, prominent) | `look-and-feel.md` §4 (primary action) |
+| Secondary action | Outlined neutral button "Check Again" (`Kind::Secondary`), stacked 8 px below Open Settings — re-asks the permission broker and reopens the camera so a grant in Settings goes live without restarting (BL9753) | `look-and-feel.md` §4 (secondary action) |
+| Layout | Centred vertically and horizontally in preview area; both actions are 36 px buttons inside the frosted recovery card (BL9721) | — |
 
 ### 2.10 No-camera state
 

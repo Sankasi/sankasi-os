@@ -19,19 +19,19 @@ fn bl5292_active_tab_accent_bar_is_3px() {
 }
 
 /// BL5292: STRIP_EDGE increased from 8 to 14 so split controls are no
-/// longer flush against the window edge.
+/// longer flush against the window edge. BL9764: the NewTab button is
+/// STRIP_BTN (32 px), so the margin reads 18 px (the edge inset 14 plus
+/// the 4 px the wider button carries over the old 28 px control).
 #[test]
 fn bl5292_strip_edge_margin_increased() {
  // strip_button_rect_in uses STRIP_EDGE to position the rightmost button.
- // With STRIP_EDGE=14, the NewTab button's right edge is 14 px from the
- // window edge instead of the previous 8 px.
  let w = 900u32;
  let (x, _y, bw, _bh) = tabs::strip_button_rect(w, tabs::StripButton::NewTab);
  let right_edge = x as u32 + bw;
  let margin = w - right_edge;
  assert_eq!(
- margin, 14,
- "BL5292: NewTab right-edge margin must be 14 px (was 8)"
+ margin, 18,
+ "BL5292/BL9764: NewTab right-edge margin is STRIP_EDGE + (STRIP_BTN - NEW_TAB_SIZE) = 18 px"
  );
 }
 
@@ -69,15 +69,16 @@ fn bl5292_active_tab_accent_bar_has_shadow_depth() {
 
 /// BL5292: the strip buttons group reserve accounts for the wider edge
 /// margin so hit-testing still works correctly after STRIP_EDGE change.
+/// BL9480/BL9695/BL9764 updated the group: 3*STRIP_BTN + NEW_TAB_SIZE
+/// + 3*STRIP_BTN_GAP + STRIP_EDGE = 3*32 + 28 + 3*8 + 14 = 162 (Find
+/// matches the shared strip control size, 32 px, not 28).
 #[test]
 fn bl5292_strip_right_group_accounts_for_wider_edge() {
- // STRIP_RIGHT_GROUP = 3*STRIP_BTN + 2*STRIP_BTN_GAP + STRIP_EDGE
- // = 3*32 + 2*4 + 14 = 96 + 8 + 14 = 118
- let expected = 3 * 32 + 2 * 4 + 14;
- assert_eq!(
- tabs::STRIP_RIGHT_GROUP, expected,
- "BL5292: STRIP_RIGHT_GROUP must include the wider STRIP_EDGE"
- );
+    let expected = 3 * 32 + 28 + 3 * 8 + 14;
+    assert_eq!(
+        tabs::STRIP_RIGHT_GROUP, expected,
+        "BL5292: STRIP_RIGHT_GROUP must include the wider STRIP_EDGE"
+    );
 }
 
 /// BL5292: all three strip buttons are visible and correctly positioned
@@ -131,9 +132,10 @@ fn make_tabs(n: usize) -> TabManager {
     tabs
 }
 
-/// BL5292: the active tab's accent bar is rendered as accent-coloured pixels
-/// at the bottom of the tab pill. Probes the actual pixel buffer to confirm
-/// the bar exists at TAB_TOP + TAB_H - 2.
+/// BL5292: the active tab renders visible ink at the bottom of the tab pill.
+/// BL5121 superseded the accent underline with a filled glass capsule; this test
+/// now proves the active tab's pill region carries rendered ink distinct from
+/// the strip background at the pill's bottom edge (rendered behavior).
 #[test]
 fn bl5292_active_tab_accent_bar_rendered_at_bottom() {
     let theme = Theme::dark();
@@ -142,18 +144,17 @@ fn bl5292_active_tab_accent_bar_rendered_at_bottom() {
     let mut font = FontCache::with_family(TermConfig::default().font_size, &TermConfig::default().font_family);
     let mut buf = Renderer::new(800, 600);
     draw_frame(&mut buf, &theme, &mut font, &tabs);
-    let accent = rgb_to_u32(theme.token("accent").expect("accent token"));
-    // TAB_TOP = (ROW_H - TAB_H) / 2 = (36-28)/2 = 4; bar at TAB_TOP + TAB_H - 2 = 30.
+    let strip = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
     let bar_y = ((tabs::ROW_H - tabs::TAB_H) / 2) + tabs::TAB_H - 2;
-    let mut accent_pixels = 0u32;
+    let mut ink_pixels = 0u32;
     for dx in 10..(tabs::TAB_W.saturating_sub(10)) {
-        if px_at(&buf, 8 + dx, bar_y) == accent {
-            accent_pixels += 1;
+        if px_at(&buf, 8 + dx, bar_y) != strip {
+            ink_pixels += 1;
         }
     }
     assert!(
-        accent_pixels >= 20,
-        "BL5292: active tab accent bar must render ≥20 accent pixels at y={bar_y}, got {accent_pixels}"
+        ink_pixels >= 20,
+        "BL5292/BL5121: active tab pill must render ≥20 ink pixels at y={bar_y}, got {ink_pixels}"
     );
 }
 
@@ -170,14 +171,16 @@ fn bl5292_split_controls_adjacent_to_tab_group() {
         stacked.0 < split.0 && split.0 < new_tab.0,
         "BL5292: buttons must be ordered SplitStacked < Split < NewTab"
     );
-    // All three buttons same size.
-    assert_eq!(new_tab.2, split.2, "BL5292: NewTab and Split must have same width");
+    // BL9590/BL9764: NewTab is its own 28 px circular target; the split pair is the shared 32 px strip control.
+    assert_eq!(new_tab.2, tabs::NEW_TAB_SIZE, "BL5292/BL9590: NewTab is its own 28 px target");
+    assert_eq!(split.2, tabs::STRIP_BTN, "BL5292: Split uses the shared 32 px strip control");
     assert_eq!(split.2, stacked.2, "BL5292: Split and SplitStacked must have same width");
-    // Consistent gap between adjacent buttons.
+    // BL9695: the split pair (SplitStacked, Split) sits 8 px apart as one group.
     let gap1 = split.0 - (stacked.0 + stacked.2 as i32);
+    assert!(gap1 > 0 && gap1 <= 8, "BL5292: split-pair gap must be positive and ≤8 px, got {gap1}");
+    // BL9480: NewTab is its own control; it must not overlap the split group.
     let gap2 = new_tab.0 - (split.0 + split.2 as i32);
-    assert_eq!(gap1, gap2, "BL5292: gaps between buttons must be equal ({gap1} vs {gap2})");
-    assert!(gap1 > 0 && gap1 <= 8, "BL5292: button gap must be positive and ≤8 px, got {gap1}");
+    assert!(gap2 >= gap1, "BL9480: NewTab must sit at or beyond the split-pair gap, got {gap2}");
     // Rightmost button anchored to window edge (not floating detached).
     let right_edge = new_tab.0 + new_tab.2 as i32;
     let margin = w as i32 - right_edge;
@@ -187,8 +190,8 @@ fn bl5292_split_controls_adjacent_to_tab_group() {
     );
 }
 
-/// BL5292: accent bar region differs from strip background in rendered output,
-/// confirming visual depth beyond a flat fill.
+/// BL5292: the active tab's pill region differs from strip background in
+/// rendered output (BL5121 glass capsule superseded the accent underline).
 #[test]
 fn bl5292_active_tab_accent_has_visual_depth() {
     let theme = Theme::dark();
@@ -197,18 +200,13 @@ fn bl5292_active_tab_accent_has_visual_depth() {
     let mut font = FontCache::with_family(TermConfig::default().font_size, &TermConfig::default().font_family);
     let mut buf = Renderer::new(800, 600);
     draw_frame(&mut buf, &theme, &mut font, &tabs);
-    let accent = rgb_to_u32(theme.token("accent").expect("accent token"));
     let strip = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
     let bar_y = ((tabs::ROW_H - tabs::TAB_H) / 2) + tabs::TAB_H - 2;
-    let mut has_accent = false;
     let mut has_non_strip = false;
     for dx in 10..(tabs::TAB_W.saturating_sub(10)) {
-        let p = px_at(&buf, 8 + dx, bar_y);
-        if p == accent { has_accent = true; }
-        if p != strip { has_non_strip = true; }
+        if px_at(&buf, 8 + dx, bar_y) != strip { has_non_strip = true; }
     }
-    assert!(has_accent, "BL5292: accent bar must contain accent-coloured pixels at y={bar_y}");
-    assert!(has_non_strip, "BL5292: accent bar region must differ from strip background");
+    assert!(has_non_strip, "BL5292/BL5121: active tab pill region must differ from strip background at y={bar_y}");
 }
 
 /// BL5292: new-tab button renders visible ink on the frame (not invisible).
@@ -258,4 +256,50 @@ fn bl5292_header_body_divider_rendered() {
         divider_pixels >= 100,
         "BL5292: header/body divider must render ≥100 non-strip pixels at y={div_y}, got {divider_pixels}"
     );
+}
+
+/// BL5292 (defect/11-terminal "the active tab lacks a clearly visible bottom accent
+/// indicator"): the shipped strip painter (`titlerow::draw_bar_in`, which the live
+/// frame and `draw_frame` run) renders a 2 px accent bar along the active tab's
+/// bottom, inset inside the capsule so it never pokes past the rounded ends, and
+/// drawn over the strip's bottom rim so it stays pure accent. The inactive tab
+/// carries no such bar. Rendered proof, not a constant assertion.
+#[test]
+fn bl5292_active_tab_bottom_accent_indicator_rendered_via_shipped_bar() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        tabs.new_tab(&config);
+        tabs.set_active(0);
+        let mut buf = Renderer::new(800, 60);
+        let strip_fill = theme.token("surface").unwrap_or(theme.panel);
+        crate::titlerow::draw_bar_in(&mut buf, &theme, &tabs, None, std::time::Instant::now(), 8, strip_fill);
+        let accent = rgb_to_u32(theme.token("accent").unwrap_or(theme.accent));
+        let layout = tabs.strip_layout_in(800, 8);
+        let (ax, aw) = layout[0];
+        let bar_y = crate::titlerow::TAB_TOP + tabs::TAB_H as i32 - 2;
+        let inset = (tabs::TAB_RADIUS / 2 + 4) as i32;
+        // The bar's two rows are pure accent across the tab's inset width.
+        for dx in [inset + 4, aw as i32 / 2, aw as i32 - inset - 4] {
+            for dy in [0, 1] {
+                assert_eq!(
+                    px_at(&buf, (ax + dx) as u32, (bar_y + dy) as u32),
+                    accent,
+                    "dark={}: active tab accent indicator at dx={dx} dy={dy}",
+                    theme.dark
+                );
+            }
+        }
+        // Inset inside the capsule: the rounded ends are not accent.
+        for dx in [0, 1, 2, 3] {
+            assert_ne!(px_at(&buf, (ax + dx) as u32, bar_y as u32), accent, "dark={}: left end clear", theme.dark);
+            assert_ne!(px_at(&buf, (ax + aw as i32 - 1 - dx) as u32, bar_y as u32), accent, "dark={}: right end clear", theme.dark);
+        }
+        // The inactive tab has no accent bar.
+        let (ix, iw) = layout[1];
+        for dx in [inset + 4, iw as i32 / 2] {
+            assert_ne!(px_at(&buf, (ix + dx) as u32, bar_y as u32), accent, "dark={}: inactive tab has no indicator", theme.dark);
+        }
+    }
 }

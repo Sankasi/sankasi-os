@@ -28,7 +28,7 @@ fn bl1224_toolbar_controls_have_breathing_room_and_disjoint_hit_areas() {
             buf.clear(theme.bg);
             let toolbar = Toolbar { search_active };
             toolbar.draw_with(&mut buf, &theme, &mut font, 0, 28, width,
-                "/home/user/Documents/A folder with a long name", "invoice", toolbar::NavState::all_enabled(), false, false, "Modified");
+                "/home/user/Documents/A folder with a long name", "invoice", toolbar::NavState::all_enabled(), false, false, "Modified", false);
             let hits: Vec<_> = controls::all().into_iter().filter(|h| !matches!(h.act, controls::Act::Crumb(_))).collect();
             assert!(hits.len() >= 9);
             let search = hits.iter().find(|h| h.act == controls::Act::Search).unwrap();
@@ -216,7 +216,7 @@ fn bl1224_toolbar_padding_is_not_an_action_target() {
                 let mut renderer = Renderer::new(width, 100);
                 let toolbar = Toolbar { search_active };
                 toolbar.draw_with(&mut renderer, &theme, &mut FontCache::new(13.0), 0, 28,
-                    width, "/home/user/Documents", "notes", toolbar::NavState::all_enabled(), false, false, "Name");
+                    width, "/home/user/Documents", "notes", toolbar::NavState::all_enabled(), false, false, "Name", false);
                 for hit in controls::all().into_iter().filter(|h| matches!(h.act,
                     controls::Act::Back | controls::Act::Forward | controls::Act::Up |
                     controls::Act::Search | controls::Act::ViewToggle)) {
@@ -512,7 +512,7 @@ fn bl1224_very_narrow_toolbar_keeps_actions_disjoint_and_renders_the_query() {
                     let mut actual = Renderer::new_scaled_f(width, layout::toolbar_h() as u32, scale);
                     actual.clear(theme.bg);
                     toolbar.draw_with(&mut actual, &theme, &mut font, 0, 0, width,
-                        "/home/user/Documents", "Q", toolbar::NavState::all_enabled(), false, false, "Name");
+                        "/home/user/Documents", "Q", toolbar::NavState::all_enabled(), false, false, "Name", false);
                     let hits: Vec<_> = controls::all().into_iter()
                         .filter(|h| !matches!(h.act, controls::Act::Crumb(_))).collect();
                     assert_eq!(hits.len(), 9 + usize::from(toolbar::layout(width).modes.1 > 0), "all toolbar actions (the view-mode button once the bar is wide enough) must remain available");

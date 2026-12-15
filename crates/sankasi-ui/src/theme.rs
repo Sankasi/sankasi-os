@@ -1056,6 +1056,86 @@ pub fn theme_for_home(home: Option<&std::path::Path>) -> Theme {
     }
 }
 
+/// BL9810: the platform theme for a loop that redraws often (a terminal's cursor blink): `current_theme` re-read and parsed
+/// `desktop.json` and the look file on every redraw, dozens of times a second while idle. This keeps the theme and reads
+/// it again only when either file's modification time (or presence) changes, or `RECHECK` passes (Auto light/dark follows
+/// the clock).
+pub struct ThemeWatch {
+    home: Option<std::path::PathBuf>,
+    stamp: Option<[Option<std::time::SystemTime>; 2]>,
+    read_at: std::time::Instant,
+    theme: Theme,
+}
+
+impl ThemeWatch {
+    /// The clock-driven part of the theme (Auto light/dark) is looked at this often even when no file changed.
+    pub const RECHECK: std::time::Duration = std::time::Duration::from_secs(60);
+
+    pub fn new() -> Self {
+        Self::for_home(std::env::var_os("HOME").map(std::path::PathBuf::from))
+    }
+
+    pub fn for_home(home: Option<std::path::PathBuf>) -> Self {
+        let theme = theme_for_home(home.as_deref());
+        let mut w = Self { home, stamp: None, read_at: std::time::Instant::now(), theme };
+        w.stamp = Some(w.stamp_now());
+        w
+    }
+
+    fn stamp_now(&self) -> [Option<std::time::SystemTime>; 2] {
+        let m = |name: &str| {
+            self.home.as_ref().and_then(|h| std::fs::metadata(h.join(".config").join("sankasi").join(name)).ok()).and_then(|m| m.modified().ok())
+        };
+        [m("look"), m("desktop.json")]
+    }
+
+    /// The theme now; true in `.1` when it was read again (a file changed or `RECHECK` passed).
+    pub fn current(&mut self) -> (&Theme, bool) {
+        let stamp = self.stamp_now();
+        let reread = self.stamp != Some(stamp) || self.read_at.elapsed() >= Self::RECHECK;
+        if reread {
+            self.theme = theme_for_home(self.home.as_deref());
+            self.stamp = Some(stamp);
+            self.read_at = std::time::Instant::now();
+        }
+        (&self.theme, reread)
+    }
+}
+
+impl Default for ThemeWatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod bl9810_theme_watch_tests {
+    use super::*;
+
+    /// The theme is read again exactly when desktop.json changes, not on every call.
+    #[test]
+    fn bl9810_the_watch_rereads_only_when_a_file_changes() {
+        let home = std::env::temp_dir().join(format!("bl9810-theme-{}", std::process::id()));
+        let dir = home.join(".config").join("sankasi");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("desktop.json"), r##"{"accent_colour": "#ff0000"}"##).unwrap();
+        let mut w = ThemeWatch::for_home(Some(home.clone()));
+        let first = w.current().0.accent;
+        for _ in 0..5 {
+            assert!(!w.current().1, "nothing changed: no re-read");
+        }
+        // a later modification time (set explicitly: the write may land in the same timestamp tick)
+        std::fs::write(dir.join("desktop.json"), r##"{"accent_colour": "#00ff00"}"##).unwrap();
+        let f = std::fs::File::options().write(true).open(dir.join("desktop.json")).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        let (t, reread) = w.current();
+        assert!(reread, "desktop.json changed: read again");
+        assert_ne!(t.accent, first, "the new accent is in force");
+        assert!(!w.current().1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
 /// Live theme query: re-reads `~/.config/sankasi/look` and the accessibility switches in `~/.config/sankasi/desktop.json` on every
 /// call so apps pick up light/dark and Reduce motion / Reduce transparency / Increase contrast / Large text from Settings
 /// without a restart. Falls back to dark with everything off if the files are missing.

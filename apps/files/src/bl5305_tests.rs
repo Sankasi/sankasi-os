@@ -416,7 +416,7 @@ fn bl5305_toolbar_controls_render_within_bounds_at_split_width() {
         &mut buf, &theme, &mut font, 0, 0, pane_w,
         "/home/user/Documents", "",
         crate::toolbar::NavState::all_enabled(),
-        false, false, "Name", crate::layout::toolbar_h(),
+        false, false, "Name", crate::layout::toolbar_h(), false,
     );
 
     // Verify controls rendered visible content — non-background pixels prove

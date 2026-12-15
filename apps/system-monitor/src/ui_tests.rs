@@ -1255,3 +1255,61 @@ fn bl4987_search_pill_never_overlaps_the_end_button_in_narrow_windows() {
     assert_eq!(f.ui.search_rect().2, 240);
 }
 
+
+// BL5268 (astra27/system-monitor-glass): each resource graph card uses frosted
+// glass with radius 12 px and 8 px gutters between cards; graph lines use accent
+// colour on the frosted field. Source assertions verify the shipped code patterns.
+
+/// BL5268: draw_card must use radius 12.0 for frosted glass cards per spec.
+#[test]
+fn bl5268_draw_card_uses_radius_12() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_card(&mut self").expect("draw_card must exist");
+    let rest = &src[fn_start..];
+    // Find the end of the function body by looking for the next top-level fn or impl block.
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("let radius = 12.0_f32"),
+        "BL5268: draw_card must use radius 12.0 for frosted glass cards per spec");
+}
+
+/// BL5268: CARD_GAP must be 8 px gutters between frosted graph cards.
+#[test]
+fn bl5268_card_gap_is_8_px() {
+    let src = include_str!("ui.rs");
+    assert!(src.contains("const CARD_GAP: i32 = 8;"),
+        "BL5268: CARD_GAP must be 8 px gutters between frosted graph cards");
+}
+
+/// BL5268: draw_card must call soft_shadow for depth separation beneath frosted cards.
+#[test]
+fn bl5268_draw_card_uses_soft_shadow() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_card(&mut self").expect("draw_card must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("soft_shadow(buf,"),
+        "BL5268: draw_card must call soft_shadow for depth beneath frosted cards");
+}
+
+/// BL5268: draw_card must call rim_light for luminous glass highlight.
+#[test]
+fn bl5268_draw_card_uses_rim_light() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_card(&mut self").expect("draw_card must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("rim_light(buf,"),
+        "BL5268: draw_card must call rim_light for luminous glass highlight");
+}
+
+/// BL5268: CPU path graph lines use accent colour on the frosted field.
+#[test]
+fn bl5268_cpu_graph_uses_accent_colour() {
+    let src = include_str!("ui.rs");
+    // The CPU graph (g == 0) uses tok(theme, "accent") for its plot line.
+    assert!(src.contains("plot(buf, chart, &v, tok(theme, \"accent\"), true);"),
+        "BL5268: CPU graph must use accent colour for graph lines on frosted field");
+}

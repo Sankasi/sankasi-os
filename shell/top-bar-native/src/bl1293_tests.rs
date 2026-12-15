@@ -21,7 +21,7 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
             layout.has_app_menu = true; // BL2979 omits the app menu of an app without one: this focused app has a menu
             layout.compute(width, BAR_HEIGHT as f32, &apps, "", &|s| s.len() as f32 * 7.0,
                 3, "us", &["us".into(), "de".into()], ClockFormat::TwentyFour);
-            for (element, x, y, w) in &layout.elements {
+            for (idx, (element, x, y, w)) in layout.elements.iter().enumerate() {
                 // Text regions have measured widths; this row concerns icon buttons.
                 if matches!(element, Element::CentreTitle { .. } | Element::DateTime(_) | Element::KeyboardLayout(_)) {
                     continue;
@@ -50,10 +50,18 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
                     }
                 }
                 assert!(element_at(&layout.elements, *x, 14.0).is_some_and(|e| std::ptr::eq(e, element)));
-                // BL9365: BAR_HEIGHT changed from 36 to 28; bottom edge exclusion moves accordingly.
-                for (px, py) in [(x - 0.01, 14.0), (x + w, 14.0), (*x, -0.01), (*x, 28.0)] {
+                // BL9717 supersedes the BL4395 painted-span exclusion: the hit span now extends to the
+                // midpoint of the gutter on each side (no dead zone between adjacent controls), so the
+                // exclusion edges are the hit-span boundaries, not the painted rect. Vertical edges unchanged.
+                let (hit_start, hit_end) = crate::output::hit_span(&layout.elements, idx);
+                for (px, py) in [(hit_start - 0.01, 14.0), (hit_end, 14.0), (*x, -0.01), (*x, 28.0)] {
                     assert!(!element_at(&layout.elements, px, py).is_some_and(|e| std::ptr::eq(e, element)),
                         "{kind} must exclude outside/upper edges ({px}, {py})");
+                }
+                // BL9717: the gutter midpoint on the right belongs to this control (larger effective target).
+                if hit_end > *x + *w {
+                    assert!(element_at(&layout.elements, hit_end - 0.01, 14.0).is_some_and(|e| std::ptr::eq(e, element)),
+                        "{kind} must own the gutter up to the midpoint");
                 }
             }
             if tray_count == 48 {
@@ -61,7 +69,8 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
             }
         }
     }
-    for expected in ["appgrid", "appmenu", "appicon", "showdesktop", "tray", "overflow", "user", "power", "volume", "wifi", "controlcenter", "notifications", "capture"] {
+    // BL9643 renamed the inline app-menu element to MenuBarTitles ("menubar"); BL9717 updates the coverage set.
+    for expected in ["appgrid", "menubar", "appicon", "showdesktop", "tray", "overflow", "user", "power", "volume", "wifi", "controlcenter", "notifications", "capture"] {
         assert!(seen.contains(expected), "missing coverage for {expected}: {seen:?}");
     }
 }

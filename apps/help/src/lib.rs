@@ -424,6 +424,27 @@ const TOPIC_TITLE_SIZE: f32 = 15.0;
 const TOPIC_DESC_SIZE: f32 = 13.0;
 const ROW_HEIGHT: i32 = 48;
 const CONTENT_PAD: i32 = 16;
+/// BL5559 (astra29/help-viewer-cards): height of the related-articles frosted card below the
+/// article content card, separated by the card-glass 8 px vertical gutter.
+pub const RELATED_CARD_H: u32 = 96;
+/// BL5559: code samples sit on a slightly darker tint than the article card (+0.04 alpha) so they
+/// read as distinct technical blocks while staying in the same glass family.
+pub const CODE_TINT_EXTRA: f32 = 0.04;
+
+/// BL5559: the article body ink must reach >=7:1 on the frosted card fill, not just theme.fg.
+pub fn article_fg(theme: &Theme, tint: [u8; 3], tint_alpha: f32) -> [u8; 3] {
+    let base = theme.token("bg").unwrap_or(theme.bg);
+    let fill = sankasi_toolkit::anim::mix(base, tint, tint_alpha);
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    if sankasi_ui::theme::contrast(primary, fill) >= 7.0 {
+        return primary;
+    }
+    if sankasi_ui::theme::contrast([255, 255, 255], fill) >= 7.0 {
+        [255, 255, 255]
+    } else {
+        [0, 0, 0]
+    }
+}
 /// BL5171: sidebar width exported so main.rs can declare the sidebar card region.
 pub const SIDEBAR_W: i32 = 280;
 /// BL4990: height of the visible search field band at the top of the sidebar.
@@ -1286,12 +1307,35 @@ impl HelpState {
 
         buf.fill_rect(0, 0, w, h, bg);
 
-        // Sidebar background.
-        buf.fill_rect(0, 0, SIDEBAR_W as u32, h, surface);
+        // BL5448: topic tree sidebar as frosted card (radius 12 px) with 8 px gutter
+        // from window edges per card-glass §3.2. Search bar remains flat (rendered below).
+        let side_card_x = 8;
+        let side_card_y = 8;
+        let side_card_w = (SIDEBAR_W - 16).max(1) as u32;
+        let side_card_h = (h - 16).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, side_card_x, side_card_y, side_card_w, side_card_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(fg);
+        sankasi_toolkit::glass::uniform_rim(buf, side_card_x, side_card_y, side_card_w, side_card_h, 12, rim_colour, 0.10);
 
-        // Separator line between sidebar and content.
-        let border = theme.token("border").unwrap_or(theme.line);
-        buf.fill_rect(SIDEBAR_W, 0, 1, h, border);
+        // BL5448: article content area as frosted card (radius 12 px) with 8 px gutter
+        // from sidebar and window edges.
+        let content_card_x = SIDEBAR_W + 8;
+        let content_card_y = 8;
+        let content_card_w = (w as i32 - content_card_x - 8).max(1) as u32;
+        // BL5559: the article content card leaves room for the related-articles card below it,
+        // separated by the card-glass 8 px vertical gutter.
+        let content_card_h = (h - 16 - RELATED_CARD_H - 8).max(1) as u32;
+        sankasi_toolkit::glass::blend_rounded(buf, content_card_x, content_card_y, content_card_w, content_card_h, 12, tint, tint_alpha);
+        sankasi_toolkit::glass::uniform_rim(buf, content_card_x, content_card_y, content_card_w, content_card_h, 12, rim_colour, 0.10);
+        // BL5559: related articles as their own frosted card below the content card.
+        let related_y = content_card_y + content_card_h as i32 + 8;
+        let related_h = RELATED_CARD_H.min(h.saturating_sub(related_y as u32 + 8));
+        if related_h > 0 {
+            sankasi_toolkit::glass::blend_rounded(buf, content_card_x, related_y, content_card_w, related_h, 12, tint, tint_alpha);
+            sankasi_toolkit::glass::uniform_rim(buf, content_card_x, related_y, content_card_w, related_h, 12, rim_colour, 0.10);
+        }
 
         let asc_title = (TOPIC_TITLE_SIZE * 0.75).round() as i32;
         let asc_desc = (TOPIC_DESC_SIZE * 0.75).round() as i32;
@@ -1512,14 +1556,16 @@ impl HelpState {
 
                     // BL3358: Apply crossfade opacity to content.
                     let fade = self.content_fade_progress();
+                    // BL5559: article body ink reaches >=7:1 on the frosted card fill.
+                    let body_fg = article_fg(theme, tint, tint_alpha);
                     let faded_fg = if fade < 1.0 {
                         [
-                            (fg[0] as f32 * fade) as u8,
-                            (fg[1] as f32 * fade) as u8,
-                            (fg[2] as f32 * fade) as u8,
+                            (body_fg[0] as f32 * fade) as u8,
+                            (body_fg[1] as f32 * fade) as u8,
+                            (body_fg[2] as f32 * fade) as u8,
                         ]
                     } else {
-                        fg
+                        body_fg
                     };
 
                     // Content title.
@@ -1662,12 +1708,36 @@ impl HelpState {
                             content_y += asc_desc + 6;
                             continue;
                         }
+                        let max_w = (w as i32) - cx - CONTENT_PAD;
+                        // BL5559: code samples render as a slightly darker tinted monospace band
+                        // (+0.04 alpha over the card tint), distinct from prose but same glass family.
+                        if let Some(code) = line.strip_prefix("[CODE:").and_then(|s| s.strip_suffix(']')) {
+                            let band_h = (asc_desc + 8) as u32;
+                            let code_alpha = (tint_alpha + CODE_TINT_EXTRA).min(1.0);
+                            sankasi_toolkit::glass::blend_rounded(buf, cx - 4, content_y, (max_w + 8).max(1) as u32, band_h, 6, tint, code_alpha);
+                            let mut mono = FontCache::for_role(sankasi_toolkit::typography::Role::Mono);
+                            draw_text_baseline(buf, &mut mono, cx + 4, content_y + asc_desc, code, body_fg);
+                            content_y += band_h as i32 + 6;
+                            continue;
+                        }
                         // BL4990: word-wrap plain lines so nothing clips in
                         // narrow windows.
-                        let max_w = (w as i32) - cx - CONTENT_PAD;
                         for wl in wrap_line(line, font, max_w) {
-                            draw_text_baseline(buf, font, cx, content_y + asc_desc, &wl, fg);
+                            draw_text_baseline(buf, font, cx, content_y + asc_desc, &wl, body_fg);
                             content_y += asc_desc + 6;
+                        }
+                    }
+                    // BL5559: related articles (sibling topics) listed in the related card below.
+                    if related_h > 0 {
+                        let mut ry = related_y + 12;
+                        draw_text_baseline(buf, font, cx, ry + asc_title, "Related", body_fg);
+                        ry += asc_title + 8;
+                        for (oi, other) in cat.subtopics.iter().enumerate() {
+                            if oi == si || ry + asc_desc > related_y + related_h as i32 - 8 {
+                                continue;
+                            }
+                            draw_text_baseline(buf, font, cx, ry + asc_desc, other.title, muted);
+                            ry += asc_desc + 6;
                         }
                     }
                 }
@@ -2801,5 +2871,49 @@ mod bl4416_glass_tests {
             )
             .unwrap();
         }
+    }
+
+    /// BL5448: topic tree sidebar renders as a frosted card with radius 12 px and 8 px gutter.
+    #[test]
+    fn bl5448_sidebar_renders_frosted_card_with_8px_gutter() {
+        let src = include_str!("lib.rs");
+        assert!(
+            src.contains("blend_rounded(buf, side_card_x, side_card_y, side_card_w, side_card_h, 12,"),
+            "BL5448: sidebar must use blend_rounded with radius 12"
+        );
+        assert!(
+            src.contains("uniform_rim(buf, side_card_x, side_card_y, side_card_w, side_card_h, 12,"),
+            "BL5448: sidebar must have uniform_rim with radius 12"
+        );
+        assert!(
+            src.contains("let side_card_x = 8;"),
+            "BL5448: sidebar must have 8 px left gutter"
+        );
+        assert!(
+            src.contains("let side_card_y = 8;"),
+            "BL5448: sidebar must have 8 px top gutter"
+        );
+    }
+
+    /// BL5448: article content area renders as a frosted card with radius 12 px and 8 px gutter.
+    #[test]
+    fn bl5448_content_area_renders_frosted_card_with_8px_gutter() {
+        let src = include_str!("lib.rs");
+        assert!(
+            src.contains("blend_rounded(buf, content_card_x, content_card_y, content_card_w, content_card_h, 12,"),
+            "BL5448: content area must use blend_rounded with radius 12"
+        );
+        assert!(
+            src.contains("uniform_rim(buf, content_card_x, content_card_y, content_card_w, content_card_h, 12,"),
+            "BL5448: content area must have uniform_rim with radius 12"
+        );
+        assert!(
+            src.contains("let content_card_x = SIDEBAR_W + 8;"),
+            "BL5448: content card must have 8 px gutter from sidebar"
+        );
+        assert!(
+            src.contains("let content_card_y = 8;"),
+            "BL5448: content card must have 8 px top gutter"
+        );
     }
 }

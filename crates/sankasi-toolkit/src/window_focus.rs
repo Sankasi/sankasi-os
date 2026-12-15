@@ -107,16 +107,20 @@ pub fn glass_key() -> Option<[u8; 3]> {
     GLASS_KEY.with(|k| k.get())
 }
 
-/// BL4443 (design 5 Dec, design-review/bl4443-bl4446-design-0630/spec.md): the backing colour of a surface on the window material, BL4418's
-/// neutral tint (it replaces the v7 navy, which made the Terminal and the bands read blue).
-pub const BACKING_DARK: [u8; 3] = [0x1C, 0x20, 0x28];
-pub const BACKING_LIGHT: [u8; 3] = [0xF4, 0xF6, 0xFA];
-/// BL5416 (card-glass.md §1.1): card-specific tint colours — neutral-cool dark /
-/// neutral-warm light, distinct from the shared BACKING_DARK/LIGHT used by bands,
-/// sidebars and text output. Cards need their own tint so the frosted surface
-/// reads as saturated glass rather than muddy grey-brown.
-pub const CARD_TINT_DARK: [u8; 3] = [18, 18, 24];
-pub const CARD_TINT_LIGHT: [u8; 3] = [240, 242, 246];
+/// BL9667 (pc5audit/global-window-material): bright neutral frosted chrome —
+/// lighter, less saturated backing so wallpaper no longer dominates content
+/// surfaces. Dark uses [38,40,48] (was [28,32,40]) for readable frosted chrome;
+/// light uses [248,249,252] (was [244,246,250]) for subtle warm-neutral tint.
+/// Window bodies now read as present glass surfaces rather than absent voids.
+pub const BACKING_DARK: [u8; 3] = [38, 40, 48];
+pub const BACKING_LIGHT: [u8; 3] = [248, 249, 252];
+/// BL9667 (pc5audit/global-window-material): card tint updated to bright neutral
+/// frosted glass — lighter values so content cards transmit wallpaper colour
+/// without heavy grey veil suppressing readability. Dark [32,34,42] (was [18,18,24])
+/// and light [244,246,250] (was [240,242,246]) provide adaptive contrast over
+/// both light and dark wallpapers while maintaining frosted glass appearance.
+pub const CARD_TINT_DARK: [u8; 3] = [32, 34, 42];
+pub const CARD_TINT_LIGHT: [u8; 3] = [244, 246, 250];
 /// BL5416 (card-glass.md §1.1): card tint opacity — 0.42 dark / 0.48 light.
 /// Higher than the old 0.08 so cards transmit ~58%/52% of backdrop luma,
 /// providing enough text contrast headroom while still reading as frosted glass.
@@ -327,5 +331,41 @@ mod bl9387_tests {
             src.contains("BL9387") && src.contains("removed flat fill_rect"),
             "BL9387: content fill removal must be documented"
         );
+    }
+}
+
+/// BL9667 (pc5audit/global-window-material): bright neutral frosted chrome
+/// and card tint constants updated so window bodies read as present glass
+/// surfaces rather than absent voids over saturated wallpaper.
+mod bl9667_tests {
+    use super::*;
+
+    /// BL9667: dark backing is bright neutral [38,40,48] instead of saturated
+    /// charcoal [28,32,40], producing readable frosted chrome over wallpaper.
+    #[test]
+    fn bl9667_backing_dark_is_bright_neutral() {
+        assert_eq!(BACKING_DARK, [38, 40, 48],
+            "BL9667: BACKING_DARK must be [38,40,48] for bright neutral frosted chrome");
+    }
+
+    /// BL9667: light backing is subtle warm-neutral [248,249,252].
+    #[test]
+    fn bl9667_backing_light_is_subtle_neutral() {
+        assert_eq!(BACKING_LIGHT, [248, 249, 252],
+            "BL9667: BACKING_LIGHT must be [248,249,252] for subtle neutral tint");
+    }
+
+    /// BL9667: dark card tint is brighter [32,34,42] for adaptive contrast.
+    #[test]
+    fn bl9667_card_tint_dark_is_brighter() {
+        assert_eq!(CARD_TINT_DARK, [32, 34, 42],
+            "BL9667: CARD_TINT_DARK must be [32,34,42] for frosted content cards");
+    }
+
+    /// BL9667: light card tint is [244,246,250] for adaptive contrast.
+    #[test]
+    fn bl9667_card_tint_light_is_adaptive() {
+        assert_eq!(CARD_TINT_LIGHT, [244, 246, 250],
+            "BL9667: CARD_TINT_LIGHT must be [244,246,250] for frosted content cards");
     }
 }

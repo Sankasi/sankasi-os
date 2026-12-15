@@ -19,6 +19,43 @@ pub const GAP: f32 = 8.0;
 // Previous 16 px placed the text against the rounded corner.
 pub const FOOTER_H: f32 = 24.0;
 
+/// BL9855 (design review 14 Dec 10:01 PM): the Android-style power row at the BOTTOM of the launcher: the account on the left; Lock,
+/// Sleep, Log Out, Restart and Shut Down as round buttons on the right, each asking first on the system dialog. Not while
+/// searching (the compact search capsule). The grid, its footer and the shelf keep their geometry above it.
+pub const POWER_ROW_H: f32 = 52.0;
+pub const POWER_BTN_D: f32 = 32.0;
+pub const POWER_BTN_GAP: f32 = 10.0;
+pub const POWER_BUTTONS: [(&str, &str, crate::state::HubConfirmAction); 5] = [
+    ("lock", "Lock", crate::state::HubConfirmAction::Lock),
+    ("moon", "Sleep", crate::state::HubConfirmAction::Suspend),
+    ("log-out", "Log Out", crate::state::HubConfirmAction::LogOut),
+    ("refresh-cw", "Restart", crate::state::HubConfirmAction::Restart),
+    ("power", "Shut Down", crate::state::HubConfirmAction::PowerOff),
+];
+
+/// The power row's rect (x, y, w, h) in a launcher `pw` wide whose grid part is `body_h` tall.
+pub fn power_row_rect(pw: f32, body_h: f32) -> (f32, f32, f32, f32) {
+    (PAD, body_h, pw - 2.0 * PAD, POWER_ROW_H - 8.0)
+}
+
+/// The round buttons' rects, in `POWER_BUTTONS` order, the last at the row's right end.
+pub fn power_buttons(pw: f32, body_h: f32) -> [(f32, f32, f32, f32); 5] {
+    let (x, y, w, h) = power_row_rect(pw, body_h);
+    let n = POWER_BUTTONS.len() as f32;
+    let x0 = x + w - n * POWER_BTN_D - (n - 1.0) * POWER_BTN_GAP;
+    let by = y + (h - POWER_BTN_D) / 2.0;
+    std::array::from_fn(|i| (x0 + i as f32 * (POWER_BTN_D + POWER_BTN_GAP), by, POWER_BTN_D, POWER_BTN_D))
+}
+
+/// The power button at popup-local (x, y), if any.
+pub fn power_button_at(pw: f32, body_h: f32, x: f32, y: f32) -> Option<usize> {
+    power_buttons(pw, body_h).iter().position(|&(bx, by, bw, bh)| {
+        let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
+        // a little more than the disc, for a finger
+        (x - cx).powi(2) + (y - cy).powi(2) <= (bw / 2.0 + 4.0).powi(2)
+    })
+}
+
 /// Popup padding on each side and the search pill's height above the grid.
 pub const PAD: f32 = 16.0;
 pub const SEARCH_H: f32 = 32.0;

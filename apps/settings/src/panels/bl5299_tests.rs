@@ -374,3 +374,52 @@ fn bl5299_selected_accent_swatch_shows_colour_not_white_disk() {
          preserves accent colour visibility instead of white disk",
         blue_pixels_in_swatch_row);
 }
+
+/// BL5299 VERIFY FAIL fix (loop 95): pane frost uses higher saturation tint
+/// [50,55,70] at lower alpha 0.35 instead of [40,42,52] at 0.42, eliminating
+/// pale-grey regions that dominated despite Dark theme being selected.
+#[test]
+fn bl5299_pane_frost_uses_saturated_tint_not_pale_grey() {
+    let src = include_str!("mod.rs");
+    let frost_section = src.split("BL5299 VERIFY FAIL fix (loop 95): pane frost")
+        .nth(1).expect("pane frost fix must exist");
+    let frost_body = frost_section.split("sankasi_toolkit::glass::blend_rounded").next().unwrap_or(frost_section);
+    assert!(frost_body.contains("[50, 55, 70]"),
+        "Pane frost dark tint must be [50,55,70] for saturated translucency");
+    assert!(frost_body.contains("0.35"),
+        "Pane frost dark alpha must be 0.35 (lower than previous 0.42)");
+    assert!(!frost_body.contains("[40, 42, 52]"),
+        "Old pale-grey tint [40,42,52] must be replaced");
+}
+
+/// BL5299 VERIFY FAIL fix (loop 95): live preview uses frosted glass fill
+/// with shaped rim lighting instead of opaque card surface.
+#[test]
+fn bl5299_live_preview_uses_glass_fill_with_rim_lighting() {
+    let src = include_str!("mod.rs");
+    let preview_section = src.split("BL5299 VERIFY FAIL fix (loop 95): live preview")
+        .nth(1).expect("live preview fix must exist");
+    let preview_body = preview_section.split("// Chrome title bar").next().unwrap_or(preview_section);
+    assert!(preview_body.contains("blend_rounded(buf, preview_x, preview_y"),
+        "Live preview must use blend_rounded for frosted glass fill");
+    assert!(preview_body.contains("1.5, rim_colour"),
+        "Live preview rim must be 1.5 px for visible edge definition");
+    assert!(!preview_body.contains("fill_rounded_rect(preview_x, preview_y, preview_w, preview_h, 8, card_surface)"),
+        "Opaque card surface fill must be replaced with glass");
+}
+
+/// BL5299 VERIFY FAIL fix (loop 95): footer uses rounded glass matching pane
+/// frost parameters, eliminating black reset footer breaking material continuity.
+#[test]
+fn bl5299_footer_uses_rounded_glass_matching_pane_frost() {
+    let src = include_str!("links_ui.rs");
+    let footer_section = src.split("BL5299 VERIFY FAIL fix (loop 95): footer")
+        .nth(1).expect("footer fix must exist");
+    let footer_body = footer_section.split("let lw = role_w").next().unwrap_or(footer_section);
+    assert!(footer_body.contains("blend_rounded(buf, left, wh - FOOTER_H - gutter"),
+        "Footer must use blend_rounded for continuous frosted glass surface");
+    assert!(footer_body.contains("[50, 55, 70]"),
+        "Footer tint must match pane frost [50,55,70] for material continuity");
+    assert!(!footer_body.contains("buf.fill_rect(left, wh - FOOTER_H, band_w"),
+        "Flat fill_rect footer band must be replaced with rounded glass");
+}

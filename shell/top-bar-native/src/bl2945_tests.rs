@@ -99,9 +99,9 @@ fn bl2945_tray_status_icons_have_distinct_glyphs_per_state() {
 
     // Battery states: charging, low, full.
     let bat_states: &[(&str, &str)] = &[
-        ("charging", crate::glyphs::battery_icon(true, true, 50).expect("charging icon")),
-        ("low", crate::glyphs::battery_icon(true, false, 10).expect("low icon")),
-        ("full", crate::glyphs::battery_icon(true, false, 100).expect("full icon")),
+        ("charging", crate::glyphs::battery_icon(true, true, 50, false).expect("charging icon")),
+        ("low", crate::glyphs::battery_icon(true, false, 10, false).expect("low icon")),
+        ("full", crate::glyphs::battery_icon(true, false, 100, false).expect("full icon")),
     ];
 
     // Bluetooth states: on, paired, off.

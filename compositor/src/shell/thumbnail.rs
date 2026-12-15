@@ -116,19 +116,16 @@ pub fn live_window_image(
         let row = ((y * snap.width + pad) * 4) as usize;
         pixels.extend_from_slice(&snap.pixels[row..row + (w * 4) as usize]);
     }
-    // BL5614 (loop #8): normalize thumbnail dimensions by the window's buffer
-    // scale so all app thumbnails represent the same logical size in the
-    // switcher preview. Without this, a Terminal rendering at 2x scale
-    // produces a thumbnail twice as large in physical pixels as a Files
-    // window at 1x, causing inconsistent visual scale across apps.
-    let buf_scale = ws.client_pixels.as_ref().map(|cb| cb.scale.max(1)).unwrap_or(1);
-    let (lw, lh) = (w / buf_scale, h / buf_scale);
-    // BL9274 (astra46/alt-tab-preview-ratio): clamp to 320 px logical max
-    // dimension preserving aspect ratio so switcher previews are never sheared
-    // or compressed regardless of source window shape.
+// BL9699-fix (loop 96 reviewer: striped/compressed thumbnails): snapshot(ws, 1, ...)
+    // already returns pixels at logical resolution (frame * 1). The previous BL5614
+    // normalization divided dimensions by buf_scale again, creating a mismatch where
+    // 2× windows had half-size metadata but full-size pixel data. blit_scaled_raw then
+    // read rows with stride = declared_width * 4 which was half the actual row length,
+    // producing horizontal banding/striping. Return w,h directly since they match the
+    // pixel buffer from the scale=1 snapshot. Clamp to 320 px max to bound memory.
     const MAX_THUMB_DIM: u32 = 320;
-    if lw > MAX_THUMB_DIM || lh > MAX_THUMB_DIM {
-        let thumb = resize_preserve_aspect(&pixels, lw, lh, MAX_THUMB_DIM);
+    if w > MAX_THUMB_DIM || h > MAX_THUMB_DIM {
+        let thumb = resize_preserve_aspect(&pixels, w, h, MAX_THUMB_DIM);
         return Some(ClientBufferPixels {
             width: thumb.width,
             height: thumb.height,
@@ -136,7 +133,7 @@ pub fn live_window_image(
             pixels: thumb.pixels,
         });
     }
-    Some(ClientBufferPixels { width: lw, height: lh, scale: 1, pixels })
+    Some(ClientBufferPixels { width: w, height: h, scale: 1, pixels })
 }
 
 #[cfg(test)]
@@ -269,6 +266,27 @@ mod tests {
         let mid = (client.height / 2) as usize;
         let at = |p: &[u8], w: u32, x: usize, y: usize| p[(y * w as usize + x) * 4..][..3].to_vec();
         assert_eq!(at(&img.pixels, img.width, 100, bar + mid), at(&client.pixels, client.width, 100, mid));
+    }
+
+    /// BL9699-fix (loop 96 reviewer: striped/compressed thumbnails):
+    /// live_window_image must return dimensions matching the pixel buffer.
+    /// The previous BL5614 normalization divided dimensions by buf_scale
+    /// while keeping full-size pixels from a scale=1 snapshot, causing
+    /// blit_scaled_raw to read rows with wrong stride and produce horizontal
+    /// banding/striping in switcher previews.
+    #[test]
+    fn bl9274_live_window_image_dimensions_match_pixel_buffer() {
+        let src = include_str!("thumbnail.rs");
+        let marker = src.find("BL9699-fix (loop 96 reviewer: striped/compressed thumbnails)")
+            .expect("BL9699-fix comment must exist in thumbnail.rs");
+        let block = &src[marker..marker + 1100];
+        // Verify the fix returns w,h directly without buf_scale division.
+        assert!(block.contains("width: w, height: h"),
+            "BL9699-fix: live_window_image must return snapshot dimensions directly, not divided by buf_scale");
+        assert!(!block.contains("w / buf_scale"),
+            "BL9699-fix: must not divide width by buf_scale (causes stride mismatch and banding)");
+        assert!(!block.contains("h / buf_scale"),
+            "BL9699-fix: must not divide height by buf_scale (causes stride mismatch and banding)");
     }
 }
 

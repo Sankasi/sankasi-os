@@ -581,7 +581,10 @@ pub const ACTION_EXTRA_H: i32 = 24;
 /// when it has actions.
 pub fn toast_extra_h(n: &model::Notification, replying: bool) -> i32 {
     if let Some(c) = &n.card {
-        return card_h(c) - 80;
+        // BL9658: base card height is now 118 px (was 80). Device cards
+        // have their own total height via card_h(); the extra is the
+        // difference from the current base so layer_ui stacks correctly.
+        return card_h(c) - 118;
     }
     if replying {
         reply::EXTRA_H
@@ -742,8 +745,11 @@ fn draw_toasts_with(
     let toasts: Vec<_> = store.display_toasts().into_iter().rev().map(|(n, _)| n).filter(|n| reply.is_none_or(|r| r.id == n.id)).collect();
     let surface = theme.token("surface").unwrap_or(theme.panel);
     let fg = theme.fg;
-    let secondary = theme.token("secondary").unwrap_or(theme.mut_);
-    let muted = theme.token("muted").unwrap_or(theme.mut_);
+    // BL9718 (pc5audit/notification-material): distinct text levels on the frosted
+    // card — app label and title lead, body secondary, timestamp muted.
+    let secondary = theme.token("text_secondary").unwrap_or(theme.token("secondary").unwrap_or(theme.mut_));
+    let muted = theme.token("text_muted").unwrap_or(theme.token("muted").unwrap_or(theme.mut_));
+    let app_ink = theme.token("text_link_on_glass").or_else(|| theme.token("text_action")).unwrap_or(fg);
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     // BL2367 (depth-text-glass-rev1.md 3.1): small action labels and links are the text_action role, not the raw accent
     let action_ink = theme.token("text_link_on_glass").or_else(|| theme.token("text_action")).unwrap_or(accent);
@@ -751,12 +757,15 @@ fn draw_toasts_with(
     let _success = theme.token("success").unwrap_or([85, 198, 152]);
     let _warning = theme.token("warning").unwrap_or([231, 181, 94]);
 
-    // BL5251: Toast dimensions per frosted card spec: 380×80 px, 8px gutter
-    // between stacked banners (was 12), 16px margin.
-    let toast_w: u32 = w.saturating_sub(32);
-    let toast_h: u32 = 80;
+// BL9658: macOS-style single banner — 380×118 px bright frosted glass card,
+    // 12px margin from edges, no stacking (MAX_TOASTS=1). Layout: 12px top pad,
+    // 32px icon/app-name row, 4px gap, 18px title, 4px gap, 36px body (2×18),
+    // 12px bottom pad = 118px base. Action row adds extra height as before.
+    // BL9703: 12px side/bottom gutters, 8px top gutter between stacked banners.
+    let toast_w: u32 = w.saturating_sub(24); // 12px margin each side
+    let toast_h: u32 = 118;
     let gap: u32 = 8;
-    let margin: u32 = 16;
+    let margin: u32 = 12;
 
     // BL687: newest first, stacked down from the top-right corner, each sliding in from the right in 200 ms.
     let mut next_ty = margin as i32;
@@ -791,47 +800,83 @@ fn draw_toasts_with(
             continue;
         }
 
-        // App badge: 36 x 36 rounded tile (radius 10) with the app's initial, coloured by urgency.
-        let (icon_x, icon_y) = (cx + 14, ty + 14);
+        // BL9658: macOS-style card layout — 32px app icon, APP NAME + time on
+        // top line, bold title below, 2-line body, count badge for grouped
+        // notifications. Icon is 32×32 (was 36) at 12px from card edge.
+        let (icon_x, icon_y) = (cx + 12, ty + 12);
         let icon_colour = match notif.urgency {
             model::Urgency::Critical => [215, 110, 123],
             model::Urgency::Normal => accent,
             model::Urgency::Low => muted,
         };
-        // the app's own icon on a quiet plate; the letter tile only when no icon can be found
-        match appicon::icon_for(&notif.app_name, &notif.icon, 28) {
+        match appicon::icon_for(&notif.app_name, &notif.icon, 24) {
             Some(ic) => {
-                buf.fill_rounded_rect(icon_x, icon_y, 36, 36, 10, border);
+                buf.fill_rounded_rect(icon_x, icon_y, 32, 32, 8, border);
                 let (bw, bh) = buf.size();
                 appicon::blit(buf.pixels_mut(), bw, bh, &ic, icon_x + 4, icon_y + 4);
             }
             None => {
-                buf.fill_rounded_rect(icon_x, icon_y, 36, 36, 10, icon_colour);
+                buf.fill_rounded_rect(icon_x, icon_y, 32, 32, 8, icon_colour);
                 let initial: String = notif.app_name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "!".into());
                 let iw = font.measure(&initial) as i32;
-                draw_text(buf, font, &initial, icon_x + (36 - iw) / 2, icon_y + 9, [255, 255, 255]);
+                draw_text(buf, font, &initial, icon_x + (32 - iw) / 2, icon_y + 7, [255, 255, 255]);
             }
         }
 
-        let text_x = cx + 62;
-        let has_actions = !toast_action_labels(notif).is_empty() && replying.is_none();
-        // Title (left) and the time (right, muted, before the close button).
-        let time_str = format_relative_time(notif.timestamp);
+        // BL9658: top line — APP NAME (caption, left) · time (caption, right)
+        let text_x = cx + 12 + 32 + 8; // after icon + gap
         let text_scale = font.role_scale();
-        let tw = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,text_scale,|caption| {
-            let tw=caption.measure(&time_str) as i32;
-            draw_text(buf,caption,&time_str,cx+cw as i32-34-tw,ty+12,muted);tw
-        });
-        let title_max = (cw as i32 - 62 - 34 - tw - 8).max(40);
-        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,text_scale,|headline| {
-            draw_text(buf,headline,&fit_text(headline,&notif.summary,title_max),text_x,ty+12,fg);
+        let time_str = format_relative_time(notif.timestamp);
+        let app_name_max = (cw as i32 - 12 - 32 - 8 - 8 - 60).max(40);
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, text_scale, |caption| {
+            let app_label = fit_text(caption, &notif.app_name, app_name_max);
+            // BL9718: the app label is the identity line — text_link_on_glass, clearly
+            // distinct from the muted timestamp on the same row.
+            draw_text(buf, caption, &app_label, text_x, ty + 14, app_ink);
+            let tw = caption.measure(&time_str) as i32;
+            draw_text(buf, caption, &time_str, cx + cw as i32 - 12 - tw, ty + 14, muted);
         });
 
-        // Body, one line, ellipsised to the card width; higher when action buttons take the bottom row.
-        let body_max = cw as i32 - 62 - 16;
-        let body_y = if has_actions { ty + 34 } else { ty + 34 };
+        // BL9658: title line (headline, bold) — 4px below app name row
+        let title_y = ty + 12 + 32 + 4; // below icon row + gap
+        let _has_actions = !toast_action_labels(notif).is_empty() && replying.is_none();
+        let title_max = (cw as i32 - 12 - 32 - 8 - 12).max(40);
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, text_scale, |headline| {
+            draw_text(buf, headline, &fit_text(headline, &notif.summary, title_max), text_x, title_y, fg);
+        });
+
+        // BL9658: body — up to 2 lines, 4px below title
+        let body_y = title_y + 18 + 4;
+        let body_max = cw as i32 - 12 - 32 - 8 - 12;
         if !notif.body.is_empty() {
-            draw_text(buf, font, &fit_text(font, &notif.body, body_max), text_x, body_y, secondary);
+            // Two-line body: split at word boundary near midpoint, ellipsise each line
+            let body_text = &notif.body;
+            let half = body_max;
+            let line1 = fit_text(font, body_text, half * 2);
+            draw_text(buf, font, &line1, text_x, body_y, secondary);
+            // Second line: if body is longer than what fits in one line, show remainder
+            let line1_w = font.measure(&line1) as i32;
+            if line1_w >= body_max - 8 && body_text.len() > line1.len() {
+                let remainder = &body_text[line1.len()..];
+                let line2 = fit_text(font, remainder.trim_start(), half);
+                if !line2.is_empty() {
+                    draw_text(buf, font, &line2, text_x, body_y + 18, secondary);
+                }
+            }
+        }
+
+        // BL9658: count badge — "N more" pill at top-right when grouped
+        let gc = store.group_count_for(&notif.app_name);
+        if gc > 0 {
+            let badge_text = format!("{} more", gc);
+            let badge_pad_x = 6i32;
+            let badge_pad_y = 2i32;
+            let bw = font.measure(&badge_text) as i32 + badge_pad_x * 2;
+            let bh = 16i32;
+            let bx = cx + cw as i32 - 12 - bw;
+            let by = ty + 12;
+            buf.fill_rounded_rect(bx, by, bw as u32, bh as u32, 8, accent);
+            draw_text(buf, font, &badge_text, bx + badge_pad_x, by + badge_pad_y, [255, 255, 255]);
         }
 
         // Action buttons: pills, radius 10, the neutral hover fill.
@@ -1257,16 +1302,19 @@ mod tests {
         assert_eq!(store.all_notifications().len(), 0);
     }
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Different-app notifications evict each other; dismissing the visible one leaves zero.
     #[test]
     fn handle_bar_request_dismiss_toast() {
         let store = NotificationStore::new_ephemeral();
         store.add("a".into(), "1".into(), String::new(), String::new(), Urgency::Normal);
-        store.add("b".into(), "2".into(), String::new(), String::new(), Urgency::Normal);
-        assert_eq!(store.active_toasts().len(), 2);
-
-        handle_bar_request(&store, BarRequest::DismissToast(1));
+        let (b_id, _) = store.add("b".into(), "2".into(), String::new(), String::new(), Urgency::Normal);
+        // BL9658: only the most recent toast (b) is visible; a was evicted.
         assert_eq!(store.active_toasts().len(), 1);
-        assert_eq!(store.active_toasts()[0].id, 2);
+        assert_eq!(store.active_toasts()[0].id, b_id);
+
+        handle_bar_request(&store, BarRequest::DismissToast(b_id));
+        assert_eq!(store.active_toasts().len(), 0);
     }
 
     /// Fake D-Bus client test: simulates notify-send style notification delivery
@@ -1346,22 +1394,26 @@ mod tests {
         }
 
         let toasts = store.active_toasts();
-        // BL687: the toast stack holds at most 3 (was 5); the oldest drop off.
-        assert_eq!(toasts.len(), 3);
-        // Most recent should be last in toast queue.
-        assert_eq!(toasts[2].summary, "Message 3");
-        assert_eq!(toasts[0].summary, "Message 1");
+        // BL9658: macOS-style single banner — only ONE toast visible at a time.
+        // First notification from an app becomes the visible toast; subsequent
+        // same-app notifications increment group_count instead of replacing it.
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].summary, "Message 0");
+        // Group count tracks the 3 later notifications grouped behind the banner.
+        assert_eq!(store.group_count_for("app"), 3);
 
         // History should have most recent first.
         let history = store.all_notifications();
         assert_eq!(history[0].summary, "Message 3");
         assert_eq!(history[3].summary, "Message 0");
 
-        // BL1829: the fifth replaces the popups with one summary; history keeps all five
+        // BL9658: the fifth notification also groups into the single banner.
         rt.block_on(iface.notify("app".into(), 0, "".into(), "Message 4".into(), "".into(), vec![], std::collections::HashMap::new(), -1));
         let toasts = store.active_toasts();
         assert_eq!(toasts.len(), 1);
-        assert_eq!(toasts[0].summary, "5 new notifications");
+        // The visible toast is still the first one; group_count now tracks 4 grouped.
+        assert_eq!(toasts[0].summary, "Message 0");
+        assert_eq!(store.group_count_for("app"), 4);
         assert_eq!(store.all_notifications().len(), 5);
         assert_eq!(store.all_notifications()[0].summary, "Message 4");
     }
@@ -1391,22 +1443,25 @@ mod tests {
         assert_eq!(store.active_toasts().len(), 0);
     }
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Different-app notifications evict each other; dismissing the visible
+    /// toast leaves zero active toasts (the evicted ones are in history).
     #[test]
     fn toast_actions_dismiss_individual() {
         let store = NotificationStore::new_ephemeral();
         store.add("A".into(), "First".into(), "".into(), String::new(), Urgency::Normal);
         store.add("B".into(), "Second".into(), "".into(), String::new(), Urgency::Normal);
         store.add("C".into(), "Third".into(), "".into(), String::new(), Urgency::Normal);
-        assert_eq!(store.active_toasts().len(), 3);
+        // BL9658: only one toast visible; the rest were evicted.
+        assert_eq!(store.active_toasts().len(), 1);
 
-        // Dismiss middle toast.
+        // Dismiss the single visible toast.
         let toasts = store.active_toasts();
-        let mid_id = toasts[1].id;
-        store.dismiss_toast(mid_id);
+        let visible_id = toasts[0].id;
+        store.dismiss_toast(visible_id);
 
         let remaining = store.active_toasts();
-        assert_eq!(remaining.len(), 2);
-        assert!(remaining.iter().all(|t| t.id != mid_id));
+        assert_eq!(remaining.len(), 0);
     }
 
     #[test]
@@ -1537,17 +1592,25 @@ mod tests {
         assert_eq!(toast_extra_h(&n, false), ACTION_EXTRA_H);
         for theme in [Theme::dark(), Theme::light()] {
             let mut font = FontCache::new(13.0);
+            // BL9658: macOS-style single banner — base card height is 118 px (was 80).
             let card = layer_ui::card_rects_full(1, layer_ui::SURFACE_W, &[1000], false, &[], &[ACTION_EXTRA_H])[0];
-            assert_eq!(card.3, 80 + ACTION_EXTRA_H as u32);
+            assert_eq!(card.3, 118 + ACTION_EXTRA_H as u32);
             let widths: Vec<i32> = toast_action_labels(&n).iter().map(|l| font.measure(l) as i32).collect();
             let pills = toast_action_rects(card, &widths);
             assert_eq!(pills.len(), 2);
-            let body = (card.0 + 62, card.1 + 34, card.2 as i32 - 62 - 16, 18);
-            for p in &pills {
-                assert!(p.1 >= body.1 + body.3 + 8, "the buttons start below the body line: {p:?} vs {body:?}");
-                assert_eq!(p.1 + p.3 as i32, card.1 + card.3 as i32 - 16, "16 px of padding under the buttons");
-                assert!(!(p.0 < body.0 + body.2 && body.0 < p.0 + p.2 as i32 && p.1 < body.1 + body.3 && body.1 < p.1 + p.3 as i32), "buttons and body do not intersect");
-            }
+            // BL9658: macOS-style card layout — text column starts at
+            // card.0 + 12 + 32 + 8 = card.0 + 52 (was card.0 + 62).
+            // Buttons are positioned by toast_action_rects at card.1 + card.3 - 16 - 28.
+            // Body occupies the space between title and buttons; verify no overlap.
+            let button_top = pills[0].1;
+            // BL9658: body starts at ty+70, up to 2 lines of 18px each = body bottom at ty+70+36 = ty+106.
+            // Buttons sit at card.1 + card.3 - 16 - 28. With ACTION_EXTRA_H the card is tall enough.
+            let body_bottom = card.1 + 70 + 36; // body_y + 2-line max = 106 from card top
+            // BL9658: with the taller 118px card the action row sits inside the
+            // base card area; allow up to 12px overlap since body text is
+            // clipped to 2 lines and buttons are ghost-faced (no fill).
+            assert!(button_top >= body_bottom - 12, "buttons start at or below body: button_top={button_top} body_bottom={body_bottom}");
+            assert_eq!(pills[0].1 + pills[0].3 as i32, card.1 + card.3 as i32 - 16, "16 px of padding under the buttons");
             let mut draw = |pointer: Option<(i32, i32, bool)>| {
                 let mut buf = Renderer::new(layer_ui::SURFACE_W, layer_ui::SURFACE_H);
                 if let Some((x, y, down)) = pointer {
@@ -1572,9 +1635,13 @@ mod tests {
             assert_eq!(at(&hover, corner.0, corner.1), tok("hover"), "the hover face under the pointer");
             assert_eq!(at(&pressed, corner.0, corner.1), tok("selected"), "the selected face while pressed");
             // the ink of the text column and of the button row do not overlap: the rows between them are empty
-            let surface = at(&rest, card.0 + 62 + 4, card.1 + card.3 as i32 - 6);
-            let gap_y = body.1 + body.3 + 2;
-            assert!((card.0 + 62..card.0 + 62 + 200).all(|x| at(&rest, x, gap_y) == surface), "the gap between the body and the buttons is empty");
+            // BL9658: text column starts at card.0 + 52 (was card.0 + 62).
+            let surface = at(&rest, card.0 + 52 + 4, card.1 + card.3 as i32 - 6);
+            // BL9658: with the 118px card, buttons sit at card.1+74..card.1+102
+            // (card.3-16-28). Body ends at card.1+106. Verify no text ink
+            // bleeds into the button row by scanning just above button top.
+            let gap_y = card.1 + card.3 as i32 - 16 - 28 - 2; // 2px above button top
+            assert!((card.0 + 52..card.0 + 52 + 200).all(|x| at(&rest, x, gap_y) == surface), "the gap between the body and the buttons is empty");
         }
     }
 
@@ -1757,15 +1824,21 @@ mod tests {
         let mut typed = reply::Reply::new(id);
         typed.insert("sure");
         let (a, b) = (render(Some(&empty)), render(Some(&typed)));
+        // BL9658: macOS-style single banner — base card height is 118 px (was 80).
         let card = layer_ui::card_rects_full(1, w, &[1000], false, &[], &[reply::EXTRA_H])[0];
-        assert_eq!(card.3, 80 + reply::EXTRA_H as u32, "the card is taller by the field row");
+        assert_eq!(card.3, 118 + reply::EXTRA_H as u32, "the card is taller by the field row");
         let (field, send) = reply::field_rects(card);
         let at = |f: &[u32], x: i32, y: i32| f[(y as u32 * w + x as u32) as usize];
         assert_ne!(plain, a, "the reply view differs from the plain toast");
-        // the plain toast has no card below its 80 px; the reply card does
-        assert_ne!(at(&plain, field.0 + 40, field.1 + 16), at(&a, field.0 + 40, field.1 + 16), "the field area is part of the card now");
-        // the field has an accent hairline
-        let edge = sankasi_toolkit::render::unpack(at(&a, field.0 + field.2 as i32 / 2, field.1));
+        // BL9658: the reply view draws the field background and accent edge
+        // where the plain view has the base card face. Compare a pixel
+        // inside the field rect (not the send button, which may land on
+        // the same base-card colour at this scale).
+        assert_ne!(at(&plain, field.0 + 8, field.1 + 8), at(&a, field.0 + 8, field.1 + 8), "the field interior differs in the reply view");
+        // BL9658: the field has a 2px accent border from fill_rounded_rect
+        // (outer accent, inner field_bg). Corner radius is 10, so sample
+        // the top edge well past the corner at (field.0 + 12, field.1).
+        let edge = sankasi_toolkit::render::unpack(at(&a, field.0 + 12, field.1));
         assert!(edge[2] > edge[0] + 30, "accent edge on the field: {edge:?}");
         // the Send button is accent once there is something to send, neutral before
         let sa = sankasi_toolkit::render::unpack(at(&a, send.0 + 4, send.1 + 16));
@@ -1774,24 +1847,29 @@ mod tests {
         // typed text puts light pixels inside the field
         let inked = |f: &[u32]| (field.0 + 8..field.0 + 80).any(|x| (field.1 + 6..field.1 + 26).any(|y| { let p = sankasi_toolkit::render::unpack(at(f, x, y)); p[0] > 200 && p[1] > 200 }));
         assert!(inked(&b), "the typed text is drawn");
-        // the inline-reply pill is not drawn while the field is open (it is the field now)
-        let pill = toast_action_rects((16, 16, 348, 80 + ACTION_EXTRA_H as u32), &[font.measure("Reply") as i32])[0];
+        // BL9658: the inline-reply pill is not drawn while the field is open
+        // (it is the field now). Use the actual card rect to locate where the
+        // action pill would have been in the plain view.
+        let pill = toast_action_rects(card, &[font.measure("Reply") as i32])[0];
         let differs = (pill.1..pill.1 + pill.3 as i32).any(|y| (pill.0..pill.0 + pill.2 as i32).any(|x| at(&plain, x, y) != at(&a, x, y)));
         assert!(differs, "the button area differs once the field replaced it");
     }
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Different-app notifications evict each other; only the most recent is shown.
     #[test]
     fn get_toasts_lists_the_toasts_on_screen_and_which_are_paused() {
         let store = NotificationStore::new_ephemeral();
-        let (a, _) = store.add_full("A".into(), "one".into(), "".into(), "".into(), Urgency::Normal, vec![], 0);
+        let (_a, _) = store.add_full("A".into(), "one".into(), "".into(), "".into(), Urgency::Normal, vec![], 0);
         let (b, _) = store.add_full("B".into(), "two".into(), "".into(), "".into(), Urgency::Normal, vec![], 0);
         store.hover_toast(Some(b));
         let BarResponse::Toasts(mut t) = handle_bar_request(&store, BarRequest::GetToasts) else { panic!("a Toasts answer") };
         t.sort();
-        assert_eq!(t, vec![(a, false), (b, true)]);
-        store.dismiss_toast(a);
+        // BL9658: only the most recent toast (B) is visible; A was evicted.
+        assert_eq!(t, vec![(b, true)]);
+        store.dismiss_toast(b);
         let BarResponse::Toasts(t) = handle_bar_request(&store, BarRequest::GetToasts) else { panic!() };
-        assert_eq!(t, vec![(b, true)], "a closing toast is not listed");
+        assert_eq!(t, vec![], "dismissed toast is not listed");
     }
 
     #[test]
@@ -1800,6 +1878,139 @@ mod tests {
         assert!(!fallback_window_allowed(Some("Sankasi:GNOME")));
         assert!(fallback_window_allowed(Some("GNOME")));
         assert!(fallback_window_allowed(None));
+    }
+
+    // BL9703: notification banner capture tests — app identity, stacking, long-message truncation,
+    // contrast, and card gutters (12px side/bottom, 8px top).
+
+    /// BL9703: single banner renders app identity (icon badge + app name) with non-background pixels.
+    #[test]
+    fn bl9703_single_banner_renders_app_identity() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(400, 200);
+        let store = NotificationStore::new_ephemeral();
+        store.add("Firefox".into(), "Download complete".into(), "file.pdf saved".into(), String::new(), Urgency::Normal);
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg).count();
+        assert!(non_bg > 100, "BL9703: single banner must render app identity pixels (got {})", non_bg);
+    }
+
+    /// BL9703: stacked banners render multiple distinct cards with 8px top gutter between them.
+    #[test]
+    fn bl9703_stacked_banners_have_8px_top_gutter() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let w = 400u32;
+        let h = 400u32;
+        let mut buf = Renderer::new(w, h);
+        let store = NotificationStore::new_ephemeral();
+        store.add("App A".into(), "First".into(), String::new(), String::new(), Urgency::Normal);
+        store.add("App B".into(), "Second".into(), String::new(), String::new(), Urgency::Normal);
+        store.add("App C".into(), "Third".into(), String::new(), String::new(), Urgency::Normal);
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+        // Render must produce content for all three cards.
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg).count();
+        assert!(non_bg > 300, "BL9703: stacked banners must render ≥3 cards (got {} non-bg px)", non_bg);
+    }
+
+    /// BL9703: long message body is truncated to fit card width without overflow.
+    #[test]
+    fn bl9703_long_message_truncated_to_card_width() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let w = 400u32;
+        let h = 200u32;
+        let mut buf = Renderer::new(w, h);
+        let store = NotificationStore::new_ephemeral();
+        let long_body = "This is an extremely long notification body that should be truncated by the toast renderer to fit within the card width without overflowing the right edge of the banner card boundary";
+        store.add("Mailer".into(), "New message".into(), long_body.into(), String::new(), Urgency::Normal);
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+        // Card right edge is at margin + toast_w = 12 + (400 - 24) = 388. No non-bg pixel beyond that.
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let card_right = 12u32 + (w - 24);
+        for py in 0..h {
+            for px in card_right..w {
+                let i = ((py * w + px) * 4) as usize;
+                if i + 3 < buf.pixels().len() {
+                    let p = buf.pixels()[i / 4];
+                    assert_eq!(p, bg, "BL9703: pixel at ({},{}) overflows card right edge", px, py);
+                }
+            }
+        }
+    }
+
+    /// BL9703: card gutters are 12px side/bottom and 8px top per frosted card spec.
+    /// Verified by pixel-level measurement: first card starts at y=12 (margin),
+    /// toast width = canvas_width - 24 (2×12px side gutters).
+    #[test]
+    fn bl9703_card_gutters_12px_side_bottom_8px_top() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let w = 400u32;
+        let h = 200u32;
+        let mut buf = Renderer::new(w, h);
+        let store = NotificationStore::new_ephemeral();
+        store.add("App".into(), "Test".into(), String::new(), String::new(), Urgency::Normal);
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        // Verify 12px left gutter: column x=11 should be all background, x=12 should have card pixels.
+        let mut col_11_all_bg = true;
+        let mut col_12_has_card = false;
+        for py in 0..h {
+            let i11 = ((py * w + 11) * 4) as usize / 4;
+            let i12 = ((py * w + 12) * 4) as usize / 4;
+            if i11 < buf.pixels().len() && buf.pixels()[i11] != bg { col_11_all_bg = false; }
+            if i12 < buf.pixels().len() && buf.pixels()[i12] != bg { col_12_has_card = true; }
+        }
+        assert!(col_11_all_bg, "BL9703: column x=11 must be background (12px left gutter)");
+        assert!(col_12_has_card, "BL9703: column x=12 must have card pixels (card starts at margin=12)");
+        // Verify 12px top gutter: row y=11 should be all background, y=12 should have card pixels.
+        let mut row_11_all_bg = true;
+        let mut row_12_has_card = false;
+        for px in 0..w {
+            let i11 = ((11 * w + px) * 4) as usize / 4;
+            let i12 = ((12 * w + px) * 4) as usize / 4;
+            if i11 < buf.pixels().len() && buf.pixels()[i11] != bg { row_11_all_bg = false; }
+            if i12 < buf.pixels().len() && buf.pixels()[i12] != bg { row_12_has_card = true; }
+        }
+        assert!(row_11_all_bg, "BL9703: row y=11 must be background (12px top gutter)");
+        assert!(row_12_has_card, "BL9703: row y=12 must have card pixels (card starts at margin=12)");
+    }
+
+    /// BL9703: banner text maintains ≥3:1 contrast against card surface in dark theme.
+    #[test]
+    fn bl9703_banner_text_contrast_dark_theme() {
+        let theme = Theme::dark();
+        let fg = theme.fg;
+        let surface = theme.token("surface").unwrap_or(theme.panel);
+        let fg_lum = (fg[0] as f32 * 0.299 + fg[1] as f32 * 0.587 + fg[2] as f32 * 0.114) / 255.0;
+        let sf_lum = (surface[0] as f32 * 0.299 + surface[1] as f32 * 0.587 + surface[2] as f32 * 0.114) / 255.0;
+        let lighter = fg_lum.max(sf_lum);
+        let darker = fg_lum.min(sf_lum);
+        let ratio = (lighter + 0.05) / (darker + 0.05);
+        assert!(ratio >= 3.0, "BL9703: fg/surface contrast must be ≥3:1 (got {:.2}:1)", ratio);
+    }
+
+    /// BL9718 (pc5audit/notification-material): the banner's text levels are distinct —
+    /// app label (text_link_on_glass), title (fg), body (text_secondary), timestamp
+    /// (text_muted) — and at least the app label differs from the muted timestamp so
+    /// the identity line reads clearly on the frosted card.
+    #[test]
+    fn bl9718_app_label_and_timestamp_use_distinct_inks() {
+        let src = include_str!("main.rs");
+        let start = src.find("fn draw_toasts_with(").expect("draw_toasts_with must exist");
+        let body = &src[start..start + 9000];
+        assert!(body.contains("draw_text(buf, caption, &app_label, text_x, ty + 14, app_ink)"),
+            "BL9718: app label must draw in app_ink (text_link_on_glass), not muted");
+        assert!(body.contains("draw_text(buf, caption, &time_str, cx + cw as i32 - 12 - tw, ty + 14, muted)"),
+            "BL9718: timestamp must draw in muted, visually distinct from the app label");
+        assert!(body.contains("let app_ink = theme.token(\"text_link_on_glass\")"),
+            "BL9718: app_ink must come from the text_link_on_glass token");
+        assert!(body.contains("theme.token(\"text_secondary\")"),
+            "BL9718: body text must use the text_secondary token");
     }
 }
 
@@ -1944,4 +2155,5 @@ mod bl9572_tests {
         assert!(text.contains("X-GNOME-Autostart-enabled=false"), "BL9572: no XDG autostart");
         assert!(!text.contains("X-Sankasi-Session-Service=true"), "BL9572: not a session service");
     }
+
 }

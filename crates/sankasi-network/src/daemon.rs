@@ -20,6 +20,11 @@ pub struct Config {
     pub tick: Duration,
     /// The program that opens the login page (`xdg-open`).
     pub opener: std::ffi::OsString,
+    /// BL9788: the nmcli binary whose fresh connectivity check gates the warning.
+    pub nmcli: PathBuf,
+    /// BL9788: the DNS and route files whose change asks for a fresh check.
+    pub resolv_conf: PathBuf,
+    pub proc_route: PathBuf,
 }
 
 impl Config {
@@ -35,8 +40,17 @@ impl Config {
                 .unwrap_or(connectivity::PROBE_INTERVAL),
             tick: Duration::from_millis(500),
             opener: "xdg-open".into(),
+            nmcli: var("SANKASI_NMCLI").map(PathBuf::from).unwrap_or_else(|| "nmcli".into()),
+            resolv_conf: var("SANKASI_RESOLV_CONF").map(PathBuf::from).unwrap_or_else(|| "/etc/resolv.conf".into()),
+            proc_route: var("SANKASI_PROC_ROUTE").map(PathBuf::from).unwrap_or_else(|| "/proc/net/route".into()),
         }
     }
+}
+
+/// BL9788: cheap fingerprint of the DNS and default-route configuration, read from
+/// files (no subprocess): a change in either asks for a fresh NM connectivity check.
+fn net_fingerprint(resolv: &std::path::Path, route: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
+    (std::fs::read(resolv).unwrap_or_default(), std::fs::read(route).unwrap_or_default())
 }
 
 pub async fn run(cfg: Config, notifier: Option<Notifier>) {
@@ -52,6 +66,12 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
     let mut shown: Option<(u32, String)> = None;
     let mut last_probe: Option<Probe> = None;
     let mut was_up = false;
+    // BL9788: NM's verdict, when it was last freshly checked, and the DNS/route
+    // fingerprint that check was taken at. While a warning is up the check repeats
+    // every 5 s so a recovered network clears the mark promptly; at rest every 60 s.
+    let mut nm: Option<connectivity::NmConnectivity> = None;
+    let mut last_nm = Instant::now() - Duration::from_secs(60);
+    let mut fingerprint = net_fingerprint(&cfg.resolv_conf, &cfg.proc_route);
     let mut ticker = tokio::time::interval(cfg.tick);
     loop {
         tokio::select! {
@@ -62,12 +82,43 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
                 if up && !was_up {
                     effects.extend(watcher.link_changed(now));
                 }
+                let link_changed = up != was_up;
                 was_up = up;
+                let mut probe_changed = false;
                 if up && watcher.probe_due(now) {
                     let url = cfg.probe_url.clone();
-                    let result = tokio::task::spawn_blocking(move || connectivity::probe(&url, Duration::from_secs(5))).await.unwrap_or(Probe::Unreachable);
+                    // BL9794: the shipped endpoint falls back automatically when
+                    // unreachable; a SANKASI_PROBE_URL override probes exactly itself.
+                    let result = tokio::task::spawn_blocking(move || {
+                        if url == connectivity::PROBE_URL {
+                            connectivity::probe_with_fallback(Duration::from_secs(5))
+                        } else {
+                            connectivity::probe(&url, Duration::from_secs(5))
+                        }
+                    }).await.unwrap_or(Probe::Unreachable);
                     effects.extend(watcher.on_probe(Instant::now(), result.clone()));
+                    probe_changed = last_probe.as_ref() != Some(&result);
                     last_probe = Some(result);
+                }
+                // BL9788: fresh NM connectivity check every 60 s (5 s while a warning
+                // is up), on link/DNS/route changes, on a probe verdict change, and to
+                // confirm a failing probe before it may warn against NM's "full".
+                let fp = net_fingerprint(&cfg.resolv_conf, &cfg.proc_route);
+                let warning_up = !matches!(nm, Some(connectivity::NmConnectivity::Full) | Some(connectivity::NmConnectivity::Unknown) | None);
+                let nm_due = now.duration_since(last_nm) >= Duration::from_secs(if warning_up { 5 } else { 60 })
+                    || fp != fingerprint
+                    || link_changed
+                    || probe_changed
+                    || (matches!(last_probe, Some(Probe::Unreachable) | Some(Probe::DnsFailure)) && nm == Some(connectivity::NmConnectivity::Full));
+                if nm_due {
+                    let nmcli = cfg.nmcli.clone();
+                    nm = tokio::time::timeout(Duration::from_secs(10), tokio::task::spawn_blocking(move || connectivity::nm_connectivity_check(&nmcli)))
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .flatten();
+                    last_nm = now;
+                    fingerprint = fp;
                 }
                 for e in effects {
                     match e {
@@ -86,7 +137,7 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
                         Effect::Warning(_) => {}
                     }
                 }
-                let derived = if up { presence::derive(true, last_probe.as_ref()) } else { presence::Presence::Offline };
+                let derived = presence::derive_gated(up, nm, last_probe.as_ref());
                 let _ = presence::write_state(&cfg.runtime_dir, presence::NetworkStatus::new(derived, watcher.warning()));
             }
             Some(event) = rx.recv() => match event {
@@ -99,7 +150,7 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
                 Event::Closed { id } if shown.as_ref().is_some_and(|(s, _)| *s == id) => {
                     shown = None;
                     watcher.on_window_closed();
-                    let derived = presence::derive(presence::link_up(&cfg.sys_class_net), last_probe.as_ref());
+                    let derived = presence::derive_gated(presence::link_up(&cfg.sys_class_net), nm, last_probe.as_ref());
                     let _ = presence::write_state(&cfg.runtime_dir, presence::NetworkStatus::new(derived, watcher.warning()));
                 }
                 _ => {}

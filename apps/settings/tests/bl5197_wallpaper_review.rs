@@ -62,14 +62,17 @@ fn bl5197_gallery_chips_below_preview_not_controls() {
     );
 }
 
-/// BL5197: chips_y is capped at 60% of available height so gallery choices
-/// stay within the initial viewport at standard pane sizes.
+/// BL5197 / BL5300 (loop #40): the gallery's counted tabs start at the top of its
+/// own left column in the two-column layout, so the choices are inside the initial
+/// viewport at every supported pane size (a stacked narrow pane scrolls to them).
+/// The pixel-level proof lives in the inline bl5300 rendering tests.
 #[test]
 fn bl5197_chips_capped_at_60_percent_avail() {
     let src = include_str!("../src/panels/wallpaper.rs");
     assert!(
-        src.contains("max_chips_y") && src.contains("* 60 / 100"),
-        "BL5197: chips_y must be capped at 60% of available height"
+        src.contains("let gallery_left = !stacked")
+            && src.contains("let chips_y = if gallery_left { y } else { below_columns }"),
+        "BL5197: gallery tabs start at the top of the gallery column (initial viewport)"
     );
 }
 

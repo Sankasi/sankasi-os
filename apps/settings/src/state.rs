@@ -1162,6 +1162,15 @@ impl SettingsState {
                     }
                     MouseControl::NaturalScroll => crate::desktop_config::set_natural_scroll(!cfg.natural_scroll),
                     MouseControl::TapToClick => crate::desktop_config::set_tap_to_click(!cfg.tap_to_click),
+                    // BL9798: a trackpad gesture's switch
+                    MouseControl::Gesture(g) => match crate::panels::GESTURES.get(g as usize) {
+                        Some((key, ..)) => {
+                            let on = !cfg.trackpad_gestures.get(key);
+                            log::info!("BL9798: trackpad gesture {key} {}", if on { "on" } else { "off" });
+                            crate::desktop_config::set_trackpad_gesture(key, on)
+                        }
+                        None => Ok(()),
+                    },
                     MouseControl::DoubleClickDelay { track_x, track_w } => {
                         let t = ((x - track_x) as f64 / track_w.max(1) as f64).clamp(0.0, 1.0);
                         // Map 0..1 → 200..800, step 50

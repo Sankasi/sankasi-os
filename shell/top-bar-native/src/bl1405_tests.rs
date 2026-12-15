@@ -82,7 +82,7 @@ fn bl1405_right_cluster_no_overlap_at_3840_scale2() {
     // Right-cluster elements are placed right-to-left, so sort by x ascending
     // to check adjacent pairs left-to-right.
     let mut right_elements: Vec<(String, f32, f32)> = layout.elements.iter()
-        .filter(|(e, _, _, _)| !matches!(e, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. }))
+        .filter(|(e, _, _, _)| !matches!(e, Element::AppGrid | Element::AppIcon { .. }))
         .map(|(e, x, _, w)| (format!("{:?}", e), *x, *w))
         .collect();
     right_elements.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
@@ -125,7 +125,7 @@ fn bl1405_right_cluster_no_overlap_at_narrow_width() {
     );
 
     let mut right_elements: Vec<(String, f32, f32)> = layout.elements.iter()
-        .filter(|(e, _, _, _)| !matches!(e, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. }))
+        .filter(|(e, _, _, _)| !matches!(e, Element::AppGrid | Element::AppIcon { .. }))
         .map(|(e, x, _, w)| (format!("{:?}", e), *x, *w))
         .collect();
     right_elements.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
@@ -191,7 +191,7 @@ fn bl1405_right_cluster_no_overlap_with_max_trays_at_4k() {
     // (This is an informational assertion — the critical one is non-overlap.)
 
     let mut right_elements: Vec<(String, f32, f32)> = layout.elements.iter()
-        .filter(|(e, _, _, _)| !matches!(e, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. }))
+        .filter(|(e, _, _, _)| !matches!(e, Element::AppGrid | Element::AppIcon { .. }))
         .map(|(e, x, _, w)| (format!("{:?}", e), *x, *w))
         .collect();
     right_elements.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());

@@ -276,15 +276,15 @@ mod bl5304 {
         });
         assert!(!version_entries.is_empty(),
             "BL5304 (loop #10): version summary must be logged via ABOUT_LOG");
-        // The summary text must contain parentheses (wrapping indicator) and
-        // be long enough to require wrapping at card width.
+        // BL9095 (newer): the summary line is truncated to major.minor for visual
+        // hierarchy; the full build identity (base, build, hash) lives in the
+        // expandable Technical details disclosure. Assert the shipped shape:
+        // product name + short version, no parens on this line.
         let summary = &version_entries[0];
-        assert!(summary.contains('('),
-            "BL5304 (loop #10): version summary must contain build details in parens, got: {}", summary);
-        // The summary must contain "base" and "build" keywords proving full
-        // build identity is present (not truncated to just version number).
-        assert!(summary.contains("base") || summary.contains("build"),
-            "BL5304 (loop #10): version summary must contain full build identity, got: {}", summary);
+        assert!(summary.starts_with("Sankasi OS "),
+            "BL5304/BL9095: version summary must lead with the product name, got: {}", summary);
+        assert!(!summary.contains('('),
+            "BL5304/BL9095: version summary must be the short major.minor line (build identity moved to Technical details), got: {}", summary);
     }
 
     /// BL5304 (loop #10): the identity card uses 12 px corner radius (not a
@@ -491,10 +491,11 @@ mod bl5304 {
             .unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
 
-        // hero_h must use + 4 bottom padding (tightened from + 10).
+        // hero_h bottom padding: BL9636 tightened the derivation to a content-fitted
+        // card with 12 px bottom padding (was the 10 px block BL5304 originally flagged).
         assert!(
-            body.contains("+ details_h + 4)"),
-            "BL5304: hero_h must use 4 px bottom padding for content-fitted card"
+            body.contains("+ details_h + 12)"),
+            "BL5304/BL9636: hero_h must use the content-fitted 12 px bottom padding"
         );
         // Must NOT use the old + 10 padding that left excessive empty space.
         assert!(

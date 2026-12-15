@@ -20,14 +20,21 @@ fn bl5300_description_wraps_below_heading_when_narrow() {
     );
 }
 
-/// BL5300: preview takes 35% of pane width (was 45%) so the controls column
-/// has adequate room and the gallery starts higher in the viewport.
+/// BL5300 (loop #40): the gallery owns the left column (its counted tabs start at
+/// the top of the pane, visible in the initial viewport) and the preview fills the
+/// right controls column's width, so there is no tall void beside a crowded column.
+/// The rendering-level proof lives in the inline bl5300_tests / bl5300_behavioral_tests
+/// modules which call the shipped draw_content path; this guards the layout contract.
 #[test]
 fn bl5300_preview_width_is_35_percent() {
     let src = include_str!("../src/panels/wallpaper.rs");
     assert!(
-        src.contains("* 35 / 100") && src.contains("BL5300"),
-        "BL5300: preview width must be 35% of pane width for balanced layout"
+        src.contains("let pw = if short { cw.min(360) } else { cw.min(720) };") && src.contains("BL5300"),
+        "BL5300: preview must fill the controls column width (capped 720, compact 360 on short panes) so no void sits beside it"
+    );
+    assert!(
+        src.contains("let gallery_left = !stacked") && src.contains("let chips_y = if gallery_left { y } else { below_columns }"),
+        "BL5300: the gallery's tabs start at the top of its own left column in the two-column layout"
     );
 }
 

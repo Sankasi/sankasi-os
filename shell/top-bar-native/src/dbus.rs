@@ -36,6 +36,8 @@ pub struct SystemStatus {
     pub battery_available: bool,
     pub battery_charging: bool,
     pub battery_percent: u8,
+    /// BL9654: true when any sysfs Mains/USB-PD source reports online=1.
+    pub battery_ac_online: bool,
     /// BL36: battery time remaining as human-readable string (e.g. "2h 14m").
     /// Empty when no battery exists or upower doesn't report it.
     pub battery_time_remaining: String,
@@ -175,6 +177,8 @@ impl SystemStatus {
             status.battery_available = true;
             status.battery_percent = battery.percent;
             status.battery_charging = battery.charging;
+            // BL9654: thread sysfs AC state for plugged-in glyph variants.
+            status.battery_ac_online = battery.ac_online;
             status.battery_time_remaining = battery.time;
         }
 
@@ -709,6 +713,18 @@ fn parse_wpctl_volume(text: &str) -> Option<(u8, bool)> {
     Some((volume, muted))
 }
 
+/// BL9778: set by the `pw-dump -m` reader on every PipeWire change; `PW_MONITOR` while that reader runs.
+pub static PW_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static PW_MONITOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// BL9778: whether the bar reads the volume again now. On a PipeWire change at once; otherwise a fallback every 30 s
+/// while the monitor runs, every 2 s without it. (PC5: the 100 ms tray timer ran `wpctl get-volume` 10 times a second,
+/// each one a new PipeWire and D-Bus client.)
+pub fn volume_reread_due(changed: bool, monitor: bool, since_last: Option<std::time::Duration>) -> bool {
+    let every = std::time::Duration::from_secs(if monitor { 30 } else { 2 });
+    changed || since_last.is_none_or(|d| d >= every)
+}
+
 /// The default sink's volume and mute as the bar shows them, read now (None without wpctl / PipeWire).
 pub fn current_volume() -> Option<(u8, bool)> {
     read_wpctl_volume()
@@ -735,43 +751,68 @@ pub fn read_wpctl_volume() -> Option<(u8, bool)> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// BL9770: the wpctl writes the bar would have run. Test builds never change the session's real sink or streams: these
+    /// writes used to run for real while the reads were stubbed, so bar tests (Enter on the slider toggles mute, Home/End set
+    /// 0/100 %) changed the owner's speaker on PC5.
+    pub(crate) static WPCTL_CALLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Set volume percentage (0–100) via wpctl.
 pub fn set_wpctl_volume(percent: u8) -> Result<(), String> {
-    let clamped = percent.min(100);
-    let vol_str = format!("{}%", clamped);
-    let output = Command::new("wpctl")
-        .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &vol_str])
-        .output()
-        .map_err(|e| format!("wpctl not found: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("wpctl set-volume failed: {stderr}"));
+    #[cfg(test)]
+    {
+        WPCTL_CALLS.with(|c| c.borrow_mut().push(format!("set-volume @DEFAULT_AUDIO_SINK@ {}%", percent.min(100))));
+        return Ok(());
     }
-    // Moving a muted slider above zero makes the selected level audible.
-    // A volume write alone does not clear PipeWire's separate mute flag.
-    if clamped > 0 {
+    #[cfg(not(test))]
+    {
+        let clamped = percent.min(100);
+        let vol_str = format!("{}%", clamped);
         let output = Command::new("wpctl")
-            .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-            .output().map_err(|e| format!("wpctl not found: {e}"))?;
+            .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &vol_str])
+            .output()
+            .map_err(|e| format!("wpctl not found: {e}"))?;
         if !output.status.success() {
-            return Err(format!("wpctl unmute failed: {}", String::from_utf8_lossy(&output.stderr)));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("wpctl set-volume failed: {stderr}"));
         }
+        // Moving a muted slider above zero makes the selected level audible.
+        // A volume write alone does not clear PipeWire's separate mute flag.
+        if clamped > 0 {
+            let output = Command::new("wpctl")
+                .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+                .output().map_err(|e| format!("wpctl not found: {e}"))?;
+            if !output.status.success() {
+                return Err(format!("wpctl unmute failed: {}", String::from_utf8_lossy(&output.stderr)));
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Toggle mute via wpctl. Returns new mute state.
 pub fn toggle_wpctl_mute() -> Result<bool, String> {
-    let output = Command::new("wpctl")
-        .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
-        .output()
-        .map_err(|e| format!("wpctl not found: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("wpctl toggle-mute failed: {stderr}"));
+    #[cfg(test)]
+    {
+        WPCTL_CALLS.with(|c| c.borrow_mut().push("set-mute @DEFAULT_AUDIO_SINK@ toggle".into()));
+        // what the re-read gave in tests before BL9770 (reads are stubbed: None, so false)
+        return Ok(read_wpctl_volume().map(|(_, m)| m).unwrap_or(false));
     }
-    // Re-read to get new state
-    Ok(read_wpctl_volume().map(|(_, m)| m).unwrap_or(false))
+    #[cfg(not(test))]
+    {
+        let output = Command::new("wpctl")
+            .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+            .output()
+            .map_err(|e| format!("wpctl not found: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("wpctl toggle-mute failed: {stderr}"));
+        }
+        // Re-read to get new state
+        Ok(read_wpctl_volume().map(|(_, m)| m).unwrap_or(false))
+    }
 }
 
 /// List audio output devices from wpctl status.
@@ -901,35 +942,51 @@ pub fn read_wpctl_streams() -> Vec<AudioStream> {
 
 /// BL560: Set volume for a specific PipeWire stream by node ID.
 pub fn set_wpctl_stream_volume(stream_id: &str, percent: u8) -> Result<(), String> {
-    let clamped = percent.min(100);
-    let vol_str = format!("{}%", clamped);
-    let output = Command::new("wpctl")
-        .args(["set-volume", stream_id, &vol_str])
-        .output()
-        .map_err(|e| format!("wpctl not found: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("wpctl set-volume {stream_id} failed: {stderr}"));
+    #[cfg(test)]
+    {
+        WPCTL_CALLS.with(|c| c.borrow_mut().push(format!("set-volume {stream_id} {}%", percent.min(100))));
+        return Ok(());
     }
-    Ok(())
+    #[cfg(not(test))]
+    {
+        let clamped = percent.min(100);
+        let vol_str = format!("{}%", clamped);
+        let output = Command::new("wpctl")
+            .args(["set-volume", stream_id, &vol_str])
+            .output()
+            .map_err(|e| format!("wpctl not found: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("wpctl set-volume {stream_id} failed: {stderr}"));
+        }
+        Ok(())
+    }
 }
 
 /// BL560: Toggle mute for a specific PipeWire stream by node ID.
 pub fn toggle_wpctl_stream_mute(stream_id: &str) -> Result<bool, String> {
-    let output = Command::new("wpctl")
-        .args(["set-mute", stream_id, "toggle"])
-        .output()
-        .map_err(|e| format!("wpctl not found: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("wpctl toggle-mute {stream_id} failed: {stderr}"));
+    #[cfg(test)]
+    {
+        WPCTL_CALLS.with(|c| c.borrow_mut().push(format!("set-mute {stream_id} toggle")));
+        return Ok(read_wpctl_streams().iter().find(|s| s.id == stream_id).map(|s| s.muted).unwrap_or(false));
     }
-    // Re-read streams to find new mute state.
-    Ok(read_wpctl_streams()
-        .iter()
-        .find(|s| s.id == stream_id)
-        .map(|s| s.muted)
-        .unwrap_or(false))
+    #[cfg(not(test))]
+    {
+        let output = Command::new("wpctl")
+            .args(["set-mute", stream_id, "toggle"])
+            .output()
+            .map_err(|e| format!("wpctl not found: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("wpctl toggle-mute {stream_id} failed: {stderr}"));
+        }
+        // Re-read streams to find new mute state.
+        Ok(read_wpctl_streams()
+            .iter()
+            .find(|s| s.id == stream_id)
+            .map(|s| s.muted)
+            .unwrap_or(false))
+    }
 }
 
 /// BL560: Audio output device (sink) from PipeWire via wpctl.
@@ -1374,6 +1431,8 @@ pub struct HostStatus {
     pub battery_available: bool,
     pub battery_charging: bool,
     pub battery_percent: u8,
+    /// BL9654: true when any sysfs Mains/USB-PD source reports online=1.
+    pub battery_ac_online: bool,
     pub battery_time_remaining: String,
     /// BL9460: energy rate in watts from UPower, for power-profile impact captions.
     /// None when the measurement is absent or stale.
@@ -1391,6 +1450,8 @@ impl HostStatus {
         self.battery_available = battery.is_some();
         self.battery_charging = battery.as_ref().is_some_and(|b| b.charging);
         self.battery_percent = battery.as_ref().map_or(0, |b| b.percent);
+        // BL9654: thread sysfs AC state for plugged-in glyph variants.
+        self.battery_ac_online = battery.as_ref().is_some_and(|b| b.ac_online);
         self.battery_time_remaining = battery.as_ref().map_or_else(String::new, |b| b.time.clone());
         // BL9460: thread energy-rate watts and refresh timestamp for power-profile impact captions.
         if let Some(ref b) = battery {
@@ -1496,6 +1557,8 @@ impl SystemStatus {
         self.battery_available = h.battery_available;
         self.battery_charging = h.battery_charging;
         self.battery_percent = h.battery_percent;
+        // BL9654: propagate sysfs AC state for plugged-in glyph variants.
+        self.battery_ac_online = h.battery_ac_online;
         self.battery_time_remaining = h.battery_time_remaining.clone();
         // BL9460: propagate energy-rate watts and refresh timestamp for power-profile impact captions.
         self.energy_rate_watts = h.energy_rate_watts;
@@ -1509,16 +1572,59 @@ impl SystemStatus {
     }
 }
 
-/// Spawn the worker that reads the host status every 5 seconds into `slot` (the main loop applies it).
+/// BL9778: true while the system-bus watcher (NetworkManager, UPower) runs: the worker then reads on their signals.
+pub static HOST_WATCH_LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// BL9778: how long the host-status worker waits for its next reading: with the system-bus watcher it reads on a signal
+/// and every 30 s besides; without it every 2 s (BL3440) as before. PC5 idle: the 2 s poll spawned six nmcli and an upower
+/// a turn, 3-4 processes a second, each a new D-Bus client.
+pub fn host_poll_ms(watching: bool) -> u64 {
+    if watching { 30_000 } else { 2_000 }
+}
+
+/// Spawn the worker that reads the host status into `slot` (the main loop applies it).
 pub fn spawn_host_status_worker(slot: std::sync::Arc<std::sync::Mutex<Option<HostStatus>>>) {
+    spawn_host_watch();
     let _ = std::thread::Builder::new().name("host-status".into()).spawn(move || loop {
         let h = read_host_status();
         if let Ok(mut g) = slot.lock() {
             *g = Some(h);
         }
-        // BL3440: poll every 2 s so RSSI bars update within one UI refresh cycle.
-        // BL3541: a wake from sleep asks for the next reading at once (crate::resume).
-        crate::resume::wait_or_refresh(2000);
+        // BL3541: a wake from sleep asks for the next reading at once (crate::resume); BL9778: so do the watcher's signals,
+        // at most one reading a second
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        crate::resume::wait_or_refresh(host_poll_ms(HOST_WATCH_LIVE.load(std::sync::atomic::Ordering::Relaxed)).saturating_sub(1000));
+    });
+}
+
+/// BL9778: listen on the system bus for NetworkManager's and UPower's signals and ask the worker to read when one comes.
+fn spawn_host_watch() {
+    #[cfg(test)]
+    return;
+    #[cfg(not(test))]
+    let _ = std::thread::Builder::new().name("host-watch".into()).spawn(|| {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        rt.block_on(async {
+            use futures_util::StreamExt;
+            let Ok(conn) = zbus::Connection::system().await else { return };
+            let mut streams = Vec::new();
+            for sender in ["org.freedesktop.NetworkManager", "org.freedesktop.UPower"] {
+                let Ok(b) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(sender) else { continue };
+                if let Ok(s) = zbus::MessageStream::for_match_rule(b.build(), &conn, None).await {
+                    streams.push(s);
+                }
+            }
+            if streams.is_empty() {
+                return;
+            }
+            let mut all = futures_util::stream::select_all(streams);
+            HOST_WATCH_LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+            log::info!("BL9778: host status follows NetworkManager and UPower signals (30 s fallback poll)");
+            while all.next().await.is_some() {
+                crate::resume::request_refresh();
+            }
+            HOST_WATCH_LIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
     });
 }
 

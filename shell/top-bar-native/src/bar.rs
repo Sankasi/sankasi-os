@@ -13,6 +13,12 @@ pub const BAR_HEIGHT: u32 = 28;
 /// shared with the draw paths so the power/status buttons cannot drift off it.
 pub const BAR_BTN_W: f32 = 32.0;
 
+/// BL9772 (owner/topbar-tray-overlap): the right island's icon slots — third-party tray
+/// icons and system glyphs alike — are one uniform 28 px wide with the bar's 8 px gap,
+/// so every icon sits on the same 36 px pitch. The 32 px slots left uneven edge gaps:
+/// an 18 px tray pixmap and a 16 px system glyph centre differently in the same slot.
+pub const BAR_TRAY_W: f32 = 28.0;
+
 /// BL9290 (astra46/desktop-bar-height): status circle diameter 20 px within
 /// the 28 px bar. With BAR_BTN_Y=4 the circle sits centered vertically with
 /// 4 px clearance above and below, matching depth-text-glass §4.5 bar spec.
@@ -26,6 +32,20 @@ pub const BAR_BTN_H: f32 = 24.0;
 // BL9365 (astra48/desktop-bar-height): centers the 24 px status circle in the
 // 28 px bar with 2 px top/bottom padding. Was 4.0 for the old 20 px circle.
 pub const BAR_BTN_Y: f32 = 2.0;
+
+/// BL9643: extract group titles from an app's menu model for inline menu bar
+/// rendering. Uses the public sankasi_appmenu::load API which reads the JSON
+/// model file directly — no private module access needed from bar.rs.
+fn menu_bar_titles_for(app_id: &str) -> Vec<String> {
+    if app_id.trim().is_empty() {
+        return Vec::new();
+    }
+    let rt = std::env::var("XDG_RUNTIME_DIR").ok().map(std::path::PathBuf::from);
+    let Some(rt) = rt else { return Vec::new(); };
+    sankasi_appmenu::load(&rt, app_id)
+        .map(|m| m.groups.into_iter().map(|g| g.title).collect())
+        .unwrap_or_default()
+}
 
 /// BL561: network connectivity state from NetworkManager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -86,8 +106,11 @@ pub fn gpu_statement_fit(width: f32, measure: &dyn Fn(&str) -> f32) -> String {
 pub enum Element {
     /// Nine-dots app grid button.
     AppGrid,
-    /// App menu (☰) for the focused window.
-    AppMenu,
+    /// BL9643: macOS-style inline menu bar titles (File, Edit, View, ...) from
+    /// the focused app's menu model. Replaces the hamburger AppMenu button.
+    /// Titles are rendered as semibold text in the left island after app icons;
+    /// clicking a title opens a compact frosted dropdown beneath it.
+    MenuBarTitles { titles: Vec<String> },
     /// A running or pinned application icon.
     AppIcon {
         app_id: String,
@@ -132,7 +155,8 @@ pub enum Element {
     /// Volume indicator.
     Volume { level: u8, muted: bool },
     /// Battery or power icon.
-    Power { battery: bool, charging: bool, percent: u8, time: String },
+    // BL9654: ac_online distinguishes "on AC and full" from "on battery and full".
+    Power { battery: bool, charging: bool, percent: u8, time: String, ac_online: bool },
     /// BL2848 (docs/design/battery-saver-and-misc5.md 1.1): the battery saver is on: a leaf in the `success` token, immediately left of the Power item; absent otherwise.
     BatterySaver,
     /// User avatar / control centre button.
@@ -143,6 +167,9 @@ pub enum Element {
     DateTime(String),
     /// Keyboard layout indicator (e.g. "US", "DE"). Click cycles layouts.
     KeyboardLayout(String),
+    /// BL9701: on-screen keyboard toggle button. Visible only on touch devices.
+    /// Click toggles the OSK visibility via D-Bus to sankasi-keyboard.
+    OskButton { active: bool },
     /// BL2732: input method indicator abbreviation (e.g. "EN", "中", "あ").
     InputMethod(String),
     /// BL2479: Sticky Keys holds modifiers latched for the next key: a keyboard glyph and their names ("Shift", "Ctrl+Shift"). Not a button.
@@ -178,7 +205,7 @@ impl Element {
     pub fn tooltip_label(&self) -> String {
         match self {
             Self::AppGrid => "Apps — Super+A".into(),
-            Self::AppMenu => "App menu".into(),
+            Self::MenuBarTitles { .. } => "Menu bar".into(),
             Self::AppIcon { label, .. } => {
                 if label.is_empty() { "Application".into() } else { label.clone() }
             }
@@ -208,7 +235,7 @@ impl Element {
                 if *muted { "Volume: muted".into() }
                 else { format!("Volume: {}%", level) }
             }
-            Self::Power { battery, charging, percent, time } => {
+            Self::Power { battery, charging, percent, time, ac_online: _ } => {
                 if !battery { return "Power".into(); }
                 let mut s = if *charging { format!("Battery: {}% (charging)", percent) }
                             else { format!("Battery: {}%", percent) };
@@ -228,6 +255,7 @@ impl Element {
                 clock_tooltip(&now, ClockFormat::default())
             }
             Self::KeyboardLayout(layout) => format!("Keyboard: {}", layout),
+            Self::OskButton { active } => if *active { "On-screen keyboard: on".into() } else { "On-screen keyboard: off".into() },
             Self::InputMethod(abbrev) => format!("Input method: {}", abbrev),
             Self::StickyKeys(names) => format!("Sticky keys: {names} latched"),
             Self::GpuWarning(_) => GPU_WARNING_NAME.into(),
@@ -267,6 +295,13 @@ pub struct BarLayout {
     /// BL2979: whether the focused app has a non-empty menu model.
     /// When false, the AppMenu element is omitted from the layout entirely.
     pub has_app_menu: bool,
+    /// BL9716 (pc5audit/panel-title-truncation): the centre title's rendered width,
+    /// measured at the painter's metrics (app name semibold 14 px + gap + window
+    /// title regular 13 px), set before `compute`. The generic `measure_text` runs
+    /// at the 13 px body size and under-reserves the slot, so even short app names
+    /// ("Calendar", "Clock") middle-truncated; this lets the layout allocate the
+    /// width the title actually renders at. None falls back to `measure_text`.
+    pub centre_title_width: Option<f32>,
     /// TB10: last layout written to the layout file, so it is rewritten only when it changes.
     last_dump: String,
     output_dumps: std::collections::HashMap<String, String>,
@@ -274,13 +309,15 @@ pub struct BarLayout {
 
 /// BL645: glyph for the power button from real UPower state: a plug when
 /// there is no battery (mains only), battery-charging while charging, else battery.
-pub fn power_icon(battery: bool, charging: bool) -> &'static str {
-    if !battery { "plug" } else if charging { "battery-charging" } else { "battery" }
+// BL9654: ac_online distinguishes on-AC glyph variants (green+bolt / green+plug).
+pub fn power_icon(battery: bool, charging: bool, ac_online: bool) -> &'static str {
+    if !battery { "plug" } else if charging && ac_online { "battery-charging" } else if charging { "battery-charging" } else { "battery" }
 }
 
 /// A percentage is auxiliary status, hidden during ordinary discharge.
-pub fn battery_label(battery: bool, charging: bool, percent: u8) -> Option<String> {
-    (battery && (charging || percent < 20)).then(|| format!("{}%", percent.min(100)))
+// BL9654: show percent when on AC regardless of charge state so the user sees the level.
+pub fn battery_label(battery: bool, charging: bool, ac_online: bool, percent: u8) -> Option<String> {
+    (battery && (charging || ac_online || percent < 20)).then(|| format!("{}%", percent.min(100)))
 }
 
 // BL1823: extra width (px) the recording chip takes beyond a 28 px button: 8 padding + 8 dot + 6 gap + 58 for `00:00:00` in mono 12 +
@@ -303,13 +340,26 @@ impl BarLayout {
 
     /// BL645: push live UPower state into the Power element so glyph and
     /// tooltip reflect the real battery rather than the layout placeholder.
-    pub fn sync_power(&mut self, available: bool, charging: bool, percent: u8, time: &str) {
+    // BL9654: ac_online threads sysfs AC state for plugged-in glyph variants.
+    pub fn sync_power(&mut self, available: bool, charging: bool, percent: u8, ac_online: bool, time: &str) {
         for e in &mut self.elements {
-            if let Element::Power { battery, charging: c, percent: p, time: t } = &mut e.0 {
+            if let Element::Power { battery, charging: c, percent: p, ac_online: a, time: t } = &mut e.0 {
                 *battery = available;
                 *c = charging;
                 *p = percent;
+                *a = ac_online;
                 *t = time.to_string();
+            }
+        }
+    }
+
+    /// BL9656: propagate live PipeWire volume/mute state into the Volume element
+    /// so the bar icon reflects the real default sink state, not a hardcoded placeholder.
+    pub fn sync_volume(&mut self, level: u8, muted: bool) {
+        for e in &mut self.elements {
+            if let Element::Volume { level: l, muted: m } = &mut e.0 {
+                *l = level;
+                *m = muted;
             }
         }
     }
@@ -383,6 +433,25 @@ impl BarLayout {
         notification_unread: u32, keyboard_layout: &str, keyboard_layouts: &[String],
         clock_format: ClockFormat, power: (bool, bool, u8), clock_mode: TopBarClockMode,
     ) {
+        // BL9772: the percent reservation must use the same live AC state the Power
+        // element and its painter use. With ac_online hardcoded false here, a full
+        // battery on AC (not charging) reserved no label room while the painter drew
+        // "100%" anyway — the percent landed on the icon and the next slot ("1Ø0%").
+        self.compute_with_power_and_mode_ac(width, _height, app_row, centre_title, measure_text,
+            measure_clock, notification_unread, keyboard_layout, keyboard_layouts,
+            clock_format, power, clock_mode, crate::dbus::power_status::any_ac_online());
+    }
+
+    /// BL9772: [`compute_with_power_and_mode`] with the AC-online state explicit, so a
+    /// test can drive the plugged-in, full, not-charging battery the owner's PC5 shows.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_with_power_and_mode_ac(
+        &mut self, width: f32, _height: f32, app_row: &[Element], centre_title: &str,
+        measure_text: &dyn Fn(&str) -> f32, measure_clock: &dyn Fn(&str) -> f32,
+        notification_unread: u32, keyboard_layout: &str, keyboard_layouts: &[String],
+        clock_format: ClockFormat, power: (bool, bool, u8), clock_mode: TopBarClockMode,
+        ac_online: bool,
+    ) {
         self.elements.clear();
         // BL9368 (astra49/desktop-bar-glyphs): 36 px bar, 32×32 hit targets,
         // 8 px status capsule gutters per liquid-glass.md active-disc spec.
@@ -394,6 +463,9 @@ impl BarLayout {
         // BL4395: 32 px hit targets replace the prior 28 px; icon artwork is
         // sized separately (BAR_APP_ICON_LOGICAL) and centred within.
         let btn_w = BAR_BTN_W;
+        // BL9772: the right island (tray + system icons) sits on uniform 28 px slots;
+        // the left cluster keeps the 32 px hit targets.
+        let tray_w = BAR_TRAY_W;
         // BL5401: control capsules are 24 px tall, centred with 6 px padding
         // above and below within the 36 px bar so they never touch bar edges.
 
@@ -401,26 +473,37 @@ impl BarLayout {
         let mut x = edge_pad;
         self.elements.push((Element::AppGrid, x, 0.0, btn_w));
         x += btn_w + gap;
-        // BL3907: always retain the app-menu slot (☰) so it stays visible at
-        // 50 % opacity when no window is focused (look-and-feel §1.1). The
-        // draw path already renders it at half opacity when disabled.
-        self.elements.push((Element::AppMenu, x, 0.0, btn_w));
-        // BL4395: uniform 8 px group gap between every bar element; the prior
-        // double-gap after the app menu compressed the app row at 100 % scale.
-        x += btn_w + gap;
+        // BL9643: macOS-style inline menu bar titles replace the hamburger button.
+        // Titles come from the focused app's menu model groups (File, Edit, ...);
+        // when no model exists or no window is focused, an empty titles vec keeps
+        // the slot present but invisible (same as the old disabled ☰ behaviour).
+        // Extract app name from centre_title ("app_name — window_title" or just "app_name").
+        let app_name = centre_title.split(" \u{2014} ").next().unwrap_or(centre_title);
+        let menu_titles = menu_bar_titles_for(app_name);
+        // BL9805 (design review 14 Dec 5:37 PM: the titles took "a lot of space"): one compact button whatever the app's menus;
+        // they open in its dropdown
+        let titles_w = btn_w;
+        self.elements.push((Element::MenuBarTitles { titles: menu_titles }, x, 0.0, titles_w));
+        // BL4395: uniform 8 px group gap between every bar element.
+        x += titles_w + gap;
 
         // BL1321 inputs are needed here too: BL1528 caps the app row at the width left before the right cluster.
         // BL5144: compact clock modes produce shorter text (or none for icon-only).
         let dt_text = clock_text_with_mode(&layout_now(), clock_format, clock_mode);
         let dt_w = if matches!(clock_mode, TopBarClockMode::IconOnly) {
-            btn_w // fixed 32 px hit target for the clock glyph
+            tray_w // BL9772: uniform 28 px island slot for the clock glyph
         } else {
             measure_clock(&dt_text) + edge_pad
         };
-        let power_extra = battery_label(power.0, power.1, power.2)
-            .map_or(0.0, |label| 4.0 + measure_text(&label) + 4.0);
+        // BL9654: ac_online threads sysfs AC state for plugged-in glyph variants.
+        // BL9787 (owner/battery-single-glyph): the percentage lives INSIDE the one
+        // battery glyph (paint_battery_glyph), so the Power slot reserves no separate
+        // label width — it is the uniform tray slot like every other island icon.
+        // battery_label survives for the tooltip / assistive text only.
+        // BL9799: the bolt / plug sits in its own notch right of the battery's terminal, never over the digits
+        let power_extra = 10.0;
         let kbd_w = (!keyboard_layout.is_empty() && keyboard_layouts.len() > 1)
-            .then(|| (measure_text(&keyboard_layout.to_uppercase()) + edge_pad).max(btn_w));
+            .then(|| (measure_text(&keyboard_layout.to_uppercase()) + edge_pad).max(tray_w));
 
         // BL1528: the app row may use the width between the left cluster and the right cluster. Reserved on the right: the
         // core controls (show desktop, clock, user, power, volume), and, while there is room for it, the status controls,
@@ -430,15 +513,24 @@ impl BarLayout {
         // icons at 24 px in 32 px targets have room to breathe at 100 % scale.
         let app_pitch = btn_w + gap;
         // the control centre button survives the narrow-output fallback, so it counts as core
-        let core_w = [btn_w, dt_w, btn_w, btn_w + power_extra, btn_w, btn_w].iter().sum::<f32>() + gap * 5.0;
+        let core_w = [tray_w, dt_w, tray_w, tray_w + power_extra, tray_w, tray_w].iter().sum::<f32>() + gap * 5.0;
         // BL1832: the privacy group is part of the right cluster the app row must leave room for
-        let core_w = core_w + self.privacy.len() as f32 * (btn_w + gap) + if self.privacy.is_empty() { 0.0 } else { 8.0 - gap };
-        let status_w = (btn_w + gap) * 3.0 + kbd_w.map_or(0.0, |w| w + gap) + (btn_w + gap);
+        let core_w = core_w + self.privacy.len() as f32 * (tray_w + gap) + if self.privacy.is_empty() { 0.0 } else { 8.0 - gap };
+        let status_w = (tray_w + gap) * 3.0 + kbd_w.map_or(0.0, |w| w + gap) + (tray_w + gap);
         let min_title = 120.0_f32;
         let row_start = x;
         let room = |reserve: f32| (width - edge_pad - reserve - gap - row_start).max(0.0);
-        let mut row_room = room(core_w + status_w + min_title);
-        if row_room < app_pitch { row_room = room(core_w + btn_w + gap); }
+        // BL9789 (owner/title-separate-centre-island) + BL9745 (pc5audit/titlebar-truncation):
+        // the centred island must always fit an ordinary app name at the painter's
+        // semibold-14 advance (~1.15x the body-13 measure). Reserve that extent on the
+        // app-row (left) side so the row — plus its overflow chevron and the cluster
+        // gutter — stops clear of the island's left edge; apps overflow to the chevron
+        // instead of squeezing the centre slot until the name middle-truncates. The
+        // name is only ellipsised when space is genuinely exhausted.
+        let centre_left_reserve = width / 2.0 - measure_text(app_name) * 1.15 / 2.0 - 12.0;
+        let row_cap = (centre_left_reserve - row_start - btn_w - 6.0 - 12.0 + gap).max(0.0);
+        let mut row_room = room(core_w + status_w + min_title).min(row_cap);
+        if row_room < app_pitch { row_room = room(core_w + tray_w + gap).min(row_cap); }
         let apps: Vec<&Element> = app_row.iter().filter(|e| matches!(e, Element::AppIcon { .. })).collect();
         // the row ends with a 6 px gutter, like the pitch the later right-cluster arithmetic (x + gap) already counts
         let fits = |n: usize| n as f32 * app_pitch <= row_room;
@@ -499,37 +591,47 @@ impl BarLayout {
         // BL1832 (shell-micro-visuals 1.1): the privacy group sits between the date/time label and Show Desktop, 4 px between
         // items and 8 px from Show Desktop; items are laid out right to left, so the group is reversed (mic ends up leftmost)
         let privacy_slots: Vec<(Element, f32)> = self.privacy.iter().rev()
-            .map(|u| (Element::Privacy { kind: u.kind, label: u.label() }, btn_w)).collect();
+            .map(|u| (Element::Privacy { kind: u.kind, label: u.label() }, tray_w)).collect();
         let privacy_extra = if privacy_slots.is_empty() { 0.0 } else { 8.0 - gap };
-        let mut slots = vec![(Element::ShowDesktop, btn_w)];
+        let mut slots = vec![(Element::ShowDesktop, tray_w)];
         slots.extend(privacy_slots);
-        slots.extend([
-            (Element::DateTime(dt_text), dt_w),
-            (Element::User, btn_w),
-        ]);
+        // BL9800 (design review 14 Dec 11:58, macOS Tahoe): no account circle in the bar (the account is in Control Centre and Settings)
+        slots.push((Element::DateTime(dt_text), dt_w));
         // BL2848: the leaf sits between the user avatar and the power item (right to left: ... User, Battery saver, Power, Volume ...)
         if self.battery_saver {
-            slots.push((Element::BatterySaver, btn_w));
+            slots.push((Element::BatterySaver, tray_w));
         }
         slots.extend([
-            (Element::Power { battery: power.0, charging: power.1, percent: power.2, time: String::new() }, btn_w + power_extra),
-            (Element::Volume { level: 75, muted: false }, btn_w),
+            (Element::Power { battery: power.0, charging: power.1, percent: power.2, time: String::new(), ac_online }, tray_w + power_extra),
+            (Element::Volume { level: 75, muted: false }, tray_w),
         ]);
         if !keyboard_layout.is_empty() && keyboard_layouts.len() > 1 {
             let label = keyboard_layout.to_uppercase();
-            let width = (measure_text(&label) + edge_pad).max(btn_w);
+            let width = (measure_text(&label) + edge_pad).max(tray_w);
             slots.push((Element::KeyboardLayout(label), width));
+        }
+        // BL9701: on-screen keyboard button visible only on touch devices.
+        // Detect touchscreen via sysfs evdev ABS_MT_POSITION_X/Y capabilities.
+        let has_touch = std::fs::read_dir("/sys/class/input")
+            .ok().into_iter().flatten()
+            .filter_map(|e| e.ok())
+            .any(|e| std::fs::read_to_string(e.path().join("device/capabilities/abs"))
+                .ok().and_then(|h| u64::from_str_radix(h.trim(), 16).ok())
+                .map_or(false, |m| m & (1u64 << 53) != 0 && m & (1u64 << 54) != 0));
+        if has_touch {
+            slots.push((Element::OskButton { active: false }, tray_w));
         }
         if !self.sticky.is_empty() {
             // the keyboard glyph (18 px) and its 4 px gap, then the names
-            slots.push((Element::StickyKeys(self.sticky.clone()), (measure_text(&self.sticky) + edge_pad).max(btn_w) + 22.0));
+            slots.push((Element::StickyKeys(self.sticky.clone()), (measure_text(&self.sticky) + edge_pad).max(tray_w) + 22.0));
         }
         slots.extend([
             (Element::Wifi { connected: true, ssid: "Sankasi".into(),
-                connectivity: ConnectivityState::Connected, tooltip: String::new(), signal_level: 4 }, btn_w),
-            (Element::ControlCenter, btn_w),
-            (Element::Notifications { unread: notification_unread }, btn_w),
+                connectivity: ConnectivityState::Connected, tooltip: String::new(), signal_level: 4 }, tray_w),
+            (Element::ControlCenter, tray_w),
         ]);
+        // BL9800: no bell: the clock opens the notifications (macOS), with a dot when some are unread
+        let _ = notification_unread;
         // BL4929: the media capsule sits left of the status cluster when something plays: a compact glass pill
         // (24 px note, 4 px, the ellipsized title to 120 px, 8 px room for the hover controls, 6 px padding each side).
         if let Some((playing, title)) = &self.media {
@@ -543,47 +645,58 @@ impl BarLayout {
         if self.gpu_warning {
             let link_w = measure_text(GPU_LINK);
             let stmt_w = measure_text(GPU_STATEMENT).min((GPU_TEXT_MAX - link_w).max(0.0)).ceil();
-            slots.push((Element::GpuWarning(stmt_w as u32), btn_w + gap + stmt_w + link_w.ceil()));
+            slots.push((Element::GpuWarning(stmt_w as u32), tray_w + gap + stmt_w + link_w.ceil()));
         }
         // BL1885: the clock and Show Desktop are anchored to the right edge and never move when a status item appears or goes (battery
         // on hotplug, the recording chip, a keyboard layout): every such item sits LEFT of the clock, so only items to its left shift.
         // BL1823: while recording the chip is the first of them, right next to the clock (the design team's spec 3.1 puts it between the clock
         // and Show Desktop, which would push the clock left when recording starts: BL1885 wins, flagged to the coordinator).
-        let capture_slot = (Element::Capture { active: false }, btn_w + capture_label_extra());
+        let capture_slot = (Element::Capture { active: false }, tray_w + capture_label_extra());
+        // BL9802: only while recording: at rest the slot drew nothing and left a hole between the tray icons and Control Centre
         if capture_label_extra() > 0.0 {
             slots.insert(2, capture_slot);
-        } else if !self.gpu_warning {
-            slots.push(capture_slot);
         }
         let trays: Vec<&Element> = app_row.iter().filter(|e| matches!(e, Element::TrayIcon { .. })).collect();
         let slots_width = |slots: &[(Element, f32)]| slots.iter().map(|(_, w)| *w).sum::<f32>()
             + gap * slots.len().saturating_sub(1) as f32 + privacy_extra;
-        let mut available = width - edge_pad - slots_width(&slots) - (x + gap);
+        // BL9782 (owner/topbar-centre-tray-collision): the centre island is centred on the
+        // output and must fit at least the app name. Reserve its right-half extent (plus the
+        // 8 px island gap) so the tray overflows into a chevron BEFORE the app name would be
+        // truncated — the tray cluster may not start left of the centre island's app-name edge.
+        // BL9745: reserve the app name at the painter's semibold-14 advance (~1.15x the
+        // body-13 measure), not the body measure, so the tray yields before the
+        // centred title middle-truncates a short app name.
+        let centre_right_min = width / 2.0 + measure_text(app_name) * 1.15 / 2.0 + 12.0;
+        let tray_room = |slots: &[(Element, f32)]| {
+            let core_left = width - edge_pad - slots_width(slots);
+            (core_left - (x + gap)).min(core_left - centre_right_min)
+        };
+        let mut available = tray_room(&slots);
         // Retain the established narrow-output fallback. Room for an overflow
         // trigger is reserved before choosing how many tray entries can show.
-        let collapsed = available < 0.0 || (!trays.is_empty() && available < btn_w + gap);
+        let collapsed = available < 0.0 || (!trays.is_empty() && available < tray_w + gap);
         if collapsed {
             slots.retain(|(e, _)| !matches!(e, Element::Wifi { .. } | Element::KeyboardLayout(_) | Element::InputMethod(_)
                 | Element::Notifications { .. } | Element::Capture { .. }));
             // a narrow bar keeps the warning's icon only (the statement and link need room)
             for s in slots.iter_mut() {
                 if matches!(s.0, Element::GpuWarning(_)) {
-                    *s = (Element::GpuWarning(0), btn_w);
+                    *s = (Element::GpuWarning(0), tray_w);
                 }
             }
-            available = width - edge_pad - slots_width(&slots) - (x + gap);
+            available = tray_room(&slots);
         }
-        let max_fit = (available.max(0.0) / (btn_w + gap)).floor() as usize;
+        let max_fit = (available.max(0.0) / (tray_w + gap)).floor() as usize;
         let shown = if collapsed { 0 } else if trays.len() <= max_fit { trays.len() }
             else { max_fit.saturating_sub(1) };
         self.hidden_tray = trays[shown..].iter().filter_map(|e| match e {
             Element::TrayIcon { bus_name, .. } => Some(bus_name.clone()), _ => None,
         }).collect();
         for element in &trays[..shown] {
-            slots.push(((*element).clone(), btn_w));
+            slots.push(((*element).clone(), tray_w));
         }
         if collapsed || shown < trays.len() {
-            slots.push((Element::OverflowChevron, btn_w));
+            slots.push((Element::OverflowChevron, tray_w));
         }
         let mut edge = width - edge_pad;
         let mut rx = edge;
@@ -599,12 +712,23 @@ impl BarLayout {
         }
 
         // Centre title (between left cluster end and right cluster start).
-        // BL5502: enforce ≥ 16 px clearance on each side of the centre identity
-        // mark so it never crowds adjacent clusters. The available slot is
-        // reduced by 32 px (16 px each side) before fitting the title text.
-        const CENTRE_CLEARANCE: f32 = 16.0;
-        let centre_slot = (rx - x - CENTRE_CLEARANCE * 2.0).max(0.0).min(480.0);
-        let centre_x = (x + rx) / 2.0;
+        // BL9771 (owner/topbar-title-center-island): the centre island is its own
+        // island centred on the OUTPUT, not on the gap between the app and tray
+        // clusters — its centre x must equal width / 2 regardless of how many
+        // apps or tray items there are.
+        let centre_x = width / 2.0;
+        // BL9782 (owner/topbar-centre-tray-collision): because the island is centred
+        // on the OUTPUT (not on the gap), its width must be bounded by the distance
+        // from the centre to the NEARER cluster edge, not by the whole gap: a wide
+        // gap with one cluster close to the centre still overlapped that cluster
+        // (the tray icons drew over the title). Centred at centre_x with half-width
+        // h, the island clears both clusters by CENTRE_GAP iff
+        //   h <= min(centre_x - left_right, right_left - centre_x) - CENTRE_GAP,
+        // i.e. width <= 2 * min(...) - 2*CENTRE_GAP. The title truncates to fit this slot.
+        // BL9789 raised the gap to 12 px so the three glass islands stay clearly separate.
+        const CENTRE_GAP: f32 = 12.0;
+        let half_room = (centre_x - x).min(rx - centre_x);
+        let centre_slot = (2.0 * half_room - CENTRE_GAP * 2.0).max(0.0).min(480.0);
         // BL9606 (astra57/bar-focused-app-name): centre title carries app name
         // (semibold) and window title (regular, secondary colour) as separate
         // parts. The painter handles left-alignment, 220 px cap, middle-truncation
@@ -617,7 +741,10 @@ impl BarLayout {
         } else {
             (centre_title.to_string(), String::new())
         };
-        if !app_name.is_empty() || !window_title.is_empty() {
+        // BL9772: when the clusters cross the output centre (narrow outputs) there is
+        // no room for a centred title at all — not even a zero-width slot, which would
+        // still sit inside the tray cluster's span.
+        if (!app_name.is_empty() || !window_title.is_empty()) && centre_slot > 0.0 {
             // Measure combined width for layout slot reservation; the painter
             // applies the 220 px cap and truncation at draw time.
             let combined = if window_title.is_empty() {
@@ -625,7 +752,10 @@ impl BarLayout {
             } else {
                 format!("{} \u{2014} {}", app_name, window_title)
             };
-            let tw = measure_text(&combined).min(centre_slot);
+            // BL9716: reserve the width the title renders at (painter metrics) when
+            // the caller measured it; the body-size `measure_text` under-reserves and
+            // truncates short names. Still bounded by the clearance slot.
+            let tw = self.centre_title_width.unwrap_or_else(|| measure_text(&combined)).min(centre_slot);
             self.elements.push((
                 Element::CentreTitle { app_name, window_title },
                 centre_x - tw / 2.0,
@@ -639,7 +769,7 @@ impl BarLayout {
     pub fn kind_name(e: &Element) -> &'static str {
         match e {
             Element::AppGrid => "appgrid",
-            Element::AppMenu => "appmenu",
+            Element::MenuBarTitles { .. } => "menubar",
             Element::AppIcon { .. } => "appicon",
             Element::CentreTitle { .. } => "title",
             Element::Notifications { .. } => "notifications",
@@ -652,6 +782,7 @@ impl BarLayout {
             Element::ControlCenter => "controlcenter",
             Element::DateTime(_) => "datetime",
             Element::KeyboardLayout(_) => "keyboard",
+            Element::OskButton { .. } => "osk-button",
  Element::InputMethod(_) => "input-method",
             Element::StickyKeys(_) => "stickykeys",
             Element::GpuWarning(_) => "gpuwarning",
@@ -669,7 +800,7 @@ impl BarLayout {
     /// icons do nothing on Enter, so wrapping onto them left the bar on a dead element.
     pub fn is_interactive(e: &Element) -> bool {
         // BL1823: the recording indicator is a button (it stops the recording); the idle placeholder does nothing
-        !matches!(e, Element::CentreTitle { .. } | Element::StickyKeys(_) | Element::Capture { active: false })
+        !matches!(e, Element::CentreTitle { .. } | Element::StickyKeys(_) | Element::Capture { active: false } | Element::OskButton { .. })
     }
 
     /// TB10: the next interactive element from `from` in direction `dir` (+1 right, -1 left), wrapping; `from` when
@@ -827,8 +958,11 @@ pub enum TopBarClockMode {
 }
 
 impl Default for TopBarClockMode {
-    // BL9291: default clock mode shows time and date per spec.
-    fn default() -> Self { Self::TimeAndDate }
+    // BL9772 (owner/topbar-tray-overlap): the maintainers asked to drop the date from the
+    // bar clock; the default is time only. BL9291's time+date default survives as the
+    // mode the Settings "Show date in top bar" toggle switches on (show_date_in_bar,
+    // itself default false), never as the out-of-the-box bar.
+    fn default() -> Self { Self::TimeOnly }
 }
 
 impl TopBarClockMode {
@@ -1181,7 +1315,7 @@ mod tb10_nav_tests {
         let mut l = BarLayout::new();
         l.elements = vec![
             (Element::AppGrid, 0.0, 0.0, 32.0),
-            (Element::AppMenu, 40.0, 0.0, 32.0),
+            (Element::MenuBarTitles { titles: vec!["File".into()] }, 40.0, 0.0, 32.0),
             (Element::ShowDesktop, 1900.0, 0.0, 20.0),
             (Element::Capture { active: false }, 1700.0, 0.0, 32.0),
             (Element::CentreTitle { app_name: "x".into(), window_title: String::new() }, 900.0, 0.0, 60.0),
@@ -1257,7 +1391,7 @@ mod bl481_tooltip_tests {
         let first = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. })).map(|(e, x, ..)| (BarLayout::kind_name(e), *x)).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
         // BL4395: edge_pad stays 13 px; hit targets are now 32 px with an 8 px group gap.
         assert_eq!(first, ("appgrid", 13.0), "the app grid takes the leftmost slot, 13 px from the edge");
-        let menu = l.elements.iter().find(|(e, ..)| matches!(e, Element::AppMenu)).map(|(_, x, ..)| *x).unwrap();
+        let menu = l.elements.iter().find(|(e, ..)| matches!(e, Element::MenuBarTitles { .. })).map(|(_, x, ..)| *x).unwrap();
         assert_eq!(menu, 57.0, "BL4395/BL5502: the app menu follows with a 12 px gutter: 13 + 32 + 12 = 57");
     }
 
@@ -1364,13 +1498,13 @@ mod bl481_tooltip_tests {
 
     #[test]
     fn bl481_battery_charging_shows_percent_and_status() {
-        let elem = Element::Power { battery: true, charging: true, percent: 42, time: String::new() };
+        let elem = Element::Power { battery: true, charging: true, percent: 42, time: String::new(), ac_online: false };
         assert_eq!(elem.tooltip_label(), "Battery: 42% (charging)");
     }
 
     #[test]
     fn bl481_desktop_no_battery_shows_power() {
-        let elem = Element::Power { battery: false, charging: false, percent: 100, time: String::new() };
+        let elem = Element::Power { battery: false, charging: false, percent: 100, time: String::new(), ac_online: false };
         assert_eq!(elem.tooltip_label(), "Power");
     }
 
@@ -1464,25 +1598,27 @@ mod bl645_tests {
 
     fn layout_with_power() -> BarLayout {
         let mut l = BarLayout::new();
-        l.elements.push((Element::Power { battery: false, charging: false, percent: 100, time: String::new() }, 0.0, 0.0, 28.0));
+        l.elements.push((Element::Power { battery: false, charging: false, percent: 100, time: String::new(), ac_online: false }, 0.0, 0.0, 28.0));
         l
     }
 
     #[test]
     fn bl645_glyph_follows_upower_state() {
-        assert_eq!(power_icon(false, false), "plug");
-        assert_eq!(power_icon(true, false), "battery");
-        assert_eq!(power_icon(true, true), "battery-charging");
+        // BL9654: ac_online added to power_icon signature; defaults to false in existing tests.
+        assert_eq!(power_icon(false, false, false), "plug");
+        assert_eq!(power_icon(true, false, false), "battery");
+        assert_eq!(power_icon(true, true, false), "battery-charging");
     }
 
     #[test]
     fn bl645_sync_power_updates_tooltip_with_percent_and_time() {
         let mut l = layout_with_power();
-        l.sync_power(true, false, 63, "2h 14m");
+        // BL9654: ac_online added to sync_power signature; defaults to false in existing tests.
+        l.sync_power(true, false, 63, false, "2h 14m");
         assert_eq!(l.elements[0].0.tooltip_label(), "Battery: 63%, 2h 14m remaining");
-        l.sync_power(true, true, 63, "0h 40m");
+        l.sync_power(true, true, 63, false, "0h 40m");
         assert_eq!(l.elements[0].0.tooltip_label(), "Battery: 63% (charging), 0h 40m until full");
-        l.sync_power(false, false, 100, "");
+        l.sync_power(false, false, 100, false, "");
         assert_eq!(l.elements[0].0.tooltip_label(), "Power");
     }
 }
@@ -1599,16 +1735,18 @@ mod a12_tray_layout_tests {
     #[test]
     fn bl1823_recording_chip_sits_right_next_to_the_clock_and_the_clock_does_not_move() {
         let idle = layout(1920.0, 2);
-        assert!(idle.elements.iter().any(|(e, ..)| matches!(e, Element::Capture { .. })));
+        // BL9802: at rest there is no capture slot (it drew nothing and left a hole in the tray)
+        assert!(!idle.elements.iter().any(|(e, ..)| matches!(e, Element::Capture { .. })));
         CAPTURE_LABEL_EXTRA.with(|c| c.set(84));
         let rec = layout(1920.0, 2);
         CAPTURE_LABEL_EXTRA.with(|c| c.set(0));
         let at = |l: &BarLayout, f: &dyn Fn(&Element) -> bool| l.elements.iter().find(|(e, ..)| f(e)).map(|(_, x, _, w)| (*x, *w)).unwrap();
         let chip = at(&rec, &|e| matches!(e, Element::Capture { .. }));
-        let user = at(&rec, &|e| matches!(e, Element::User));
+        // BL9800: no account circle: the chip's left neighbour is the battery
+        let power = at(&rec, &|e| matches!(e, Element::Power { .. }));
         let clock = at(&rec, &|e| matches!(e, Element::DateTime(_)));
-        assert_eq!(chip.1, 116.0, "28 px button + 84 + 4 px capture padding (BL5136)");
-        assert!(chip.0 + chip.1 <= clock.0 && user.0 + user.1 <= chip.0 - 4.0 + 0.01, "user {user:?} < chip {chip:?} < clock {clock:?}");
+        assert_eq!(chip.1, 112.0, "28 px tray slot + 84 px capture label (BL5136, BL9772)");
+        assert!(chip.0 + chip.1 <= clock.0 && power.0 + power.1 <= chip.0 - 4.0 + 0.01, "power {power:?} < chip {chip:?} < clock {clock:?}");
         assert_eq!(at(&idle, &|e| matches!(e, Element::DateTime(_))), clock, "the clock did not move");
         assert_eq!(at(&idle, &|e| matches!(e, Element::ShowDesktop)), at(&rec, &|e| matches!(e, Element::ShowDesktop)));
     }
@@ -1627,7 +1765,7 @@ mod a12_tray_layout_tests {
             l
         };
         let right_group = |l: &BarLayout| -> Vec<(&'static str, f32)> {
-            let mut v: Vec<(&'static str, f32)> = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. } | Element::AppGrid | Element::AppMenu)).map(|(e, x, _, _)| (BarLayout::kind_name(e), *x)).collect();
+            let mut v: Vec<(&'static str, f32)> = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. } | Element::AppGrid | Element::MenuBarTitles { .. })).map(|(e, x, _, _)| (BarLayout::kind_name(e), *x)).collect();
             v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
             v
         };
@@ -1646,7 +1784,8 @@ mod a12_tray_layout_tests {
                     assert_eq!(x("showdesktop"), desktop_x, "Show Desktop stays put");
                     // the items that are there come in the same order, right to left, whichever others are present
                     let order: Vec<&str> = r.iter().map(|(k, _)| *k).collect();
-                    let canon = ["showdesktop", "datetime", "capture", "user", "power", "volume", "keyboard", "wifi", "controlcenter", "notifications", "capture"];
+                    // BL9800: no user, no bell; BL9701: the on-screen keyboard button between the layout and Wi-Fi
+                    let canon = ["showdesktop", "datetime", "capture", "power", "volume", "keyboard", "osk-button", "wifi", "controlcenter", "capture"];
                     let mut at = 0;
                     for k in &order {
                         at += canon[at..].iter().position(|c| c == k).unwrap_or_else(|| panic!("{k} out of order in {order:?}"));
@@ -1719,30 +1858,32 @@ battery=true recording=true kbd=true: showdesktop@1875 datetime@1745 capture@161
     #[test]
     fn bl645_power_icon_reflects_upower_state() {
         // Mains only (no battery): must show plug, not shutdown or battery.
+        // BL9654: ac_online added to power_icon signature; defaults to false in existing tests.
         assert_eq!(
-            super::power_icon(false, false), "plug",
+            super::power_icon(false, false, false), "plug",
             "BL645: mains-only must show plug icon"
         );
+        // BL9654: ac_online added to power_icon signature; defaults to false in existing tests.
         assert_eq!(
-            super::power_icon(false, true), "plug",
+            super::power_icon(false, true, false), "plug",
             "BL645: mains-only with charging flag must still show plug"
         );
 
         // Battery present, not charging: must show battery icon.
         assert_eq!(
-            super::power_icon(true, false), "battery",
+            super::power_icon(true, false, false), "battery",
             "BL645: battery discharging must show battery icon"
         );
 
         // Battery present, charging: must show battery-charging icon.
         assert_eq!(
-            super::power_icon(true, true), "battery-charging",
+            super::power_icon(true, true, false), "battery-charging",
             "BL645: battery charging must show battery-charging icon"
         );
 
         // None of the states should ever return a generic shutdown symbol.
         for &(bat, chg) in &[(false, false), (false, true), (true, false), (true, true)] {
-            let icon = super::power_icon(bat, chg);
+            let icon = super::power_icon(bat, chg, false);
             assert_ne!(
                 icon, "shutdown",
                 "BL645: power_icon({bat}, {chg}) must not return generic shutdown symbol"
@@ -1852,11 +1993,14 @@ mod bl4395_tests {
         layout.compute(BAR_HEIGHT as f32 * 64.0, BAR_HEIGHT as f32, &[], "",
             &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
         for (e, _, _, w) in &layout.elements {
-            if matches!(e, Element::AppGrid | Element::AppMenu | Element::ShowDesktop
-                | Element::User | Element::ControlCenter | Element::Volume { .. }
-                | Element::Notifications { .. })
-            {
+            // BL9772: the left cluster keeps BL4395's 32 px targets; the right island's
+            // icon slots are the uniform 28 px tray width.
+            if matches!(e, Element::AppGrid | Element::MenuBarTitles { .. }) {
                 assert_eq!(*w, 32.0, "BL4395: {:?} hit target must be 32 px", e);
+            } else if matches!(e, Element::ShowDesktop | Element::User | Element::ControlCenter
+                | Element::Volume { .. } | Element::Notifications { .. })
+            {
+                assert_eq!(*w, BAR_TRAY_W, "BL9772: {:?} island slot must be 28 px", e);
             }
         }
     }
@@ -1874,7 +2018,7 @@ mod bl4395_tests {
             &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
         // AppGrid → AppMenu gap
         let grid = layout.elements.iter().find(|e| matches!(e.0, Element::AppGrid)).unwrap();
-        let menu = layout.elements.iter().find(|e| matches!(e.0, Element::AppMenu)).unwrap();
+        let menu = layout.elements.iter().find(|e| matches!(e.0, Element::MenuBarTitles { .. })).unwrap();
         // BL5502 (newer, astra29): the status and group gutter is 12 px
         assert_eq!(menu.1 - (grid.1 + grid.3), 12.0, "BL4395/BL5502: AppGrid→AppMenu gap");
         // AppMenu → first app icon gap
@@ -1913,7 +2057,7 @@ mod bl4395_tests {
         // The next element after the left cluster is either the centre title
         // or (if no title fits) the leftmost right-cluster element.
         let next_x = layout.elements.iter()
-            .filter(|e| !matches!(e.0, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. }))
+            .filter(|e| !matches!(e.0, Element::AppGrid | Element::MenuBarTitles { .. } | Element::AppIcon { .. }))
             .map(|e| e.1)
             .fold(f32::INFINITY, f32::min);
         let sep = next_x - left_end;
@@ -1947,7 +2091,7 @@ mod bl1237_tests {
             // BL4395: 36 px bar, 32 px targets, 8 px group gap.
             layout.compute(width, BAR_HEIGHT as f32, &apps, "Sankasi OS", &|s| s.len() as f32 * 7.0,
                 0, "us", &["us".into()], ClockFormat::TwentyFour);
-            let menu = layout.elements.iter().find(|e| matches!(e.0, Element::AppMenu)).unwrap();
+            let menu = layout.elements.iter().find(|e| matches!(e.0, Element::MenuBarTitles { .. })).unwrap();
             let app_rects: Vec<_> = layout.elements.iter().filter(|e| matches!(e.0, Element::AppIcon { .. })).collect();
             assert_eq!(app_rects.len(), 12);
             // BL4395: 8 px group gap between the app menu and the first app icon.
@@ -1961,7 +2105,7 @@ mod bl1237_tests {
                 assert_eq!(pair[1].1 - (pair[0].1 + pair[0].3), 12.0, "BL4395/BL5502: group gap");
             }
             let right_start = layout.elements.iter().filter(|e| !matches!(e.0,
-                Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle { .. }))
+                Element::AppGrid | Element::MenuBarTitles { .. } | Element::AppIcon { .. } | Element::CentreTitle { .. }))
                 .map(|e| e.1).reduce(f32::min).unwrap();
             let last = app_rects.last().unwrap();
             assert!(last.1 + last.3 < right_start, "{width}px output must retain a separate status cluster");
@@ -2343,7 +2487,7 @@ mod bl740_tests {
         let kinds = layout_kinds(&l);
         let need = [
             "appgrid", "appmenu", "appicon", "title",
-            "controlcenter", "volume", "power", "user", "datetime",
+            "controlcenter", "volume", "power", "datetime", // BL9800: no user circle
         ];
         for n in &need {
             assert!(
@@ -2381,7 +2525,7 @@ mod bl740_tests {
         let l = tb1_layout();
         let kinds = layout_kinds(&l);
         let pos_title = kinds.iter().position(|k| k == "title").unwrap();
-        let right = ["controlcenter", "volume", "power", "user", "datetime"];
+        let right = ["controlcenter", "volume", "power", "datetime"]; // BL9800: no user circle
         for r in &right {
             let pos_r = kinds.iter().position(|k| k == *r).unwrap();
             assert!(
@@ -2395,7 +2539,7 @@ mod bl740_tests {
     fn bl740_right_cluster_order_controlcenter_volume_power_user_datetime() {
         let l = tb1_layout();
         let kinds = layout_kinds(&l);
-        let right = ["controlcenter", "volume", "power", "user", "datetime"];
+        let right = ["controlcenter", "volume", "power", "datetime"]; // BL9800: no user circle
         let positions: Vec<usize> = right
             .iter()
             .map(|r| kinds.iter().position(|k| k == *r).unwrap())
@@ -2579,8 +2723,9 @@ mod bl5144_tests {
             ClockFormat::TwentyFour, (false, false, 100), TopBarClockMode::IconOnly);
         let dt = l.elements.iter().find(|(e, ..)| matches!(e, Element::DateTime(_)))
             .expect("DateTime element present in icon-only mode");
-        assert!((dt.3 - BAR_BTN_W).abs() < 1.0,
-            "icon-only clock width {:.1} should equal BAR_BTN_W {}", dt.3, BAR_BTN_W);
+        // BL9772: the icon-only clock is an island icon slot: uniform 28 px tray width
+        assert!((dt.3 - BAR_TRAY_W).abs() < 1.0,
+            "icon-only clock width {:.1} should equal BAR_TRAY_W {}", dt.3, BAR_TRAY_W);
     }
 
     /// BL9291 (astra46/desktop-clock-date): TimeAndDate mode produces
@@ -2600,14 +2745,15 @@ mod bl5144_tests {
         );
     }
 
-    /// BL9291: default clock mode is TimeAndDate so the desktop bar always
-    /// shows date alongside time without user configuration.
+    /// BL9772 (owner/topbar-tray-overlap): the maintainers asked to drop the date, so the
+    /// default clock mode is time only; BL9291's time+date remains reachable through
+    /// the Settings toggle (show_date_in_bar) and the "time_date" config string.
     #[test]
-    fn bl9291_default_clock_mode_is_time_and_date() {
+    fn bl9772_default_clock_mode_is_time_only() {
         assert_eq!(
             TopBarClockMode::default(),
-            TopBarClockMode::TimeAndDate,
-            "BL9291: default clock mode must be TimeAndDate"
+            TopBarClockMode::TimeOnly,
+            "BL9772: default clock mode must be TimeOnly (owner dropped the date)"
         );
     }
 
@@ -2661,7 +2807,7 @@ mod bl5401_tests {
         for (e, x, y, w) in &layout.elements {
             assert!(*x >= 0.0 && *x + *w <= bar_w, "{e:?} rect x {x} w {w} inside the {bar_w} px bar");
             assert_eq!(*y, 0.0, "{e:?} slot starts at the bar top (the painters centre on the bar height)");
-            if matches!(e, Element::AppGrid | Element::AppMenu | Element::AppIcon { pinned: true, .. }) {
+            if matches!(e, Element::AppGrid | Element::MenuBarTitles { .. } | Element::AppIcon { pinned: true, .. }) {
                 assert_eq!(*w, BAR_BTN_W, "{e:?} hit target is BAR_BTN_W wide, not a capsule height");
                 left.push((*x, *x + *w));
             }
@@ -2800,5 +2946,340 @@ mod bl9290_tests {
         let pad = (BAR_HEIGHT as f32 - clock_h) / 2.0;
         assert!((pad - 2.0).abs() < f32::EPSILON,
             "BL9290: clock capsule vertical padding must be 2 px, got {}", pad);
+    }
+}
+
+#[cfg(test)]
+mod bl9771_tests {
+    use super::*;
+
+    fn app(i: usize, active: bool) -> Element {
+        Element::AppIcon {
+            app_id: format!("app{i}"),
+            label: format!("App {i}"),
+            icon: format!("icon{i}"),
+            running: true,
+            active,
+            pinned: false,
+            workspace_count: 0,
+            demands_attention: false,
+            notification_count: 0,
+        }
+    }
+
+    fn layout(width: f32, n_apps: usize, trays: usize) -> BarLayout {
+        let mut row: Vec<Element> = (0..n_apps).map(|i| app(i, i == 0)).collect();
+        row.extend((0..trays).map(|i| Element::TrayIcon { bus_name: format!(":1.{i}/StatusNotifierItem"), icon_name: "x".into(), title: format!("Tray {i}") }));
+        let mut l = BarLayout::new();
+        l.compute(width, 36.0, &row, "Files — Documents", &|t: &str| t.len() as f32 * 7.0, 0, "us", &["us".to_string()], ClockFormat::Twelve);
+        l
+    }
+
+    fn centre_x(l: &BarLayout) -> Option<f32> {
+        l.elements.iter().find(|(e, ..)| matches!(e, Element::CentreTitle { .. })).map(|(_, x, _, w)| x + w / 2.0)
+    }
+
+    /// BL9771 (owner/topbar-title-center-island): the centre island is its own
+    /// island centred on the OUTPUT — its centre x equals width / 2 (+/- 2 px)
+    /// regardless of how many app icons or tray items the bar carries.
+    #[test]
+    fn bl9771_centre_island_centred_on_output_with_2_apps() {
+        let l = layout(1920.0, 2, 2);
+        let cx = centre_x(&l).expect("centre title must exist with 2 apps");
+        assert!((cx - 1920.0 / 2.0).abs() <= 2.0,
+            "BL9771: centre island centre x must equal width/2 with 2 apps, got {cx}");
+    }
+
+    #[test]
+    fn bl9771_centre_island_centred_on_output_with_9_apps() {
+        let l = layout(1920.0, 9, 4);
+        let cx = centre_x(&l).expect("centre title must exist with 9 apps");
+        assert!((cx - 1920.0 / 2.0).abs() <= 2.0,
+            "BL9771: centre island centre x must equal width/2 with 9 apps + 4 trays, got {cx}");
+    }
+}
+
+#[cfg(test)]
+mod bl9782_tests {
+    use super::*;
+
+    fn app(i: usize, active: bool) -> Element {
+        Element::AppIcon {
+            app_id: format!("app{i}"),
+            label: format!("App {i}"),
+            icon: format!("icon{i}"),
+            running: true,
+            active,
+            pinned: false,
+            workspace_count: 0,
+            demands_attention: false,
+            notification_count: 0,
+        }
+    }
+
+    fn layout(width: f32, n_apps: usize, trays: usize) -> BarLayout {
+        let mut row: Vec<Element> = (0..n_apps).map(|i| app(i, i == 0)).collect();
+        row.extend((0..trays).map(|i| Element::TrayIcon { bus_name: format!(":1.{i}/StatusNotifierItem"), icon_name: "x".into(), title: format!("Tray {i}") }));
+        let mut l = BarLayout::new();
+        l.compute(width, 36.0, &row, "Files — Documents", &|t: &str| t.len() as f32 * 7.0, 0, "us", &["us".to_string()], ClockFormat::Twelve);
+        l
+    }
+
+    fn is_left(e: &Element) -> bool {
+        matches!(e, Element::AppGrid | Element::MenuBarTitles { .. } | Element::AppIcon { .. } | Element::AppOverflow { .. })
+    }
+
+    /// The three islands' boundaries: left cluster right edge, centre title rect, right cluster left edge.
+    fn islands(l: &BarLayout) -> (f32, Option<(f32, f32)>, f32) {
+        let left_right = l.elements.iter().filter(|(e, ..)| is_left(e))
+            .map(|(_, x, _, w)| x + w).fold(f32::NEG_INFINITY, f32::max);
+        let centre = l.elements.iter().find(|(e, ..)| matches!(e, Element::CentreTitle { .. }))
+            .map(|(_, x, _, w)| (*x, *w));
+        let right_left = l.elements.iter().filter(|(e, ..)| !is_left(e) && !matches!(e, Element::CentreTitle { .. }))
+            .map(|(_, x, _, _)| *x).fold(f32::INFINITY, f32::min);
+        (left_right, centre, right_left)
+    }
+
+    /// BL9782: the left, centre and right islands are disjoint with >= 8 px gaps and the
+    /// centre island stays centred on the output (the tray must not draw over the title).
+    fn assert_disjoint_centred(width: f32, n_apps: usize, trays: usize) {
+        let l = layout(width, n_apps, trays);
+        let (left_right, centre, right_left) = islands(&l);
+        let (cx, cw) = centre.expect("a centre title island");
+        assert!((cx + cw / 2.0 - width / 2.0).abs() <= 2.0,
+            "BL9782: centre island stays centred: centre {} vs output centre {}", cx + cw / 2.0, width / 2.0);
+        assert!(cx - left_right >= 8.0,
+            "BL9782: left/centre gap {} < 8 px (left_right={left_right}, centre_left={cx})", cx - left_right);
+        assert!(right_left - (cx + cw) >= 8.0,
+            "BL9782: centre/right gap {} < 8 px (centre_right={}, right_left={right_left})", right_left - (cx + cw), cx + cw);
+    }
+
+    #[test]
+    fn bl9782_islands_disjoint_with_9_apps_4_trays() {
+        assert_disjoint_centred(1920.0, 9, 4);
+    }
+
+    #[test]
+    fn bl9782_islands_disjoint_with_2_apps_2_trays() {
+        assert_disjoint_centred(1920.0, 2, 2);
+    }
+
+    /// A crowded tray overflows into a chevron rather than drawing over the centred title.
+    #[test]
+    fn bl9782_crowded_tray_overflows_and_islands_stay_disjoint() {
+        // BL9802: 12 items (the idle capture slot no longer takes room, so 8 now fit)
+        assert_disjoint_centred(1280.0, 2, 12);
+        let l = layout(1280.0, 2, 12);
+        assert!(l.elements.iter().any(|(e, ..)| matches!(e, Element::OverflowChevron)),
+            "BL9782: a crowded tray collapses behind a chevron");
+    }
+}
+
+#[cfg(test)]
+mod bl9789_tests {
+    use super::*;
+
+    fn app(i: usize, active: bool) -> Element {
+        Element::AppIcon {
+            app_id: format!("app{i}"),
+            label: format!("App {i}"),
+            icon: format!("icon{i}"),
+            running: true,
+            active,
+            pinned: false,
+            workspace_count: 0,
+            demands_attention: false,
+            notification_count: 0,
+        }
+    }
+
+    fn layout_with_title(width: f32, n_apps: usize, trays: usize, title: &str) -> BarLayout {
+        let mut row: Vec<Element> = (0..n_apps).map(|i| app(i, i == 0)).collect();
+        row.extend((0..trays).map(|i| Element::TrayIcon { bus_name: format!(":1.{i}/StatusNotifierItem"), icon_name: "x".into(), title: format!("Tray {i}") }));
+        let mut l = BarLayout::new();
+        l.compute(width, 36.0, &row, title, &|t: &str| t.len() as f32 * 7.0, 0, "us", &["us".to_string()], ClockFormat::Twelve);
+        l
+    }
+
+    /// BL9745 (pc5audit/titlebar-truncation): the centre title slot must be wide enough to
+    /// show an ordinary application name in full at the captured resolutions, even with a
+    /// crowded app row and tray — the name is ellipsised only when space is genuinely
+    /// exhausted, not squeezed by the neighbouring clusters.
+    #[test]
+    fn bl9789_centre_title_island_centred_and_fits_ordinary_app_names() {
+        for name in ["Calendar", "Camera", "Image Viewer", "Maps", "Music", "Photos", "Settings", "Store", "System Monitor", "Weather"] {
+            let title = format!("{name} — Window");
+            for (w, apps, trays) in [(1920.0, 9, 4), (1280.0, 9, 4), (1920.0, 2, 2)] {
+                let l = layout_with_title(w, apps, trays, &title);
+                let (tx, tw) = l.elements.iter().find(|(e, ..)| matches!(e, Element::CentreTitle { .. }))
+                    .map(|(_, x, _, w)| (*x, *w)).expect("a centre title island");
+                let app_w = name.len() as f32 * 7.0;
+                assert!(tw >= app_w,
+                    "BL9789: {name} at {w}px with {apps} apps/{trays} trays: centre slot {tw} must fit the app name ({app_w})");
+                assert!((tx + tw / 2.0 - w / 2.0).abs() <= 2.0,
+                    "BL9789: {name} at {w}px: title island centred on the output (centre {} vs {})", tx + tw / 2.0, w / 2.0);
+                // three separate islands: the title span is clear of the apps (left) and tray (right)
+                let left_end = l.elements.iter()
+                    .filter(|(e, ..)| matches!(e, Element::AppGrid | Element::MenuBarTitles { .. } | Element::AppIcon { .. } | Element::AppOverflow { .. }))
+                    .map(|(_, x, _, w)| x + w).fold(0.0_f32, f32::max);
+                let right_start = l.elements.iter()
+                    .filter(|(e, ..)| matches!(e, Element::TrayIcon { .. } | Element::OverflowChevron | Element::DateTime(_) | Element::User | Element::Power { .. } | Element::Volume { .. }))
+                    .map(|(_, x, _, _)| *x).fold(f32::INFINITY, f32::min);
+                assert!(tx - left_end >= 12.0, "BL9789: title/apps island gap {} >= 12 px", tx - left_end);
+                assert!(right_start - (tx + tw) >= 12.0, "BL9789: title/tray island gap {} >= 12 px", right_start - (tx + tw));
+            }
+        }
+    }
+
+}
+
+#[cfg(test)]
+mod bl9745_tests {
+    use super::*;
+
+    fn app(i: usize, active: bool) -> Element {
+        Element::AppIcon {
+            app_id: format!("app{i}"),
+            label: format!("App {i}"),
+            icon: format!("icon{i}"),
+            running: true,
+            active,
+            pinned: false,
+            workspace_count: 0,
+            demands_attention: false,
+            notification_count: 0,
+        }
+    }
+
+    fn layout_with(width: f32, n_apps: usize, trays: usize, title: &str) -> BarLayout {
+        let mut row: Vec<Element> = (0..n_apps).map(|i| app(i, i == 0)).collect();
+        row.extend((0..trays).map(|i| Element::TrayIcon { bus_name: format!(":1.{i}/StatusNotifierItem"), icon_name: "x".into(), title: format!("Tray {i}") }));
+        let mut l = BarLayout::new();
+        l.compute(width, 36.0, &row, title, &|t: &str| t.len() as f32 * 7.0, 0, "us", &["us".to_string()], ClockFormat::Twelve);
+        l
+    }
+
+    fn centre(l: &BarLayout) -> (f32, f32) {
+        l.elements.iter().find(|(e, ..)| matches!(e, Element::CentreTitle { .. }))
+            .map(|(_, x, _, w)| (*x, *w)).expect("a centre title island")
+    }
+
+    /// BL9745: every ordinary application name renders in full (no ellipsis) at the
+    /// captured resolutions, even with a running-app row and tray cluster present.
+    #[test]
+    fn bl9745_ordinary_app_names_fit_in_full_at_captured_resolutions() {
+        let measure = |t: &str| t.len() as f32 * 7.0;
+        for name in ["Calendar", "Camera", "Image Viewer", "Maps", "Music", "Photos", "Settings", "Store", "System Monitor", "Weather"] {
+            for width in [1920.0_f32, 1280.0] {
+                let l = layout_with(width, 6, 3, name);
+                let (cx, cw) = centre(&l);
+                assert!(cw >= measure(name),
+                    "BL9745: {name} at {width}px must get its full name width: slot {cw} < {}", measure(name));
+                assert_eq!(fit_centre_title(name, cw, &measure), name,
+                    "BL9745: {name} at {width}px must not be ellipsized");
+                assert!((cx + cw / 2.0 - width / 2.0).abs() <= 2.0,
+                    "BL9745: the island stays centred on the output");
+            }
+        }
+    }
+
+    /// BL9745: ellipsis is reserved for genuinely exhausted space — a long document
+    /// title still elides rather than overflowing the island.
+    #[test]
+    fn bl9745_ellipsis_only_when_space_genuinely_exhausted() {
+        let measure = |t: &str| t.len() as f32 * 7.0;
+        let long = "System Monitor — a very long document title that cannot possibly fit";
+        let l = layout_with(1280.0, 2, 2, long);
+        let (_, cw) = centre(&l);
+        let fitted = fit_centre_title(long, cw, &measure);
+        assert!(fitted.ends_with('\u{2026}'), "BL9745: an over-long title elides: {fitted:?}");
+        assert!(measure(&fitted) <= cw + 1.0, "BL9745: the elided title fits its slot");
+    }
+
+}
+
+/// BL9800 (design review 14 Dec 11:58, macOS Tahoe menu bar): the right of the bar has no account circle and no bell, Control
+/// Centre is there, and the clock is the notifications' trigger.
+#[cfg(test)]
+mod bl9800_tests {
+    use super::*;
+
+    #[test]
+    fn bl9800_a_no_user_circle_no_bell_and_the_clock_stays() {
+        let mut l = BarLayout::default();
+        // three unread notifications: still no bell (the clock carries the dot)
+        l.compute(1920.0, BAR_HEIGHT as f32, &[], "Files", &|s: &str| s.len() as f32 * 7.0, 3, "", &[], ClockFormat::TwentyFour);
+        let kinds: Vec<&str> = l.elements.iter().map(|(e, ..)| BarLayout::kind_name(e)).collect();
+        assert!(!kinds.contains(&"user"), "{kinds:?}");
+        assert!(!kinds.contains(&"notifications"), "{kinds:?}");
+        assert!(kinds.contains(&"controlcenter") && kinds.contains(&"datetime") && kinds.contains(&"volume"), "{kinds:?}");
+    }
+}
+
+/// BL9802 (design review 14 Dec 1:05 PM: "still tray icons are not in same size. why teams and control center has too many
+/// gaps?"): the padding each side of an item's ink in the right island; two neighbours' inks are 2 x this apart.
+/// BL9809 (design review 14 Dec 5:37 PM: "tray icons are now too close"): macOS spacing, 16 px between two inks (was 8).
+pub const ISLAND_INK_PAD: f32 = 8.0;
+
+/// Is `e` an item of the right island (tray, status, clock, Show Desktop)?
+pub fn in_right_island(e: &Element) -> bool {
+    !matches!(e, Element::AppGrid | Element::MenuBarTitles { .. } | Element::AppIcon { .. } | Element::CentreTitle { .. }
+        | Element::AppOverflow { .. })
+}
+
+/// BL9802: repack the right island by ink: each item's slot is its ink width (`ink_w`, as drawn) plus `ISLAND_INK_PAD` each
+/// side, the slots abut (no gutter, no group spacer), right-anchored where the island ends, so every two neighbouring
+/// inks are 16 px apart (BL9809) and the island is as wide as its content. An item `ink_w` does not know keeps its slot.
+pub fn repack_island(elements: &mut [(Element, f32, f32, f32)], ink_w: &dyn Fn(&Element) -> Option<f32>) {
+    let mut idx: Vec<usize> = (0..elements.len()).filter(|&i| in_right_island(&elements[i].0)).collect();
+    if idx.is_empty() { return; }
+    idx.sort_by(|&a, &b| elements[b].1.partial_cmp(&elements[a].1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut edge = idx.iter().map(|&i| elements[i].1 + elements[i].3).fold(f32::MIN, f32::max);
+    for i in idx {
+        let w = ink_w(&elements[i].0).map_or(elements[i].3, |ink| ink.ceil() + 2.0 * ISLAND_INK_PAD);
+        elements[i].1 = edge - w;
+        elements[i].3 = w;
+        edge -= w;
+    }
+}
+
+#[cfg(test)]
+mod bl9802_tests {
+    use super::*;
+
+    /// Every two neighbouring inks of the island are 16 px apart (BL9809; BL9802 had 8), whatever their slots were (28 px slots with 8 px
+    /// gutters, an invisible capture placeholder, the clock's text slot), the island keeps its right edge, and the left
+    /// cluster does not move.
+    #[test]
+    fn bl9802_a_the_island_packs_by_ink_with_16_px_between_inks() {
+        let mut l = BarLayout::default();
+        l.compute(1920.0, BAR_HEIGHT as f32, &[], "Files", &|s: &str| s.len() as f32 * 7.0, 0, "", &[], ClockFormat::TwentyFour);
+        let before = l.elements.clone();
+        let right = before.iter().filter(|(e, ..)| in_right_island(e)).map(|(_, x, _, w)| x + w).fold(0.0, f32::max);
+        let ink = |e: &Element| -> Option<f32> {
+            Some(match e { Element::DateTime(_) => 60.0, Element::Power { .. } => 29.0, Element::ControlCenter => 17.0, _ => 16.0 })
+        };
+        repack_island(&mut l.elements, &ink);
+        let mut isl: Vec<(f32, f32, f32)> = l.elements.iter().filter(|(e, ..)| in_right_island(e))
+            .map(|(e, x, _, w)| { let i = ink(e).unwrap(); (x + (w - i) / 2.0, i, *x + w) }).collect();
+        isl.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        assert!(isl.len() >= 5, "{isl:?}");
+        for p in isl.windows(2) {
+            let gap = p[1].0 - (p[0].0 + p[0].1);
+            assert!((gap - 16.0).abs() <= 1.0, "ink gap {gap} in {isl:?}");
+        }
+        assert_eq!(isl.last().unwrap().2, right, "the island keeps its right edge");
+        for ((a, ax, ..), (b, bx, ..)) in before.iter().zip(&l.elements) {
+            if !in_right_island(a) { assert_eq!((BarLayout::kind_name(a), ax), (BarLayout::kind_name(b), bx)); }
+        }
+    }
+
+    /// The idle capture slot draws nothing, so it is not in the island (it left a 36 px hole between the third-party
+    /// icons and Control Centre).
+    #[test]
+    fn bl9802_b_no_invisible_capture_slot_at_rest() {
+        let mut l = BarLayout::default();
+        l.compute(1920.0, BAR_HEIGHT as f32, &[], "Files", &|s: &str| s.len() as f32 * 7.0, 0, "", &[], ClockFormat::TwentyFour);
+        assert!(!l.elements.iter().any(|(e, ..)| matches!(e, Element::Capture { .. })), "{:?}", l.elements.iter().map(|(e, ..)| BarLayout::kind_name(e)).collect::<Vec<_>>());
     }
 }

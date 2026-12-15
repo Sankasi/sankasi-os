@@ -17,7 +17,10 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     let was_visible = fm.focus_visible;
     let mut items: Vec<FocusItem> = state.panel_labels().iter().enumerate().map(|(i, label)| FocusItem {
         key: format!("panel-{i}"), name: label.to_string(), role: Role::Tab,
-        rect: Rect { x: 8.0, y: (crate::layout::sidebar_top() + i as i32 * 36 + 2 - crate::layout::sidebar_scroll()) as f32, w: 224.0, h: 32.0 },
+        // BL5296 (defect/20-settings-focus-ring, loop #42): the ring is inset 3 px inside the selection
+        // pill (pill at x8/y+2/w224/h32) so the crisp blue keyboard ring sits clear of the pill's material
+        // rim and accent stripe instead of coinciding with them — focus reads distinct from selection.
+        rect: Rect { x: 11.0, y: (crate::layout::sidebar_top() + i as i32 * 36 + 5 - crate::layout::sidebar_scroll()) as f32, w: 218.0, h: 26.0 },
         enabled: !crate::layout::sidebar_collapsed(),
     }).collect();
     let (sx, sy, sw, sh) = if crate::layout::unified() {

@@ -417,14 +417,17 @@ pub fn draw_sidebar_selected_capsule(buf: &mut Renderer, theme: &Theme, x: i32, 
     let fill = theme.token("selected").unwrap_or(theme.accent);
     // Inset capsule body: selected token fill at theme-aware alpha.
     aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, inner_radius, fill, fill_alpha);
-    // Rim highlight: 1 px inset ring at swapped alpha for luminous edge.
-    let rim_x = x as f32 + 1.0;
-    let rim_y = y as f32 + 1.0;
-    let rim_w = (w as f32 - 2.0).max(0.0);
-    let rim_h = (h as f32 - 2.0).max(0.0);
-    let rim_r = (inner_radius - 1.0).max(0.0);
+    // Rim highlight: a true 1 px inset RING at swapped alpha for luminous edge.
+    // BL5290 (defect/10-files, loop #42): this used to be a second filled rounded
+    // rect over the capsule interior, which washed the selection twice and read as
+    // competing boundaries inside the selected row; one capsule, one edge.
+    let rim_x = x + 1;
+    let rim_y = y + 1;
+    let rim_w = (w - 2).max(0);
+    let rim_h = (h - 2).max(0);
+    let rim_r = (inner_radius - 1.0).max(0.0) as u32;
     let rim_color = theme.token("card_rim").unwrap_or(theme.accent);
-    aa_round_rect_a(buf, rim_x, rim_y, rim_w, rim_h, rim_r, rim_color, rim_alpha);
+    crate::glass::uniform_rim(buf, rim_x, rim_y, rim_w as u32, rim_h as u32, rim_r, rim_color, rim_alpha);
 }
 
 /// The selection bar alone, for a selection surface whose rectangle is (x, y, h) with `y` possibly fractional while the bar

@@ -115,6 +115,13 @@ impl Client {
             if property::<bool>(block, "HintIgnore").unwrap_or(false) {
                 continue;
             }
+            // BL5290 (loop #41): snap / app-image mounts (squashfs or iso9660 on a
+            // loop device) are not user drives. loop_owner() marks them removable,
+            // so they flooded the sidebar DRIVES section with loop0..loopN rows
+            // (each "0 B free") and pushed the list into the footer band. Skip them.
+            if is_image_loop(&objects, path, ifaces) {
+                continue;
+            }
             // BL1677: an unlocked volume takes the drive of the device it was unlocked from
             let backing = property::<OwnedObjectPath>(block, "CryptoBackingDevice").filter(|p| p.as_str() != "/");
             let parent = backing
@@ -346,6 +353,23 @@ impl Client {
             .and_then(|p| p.call(method, &(options,)))
             .map_err(|e| e.to_string())
     }
+}
+
+/// BL5290 (loop #41): true for a snap / app-image mount — a loop-backed block
+/// device whose filesystem is a read-only image (squashfs or iso9660). udisks2
+/// reports these as removable, so without this filter the sidebar DRIVES list
+/// fills with loop0..loopN "0 B free" rows that are not user drives.
+pub(crate) fn is_image_loop(
+    objects: &Objects,
+    path: &OwnedObjectPath,
+    ifaces: &HashMap<String, Properties>,
+) -> bool {
+    if loop_owner(objects, path, ifaces).is_none() {
+        return false;
+    }
+    let Some(block) = ifaces.get(BLOCK) else { return false; };
+    let id_type = property::<String>(block, "IdType").unwrap_or_default();
+    matches!(id_type.as_str(), "squashfs" | "iso9660")
 }
 
 fn loop_owner(

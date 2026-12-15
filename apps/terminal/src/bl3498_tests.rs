@@ -67,9 +67,10 @@ fn bl3498_export_default_modify_font_size_reimport_updates_the_profile() {
     assert!(crate::profile_io::validate(&text).is_ok(), "the export conforms to the schema");
 
     let before = ProfileStore::load().profiles[0].font_size;
-    assert_eq!(before, 13.0);
-    let edited = text.replace("\"font_size\": 13.0", "\"font_size\": 18.0");
-    assert_ne!(edited, text, "the exported file holds font_size 13");
+    // BL9696: default font size increased from 13→15 px.
+    assert_eq!(before, 16.0);
+    let edited = text.replace("\"font_size\": 16.0", "\"font_size\": 18.0");
+    assert_ne!(edited, text, "BL9696: the exported file holds font_size 15");
     std::fs::write(&path, edited).unwrap();
 
     d.import_profile();
@@ -84,7 +85,7 @@ fn bl3498_export_default_modify_font_size_reimport_updates_the_profile() {
 fn bl3498_invalid_json_shows_the_error_under_the_field_and_changes_nothing() {
     let sb = Sandbox::new("invalid");
     let mut store = ProfileStore::default();
-    store.profiles[0].font_size = 15.0;
+    store.profiles[0].font_size = 16.0;
     store.save().unwrap();
     let saved_before = std::fs::read_to_string(sb.dir.join("cfg/sankasi-terminal/profiles.toml")).unwrap();
 
@@ -97,7 +98,7 @@ fn bl3498_invalid_json_shows_the_error_under_the_field_and_changes_nothing() {
 
     let saved_after = std::fs::read_to_string(sb.dir.join("cfg/sankasi-terminal/profiles.toml")).unwrap();
     assert_eq!(saved_before, saved_after, "the original profiles file is unchanged");
-    assert_eq!(ProfileStore::load().profiles[0].font_size, 15.0, "the original profile is unchanged");
+    assert_eq!(ProfileStore::load().profiles[0].font_size, 16.0, "the original profile is unchanged");
 
     // Rendered: a danger caption and its 12x12 icon sit below the path field, and nothing in danger colour is drawn without the error.
     let theme = Theme::dark();

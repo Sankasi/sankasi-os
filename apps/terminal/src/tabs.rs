@@ -860,17 +860,25 @@ pub const CLOSE_INSET: u32 = 6;
 /// contrast against the active tab's white capsule fill.
 pub const CLOSE_GLYPH: u32 = 12;
 /// The new-tab button: 28 x 28, 4 px right of the last tab.
-// BL4406: 32 px target for the new-tab button (design 4 Dec review: 32px split-button targets)
-// BL9163 (astra38/terminal-tab-capsule-geometry): new-tab button is a 24 px
-// circle with "+" glyph and rim α 0.10, reduced from 32 px to match the
-// capsule tab height proportion and glass strip density.
-pub const NEW_TAB_SIZE: u32 = 24;
-const NEW_TAB_GAP: u32 = 4;
+// BL9764 (pc5audit/terminal-tab-chrome): the new-tab button matched the shared 32 px strip
+// control size (split/find/chevron).
+// BL9590 (astra57/terminal-new-tab-geometry, P2): New Tab is a 28×28 px
+// circular target with a flat 16 px plus, aligned to the split controls'
+// vertical centre (both are centred in the bar band) and separated from
+// the split housing by 8 px (the frame's set_split_anchor uses +8).
+pub const NEW_TAB_SIZE: u32 = 28;
+// BL9695 (pc5audit/terminal-chrome): increased from 4 to 12 px so the + button
+// reads as a separate action from the tab row, not an extension of the last tab.
+// BL9735 (pc5audit/terminal-tab-chrome): the gap after the last tab must clear
+// the Find button, which sits left of the + button; at 12 px Find landed on top
+// of the last tab's close control (two overlapping circles).
+const NEW_TAB_GAP: u32 = FIND_BTN + STRIP_BTN_GAP;
 const NEW_TAB_RESERVE: u32 = NEW_TAB_SIZE + NEW_TAB_GAP;
 /// BL3769: the 14 px process icon 6 px left of the title, the 28 x 28 overflow chevron (4 px gap), the popover's row and width, the tooltip delay.
 pub const TAB_ICON: u32 = 14;
 pub const TAB_ICON_GAP: u32 = 6;
-pub const CHEVRON_SIZE: u32 = 28;
+// BL9764: the overflow chevron matches the shared strip control size.
+pub const CHEVRON_SIZE: u32 = STRIP_BTN;
 const CHEVRON_RESERVE: u32 = CHEVRON_SIZE + 4;
 pub const OVERFLOW_ROW: u32 = 28;
 pub const OVERFLOW_W: u32 = 260;
@@ -1252,7 +1260,17 @@ impl TabManager {
     }
 
     /// BL2206: the window gained or lost the keyboard: the focused pane's program hears of it when it asked (mode 1004).
+    /// BL9588: every pane records the window focus so its cursor draws filled when focused
+    /// and 1 px hollow when not.
     pub fn report_focus(&mut self, focused: bool) {
+        for t in &mut self.tabs {
+            t.state.window_focused = focused;
+        }
+        for panes in &mut self.panes {
+            for p in panes.iter_mut() {
+                p.state.window_focused = focused;
+            }
+        }
         let idx = self.active_panes.get(self.active).copied().unwrap_or(0);
         let bytes = self.pane_state_mut(idx).and_then(|s| s.focus_report(focused));
         if let Some(b) = bytes {
@@ -3826,11 +3844,14 @@ pub fn unified() -> bool {
 /// BL2412: strip buttons are 22 × 22 icon buttons with 4 px gap, vertically centred in the tab row band.
 /// BL4406: the split buttons are 32 x 32 targets (design 4 Dec review) with 4 px gap, vertically centred.
 pub const STRIP_BTN: u32 = 32;
-const STRIP_BTN_GAP: u32 = 4;
+// BL9695 (pc5audit/terminal-chrome): increased from 4 to 8 px so strip buttons
+// (split, find, new-tab) have breathing room and read as distinct controls.
+const STRIP_BTN_GAP: u32 = 8;
 /// BL9480 (astra54/terminal-find-entry): 28 px Find button in the toolbar
 /// strip, opening the existing search overlay. Uses 16 px magnifier icon,
 /// 13 px label and 8 px icon-to-label gap per spec.
-pub const FIND_BTN: u32 = 28;
+// BL9764: the Find button matches the shared strip control size.
+pub const FIND_BTN: u32 = STRIP_BTN;
 // BL5292 (defect/11-terminal): increased from 8 to 14 so the split controls are no longer
 // flush against the window edge, which made them feel detached from the rest of the strip.
 const STRIP_EDGE: u32 = 14;
@@ -3915,7 +3936,13 @@ pub fn strip_button_rect_in(width: u32, b: StripButton, bar_h: u32) -> (i32, i32
     };
     // BL9480 (astra54/terminal-find-entry): Find uses FIND_BTN (28 px); others
     // use STRIP_BTN (32 px). Vertically centre within the bar band.
-    let btn_size = if matches!(b, StripButton::Find) { FIND_BTN } else { STRIP_BTN };
+    // BL9590 (astra57/terminal-new-tab-geometry): New Tab is its own 28 px
+    // circular target, aligned to the split controls' vertical centre.
+    let btn_size = match b {
+        StripButton::Find => FIND_BTN,
+        StripButton::NewTab => NEW_TAB_SIZE,
+        _ => STRIP_BTN,
+    };
     let y = ((bar_h as i32).saturating_sub(btn_size as i32)) / 2;
     (x, y, btn_size, btn_size)
 }
@@ -4985,5 +5012,68 @@ mod bl4455_tests {
         t.state.program_title = Some("ciyora@sankasi-test: ~".to_string());
         t.user_title = Some("my-server".to_string());
         assert_eq!(t.display_title(), "my-server", "BL4455: user rename always wins");
+    }
+}
+
+#[cfg(test)]
+mod bl9590_tests {
+    //! BL9590 (astra57/terminal-new-tab-geometry): New Tab is a 28×28 px
+    //! circular target with a flat 16 px plus, vertically centred with the
+    //! split controls and separated by 8 px.
+
+    use super::*;
+    use crate::TermConfig;
+
+    /// The new-tab control must be a 28×28 target, vertically centred in the
+    /// bar band exactly like the split controls (centres within 0.5 logical px).
+    #[test]
+    fn bl9590_new_tab_is_28px_and_vertically_centred_with_split_controls() {
+        assert_eq!(NEW_TAB_SIZE, 28, "new-tab target must be 28 px");
+        let w = 1000u32;
+        let bar_h = tab_bar_h();
+        let (nx, ny, nw, nh) = strip_button_rect_in(w, StripButton::NewTab, bar_h);
+        assert_eq!((nw, nh), (28, 28), "new-tab rect must be 28x28");
+        let (_, sy, _, sh) = strip_button_rect_in(w, StripButton::Split, bar_h);
+        let n_center = ny as f64 + nh as f64 / 2.0;
+        let s_center = sy as f64 + sh as f64 / 2.0;
+        assert!((n_center - s_center).abs() <= 0.5,
+            "new-tab centre {} must match split centre {} within 0.5 px", n_center, s_center);
+    }
+
+    /// The plus glyph must be a flat 16 px extent on the shipped draw path.
+    #[test]
+    fn bl9590_plus_glyph_is_flat_16px() {
+        let src = include_str!("titlerow.rs");
+        let marker = "BL9590 (astra57/terminal-new-tab-geometry): a flat 16 px plus";
+        let pos = src.find(marker).expect("BL9590 plus glyph comment must exist in titlerow.rs");
+        let body = &src[pos..pos.saturating_add(400)];
+        assert!(body.contains("16, 2"), "horizontal stroke must be 16 px wide");
+        assert!(body.contains("2, 16"), "vertical stroke must be 16 px tall");
+    }
+
+    /// The frame anchors the split controls 8 px right of the new-tab button,
+    /// so the two groups are separated by exactly 8 px on the shipped path.
+    #[test]
+    fn bl9590_split_anchor_separated_by_8px_from_new_tab() {
+        let src = include_str!("main.rs");
+        let needle = "set_split_anchor(Some(tabs.new_tab_rect(buf.size().0).0 + tabs::NEW_TAB_SIZE as i32 + 8))";
+        assert!(src.contains(needle), "split anchor must sit 8 px right of the new-tab rect");
+    }
+
+    /// Pointer and keyboard activation must create exactly one tab (existing
+    /// shipped behaviour, re-proven against the new 28 px geometry).
+    #[test]
+    fn bl9590_new_tab_hit_creates_exactly_one_tab() {
+        let config = crate::TermConfig::default();
+        let mut mgr = TabManager::new(&config);
+        let config = crate::TermConfig::default();
+        mgr.new_tab(&config);
+        mgr.new_tab(&config);
+        assert_eq!(mgr.len(), 2, "two activations create two tabs total");
+        // The hit test still resolves the 28 px rect.
+        let w = 1000u32;
+        let (nx, ny, nw, nh) = mgr.new_tab_rect(w);
+        assert_eq!((nw, nh), (28, 28));
+        assert!(mgr.new_tab_hit(w, nx as f64 + 5.0, ny as f64 + 5.0), "pointer inside the 28 px target hits");
     }
 }

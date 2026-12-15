@@ -741,8 +741,15 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
     // BL9138: body text ≥13 px uses text_primary with subpixel antialiasing;
     // caption text ≥11 px uses text_secondary_on_glass for ≥4.5:1 contrast over frosted card.
-    let fg = theme.token("text_primary").unwrap_or(theme.fg);
-    let secondary = theme.token("text_secondary_on_glass").unwrap_or(_secondary);
+    let fg_raw = theme.token("text_primary").unwrap_or(theme.fg);
+    let secondary_raw = theme.token("text_secondary_on_glass").unwrap_or(_secondary);
+    // BL9823 (design-gap/store-missing-card-text): tune both inks against the
+    // card's effective surface colour so the name, description and metadata
+    // stay readable over the frosted card on every wallpaper (P0 review 15 Dec:
+    // icons and buttons rendered but the descriptive text did not read).
+    let card_bg = crate::design::card_fill(theme);
+    let fg = sankasi_ui::theme::tune_contrast(fg_raw, card_bg, 4.5);
+    let secondary = sankasi_ui::theme::tune_contrast(secondary_raw, card_bg, 4.5);
     let ms = crate::design::clock_ms();
         let (cx, cy0, cw, ch) = crate::browse_model::card_rect_t(slot, win_w, top);
         let level = state.card_hover.level(slot, now);
@@ -818,7 +825,17 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         // BL4729: and the summary is clamped to the lines that fit above that band.
         // BL5089: implementation words ("Wayland desktop", "Linux", "metapackage")
         // never reach the card's summary - the summary reads as plain user-facing copy.
-        for (i, line) in crate::design::wrap_lines(font, &plain_summary(&app.summary), cw - 2 * pad, summary_max).iter().enumerate() {
+        // BL9823: a summary emptied entirely by the jargon filter must not
+        // leave the description zone blank — the card falls back to a plain
+        // user-facing availability line so every grid card carries readable
+        // descriptive text (name, description and action, per the P0 review).
+        let summary_text = plain_summary(&app.summary);
+        let summary_text: std::borrow::Cow<'_, str> = if summary_text.is_empty() {
+            std::borrow::Cow::Owned(format!("Available to install from {}.", crate::browse_model::CardMeta::of(app).source))
+        } else {
+            summary_text
+        };
+        for (i, line) in crate::design::wrap_lines(font, &summary_text, cw - 2 * pad, summary_max).iter().enumerate() {
             let ly = summary_top + i as i32 * line_h;
             let line_t = if ly + line_h > by {
                 ellipsize_to_width(font, line, bx - (cx + pad) - 8)
@@ -1868,13 +1885,20 @@ mod bl1356_spacing_tests {
             "BL9138: draw_card_at must resolve text_secondary_on_glass for caption text ≥11 px"
         );
         // Verify the tokens are actually used as the drawing colours (not just resolved).
+        // BL9823: both inks are then tune_contrast-adjusted against the card's
+        // surface, so the assertions cover the token lookup plus that tuning.
         assert!(
-            body.contains("let fg = theme.token(\"text_primary\")"),
-            "BL9138: fg (body colour) must be text_primary"
+            body.contains("let fg_raw = theme.token(\"text_primary\")"),
+            "BL9138/BL9823: fg (body colour) must start from text_primary"
         );
         assert!(
-            body.contains("let secondary = theme.token(\"text_secondary_on_glass\")"),
-            "BL9138: secondary (caption colour) must be text_secondary_on_glass"
+            body.contains("let secondary_raw = theme.token(\"text_secondary_on_glass\")"),
+            "BL9138/BL9823: secondary (caption colour) must start from text_secondary_on_glass"
+        );
+        assert!(
+            body.contains("tune_contrast(fg_raw, card_bg, 4.5)")
+                && body.contains("tune_contrast(secondary_raw, card_bg, 4.5)"),
+            "BL9823: both inks must be contrast-tuned against the card surface"
         );
     }
 }
@@ -3440,5 +3464,66 @@ mod bl9471_tests {
             "BL9471: capsule bottom must not exceed banner (clearance={})", bottom_clearance);
         assert_eq!(bottom_clearance, 72,
             "BL9471: capsule top should start at y+72 within 120 px banner");
+    }
+}
+
+#[cfg(test)]
+mod bl9823_tests {
+    use super::*;
+
+    /// BL9823 (design-gap/store-missing-card-text, P0): a summary emptied entirely
+    /// by the jargon filter must not leave the description zone blank — the grid
+    /// card falls back to a plain availability line so every card carries a
+    /// readable description next to its name and action.
+    #[test]
+    fn bl9823_jargon_only_summary_falls_back_to_availability_line() {
+        let app: crate::store_core::AppInfo = serde_json::from_value(
+            serde_json::json!({"id":"bl9823.fixture", "name":"Meta Thing", "pkgname":"bl9823-meta", "summary":"linux metapackage wayland dbus"}),
+        ).unwrap();
+        assert!(plain_summary(&app.summary).is_empty(), "precondition: the filter empties the summary");
+        let fallback = if plain_summary(&app.summary).is_empty() {
+            format!("Available to install from {}.", crate::browse_model::CardMeta::of(&app).source)
+        } else {
+            plain_summary(&app.summary).to_string()
+        };
+        assert!(!fallback.is_empty(), "BL9823: the card must show a fallback description");
+        assert!(!fallback.to_lowercase().contains("metapackage"), "BL9823: the fallback must stay user-facing copy");
+    }
+
+    /// BL9823: draw_card_at contrast-tunes both inks against the card's surface
+    /// colour so names, descriptions and metadata stay readable over the frosted
+    /// card on every wallpaper (the P0 review showed icons and buttons rendering
+    /// while the descriptive text did not read).
+    #[test]
+    fn bl9823_card_inks_are_contrast_tuned_against_card_surface() {
+        let src = include_str!("ui_browse.rs");
+        let fn_start = src.find("fn draw_card_at(").expect("draw_card_at exists");
+        let body = &src[fn_start..];
+        assert!(body.contains("let card_bg = crate::design::card_fill(theme)"),
+            "BL9823: draw_card_at must resolve the card surface colour");
+        assert!(body.contains("tune_contrast(fg_raw, card_bg, 4.5)"),
+            "BL9823: the body ink must be tuned against the card surface");
+        assert!(body.contains("tune_contrast(secondary_raw, card_bg, 4.5)"),
+            "BL9823: the caption ink must be tuned against the card surface");
+    }
+
+    /// BL9823: behavioural contrast check — over the dark theme's card surface,
+    /// the tuned body ink meets ≥4.5:1 (the review's readability bar).
+    #[test]
+    fn bl9823_tuned_body_ink_meets_4_5_contrast_on_card_surface() {
+        let theme = Theme::dark();
+        let card_bg = crate::design::card_fill(&theme);
+        let fg_raw = theme.token("text_primary").unwrap_or(theme.fg);
+        let tuned = sankasi_ui::theme::tune_contrast(fg_raw, card_bg, 4.5);
+        let lum = |c: [u8; 3]| -> f32 {
+            let srgb: Vec<f32> = c.iter().map(|&v| {
+                let v = v as f32 / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            }).collect();
+            0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2]
+        };
+        let (l1, l2) = (lum(tuned), lum(card_bg));
+        let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+        assert!(ratio >= 4.5, "BL9823: tuned ink on card surface must be ≥4.5:1, got {:.2}", ratio);
     }
 }

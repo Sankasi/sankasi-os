@@ -229,6 +229,11 @@ pub struct TerminalState {
     pub cursor_visible: bool,
     /// Visual blink coverage; text and VT parsing are independent of this value.
     pub cursor_opacity: f32,
+    /// BL9588: whether the window holds the keyboard. A focused pane draws the
+    /// filled cursor shape; an unfocused window or inactive pane draws a 1 px
+    /// hollow cell outline in its place, so pane focus is visible without the
+    /// cursor moving.
+    pub window_focused: bool,
     /// BL3280: what is selected, drawn on the grid (high contrast: inverted colours; otherwise the `selection` token): a span of one row
     /// (row, first column, last column) or everything.
     pub selection: Option<Selection>,
@@ -329,6 +334,7 @@ current_cwd: String::new(),
             cursor_style: crate::config::CursorStyle::Block,
             cursor_visible: true,
             cursor_opacity: 1.,
+            window_focused: true,
             selection: None,
             copy_on_select: false,
             drag_anchor: None,
@@ -913,9 +919,12 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         }
     }
 
+    // BL9696: increased left inset from 3→4 cells for adequate inner padding
+    // so the prompt is not cramped against the card edge.
     /// Left text inset in cells — padding between window edge and first glyph column.
-    /// BL9016 (loop 64: the prompt hugs the body card's edge): 3 cells, so the text sits ~12 px inside the 12 px card gutter, not 4 px (it was 2 cells).
-    pub const LEFT_INSET_CELLS: usize = 3;
+    // BL9696: increased from 3→4 cells (~16 px at 15 px font) so the prompt
+    // has adequate breathing room inside the card gutter instead of hugging it.
+    pub const LEFT_INSET_CELLS: usize = 4;
 
     /// Feed text into the terminal without appending a newline (for prompt seeding).
     /// The cursor remains after the last character written.
@@ -1152,7 +1161,15 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     /// `fg` moved toward white (dark look) or black (light look) just far enough; so no ANSI colour (the green prompt was 3.2:1) is faint on the glass.
     pub fn glass_ink(theme: &Theme, fg: [u8; 3]) -> [u8; 3] {
         let bg = Self::glass_card_worst(theme, crate::BACKING_TERMINAL_CANVAS, 0.07);
-        let target = if theme.dark { [255u8, 255, 255] } else { [0u8, 0, 0] };
+        // BL9765 (pc5audit/terminal-text-contrast): lift toward whichever extreme
+        // (white or black) actually contrasts with the worst card behind the cell,
+        // not always white in the dark look — over a bright saturated wallpaper patch
+        // the dark-look card can be light, and white ink there stayed faint. Picking
+        // the background-aware extreme keeps every ANSI colour readable over every
+        // wallpaper region (light and dark), not just the average wash.
+        let white = [255u8, 255, 255];
+        let black = [0u8, 0, 0];
+        let target = if Self::contrast_under_shadow(white, bg) >= Self::contrast_under_shadow(black, bg) { white } else { black };
         for step in 0..=20 {
             let t = step as f32 / 20.0;
             let c: [u8; 3] = std::array::from_fn(|k| (fg[k] as f32 + (target[k] as f32 - fg[k] as f32) * t).round() as u8);
@@ -1167,7 +1184,7 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         let (cell_w, cell_h) = (self.cell_w, self.cell_h);
         // BL3280: high contrast is the HC palette for a terminal: solid black, white text, whichever HC theme it is
         let hc = theme.hc;
-        let (fg_default, bg_default) = if hc { Self::hc_pair() } else { (theme.token("fg").unwrap_or(theme.fg), theme.token("bg").unwrap_or(theme.bg)) };
+        let (fg_default, bg_default) = if hc { Self::hc_pair() } else { (Self::readable_default_fg(theme), theme.token("bg").unwrap_or(theme.bg)) };
         if hc {
             buf.fill_rect(x_offset, y_offset, (self.cols as u32 + Self::LEFT_INSET_CELLS as u32) * cell_w, self.rows as u32 * cell_h, bg_default);
         }
@@ -1342,10 +1359,24 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         } else if let Some(accent) = theme.token("accent").filter(|_| self.scroll_offset == 0 && self.cursor_visible) {
             let cx = inset_px + (self.cursor.1 as u32 * cell_w) as i32;
             let cy = y_offset + (self.cursor.0 as u32 * cell_h) as i32;
-            match self.cursor_style {
-                crate::config::CursorStyle::Block => sankasi_toolkit::anim::blend_rect(buf, cx, cy, cell_w, cell_h, accent, self.cursor_opacity),
-                crate::config::CursorStyle::Bar => sankasi_toolkit::anim::blend_rect(buf, cx, cy, 2, cell_h, accent, self.cursor_opacity),
-                crate::config::CursorStyle::Underline => sankasi_toolkit::anim::blend_rect(buf, cx, cy + cell_h as i32 - 2, cell_w, 2, accent, self.cursor_opacity),
+            // BL9588: pane focus shape. The focused pane draws the filled shape
+            // (its ink resolved to ≥ 3:1 against the cell background); an unfocused
+            // window draws a 1 px hollow cell outline instead — same cell, so the
+            // cursor never moves when focus changes. Hollow ink is the readable
+            // default fg (resolved ≥ 4.5:1 against bg in readable_default_fg), so
+            // the covered glyph under the outline stays legible.
+            if self.window_focused {
+                match self.cursor_style {
+                    crate::config::CursorStyle::Block => sankasi_toolkit::anim::blend_rect(buf, cx, cy, cell_w, cell_h, accent, self.cursor_opacity),
+                    crate::config::CursorStyle::Bar => sankasi_toolkit::anim::blend_rect(buf, cx, cy, 2, cell_h, accent, self.cursor_opacity),
+                    crate::config::CursorStyle::Underline => sankasi_toolkit::anim::blend_rect(buf, cx, cy + cell_h as i32 - 2, cell_w, 2, accent, self.cursor_opacity),
+                }
+            } else {
+                let ink = Self::readable_default_fg(theme);
+                buf.fill_rect(cx, cy, cell_w, 1, ink);
+                buf.fill_rect(cx, cy + cell_h as i32 - 1, cell_w, 1, ink);
+                buf.fill_rect(cx, cy, 1, cell_h, ink);
+                buf.fill_rect(cx + cell_w as i32 - 1, cy, 1, cell_h, ink);
             }
         }
 
@@ -1713,6 +1744,28 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     fn hc_pair() -> (Rgb, Rgb) {
         let t = sankasi_ui::theme::Theme::named("hc_dark");
         (t.token("fg_strong").unwrap_or(t.fg), t.token("bg").unwrap_or(t.bg))
+    }
+
+    /// BL9736 (pc5audit/terminal-text-contrast): the default foreground must stay readable on the
+    /// frosted terminal body, not just on the opaque theme bg. Pick theme.fg when it reaches 4.5:1
+    /// against the composited canvas wash; otherwise the strong fg, then white/black, so normal text
+    /// and the prompt keep contrast across the window on any wallpaper/theme.
+    pub(crate) fn readable_default_fg(theme: &Theme) -> Rgb {
+        let fg = theme.token("fg").unwrap_or(theme.fg);
+        let wash = sankasi_toolkit::window_focus::glass_tint(theme, crate::BACKING_TERMINAL_CANVAS)
+            .unwrap_or_else(|| theme.token("bg").unwrap_or(theme.bg));
+        if sankasi_ui::theme::contrast(fg, wash) >= 4.5 {
+            return fg;
+        }
+        let strong = theme.token("fg_strong").unwrap_or(fg);
+        if sankasi_ui::theme::contrast(strong, wash) >= 4.5 {
+            return strong;
+        }
+        if sankasi_ui::theme::contrast([255, 255, 255], wash) >= 4.5 {
+            [255, 255, 255]
+        } else {
+            [0, 0, 0]
+        }
     }
 
     /// BL3280: is the cell at viewport (row, col) selected.
@@ -3783,8 +3836,10 @@ mod bl566_tests {
         let pixels = renderer.pixels().to_vec();
         let mut background_pixels = 0;
         let mut glyph_pixels = 0;
+        // BL9696: LEFT_INSET_CELLS increased 3→4 shifts text ~8 px right;
+        // scan window shifted from 16..64 to 24..72 to track the new inset.
         for y in 0..18 {
-            for x in 16..64 {
+            for x in 24..72 {
                 let pixel = sankasi_toolkit::render::unpack(pixels[y * 336 + x]);
                 if pixel == highlight {
                     background_pixels += 1;
@@ -4933,7 +4988,8 @@ mod bl9467_tests {
     #[test]
     fn bl9467_left_inset_cells_unchanged() {
         let src = include_str!("term.rs");
-        assert!(src.contains("pub const LEFT_INSET_CELLS: usize = 3;"),
-            "BL9467: LEFT_INSET_CELLS must remain 3 (no gutter change)");
+        // BL9696: LEFT_INSET_CELLS increased from 3→4 for adequate inner padding.
+        assert!(src.contains("pub const LEFT_INSET_CELLS: usize = 4;"),
+            "BL9696: LEFT_INSET_CELLS must be 4 (adequate inner padding)");
     }
 }

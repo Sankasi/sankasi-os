@@ -47,7 +47,7 @@ fn bl645_display_snapshot_updates_glyph_tooltip_and_clears_stale_battery() {
             battery: false,
             charging: false,
             percent: 0,
-            time: String::new(),
+            time: String::new(), ac_online: false
         },
         0.0,
         0.0,
@@ -65,8 +65,9 @@ fn bl645_display_snapshot_updates_glyph_tooltip_and_clears_stale_battery() {
         host.apply_power(power_status::read(&command));
         assert_eq!(fs::read_to_string(command.with_file_name("upower.calls")).unwrap(), "--show-info /org/freedesktop/UPower/devices/DisplayDevice\n", "glyph and estimate must come from a single composite-device query");
         status.apply_host(&host);
-        layout.sync_power(status.battery_available, status.battery_charging, status.battery_percent, &status.battery_time_remaining);
-        assert_eq!(crate::bar::power_icon(status.battery_available, status.battery_charging), icon);
+        // BL9654: ac_online threads sysfs AC state; defaults to false in existing tests.
+        layout.sync_power(status.battery_available, status.battery_charging, status.battery_percent, status.battery_ac_online, &status.battery_time_remaining);
+        assert_eq!(crate::bar::power_icon(status.battery_available, status.battery_charging, status.battery_ac_online), icon);
         assert_eq!(layout.elements[0].0.tooltip_label(), tooltip);
     }
     assert!(!status.battery_available);
@@ -128,7 +129,8 @@ fn bl1037_battery_icon_reflects_25_percent_charging_from_upower() {
     // battery that is both available and actively charging.
     // power_icon takes (battery_available, charging). A successful parse
     // means the battery is available (present: yes was checked inside read).
-    let icon = crate::bar::power_icon(true, battery.charging);
+    // BL9654: ac_online threads sysfs AC state; defaults to false in existing tests.
+    let icon = crate::bar::power_icon(true, battery.charging, false);
     assert_eq!(
         icon, "battery-charging",
         "BL1037: 25%/charging must produce battery-charging icon, got '{icon}'"
@@ -138,17 +140,17 @@ fn bl1037_battery_icon_reflects_25_percent_charging_from_upower() {
     // variants, confirming distinct glyphs per state.
     assert_ne!(
         icon,
-        crate::bar::power_icon(true, false),
+        crate::bar::power_icon(true, false, false),
         "BL1037: charging icon must differ from discharging battery icon"
     );
     assert_ne!(
         icon,
-        crate::bar::power_icon(false, false),
+        crate::bar::power_icon(false, false, false),
         "BL1037: charging icon must differ from mains-only plug icon"
     );
 
     // Tooltip must include the percentage when charging.
-    let label = crate::bar::battery_label(true, battery.charging, battery.percent);
+    let label = crate::bar::battery_label(true, battery.charging, false, battery.percent);
     assert!(
         label.as_deref() == Some("25%"),
         "BL1037: charging battery label must show '25%', got {:?}",

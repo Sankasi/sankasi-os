@@ -9,7 +9,9 @@ pub const ALBUM_GAP_Y: i32 = 24;
 /// thumbnail, 8 px, the label (body, 18), the count (caption, 16)
 pub const ALBUM_CELL_H: i32 = ALBUM_TILE + 8 + 18 + 16;
 pub const TOOLBAR_BTN: i32 = 36;
-pub const NEW_ALBUM_BTN: i32 = 28;
+// BL9761 (pc5audit/photos-sidebar-actions): a 32 px target so album creation is
+// easy to hit (was 28 px, reading as a tiny plus beside Albums).
+pub const NEW_ALBUM_BTN: i32 = 32;
 /// the "Expires ..." caption under a tile in Recently Deleted: 12 px text on a 16 px line, 4 px under the tile
 pub const TILE_CAP_H: i32 = 20;
 

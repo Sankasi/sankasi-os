@@ -325,21 +325,47 @@ impl ClockUi {
         }
     }
 
+    /// BL9723 (pc5audit/clock-toolbar): one compact glass toolbar instead of a
+    /// full-width flat tab strip with the Add City action floating below it at the
+    /// far right. The bar holds a centred four-mode selector and a reserved right
+    /// action slot (World's labelled Add City); the slot rect is identical in every
+    /// mode so switching tabs never moves the toolbar or the action.
     fn draw_tabs(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32) {
-        let tw = w / 4;
+        let (bar_x, bar_y, bar_h) = (PAD, 4, 36);
+        let bar_w = (w - 2 * PAD).max(1);
+        let tint = if theme.dark { [44, 46, 56] } else { [240, 242, 246] };
+        let alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+        sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w as u32, bar_h as u32, 10, tint, alpha);
+        sankasi_toolkit::glass::uniform_rim(buf, bar_x, bar_y, bar_w as u32, bar_h as u32, 10, [255, 255, 255], 0.35);
+        // Reserved right action slot: same rect in all four modes.
+        let slot_w = self.add_city_w(fonts);
+        let slot = (bar_x + bar_w - slot_w - 8, bar_y + 4, slot_w, 28);
+        // Centred mode selector in the space left of the action slot.
+        let avail = (bar_w - slot_w - 8 - 12).max(4 * 60);
+        let seg_w = (avail / 4).clamp(60, 110);
+        let sel_w = seg_w * 4;
+        let sel_x = bar_x + ((bar_w - slot_w - 8) - sel_w) / 2;
+        let (sel_y, sel_h) = (bar_y + 4, 28);
+        rrect_a(buf, (sel_x, sel_y, sel_w, sel_h), 10.0, tok(theme, "input"), 1.0);
         for (i, label) in TABS.iter().enumerate() {
-            let r = (i as i32 * tw, 0, if i == 3 { w - 3 * tw } else { tw }, TAB_H);
+            let r = (sel_x + i as i32 * seg_w, sel_y, seg_w, sel_h);
             let active = i == self.tab_index();
-            if !active && self.hover.as_deref() == Some(&format!("tab:{i}")) {
-                rrect_a(buf, r, 0.0, tok(theme, "hover"), 1.0);
+            if active {
+                rrect_a(buf, r, 8.0, tok(theme, "selected"), 1.0);
+            } else if self.hover.as_deref() == Some(&format!("tab:{i}")) {
+                rrect_a(buf, r, 8.0, tok(theme, "hover"), 1.0);
             }
             text_center(buf, &mut fonts.headline, r, label, tok(theme, if active { "text_primary" } else { "text_muted" }));
-            if active {
-                fill(buf, (r.0, r.1 + r.3 - 2, r.2, 2), tok(theme, "accent"));
-            }
             self.hits.add(r, format!("tab:{i}"));
         }
-        divider_h(buf, theme, 0, TAB_H, w);
+        if self.tab == Tab::World {
+            self.add_city(buf, theme, fonts, slot);
+        }
+    }
+
+    /// BL9723: the labelled Add City button's width (plus + gap + words + padding).
+    fn add_city_w(&self, fonts: &Fonts) -> i32 {
+        18 + 6 + text_w(&fonts.body, "Add City") + 20
     }
 
     fn tab_index(&self) -> usize {
@@ -365,11 +391,11 @@ impl ClockUi {
 
     // ---- World (BL2888) ----
 
-    /// BL4449: the World tab's Add City button: a plus and its words, at the clock column's top right.
-    fn add_city(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, ox: i32, cw: i32) {
+    /// BL4449 / BL9723: the World tab's Add City button — a plus and its words —
+    /// drawn inside the toolbar's reserved right action slot, aligned with the
+    /// centred mode selector instead of floating below the tab strip.
+    fn add_city(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, r: (i32, i32, i32, i32)) {
         let label = "Add City";
-        let bw = 18 + 6 + text_w(&fonts.body, label) + 20;
-        let r = (ox + cw - PAD - bw, TAB_H + 8, bw, 28);
         if self.hover.as_deref() == Some("world:add") {
             rrect_a(buf, r, 10.0, tok(theme, "hover"), 1.0);
         }
@@ -381,57 +407,152 @@ impl ClockUi {
     }
 
     fn draw_world(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, now: &Now) {
-        // BL4449 (design apps review: "Denver sits at the far left while 00:01 and its analog clock sit at the far right ... Group city, date
-        // relationship, digital time, and analog face into a compact card"; "Add an Add City action near the clock collection"): the
-        // clocks are one column at most WORLD_MAX_W wide, centred, on a card when the window is wider than that, with a labelled Add City
-        // button at the column's top right
-        let (ox, cw) = world_column(w);
-        self.add_city(buf, theme, fonts, ox, cw);
+        // BL9680: responsive city-card grid. Cards flow into as many columns as fit
+        // (min card width 240 px, 12 px gutter per design/tokens.json grid.gutter).
+        // Add City sits at the grid header's top right, aligned with the first row.
+        // Each city is its own frosted card with clear hierarchy: city name (primary),
+        // time-zone + day-offset (secondary), digital time + analog dial.
+        const CARD_MIN_W: i32 = 240;
+        const GUTTER: i32 = 12;
+        // BL9722 (pc5audit/clock-card-layout): the city card grows from 96 to
+        // 128 px so the digital time, location metadata and analog dial each
+        // have their own band without collisions.
+        const CARD_H: i32 = 128;
+        let usable_w = w - 2 * PAD;
+        let cols = ((usable_w + GUTTER) / (CARD_MIN_W + GUTTER)).max(1);
+        let card_w = (usable_w - (cols - 1) * GUTTER) / cols;
+        let grid_left = PAD;
+        let header_y = TAB_H + 8;
+        // BL9723: Add City now lives in the toolbar's right action slot, so the
+        // grid starts a card-glass inset below the toolbar instead of reserving
+        // a separate 36 px Add City row.
         let rows = self.world.entries(now.utc, &now.zone);
         let n = rows.len();
-        let top = TAB_H + STRIP_H;
-        if cw < w {
-            let card_h = (n as i32 * 72).min(h - top - PAD);
-            // BL4479: the World card uses the shared raised surface (dark: #242A32) so its text keeps
-            // ≥ 4.5:1 contrast against the window's dark page; surface_variant was not a real token
-            // and fell through to fg (white), producing a white card with invisible text
-            // BL5545: frosted card with 12 px radius, 1 px rim, per card-glass §3.2
-            let ch = card_h.max(72) as u32;
-            let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
-            let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
-            sankasi_toolkit::glass::blend_rounded(buf, ox, top, cw as u32, ch, 12, tint, tint_alpha);
-            let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
-            sankasi_toolkit::glass::uniform_rim(buf, ox, top, cw as u32, ch, 12, rim_colour, 0.10);
-        }
-        // while a row is dragged the others make a gap where it would land
+        let top = header_y + 12;
+        // Drag state: in grid mode we still support reorder but clamp to grid slots
         let dragged = self.drag.as_ref().map(|d| d.tz.clone());
-        let gap_slot = self.drag.as_ref().map(|d| self.drag_slot(d.y - d.grab_dy, n));
+        let gap_slot = self.drag.as_ref().map(|d| self.drag_slot_grid(d.y - d.grab_dy, n, cols, top, card_w, GUTTER, CARD_H, h));
         let mut slot = 0usize;
-        let mut lifted: Option<(usize, i32)> = None;
+        let mut lifted: Option<(usize, i32, i32)> = None;
         for (i, e) in rows.iter().enumerate() {
             if dragged.as_deref() == Some(e.tz.as_str()) && !e.local {
                 let d = self.drag.as_ref().unwrap();
-                lifted = Some((i, (d.y - d.grab_dy).clamp(top + 72, top + (n as i32 - 1) * 72)));
+                let (gx, gy) = Self::grid_pos(slot, cols, grid_left, top, card_w, GUTTER, CARD_H);
+                let drag_y = (d.y - d.grab_dy).clamp(top, top + ((n as i32 / cols + 1)) * (CARD_H + GUTTER));
+                lifted = Some((i, gx, drag_y));
                 continue;
             }
             if Some(slot) == gap_slot && slot > 0 {
                 slot += 1;
             }
-            let target = (top + slot as i32 * 72) as f32;
-            let y = self.row_y(&e.tz, target, now.mono_ms).round() as i32;
+            let (gx, gy_target) = Self::grid_pos(slot, cols, grid_left, top, card_w, GUTTER, CARD_H);
+            let gy = self.row_y(&e.tz, gy_target as f32, now.mono_ms).round() as i32;
             slot += 1;
-            if y + 72 > h {
+            if gy + CARD_H > h {
                 continue;
             }
-            self.world_row(buf, theme, fonts, ox, cw, e, y, i + 1 < n, false, now);
+            self.world_card(buf, theme, fonts, gx, gy, card_w, CARD_H, e, i + 1 < n, false, now);
         }
-        if let Some((i, y)) = lifted {
-            // the lifted row: on a raised surface with the contact shadow of a popover
+        if let Some((i, gx, gy)) = lifted {
             let e = &rows[i];
-            rrect_a(buf, (ox + 4, y + 1, cw - 8, 74), 10.0, [0, 0, 0], 0.30);
-            rrect(buf, (ox + 4, y, cw - 8, 72), 10.0, mix(tok(theme, "surface"), tok(theme, "hover"), 1.0));
-            self.world_row(buf, theme, fonts, ox, cw, e, y, false, true, now);
+            rrect_a(buf, (gx + 4, gy + 1, card_w - 8, CARD_H + 2), 10.0, [0, 0, 0], 0.30);
+            rrect(buf, (gx + 4, gy, card_w - 8, CARD_H), 10.0, mix(tok(theme, "surface"), tok(theme, "hover"), 1.0));
+            self.world_card(buf, theme, fonts, gx, gy, card_w, CARD_H, e, false, true, now);
         }
+    }
+
+    /// Grid position (x, y) for slot index in a multi-column layout.
+    fn grid_pos(slot: usize, cols: i32, left: i32, top: i32, card_w: i32, gutter: i32, card_h: i32) -> (i32, i32) {
+        let col = (slot as i32) % cols;
+        let row = (slot as i32) / cols;
+        (left + col * (card_w + gutter), top + row * (card_h + gutter))
+    }
+
+    /// Drag slot for grid layout: which slot the pointer is over.
+    fn drag_slot_grid(&self, top_y: i32, n: usize, cols: i32, top: i32, _card_w: i32, gutter: i32, card_h: i32, _h: i32) -> usize {
+        let row = ((top_y - top + card_h / 2) / (card_h + gutter)).max(0);
+        let slot = (row * cols).max(0) as usize;
+        slot.clamp(1, n.max(2) - 1)
+    }
+
+    /// BL9680: a single city card in the responsive grid. Clear hierarchy:
+    /// city name (headline), offset + abbreviation + day (secondary), digital time
+    /// right-aligned, 48 px analog dial at bottom right. Frosted glass per card-glass §3.2.
+    fn world_card(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, x: i32, y: i32, w: i32, h: i32, e: &sankasi_clock::worldclock::Entry, _separator: bool, lifted: bool, _now: &Now) {
+        let row_id = format!("world:row:{}", e.tz);
+        let hovered = self.hover.as_deref().map(|s| s.starts_with(&row_id) || s == format!("world:grip:{}", e.tz) || s == format!("world:del:{}", e.tz)).unwrap_or(false);
+        // Frosted card background
+        if !lifted {
+            let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+            let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+            sankasi_toolkit::glass::blend_rounded(buf, x, y, w as u32, h as u32, 12, tint, tint_alpha);
+            let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+            sankasi_toolkit::glass::uniform_rim(buf, x, y, w as u32, h as u32, 12, rim_colour, 0.10);
+        }
+        // Grip (drag handle) for non-local entries
+        if !e.local && (hovered || lifted) {
+            let g = tok(theme, "text_muted");
+            for k in 0..3 {
+                fill(buf, (x + PAD, y + 12 + k * 5, 10, 2), g);
+            }
+        }
+        // BL9722 (pc5audit/clock-card-layout): the card's three bands keep
+        // consistent PAD insets and never collide. City name on the top band,
+        // location metadata (offset / abbreviation / day) on its own middle band
+        // separated from the name, and the analog dial in the bottom-right corner
+        // clear of both text bands.
+        // City name — headline weight, primary colour, top band.
+        let name_x = x + PAD + if !e.local { 16 } else { 0 };
+        let nm = fit(&fonts.headline, &e.name, w - 100);
+        text(buf, &mut fonts.headline, name_x, y + 10, &nm, tok(theme, "text_primary"));
+        // Offset + abbreviation + day — secondary, mono for alignment, middle band
+        // 8 px below the name line so the metadata reads as its own group.
+        let info = format!("{} {}  {}", e.offset, e.abbreviation, e.day);
+        text(buf, &mut fonts.mono, name_x, y + 40, &info, tok(theme, "text_secondary"));
+        // Digital time — right-aligned with clear prominence: Title3 role for
+        // every card (was headline only for local, body for others), so the
+        // 12-hour time is the largest text after the city name on all cards.
+        let tf = if e.local { &mut fonts.headline } else { &mut fonts.title3 };
+        text_right(buf, tf, x + w - PAD - 56, y + 10, 56, &e.time, tok(theme, "text_primary"));
+        // Analog dial — 52 px at bottom right, clear of the metadata band above.
+        let dial_size = 52;
+        let dial_x = x + w - PAD - dial_size;
+        let dial_y = y + h - PAD - dial_size;
+        self.dial_small(buf, theme, dial_x, dial_y, dial_size, e.hour_angle, e.minute_angle);
+        // Hit targets
+        self.hits.add((x, y, w, h), row_id);
+        if !e.local {
+            self.hits.add((x + PAD, y + 12, 16, 16), format!("world:grip:{}", e.tz));
+        }
+        if !e.local && hovered && !lifted {
+            let r = (x + w - PAD - 28, y + 8, 24, 24);
+            text_center(buf, &mut fonts.headline, r, "\u{d7}", tok(theme, "text_muted"));
+            self.hits.add(r, format!("world:del:{}", e.tz));
+        }
+    }
+
+    /// A smaller dial for grid cards: scaled proportionally to `size` px.
+    fn dial_small(&self, buf: &mut Renderer, theme: &Theme, x: i32, y: i32, size: i32, hour_deg: f32, minute_deg: f32) {
+        let r = size as f32 / 2.0;
+        let (cx, cy) = (x as f32 + r, y as f32 + r);
+        let ink = tok(theme, "text_primary");
+        sankasi_toolkit::controls::aa_circle(buf, cx, cy, r, tok(theme, "border"));
+        sankasi_toolkit::controls::aa_circle(buf, cx, cy, r - 1.0, tok(theme, "surface"));
+        for k in 0..4 {
+            let a = (k as f32 * 90.0).to_radians();
+            let (dx, dy) = (a.sin(), -a.cos());
+            let inner = r * 0.78;
+            let outer = r - 1.0;
+            line(buf, cx + dx * inner, cy + dy * inner, cx + dx * outer - dx, cy + dy * outer - dy, 1.5, ink);
+        }
+        let hand = |deg: f32, len_frac: f32, thick: f32, buf: &mut Renderer| {
+            let a = deg.to_radians();
+            let len = r * len_frac;
+            line(buf, cx, cy, cx + a.sin() * len, cy - a.cos() * len, thick, ink);
+        };
+        hand(hour_deg, 0.55, 2.5, buf);
+        hand(minute_deg, 0.78, 1.5, buf);
+        sankasi_toolkit::controls::aa_circle(buf, cx, cy, 1.5, tok(theme, "accent"));
     }
 
     /// Where a dragged row's top would put it among the rows (1 to n - 1: the local time stays first).
@@ -791,8 +912,9 @@ impl ClockUi {
         let r = self.popover(buf, theme, w, h, 360, 420);
         let e = self.editor.as_ref().unwrap();
         let (hour, minute, days, tone, label, active) = (e.hour, e.minute, e.days, e.tone, e.label.clone(), e.label_active);
-        // the time: display 40 in an 80 px area, with steppers
-        let t = format!("{hour:02}:{minute:02}");
+        // BL9679: use shared 12/24-hour formatter so the alarm editor
+        // respects the user's clock_format_24h preference instead of always 24-hour.
+        let t = sankasi_ui::time_format::format_time_from_parts(hour, minute);
         let tw = text_w(&fonts.display, &t);
         text(buf, &mut fonts.display, r.0 + (360 - tw) / 2, r.1 + 16 + 18, &t, tok(theme, "text_primary"));
         for (id, x, up) in [("ed:h+", r.0 + 60, true), ("ed:h-", r.0 + 60, false), ("ed:m+", r.0 + 360 - 60 - 28, true), ("ed:m-", r.0 + 360 - 60 - 28, false)] {

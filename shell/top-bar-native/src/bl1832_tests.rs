@@ -12,7 +12,7 @@ fn close(a: [u8; 3], b: [u8; 3]) -> bool {
 }
 
 #[test]
-fn bl1832_each_glyph_is_14px_centred_in_its_28px_target_in_its_identity_colour() {
+fn bl1832_each_glyph_is_18px_centred_in_its_28px_target_in_its_identity_colour() {
     let want = [
         (Kind::Mic, [0xF2, 0x8B, 0x82], [0xC5, 0x3D, 0x34]),
         (Kind::Camera, [0xFD, 0xD6, 0x63], [0xB0, 0x7A, 0x1E]),
@@ -32,7 +32,7 @@ fn bl1832_each_glyph_is_14px_centred_in_its_28px_target_in_its_identity_colour()
                 assert_eq!(off, 0, "{kind:?}: only the identity colour is drawn (nothing else opaque)");
                 let (l, t, r, b) = ink_box(&pm);
                 let side = ((r - l).max(b - t)) as f32 / scale;
-                assert!((side - 14.0).abs() <= 1.5, "{kind:?} @{scale}x: glyph is {side} px, want 14");
+                assert!((side - 18.0).abs() <= 1.5, "{kind:?} @{scale}x: glyph is {side} px, want 18 (BL9792 uniform tray box)");
                 let (cx, cy) = ((l + r) as f32 / 2.0 / scale, (t + b) as f32 / 2.0 / scale);
                                 let slack = 1.0;
                 assert!((cx - 14.0).abs() <= slack && (cy - 14.0).abs() <= slack, "{kind:?} @{scale}x centred at ({cx}, {cy})");

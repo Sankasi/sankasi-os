@@ -1,6 +1,11 @@
-//! §11 Indic shaping. Static upright Noto faces preserve conjuncts; no synthetic
-//! slant or tracking is applied. Keep the Latin-only fast path in the parent.
+//! §11 Indic shaping, generalized by BL9791 (owner/toolkit-font-fallback) to
+//! every script the bundled faces lack: static upright Noto faces preserve
+//! conjuncts; no synthetic slant or tracking is applied. Runs the primary face
+//! cannot render resolve per cluster through fontconfig (super::fallback) and
+//! shape with HarfBuzz (rustybuzz) — Tamil, Arabic, CJK, emoji. Keep the
+//! Latin-only fast path in the parent.
 use super::*;
+use super::fallback::{self, FallbackFace};
 use unicode_script::{Script, UnicodeScript};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +56,23 @@ fn script(ch: char) -> Option<IndicScript> {
         _ => return None,
     })
 }
-pub(super) fn contains(text: &str) -> bool {
-    !text.is_ascii() && text.chars().any(|c| script(c).is_some())
+/// Whether the text needs the script layout: an Indic run, or a character the
+/// primary face lacks that fontconfig resolves (BL9791) or a complex script
+/// that must shape (Arabic, Hebrew, Thai, …).
+pub(super) fn contains(font: &FontCache, text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(|c| {
+        script(c).is_some()
+            || (!font.has_primary_glyph(c) && !c.is_whitespace()
+                && (complex_script(c) || fallback::fallback_for(c).is_some()))
+    })
+}
+
+/// Scripts whose glyph forms join/reorder and must shape as a run, not per char.
+fn complex_script(ch: char) -> bool {
+    matches!(ch.script(),
+        Script::Arabic | Script::Hebrew | Script::Thai | Script::Lao | Script::Khmer
+        | Script::Myanmar | Script::Syriac | Script::Thaana | Script::Nko | Script::Adlam
+        | Script::Mongolian | Script::Tibetan)
 }
 fn data(script: IndicScript, semibold: bool) -> &'static [u8] {
     macro_rules! faces {
@@ -89,6 +109,7 @@ fn face(script: IndicScript, weight: u16) -> (&'static Font, &'static [u8]) {
 pub(super) fn renderable(ch: char) -> bool {
     script(ch).is_some_and(|script| face(script, 400).0.lookup_glyph_index(ch) != 0)
         || matches!(ch, '\u{200c}' | '\u{200d}')
+        || fallback::fallback_for(ch).is_some_and(|f| f.font.lookup_glyph_index(ch) != 0)
 }
 fn factor(text: &str) -> f32 {
     let token = &sankasi_ui::theme::tokens()["type"]["indic"];
@@ -105,8 +126,40 @@ fn factor(text: &str) -> f32 {
 #[derive(Clone)]
 enum Source {
     Indic(IndicScript, u16),
+    /// BL9791: a shaped glyph from the fontconfig-resolved fallback face.
+    Fallback(&'static FallbackFace, u16),
     Latin(char),
     PrimaryGlyph(u16),
+}
+
+/// BL9791: the run kinds — a bundled Indic face, a fontconfig fallback face, or
+/// the primary/CJK/symbol per-glyph path.
+#[derive(Clone)]
+enum RunKind {
+    Indic(IndicScript),
+    Fallback(&'static FallbackFace),
+    Plain,
+}
+impl PartialEq for RunKind {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (RunKind::Indic(a), RunKind::Indic(b)) => a == b,
+            (RunKind::Fallback(a), RunKind::Fallback(b)) => std::ptr::eq(*a, *b),
+            (RunKind::Plain, RunKind::Plain) => true,
+            _ => false,
+        }
+    }
+}
+impl RunKind {
+    /// Whether this run's face covers a Common-script character (space,
+    /// punctuation) that should stay with the run instead of splitting it.
+    fn covers(&self, font: &FontCache, ch: char) -> bool {
+        match self {
+            RunKind::Indic(s) => face(*s, 400).0.lookup_glyph_index(ch) != 0,
+            RunKind::Fallback(f) => f.font.lookup_glyph_index(ch) != 0,
+            RunKind::Plain => font.has_primary_glyph(ch),
+        }
+    }
 }
 struct Glyph {
     source: Source,
@@ -150,28 +203,30 @@ impl Layout {
         }
         let mut lines = Vec::new();
         for line in text.split('\n') {
-            let mut runs: Vec<(Option<IndicScript>, String)> = Vec::new();
+            let mut runs: Vec<(RunKind, String)> = Vec::new();
             for ch in line.chars() {
                 // Inherited marks and joiners stay with their base, rather than
                 // splitting a conjunct into separate shaping buffers.
-                let previous = runs.last().and_then(|r| r.0);
+                let previous = runs.last().map(|r| r.0.clone());
                 let kind = if font.figure_index(ch).is_some() {
-                    None
+                    RunKind::Plain
+                } else if let Some(s) = script(ch) {
+                    RunKind::Indic(s)
+                } else if ch.script() == Script::Inherited || matches!(ch, '\u{200c}' | '\u{200d}') {
+                    previous.unwrap_or(RunKind::Plain)
+                } else if ch.script() == Script::Common {
+                    // Keep spaces/punctuation with the run when covered. A
+                    // shared symbol the face lacks still uses primary/CJK fallback.
+                    previous.filter(|k| k.covers(font, ch)).unwrap_or(RunKind::Plain)
+                } else if !font.has_primary_glyph(ch) {
+                    // BL9791: a character the primary lacks resolves per cluster
+                    // through fontconfig and shapes with its fallback face.
+                    match fallback::fallback_for(ch) {
+                        Some(fb) => RunKind::Fallback(fb),
+                        None => RunKind::Plain,
+                    }
                 } else {
-                    script(ch).or_else(|| {
-                        if ch.script() == Script::Inherited || matches!(ch, '\u{200c}' | '\u{200d}')
-                        {
-                            previous
-                        } else if ch.script() == Script::Common {
-                            // Keep spaces/punctuation with the run when covered. A
-                            // shared symbol the face lacks still uses primary/CJK fallback.
-                            previous.filter(|script| {
-                                face(*script, weight).0.lookup_glyph_index(ch) != 0
-                            })
-                        } else {
-                            None
-                        }
-                    })
+                    RunKind::Plain
                 };
                 if let Some(last) = runs.last_mut().filter(|r| r.0 == kind) {
                     last.1.push(ch);
@@ -182,35 +237,54 @@ impl Layout {
             let mut glyphs = Vec::new();
             let mut x = 0.0;
             for (kind, run) in runs {
-                if let Some(script) = kind {
-                    let (_, bytes) = face(script, weight);
-                    let face = rustybuzz::Face::from_slice(bytes, 0).expect("bundled Noto shaper");
-                    let mut input = rustybuzz::UnicodeBuffer::new();
-                    input.push_str(&run);
-                    input.guess_segment_properties();
-                    let shaped = rustybuzz::shape(&face, &[], input);
-                    let units = size / face.units_per_em() as f32;
-                    for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-                        glyphs.push(Glyph {
-                            source: Source::Indic(script, info.glyph_id as u16),
-                            x: x + pos.x_offset as f32 * units,
-                            y: pos.y_offset as f32 * units,
-                        });
-                        x += pos.x_advance as f32 * units;
+                match kind {
+                    RunKind::Indic(script) => {
+                        let (_, bytes) = face(script, weight);
+                        let face = rustybuzz::Face::from_slice(bytes, 0).expect("bundled Noto shaper");
+                        let mut input = rustybuzz::UnicodeBuffer::new();
+                        input.push_str(&run);
+                        input.guess_segment_properties();
+                        let shaped = rustybuzz::shape(&face, &[], input);
+                        let units = size / face.units_per_em() as f32;
+                        for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                            glyphs.push(Glyph {
+                                source: Source::Indic(script, info.glyph_id as u16),
+                                x: x + pos.x_offset as f32 * units,
+                                y: pos.y_offset as f32 * units,
+                            });
+                            x += pos.x_advance as f32 * units;
+                        }
                     }
-                } else {
-                    for ch in run.chars() {
-                        let figure = font.figure_index(ch);
-                        glyphs.push(Glyph {
-                            source: figure.map_or(Source::Latin(ch), Source::PrimaryGlyph),
-                            x,
-                            y: 0.0,
-                        });
-                        x += if let Some(index) = figure {
-                            font.font.metrics_indexed(index, size).advance_width
-                        } else {
-                            font.font_for(ch).metrics(ch, size).advance_width
-                        };
+                    RunKind::Fallback(fb) => {
+                        // BL9791: the fontconfig face shapes the run (HarfBuzz);
+                        // its line metrics join the paragraph's ascent/descent.
+                        if let Some(hm) = fb.font.horizontal_line_metrics(size) {
+                            ascent = ascent.max(hm.ascent);
+                            descent = descent.min(hm.descent);
+                        }
+                        for g in fallback::shape_run(fb.data(), &run, size) {
+                            glyphs.push(Glyph {
+                                source: Source::Fallback(fb, g.glyph_id),
+                                x: x + g.x_offset,
+                                y: g.y_offset,
+                            });
+                            x += g.x_advance;
+                        }
+                    }
+                    RunKind::Plain => {
+                        for ch in run.chars() {
+                            let figure = font.figure_index(ch);
+                            glyphs.push(Glyph {
+                                source: figure.map_or(Source::Latin(ch), Source::PrimaryGlyph),
+                                x,
+                                y: 0.0,
+                            });
+                            x += if let Some(index) = figure {
+                                font.font.metrics_indexed(index, size).advance_width
+                            } else {
+                                font.font_for(ch).metrics(ch, size).advance_width
+                            };
+                        }
                     }
                 }
             }
@@ -254,6 +328,7 @@ impl Layout {
                         Source::Indic(script, index) => {
                             face(script, self.weight).0.rasterize_indexed(index, size)
                         }
+                        Source::Fallback(fb, index) => fb.font.rasterize_indexed(index, size),
                         Source::Latin(ch) => font.font_for(ch).rasterize(ch, size),
                         Source::PrimaryGlyph(index) => font.font.rasterize_indexed(index, size),
                     };

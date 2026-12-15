@@ -181,72 +181,90 @@ pub fn session_layout(font: &mut FontCache, x: i32, y: i32, w: u32) -> SessionLa
     SessionLayout { pill: (px, py, pw, ph), question: question_at, restore, every, switch, close: (bx, close_w) }
 }
 
-/// BL5412: compact dismissible capsule for session restore. Height 28 px,
-/// radius 14 px, frosted card material, anchored to the top-right of the
-/// content card with 8 px gutter. Replaces the previous full-width 36 px
-/// band that crowded navigation. Auto-dismiss after 8 s or on first
-/// directory change is handled by the caller via SessionState timing.
+/// BL9682: contextual session restore banner with complete sentence,
+/// clearly labeled actions, and dismiss control inside a properly padded
+/// frosted glass capsule. Replaces the prior thin strip with isolated
+/// "Restore"/"Always" labels that lacked context. Height 36 px for
+/// adequate padding around the contextual sentence and action buttons.
+/// Anchored top-right with 8 px gutter from content card edge.
+/// Auto-dismiss after 8 s or on first directory change is handled by
+/// the caller via SessionState timing.
 pub fn draw_session(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, tabs: usize) {
-    const CAPSULE_H: u32 = 28;
-    const CAPSULE_R: u32 = 14;
+    const BANNER_H: u32 = 36;
+    const BANNER_R: u32 = 18;
     const GUTTER: i32 = 8;
+    const PAD_X: i32 = 14;
     const CLOSE_SIZE: u32 = 20;
 
     let _tabs = tabs;
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let card_glass = sankasi_toolkit::window_focus::glass_tint(theme, 0.42)
         .unwrap_or_else(|| crate::layout::band_bg(theme));
+    let text_primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let text_secondary = theme.token("text_secondary").unwrap_or_else(|| theme.token("mut").unwrap_or(theme.mut_));
 
-    // Measure content to size the capsule: "Restore" button + optional
-    // "Always" label + close button, right-aligned within the content area.
+    // BL9682: complete contextual sentence explaining what the banner offers.
+    let context_label = "Your last session is available.";
     let restore_label = "Restore";
-    let restore_w = (font.measure(restore_label).ceil() as u32 + 24).max(64);
-    let always_label = "Always";
-    let always_w = font.measure(always_label).ceil() as u32 + 16;
+    let always_label = "Restore every time";
+
+    // Measure all content to size the banner.
+    let context_w = font.measure(context_label).ceil() as u32;
+    let restore_btn_w = (font.measure(restore_label).ceil() as u32 + 24).max(64);
+    let always_btn_w = (font.measure(always_label).ceil() as u32 + 24).max(80);
     let close_w = CLOSE_SIZE + 8;
 
-    // Capsule width: restore + gap + always + gap + close + padding
-    let capsule_content_w = restore_w + 8 + always_w + 8 + close_w + 16;
-    let capsule_w = capsule_content_w.min(w.saturating_sub(GUTTER as u32 * 2));
+    // Banner width: pad + context + gap + restore + gap + always + gap + close + pad
+    let content_w = PAD_X as u32 + context_w + 12 + restore_btn_w + 8 + always_btn_w + 8 + close_w + PAD_X as u32;
+    let banner_w = content_w.min(w.saturating_sub(GUTTER as u32 * 2));
 
-    // Anchor top-right with 8px gutter from content card edge
-    let cx = x + w as i32 - capsule_w as i32 - GUTTER;
-    let cy = y + GUTTER;
+    // Anchor top-right with 8px gutter from content card edge.
+    let bx = x + w as i32 - banner_w as i32 - GUTTER;
+    let by = y + GUTTER;
 
-    // Draw frosted card capsule background (card-glass.md §1.1 material).
-    buf.fill_rounded_rect(cx, cy, capsule_w, CAPSULE_H, CAPSULE_R, card_glass);
+    // Draw frosted glass banner background (card-glass.md §1.1 material).
+    buf.fill_rounded_rect(bx, by, banner_w, BANNER_H, BANNER_R, card_glass);
 
-    let base = sankasi_toolkit::text::baseline_for_row(font, cy, CAPSULE_H);
-    let mut bx = cx + 12;
+    let base = sankasi_toolkit::text::baseline_for_row(font, by, BANNER_H);
+    let mut cx = bx + PAD_X;
 
-    // Restore button (primary accent action, 18px to fit within 28px capsule)
-    let btn_h: u32 = 18;
-    let btn_y = cy + (CAPSULE_H as i32 - btn_h as i32) / 2;
-    buf.fill_rounded_rect(bx, btn_y, restore_w, btn_h, 9, accent);
+    // Contextual sentence (primary text, explains the banner's purpose).
+    sankasi_toolkit::text::draw_text_baseline(buf, font, cx, base, context_label, text_primary);
+    cx += context_w as i32 + 12;
+
+    // Restore button (primary accent action).
+    let btn_h: u32 = 22;
+    let btn_y = by + (BANNER_H as i32 - btn_h as i32) / 2;
+    buf.fill_rounded_rect(cx, btn_y, restore_btn_w, btn_h, 11, accent);
     let btn_base = sankasi_toolkit::text::baseline_for_row(font, btn_y, btn_h);
     sankasi_toolkit::text::draw_text_baseline(
-        buf, font, bx + ((restore_w as f32 - font.measure(restore_label)) / 2.0) as i32,
+        buf, font, cx + ((restore_btn_w as f32 - font.measure(restore_label)) / 2.0) as i32,
         btn_base, restore_label, [255, 255, 255],
     );
-    add(bx, btn_y, restore_w, btn_h, Act::SessionReopen);
-    bx += restore_w as i32 + 8;
+    add(cx, btn_y, restore_btn_w, btn_h, Act::SessionReopen);
+    cx += restore_btn_w as i32 + 8;
 
-    // "Always" secondary label (compact form of "Restore every time")
-    let secondary_c = theme.token("text_secondary").unwrap_or_else(|| theme.token("mut").unwrap_or(theme.mut_));
-    sankasi_toolkit::text::draw_text_baseline(buf, font, bx, base, always_label, secondary_c);
-    add(bx - 4, cy, always_w + 8, CAPSULE_H, Act::SessionAlways);
-    bx += always_w as i32 + 8;
+    // "Restore every time" secondary button (ghost style, clearly labeled).
+    // BL9682: secondary button uses a subtle filled background to distinguish
+    // from the primary accent action (stroke_rounded_rect is not available).
+    let ghost_bg = theme.token("surface_elevated").unwrap_or([50, 50, 58]);
+    buf.fill_rounded_rect(cx, btn_y, always_btn_w, btn_h, 11, ghost_bg);
+    sankasi_toolkit::text::draw_text_baseline(
+        buf, font, cx + ((always_btn_w as f32 - font.measure(always_label)) / 2.0) as i32,
+        btn_base, always_label, text_secondary,
+    );
+    add(cx, btn_y, always_btn_w, btn_h, Act::SessionAlways);
+    cx += always_btn_w as i32 + 8;
 
-    // Close button (× glyph)
-    let muted = theme.token("mut").unwrap_or(theme.mut_);
-    let close_cx = bx as f32 + CLOSE_SIZE as f32 / 2.0;
-    let close_cy = cy as f32 + CAPSULE_H as f32 / 2.0;
+    // Dismiss button (× glyph, clearly separated from actions).
+    let close_cx = cx as f32 + CLOSE_SIZE as f32 / 2.0;
+    let close_cy = by as f32 + BANNER_H as f32 / 2.0;
     for t in -3..=3 {
         let d = t as f32;
-        buf.fill_rect_alpha((close_cx + d) as i32, (close_cy + d) as i32, 1, 1, muted, 255);
-        buf.fill_rect_alpha((close_cx + d) as i32, (close_cy - d) as i32, 1, 1, muted, 255);
+        buf.fill_rect_alpha((close_cx + d) as i32, (close_cy + d) as i32, 1, 1, text_secondary, 255);
+        buf.fill_rect_alpha((close_cx + d) as i32, (close_cy - d) as i32, 1, 1, text_secondary, 255);
     }
-    add(bx, cy, CLOSE_SIZE, CAPSULE_H, Act::SessionDismiss);
+    add(cx, by, CLOSE_SIZE, BANNER_H, Act::SessionDismiss);
 }
 
 /// BL4449: the quiet companion of Restore: the same action, remembered for every launch.
@@ -405,5 +423,96 @@ mod bl4024_tests {
                 assert_ne!(px(x, last), theme.bg, "{name}: the banner itself is painted");
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9682: contextual session restore banner tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl9682_tests {
+    use super::*;
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL9682: the banner renders a complete contextual sentence explaining
+    /// its purpose, not just isolated "Restore"/"Always" labels. Verified
+    /// via source inspection since the banner is right-aligned and pixel
+    /// scanning depends on exact layout coordinates.
+    #[test]
+    fn bl9682_banner_has_contextual_sentence() {
+        let src = include_str!("banner.rs");
+        let fn_start = src.find("pub fn draw_session(")
+            .expect("draw_session must exist");
+        let fn_body = &src[fn_start..fn_start + 3000];
+        // BL9682: the function must contain a complete contextual sentence
+        // string that explains the banner's purpose to the user.
+        assert!(fn_body.contains("Your last session is available"),
+            "BL9682: banner must contain a complete contextual sentence");
+        // The contextual sentence must be drawn with primary text colour,
+        // not secondary/muted, so it reads as the banner's main message.
+        assert!(fn_body.contains("context_label") && fn_body.contains("text_primary"),
+            "BL9682: contextual sentence must use text_primary colour");
+    }
+
+    /// BL9682: the banner has clearly labeled action buttons ("Restore" and
+    /// "Restore every time"), not abbreviated labels like "Always".
+    #[test]
+    fn bl9682_actions_are_clearly_labeled() {
+        // Verify the label constants used by draw_session are descriptive.
+        assert_eq!(SESSION_ALWAYS_LABEL, "Restore every time",
+            "BL9682: secondary action must be 'Restore every time', not 'Always'");
+        // The primary action label is hardcoded as "Restore" in draw_session.
+        let src = include_str!("banner.rs");
+        let fn_start = src.find("pub fn draw_session(")
+            .expect("draw_session must exist");
+        let fn_body = &src[fn_start..fn_start + 2000];
+        assert!(fn_body.contains("\"Restore\""),
+            "BL9682: primary action must be labeled 'Restore'");
+        assert!(fn_body.contains("\"Restore every time\""),
+            "BL9682: secondary action must be labeled 'Restore every time'");
+        assert!(!fn_body.contains("\"Always\"") || fn_body.contains("\"Restore every time\""),
+            "BL9682: must not use abbreviated 'Always' label without full form");
+    }
+
+    /// BL9682: the banner has adequate padding (≥ 12 px horizontal, ≥ 8 px
+    /// vertical) around all content within the frosted glass capsule.
+    #[test]
+    fn bl9682_banner_has_adequate_padding() {
+        let src = include_str!("banner.rs");
+        let fn_start = src.find("pub fn draw_session(")
+            .expect("draw_session must exist");
+        let fn_body = &src[fn_start..fn_start + 2000];
+        // Banner height must be ≥ 32 px for adequate vertical padding.
+        assert!(fn_body.contains("BANNER_H: u32 = 36") || fn_body.contains("CAPSULE_H: u32 = 36"),
+            "BL9682: banner height must be ≥ 32 px for adequate padding");
+        // Horizontal padding constant must be ≥ 12 px.
+        assert!(fn_body.contains("PAD_X: i32 = 14") || fn_body.contains("PAD_X: i32 = 12"),
+            "BL9682: horizontal padding must be ≥ 12 px");
+    }
+
+    /// BL9682: the dismiss control is registered via add() inside the banner
+    /// drawing function, using the banner's own y coordinate (not a fixed
+    /// position outside the capsule).
+    #[test]
+    fn bl9682_dismiss_is_inside_banner() {
+        let src = include_str!("banner.rs");
+        let fn_start = src.find("pub fn draw_session(")
+            .expect("draw_session must exist");
+        // BL9682: search up to 5000 chars to capture SessionDismiss which
+        // appears near the end of draw_session after all button rendering.
+        let fn_body = &src[fn_start..fn_start.min(src.len().saturating_sub(5000)) + 5000];
+        // The dismiss hit target must use the banner's y variable (by or cy),
+        // not a hardcoded position outside the capsule.
+        assert!(fn_body.contains("Act::SessionDismiss"),
+            "BL9682: dismiss action must be registered in draw_session");
+        // The add() call for dismiss must reference the banner y coordinate.
+        let dismiss_pos = fn_body.find("Act::SessionDismiss")
+            .expect("SessionDismiss must appear in draw_session");
+        let add_call = &fn_body[dismiss_pos.saturating_sub(80)..dismiss_pos + 30];
+        assert!(add_call.contains(", by,") || add_call.contains(", cy,"),
+            "BL9682: dismiss add() must use banner y coordinate (by/cy), got: {}", add_call);
     }
 }

@@ -60,15 +60,40 @@ pub fn is_the_desktop_client(stream: &UnixStream) -> bool {
     })
 }
 
-/// Settings may manage displays without acquiring layer-shell privileges.
-/// Resolve the executable from peer credentials, never from the client's app id.
-pub fn is_trusted_output_client(stream: &UnixStream) -> bool {
-    peer_pid(stream).and_then(read_proc_exe).is_some_and(|exe| output_client_path(&exe))
+/// BL9805: the top bar's menu bar may ask for an edit chord (Undo, Cut, Copy, Paste ...) to be typed into the focused
+/// app. Only the installed top bar, by the kernel's word (pidfd-pinned peer, never argv or an app id); a top bar left
+/// running across an upgrade reads " (deleted)" and is the same program.
+pub fn is_the_top_bar(stream: &UnixStream) -> bool {
+    let Ok(peer) = sankasi_caller_identity::CallerIdentity::of(stream) else { return false; };
+    if peer.euid != unsafe { libc::geteuid() } { return false; }
+    let Ok(exe) = peer.exe() else { return false; };
+    let Ok(meta) = peer.exe_metadata() else { return false; };
+    top_bar_path(&exe) && is_root_owned_non_writable_meta(&meta)
 }
 
+fn top_bar_path(exe: &Path) -> bool {
+    let Some(s) = exe.to_str() else { return false };
+    let s = s.strip_suffix(" (deleted)").unwrap_or(s);
+    matches!(s, "/usr/bin/sankasi-top-bar" | "/usr/libexec/sankasi/sankasi-top-bar")
+}
+
+/// Settings may manage displays without acquiring layer-shell privileges.
+/// Resolve the executable from peer credentials, never from the client's app id.
+/// BL9773: CallerIdentity (pidfd-pinned) like the capture portal, and the same upgrade rule: a Settings left running across a
+/// package upgrade reads "<path> (deleted)" and keeps display control; ownership is judged on the running inode.
+pub fn is_trusted_output_client(stream: &UnixStream) -> bool {
+    let Ok(peer) = sankasi_caller_identity::CallerIdentity::of(stream) else { return false; };
+    if peer.euid != unsafe { libc::geteuid() } { return false; }
+    let Ok(exe) = peer.exe() else { return false; };
+    let Ok(meta) = peer.exe_metadata() else { return false; };
+    output_client_path(&exe) && is_root_owned_non_writable_meta(&meta)
+}
+
+/// The executable link names installed Settings (a " (deleted)" suffix after an upgrade is the same program).
 fn output_client_path(exe: &Path) -> bool {
-    matches!(exe.to_str(), Some("/usr/bin/sankasi-settings" |
-        "/usr/libexec/sankasi/sankasi-settings")) && is_root_owned_non_writable(exe)
+    let Some(s) = exe.to_str() else { return false };
+    let s = s.strip_suffix(" (deleted)").unwrap_or(s);
+    matches!(s, "/usr/bin/sankasi-settings" | "/usr/libexec/sankasi/sankasi-settings")
 }
 
 /// BL1337 diagnostic screenshot tools. This is capture eligibility only:
@@ -89,8 +114,23 @@ pub fn is_trusted_capture_portal(stream: &UnixStream) -> bool {
     let Ok(peer) = sankasi_caller_identity::CallerIdentity::of(stream) else { return false; };
     if peer.euid != unsafe { libc::geteuid() } { return false; }
     let Ok(exe) = peer.exe() else { return false; };
-    matches!(exe.to_str(), Some("/usr/bin/xdg-desktop-portal-sankasi" | "/usr/libexec/sankasi/xdg-desktop-portal-sankasi"))
-        && is_root_owned_non_writable(&exe)
+    let Ok(meta) = peer.exe_metadata() else { return false; };
+    capture_portal_path(&exe) && is_root_owned_non_writable_meta(&meta)
+}
+
+/// BL9773: the portal's `/proc/<pid>/exe` link names an installed portal path. After a package upgrade replaces the binary
+/// under the running portal, the link reads "<path> (deleted)": that process still runs the root-installed program that was
+/// at the path (only root can put a file there), so it stays trusted. Before this, every portal upgrade left screen sharing
+/// answering "use the desktop portal" until the portal was restarted. Ownership is checked on the running inode.
+fn capture_portal_path(exe: &Path) -> bool {
+    let Some(s) = exe.to_str() else { return false };
+    let s = s.strip_suffix(" (deleted)").unwrap_or(s);
+    matches!(s, "/usr/bin/xdg-desktop-portal-sankasi" | "/usr/libexec/sankasi/xdg-desktop-portal-sankasi")
+}
+
+fn is_root_owned_non_writable_meta(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.is_file() && meta.uid() == 0 && meta.mode() & 0o022 == 0
 }
 
 fn peer_pid(stream: &UnixStream) -> Option<i32> {
@@ -156,6 +196,7 @@ fn is_in_allowlist(basename: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
 
     #[test]
     fn bl501_output_permission_rejects_uninstalled_and_spoofed_settings() {
@@ -166,6 +207,17 @@ mod tests {
         assert!(!output_client_path(Path::new("/usr/bin/../tmp/sankasi-settings")));
         let (peer, _other) = UnixStream::pair().unwrap();
         assert!(!is_trusted_output_client(&peer), "a test binary cannot gain output control by its app id");
+    }
+
+    /// BL9773: Settings left running across an upgrade keeps display control; lookalikes do not gain it.
+    #[test]
+    fn bl9773_output_client_path_survives_an_upgrade_and_rejects_lookalikes() {
+        for ok in ["/usr/bin/sankasi-settings", "/usr/bin/sankasi-settings (deleted)", "/usr/libexec/sankasi/sankasi-settings (deleted)"] {
+            assert!(output_client_path(Path::new(ok)), "{ok}");
+        }
+        for bad in ["/tmp/sankasi-settings (deleted)", "/usr/bin/sankasi-settings.dpkg-new", "/usr/bin/sankasi-settings (deleted) (deleted)", "/usr/bin/sankasi-settingsx"] {
+            assert!(!output_client_path(Path::new(bad)), "{bad}");
+        }
     }
 
     #[test]
@@ -185,6 +237,33 @@ mod tests {
         assert!(is_under_libexec(Path::new("/usr/libexec/sankasi/sankasi-lock")));
         assert!(!is_under_libexec(Path::new("/usr/bin/sankasi-top-bar")));
         assert!(!is_under_libexec(Path::new("/tmp/evil")));
+    }
+
+    /// BL9773: a portal whose binary a package upgrade replaced keeps its trust; nothing else gains it.
+    #[test]
+    fn bl9773_capture_portal_path_survives_an_upgrade_and_rejects_lookalikes() {
+        for ok in ["/usr/bin/xdg-desktop-portal-sankasi", "/usr/bin/xdg-desktop-portal-sankasi (deleted)", "/usr/libexec/sankasi/xdg-desktop-portal-sankasi (deleted)"] {
+            assert!(capture_portal_path(Path::new(ok)), "{ok}");
+        }
+        for bad in ["/tmp/xdg-desktop-portal-sankasi", "/usr/bin/xdg-desktop-portal-sankasi.new", "/usr/bin/xdg-desktop-portal-sankasi (deleted) (deleted)", "/home/u/usr/bin/xdg-desktop-portal-sankasi (deleted)", "/usr/bin/xdg-desktop-portal-gtk"] {
+            assert!(!capture_portal_path(Path::new(bad)), "{bad}");
+        }
+    }
+
+    /// BL9773: ownership is judged on the running inode; a user-owned file (any file this test can create) never passes.
+    #[test]
+    fn bl9773_running_inode_must_be_root_owned_and_not_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("x");
+        std::fs::write(&f, b"x").unwrap();
+        let meta = std::fs::metadata(&f).unwrap();
+        // SAFETY: geteuid has no preconditions
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!is_root_owned_non_writable_meta(&meta));
+        }
+        if let Ok(m) = std::fs::metadata("/bin/sh") {
+            assert_eq!(is_root_owned_non_writable_meta(&m), m.uid() == 0 && m.mode() & 0o022 == 0);
+        }
     }
 
     #[test]

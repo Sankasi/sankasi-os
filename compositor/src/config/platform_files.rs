@@ -439,6 +439,9 @@ pub struct DesktopConfig {
     /// Tap the touchpad to click. Default true.
     #[serde(default = "default_true")]
     pub tap_to_click: bool,
+    /// BL9798: the macOS trackpad gestures, each on or off (Settings > Trackpad).
+    #[serde(default)]
+    pub trackpad_gestures: TrackpadGestures,
     /// No frosted glass (blur) behind translucent panels and overlays. Default false.
     #[serde(default)]
     pub reduce_transparency: bool,
@@ -1035,6 +1038,60 @@ fn default_lid_close() -> String {
     "suspend".into()
 }
 
+/// BL9798 (design review 14 Dec: "for touchpad all macos gestures should be implemented"): the trackpad gestures, each on or off,
+/// as macOS's Trackpad settings have them. All on but three-finger drag (off on macOS too: it takes the three-finger swipes'
+/// place).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TrackpadGestures {
+    /// Two-finger swipe left or right: back and forward between pages (XF86Back / XF86Forward to the app).
+    pub swipe_between_pages: bool,
+    /// Two-finger swipe left from the trackpad's right edge: Notification Centre.
+    pub notification_centre: bool,
+    /// Three- or four-finger swipe left or right: between Spaces (workspaces, full-screen apps).
+    pub swipe_between_spaces: bool,
+    /// Three- or four-finger swipe up: Mission Control (the overview).
+    pub mission_control: bool,
+    /// Three- or four-finger swipe down: App Exposé (the overview of the app in front).
+    pub app_expose: bool,
+    /// Pinch with thumb and three fingers: Launchpad (the launcher).
+    pub launchpad: bool,
+    /// Spread with thumb and three fingers: Show Desktop.
+    pub show_desktop: bool,
+    /// Two-finger pinch: zoom in or out (also X11 apps, as Ctrl + wheel).
+    pub pinch_zoom: bool,
+    /// Two-finger double-tap: smart zoom.
+    pub smart_zoom: bool,
+    /// Two-finger rotate (to the apps that take it).
+    pub rotate: bool,
+    /// Two-finger tap: secondary click.
+    pub secondary_click: bool,
+    /// Three-finger tap: Look Up.
+    pub look_up: bool,
+    /// Drag with three fingers (libinput's three-finger drag; the three-finger swipes then need four).
+    pub three_finger_drag: bool,
+}
+
+impl Default for TrackpadGestures {
+    fn default() -> Self {
+        Self {
+            swipe_between_pages: true,
+            notification_centre: true,
+            swipe_between_spaces: true,
+            mission_control: true,
+            app_expose: true,
+            launchpad: true,
+            show_desktop: true,
+            pinch_zoom: true,
+            smart_zoom: true,
+            rotate: true,
+            secondary_click: true,
+            look_up: true,
+            three_finger_drag: false,
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -1117,6 +1174,7 @@ impl Default for DesktopConfig {
             pointer_speed: default_pointer_speed(),
             natural_scroll: false,
             tap_to_click: true,
+            trackpad_gestures: TrackpadGestures::default(),
             reduce_transparency: false,
             window_glass_mode: default_window_glass_mode(),
             allow_user_screencopy: false,

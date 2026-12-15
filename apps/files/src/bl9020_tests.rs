@@ -82,7 +82,7 @@ fn bl9020_the_view_mode_control_is_a_capsule() {
         let _ = d;
         let mut buf = Renderer::new(w, 60);
         buf.clear(theme.bg);
-        toolbar.draw_with(&mut buf, &theme, &mut FontCache::new(13.0), 0, 0, w, "/tmp", "", crate::toolbar::NavState::all_enabled(), false, false, "Name");
+        toolbar.draw_with(&mut buf, &theme, &mut FontCache::new(13.0), 0, 0, w, "/tmp", "", crate::toolbar::NavState::all_enabled(), false, false, "Name", false);
         let hit = crate::controls::all().into_iter().find(|h| matches!(h.act, crate::controls::Act::SetView(_))).expect("the view-mode control is registered");
         let (px, top) = (l.modes.0, (hit.y + hit.h / 2) - 14); // the pill is 28 px tall, centred on its hit rect
         let at = |x: i32, y: i32| u32_to_rgb(buf.pixels()[y as usize * w as usize + x as usize]);

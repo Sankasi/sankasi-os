@@ -960,6 +960,8 @@ exit 0
 POSTRM
 chmod 755 "$STG/DEBIAN/postrm"
 
+# BL9768: per-board hardware support (ROG Flow Z13 GZ302EA internal mic profile + udev rule)
+bash "$IMAGE_DIR/hardware/install-hardware-support.sh" "$STG"
 install_lintian_docs "$STG" "sankasi-desktop"
 mkdir -p "$STG/usr/share/lintian/overrides"
 cat > "$STG/usr/share/lintian/overrides/sankasi-desktop" <<'OVR'
@@ -1568,6 +1570,7 @@ package_app sankasi-photos sankasi-photos apps/photos/sankasi-photos.desktop gra
 package_app sankasi-image-viewer sankasi-image-viewer apps/image-viewer/sankasi-image-viewer.desktop graphics
 package_app sankasi-music sankasi-music crates/sankasi-music/sankasi-music.desktop sound sankasi-music
 package_app sankasi-crash-dialog sankasi-crash-dialog apps/crash-dialog/sankasi-crash-dialog.desktop utils
+package_app sankasi-keyboard sankasi-keyboard apps/sankasi-keyboard/sankasi-keyboard.desktop utils
 
 # ---------------------------------------------------------------------------
 # 8. sankasi-core — metapackage depending on all components
@@ -1841,7 +1844,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
-Depends: sankasi-core (= $VERSION), sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), xdg-desktop-portal-sankasi (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), wpasupplicant, sankasi-text (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), sankasi-calendar (= $VERSION), sankasi-clock (= $VERSION), sankasi-weather (= $VERSION), sankasi-system-monitor (= $VERSION), sankasi-camera (= $VERSION), sankasi-maps (= $VERSION), sankasi-photos (= $VERSION), sankasi-image-viewer (= $VERSION), sankasi-music (= $VERSION), sankasi-crash-dialog (= $VERSION)
+Depends: sankasi-core (= $VERSION), sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), xdg-desktop-portal-sankasi (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), wpasupplicant, sankasi-text (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), sankasi-calendar (= $VERSION), sankasi-clock (= $VERSION), sankasi-weather (= $VERSION), sankasi-system-monitor (= $VERSION), sankasi-camera (= $VERSION), sankasi-maps (= $VERSION), sankasi-photos (= $VERSION), sankasi-image-viewer (= $VERSION), sankasi-music (= $VERSION), sankasi-crash-dialog (= $VERSION), sankasi-keyboard (= $VERSION)
 Recommends: sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), firefox-esr, xterm, x11-apps, firmware-iwlwifi, firmware-realtek, firmware-atheros, firmware-misc-nonfree, firmware-intel-sound, firmware-sof-signed
 Section: metapackages
 Priority: optional

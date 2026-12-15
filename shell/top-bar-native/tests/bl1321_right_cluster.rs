@@ -10,7 +10,7 @@ use tiny_skia::{Pixmap, PixmapPaint, Transform};
 fn right(element: &Element) -> bool {
     !matches!(
         element,
-        Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle { .. }
+        Element::AppGrid | Element::AppIcon { .. } | Element::CentreTitle { .. }
     )
 }
 fn trays(n: usize) -> Vec<Element> {
@@ -169,8 +169,9 @@ fn bl1321_real_clock_and_status_ink_never_overlap_at_3840_scale_two() {
                                 1.0,
                                 scale,
                             );
+                            // BL9654: ac_online added to battery_label signature; defaults to false in existing tests.
                             if let Some(label) = sankasi_top_bar_native::bar::battery_label(
-                                *battery, *charging, *percent,
+                                *battery, *charging, false, *percent,
                             ) {
                                 let buf = text.shape_line(&label);
                                 text.draw_buffer_scaled(

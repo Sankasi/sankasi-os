@@ -225,6 +225,14 @@ struct FakePwState {
     test_sound_error: Option<String>,
     /// the microphone's volume once something set it
     input_volume: Option<u8>,
+    /// BL9615: which input device the last input-volume write targeted.
+    input_volume_target: Option<String>,
+    /// BL9615: hold set-default requests until `acknowledge_default` — models a
+    /// session manager that has not confirmed the selection yet.
+    defer_default: bool,
+    deferred_default: Option<String>,
+    /// BL9615: fail the next set-default request with this reason (as wpctl would).
+    fail_default: Option<String>,
     /// BL452: per-app volume streams (mutable in fake for set_app_volume tests).
     app_volumes: Vec<AppVolume>,
     /// BL1834: which sink each stream is linked to (a stream not here follows the default output).
@@ -348,6 +356,10 @@ impl FakePipeWire {
                 test_sound_played: false,
             test_sound_error: None,
                 input_volume: None,
+                input_volume_target: None,
+                defer_default: false,
+                deferred_default: None,
+                fail_default: None,
                 app_sinks: std::collections::HashMap::new(),
                 next_stream: 103,
                 app_volumes: vec![
@@ -385,7 +397,47 @@ impl FakePipeWire {
     pub fn set_input_volume(&self, percent: u8) -> Result<(), SoundError> {
         let mut s = self.state.lock().unwrap();
         s.input_volume = Some(percent.min(100));
+        s.input_volume_target = Some(s.default_input.clone());
         Ok(())
+    }
+
+    /// BL9615: set a specific input device's volume. The pane binds the Input
+    /// Volume control to the acknowledged default's id, so the write lands on
+    /// the device the marker shows even if the default moves meanwhile.
+    pub fn set_input_volume_for(&self, id: &str, percent: u8) -> Result<(), SoundError> {
+        let mut s = self.state.lock().unwrap();
+        if !s.inputs.iter().any(|d| d.id == id) {
+            return Err(SoundError::DeviceNotFound);
+        }
+        s.input_volume = Some(percent.min(100));
+        s.input_volume_target = Some(id.to_string());
+        Ok(())
+    }
+
+    /// BL9615: which device the last input-volume write targeted.
+    pub fn input_volume_target(&self) -> Option<String> {
+        self.state.lock().unwrap().input_volume_target.clone()
+    }
+
+    /// BL9615: hold set-default requests (the session manager has not confirmed
+    /// them yet) until `acknowledge_default`.
+    pub fn defer_default(&self, on: bool) {
+        self.state.lock().unwrap().defer_default = on;
+    }
+
+    /// BL9615: fail the next set-default request with this reason, as a wpctl
+    /// refusal (polkit, a gone node) would.
+    pub fn fail_next_default(&self, reason: &str) {
+        self.state.lock().unwrap().fail_default = Some(reason.into());
+    }
+
+    /// BL9615: apply the held set-default request, as the session manager's
+    /// confirmation would.
+    pub fn acknowledge_default(&self) {
+        let mut s = self.state.lock().unwrap();
+        if let Some(id) = s.deferred_default.take() {
+            Self::apply_default(&mut s, &id);
+        }
     }
 
     pub fn toggle_mute(&self) -> Result<bool, SoundError> {
@@ -396,23 +448,35 @@ impl FakePipeWire {
 
     pub fn set_default_device(&self, id: &str) -> Result<(), SoundError> {
         let mut s = self.state.lock().unwrap();
+        if !s.outputs.iter().any(|d| d.id == id) && !s.inputs.iter().any(|d| d.id == id) {
+            return Err(SoundError::DeviceNotFound);
+        }
+        if let Some(reason) = s.fail_default.take() {
+            return Err(SoundError::Other(reason));
+        }
+        // BL9615: a deferred backend accepts the request without applying it yet.
+        if s.defer_default {
+            s.deferred_default = Some(id.to_string());
+            return Ok(());
+        }
+        Self::apply_default(&mut s, id);
+        Ok(())
+    }
+
+    fn apply_default(s: &mut FakePwState, id: &str) {
         // Check outputs first.
         if s.outputs.iter().any(|d| d.id == id) {
             for dev in &mut s.outputs {
                 dev.is_default = dev.id == id;
             }
             s.default_output = id.to_string();
-            return Ok(());
-        }
-        // Then inputs.
-        if s.inputs.iter().any(|d| d.id == id) {
+        } else if s.inputs.iter().any(|d| d.id == id) {
+            // Then inputs.
             for dev in &mut s.inputs {
                 dev.is_default = dev.id == id;
             }
             s.default_input = id.to_string();
-            return Ok(());
         }
-        Err(SoundError::DeviceNotFound)
     }
 
     pub fn play_test_sound(&self) -> Result<(), SoundError> {
@@ -503,6 +567,21 @@ pub fn set_input_volume(percent: u8) -> Result<(), SoundError> {
     }
     let out = crate::service_cli::command("wpctl")
         .args(["set-volume", "@DEFAULT_AUDIO_SOURCE@", &format!("{}%", percent.min(100))])
+        .output()
+        .map_err(|e| SoundError::WpctlUnavailable(e.to_string()))?;
+    if out.status.success() { Ok(()) } else { Err(wpctl_error(&out, "set-volume")) }
+}
+
+/// BL9615: set a specific input device's volume (`wpctl set-volume <id>`). The
+/// pane's Input Volume control is bound to the acknowledged default source's
+/// id, so the write always lands on the device the selection marker shows —
+/// never on a device the person clicked but the audio service has not confirmed.
+pub fn set_input_volume_for(id: &str, percent: u8) -> Result<(), SoundError> {
+    if let Some(r) = FAKE_PW.with(|f| f.borrow().as_ref().map(|pw| pw.set_input_volume_for(id, percent))) {
+        return r;
+    }
+    let out = crate::service_cli::command("wpctl")
+        .args(["set-volume", id, &format!("{}%", percent.min(100))])
         .output()
         .map_err(|e| SoundError::WpctlUnavailable(e.to_string()))?;
     if out.status.success() { Ok(()) } else { Err(wpctl_error(&out, "set-volume")) }
@@ -1243,10 +1322,30 @@ mod tests {
         remove_fake();
         let result = toggle_mute();
         match result {
-            Ok(_) => {} // wpctl is available; fine.
-            Err(SoundError::WpctlUnavailable(_)) => {} // expected in headless.
-            Err(e) => panic!("unexpected error: {}", e),
+            Ok(_) => {} // a test-provided wpctl; fine.
+            // BL9770: a test's wpctl cannot reach the session's PipeWire (it toggled the owner's real speaker), so this
+            // is a clear error now: headless or unreachable alike
+            Err(e) => assert!(!e.to_string().is_empty(), "the error says what went wrong"),
         }
+    }
+
+    /// BL9770: without a fake, a Sound test's wpctl never reaches the session's PipeWire. `toggle_mute_does_not_panic_without_fake`
+    /// used to toggle the owner's real speaker once per `cargo test` (left MUTED) and `set_volume_does_not_panic_without_fake`
+    /// set it to 50 %. The session's volume and mute are the same before and after them.
+    #[test]
+    fn bl9770_sound_tests_never_change_the_session_sink() {
+        remove_fake();
+        let out = crate::service_cli::command("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output();
+        if let Ok(o) = out {
+            assert!(!o.status.success(), "a test's wpctl must not reach the session's PipeWire: {}", String::from_utf8_lossy(&o.stdout));
+        }
+        let real = || std::process::Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().ok()
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let before = real();
+        let _ = set_volume(50);
+        let _ = toggle_mute();
+        let _ = set_input_volume(10);
+        assert_eq!(real(), before, "the session's sink is untouched");
     }
 
     /// When no fake is installed, play_test_sound either succeeds or returns

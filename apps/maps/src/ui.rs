@@ -638,6 +638,20 @@ impl MapsUi {
     }
 
     fn draw_map(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
+        // BL5445 (astra28/maps-viewport-card): map viewport is a frosted card
+        // per card-glass.md §3.2 — blur 28/24, tint 0.42/0.48, radius 12 px.
+        // Tiles render on top of the frosted backing so the viewport reads as
+        // a distinct card rather than a flat canvas.
+        let card_r: u32 = 12;
+        let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
+        let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
+        let tint_color = tok(theme, "panel");
+        glass::soft_shadow(buf, 0, 0, w as u32, h as u32, card_r);
+        glass::blend_rounded(buf, 0, 0, w as u32, h as u32, card_r, tint_color, tint_alpha);
+        glass::rim_light(buf, 0, 0, w, h, card_r as f32, rim_alpha);
+        let edge_alpha = if theme.dark { 0.10_f32 } else { 0.14 };
+        let edge_color = glass::mix(tint_color, tok(theme, "border"), edge_alpha);
+        glass::uniform_rim(buf, 0, 0, w as u32, h as u32, card_r, edge_color, 1.0);
         let base = tok(theme, "surface");
         fill(buf, (0, 0, w, h), base);
         // BL4440: no invented map: a stand-in source has no real places, so the window says so (draw_no_map) instead of drawing it
@@ -820,23 +834,15 @@ impl MapsUi {
 
     fn draw_zoom(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, lift: i32, items: &mut Vec<FocusItem>) {
         let (plus, minus) = zoom_rects(w, h, lift);
-        // BL5549 (astra29/maps-viewport-glass): zoom controls use flat glass
-        // capsule per card-glass §3.2 — soft shadow, translucent fill blended
-        // with panel token, and 1 px rim highlight at card-glass rim_light α.
-        // Replaces opaque stroke+fill buttons that looked detached from the
-        // frosted viewport card.
-        let card_r: u32 = 10;
-        let tint_alpha = if theme.dark { 0.42_f32 } else { 0.48 };
-        let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
-        let tint_color = tok(theme, "panel");
+        // BL5445 (astra28/maps-viewport-card): zoom controls overlay remains
+        // flat per card-glass.md §3.2 — they float above the frosted viewport
+        // card as simple surface-filled buttons, not frosted capsules.
+        let card_r: u32 = 12;
+        let surface = tok(theme, "surface");
         for (id, r, label, name) in [("zoom:in", plus, "+", "Zoom in"), ("zoom:out", minus, "\u{2212}", "Zoom out")] {
-            // Soft ambient shadow beneath the glass capsule.
-            glass::soft_shadow(buf, r.0, r.1, r.2 as u32, r.3 as u32, card_r);
-            // Glass fill: blend_rounded with card-glass tint alpha.
-            glass::blend_rounded(buf, r.0, r.1, r.2 as u32, r.3 as u32, card_r, tint_color, tint_alpha);
-            // Rim highlight: 1 px inner light bar along top edge.
-            glass::rim_light(buf, r.0, r.1, r.2, r.3, card_r as f32, rim_alpha);
-            // Pressed/hover state on top of glass.
+            // Flat surface fill — no frost, no shadow, no rim.
+            aa_round_rect_a(buf, r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32, card_r as f32, surface, 1.0);
+            // Pressed/hover state on top of flat surface.
             if self.pressed.as_deref() == Some(id) {
                 rrect_a(buf, (r.0 + 1, r.1 + 1, r.2 - 2, r.3 - 2), 9.0, tok(theme, "selected"), 0.3);
             } else if self.hover_level(id) > 0.0 {
@@ -861,7 +867,9 @@ impl MapsUi {
         let slide_x = (-sidebar_w as f64 * (1.0 - p)).round() as i32;
         let panel = (gutter + slide_x, margin_top, sidebar_w, panel_h);
         // Card-glass material: soft shadow, translucent fill, rim highlight.
-        let card_r: u32 = 16;
+        // BL5263 (astra27/maps-glass): search results sidebar card radius 12 px
+        // (was 16 in BL5549) per spec — consistent with viewport and detail cards.
+        let card_r: u32 = 12;
         let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
         let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
         let tint_color = tok(theme, "panel");
@@ -1301,7 +1309,9 @@ impl MapsUi {
         let card_h: i32 = 160;
         let card_x = w - MARGIN - card_w;
         let card_y = MARGIN + 52; // below search field row
-        let card_r: u32 = 16;
+        // BL5263 (astra27/maps-glass): place detail card radius 12 px (was 16 in
+        // BL5549) per spec — consistent with viewport and sidebar cards.
+        let card_r: u32 = 12;
         // Card-glass material tokens per §3.2.
         let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
         let rim_alpha = 0.14_f32; // e2 elevation rim per spec
@@ -1858,10 +1868,11 @@ mod bl4416_glass_tests {
 mod bl5549_tests {
     use super::*;
 
-    /// BL5549: zoom controls use glass::soft_shadow, glass::blend_rounded,
-    /// and glass::rim_light for flat glass capsule per card-glass §3.2.
+    /// BL5445 (supersedes BL5549 for zoom): zoom controls overlay remains
+    /// flat per card-glass.md §3.2 — no frost, no shadow, no rim. They float
+    /// above the frosted viewport card as simple surface-filled buttons.
     #[test]
-    fn bl5549_zoom_controls_use_glass_capsule() {
+    fn bl5445_zoom_controls_are_flat_not_frosted() {
         let src = include_str!("ui.rs");
         let draw_zoom_start = src.find("fn draw_zoom").expect("draw_zoom must exist");
         let after = &src[draw_zoom_start..];
@@ -1873,12 +1884,16 @@ mod bl5549_tests {
         }
         assert!(fn_end > 0, "draw_zoom function body must have matching braces");
         let fn_body = &after[..fn_end];
-        assert!(fn_body.contains("glass::soft_shadow"),
-            "BL5549: zoom controls must use glass::soft_shadow for card-glass capsule");
-        assert!(fn_body.contains("glass::blend_rounded"),
-            "BL5549: zoom controls must use glass::blend_rounded for card-glass fill");
-        assert!(fn_body.contains("glass::rim_light"),
-            "BL5549: zoom controls must use glass::rim_light for card-glass rim highlight");
+        // BL5445: zoom must NOT use glass frost helpers.
+        assert!(!fn_body.contains("glass::soft_shadow"),
+            "BL5445: zoom controls must NOT use glass::soft_shadow (flat overlay)");
+        assert!(!fn_body.contains("glass::blend_rounded"),
+            "BL5445: zoom controls must NOT use glass::blend_rounded (flat overlay)");
+        assert!(!fn_body.contains("glass::rim_light"),
+            "BL5445: zoom controls must NOT use glass::rim_light (flat overlay)");
+        // BL5445: zoom must use flat surface fill.
+        assert!(fn_body.contains("BL5445") && fn_body.contains("flat"),
+            "BL5445: draw_zoom must document flat overlay treatment");
     }
 
     /// BL5549: search results sidebar uses card-glass material with 8px
@@ -1991,5 +2006,132 @@ mod bl9329_tests {
             .expect("BL9329: present_glass must exist in app.rs");
         assert!(sidebar_pos < present_pos,
             "BL9329: MATERIAL_SIDEBAR must be declared before present_glass");
+    }
+}
+
+// ── BL5263 (astra27/maps-glass): all cards use radius 12 px ───────────────────
+
+#[cfg(test)]
+mod bl5263_tests {
+    /// BL5263: search results sidebar card uses radius 12 px (was 16 in BL5549).
+    #[test]
+    fn bl5263_sidebar_card_radius_is_12() {
+        let src = include_str!("ui.rs");
+        let sheet_section = src.split("fn draw_sheet")
+            .nth(1).expect("draw_sheet must exist");
+        let body = sheet_section.split("fn draw_results").next().unwrap_or(sheet_section);
+        assert!(body.contains("let card_r: u32 = 12;"),
+            "BL5263: sidebar card radius must be 12 px");
+        assert!(!body.contains("let card_r: u32 = 16;"),
+            "BL5263: sidebar card must not use old 16 px radius");
+    }
+
+    /// BL5263: place detail overlay card uses radius 12 px (was 16 in BL5549).
+    #[test]
+    fn bl5263_detail_card_radius_is_12() {
+        let src = include_str!("ui.rs");
+        let detail_section = src.split("fn draw_detail")
+            .nth(1).expect("draw_detail must exist");
+        let body = detail_section.split("fn draw_toast").next().unwrap_or(detail_section);
+        assert!(body.contains("let card_r: u32 = 12;"),
+            "BL5263: detail card radius must be 12 px");
+        assert!(!body.contains("let card_r: u32 = 16;"),
+            "BL5263: detail card must not use old 16 px radius");
+    }
+
+    /// BL5263: zoom controls overlay uses radius 12 px (was 10 in BL5549).
+    #[test]
+    fn bl5263_zoom_controls_radius_is_12() {
+        let src = include_str!("ui.rs");
+        let zoom_section = src.split("fn draw_zoom")
+            .nth(1).expect("draw_zoom must exist");
+        let body = zoom_section.split("fn draw_sheet").next().unwrap_or(zoom_section);
+        assert!(body.contains("let card_r: u32 = 12;"),
+            "BL5263: zoom controls radius must be 12 px");
+        assert!(!body.contains("let card_r: u32 = 10;"),
+            "BL5263: zoom controls must not use old 10 px radius");
+    }
+
+    /// BL5263: search field capsule already uses radius 12 px (unchanged from BL9329).
+    #[test]
+    fn bl5263_search_capsule_radius_is_12() {
+        let src = include_str!("ui.rs");
+        let search_section = src.split("fn draw_search")
+            .nth(1).expect("draw_search must exist");
+        let body = search_section.split("fn draw_zoom").next().unwrap_or(search_section);
+        assert!(body.contains("let card_r: u32 = 12;"),
+            "BL5263: search capsule radius must be 12 px");
+    }
+
+    /// BL5263: all four glass elements (search, sidebar, detail, zoom) use
+    /// consistent radius 12 px — verified by counting occurrences in source.
+    #[test]
+    fn bl5263_all_cards_consistent_12px_radius() {
+        let src = include_str!("ui.rs");
+        // Count "let card_r: u32 = 12;" in draw functions (not in tests).
+        let draw_section = src.split("#[cfg(test)]").next().unwrap_or(src);
+        let count_12 = draw_section.matches("let card_r: u32 = 12;").count();
+        assert!(count_12 >= 4,
+            "BL5263: at least 4 glass elements must use radius 12 px (found {})", count_12);
+        // Verify no stale radii remain in draw functions.
+        assert!(!draw_section.contains("let card_r: u32 = 16;"),
+            "BL5263: no card should use old 16 px radius in draw functions");
+        assert!(!draw_section.contains("let card_r: u32 = 10;"),
+            "BL5263: no card should use old 10 px radius in draw functions");
+    }
+}
+
+// BL5445 (astra28/maps-viewport-card): map viewport is a frosted card per
+// card-glass.md §3.2; zoom controls overlay remains flat.
+#[cfg(test)]
+mod bl5445_tests {
+    /// BL5445: draw_map renders a frosted card backing (glass::blend_rounded,
+    /// glass::soft_shadow, glass::rim_light) before drawing tiles so the
+    /// viewport reads as a distinct card rather than a flat canvas.
+    #[test]
+    fn bl5445_viewport_uses_frosted_card_backing() {
+        let src = include_str!("ui.rs");
+        let draw_map_start = src.find("fn draw_map").expect("draw_map must exist");
+        let after = &src[draw_map_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_map function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("BL5445"),
+            "BL5445: draw_map must document frosted card treatment");
+        assert!(fn_body.contains("glass::blend_rounded"),
+            "BL5445: viewport must use glass::blend_rounded for frosted card fill");
+        assert!(fn_body.contains("glass::soft_shadow"),
+            "BL5445: viewport must use glass::soft_shadow for card elevation");
+        assert!(fn_body.contains("glass::rim_light"),
+            "BL5445: viewport must use glass::rim_light for card rim highlight");
+        assert!(fn_body.contains("glass::uniform_rim"),
+            "BL5445: viewport must use glass::uniform_rim for edge definition");
+    }
+
+    /// BL5445: search results sidebar and place detail already have frosted
+    /// card treatment — verified by checking their draw functions still use
+    /// glass helpers with correct tint values.
+    #[test]
+    fn bl5445_sidebar_and_detail_remain_frosted() {
+        let src = include_str!("ui.rs");
+        // Sidebar (draw_sheet) must still use glass helpers.
+        let sheet_start = src.find("fn draw_sheet").expect("draw_sheet must exist");
+        let sheet_after = &src[sheet_start..];
+        let sheet_body_end = sheet_after.find("\n    fn ").unwrap_or(sheet_after.len());
+        let sheet_body = &sheet_after[..sheet_body_end];
+        assert!(sheet_body.contains("glass::blend_rounded"),
+            "BL5445: sidebar must retain glass::blend_rounded");
+        // Detail (draw_detail) must still use glass helpers.
+        let detail_start = src.find("fn draw_detail").expect("draw_detail must exist");
+        let detail_after = &src[detail_start..];
+        let detail_body_end = detail_after.find("\n    fn ").unwrap_or(detail_after.len());
+        let detail_body = &detail_after[..detail_body_end];
+        assert!(detail_body.contains("glass::blend_rounded"),
+            "BL5445: detail card must retain glass::blend_rounded");
     }
 }

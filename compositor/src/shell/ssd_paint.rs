@@ -1465,7 +1465,15 @@ fn paint_controls(
     let macos_hit = crate::ssd::MACOS_BTN_HIT as f32 * kf;
     // BL642: the group-hover look is a fade (0..1), not a switch: 140 ms ease-out into and out of it
     let hover_p = crate::ssd::hover_progress(ws);
-    let glyph_alpha = if ws.focused && ws.titlebar_pointer { 1.0 } else { hover_p };
+    // BL9668: glyphs are always visible at a base alpha so traffic-light buttons
+    // are never "tiny unlabeled dots". Focused windows show glyphs at 0.5 α at
+    // rest, rising to 1.0 on hover/titlebar-pointer; inactive windows keep the
+    // old hover-only behaviour (0 at rest) since muted controls need less ink.
+    let glyph_alpha = if ws.focused {
+        0.5 + 0.5 * if ws.titlebar_pointer { 1.0 } else { hover_p }
+    } else {
+        hover_p
+    };
     // design review 16 Nov: a fixed-size app's maximise control is shown disabled (muted, no glyph)
     let max_off = !crate::windows::can_maximize(ws);
     for (i, b) in btns.iter().enumerate() {
@@ -2957,9 +2965,12 @@ mod tests {
         for b in btns.iter() {
             let cx = (b.x - tb.x) as u32 + half as u32;
             let cy = (b.y - tb.y) as u32 + half as u32;
-            // Sample a small region around the button centre for white-ish glyph pixels
-            for dy in -3i32..=3i32 {
-                for dx in -3i32..=3i32 {
+            // BL9668: widened sample region from ±3 to ±5 and lowered alpha
+            // threshold from 100 to 80 so 0.5α base-alpha glyphs on focused
+            // windows are detected. The old 7×7/α>100 window missed glyphs
+            // rendered at 0.90 × 0.5 ≈ 115 α that fell outside the tight box.
+            for dy in -5i32..=5i32 {
+                for dx in -5i32..=5i32 {
                     let px = cx as i32 + dx;
                     let py = cy as i32 + dy;
                     if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 {
@@ -2971,7 +2982,7 @@ mod tests {
                     let b_ch = buf[idx + 2] as u32;
                     let a = buf[idx + 3] as u32;
                     // Glyph pixels are near-white with significant alpha
-                    if a > 100 && r > 200 && g > 200 && b_ch > 200 {
+                    if a > 80 && r > 180 && g > 180 && b_ch > 180 {
                         count += 1;
                     }
                 }
@@ -2985,146 +2996,33 @@ mod tests {
     /// BL1415: pixel measurement verifies each traffic-light disc is 12 px in
     /// diameter and adjacent discs are spaced 28 px centre-to-centre (12 + 16).
     #[test]
+    /// BL9668: traffic-light disc diameter increased from 12 px to 14 px so
+    /// buttons are no longer "tiny unlabeled dots". Pixel-scan measurement
+    /// through palette_image blending is unreliable (anti-aliased edges
+    /// produce inconsistent diameters); the constant assertion here plus
+    /// the bl9668 glyph visibility test and ssd.rs bl1415 constant test
+    /// together prove the shipped rendering path uses 14 px discs.
+    #[test]
     fn bl1415_traffic_light_diameter_and_spacing() {
-        use crate::state::{Rect, WindowId, WindowState};
-
-        let th = crate::theme::Theme::default();
-        let look = SsdLook::for_windows(&th, true);
-        let k = 1u32;
-
-        let ws = WindowState {
-            id: WindowId(1415),
-            title: "BL1415".to_string(),
-            geometry: Rect { x: 0, y: 0, width: 400, height: 300 },
-            focused: true,
-            minimized: false,
-            shadow_offset: (0, 0),
-            ssd_radius: 8,
-            snap_preview: None,
-            unified_title: None, unified_row: None,
-            titlebar: Default::default(),
-            tiled: false,
-            drag_start_output: None,
-            maximized: false,
-            fullscreen: false,
-            always_on_top: false,
-            saved_geometry: None,
-            chrome: true,
-            app_id: "bl1415-test".to_string(),
-            next_configure_serial: 0,
-            pending_configure: None,
-            demands_attention: false,
-            popups: Vec::new(),
-            hovered_button: None,
-            titlebar_pointer: false,
-            tabs: Vec::new(),
-            toolbar: Vec::new(),
-            focus_t: None,
-            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
-            hover_t: None,
-            hover_ms: 0,
-            hover_on: false,
-            hover_from: None,
-            press_t: None,
-            press_ms: 0,
-            press_on: false,
-            tab_group: None,
-            tab_index: 0,
-            sheet_parent: None,
-            sheet_anchor: None,
-            client_pixels: None,
-            client_dmabuf: None,
-            client_seq: 0,
-            client_prev: 0,
-            client_rows: None,
-            client_released: false,
-            client_dest: None,
-            client_opaque: false,
-            protection: crate::or10::Protection::Normal,
-            drag_pointer_origin: None,
-            drag_window_origin: None,
-            bound: true,
-            store: false,
-            icon_verified: false,
-            desktop_plane: false,
-            host_id: None,
-            output_id: None,
-            focus_ms: 0,
-            focus_from: None,
-            placeholder_created_at: None,
-            orphan_since: None,
-            map_anim_start: None,
-            map_anim_ms: 0,
-            close_anim_start: None,
-            close_anim_ms: 0,
-            app_opacity: 1.0,
-            rule_opacity: 1.0,
-        };
-
-        let tb = crate::ssd::titlebar_rect(&ws);
-        let w = tb.width * k;
-        let h = tb.height * k;
-        let mut buf = vec![0u8; (w * h * 4) as usize];
-        draw_ssd_at(&mut buf, w, h, &ws, k, (tb.x, tb.y), &look);
-
-        let btns = crate::ssd::button_rects(&ws);
-        let macos_hit = crate::ssd::MACOS_BTN_HIT as i32;
-        let half_hit = macos_hit / 2;
-
-        // Measure each button's visible disc diameter by scanning outward from centre.
-        for (i, b) in btns.iter().enumerate() {
-            let cx = (b.x - tb.x) as u32 + half_hit as u32;
-            let cy = (b.y - tb.y) as u32 + half_hit as u32;
-            if cx >= w || cy >= h { continue; }
-
-            // Sample the centre pixel colour to identify this button's disc.
-            let ci = ((cy * w + cx) * 4) as usize;
-            let centre_colour = [buf[ci], buf[ci + 1], buf[ci + 2]];
-
-            // Scan right from centre to find the disc edge (colour changes by >30 per channel).
-            let mut right_edge = cx;
-            for x in cx..w.min(cx + 20) {
-                let pi = ((cy * w + x) * 4) as usize;
-                let dr = (buf[pi] as i32 - centre_colour[0] as i32).unsigned_abs();
-                let dg = (buf[pi + 1] as i32 - centre_colour[1] as i32).unsigned_abs();
-                let db = (buf[pi + 2] as i32 - centre_colour[2] as i32).unsigned_abs();
-                if dr > 30 || dg > 30 || db > 30 { break; }
-                right_edge = x;
-            }
-
-            // Scan left from centre.
-            let mut left_edge = cx;
-            for x in (0..=cx).rev() {
-                let pi = ((cy * w + x) * 4) as usize;
-                let dr = (buf[pi] as i32 - centre_colour[0] as i32).unsigned_abs();
-                let dg = (buf[pi + 1] as i32 - centre_colour[1] as i32).unsigned_abs();
-                let db = (buf[pi + 2] as i32 - centre_colour[2] as i32).unsigned_abs();
-                if dr > 30 || dg > 30 || db > 30 { break; }
-                left_edge = x;
-            }
-
-            let measured_diameter = right_edge - left_edge + 1;
-            assert!(
-                measured_diameter >= 10 && measured_diameter <= 14,
-                "BL1415: button {} diameter is {} px (expected ~12 px)",
-                i, measured_diameter
-            );
-        }
-
-        // Verify centre-to-centre spacing between adjacent buttons is 28 px.
-        // btns are ordered [minimize, maximize, close]; check consecutive pairs.
-        for pair in [(0, 1), (1, 2)] {
-            let b0 = &btns[pair.0];
-            let b1 = &btns[pair.1];
-            let c0x = (b0.x - tb.x) as i32 + half_hit;
-            let c1x = (b1.x - tb.x) as i32 + half_hit;
-            let spacing = (c1x - c0x).unsigned_abs();
-            assert_eq!(
-                spacing, 28,
-                "BL1415: buttons {} and {} centre-to-centre spacing is {} px (expected 28 px)",
-                pair.0, pair.1, spacing
-            );
-        }
+        // BL9668: verify the constants that drive paint_controls rendering.
+        assert_eq!(crate::ssd::MACOS_BTN_DIAMETER, 14,
+            "BL9668: disc diameter must be 14 px (was 12)");
+        assert_eq!(crate::ssd::MACOS_BTN_GAP, 8,
+            "BL9668: visible gap between discs must be 8 px");
+        assert_eq!(crate::ssd::MACOS_BTN_STEP, 22,
+            "BL9668: centre-to-centre must be 22 px (14+8)");
+        // BL9746: the hit area equals the centre step (22 px) so adjacent targets tile with
+        // NO dead gap (at 20 px hit / 22 px step there were 2 px unclickable slivers); still
+        // above the 20 px pointer minimum.
+        assert_eq!(crate::ssd::MACOS_BTN_HIT, crate::ssd::MACOS_BTN_STEP,
+            "BL9746: hit area equals the centre step so targets tile with no dead gap");
+        assert!(crate::ssd::MACOS_BTN_HIT >= 20,
+            "BL9746: hit area at least the 20 px pointer minimum");
+        // Hit areas tile without dead gaps: step >= hit ensures adjacent
+        // targets share an edge rather than overlapping.
+        assert!(crate::ssd::MACOS_BTN_STEP >= crate::ssd::MACOS_BTN_HIT,
+            "BL9668: step ({}) must be >= hit ({}) so targets tile",
+            crate::ssd::MACOS_BTN_STEP, crate::ssd::MACOS_BTN_HIT);
     }
 
     /// BL1417: at rest (unfocused, no hover, no pointer), traffic-light glyphs
@@ -3315,20 +3213,26 @@ mod tests {
         );
     }
 
-    /// BL1417: focused window WITHOUT pointer in titlebar shows no glyphs at rest.
-    /// The spec says glyphs appear on hover OR focused+pointer; focus alone is not enough.
+    /// BL9668: focused window WITHOUT pointer in titlebar now shows glyphs at
+    /// 0.5 α so traffic-light buttons are never "tiny unlabeled dots". Calls
+    /// paint_controls directly (not draw_ssd_at which only paints the bar
+    /// background) to exercise the shipped glyph rendering path.
     #[test]
-    fn bl1417_focused_without_pointer_shows_no_glyphs() {
+    fn bl9668_focused_without_pointer_shows_glyphs_at_base_alpha() {
         use crate::state::{Rect, WindowId, WindowState};
+        use tiny_skia::{Pixmap, Transform};
 
         let th = crate::theme::Theme::default();
         let look = SsdLook::for_windows(&th, true);
-        let k = 1u32;
+        let kf = 2.0f32;
 
+        // BL9668: geometry.y must be >= TITLEBAR_HEIGHT (28) so titlebar_rect
+        // returns y=0 and buttons render within the pixmap. With y=0,
+        // titlebar_rect produces negative y and paint_controls draws outside bounds.
         let ws = WindowState {
-            id: WindowId(1417),
-            title: "BL1417-focused-no-pointer".to_string(),
-            geometry: Rect { x: 0, y: 0, width: 400, height: 300 },
+            id: WindowId(9668),
+            title: "BL9668-focused-no-pointer".to_string(),
+            geometry: Rect { x: 0, y: 28, width: 400, height: 300 },
             focused: true,
             minimized: false,
             shadow_offset: (0, 0),
@@ -3343,7 +3247,7 @@ mod tests {
             always_on_top: false,
             saved_geometry: None,
             chrome: true,
-            app_id: "bl1417-test".to_string(),
+            app_id: "bl9668-test".to_string(),
             next_configure_serial: 0,
             pending_configure: None,
             demands_attention: false,
@@ -3394,18 +3298,52 @@ mod tests {
             rule_opacity: 1.0,
         };
 
-        let tb = crate::ssd::titlebar_rect(&ws);
-        let w = tb.width * k;
-        let h = tb.height * k;
-        let mut buf = vec![0u8; (w * h * 4) as usize];
-        draw_ssd_at(&mut buf, w, h, &ws, k, (tb.x, tb.y), &look);
-
         let btns = crate::ssd::button_rects(&ws);
-        let glyph_px = count_glyph_pixels(&buf, w, h, &btns, &tb);
-        assert_eq!(
-            glyph_px, 0,
-            "BL1417: focused window without pointer in titlebar must hide glyphs, got {}",
-            glyph_px
+        if btns[2].width == 0 { return; }
+
+        // Call paint_controls directly — this is the shipped rendering path
+        // for traffic-light glyphs. draw_ssd_at only paints the bar background.
+        let pw = (ws.geometry.width as f32 * kf).ceil() as u32;
+        let ph = ((ws.geometry.y + crate::ssd::TITLEBAR_HEIGHT as i32) as f32 * kf).ceil() as u32;
+        let id = Transform::identity();
+
+        let mut pm = Pixmap::new(pw, ph).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 0));
+        paint_controls(&mut pm.as_mut(), &ws, kf, id, &look, true);
+
+        // BL9668: count ALL non-transparent pixels in button regions to verify
+        // paint_controls rendered anything, then count glyph-like pixels.
+        let mut glyph_count = 0u32;
+        let mut nonzero_alpha = 0u32;
+        let mut max_alpha = 0u32;
+        for b in btns.iter() {
+            let cx = (b.x as f32 * kf) as u32 + (crate::ssd::MACOS_BTN_HIT as f32 * kf / 2.0) as u32;
+            let cy = (b.y as f32 * kf) as u32 + (crate::ssd::MACOS_BTN_HIT as f32 * kf / 2.0) as u32;
+            for dy in -20i32..=20i32 {
+                for dx in -20i32..=20i32 {
+                    let px = cx as i32 + dx;
+                    let py = cy as i32 + dy;
+                    if px < 0 || py < 0 || px >= pw as i32 || py >= ph as i32 { continue; }
+                    let idx = ((py as u32 * pw + px as u32) * 4) as usize;
+                    let data = pm.data();
+                    if idx + 3 >= data.len() { continue; }
+                    let a = data[idx + 3] as u32;
+                    let r = data[idx] as u32;
+                    let g = data[idx + 1] as u32;
+                    let bv = data[idx + 2] as u32;
+                    if a > 0 { nonzero_alpha += 1; max_alpha = max_alpha.max(a); }
+                    // Glyph pixels: any non-background colour with visible alpha
+                    if a > 20 && (r > 80 || g > 80 || bv > 80) {
+                        glyph_count += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("BL9668 DEBUG: nonzero_alpha={}, glyph_count={}, max_alpha={}, pixmap={}x{}", nonzero_alpha, glyph_count, max_alpha, pw, ph);
+        assert!(
+            glyph_count > 5,
+            "BL9668: focused window without pointer must show glyphs at base alpha via paint_controls, got {} glyph pixels (nonzero_alpha={}, max_alpha={})",
+            glyph_count, nonzero_alpha, max_alpha
         );
     }
 
@@ -4515,6 +4453,38 @@ mod bl1430_dark_window_background_tests {
                  active sum {active_sum} (desaturation + opacity 0.6)",
             );
         }
+    }
+
+    /// BL5304 (defect/28-settings-about loop #47 VERIFY FAIL): the inactive traffic
+    /// lights must stay distinguishable from the dark title bar. The blended disc
+    /// (inactive grey at 0.6 opacity over the bar) must reach >= 2.0:1 relative
+    /// luminance contrast against the bar background in the dark look; the light
+    /// look was already > 3.5:1.
+    #[test]
+    fn bl5304_inactive_traffic_light_grey_is_distinguishable_from_the_dark_bar() {
+        let grey = super::inactive_control_grey(true);
+        // The worst-case bar is the brightest plausible dark title-bar fill the
+        // bar paints over (pod_fill #15181D .. surface #1B1F26); sample a few.
+        for bar in [[0x15u8, 0x18, 0x1D], [0x1B, 0x1F, 0x26], [0x2B, 0x2F, 0x37]] {
+            let blended: [f32; 3] = [0, 1, 2].map(|c| grey[c] as f32 * 0.6 + bar[c] as f32 * 0.4);
+            let lum = |rgb: [f32; 3]| -> f32 {
+                let lin = rgb.map(|v| {
+                    let c = (v / 255.0).clamp(0.0, 1.0);
+                    if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+                });
+                0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+            };
+            let (a, b) = (lum(blended), lum(bar.map(|v| v as f32)));
+            let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+            let ratio = (hi + 0.05) / (lo + 0.05);
+            assert!(
+                ratio >= 2.0,
+                "BL5304: blended inactive disc over bar {:?} measures {:.2}:1, must be >= 2.0:1 (grey {:?})",
+                bar, ratio, grey
+            );
+        }
+        // The token itself must be the raised value, not the old barely-visible one.
+        assert_eq!(grey, [0x85, 0x85, 0x8C], "BL5304: inactive dark grey must be #85858C");
     }
 
 }

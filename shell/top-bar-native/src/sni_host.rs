@@ -134,11 +134,23 @@ async fn run(state: TrayState) -> anyhow::Result<()> {
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
     let mut owners = dbus.receive_name_owner_changed().await?;
     let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.kde.StatusNotifierItem")?.build();
-    let mut item_signals = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
-    let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+    let items_stream = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
+    // BL9778: someone else's watcher announces items coming and going on its own interface
+    let wrule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(WATCHER_NAME)?.build();
+    let watcher_stream = zbus::MessageStream::for_match_rule(wrule, &conn, None).await?;
+    let mut item_signals = futures_util::stream::select(items_stream, watcher_stream);
+    // BL9778: a fallback only; the watcher and the items' signals say when something changed
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
 
     let mut keys: Vec<String> = Vec::new();
+    let mut refresh = true;
     loop {
+        // BL9778: the items are fetched again (icon pixmaps and all) only when something said they changed. Before, every
+        // NameOwnerChanged on the session bus did it: on PC5 about 18 a second, 5 % CPU in this thread with the tray still.
+        if !std::mem::take(&mut refresh) {
+            refresh = next_event(&conn, &state, &shared, &mut rx, &mut item_signals, &mut owners, &mut tick, own_watcher, &keys).await?.unwrap_or(false);
+            continue;
+        }
         // the current list of item keys
         keys = list_keys(&conn, &shared, own_watcher).await.unwrap_or(keys);
         let mut items = Vec::new();
@@ -158,30 +170,54 @@ async fn run(state: TrayState) -> anyhow::Result<()> {
         }
         state.set_items(items);
 
-        tokio::select! {
-            Some(cmd) = rx.recv() => { handle_cmd(&conn, &state, cmd).await; }
-            _ = shared.changed.notified() => {}
-            Some(_) = item_signals.next() => { tokio::time::sleep(std::time::Duration::from_millis(30)).await; }
-            Some(ev) = owners.next() => {
-                if let Ok(args) = ev.args() {
-                    if args.new_owner().is_none() && own_watcher {
-                        let gone = args.name().to_string();
-                        let ctxt = SignalContext::new(&conn, WATCHER_PATH)?;
-                        let removed: Vec<String> = {
-                            let mut v = shared.items.lock().unwrap();
-                            let r: Vec<String> = v.iter().filter(|k| split_key(k).0 == gone).cloned().collect();
-                            v.retain(|k| split_key(k).0 != gone);
-                            r
-                        };
-                        for k in removed {
-                            let _ = Watcher::status_notifier_item_unregistered(&ctxt, &k).await;
-                        }
-                    }
+    }
+}
+
+/// BL9778: whether a bus event changed a name the tray shows (an item's bus name came or went).
+pub(crate) fn owner_change_matters(name: &str, keys: &[String]) -> bool {
+    keys.iter().any(|k| split_key(k).0 == name)
+}
+
+/// Wait for the next event; Some(true) when the tray items must be fetched again.
+#[allow(clippy::too_many_arguments)]
+async fn next_event(
+    conn: &Connection,
+    state: &TrayState,
+    shared: &WatcherShared,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<TrayCmd>,
+    item_signals: &mut (impl futures_util::Stream<Item = zbus::Result<zbus::Message>> + Unpin),
+    owners: &mut zbus::fdo::NameOwnerChangedStream<'_>,
+    tick: &mut tokio::time::Interval,
+    own_watcher: bool,
+    keys: &[String],
+) -> zbus::Result<Option<bool>> {
+    use futures_util::StreamExt;
+    Ok(Some(tokio::select! {
+        Some(cmd) = rx.recv() => { handle_cmd(conn, state, cmd).await; true }
+        _ = shared.changed.notified() => true,
+        Some(_) = item_signals.next() => { tokio::time::sleep(std::time::Duration::from_millis(30)).await; true }
+        Some(ev) = owners.next() => {
+            let Ok(args) = ev.args() else { return Ok(Some(false)) };
+            let name = args.name().to_string();
+            if !owner_change_matters(&name, keys) {
+                return Ok(Some(false));
+            }
+            if args.new_owner().is_none() && own_watcher {
+                let ctxt = SignalContext::new(conn, WATCHER_PATH)?;
+                let removed: Vec<String> = {
+                    let mut v = shared.items.lock().unwrap();
+                    let r: Vec<String> = v.iter().filter(|k| split_key(k).0 == name).cloned().collect();
+                    v.retain(|k| split_key(k).0 != name);
+                    r
+                };
+                for k in removed {
+                    let _ = Watcher::status_notifier_item_unregistered(&ctxt, &k).await;
                 }
             }
-            _ = tick.tick() => {}
+            true
         }
-    }
+        _ = tick.tick() => true,
+    }))
 }
 
 async fn list_keys(conn: &Connection, shared: &WatcherShared, own: bool) -> Option<Vec<String>> {

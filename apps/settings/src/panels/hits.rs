@@ -67,6 +67,8 @@ pub enum Act {
     /// BL2629: a clock format radio (index into `ClockFormat::ALL`), the custom pattern field, the NTP server field.
     ClockFormatPick(u8),
     ClockCustomEdit,
+    /// BL9656: toggle whether the top bar shows the date alongside the time.
+    ToggleShowDateInBar,
     NtpServerEdit,
     Timezone(String),
     /// Date & Time: show the previous (-1) or next (+1) page of time zones
@@ -275,6 +277,9 @@ pub enum Act {
     LayoutAddSource,
     /// BL4267: remove the selected input source from the unified card.
     LayoutRemoveSource,
+    /// BL9598 (astra57/keyboard-diagram-disclosure): toggle the 32 px "Keyboard preview"
+    /// disclosure below the input sources; collapsed by default.
+    ToggleKeyboardPreview,
     // Wallpaper
     Wallpaper(String),
     /// the display the Wallpaper controls apply to (None: all displays)
@@ -341,6 +346,8 @@ pub enum Act {
     SystemReport,
     /// BL1858: the Include identifiers switch of the report
     ReportIdentifiers,
+    /// BL9638: toggle the report content preview disclosure above System Report actions.
+    ToggleReportPreview,
     /// BL1858: copy the system report to the clipboard
     CopyReport,
     /// BL2118: show or hide the About build identifier in full.
@@ -979,6 +986,13 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::datetime::begin_custom();
             Ok("edit custom clock format".into())
         }
+        // BL9656: toggle whether the top bar shows the date alongside the time.
+        Act::ToggleShowDateInBar => {
+            let mut cfg = crate::desktop_config::load();
+            cfg.show_date_in_bar = !cfg.show_date_in_bar;
+            crate::desktop_config::save(&cfg);
+            Ok(format!("show date in bar {}", if cfg.show_date_in_bar { "on" } else { "off" }))
+        }
         Act::NtpServerEdit => {
             super::datetime::begin_server();
             Ok("edit NTP server".into())
@@ -1157,7 +1171,9 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let next = crate::sound::next_output_for(&state, id).ok_or("no output device")?;
             crate::sound::route_app(&state, id, &next).map(|_| format!("app {id} output {next}")).map_err(|e| e.to_string())
         }
-        Act::SoundDevice(id) | Act::ChooseInputDevice(id) => crate::sound::set_default_device(id).map(|_| {crate::sound_feedback::device_changed(id);format!("default device {id}")}).map_err(|e| e.to_string()),
+        // BL9615: inputs wait for the audio service to acknowledge the selection
+        // before the marker, Input Volume and capture move to the clicked device
+        Act::SoundDevice(id) | Act::ChooseInputDevice(id) => crate::sound_feedback::select_device(id),
         // BL9485: Test Mic starts both the playback tone and the mic test
         // lifecycle so the UI shows a Stop capsule with elapsed time.
         Act::TestSound => {
@@ -1406,6 +1422,8 @@ pub fn perform(act: &Act) -> Result<String, String> {
             }
         }
         // BL4267: remove the selected input source from the unified card.
+        // BL9598: toggle the Keyboard preview disclosure (collapsed by default).
+        Act::ToggleKeyboardPreview => { super::toggle_keyboard_preview(); Ok("keyboard preview toggled".into()) }
         Act::LayoutRemoveSource => {
             // BL4267: remove the last enabled source that is not the active one (never the last source)
             let cfg = dc::load();
@@ -1592,20 +1610,31 @@ pub fn perform(act: &Act) -> Result<String, String> {
             Ok(format!("report identifiers {}", if on { "included" } else { "left out" }))
         }
         Act::BuildIdentifier => { super::toggle_build_identifier(); Ok("build identifier toggled".into()) }
+        // BL9638: toggle report content preview disclosure above System Report actions.
+        Act::ToggleReportPreview => { super::toggle_report_preview(); Ok("report preview toggled".into()) }
         Act::CopyReport => {
             super::request_clipboard(crate::system_report::current());
             super::mark_copied(std::time::Instant::now());
             Ok("copied the system report".into())
         }
         Act::SaveReport => {
-            let path = crate::system_info::write_system_report()?;
-            if !cfg!(test) {
-                // show the saved file in Files (its folder opens with the report in it)
-                if let Some(dir) = path.parent() {
-                    let _ = crate::external_open::xdg_open(dir);
+            match crate::system_info::write_system_report() {
+                Ok(path) => {
+                    // BL9616: show saved-path feedback beneath the button.
+                    super::set_save_result(super::SaveReportResult::Saved(path.display().to_string()));
+                    if !cfg!(test) {
+                        if let Some(dir) = path.parent() {
+                            let _ = crate::external_open::xdg_open(dir);
+                        }
+                    }
+                    Ok(format!("saved the system report {}", path.display()))
+                }
+                Err(e) => {
+                    // BL9616: show failure message beneath the button so the action remains retryable.
+                    super::set_save_result(super::SaveReportResult::Failed(e.to_string()));
+                    Err(e)
                 }
             }
-            Ok(format!("saved the system report {}", path.display()))
         }
         Act::UpdateChannel(channel) => crate::update_channel::select_real(*channel),
         Act::ChannelPick(channel) => crate::update_channel::pick(*channel),
@@ -2129,7 +2158,13 @@ pub fn perform_slider(act: &Act, x: i32) -> Result<String, String> {
         }
         Act::InputVolume { track_x, track_w } => {
             let pct = (track_fraction(x, *track_x, *track_w) * 100.0).round() as u8;
-            crate::sound::set_input_volume(pct).map(|_| format!("input volume {pct}%")).map_err(|e| e.to_string())
+            // BL9615: the slider is bound to the acknowledged default source's id,
+            // so the write lands on the device the selection marker shows — never
+            // on a clicked-but-unconfirmed device, and never with no source at all.
+            match crate::sound_feedback::acknowledged_input() {
+                Some(id) => crate::sound::set_input_volume_for(&id, pct).map(|_| format!("input volume {pct}%")).map_err(|e| e.to_string()),
+                None => Err("no input device selected".into()),
+            }
         }
         Act::SoundFxVolume { track_x, track_w } => {
             let v = track_fraction(x, *track_x, *track_w) as f32;

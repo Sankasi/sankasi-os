@@ -206,6 +206,17 @@ pub(super) fn draw(
     let hover = pointer
         .filter(|_| keyboard.is_none())
         .and_then(|(x, y)| pd::user_hit_with(pw, x, y, other.len()));
+    // BL9815: the system group (About This Computer, System Settings…, App Store…, Force Quit…), the Apple menu's first
+    // group, in the session rows' capsules
+    let sys_hover = pointer.filter(|_| keyboard.is_none()).and_then(|(x, y)| pd::user_system_hit_with(pw, x, y, other.len()));
+    for (row, (label, icon, item)) in pd::user_system_rows_with(other.len()).into_iter().zip(pd::SYSTEM_ITEMS.iter()) {
+        let tint = super::material_tint_rgb("status_popover").unwrap_or(if theme.dark { [16, 16, 22] } else { [240, 242, 246] });
+        super::fill_rounded_rect(pm, pd::PAD, row.top, pw - 2.0 * pd::PAD, row.h, row.h / 2.0, tint, 0.18, scale);
+        super::ring_rounded_rect(pm, pd::PAD, row.top, pw - 2.0 * pd::PAD, row.h, row.h / 2.0, 1.0, [255, 255, 255], if theme.dark { 0.45 } else { 0.50 }, scale);
+        // drawn as a session row (label and icon only: nothing here asks first or is destructive)
+        let look = pd::SessionAction { label, icon, danger: false, confirm: false, in_power_menu: false, action: crate::state::HubConfirmAction::Lock };
+        draw_session_row_tr(text, pm, pd::PAD, row.top, pw - 2.0 * pd::PAD, row.h, &look, false, sys_hover == Some(*item), keyboard.is_some(), theme, scale);
+    }
     let rows = pd::user_rows_with(other.len());
     for (i, action) in pd::USER_ACTIONS.iter().enumerate() {
         let row = rows[i];
@@ -508,7 +519,8 @@ mod bl4060_tests {
         let theme = Theme::dark();
         let scale = 2.0f32;
         let pw = 280.0f32;
-        let ph = 400.0f32;
+        // BL9815: the menu's own height (the system group made it taller than the old fixed 400 px canvas)
+        let ph = super::pd::user_height_with(0) as f32;
         let (w, h) = ((pw * scale) as u32, (ph * scale) as u32);
         let mut pm = Pixmap::new(w, h).unwrap();
         // Fill with a distinctive background so we can detect rendered content.

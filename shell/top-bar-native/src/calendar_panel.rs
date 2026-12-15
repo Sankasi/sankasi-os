@@ -624,7 +624,7 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
     // because y tracks the draw cursor which may differ from cal_day_rect's
     // absolute positioning, causing after_date (and thus UPCOMING EVENTS)
     // to land inside the grid instead of below it.
-    let grid_top_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H
+    let grid_top_y = pd::PAD + pd::ROW_H + pd::CAL_NAV_HEADER_GAP + pd::CAL_ANALOG_HEADER_H
         + pd::CAL_DATE_ROW_H + 22.0;
     let rhythm = pd::calendar_rhythm(grid_top_y, pd::month_weeks(display_year, display_month));
     y = rhythm.after_date;
@@ -670,32 +670,21 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
         }
         ey
     } else {
-        // Empty state with dated message.
+        // BL5605: empty state with dated message. Return immediately so the
+        // generic "UPCOMING EVENTS" section below does NOT also render — the
+        // previous code fell through and drew UPCOMING_LABEL twice, producing
+        // the duplicate heading the review flagged.
         section_label(text, pixmap, pad, y, pw - pad * 2.0, UPCOMING_LABEL, theme, scale);
         y += 20.0;
         let empty_msg = format!("No events on {}", display_date.format("%B %-d"));
         secondary_text(text, pixmap, pad, y, pw - pad * 2.0, 18.0, &empty_msg, theme, scale);
-        y + 22.0
+        return y + 22.0;
     };
     // BL5563: no slack: BL5150 made the grid always take its six-row viewport (calendar_rhythm), so a short month adds nothing below it
-    if !events.is_empty() {
-        // BL5319's bottom gutter is the settings-link row plus PAD that calendar_height reserves under this content end; adding PAD here
-        // too put the painted end 16 px past that height (BL5574), so the end stays the content end.
-        return end;
-    }
-    // BL1707: the upcoming-events area never just vanishes: it says there is nothing.
-    let mut y = end;
-    if !clocks.is_empty() {
-        // BL5319: tighter calendar section gap for consistency.
-        y = draw_calendar_section_gap(pixmap, y, pw, border, scale);
-    }
-    // BL1921: the heading in the section-label style, the empty message in the secondary text style under it
-    // BL5093: one content inset — the message aligns with the section label and the day grid (pad), not a private pad + 8.
-    section_label(text, pixmap, pad, y, pw - pad * 2.0, UPCOMING_LABEL, theme, scale);
-    y += 20.0;
-    secondary_text(text, pixmap, pad, y, pw - pad * 2.0, 18.0, pd::CAL_EMPTY_EVENTS, theme, scale);
-    // BL5319: the gutter below the message is the link row and PAD of calendar_height (see above), not an extra PAD in the painted end
-    y + 22.0
+    // BL5605: selected_events is non-empty here (the else branch above returns
+    // early), so we always return the content end without falling through to
+    // the generic upcoming-events section that would duplicate the heading.
+    end
 }
 #[cfg(test)]
 #[path = "bl5093_tests.rs"]
@@ -796,7 +785,7 @@ mod tests {
                     assert!(painted_height <= height as f32, "BL5150: painted content ({painted_height}) fits in popup ({height})");
                     // BL5150: the full date is now shown in the analog clock header above the grid,
                     // not as a date line below it. Verify the date row is painted in the header area.
-                    let date_row_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H;
+                    let date_row_y = pd::PAD + pd::ROW_H + pd::CAL_NAV_HEADER_GAP + pd::CAL_ANALOG_HEADER_H;
                     let mut date_ink = 0;
                     for py in (date_row_y * scale) as u32..((date_row_y + pd::CAL_DATE_ROW_H) * scale) as u32 {
                         for px in (16.0 * scale) as u32..(304.0 * scale) as u32 {
@@ -807,7 +796,7 @@ mod tests {
                     }
                     assert!(date_ink > 30, "{label}: date row is painted in the analog header ({date_ink} ink pixels)");
                     // BL5150: replicate the painter's exact grid_top_y formula to find the section separator
-                    let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
+                    let weekday_y = pd::PAD + pd::ROW_H + pd::CAL_NAV_HEADER_GAP + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
                     let painted_weeks = pd::month_weeks(2026, month);
                     let grid_top_y = weekday_y;
                     let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
@@ -885,7 +874,7 @@ mod tests {
         // For Nov 2026 (5 weeks): grid_top_y = 152 - 5*28 = 12, rhythm.after_date = 206,
         // section_gap -> 218, clocks label+row -> 218+20+22=260, events section_gap -> 272,
         // events label -> 272+20=292, event row at 292.
-        let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
+        let weekday_y = pd::PAD + pd::ROW_H + pd::CAL_NAV_HEADER_GAP + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
         let painted_weeks = pd::month_weeks(2026, 11);
         let grid_top_y = weekday_y;
         let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
@@ -902,7 +891,7 @@ mod tests {
         assert_eq!(pd::shift_month(2026, 11, 1), (2026, 12));
         // BL5150: the full date is now in the analog clock header above the grid,
         // not as a date line below it. Verify the date row is painted in the header area.
-        let date_row_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H;
+        let date_row_y = pd::PAD + pd::ROW_H + pd::CAL_NAV_HEADER_GAP + pd::CAL_ANALOG_HEADER_H;
         let mut date_ink = 0;
         for py in date_row_y as u32..(date_row_y + pd::CAL_DATE_ROW_H) as u32 {
             for px in 16u32..304u32 {

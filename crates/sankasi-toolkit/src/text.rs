@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod indic;
+pub mod fallback;
 
 /// Logical text metrics after script policy and shaping. For Indic text use
 /// these metrics when laying out rows/paragraphs instead of the Latin face's
@@ -69,7 +70,8 @@ pub fn inter_font_weight(weight: u16) -> &'static Font {
 }
 
 /// Whether every visible character of `text` has a glyph in Inter, bundled Indic faces,
-/// the installed CJK fallback, or the bundled symbol font (fallback_font.ttf).
+/// the installed CJK fallback, the BL9791 fontconfig fallback, or the bundled symbol
+/// font (fallback_font.ttf).
 pub fn text_renderable(text: &str) -> bool {
     let inter = inter_font_weight(400);
     // BL4007: bundled symbol fallback for glyphs like ⊞ (U+229E).
@@ -85,6 +87,7 @@ pub fn text_renderable(text: &str) -> bool {
         inter.lookup_glyph_index(c) != 0
             || indic::renderable(c)
             || cjk_fallback_font().is_some_and(|f| f.lookup_glyph_index(c) != 0)
+            || fallback::fallback_for(c).is_some_and(|f| f.font.lookup_glyph_index(c) != 0)
             || sym.lookup_glyph_index(c) != 0
     })
 }
@@ -354,13 +357,20 @@ impl FontCache {
     }
 
     /// Font to use for `ch`: the primary font, then the CJK fallback, then the
-    /// bundled symbol font (fallback_font.ttf) which covers glyphs like U+229E
-    /// (⊞ SQUARED PLUS) that Inter does not include.
+    /// BL9791 fontconfig fallback (Noto Sans Tamil/Arabic/Emoji … per cluster),
+    /// then the bundled symbol font (fallback_font.ttf) which covers glyphs
+    /// like U+229E (⊞ SQUARED PLUS) that Inter does not include.
     fn font_for(&self, ch: char) -> &Font {
         if self.font.lookup_glyph_index(ch) == 0 && !ch.is_whitespace() {
             if let Some(f) = cjk_fallback_font() {
                 if f.lookup_glyph_index(ch) != 0 {
                     return f;
+                }
+            }
+            // BL9791: per-glyph fontconfig fallback for every other script.
+            if let Some(fb) = fallback::fallback_for(ch) {
+                if fb.font.lookup_glyph_index(ch) != 0 {
+                    return &fb.font;
                 }
             }
             // BL4007: bundled symbol fallback for glyphs like ⊞ (U+229E).
@@ -381,7 +391,7 @@ impl FontCache {
 
     /// Measure the advance width of a string at this size.
     pub fn measure(&self, text: &str) -> f32 {
-        if indic::contains(text) { return indic::Layout::new(self, text).metrics.width; }
+        if indic::contains(self, text) { return indic::Layout::new(self, text).metrics.width; }
         self.shown(text).split('\n').map(|line| {
             let mut width = 0.0; let mut count = 0;
             for ch in line.chars() {
@@ -396,7 +406,7 @@ impl FontCache {
     /// Metrics for the actual text, including §11's Indic minimum size and line spacing.
     /// This does not mutate the Latin cache, so a neighbouring caption retains its own size.
     pub fn metrics_for(&self, text: &str) -> TextMetrics {
-        if indic::contains(text) { return indic::Layout::new(self, text).metrics; }
+        if indic::contains(self, text) { return indic::Layout::new(self, text).metrics; }
         TextMetrics { width: self.measure(text), ascent: self.ascent, descent: self.descent,
             line_height: self.line_height_val, font_size: self.size_px }
     }
@@ -538,7 +548,7 @@ fn draw_text_baseline_opacity_inner(
     fg: [u8; 3],
     opacity: f32,
 ) -> i32 {
-    if indic::contains(text) {
+    if indic::contains(font, text) {
         return indic::Layout::new(font, text).draw(buf, font, x, baseline_y, fg, opacity);
     }
     let k = buf.scale_f();
@@ -654,7 +664,7 @@ pub fn draw_text_top(
     text: &str,
     fg: [u8; 3],
 ) -> i32 {
-    if indic::contains(text) {
+    if indic::contains(font, text) {
         let layout = indic::Layout::new(font, text);
         let baseline = top_y + layout.metrics.ascent.ceil() as i32;
         return layout.draw(buf, font, x, baseline, fg, 1.0);

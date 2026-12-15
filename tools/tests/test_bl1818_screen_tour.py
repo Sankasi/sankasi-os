@@ -265,10 +265,10 @@ class TourState(unittest.TestCase):
         rep = {'capture': {'stage': 'idle'}, 'bands': [
             {'namespace': 'sankasi-top-bar'},
             {'namespace': 'sankasi-launcher', 'a11y': {'tree': {'role': 'window', 'children': [tile('Files'), tile('Terminal')]}}}]}
-        self.assertEqual(m.line(rep), 'capture=idle tiles=2 popups=sankasi-launcher')
+        self.assertEqual(m.line(rep), 'capture=idle tiles=2 overview=0 switcher=0 soverlay=0 picker=0 apps=0 popups=sankasi-launcher')
         rep['bands'][1]['a11y'] = {'undeclared': True}
-        self.assertEqual(m.line(rep), 'capture=idle tiles=0 popups=sankasi-launcher')
-        self.assertEqual(m.line({'bands': []}), 'capture=idle tiles=0 popups=-')
+        self.assertEqual(m.line(rep), 'capture=idle tiles=0 overview=0 switcher=0 soverlay=0 picker=0 apps=0 popups=sankasi-launcher')
+        self.assertEqual(m.line({'bands': []}), 'capture=idle tiles=0 overview=0 switcher=0 soverlay=0 picker=0 apps=0 popups=-')
 
 
 if __name__ == '__main__':

@@ -897,7 +897,10 @@ impl GreeterUi {
             let row_w = visible_count as u32 * av_size + (visible_count as u32 - 1) * av_gap;
             let row_x = cx - row_w as i32 / 2;
             // Position the row above the card with 16 px clearance.
-            let row_y = card_y - av_size as i32 - 16;
+            // BL5307 (loop #39 VERIFY FAIL): row pulled closer to the clock so
+            // the vertical gap between clock and accounts no longer weakens the
+            // composition (16 px clearance under the date's halo was too wide).
+            let row_y = card_y - av_size as i32 - 8;
             for vi in 0..visible_count {
                 let user_idx = self.avatar_scroll_offset + vi;
                 let ax = row_x + vi as i32 * (av_size as i32 + av_gap as i32);
@@ -933,7 +936,7 @@ impl GreeterUi {
             let row_y = if existing_count > 0 {
                 self.layout.avatar_row[0].2
             } else {
-                card_y - av_size as i32 - 16
+                card_y - av_size as i32 - 8 // BL5307 (loop #39): tighter clock grouping
             };
             self.layout.avatar_row.push((guest_idx, row_x, row_y, av_size, av_size));
         }
@@ -1420,8 +1423,12 @@ impl GreeterUi {
                 draw_text(buf, font_headline, &username, un_x, un_y, text_primary);
             } else {
                 // BL9013: the name on a frosted pill, a stable reading surface over any wallpaper
-                // BL5307: widened pill (340 px, was 280) so leading/trailing letters never bleed past the frosted surface on bright wallpapers
-                let region = ((cx - 170) as f32, (un_y - 8) as f32, 340.0, 44.0);
+               // BL5307 (loop #39 VERIFY FAIL): name capsule is measured to the
+                // actual text width (min 220 px, max 340 px) instead of the fixed
+                // 340 px block, so it never collides with adjacent controls.
+                let un_pw = (font_headline.measure(&username) * buf.scale_f()).ceil() as i32;
+                let pill_w = (un_pw + 80).clamp(220, 340);
+                let region = ((cx - pill_w / 2) as f32, (un_y - 8) as f32, pill_w as f32, 44.0);
                 let name = username.clone();
                 glass_pass(buf, region, |px, w, h, k, rr| {
                     sankasi_toolkit::login_glass::label_pill(px, w, h, k, &name, 18.0 * k, 600, rr.0 + rr.2 / 2.0, rr.1 + 6.0 * k);

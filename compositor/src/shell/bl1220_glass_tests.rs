@@ -342,7 +342,8 @@ fn bl1220_switcher_glass_preserves_wallpaper_and_sharp_titles() {
                 width: 300,
                 height: 200,
             },
-            "com.example.glass".into(),
+            // BL9777: Alt+Tab lists apps; two apps so the panel has two tiles
+            format!("com.example.glass{id}"),
         );
     }
     crate::windows::switcher_step(&mut state, false, false);

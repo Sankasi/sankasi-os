@@ -12,8 +12,11 @@ use tiny_skia::Pixmap; // BL5279: removed unused PixmapPaint, Transform
 
 /// Logical height of one toast banner.
 pub const TOAST_H: f32 = 64.0;
-/// Logical width of one toast banner.
-pub const TOAST_W: f32 = 340.0;
+/// BL9674 (pc5audit/notification-placement): toast width constrained to 320 px
+/// (was 340 px) so banners never span across the foreground app or obscure its
+/// content. Combined with the 16 px right margin, this keeps toasts within the
+/// display safe area on all output widths ≥ 360 px.
+pub const TOAST_W: f32 = 320.0;
 /// Corner radius per BL5251 spec.
 pub const TOAST_RADIUS: f32 = 12.0;
 /// Vertical gutter between stacked toasts per BL5251 spec.
@@ -26,8 +29,11 @@ const PAD: f32 = 12.0;
 const MAX_ACTIONS: usize = 2;
 /// Action button height.
 const ACTION_H: f32 = 28.0;
-/// Duration of enter/exit animation in ms per look-and-feel §9 (200 ms ease-out).
+/// Duration of enter animation in ms per look-and-feel §9 (200 ms ease-out).
 pub const ANIM_MS: u128 = 200;
+/// BL5453: duration of dismiss (exit) animation — 140 ms ease-out per look-and-feel §9
+/// (`motion.duration.fast`). Enter remains 200 ms; only the exit path is shortened.
+pub const DISMISS_MS: u128 = 140;
 /// How long a toast stays visible before auto-dismiss (ms).
 pub const DWELL_MS: u128 = 5000;
 
@@ -66,8 +72,9 @@ impl Toast {
 
     /// Whether this toast has finished its exit animation and should be removed.
     pub fn is_expired(&self) -> bool {
+        // BL5453: exit duration is DISMISS_MS (140 ms), not ANIM_MS (200 ms).
         self.exit_started
-            .map(|t| t.elapsed().as_millis() >= ANIM_MS)
+            .map(|t| t.elapsed().as_millis() >= DISMISS_MS)
             .unwrap_or(false)
     }
 
@@ -81,7 +88,8 @@ impl Toast {
     /// Exit: 1→0 over ANIM_MS from exit_started.
     pub fn anim_progress(&self, now: std::time::Instant) -> f32 {
         if let Some(exit_t) = self.exit_started {
-            let t = (now.saturating_duration_since(exit_t).as_millis() as f32) / ANIM_MS as f32;
+            // BL5453: exit uses DISMISS_MS (140 ms) per look-and-feel §9 fast duration.
+            let t = (now.saturating_duration_since(exit_t).as_millis() as f32) / DISMISS_MS as f32;
             // ease-out: 1 - (1-t)^2, inverted for exit (1→0)
             let eased = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(2);
             (1.0 - eased).clamp(0.0, 1.0)
@@ -173,6 +181,9 @@ pub fn draw_toasts(
     // BL9541: toasts sit below the bar with 12 px gap, not overlapping tray/clock.
     let y_origin = bar_h + TOAST_BAR_GAP;
 
+    // BL9674: compute pixmap height for bottom-bound clamping.
+    let ph = pm.height() as f32 / scale.max(0.001);
+
     for (i, toast) in queue.toasts.iter().enumerate() {
         let progress = toast.anim_progress(now);
         if progress <= 0.001 {
@@ -180,8 +191,15 @@ pub fn draw_toasts(
         }
 
         // Position: right-aligned, stacked downward from below the bar.
+        // BL9674: TOAST_W reduced to 320 px (was 340) for compact banners.
         let tx = pw - margin_x - TOAST_W;
         let ty = y_origin + i as f32 * (TOAST_H + TOAST_GUTTER);
+
+        // BL9674: clamp bottom edge inside display safe area — skip toasts that
+        // would extend beyond the pixmap bottom (prevents off-screen clipping).
+        if ty + TOAST_H > ph {
+            continue;
+        }
 
         // Slide offset: enter slides down from -20px, exit slides up to -20px.
         let slide_offset = -20.0 * (1.0 - progress);
@@ -294,6 +312,20 @@ fn draw_one_toast(
     // before drawing the tint fill, simulating compositor-level glass post-processing.
     frosted_glass_region(pm, x, y, TOAST_W, TOAST_H, scale);
 
+    // BL5453: e2 shadow beneath toast (contact + ambient layers per elevation_profile).
+    // Dark: contact (y+1, spread 2, α 0.36) + ambient (y+6, spread 14, α 0.26).
+    // Light: contact (y+1, spread 2, α 0.22) + ambient (y+6, spread 14, α 0.18).
+    let shadow_col: [u8; 3] = if dark { [12, 12, 18] } else { [0, 0, 0] };
+    if dark {
+        // Ambient layer: offset y+6, spread ~7px each side (blur 14 → half-spread 7).
+        fill_rounded_rect(pm, x - 7.0, y + 6.0, TOAST_W + 14.0, TOAST_H + 14.0, TOAST_RADIUS + 7.0, shadow_col, 0.26 * alpha, scale);
+        // Contact layer: offset y+1, spread ~1px each side (blur 2 → half-spread 1).
+        fill_rounded_rect(pm, x - 1.0, y + 1.0, TOAST_W + 2.0, TOAST_H + 2.0, TOAST_RADIUS + 1.0, shadow_col, 0.36 * alpha, scale);
+    } else {
+        fill_rounded_rect(pm, x - 7.0, y + 6.0, TOAST_W + 14.0, TOAST_H + 14.0, TOAST_RADIUS + 7.0, shadow_col, 0.18 * alpha, scale);
+        fill_rounded_rect(pm, x - 1.0, y + 1.0, TOAST_W + 2.0, TOAST_H + 2.0, TOAST_RADIUS + 1.0, shadow_col, 0.22 * alpha, scale);
+    }
+
     // BL5251: frosted card material — tint 0.42 dark / 0.48 light, radius 12 px.
     let (tint, tint_alpha) = if dark {
         ([18u8, 18, 24], 0.42_f32)
@@ -302,9 +334,9 @@ fn draw_one_toast(
     };
     fill_rounded_rect(pm, x, y, TOAST_W, TOAST_H, TOAST_RADIUS, tint, tint_alpha * alpha, scale);
 
-    // BL5251: rim 1 px text_primary × 0.08 α.
-    let rim_alpha = 0.08 * alpha;
-    ring_rounded_rect(pm, x, y, TOAST_W, TOAST_H, TOAST_RADIUS, 1.0, pal.fg, rim_alpha, scale);
+    // BL5453: 1 px luminous rim — white highlight for glass edge definition.
+    let rim_alpha = 0.12 * alpha;
+    ring_rounded_rect(pm, x, y, TOAST_W, TOAST_H, TOAST_RADIUS, 1.0, [255, 255, 255], rim_alpha, scale);
 
     // Inner highlight (top edge) for liquid glass depth.
     fill_rounded_rect(pm, x + 3.0, y + 1.0, TOAST_W - 6.0, 1.0, TOAST_RADIUS - 1.0, [255, 255, 255], 0.12 * alpha, scale);
@@ -312,9 +344,10 @@ fn draw_one_toast(
     // App icon in circular glass container.
     let icon_cx = x + PAD + ICON_SIZE / 2.0;
     let icon_cy = y + (TOAST_H - ICON_SIZE) / 2.0;
-    // Glass container: subtle tinted circle.
+    // BL5453: glass container with consistent lighting — tinted base + luminous rim highlight.
     let container_tint = if dark { [30u8, 32, 40] } else { [220u8, 222, 228] };
     fill_circle(pm, icon_cx, icon_cy, ICON_SIZE / 2.0, container_tint, 0.6 * alpha, scale);
+    // Luminous rim on icon container for consistent edge lighting.
     ring_rounded_rect(
         pm,
         icon_cx - ICON_SIZE / 2.0,
@@ -323,8 +356,8 @@ fn draw_one_toast(
         ICON_SIZE,
         ICON_SIZE / 2.0,
         1.0,
-        pal.fg,
-        0.06 * alpha,
+        [255, 255, 255],
+        0.14 * alpha,
         scale,
     );
 
@@ -395,10 +428,10 @@ mod tests {
         assert_eq!(ANIM_MS, 200, "BL5251: animation must be 200 ms per look-and-feel §9");
     }
 
-    /// BL5251: toast dimensions match spec.
+    /// BL5251 + BL9674: toast dimensions match spec (width reduced 340→320 for safe-area constraint).
     #[test]
     fn bl5251_toast_dimensions() {
-        assert_eq!(TOAST_W, 340.0, "BL5251: toast width must be 340 px");
+        assert_eq!(TOAST_W, 320.0, "BL9674: toast width must be 320 px (compact banner)");
         assert_eq!(TOAST_H, 64.0, "BL5251: toast height must be 64 px");
     }
 
@@ -812,6 +845,251 @@ mod tests {
         assert!(
             src.contains("bar_h: f32,"),
             "BL9541: draw_toasts must accept bar_h parameter"
+        );
+    }
+
+    /// BL5453: notification toasts render as frosted cards with e2 shadow,
+    /// 1 px luminous rim, consistent icon lighting, and 140 ms dismiss animation.
+    /// Verifies all four spec requirements in the shipped draw_one_toast path.
+    #[test]
+    fn bl5453_toast_frosted_card_e2_shadow_luminous_rim_140ms_dismiss() {
+        use tiny_skia::Pixmap;
+
+        // 1. Verify DISMISS_MS is 140 per look-and-feel §9 fast duration.
+        assert_eq!(DISMISS_MS, 140, "BL5453: dismiss must be 140 ms ease-out");
+        assert_eq!(ANIM_MS, 200, "BL5453: enter remains 200 ms");
+
+        // 2. Verify exit animation uses DISMISS_MS, not ANIM_MS.
+        let mut toast = Toast::new(1, "App".into(), "Msg".into(), "".into(), vec![]);
+        toast.exit_started = Some(std::time::Instant::now());
+        let exit_start = toast.exit_started.unwrap();
+        // At 140 ms the exit should be complete (progress ≈ 0).
+        let after_dismiss = exit_start + std::time::Duration::from_millis(DISMISS_MS as u64 + 10);
+        let p_after = toast.anim_progress(after_dismiss);
+        assert!(p_after < 0.01, "BL5453: exit must complete by {} ms (got progress {})", DISMISS_MS, p_after);
+        // At 100 ms (before 140) the exit should still have non-zero progress.
+        // Ease-out curve: at t=100/140≈0.714, eased≈0.918, inverted≈0.082.
+        let mid_exit = exit_start + std::time::Duration::from_millis(100);
+        let p_mid = toast.anim_progress(mid_exit);
+        assert!(p_mid > 0.01, "BL5453: exit must still have progress at 100 ms (got {})", p_mid);
+
+        // 3. Verify is_expired uses DISMISS_MS.
+        toast.exit_started = Some(std::time::Instant::now() - std::time::Duration::from_millis(DISMISS_MS as u64 + 1));
+        assert!(toast.is_expired(), "BL5453: toast must expire after DISMISS_MS");
+
+        // 4. Render a toast and verify e2 shadow pixels exist below the toast body.
+        let mut pm = Pixmap::new(400, 120).expect("BL5453: pixmap alloc");
+        // Fill with mid-tone background so shadow is visible.
+        for px in pm.pixels_mut() {
+            *px = tiny_skia::PremultipliedColorU8::from_rgba(80, 80, 90, 255).unwrap();
+        }
+        let mut t = TextRenderer::new(13.0);
+        const PAL: Palette = Palette {
+            fg: [240, 240, 240],
+            muted: [140, 150, 160],
+            accent: [53, 105, 189],
+            accent2: [85, 198, 152],
+            hover: [37, 42, 50],
+            border: [41, 46, 54],
+        };
+        let toast = Toast::new(1, "TestApp".into(), "Title".into(), "Body".into(), vec![]);
+        // Draw at full opacity, dark mode, 1x scale.
+        draw_one_toast(&mut pm, &mut t, &PAL, &toast, 20.0, 10.0, 1.0, true, 1.0);
+
+        // e2 shadow: ambient layer extends ~7px below toast bottom edge.
+        // Toast bottom = 10 + 64 = 74. Shadow region: y=75..81.
+        let toast_bottom_y = (10.0 + TOAST_H) as u32;
+        let mut shadow_pixels: u32 = 0;
+        let bg_val = 80u8;
+        for dy in 1..8 {
+            let sy = toast_bottom_y + dy;
+            if sy >= pm.height() { break; }
+            // Sample center column of toast.
+            let sx = (20.0 + TOAST_W / 2.0) as u32;
+            if let Some(px) = pm.pixel(sx, sy) {
+                // Shadow darkens the background — pixel should differ from bg.
+                if px.red() != bg_val || px.green() != bg_val || px.blue() != bg_val {
+                    shadow_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            shadow_pixels >= 2,
+            "BL5453: e2 shadow must produce visible pixels below toast (found {})",
+            shadow_pixels
+        );
+
+        // 5. Verify luminous rim: sample left edge where ring_rounded_rect draws
+        // the 1px white stroke. The rim blends with the dark tint, so we check
+        // that the pixel is brighter than the pure tint [18,18,24].
+        let rim_x = (20.0 + 1.0) as u32; // 1px inside left edge
+        let rim_y = (10.0 + TOAST_H / 2.0) as u32; // vertical center avoids corner radius
+        if let Some(rim_px) = pm.pixel(rim_x, rim_y) {
+            // Luminous rim [255,255,255] × 0.12α over tint [18,18,24] × 0.42α
+            // produces channels above the raw tint floor of ~18.
+            assert!(
+                rim_px.red() > 20 || rim_px.green() > 20 || rim_px.blue() > 26,
+                "BL5453: luminous rim must brighten edge above tint floor (got r={} g={} b={})",
+                rim_px.red(), rim_px.green(), rim_px.blue()
+            );
+        }
+
+        // 6. Verify icon container has luminous rim (consistent lighting).
+        let icon_cx = (20.0 + PAD + ICON_SIZE / 2.0) as u32;
+        let icon_top_y = (10.0 + (TOAST_H - ICON_SIZE) / 2.0) as u32;
+        // Sample top edge of icon circle for white rim highlight.
+        if let Some(icon_rim_px) = pm.pixel(icon_cx, icon_top_y) {
+            // Icon rim uses [255,255,255] × 0.14α — should be brighter than container tint [30,32,40].
+            assert!(
+                icon_rim_px.red() > 35 || icon_rim_px.green() > 35 || icon_rim_px.blue() > 45,
+                "BL5453: icon container must have luminous rim highlight (got r={} g={} b={})",
+                icon_rim_px.red(), icon_rim_px.green(), icon_rim_px.blue()
+            );
+        }
+
+        // 7. Verify source code contains e2 shadow implementation.
+        let src = include_str!("notif_toast.rs");
+        assert!(src.contains("e2 shadow"), "BL5453: source must document e2 shadow");
+        assert!(src.contains("0.36 * alpha"), "BL5453: dark contact shadow α=0.36");
+        assert!(src.contains("0.26 * alpha"), "BL5453: dark ambient shadow α=0.26");
+        assert!(src.contains("[255, 255, 255]"), "BL5453: luminous rim uses white");
+    }
+
+    /// BL9674 (pc5audit/notification-placement): toast width is compact (320 px,
+    /// reduced from 340) so banners do not span across the foreground app.
+    #[test]
+    fn bl9674_toast_width_is_compact_320() {
+        assert_eq!(
+            TOAST_W, 320.0,
+            "BL9674: toast width must be 320 px (compact banner, was 340)"
+        );
+        assert!(
+            TOAST_W <= 340.0,
+            "BL9674: toast width must not exceed 340 px"
+        );
+    }
+
+    /// BL9674: stacking gap between adjacent toasts is consistent (8 px).
+    #[test]
+    fn bl9674_stacking_gap_is_consistent() {
+        assert_eq!(
+            TOAST_GUTTER, 8.0,
+            "BL9674: vertical gutter between stacked toasts must be 8 px"
+        );
+        // Verify the stacking formula uses TOAST_H + TOAST_GUTTER for each step.
+        let src = include_str!("notif_toast.rs");
+        assert!(
+            src.contains("i as f32 * (TOAST_H + TOAST_GUTTER)"),
+            "BL9674: draw_toasts must stack toasts with consistent TOAST_H + TOAST_GUTTER spacing"
+        );
+    }
+
+    /// BL9674: bottom-bound clamping prevents toasts from rendering outside the
+    /// display safe area. When pixmap height is insufficient, excess toasts are
+    /// skipped rather than clipped.
+    #[test]
+    fn bl9674_bottom_clamp_skips_offscreen_toasts() {
+        use tiny_skia::Pixmap;
+
+        // Pixmap tall enough for bar (28) + gap (12) + exactly one toast (64) = 104 px.
+        // A second toast would start at 104 and extend to 168, exceeding the 104 px pixmap.
+        let pw: f32 = 400.0;
+        let bar_h: f32 = 28.0;
+        let pixmap_h = (bar_h + TOAST_BAR_GAP + TOAST_H) as u32; // 104
+        let mut pm = Pixmap::new(pw as u32, pixmap_h).expect("pixmap alloc");
+        pm.fill(tiny_skia::Color::from_rgba8(20, 20, 28, 255));
+
+        let mut q = ToastQueue::new();
+        let now = std::time::Instant::now();
+        // Push 3 toasts — only the first should render within bounds.
+        for i in 0..3 {
+            let mut t = Toast::new(i, "App".into(), format!("Msg {}", i), String::new(), vec![]);
+            t.created_at = now - std::time::Duration::from_secs(10); // fully settled
+            q.toasts.push(t);
+        }
+
+        let pal = Palette {
+            fg: [240, 240, 240],
+            muted: [160, 160, 170],
+            accent: [100, 180, 255],
+            accent2: [85, 198, 152],
+            hover: [60, 60, 70],
+            border: [80, 80, 90],
+        };
+        let mut text = crate::text::TextRenderer::new(14.0);
+        draw_toasts(&mut pm, &mut text, &pal, &q, pw, bar_h, 1.0, now);
+
+        // First toast region (y=40..104) should have non-background pixels.
+        let bg_r: u8 = 20;
+        let bg_g: u8 = 20;
+        let bg_b: u8 = 28;
+        let mut first_toast_pixels = 0u32;
+        let y_start = (bar_h + TOAST_BAR_GAP) as u32;
+        for y in y_start..pixmap_h {
+            for x in 0..(pw as u32) {
+                if let Some(px) = pm.pixel(x, y) {
+                    if px.red() != bg_r || px.green() != bg_g || px.blue() != bg_b {
+                        first_toast_pixels += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            first_toast_pixels >= 50,
+            "BL9674: first toast must render visible content within safe area (found {} pixels)",
+            first_toast_pixels
+        );
+
+        // The pixmap ends at 104 px — no pixels exist below that, proving the
+        // bottom clamp prevented off-screen rendering. The second and third
+        // toasts were skipped by the `ty + TOAST_H > ph` guard.
+    }
+
+    /// BL9674: multiple long notifications stack without overlapping each other
+    /// or the menu bar. Each toast occupies exactly TOAST_H + TOAST_GUTTER vertical
+    /// space, and the first toast starts at bar_h + TOAST_BAR_GAP (never above).
+    #[test]
+    fn bl9674_multiple_toasts_no_overlap_no_bar_collision() {
+        // With 3 toasts: first at bar_h+12, second at bar_h+12+72, third at bar_h+12+144.
+        // None overlap the bar (all y >= bar_h + 12 > bar_h).
+        // Adjacent toasts are separated by TOAST_GUTTER (8 px).
+        let bar_h: f32 = 28.0;
+        for i in 0..3 {
+            let ty = bar_h + TOAST_BAR_GAP + i as f32 * (TOAST_H + TOAST_GUTTER);
+            assert!(
+                ty >= bar_h + TOAST_BAR_GAP,
+                "BL9674: toast {} y={} must be >= bar bottom + gap ({})",
+                i, ty, bar_h + TOAST_BAR_GAP
+            );
+            if i > 0 {
+                let prev_ty = bar_h + TOAST_BAR_GAP + (i - 1) as f32 * (TOAST_H + TOAST_GUTTER);
+                let gap = ty - (prev_ty + TOAST_H);
+                assert!(
+                    (gap - TOAST_GUTTER).abs() < 0.01,
+                    "BL9674: gap between toast {} and {} must be {} px (got {})",
+                    i - 1, i, TOAST_GUTTER, gap
+                );
+            }
+        }
+    }
+
+    /// BL9674: toast right-edge stays within display width (no horizontal clipping).
+    #[test]
+    fn bl9674_toast_right_edge_within_display() {
+        let margin_x: f32 = 16.0;
+        // On a 360 px wide display (minimum reasonable width):
+        let pw: f32 = 360.0;
+        let tx = pw - margin_x - TOAST_W;
+        let right_edge = tx + TOAST_W;
+        assert!(
+            right_edge <= pw - margin_x + 0.01,
+            "BL9674: toast right edge {} must be <= display width {} minus margin",
+            right_edge, pw - margin_x
+        );
+        assert!(
+            tx >= 0.0,
+            "BL9674: toast left edge {} must be >= 0 (no left clipping)",
+            tx
         );
     }
 

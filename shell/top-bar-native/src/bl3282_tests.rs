@@ -9,7 +9,7 @@ use sankasi_toolkit::focus::Role;
 fn all_elements() -> Vec<Element> {
     let mut v = vec![
         Element::AppGrid,
-        Element::AppMenu,
+        Element::MenuBarTitles { titles: vec![] },
         Element::AppIcon { app_id: "a".into(), label: "Files".into(), icon: "files".into(), running: true, active: false, pinned: true, workspace_count: 0, demands_attention: false, notification_count: 0 },
         // an app icon with no label still has a name
         Element::AppIcon { app_id: "b".into(), label: String::new(), icon: "x".into(), running: false, active: false, pinned: false, workspace_count: 0, demands_attention: false, notification_count: 0 },
@@ -19,9 +19,9 @@ fn all_elements() -> Vec<Element> {
         Element::Capture { active: true },
         Element::Volume { level: 40, muted: false },
         Element::Volume { level: 0, muted: true },
-        Element::Power { battery: false, charging: false, percent: 0, time: String::new() },
-        Element::Power { battery: true, charging: true, percent: 55, time: "1h".into() },
-        Element::Power { battery: true, charging: false, percent: 12, time: String::new() },
+        Element::Power { battery: false, charging: false, percent: 0, time: String::new(), ac_online: false },
+        Element::Power { battery: true, charging: true, percent: 55, time: "1h".into(), ac_online: false },
+        Element::Power { battery: true, charging: false, percent: 12, time: String::new(), ac_online: false },
         Element::User,
         Element::ControlCenter,
         Element::DateTime("Thu 18:04".into()),
@@ -55,7 +55,7 @@ fn every_pressable_element_has_a_non_empty_spoken_name_equal_to_its_tooltip_with
         let tip = e.tooltip_label();
         let base = tip.split(" \u{2014} ").next().unwrap().trim().to_string();
         assert!(!base.is_empty(), "{e:?}: an empty tooltip");
-        if matches!(e, Element::AppGrid | Element::AppMenu | Element::Notifications { .. } | Element::Capture { .. } | Element::User | Element::ControlCenter | Element::ShowDesktop | Element::OverflowChevron | Element::AppOverflow { .. } | Element::AppIcon { .. } | Element::TrayIcon { .. } | Element::Privacy { .. }) {
+        if matches!(e, Element::AppGrid | Element::Notifications { .. } | Element::Capture { .. } | Element::User | Element::ControlCenter | Element::ShowDesktop | Element::OverflowChevron | Element::AppOverflow { .. } | Element::AppIcon { .. } | Element::TrayIcon { .. } | Element::Privacy { .. }) {
             assert_eq!(name, base, "{e:?}: the accessible name matches the tooltip");
         }
     }

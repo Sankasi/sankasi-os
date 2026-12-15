@@ -320,6 +320,8 @@ pub(crate) struct KeyboardLayout {
     pub repeat_test: Option<(i32, i32, u32, u32)>,
     /// BL9171: the layout preview card's rect (x, y, w, h)
     pub layout_preview: Option<(i32, i32, u32, u32)>,
+    /// BL9598: the 32 px Keyboard preview disclosure's rect
+    pub preview_disclosure: Option<(i32, i32, u32, u32)>,
 }
 /// BL1796/BL1699: key badges are padded at least 10 px across and 6 px above and below their text, 4 px (at least) between them.
 const KEY_PAD_X: i32 = 10;
@@ -755,6 +757,20 @@ pub(super) fn draw(
     // so the next heading measures its gap from the real card edge.
     cy += REPEAT_CARD_PAD_BOTTOM as i32;
 
+    // BL9598 (astra57/keyboard-diagram-disclosure): the layout diagram sits behind
+    // a 32 px "Keyboard preview" disclosure immediately below the input sources,
+    // collapsed by default; the 8 px section gaps and card gutters are retained.
+    let preview_open = super::keyboard_preview_open();
+    {
+        let disc_label = if preview_open { "▾ Keyboard preview" } else { "▸ Keyboard preview" };
+        let disc_w: u32 = (font.measure("Keyboard preview").ceil() as u32) + 48;
+        draw_secondary_button(buf, font, x, cy, disc_w, disc_label, theme);
+        hits::add(x, cy, disc_w, 32, Act::ToggleKeyboardPreview);
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().preview_disclosure = Some((x, cy, disc_w, 32)));
+    }
+    cy += 32 + 8;
+
     // BL9171 (astra38/settings-keyboard-layout-preview): live keyboard
     // layout preview card below the test field. 240×80 px nested card
     // (radius 8 px) renders current layout's keycap arrangement with
@@ -762,6 +778,7 @@ pub(super) fn draw(
     // field updates the preview in real-time via the shared repeat_test
     // state. Shortcut-conflict inspector shows warning glyph in danger
     // colour when conflicts are detected.
+    if preview_open {
     {
         // BL9518 (astra55/keyboard-keycap-glyph-bounds): fixed 24×24 px keycaps
         // with 13 px text centred from font ascent/descent and 3 px internal
@@ -844,7 +861,14 @@ pub(super) fn draw(
         #[cfg(test)]
         KEYBOARD_LAYOUT.with(|l| l.borrow_mut().layout_preview = Some((preview_x, preview_y, preview_w, preview_h)));
     }
+    } // BL9598: end of the preview_open gated diagram block
+    // BL9598: when collapsed, the pane keeps the disclosure's flow without the
+    // diagram's height (the 8 px gap after the 32 px disclosure already applied).
+    if !preview_open {
+        cy += SECTION_GAP;
+    } else {
     cy += 80 + 8; // preview card height + tight gap (BL5301: was 16)
+    }
 
     // BL5301 (fixes VERIFY FAIL loop #27): standard section gap above
     // Function Keys. The previous SECTION_GAP + 84 (and later +48) combined

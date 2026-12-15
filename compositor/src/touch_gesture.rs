@@ -14,12 +14,28 @@ fn since(state: &CompositorState, time: u32) -> Duration {
 
 /// A finger went down at desktop point (x, y). Slot 0 starts single-finger gestures;
 /// slot 1 begins two-finger touchscreen scroll (BL9107).
+/// BL9813 (design review 14 Dec 6:01 PM: "via touch i'm not able use window controls such as close"): is (x, y) on a window's
+/// compositor-drawn chrome: its title bar or one of its controls (the traffic lights, Tile, the pin)? `hit_test_titlebar`
+/// leaves the controls out (it is the drag area), so a tap on a light of a window whose client takes wl_touch itself
+/// (XWayland, Chrome, Slack) was sent to the app instead of clicking the light.
+pub fn on_chrome(state: &CompositorState, x: f64, y: f64) -> Option<crate::state::WindowId> {
+    let (xi, yi) = (x as i32, y as i32);
+    let id = crate::windows::pointer_window(state, xi, yi)?;
+    let ws = state.windows.get(&id)?;
+    let inside = |r: crate::state::Rect| r.width > 0 && xi >= r.x && xi < r.x + r.width as i32 && yi >= r.y && yi < r.y + r.height as i32;
+    let control = crate::ssd::hit_test_button(ws, xi, yi).is_some()
+        || inside(crate::ssd::tile_button_rect(ws))
+        || inside(crate::ssd::pin_button_rect(ws));
+    (control || crate::ssd::hit_test_titlebar(ws, xi, yi)).then_some(id)
+}
+
 pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
     if slot == 0 {
         state.touch_arena = Arena::standard();
         state.touch_t0 = time;
         state.touch_pos = (x, y);
         state.touch_drag = None;
+        state.touch_move_pending = false;
         state.touch_scroll_active = false;
         state.touch_scroll_prev_mid = None;
         state.touch_pos1 = None;
@@ -35,7 +51,8 @@ pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
         }
         // BL9107: a client without wl_touch (our apps, the top bar, the launcher) and the compositor's own chrome (title bars and
         // traffic lights, the desktop and its menu) get the touch as a pointer: a tap clicks, a pan presses, drags and releases.
-        state.touch_emulating = on_titlebar || target.is_none_or(|id| !state.touch_capable_windows.contains(&id));
+        // BL9813: a light, Tile or the pin is chrome too (a tap clicks it), not only the drag area of the title bar
+        state.touch_emulating = on_titlebar || on_chrome(state, x, y).is_some() || target.is_none_or(|id| !state.touch_capable_windows.contains(&id));
     } else if slot == 1 {
         // BL9107: second finger lands — begin two-finger scroll, cancel any single-finger drag.
         state.touch_pos1 = Some((x, y));
@@ -46,6 +63,7 @@ pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
             state.touch_emulated_press = false;
         }
         state.touch_emulating = false;
+        state.touch_move_pending = false;
         if let Some((id, _)) = state.touch_drag.take() {
             // cancel the in-progress window drag; the window stays where it is.
             let _ = crate::windows::end_move(state, id);
@@ -132,12 +150,34 @@ pub fn motion(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32)
     if let Some((id, began)) = state.touch_drag {
         if matches!(state.touch_arena.state(Kind::Pan), State::Began | State::Changed) {
             if began {
-                let _ = crate::windows::update_move(state, id, x as i32, y as i32);
+                // BL9779: coalesce the drag. The finger's latest point is already in `touch_pos`; mark that a move is
+                // waiting and let the frame loop apply ONE `update_move` at display refresh (`apply_move`), instead of
+                // moving the window once per wl_touch motion event. A touchscreen reports a burst of motion events
+                // between two frames; applying each one re-composited the window many times per frame and stuttered.
+                state.touch_move_pending = true;
             } else if crate::windows::begin_move(state, id, x as i32, y as i32).is_ok() {
                 state.touch_drag = Some((id, true));
             }
         }
     }
+}
+
+/// BL9779: apply the coalesced touch-drag move, once per frame at display refresh. The frame loop (the backend's
+/// `poll_input`, after it has drained this pass's touch events) calls this so the window follows the finger with a single
+/// `update_move` per frame — the same way a pointer drag moves a window — rather than one per wl_touch motion event.
+/// `update_move` keeps the finger anchor offset (the window origin plus the finger's travel since the drag began) and
+/// damages only the window's old and new rectangles through the scene diff. Returns true when the window moved, so the
+/// caller marks the frame dirty.
+pub fn apply_move(state: &mut CompositorState) -> bool {
+    if !state.touch_move_pending {
+        return false;
+    }
+    state.touch_move_pending = false;
+    let Some((id, true)) = state.touch_drag else {
+        return false;
+    };
+    let (x, y) = state.touch_pos;
+    crate::windows::update_move(state, id, x as i32, y as i32).is_ok()
 }
 
 /// A finger lifted. Slot 1 ends two-finger scroll; slot 0 completes single-finger gestures.
@@ -178,6 +218,10 @@ pub fn up(state: &mut CompositorState, slot: u32, time: u32) {
     let (x, y) = state.touch_pos;
     let t = since(state, time);
     state.touch_arena.feed(Event::Up { t, x, y });
+    // BL9779: the lift ends the drag; apply any last coalesced motion so the window lands where the finger left it,
+    // then end the move (no pending motion survives the lift).
+    apply_move(state);
+    state.touch_move_pending = false;
     if let Some((id, true)) = state.touch_drag.take() {
         let _ = crate::windows::end_move(state, id);
     }
@@ -202,6 +246,7 @@ pub fn up(state: &mut CompositorState, slot: u32, time: u32) {
 
 /// All touches were cancelled (palm rejection).
 pub fn cancel(state: &mut CompositorState) {
+    state.touch_move_pending = false;
     if let Some((id, true)) = state.touch_drag.take() {
         let _ = crate::windows::end_move(state, id);
     }
@@ -286,10 +331,15 @@ mod tests {
         assert_eq!(s.touch_arena.state(Kind::Pan), State::Began);
         assert_eq!((s.touch_arena.state(Kind::Click), s.touch_arena.state(Kind::Press)), (State::Failed, State::Failed));
         motion(&mut s, 0, bx + 52.0, by, 1060);
+        // BL9779: the motion is coalesced; the frame loop applies one update per frame (apply_move is that step).
+        assert!(s.touch_move_pending, "the drag's motion waits for the frame, not applied per event");
+        assert_eq!(s.windows[&id].geometry.x, x0, "no per-event move: the window has not moved until the frame applies it");
+        assert!(apply_move(&mut s), "the frame applies the coalesced move");
         assert_eq!(s.windows[&id].geometry.x, x0 + 40, "the window moved with the finger, 40 px since the drag began");
         up(&mut s, 0, 1090);
         assert_eq!(s.touch_arena.state(Kind::Pan), State::Ended);
         assert!(s.touch_drag.is_none());
+        assert!(!s.touch_move_pending, "no pending motion survives the lift");
 
         // a quick still touch: a click, which focuses the window under the finger
         let (mut s2, id2) = state_with_window();
@@ -299,6 +349,107 @@ mod tests {
         assert_eq!(s2.touch_arena.state(Kind::Click), State::Ended);
         assert_eq!(s2.focused_window, Some(id2), "the click focused the window");
         assert_eq!(s2.touch_arena.raw_stream().len(), 2, "the raw stream saw the down and the up");
+    }
+
+    /// BL9779: a touch-drag of a window coalesces its motion to ONE update per frame. A touchscreen reports a burst of
+    /// motion events between two frames; none of them moves the window on its own (no per-event re-composite). The frame
+    /// loop's `apply_move` applies the finger's latest point once, and a second apply with no new motion does nothing.
+    #[test]
+    fn bl9779_touch_drag_coalesces_a_burst_of_motion_to_one_update_per_frame() {
+        let (mut s, id) = state_with_window();
+        let bar = crate::ssd::titlebar_rect(&s.windows[&id]);
+        let (bx, by) = ((bar.x + bar.width as i32 / 2) as f64, (bar.y + bar.height as i32 / 2) as f64);
+        let x0 = s.windows[&id].geometry.x;
+        down(&mut s, 0, bx, by, 1000);
+        // past the movement threshold the pan begins and the drag's anchor is set here
+        motion(&mut s, 0, bx + 12.0, by, 1010);
+        assert_eq!(s.touch_drag, Some((id, true)), "the title-bar touch became a window drag");
+        assert_eq!(s.windows[&id].geometry.x, x0, "beginning the drag does not move the window");
+        // a burst of six motion events arrives before the next frame: the window must not move per event
+        for i in 1..=6 {
+            motion(&mut s, 0, bx + 12.0 + (i * 20) as f64, by, 1010 + i * 5);
+            assert_eq!(s.windows[&id].geometry.x, x0, "no per-event move: motion {i} waits for the frame");
+        }
+        assert!(s.touch_move_pending, "the burst left one coalesced move waiting");
+        // the frame applies the latest finger point once: 6 * 20 = 120 px of travel since the anchor
+        assert!(apply_move(&mut s), "the frame applies the coalesced move");
+        assert_eq!(s.windows[&id].geometry.x, x0 + 120, "the window followed the finger to its latest point");
+        assert!(!s.touch_move_pending);
+        // a frame with no new motion moves nothing
+        assert!(!apply_move(&mut s), "no new motion, no move");
+        assert_eq!(s.windows[&id].geometry.x, x0 + 120);
+        up(&mut s, 0, 1100);
+        assert!(s.touch_drag.is_none(), "the lift ends the drag");
+        assert!(!s.touch_move_pending);
+    }
+
+    /// BL9779: the drag keeps the finger anchor offset — the window moves by the finger's travel, so the point of the
+    /// window under the finger when the drag began stays under the finger (the window does not snap its origin to the finger).
+    #[test]
+    fn bl9779_touch_drag_keeps_the_finger_anchor_offset() {
+        let (mut s, id) = state_with_window();
+        let bar = crate::ssd::titlebar_rect(&s.windows[&id]);
+        // grip the bar at its centre (clear of the traffic lights); the anchor offset is the half-width, non-trivial
+        let (bx, by) = ((bar.x + bar.width as i32 / 2) as f64, (bar.y + bar.height as i32 / 2) as f64);
+        let x0 = s.windows[&id].geometry.x;
+        down(&mut s, 0, bx, by, 1000);
+        motion(&mut s, 0, bx + 12.0, by, 1010); // drag begins, anchor at (bx + 12, by)
+        let anchor_offset = (bx + 12.0) - x0 as f64;
+        motion(&mut s, 0, bx + 200.0, by + 60.0, 1060);
+        assert!(apply_move(&mut s));
+        let g = s.windows[&id].geometry;
+        assert_eq!(g.x, x0 + 188, "188 px of finger travel since the anchor (200 - 12)");
+        assert_eq!(g.y, 200 + 60, "the vertical travel follows too");
+        assert_eq!((bx + 200.0) - g.x as f64, anchor_offset, "the finger stays over the same point of the window");
+        up(&mut s, 0, 1090);
+    }
+
+    /// BL9779: the lift lands the window at the finger's last point (any motion still coalesced is applied) and ends the
+    /// move, clearing the drag origins so a later touch is not still dragging.
+    #[test]
+    fn bl9779_touch_drag_ends_on_up_and_lands_at_the_last_point() {
+        let (mut s, id) = state_with_window();
+        let bar = crate::ssd::titlebar_rect(&s.windows[&id]);
+        let (bx, by) = ((bar.x + bar.width as i32 / 2) as f64, (bar.y + bar.height as i32 / 2) as f64);
+        let x0 = s.windows[&id].geometry.x;
+        down(&mut s, 0, bx, by, 1000);
+        motion(&mut s, 0, bx + 12.0, by, 1010);
+        motion(&mut s, 0, bx + 90.0, by, 1050); // coalesced, not yet applied
+        assert_eq!(s.windows[&id].geometry.x, x0);
+        up(&mut s, 0, 1080); // the lift applies the last motion and ends the move
+        assert_eq!(s.windows[&id].geometry.x, x0 + 78, "the window lands where the finger left it (90 - 12)");
+        assert!(s.touch_drag.is_none());
+        assert!(s.windows[&id].drag_pointer_origin.is_none(), "end_move cleared the drag origin");
+        assert!(s.windows[&id].drag_window_origin.is_none());
+        // a fresh touch elsewhere is a new gesture, not a continuation of the old drag
+        down(&mut s, 0, 400.0, 400.0, 2000);
+        assert!(s.touch_drag.is_none() || s.touch_drag == Some((id, false)));
+        up(&mut s, 0, 2050);
+    }
+
+    /// BL9779: an Xwayland window (registered through the X11 path, compositor-drawn title bar) drags the same way as a
+    /// native one — the coalesced move follows the finger and ends on the lift.
+    #[test]
+    fn bl9779_touch_drag_moves_an_xwayland_window() {
+        let mut s = CompositorState::new(OutputConfig { name: "H".into(), physical_size: (1280, 720), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+        let mut mgr = crate::xwayland::XWaylandManager::with_defaults();
+        let id = mgr.register_x11_window(&mut s, 0x0123_4567, "Chrome".into(), Rect { x: 200, y: 200, width: 400, height: 300 });
+        s.motion.active.clear();
+        assert!(s.windows[&id].chrome, "the X11 window has a compositor title bar to grip");
+        let bar = crate::ssd::titlebar_rect(&s.windows[&id]);
+        let (bx, by) = ((bar.x + bar.width as i32 / 2) as f64, (bar.y + bar.height as i32 / 2) as f64);
+        let x0 = s.windows[&id].geometry.x;
+        down(&mut s, 0, bx, by, 1000);
+        motion(&mut s, 0, bx + 12.0, by, 1010);
+        assert_eq!(s.touch_drag, Some((id, true)), "the X11 window's title bar takes the drag");
+        for i in 1..=4 {
+            motion(&mut s, 0, bx + 12.0 + (i * 25) as f64, by, 1010 + i * 5);
+        }
+        assert_eq!(s.windows[&id].geometry.x, x0, "no per-event move on the X11 window either");
+        assert!(apply_move(&mut s));
+        assert_eq!(s.windows[&id].geometry.x, x0 + 100, "the X11 window followed the finger (4 * 25)");
+        up(&mut s, 0, 1100);
+        assert!(s.touch_drag.is_none());
     }
 
     /// BL9107: two-finger vertical drag on the touchscreen emits scroll events with Finger source.

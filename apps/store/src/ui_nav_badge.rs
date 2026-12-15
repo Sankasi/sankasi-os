@@ -86,9 +86,13 @@ pub fn draw(
     _font: &mut FontCache,
     x: i32,
     y: i32,
+    sb_h: u32,
     state: &StoreState,
     now: std::time::Instant,
 ) {
+    // BL9795: the badge is the accent dot on the Updates row. When the Updates
+    // row is clipped off the sidebar (short window) the dot would float below
+    // Installed with no label — skip it; the count shows in the Updates tab.
     let count = state.update_badge_count();
     if count == 0 {
         return;
@@ -117,8 +121,11 @@ pub fn draw(
     let radius = (height as f32) / 2.0;
 
     // Position: right-aligned in the v3 sidebar's Updates row (browse_model::v3_nav_rows, BL5597), vertically centred on it.
-    // The call site passes the sidebar origin (sb_x, sb_y).
+    // The call site passes the sidebar origin (sb_x, sb_y) and the sidebar height.
     let (_, row) = crate::browse_model::v3_nav_rows()[5];
+    if row.1 + row.3 > sb_h as i32 {
+        return; // BL9795: row clipped — no detached dot below Installed
+    }
     let left = x + row.0 + row.2 - 8 - width;
     let top = y + row.1 + (row.3 - height) / 2;
 
@@ -197,5 +204,41 @@ mod bl3170_tests {
         let now = std::time::Instant::now();
         let op = badge_opacity(&state, now);
         assert_eq!(op, 0.0, "BL3170: no updates means no badge");
+    }
+
+    /// BL9795: when the Updates nav row is clipped off the sidebar (short window),
+    /// the badge is not drawn at all — no detached accent dot below Installed.
+    #[test]
+    fn bl9795_clipped_updates_row_draws_no_detached_dot() {
+        use sankasi_toolkit::render::rgb_to_u32;
+        let mut state = StoreState::new();
+        state.updates = vec![Default::default(), Default::default(), Default::default()];
+        state.badge_last_count.set(3);
+        let now = std::time::Instant::now();
+        state.badge_fade_start.set(Some(now - std::time::Duration::from_millis(300)));
+        let theme = Theme::dark();
+        let accent = rgb_to_u32(theme.token("accent").unwrap_or(theme.accent));
+
+        // Tall sidebar (800 px): the Updates row is inside — the badge draws.
+        let mut tall = Renderer::new(220, 800);
+        tall.clear(theme.bg);
+        crate::ui_nav_badge::draw(&mut tall, &theme, &mut FontCache::new(13.0), 0, 0, 800, &state, now);
+        let tall_accent = count_accent(&tall, accent);
+        assert!(tall_accent > 0, "BL9795: badge draws on a tall sidebar ({tall_accent} accent px)");
+
+        // Short sidebar (Updates row clipped): no dot anywhere.
+        let rows = crate::browse_model::v3_nav_rows();
+        let updates_bottom = rows[5].1 .1 + rows[5].1 .3;
+        let short_h = updates_bottom as u32 - 10;
+        let mut short = Renderer::new(220, short_h);
+        short.clear(theme.bg);
+        crate::ui_nav_badge::draw(&mut short, &theme, &mut FontCache::new(13.0), 0, 0, short_h, &state, now);
+        let short_accent = count_accent(&short, accent);
+        assert_eq!(short_accent, 0, "BL9795: clipped Updates row must draw no detached dot ({short_accent} accent px)");
+    }
+
+    /// Count pixels matching the accent colour exactly (the badge face).
+    fn count_accent(buf: &Renderer, accent: u32) -> u32 {
+        buf.pixels().iter().filter(|&&p| p == accent).count() as u32
     }
 }

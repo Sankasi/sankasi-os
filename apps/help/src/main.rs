@@ -59,7 +59,16 @@ pub fn card_regions(w: u32, h: u32) -> Vec<(i32, i32, u32, u32, u32)> {
         regions.push((margin as i32, margin as i32, sidebar_w - margin, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
     }
     if content_w > 0 && card_h > 0 {
-        regions.push((content_x as i32, margin as i32, content_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+        // BL5559: the content card leaves room for the related-articles card below it,
+        // separated by the card-glass 8 px vertical gutter.
+        let related_h = sankasi_help::RELATED_CARD_H;
+        let content_h = card_h.saturating_sub(related_h + gutter);
+        if content_h > 0 {
+            regions.push((content_x as i32, margin as i32, content_w, content_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+            regions.push((content_x as i32, (margin + content_h + gutter) as i32, content_w, related_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+        } else {
+            regions.push((content_x as i32, margin as i32, content_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+        }
     }
     regions
 }
@@ -212,4 +221,68 @@ fn main() {
     }
 
     info!("sankasi-help: exiting");
+}
+
+#[cfg(test)]
+mod bl5559_help_cards_tests {
+    use sankasi_help::{article_fg, HelpState, CODE_TINT_EXTRA, RELATED_CARD_H, SIDEBAR_W};
+
+    #[test]
+    fn bl5559_card_regions_have_related_card_below_content_with_8px_gutter() {
+        let regions = crate::card_regions(1000, 700);
+        assert_eq!(regions.len(), 3, "sidebar + content + related cards");
+        let side = regions[0];
+        let content = regions[1];
+        let related = regions[2];
+        assert_eq!(content.0 - (side.0 + side.2 as i32), 8, "sidebar/content 8 px gutter");
+        assert_eq!(related.1 - (content.1 + content.3 as i32), 8, "content/related 8 px vertical gutter");
+        assert_eq!(related.3, RELATED_CARD_H, "related card height");
+        assert_eq!(related.0, content.0, "related card aligned with content column");
+        assert_eq!(content.0, SIDEBAR_W + 8, "content column offset");
+    }
+
+    #[test]
+    fn bl5559_code_tint_extra_and_article_contrast() {
+        assert!((CODE_TINT_EXTRA - 0.04).abs() < 1e-6, "code samples +0.04 tint");
+        for dark in [true, false] {
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            let tint = if dark { [30, 32, 40] } else { [235, 238, 244] };
+            let alpha = if dark { 0.42 } else { 0.48 };
+            let fg = article_fg(&theme, tint, alpha);
+            let fill = sankasi_toolkit::anim::mix(theme.token("bg").unwrap_or(theme.bg), tint, alpha);
+            assert!(sankasi_ui::theme::contrast(fg, fill) >= 7.0, "article text >=7:1 on the frosted card (dark={dark})");
+        }
+    }
+
+    #[test]
+    fn bl5559_rendered_article_has_code_band_and_related_card() {
+        let mut state = HelpState::new();
+        let mut picked = None;
+        for (ci, cat) in sankasi_help::CATEGORIES.iter().enumerate() {
+            for (si, sub) in cat.subtopics.iter().enumerate() {
+                if sub.content.contains("[CODE:") {
+                    picked = Some((ci, si));
+                    break;
+                }
+            }
+            if picked.is_some() {
+                break;
+            }
+        }
+        let (ci, si) = picked.expect("a topic with code samples");
+        state.selected = Some((ci, si));
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut buf = sankasi_toolkit::render::Renderer::new(1000, 700);
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        state.draw(&mut buf, &theme, &mut font);
+        // the related card region carries frost distinct from the window background
+        let regions = crate::card_regions(1000, 700);
+        let related = regions[2];
+        let (pw, _) = buf.size_px();
+        let cx = (related.0 + related.2 as i32 / 2) as usize;
+        let cy = (related.1 + related.3 as i32 / 2) as usize;
+        let px = buf.pixels()[cy * pw as usize + cx];
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        assert_ne!(px, bg, "related card renders frosted material below the content");
+    }
 }

@@ -105,6 +105,29 @@ pub fn derive(link_up: bool, probe: Option<&Probe>) -> Presence {
     }
 }
 
+/// BL9788 (owner/wifi-false-warning): the warning is based ONLY on NetworkManager's
+/// connectivity after a fresh check — none or limited (portal included). While NM
+/// says full (or has no verdict), a failing HTTP probe never warns: the owner's PC5
+/// reached the internet while our probe host did not answer, and the triangle lied.
+/// With NM none/limited the probe only picks the mark's flavour (portal vs DNS vs
+/// no internet); with no link at all the state is Offline as before.
+pub fn derive_gated(link_up: bool, nm: Option<crate::connectivity::NmConnectivity>, probe: Option<&Probe>) -> Presence {
+    use crate::connectivity::NmConnectivity as Nm;
+    if !link_up {
+        return Presence::Offline;
+    }
+    match nm {
+        Some(Nm::Full) | Some(Nm::Unknown) | None => Presence::Online,
+        Some(Nm::None) => Presence::NoInternet,
+        Some(Nm::Portal) => Presence::Portal,
+        Some(Nm::Limited) => match probe {
+            Some(Probe::DnsFailure) => Presence::DnsFailure,
+            Some(Probe::Portal { .. }) => Presence::Portal,
+            _ => Presence::NoInternet,
+        },
+    }
+}
+
 /// Whether an interface under `sys_class_net` (normally `/sys/class/net`) other than loopback is up with a carrier.
 pub fn link_up(sys_class_net: &Path) -> bool {
     let Ok(dir) = fs::read_dir(sys_class_net) else {

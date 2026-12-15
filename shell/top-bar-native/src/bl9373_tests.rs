@@ -77,9 +77,11 @@ fn bl9373_launcher_chrome_uniform_white_rim_no_bottom_shade() {
         let first = pm.pixel(edges[0].0, edges[0].1).expect("rim pixel");
         for (x, y) in &edges {
             let px = pm.pixel(*x, *y).expect("rim pixel");
-            assert_eq!((px.red(), px.green(), px.blue()),
-                       (first.red(), first.green(), first.blue()),
-                "BL9373 (dark={dark}): rim must be uniform on all four sides");
+            // BL5286 (loop #41: "a uniform outline rather than a shaped glass edge") supersedes the uniform rim: the top is lit, the
+            // other sides keep the faint edge definition
+            if (*x, *y) != edges[0] {
+                assert!(first.red() > px.red() + 10, "BL5286 (dark={dark}): the top rim must be brighter than the edge at ({x},{y})");
+            }
             // The 1 px ring is antialiased, so coverage varies; assert the rim sits
             // between the body and pure white (a white highlight), uniformly.
             for c in 0..3 {
@@ -87,8 +89,10 @@ fn bl9373_launcher_chrome_uniform_white_rim_no_bottom_shade() {
                 assert!(got >= body_want[c] as i32 && got <= 255,
                     "BL9373 (dark={dark}): rim channel {c} must be a white lift over the body, got {got}");
             }
-            assert!(px.red() > body.red() + 20,
-                "BL9373 (dark={dark}): rim must be a visible white highlight over the fill");
+            // the top rim is a clear white lift; the other sides' faint edge definition must at least not darken the fill
+            let lift: i32 = if (*x, *y) == edges[0] { 20 } else { -1 };
+            assert!(px.red() as i32 > body.red() as i32 + lift,
+                "BL9373/BL5286 (dark={dark}): the edge must be a visible white highlight over the fill");
             let _ = rim_want;
         }
         // no heavy lower edge: the band above the rim is plain fill
@@ -117,8 +121,12 @@ fn bl9373_launcher_chrome_paints_uniform_white_rim_from_token() {
     let start = src.find("fn draw_popup_chrome_for(").expect("draw_popup_chrome_for must exist");
     let end = src[start..].find("\n/// ").map(|i| start + i).unwrap_or(src.len());
     let body = &src[start..end];
-    assert!(body.contains(r#"material_value(material, "rim_light", theme.dark"#),
-        "BL9373: launcher rim alpha must come from material rim_light");
-    assert!(body.contains("[255, 255, 255], rim, scale"),
-        "BL9373: launcher rim must be white, uniform on all four sides");
+    // BL5286 (loop #41): the rim is shaped (launcher_edge_spec), still white and still from the material's tokens
+    assert!(body.contains("launcher_edge_spec(theme.dark)") && body.contains("[255, 255, 255], e.base") && body.contains("(radius, e.top_rim)"),
+        "BL5286: launcher edge is a white base ring plus a top-lit white rim");
+    for dark in [true, false] {
+        let e = crate::draw::launcher_edge_spec(dark);
+        assert_eq!(e.top_rim as f64, crate::draw::material_value("launcher", "rim_light", dark, 0.0) as f64, "BL9373: the lit rim is rim_light");
+        assert_eq!(e.base as f64, crate::draw::material_value("launcher", "edge_definition", dark, 0.0) as f64, "BL5286: the base is edge_definition");
+    }
 }

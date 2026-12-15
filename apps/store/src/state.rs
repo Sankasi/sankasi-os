@@ -1369,13 +1369,37 @@ v3_shelf_scroll: [0; 7],
     /// user's local zone with relative wording ("today at 3:37 PM" / "yesterday at …" / a date)
     /// instead of the raw UTC clock that read 22:37 against an 18:54 shell clock.
     pub fn last_updated_label(&self) -> String {
+        // BL9732 (pc5audit/store-update-status): one accurate state, never
+        // "Updating…" beside the offline banner. While a refresh/retry is actually
+        // running say so (progress); when offline and idle, identify cached browsing
+        // instead of claiming an update is in flight.
         if self.catalog_status.refreshing {
-            return "Updating\u{2026}".into();
+            return if self.offline_now() { "Retrying\u{2026}".into() } else { "Updating\u{2026}".into() };
+        }
+        if self.offline_now() {
+            return if self.catalog_status.fetched_at.is_some() {
+                "Offline \u{b7} browsing cached catalogue".into()
+            } else {
+                "Offline".into()
+            };
         }
         match self.catalog_status.fetched_at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
             Some(d) => format!("Updated {}", crate::updates::describe_updated_local(d.as_secs(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0))),
             None => "Not updated yet".into(),
         }
+    }
+
+    /// BL9732: the offline banner shows only when offline AND no refresh/retry is in
+    /// flight. During a retry the status line carries the progress ("Retrying…") and
+    /// the banner stays hidden, so the two never disagree; on completion the banner
+    /// returns if still offline (cached browsing) or stays away once updated.
+    pub fn offline_banner_visible(&self, now: std::time::Instant, reduce_motion: bool) -> bool {
+        let alpha = if reduce_motion {
+            if self.offline_now() { 1.0 } else { 0.0 }
+        } else {
+            self.offline_banner_alpha(now)
+        };
+        alpha > 0.0 && !self.offline_banner_dismissed.get() && !self.catalog_status.refreshing
     }
 
     /// BL1959: the footer's two fields: the app count and the catalogue's date (the day it was fetched).
@@ -2443,29 +2467,19 @@ v3_shelf_scroll: [0; 7],
 
     fn v3_max_scroll(&self, win_w: u32, win_h: u32) -> i32 {
         use crate::browse_model as bm;
-        let cw = bm::v3_content_w(win_w);
-        // Hero
-        let mut bottom = bm::V3_CONTENT_MARGIN_TOP + bm::V3_HERO_H;
-        // Editorial stories (2 rows max)
-        let story_count = self.v3_editorial_stories().len();
-        if story_count > 0 {
-            let rows = (story_count + 1) / 2; // 2-col layout
-            bottom += bm::V3_SECTION_GAP + rows as i32 * (bm::V3_EDITORIAL_CARD_H + bm::GAP_Y);
-        }
-        // Shelves (up to 5)
-        let shelf_names = Self::v3_shelf_names();
-        for name in &shelf_names {
-            let apps = self.v3_shelf_apps(name, 12);
-            if !apps.is_empty() {
-                bottom += bm::V3_SECTION_GAP + bm::V3_SHELF_TITLE_H + bm::V3_SHELF_TITLE_GAP + bm::V3_MEDIUM_CARD_H;
-            }
-        }
-        // Category tiles
+        // BL9743 (pc5audit/store-clipped-catalog): derive the content bottom
+        // from the SAME geometry the drawer uses. The drawer lays out every
+        // shelf slot via v3_shelf_top_w (empty shelves keep their heading per
+        // BL9661) and places the category tiles with v3_category_tile_rect;
+        // counting only non-empty shelves here under-measured the page
+        // whenever a shelf was empty, clamping the scroll short so the later
+        // category tiles — their names and descriptions — could never be
+        // scrolled into view and painted clipped at the viewport bottom.
         let cats = self.v3_categories();
+        let mut bottom = bm::v3_content_top() + bm::V3_HERO_H;
         if !cats.is_empty() {
-            let cols = (cw / (bm::V3_CATEGORY_TILE_W + bm::GAP_X)).max(1);
-            let tile_rows = (cats.len() as i32 + cols - 1) / cols;
-            bottom += bm::V3_SECTION_GAP + tile_rows * (bm::V3_CATEGORY_TILE_H + bm::GAP_Y);
+            let (_, last_ty, _, _) = bm::v3_category_tile_rect(cats.len() - 1, win_w, 0);
+            bottom = bottom.max(last_ty + bm::V3_CATEGORY_TILE_H);
         }
         bottom += bm::V3_CONTENT_MARGIN_BOTTOM;
         // BL9413 (astra52/store-footer-viewport): end the scroll viewport
@@ -5667,5 +5681,134 @@ mod bl9412_tests {
             "BL9412: catalog completion must clear refreshing_since");
         assert!(!s.is_loading(),
             "BL9412: store must not report loading after catalog completes");
+    }
+}
+
+/// BL9732 (pc5audit/store-update-status): the Store must show ONE accurate update
+/// state, never "Updating…" beside the offline banner, and must identify cached
+/// browsing when offline. Drives the shipped state predicates across a
+/// disconnect/reconnect during a refresh, including Retry progress and completion.
+#[cfg(test)]
+mod bl9732_tests {
+    use super::*;
+    use crate::net_status::Connectivity;
+    use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn bl9732_single_coherent_state_across_disconnect_and_reconnect() {
+        let mut state = StoreState::new_for_test();
+        let now = Instant::now();
+        let settled = now + Duration::from_millis(200);
+        state.catalog_status.fetched_at = Some(SystemTime::now() - Duration::from_secs(3600));
+        state.catalog_status.refresh_error = None;
+        state.net.set(Connectivity::Full);
+
+        // Online, idle: an updated stamp, no offline banner.
+        state.catalog_status.refreshing = false;
+        state.observe_offline(now);
+        assert!(state.last_updated_label().starts_with("Updated"), "online idle: {}", state.last_updated_label());
+        assert!(!state.offline_banner_visible(settled, false));
+
+        // Refresh starts online: progress "Updating…", still no banner.
+        state.catalog_status.refreshing = true;
+        assert_eq!(state.last_updated_label(), "Updating\u{2026}");
+        assert!(!state.offline_banner_visible(settled, false));
+
+        // Disconnect mid-refresh: the retry is the single progress source; the
+        // banner stays hidden so the two never disagree.
+        state.net.set(Connectivity::None);
+        state.observe_offline(now);
+        assert_eq!(state.last_updated_label(), "Retrying\u{2026}", "offline mid-refresh must say Retrying, not Updating");
+        assert!(!state.offline_banner_visible(settled, false), "banner hidden while a retry is in flight");
+
+        // Retry completes still offline: cached browsing identified, banner returns.
+        state.catalog_status.refreshing = false;
+        state.catalog_status.refresh_error = Some("network unreachable".into());
+        state.observe_offline(now);
+        assert_eq!(state.last_updated_label(), "Offline \u{b7} browsing cached catalogue");
+        assert!(state.offline_banner_visible(settled, false), "banner shows once the retry settles offline");
+
+        // Reconnect and refresh succeeds: updated stamp, banner gone.
+        state.net.set(Connectivity::Full);
+        state.catalog_status.refresh_error = None;
+        state.catalog_status.fetched_at = Some(SystemTime::now());
+        state.observe_offline(now);
+        assert!(state.last_updated_label().starts_with("Updated"), "reconnected: {}", state.last_updated_label());
+        assert!(!state.offline_banner_visible(settled, false), "banner gone once back online and updated");
+    }
+
+    /// Offline with no cached catalogue: the state says Offline (not Updating) and
+    /// the full-page offline path is chosen, never a misleading in-flight stamp.
+    #[test]
+    fn bl9732_offline_without_cache_is_not_an_update_in_flight() {
+        let mut state = StoreState::new_for_test();
+        let now = Instant::now();
+        state.catalog_status.fetched_at = None;
+        state.catalog_status.refreshing = false;
+        state.catalog_status.refresh_error = Some("could not resolve host".into());
+        state.net.set(Connectivity::None);
+        state.observe_offline(now);
+        assert_eq!(state.last_updated_label(), "Offline");
+        assert!(state.offline_no_cache());
+        assert!(!state.last_updated_label().contains("Updating"));
+    }
+}
+
+#[cfg(test)]
+mod bl9743_tests {
+    use super::*;
+
+    /// BL9743 (pc5audit/store-clipped-catalog): the scroll clamp must let the
+    /// LAST category tile — its name and description — scroll fully above the
+    /// viewport bottom minus the gutters. The old clamp counted only non-empty
+    /// shelves while the drawer reserves every shelf slot, under-measuring the
+    /// page and clipping the later tiles.
+    #[test]
+    fn bl9743_max_scroll_reaches_last_category_tile_with_gutters() {
+        let mut state = StoreState::new_for_test();
+        let win_w = 1600u32;
+        let win_h = 900u32;
+        use crate::browse_model as bm;
+        let cats = state.v3_categories();
+        assert!(!cats.is_empty(), "fixture catalogue must provide category tiles");
+        let (_, last_ty, _, _) = bm::v3_category_tile_rect(cats.len() - 1, win_w, 0);
+        let content_bottom = last_ty + bm::V3_CATEGORY_TILE_H;
+        let max = state.v3_max_scroll(win_w, win_h);
+        // Gutter check per row: 12 px side/bottom + 8 px top preserved; the
+        // max scroll must place the tile bottom at viewport bottom - 12.
+        let viewport = win_h as i32 - (28 + 12);
+        let expected = (content_bottom + bm::V3_CONTENT_MARGIN_BOTTOM - viewport).max(0);
+        assert_eq!(max, expected,
+            "max scroll must expose the last tile fully: content_bottom={} max={} expected={}",
+            content_bottom, max, expected);
+        // At max scroll the last tile's bottom sits above the viewport bottom gutter.
+        let tile_bottom_on_screen = last_ty + bm::V3_CATEGORY_TILE_H - max;
+        assert!(tile_bottom_on_screen <= viewport - bm::V3_CONTENT_MARGIN_BOTTOM + bm::V3_CONTENT_MARGIN_BOTTOM,
+            "last tile bottom {} must be visible above the viewport bottom {}",
+            tile_bottom_on_screen, viewport);
+    }
+
+    /// BL9743: scrolling to the max offset moves every category tile into the
+    /// viewport — none remains below it (no clipped/absent names).
+    #[test]
+    fn bl9743_scrolling_to_max_brings_all_tiles_into_viewport() {
+        let mut state = StoreState::new_for_test();
+        let win_w = 1600u32;
+        let win_h = 900u32;
+        state.active_tab = crate::state::Tab::Browse;
+        state.discover_all = false;
+        state.v3_content_scroll_y = 0;
+        let max = state.v3_max_scroll(win_w, win_h);
+        assert!(state.scroll_v3_discover(max, win_w, win_h), "scroll to max must change state");
+        assert_eq!(state.v3_content_scroll_y, max);
+        use crate::browse_model as bm;
+        let viewport = win_h as i32 - (28 + 12);
+        let cats = state.v3_categories();
+        for (i, _) in cats.iter().enumerate() {
+            let (_, ty, _, th) = bm::v3_category_tile_rect(i, win_w, state.v3_content_scroll_y);
+            assert!(ty + th <= viewport,
+                "tile {} bottom {} must be above viewport bottom {} at max scroll",
+                i, ty + th, viewport);
+        }
     }
 }

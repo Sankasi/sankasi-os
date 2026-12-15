@@ -231,6 +231,8 @@ pub fn stream_updates<R: std::io::Read>(r: R, mut on_change: impl FnMut(Vec<Use>
     let mut last: Option<Vec<Use>> = None;
     for update in serde_json::Deserializer::from_reader(std::io::BufReader::new(r)).into_iter::<serde_json::Value>() {
         let Ok(update) = update else { break };
+        // BL9778: any PipeWire change (a volume or mute among them) asks the bar to read the volume again
+        crate::dbus::PW_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
         reg.apply(&update);
         let now = reg.uses();
         if last.as_ref() != Some(&now) {

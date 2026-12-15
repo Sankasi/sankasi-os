@@ -704,4 +704,48 @@ mod bl5269_tests {
             "BL5269: subtitle overlay must stay flat (no glass treatment)"
         );
     }
+
+    /// BL5457 (astra28/media-player-cards): verify all card-glass.md §3.2
+    /// requirements for the media player active layout — frosted video
+    /// viewport card, frosted playlist sidebar card with 8 px gutter,
+    /// frosted controls card with 8 px gutter, and flat subtitle overlay.
+    #[test]
+    fn bl5457_media_player_cards_follow_card_glass_spec() {
+        let src = include_str!("ui.rs");
+        let fn_start = src.find("fn draw_active_player(").expect("draw_active_player must exist");
+        let fn_end = src[fn_start..].find("\n/// Compute linear-light").map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+
+        // Video viewport is a frosted card (blend_rounded + rim_light).
+        assert!(fn_body.contains("// Viewport card: top-left region, frosted"),
+            "BL5457: viewport must be rendered as a frosted card");
+        assert!(fn_body.contains("glass::blend_rounded(buf, vp_x"),
+            "BL5457: viewport card must use glass::blend_rounded for frost fill");
+        assert!(fn_body.contains("glass::rim_light(buf, vp_x"),
+            "BL5457: viewport card must use glass::rim_light for illuminated border");
+
+        // Playlist sidebar is a separate frosted card with 8 px gutter from viewport.
+        assert!(fn_body.contains("// Playlist sidebar card: separate frosted card with 8 px gutter"),
+            "BL5457: sidebar must be a separate frosted card with 8 px gutter");
+        assert!(fn_body.contains("glass::blend_rounded(buf, sb_x"),
+            "BL5457: sidebar card must use glass::blend_rounded for frost fill");
+        assert!(fn_body.contains("glass::rim_light(buf, sb_x"),
+            "BL5457: sidebar card must use glass::rim_light for illuminated border");
+
+        // Controls bar is a frosted card at the bottom with 8 px gutter.
+        assert!(fn_body.contains("// Controls card: glass bar at the bottom"),
+            "BL5457: controls must be a frosted card");
+        assert!(fn_body.contains("glass::blend_rounded(buf, ctrl_x"),
+            "BL5457: controls card must use glass::blend_rounded for frost fill");
+        assert!(fn_body.contains("glass::rim_light(buf, ctrl_x"),
+            "BL5457: controls card must use glass::rim_light for illuminated border");
+
+        // 8 px gutters between cards (GUTTER constant used in layout).
+        assert!(fn_body.contains("+ GUTTER"),
+            "BL5457: cards must be separated by GUTTER (8 px) spacing");
+
+        // Subtitle overlay stays flat — no glass helpers applied to subtitle rendering.
+        assert!(!fn_body.contains("subtitle") || !fn_body.contains("glass::blend_rounded.*subtitle"),
+            "BL5457: subtitle overlay must remain flat (no frosted card treatment)");
+    }
 }

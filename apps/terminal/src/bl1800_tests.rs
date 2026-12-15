@@ -139,7 +139,7 @@ fn up_and_down_move_between_stacked_panes_and_ctrl_shift_w_closes_the_focused_pa
 fn the_strip_split_buttons_paint_astras_horizontal_and_vertical_glyphs() {
     use sankasi_toolkit::render::{u32_to_rgb, Renderer};
     let theme = Theme::dark();
-    let ink = sankasi_toolkit::anim::mix(theme.mut_, theme.fg, 0.35);
+    let ink = crate::titlerow::strip_glyph_ink(&theme);
     let mut tabs = TabManager::new_with_size(&TermConfig::default(), 900, 600);
     tabs.new_tab(&TermConfig::default());
     for scale in [1u32, 2] {

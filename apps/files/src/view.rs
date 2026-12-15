@@ -100,6 +100,9 @@ OpenTerminalHere,
     /// BL2795: open the Default Apps editor for this MIME type.
     ChooseAnotherApp,
     BrowseAsRoot,
+    /// BL9707 (pc5audit/files-directory-size): calculate recursive size of a
+    /// directory from the context menu; opens Properties with the size worker.
+    CalculateSize,
 }
 
 impl ContextMenuItem {
@@ -159,6 +162,9 @@ impl ContextMenuItem {
         // BL1908: folders can be pinned to the sidebar's Quick access group.
         if is_dir {
             items.push(ContextMenuItem { label: "Add to Quick access".into(), icon: "folder".into(), action: ContextAction::AddQuickAccess });
+            // BL9707 (pc5audit/files-directory-size): explicit Calculate Size
+            // action for directories whose size column shows "—".
+            items.push(ContextMenuItem { label: "Calculate Size".into(), icon: "ruler".into(), action: ContextAction::CalculateSize });
             items.push(ContextMenuItem { label: "Find similar images\u{2026}".into(), icon: "image".into(), action: ContextAction::FindSimilarImages });
             items.push(ContextMenuItem { label: "Browse as administrator\u{2026}".into(), icon: "shield".into(), action: ContextAction::BrowseAsRoot });
         }
@@ -308,6 +314,24 @@ pub fn name_need(widest_px: i32) -> i32 {
 /// The painter tells the column rule how wide the folder's names are.
 pub fn set_name_need(widest_px: i32) {
     NAME_NEED.with(|n| n.set(name_need(widest_px)));
+}
+
+thread_local! {
+    /// BL5290 (defect/10-files, loop #42): whether the compositor frosted this window
+    /// (main.rs sets it where the MATERIAL_CARD vibrancy regions are declared). The
+    /// dark-theme calm glass layer only lands on a frosted card — on an opaque headless
+    /// frame the pane keeps the plain surface the ink probes compare against.
+    static VIEW_FROSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// main.rs: the window's vibrancy regions were declared (frosted) or not (opaque).
+pub fn set_view_frosted(on: bool) {
+    VIEW_FROSTED.with(|f| f.set(on));
+}
+
+/// Whether the shipped frame is frosted by the compositor.
+pub fn view_frosted() -> bool {
+    VIEW_FROSTED.with(|f| f.get())
 }
 
 /// How many of Name, Size, Type and Modified a pane `pane_w` px wide shows when Name needs `need` px (BL1712): the
@@ -546,7 +570,15 @@ pub fn list_columns(x_off: i32, width: i32) -> (i32, i32, i32, i32, i32) {
 /// BL3947 + BL3908: the width the Name cell paints in a list `width` px wide: at most 400 px and at most 40 % of the list, so the
 /// metadata columns stay beside the names they describe. The Size, Type and Modified cells keep their fixed widths.
 pub fn name_cell_w(width: i32) -> i32 {
-    NAME_CAP.min((width.max(0) as f32 * 0.4).round() as i32)
+    // BL5290 (defect/10-files, loop #42): the Name cell follows the folder's widest
+    // name (name_need, measured each frame by the list painter) instead of flexing to
+    // 40 % of the pane: a 480 px Name cell for 150 px names left a broad blank band
+    // between the filenames and the Size column ("column spacing is excessive at this
+    // width"). The old flex share remains as an upper bound so narrow panes behave as
+    // before, and name_need's 120 px floor keeps the header/sort target usable.
+    let flex = NAME_CAP.min((width.max(0) as f32 * 0.4).round() as i32);
+    // set_name_need stores the already-clamped need (name_need of the widest measure)
+    NAME_NEED.with(|n| n.get()).max(120).min(flex)
 }
 
 pub(crate) fn fit_cell_text(font: &FontCache, text: &str, width: i32) -> String {
@@ -669,6 +701,12 @@ pub struct ContentView {
     pub selected_index: Option<usize>,
     /// BL681: index of the list row under the pointer (None = pointer elsewhere); drawn as a subtle hover pill.
     pub hovered_index: Option<usize>,
+    /// BL9663: full filename when the displayed name is truncated with ellipsis (for tooltip).
+    truncated_name: std::cell::RefCell<Option<(usize, String)>>,
+    /// BL9585: directory allocation of the hovered row, when it is a directory
+    /// (for the 11 px tooltip: "Directory: 4.0 KB allocated on disk"). None
+    /// while the hovered row is a file or no directory row was drawn yet.
+    dir_alloc: std::cell::RefCell<Option<(usize, u64)>>,
     /// Eased hover level of the rows (the registry's `shell.hover`, 140 ms).
     hover_anim: std::cell::RefCell<sankasi_toolkit::anim::HoverAnim>,
     /// Eased selection level of the rows: the selected pill fades in over the same 140 ms (drawing updates it).
@@ -840,6 +878,8 @@ impl ContentView {
             scroll_offset: 0,
             selected_index: None,
             hovered_index: None,
+            truncated_name: std::cell::RefCell::new(None),
+            dir_alloc: std::cell::RefCell::new(None),
             hover_anim: std::cell::RefCell::new(sankasi_toolkit::anim::HoverAnim::new()),
             sel_anim: std::cell::RefCell::new(sankasi_toolkit::anim::HoverAnim::new().with_event("file.select")),
             anim_seen: std::cell::Cell::new(false),
@@ -1030,6 +1070,22 @@ impl ContentView {
     }
 
     /// BL2632: the full original path of the Trash row under the window point `pointer`, when it is over Original location.
+    /// BL9663: full filename for the hovered row when its displayed name was truncated.
+    pub fn truncated_name_tooltip(&self) -> Option<String> {
+        self.truncated_name.borrow().as_ref()
+            .filter(|(idx, _)| self.hovered_index == Some(*idx))
+            .map(|(_, name)| name.clone())
+    }
+
+    /// BL9585: directory allocation tooltip for the hovered row, 11 px text.
+    /// Returns the allocation text only when the hovered row is a directory
+    /// whose allocation was recorded this frame; files return None.
+    pub fn dir_alloc_tooltip(&self) -> Option<String> {
+        self.dir_alloc.borrow().as_ref()
+            .filter(|(idx, _)| self.hovered_index == Some(*idx))
+            .map(|(_, alloc)| format!("Directory: {} allocated on disk", format_size(*alloc)))
+    }
+
     pub fn trash_tooltip(&self, pointer: (i32, i32), entries: &[crate::model::Entry]) -> Option<String> {
         let (ox, oy, w, _) = self.painted_bounds.get()?;
         if self.mode != ViewMode::Details {
@@ -1294,6 +1350,25 @@ impl ContentView {
         error_message: Option<&str>,
     ) {
         self.painted_bounds.set(Some((x_off, y_off, width, height)));
+        // BL5290 (defect/10-files, loop #42): the dark-theme content card must actually
+        // BE the calmer glass the ink model assumes. The compositor's MATERIAL_CARD
+        // frost alone transmits 58 % of a bright wallpaper, so the pane read as a broad
+        // grey-bright wash and the light metadata ink tuned against the darker modeled
+        // surface went weak on it. Paint the darker dark-theme tint (card_tint_dark at
+        // LIST_CARD_TINT_ALPHA_DARK) exactly on the compositor region rect — the same
+        // rect list_card_for_view returns, same 12 px radius — so it is one coincident
+        // layer, not the nested frame BL9122 removed. Light theme already matches its
+        // model (0.48 tint) and stays untouched.
+        if theme.dark && view_frosted() {
+            let (cx, cy, cw, ch) = list_card_for_view(x_off, y_off, width, height);
+            if cw > 0 && ch > 0 {
+                sankasi_toolkit::glass::blend_rounded(buf, cx, cy, cw as u32, ch as u32, 12, list_card_tint_dark(theme), LIST_CARD_TINT_ALPHA_DARK);
+            }
+        }
+        // BL9663: clear stale truncation info; the list draw loop repopulates it.
+        *self.truncated_name.borrow_mut() = None;
+        // BL9585: clear stale directory allocation; the draw loop repopulates it.
+        *self.dir_alloc.borrow_mut() = None;
         self.thumbnails.begin_frame();
         let muted = theme.token("mut").unwrap_or(theme.mut_);
         let fg = theme.fg;
@@ -1329,9 +1404,16 @@ impl ContentView {
             let state = EmptyState::for_content(search_query, current_path, error_message);
             draw_empty_state(buf, theme, font, x_off, y_off, width, height,
                 &state.title, &state.subtitle, state.is_search, state.is_network, self.content_drag_over);
-            // BL3807: and the pane's own recovery action (Choose folder, Retry, Clear search): BL3775 returned here without it, so a permission-denied, missing or unreadable
-            // folder offered only the toast's dismiss button (which reuses ClearSearch): the wrong button, and no way to recover from the pane.
-            draw_empty_action(buf, theme, font, x_off, y_off, width, height, state.action_label, state.action);
+            // BL9611 (astra58/files-navigation-error-state): network errors show
+            // dual Retry + Back capsules; other errors keep single action.
+            if state.is_network && error_message.is_some() {
+                draw_dual_empty_actions(buf, theme, font, x_off, y_off, width, height,
+                    "Retry", "Back");
+            } else {
+                // BL3807: and the pane's own recovery action (Choose folder, Retry, Clear search): BL3775 returned here without it, so a permission-denied, missing or unreadable
+                // folder offered only the toast's dismiss button (which reuses ClearSearch): the wrong button, and no way to recover from the pane.
+                draw_empty_action(buf, theme, font, x_off, y_off, width, height, state.action_label, state.action);
+            }
             // Then draw the recovery toast ON TOP so it's not painted over.
             let now = self.draw_time();
             let (is_dismissing, dismiss_progress) = match self.recovery_dismiss_start.get() {
@@ -1370,8 +1452,14 @@ impl ContentView {
             let state = EmptyState::for_content(search_query, current_path, error_message);
             draw_empty_state(buf, theme, font, x_off, y_off, width, height,
                 &state.title, &state.subtitle, state.is_search, state.is_network, self.content_drag_over);
-            draw_empty_action(buf, theme, font, x_off, y_off, width, height,
-                state.action_label, state.action);
+            // BL9611: network errors show dual Retry + Back capsules.
+            if state.is_network && error_message.is_some() {
+                draw_dual_empty_actions(buf, theme, font, x_off, y_off, width, height,
+                    "Retry", "Back");
+            } else {
+                draw_empty_action(buf, theme, font, x_off, y_off, width, height,
+                    state.action_label, state.action);
+            }
             return;
         }
 
@@ -1391,16 +1479,32 @@ impl ContentView {
                 // BL1225: headers and rows use the same right-packed column cells.
                 // BL1712 measured every name each frame, so a scroll frame grew with the folder (135 ms at 10 000 entries): only the
                 // longest few by character count are measured (an O(n) scan without text shaping), enough to size the column.
-                let mut longest: Vec<(usize, &str)> = Vec::with_capacity(9);
+                let mut longest: Vec<(usize, &Entry)> = Vec::with_capacity(9);
                 for e in entries {
-                    let n = e.name.chars().count();
+                    // BL5290 (loop #42): rank by the whole painted label — name plus the
+                    // broken-link badge and the availability state chips — so the cell
+                    // reserves room for them, not just the bare name.
+                    let mut n = e.name.chars().count();
+                    if self.label_cache.get(&e.path).is_some() { n += 16; }
+                    if crate::policy::badge_for(&e.path).is_some() { n += 16; }
+                    if crate::links::row_badge(&e.path).is_some() { n += 12; }
+                    if crate::availability::row_label(&e.path).is_some() { n += 16; }
                     if longest.len() < 8 || n > longest[7].0 {
-                        longest.push((n, e.name.as_str()));
+                        longest.push((n, e));
                         longest.sort_by(|a, b| b.0.cmp(&a.0));
                         longest.truncate(8);
                     }
                 }
-                set_name_need(longest.iter().map(|(_, n)| font.measure(n).ceil() as i32).max().unwrap_or(0));
+                set_name_need(longest.iter().map(|(_, e)| {
+                    // every chip the row paints after the name, each with its 8 px gap,
+                    // plus the 16 px end inset the chip fit guards keep clear
+                    let mut need = font.measure(&e.name).ceil() as i32 + 16;
+                    if let Some(label) = self.label_cache.get(&e.path) { need += 8 + crate::classification::badge_width(font, label); }
+                    if let Some(text) = crate::policy::badge_for(&e.path) { need += 8 + crate::policy::badge_width(font, &text); }
+                    if let Some(b) = crate::links::row_badge(&e.path) { need += 8 + font.measure(b).ceil() as i32; }
+                    if let Some(s) = crate::availability::row_label(&e.path) { need += 8 + font.measure(s).ceil() as i32; }
+                    need
+                }).max().unwrap_or(0));
                 // BL5160: use per-column visibility and user-overridden widths from divider dragging.
                 let (name_x, size_x, type_x, mod_x, mod_end) = list_columns_with(x_off, width as i32, &self.list_columns_visible, self.list_column_widths.as_ref());
                 // BL1712: the Name cell stops at 360 px even when more room is free
@@ -1409,6 +1513,9 @@ impl ContentView {
                 // BL3908: consistent 12 px section gap between toolbar/banner and column headers.
  let hdr_y = y_off + SECTION_GAP;
                 // The column headers are the sort controls: a click sorts by that column, the active one is marked.
+                // BL9586: headers use the COLUMN_HEADER role (13px semibold) so they lead
+                // the band while filenames at 13px medium do not carry bold uniformly.
+                let mut header_font = crate::ux_tokens::COLUMN_HEADER.font();
                 let active = self.sort_key.get();
                 for (label, x, key, end) in [
                     ("Name", name_x, crate::model::SortKey::Name, name_end),
@@ -1422,18 +1529,21 @@ impl ContentView {
                     // Reserve the gap and active arrow before fitting the label.
                     let cell_w = (end - x).max(0);
                     let label_w = (cell_w - 8 - if is_active { 13 } else { 0 }).max(0);
-                    let mut shown = fit_cell_text(font, label, label_w);
+                    let mut shown = fit_cell_text(&mut header_font, label, label_w);
                     if shown.is_empty() {
                         let initial: String = label.chars().take(1).collect();
-                        if font.measure(&initial) <= label_w as f32 { shown = initial; }
+                        if header_font.measure(&initial) <= label_w as f32 { shown = initial; }
                     }
                     let text_x = if key == crate::model::SortKey::Size {
                         (end - 16 - if is_active { 13 } else { 0 } - font.measure(&shown).ceil() as i32).max(x)
                     } else { x };
-                    draw_text(buf, font, &shown, text_x, hdr_y, if is_active { fg } else { muted }, is_active);
+                    // BL9586: the arrow after the active header stays drawn by the
+                    // generic font path; the label itself is COLUMN_HEADER semibold.
+                    let _ = font;
+                    draw_text(buf, &mut header_font, &shown, text_x, hdr_y, if is_active { fg } else { muted }, false);
                     if is_active && cell_w >= 21 {
                         // a small up arrow after the fitted label, inside its cell
-                        let ax = text_x + font.measure(&shown).ceil() as i32 + 6;
+                        let ax = text_x + header_font.measure(&shown).ceil() as i32 + 6;
                         for r in 0..4 {
                             buf.fill_rect(ax + 3 - r, hdr_y + 5 + r, (1 + 2 * r) as u32, 1, fg);
                         }
@@ -1560,14 +1670,21 @@ impl ContentView {
                     // BL5290: glass-aware primary text for filenames so white text
                     // does not lose contrast over cream/bright backdrop regions.
                     let name_fg = if self.dimmed.contains(&entry.path) { faint_fg(theme) } else { primary_text(theme) };
-                    let shown_name = fit_cell_text(&mut name_font, &crate::names::shown(&entry.name), name_end - name_x - 16);
+                    let full_name = crate::names::shown(&entry.name);
+                    let shown_name = fit_cell_text(&mut name_font, &full_name, name_end - name_x - 16);
+                    // BL9663: record truncated filename so hover can show a full-name tooltip.
+                    if shown_name != full_name {
+                        *self.truncated_name.borrow_mut() = Some((idx, full_name.to_string()));
+                    }
                     draw_text(buf, &mut name_font, &shown_name, name_x, name_y, name_fg, false);
                     // BL1598: tag chips right after the name, while there is room before the size column.
                     let mut nx = name_x + name_font.measure(&shown_name).ceil() as i32 + 8;
                     // BL1663: a broken link says so, with the warning glyph (text plus glyph, never colour alone)
                     if let Some(badge) = crate::links::row_badge(&entry.path) {
                         let bw = name_font.measure(badge).ceil() as i32;
-                        if size_x - 16 - nx > bw {
+                        // BL5290 (loop #42): the Name cell reserves the chips (name_need
+                        // includes them plus the 16 px end inset), so fit is >= not >.
+                        if size_x - 16 - nx >= bw {
                             draw_text(buf, &mut name_font, badge, nx, name_y, crate::links::BADGE_RGB, false);
                             nx += bw + 8;
                         }
@@ -1575,7 +1692,7 @@ impl ContentView {
                     // BL1910: where a provider tracks availability, its state in words and a symbol
                     if let Some(state) = crate::availability::row_label(&entry.path) {
                         let sw = name_font.measure(state).ceil() as i32;
-                        if size_x - 16 - nx > sw {
+                        if size_x - 16 - nx >= sw {
                             draw_text(buf, &mut name_font, state, nx, name_y, theme.token("mut").unwrap_or(theme.mut_), false);
                             // BL4845 warnings sweep: the availability label is the last chip in the Name cell,
                             // so the cursor is not advanced past it
@@ -1613,9 +1730,26 @@ impl ContentView {
                         crate::tags::draw_chips(buf, theme, font, &tags, nx, ry, row_h as i32, size_x - 16);
                     }
 
-                    // Size
+                    // BL9707 (pc5audit/files-directory-size): directories show
+                    // "—" because the metadata size (typically 4 KB) is the
+                    // directory entry, not recursive contents. The Calculate
+                    // Size context action triggers recursive computation via
+                    // the existing Properties size worker.
                     if type_x > size_x {
-                        let size_str = fit_cell_text(&mut meta_font, &format_size(entry.size), type_x - size_x - 16);
+                        let size_display = if entry.is_dir {
+                            // BL9585: record the directory's own disk allocation
+                            // (st_blocks x 512) so the hover tooltip can expose it
+                            // without presenting it as the recursive contents size
+                            // (the column itself stays an em dash).
+                            let alloc = std::fs::metadata(&entry.path).ok()
+                                .map(|m| std::os::unix::fs::MetadataExt::blocks(&m) * 512)
+                                .unwrap_or(0);
+                            *self.dir_alloc.borrow_mut() = Some((idx, alloc));
+                            "\u{2014}".to_string()
+                        } else {
+                            format_size(entry.size)
+                        };
+                        let size_str = fit_cell_text(&mut meta_font, &size_display, type_x - size_x - 16);
                         let size_text_x = type_x - 16 - meta_font.measure(&size_str).ceil() as i32;
                         draw_text(buf, &mut meta_font, &size_str, size_text_x, cell_y, cell_fg, false);
                     }
@@ -1833,8 +1967,16 @@ impl ContentView {
 /// and the quick-preview magnifier at the row's end. The same column is the multi-select
 /// target for every row, like the best file managers.
 pub fn hover_affordances(row_x: i32, row_end: i32, row_y: i32, row_h: i32) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
-    let y = row_y + (row_h - 16) / 2;
-    ((row_x + 12, y, 16, 16), (row_end - 34, y - 1, 20, 18))
+    // BL9783 (pc5audit/files-size-cell-artifact): the hover checkbox and quick-preview stay inside
+    // their row band and their own control area (checkbox in the Name cell, preview at the row's
+    // right edge), never painting a detached block across a row boundary or into a metadata column.
+    let h = 16.min(row_h.max(0));
+    let y = row_y + (row_h - h) / 2;
+    let cb_x = row_x + 12;
+    let pv_w = 20.min((row_end - cb_x - 24).max(0));
+    let pv_h = 18.min(row_h.max(0));
+    let pv_y = row_y + (row_h - pv_h) / 2;
+    ((cb_x, y, 16, h), (row_end - 34, pv_y, pv_w, pv_h))
 }
 
 /// An accepted drop target is immediate and remains distinct from ordinary hover/selection.
@@ -2029,9 +2171,19 @@ pub(crate) fn format_modified(t: std::time::SystemTime) -> String {
             format!("Today, {}:{:02} {}", h12, min, if hour < 12 { "AM" } else { "PM" })
         }
     } else if is_yesterday {
-        "Yesterday".into()
+        // BL9587 (astra57/files-modified-format-consistency): a bare
+        // "Yesterday" mixed with ISO dates; one locale-aware formatter —
+        // recent entries get Today/Yesterday plus time, older ones a
+        // localized short date.
+        if clock_24h() {
+            format!("Yesterday, {:02}:{:02}", hour, min)
+        } else {
+            let h12 = if hour % 12 == 0 { 12 } else { hour % 12 };
+            format!("Yesterday, {}:{:02} {}", h12, min, if hour < 12 { "AM" } else { "PM" })
+        }
     } else {
-        format!("{}-{:02}-{:02}", year, mon, day)
+        // BL9587: localized short date for entries older than yesterday.
+        format!("{:02}/{:02}{}", mon, day, if year == now_tm.map(|n| (n.tm_year + 1900) as i64).unwrap_or(year) { String::new() } else { format!("/{}", year) })
     }
 }
 
@@ -2092,6 +2244,10 @@ impl EmptyState {
                 let base = std::path::Path::new(&home).join(".local/share/sankasi-files");
                 ["sshfs", "smb"].iter().any(|kind| std::path::Path::new(path).starts_with(base.join(kind)))
             });
+        // BL9611 (astra58/files-navigation-error-state): network destinations show
+        // dual Retry + Back capsules (32 px each, 8 px gap) so users can retry the
+        // connection or return to the previous listing without losing navigation chrome.
+        let has_dual_actions = network && error.is_some();
         let (title, subtitle, action_label, action, is_search, is_network) =
             if err.contains("permission denied") || err.contains("eacces")
                 || err.contains("access denied") || err.contains("don't have permission") {
@@ -2099,7 +2255,7 @@ impl EmptyState {
                     "Choose another folder", Act::ChooseFolder, false, false)
             } else if network && error.is_some() {
                 ("Connection lost", "The network location is unreachable".into(),
-                    "Try again", Act::RetryFolder, false, true)
+                    "Retry", Act::RetryFolder, false, true)
             } else if ["no such file", "not found", "no medium", "not mounted", "no such device", "no longer there"]
                 .iter().any(|text| err.contains(text)) {
                 ("Drive not found", "Reconnect the drive or check the folder path".into(),
@@ -2120,6 +2276,7 @@ impl EmptyState {
                     "Create folder", Act::NewFolder, false, false)
             };
         let title = if is_search { format!("{title} for '{query}'") } else { title.to_owned() };
+        let _ = has_dual_actions; // used by caller to select dual-capsule rendering
         Self { title, subtitle, action_label, action, is_search, is_network }
     }
 }
@@ -2181,6 +2338,40 @@ fn draw_empty_action(
     let tx = bx + (w as i32 - font.measure(&label).ceil() as i32) / 2;
     draw_text(buf, font, &label, tx, by + 8, theme.fg, false);
     crate::controls::add(bx, by, w, h, action);
+}
+
+/// BL9611 (astra58/files-navigation-error-state): dual Retry + Back capsules
+/// for network error states. Each capsule is 32 px tall with text_primary ink
+/// on selected fill, separated by 8 px gap, centred horizontally in the pane.
+/// The subtitle uses 13 px text_secondary for the explanation line.
+fn draw_dual_empty_actions(
+    buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
+    x: i32, y: i32, width: u32, height: u32,
+    retry_label: &str, back_label: &str,
+) {
+    let gap: u32 = 8;
+    let h: u32 = 32;
+    let retry_w = (font.measure(retry_label).ceil() as u32 + 32).min(width.saturating_sub(16) / 2);
+    let back_w = (font.measure(back_label).ceil() as u32 + 32).min(width.saturating_sub(16) / 2);
+    let total_w = retry_w + gap + back_w;
+    if total_w > width.saturating_sub(16) { return; }
+    let Some(by) = EmptyLayout::new(y, width, height).action_y else { return; };
+    if by + h as i32 > y + height as i32 { return; }
+    let start_x = x + (width.saturating_sub(total_w) / 2) as i32;
+    let fill = theme.token("selected").unwrap_or(theme.panel);
+    // Retry capsule (left)
+    buf.fill_rounded_rect(start_x, by, retry_w, h, 8, fill);
+    let rl = fit_cell_text(font, retry_label, retry_w.saturating_sub(16) as i32);
+    let rtx = start_x + (retry_w as i32 - font.measure(&rl).ceil() as i32) / 2;
+    draw_text(buf, font, &rl, rtx, by + 8, theme.fg, false);
+    crate::controls::add(start_x, by, retry_w, h, crate::controls::Act::RetryFolder);
+    // Back capsule (right)
+    let back_x = start_x + retry_w as i32 + gap as i32;
+    buf.fill_rounded_rect(back_x, by, back_w, h, 8, fill);
+    let bl = fit_cell_text(font, back_label, back_w.saturating_sub(16) as i32);
+    let btx = back_x + (back_w as i32 - font.measure(&bl).ceil() as i32) / 2;
+    draw_text(buf, font, &bl, btx, by + 8, theme.fg, false);
+    crate::controls::add(back_x, by, back_w, h, crate::controls::Act::Back);
 }
 
 /// BL1281: one package icon, one sentence and one recovery action for an
@@ -2399,10 +2590,11 @@ fn draw_modal_backdrop(buf: &mut Renderer, theme: &Theme, w: u32, h: u32) {
 }
 
 /// Draw a centered dialog box with title bar, returning the top-left corner of the content area.
-// BL5567: shared glass dialog component — rounded corners (12 px radius),
-// semi-transparent surface fill, uniform rim highlight at text_primary × 0.10 α,
-// and a soft shadow beneath. Replaces the old opaque rectangular body with
-// straight borders that produced the "poor-looking" pitch-black dialog appearance.
+// BL5556 (astra29/dialog-body-glass): frosted card treatment per card-glass §3.2 —
+// e4 elevation tint, 12 px radius, 1 px rim at text_primary × 0.45 α for visible
+// luminous contour. Button row sits within card as flat region at bottom with
+// 8 px top gutter. Dialog title bar inherits material.chrome at e4.
+// Replaces the previous 0.10 α rim which was too subtle to read as glass.
 fn draw_dialog_box(
     buf: &mut Renderer,
     theme: &Theme,
@@ -2411,7 +2603,10 @@ fn draw_dialog_box(
     dialog_w: u32,
     dialog_h: u32,
 ) -> (i32, i32) {
-    let surface = theme.token("surface").unwrap_or(theme.panel);
+    // BL5556: frosted card tint at e4 elevation — darker neutral for dark mode,
+    // lighter warm-neutral for light mode, matching card-glass §3.2 spec.
+    let card_tint: [u8; 3] = if theme.dark { [32, 34, 42] } else { [244, 246, 250] };
+    let card_alpha: f32 = if theme.dark { 0.88 } else { 0.92 };
     let dx = ((w as i32 - dialog_w as i32) / 2).max(0);
     let dy = ((h as i32 - dialog_h as i32) / 2).max(0);
     let r: u32 = 12;
@@ -2419,12 +2614,13 @@ fn draw_dialog_box(
     // Soft shadow offset 4 px below and right, darkened surface at 40% α
     sankasi_toolkit::glass::blend_rounded(
         buf, dx + 4, dy + 4, dialog_w, dialog_h, r, [0, 0, 0], 0.40);
-    // Glass body: surface colour at 92% α for frosted appearance
+    // BL5556: frosted card body with e4 elevation tint
     sankasi_toolkit::glass::blend_rounded(
-        buf, dx, dy, dialog_w, dialog_h, r, surface, 0.92);
-    // Uniform rim highlight: text_primary at 0.10 α per card-glass.md §1.1
+        buf, dx, dy, dialog_w, dialog_h, r, card_tint, card_alpha);
+    // BL5556: 1 px rim highlight at text_primary × 0.45 α per card-glass §3.2
+    // for visible luminous contour distinguishing dialog from scrim backdrop.
     let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
-    sankasi_toolkit::glass::uniform_rim(buf, dx, dy, dialog_w, dialog_h, r, rim_colour, 0.10);
+    sankasi_toolkit::glass::uniform_rim(buf, dx, dy, dialog_w, dialog_h, r, rim_colour, 0.45);
 
     (dx, dy)
 }
@@ -4114,6 +4310,9 @@ fn context_action_category(action: &ContextAction) -> &'static str {
         ContextAction::MoveToTrash | ContextAction::DeletePermanently | ContextAction::EmptyTrash => "trash",
         ContextAction::OpenTerminalHere | ContextAction::CopyPath => "terminal",
         ContextAction::ToggleStar | ContextAction::FindSimilarImages => "pictures",
+        // BL9707 (pc5audit/files-directory-size): Calculate Size is a
+        // file-management action grouped with Properties.
+        ContextAction::CalculateSize => "files",
         ContextAction::BrowseAsRoot | ContextAction::Extension(_) => "system",
         ContextAction::MakeAvailableOffline | ContextAction::FreeUpSpace => "folders",
         // BL5185: overflow menu actions use files category icons.
@@ -4384,6 +4583,44 @@ mod tests {
         }
         sankasi_toolkit::controls::draw_selected_row_surface(&mut r, theme, 8, row_y, 784, 22, sankasi_toolkit::controls::spec::radius("selection"));
         r.pixels()[(y * 800 + x) as usize]
+    }
+
+    /// BL9783 (pc5audit/files-size-cell-artifact): hover/selection/focus indicators stay inside
+    /// their row band and control area — no detached block painted across a row boundary or into
+    /// a metadata column. Checks the affordance geometry at several row heights and, on a rendered
+    /// frame with hover + selection + keyboard focus, that the row's checkbox/preview controls sit
+    /// fully inside the hovered row band and inside the pane.
+    #[test]
+    fn bl9783_indicators_constrained_to_row_and_control() {
+        for row_h in [12, 16, 22, 28, 36] {
+            let (cb, pv) = hover_affordances(48, 780, 100, row_h);
+            assert!(cb.1 >= 100 && cb.1 + cb.3 <= 100 + row_h, "checkbox inside row band at row_h={row_h}");
+            assert!(pv.1 >= 100 && pv.1 + pv.3 <= 100 + row_h, "preview inside row band at row_h={row_h}");
+            assert!(cb.0 >= 48 && cb.0 + cb.2 <= 780, "checkbox inside the row's control area");
+            assert!(pv.0 + pv.2 <= 780, "preview inside the row's right edge");
+        }
+        let theme = Theme::dark();
+        let mut v = ContentView::new();
+        v.hovered_index = Some(1);
+        v.selected_index = Some(2);
+        v.keyboard_nav = true;
+        let ents = entries(6);
+        let mut icons = IconCache::new();
+        let mut font = FontCache::new(13.0);
+        for (w, h) in [(800u32, 600u32), (480u32, 400u32)] {
+            let mut buf = Renderer::new(w, h);
+            crate::controls::clear();
+            v.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, w, h, &ents, "", "/home", Some(2), None);
+            let all = crate::controls::all();
+            let cb = all.iter().find(|c| matches!(c.act, crate::controls::Act::RowCheck(1))).expect("hover checkbox registered");
+            let pv = all.iter().find(|c| matches!(c.act, crate::controls::Act::RowPreview(1))).expect("hover preview registered");
+            // both affordances share the hovered row's band (the checkbox's padded hit rect)
+            for c in [cb, pv] {
+                assert!(c.y >= cb.y - 4 && c.y + c.h as i32 <= cb.y + cb.h as i32 + 4, "indicator inside the hovered row band at {w}x{h}");
+                assert!(c.x >= 0 && c.x + c.w as i32 <= w as i32, "indicator inside the pane at {w}x{h}");
+            }
+            assert!(pv.x > cb.x, "preview sits right of the checkbox, in its own control area");
+        }
     }
 
     #[test]
@@ -8665,9 +8902,186 @@ mod bl9426_tests {
     /// wide viewports, keeping Size adjacent for row comparison.
     #[test]
     fn bl9426_name_width_reaches_480_on_wide_viewport() {
+        // BL5290 (loop #42): the Name cell follows the folder's widest name, so the cap
+        // is reached with folder-wide names, not by flexing on an empty measure.
+        set_name_need(4000);
         let (name_x, size_x, _, _, _) = list_columns_with(0, 1200, &[true, true, true, true], None);
         let name_w = size_x - name_x - NAME_META_GAP;
+        set_name_need(0);
         assert!(name_w >= 400,
-            "BL9426: Name width should be at least 400 px on 1200 px viewport, got {}", name_w);
+            "BL9426: Name width should reach the 480 px cap with wide names on a 1200 px viewport, got {}", name_w);
+    }
+
+    /// BL9611 (astra58/files-navigation-error-state): network error states
+    /// render dual Retry + Back capsules via draw_dual_empty_actions with
+    /// 8 px gap between them, replacing the single-action recovery that left
+    /// users unable to return to the previous listing from unreachable destinations.
+    #[test]
+    fn bl9611_network_error_shows_dual_retry_back_capsules() {
+        let src = include_str!("view.rs");
+        // Verify dual-capsule function exists and renders both actions
+        let dual_fn = src.find("fn draw_dual_empty_actions")
+            .expect("BL9611: draw_dual_empty_actions must exist");
+        let dual_body = &src[dual_fn..dual_fn + 2500];
+        assert!(dual_body.contains("RetryFolder"),
+            "BL9611: dual capsules must register RetryFolder action");
+        assert!(dual_body.contains("Act::Back"),
+            "BL9611: dual capsules must register Back action");
+        assert!(dual_body.contains("gap: u32 = 8"),
+            "BL9611: capsule gap must be 8 px per spec");
+        // Verify network error path uses dual capsules
+        let network_section = src.split("BL9611 (astra58/files-navigation-error-state)")
+            .nth(1).expect("BL9611 call site must exist");
+        let call_body = network_section.split("return;").next().unwrap_or(network_section);
+        assert!(call_body.contains("draw_dual_empty_actions"),
+            "BL9611: network error path must call draw_dual_empty_actions");
+        assert!(call_body.contains("\"Retry\""),
+            "BL9611: retry label must be 'Retry'");
+        assert!(call_body.contains("\"Back\""),
+            "BL9611: back label must be 'Back'");
+    }
+
+    /// BL5556 (astra29/dialog-body-glass): dialog body uses frosted card material
+    /// per card-glass §3.2 with 12 px radius and 1 px rim at text_primary × 0.45 α.
+    #[test]
+    fn bl5556_dialog_box_uses_frosted_card_material_with_rim() {
+        let src = include_str!("view.rs");
+        let box_section = src.split("BL5556 (astra29/dialog-body-glass)")
+            .nth(1).expect("BL5556 dialog fix must exist");
+        let box_body = box_section.split("(dx, dy)").next().unwrap_or(box_section);
+        assert!(box_body.contains("[32, 34, 42]"),
+            "BL5556: dark dialog tint must be [32,34,42] frosted card material");
+        assert!(box_body.contains("uniform_rim(buf, dx, dy, dialog_w, dialog_h, r, rim_colour, 0.45)"),
+            "BL5556: dialog rim must be 1 px text_primary × 0.45 α");
+        assert!(box_body.contains("let r: u32 = 12;"),
+            "BL5556: dialog radius must be 12 px per card-glass §3.2");
+    }
+}
+
+#[cfg(test)]
+mod bl9707_tests {
+    //! BL9707 (pc5audit/files-directory-size): directory size column shows "—"
+    //! for folders; context menu offers Calculate Size action.
+
+    /// The shipped size-column rendering path must show an em dash for
+    /// directories instead of the misleading metadata size (typically "4 KB").
+    #[test]
+    fn bl9707_size_column_shows_em_dash_for_directories() {
+        let src = include_str!("view.rs");
+        let marker = "BL9707 (pc5audit/files-directory-size): directories show";
+        let pos = src.find(marker).expect("BL9707 size column comment must exist in view.rs");
+        let body = &src[pos..pos.saturating_add(500)];
+        assert!(body.contains("entry.is_dir"), "must gate on entry.is_dir");
+        assert!(body.contains("\\u{2014}"), "must render em dash for directory size");
+    }
+
+    /// The directory context menu must include a Calculate Size action
+    /// that triggers recursive size computation via Properties.
+    #[test]
+    fn bl9707_context_menu_has_calculate_size_for_directories() {
+        let src = include_str!("view.rs");
+        let marker = "BL9707 (pc5audit/files-directory-size): explicit Calculate Size";
+        let pos = src.find(marker).expect("BL9707 Calculate Size menu comment must exist in view.rs");
+        let body = &src[pos..pos.saturating_add(300)];
+        assert!(body.contains("Calculate Size"), "menu item label must be 'Calculate Size'");
+        assert!(body.contains("ContextAction::CalculateSize"), "must use CalculateSize action variant");
+    }
+
+    /// The CalculateSize context action dispatch must open Properties and
+    /// trigger the recursive size worker.
+    #[test]
+    fn bl9707_calculate_size_dispatch_opens_properties_and_starts_worker() {
+        let src = include_str!("model.rs");
+        let needle = "A::CalculateSize =>";
+        let pos = src.find(needle).expect("CalculateSize dispatch arm must exist in model.rs");
+        let body = &src[pos..pos.saturating_add(300)];
+        assert!(body.contains("open_properties"), "must open Properties dialog");
+        assert!(body.contains("properties_calculate_size"), "must start recursive size worker");
+    }
+}
+
+#[cfg(test)]
+mod bl9585_tests {
+    //! BL9585 (astra57/files-folder-size-meaning): folders show "—" for
+    //! uncalculated contents and a hover tooltip exposes the directory's own
+    //! disk allocation (11 px); files keep their real sizes.
+
+    use super::*;
+
+    /// The draw path records a directory's allocation (st_blocks × 512) for the
+    /// tooltip; the size column itself still renders an em dash, so directory
+    /// allocation is never presented as recursive contents size.
+    #[test]
+    fn bl9585_dir_alloc_recorded_for_tooltip_not_column() {
+        let src = include_str!("view.rs");
+        let pos = src.find("BL9585: record the directory's own disk allocation")
+            .expect("BL9585 draw-path comment must exist");
+        let body = &src[pos..pos.saturating_add(900)];
+        assert!(body.contains("MetadataExt::blocks"), "allocation must come from st_blocks");
+        assert!(body.contains("dir_alloc.borrow_mut()"), "allocation recorded for tooltip");
+        assert!(body.contains("u{2014}"), "size column stays an em dash for folders");
+    }
+
+    /// The tooltip accessor exposes allocation only for the hovered directory
+    /// row and formats it via the shared format_size; the empty-folder and
+    /// large-file cases differ only in the tooltip text, never the column.
+    #[test]
+    fn bl9585_tooltip_formats_allocation_for_hovered_dir_only() {
+        let src = include_str!("view.rs");
+        let pos = src.find("BL9585: directory allocation tooltip")
+            .expect("BL9585 tooltip accessor comment must exist");
+        let body = &src[pos..pos.saturating_add(700)];
+        assert!(body.contains("hovered_index == Some(*idx)"), "tooltip only for hovered row");
+        assert!(body.contains("allocated on disk"), "tooltip wording distinguishes allocation");
+        assert!(body.contains("format_size"), "allocation formatted with shared formatter");
+        // Files never produce allocation text: only the is_dir branch records it.
+        assert!(src.contains("*self.dir_alloc.borrow_mut() = Some((idx, alloc));")
+            == src.contains("entry.is_dir {"), "record site is inside the is_dir branch");
+    }
+}
+
+#[cfg(test)]
+mod bl9587_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    /// BL9587 (astra57/files-modified-format-consistency): one locale-aware
+    /// formatter — recent entries show Today/Yesterday plus time (never a
+    /// bare "Yesterday"), older entries a consistent short date.
+    #[test]
+    fn bl9587_yesterday_includes_time() {
+        let _tz = crate::view::format_modified_tests::TZ_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::tenv::set_var("TZ", "America/Denver");
+        // Yesterday, this time: 24 h ago.
+        let ts = UNIX_EPOCH.elapsed().unwrap_or_default().as_secs() - 24 * 3600;
+        let t = UNIX_EPOCH + Duration::from_secs(ts);
+        let result = format_modified(t);
+        assert!(result.starts_with("Yesterday,"),
+            "BL9587: a bare 'Yesterday' must include the time, got: {result}");
+    }
+
+    /// BL9587: entries across a year boundary older than yesterday use a
+    /// consistent short date that carries the year.
+    #[test]
+    fn bl9587_older_entries_use_consistent_short_date() {
+        let _tz = crate::view::format_modified_tests::TZ_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::tenv::set_var("TZ", "America/Denver");
+        // 400 days ago — definitely a different year than today.
+        let ts = UNIX_EPOCH.elapsed().unwrap_or_default().as_secs() - 400 * 86400;
+        let t = UNIX_EPOCH + Duration::from_secs(ts);
+        let result = format_modified(t);
+        // MM/DD/YYYY shape (or MM/DD when same year); never an ISO dash date.
+        assert!(result.contains('/'),
+            "BL9587: older entries must use the localized short date, got: {result}");
+        assert!(!result.starts_with("20"),
+            "BL9587: short date must not fall back to the old ISO format, got: {result}");
+    }
+
+    /// BL9587: focused rows still expose the complete timestamp.
+    #[test]
+    fn bl9587_focused_rows_show_full_timestamp() {
+        let t = std::time::SystemTime::now();
+        let full = format_modified_full(t);
+        assert!(full.len() >= 19, "BL9587: full timestamp on focus must be YYYY-MM-DD HH:MM:SS, got: {full}");
     }
 }

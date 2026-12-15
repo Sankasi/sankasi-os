@@ -319,8 +319,11 @@ pub fn capture_screenshot(state: &CompositorState) -> Result<Vec<u8>> {
     // Fall back to CPU composition when no GPU frame is available (first frame,
     // size mismatch, or CPU-only path).
     let locked = crate::session::idle_lock::is_locked(state);
+    // BAR-FREEZE: only while the GPU path is the one presenting: after a fallback to the CPU (CG2) or while the stall hook
+    // has the software path drawing, the kept frame is the last one the GPU made, not what the screen shows
+    let gpu_presenting = !state.gpu_degraded.active() && !crate::hang::is_software_path_active();
     let mut frame = if !locked {
-        if let Some(gpu_px) = crate::gpu::last_gpu_frame(pw, ph) {
+        if let Some(gpu_px) = crate::gpu::last_gpu_frame(pw, ph).filter(|_| gpu_presenting) {
             gpu_px
         } else {
             capture_without_remote_bar(state)?
@@ -2144,13 +2147,16 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         sankasi_toolkit::login_glass::label_pill(&mut px, w, h, k_raw, note, 11.0 * k, 400, cx, note_y - 2.2 * k);
     }
 
-    // --- Caps Lock mark (shell-micro-visuals 4.1, BL1859) ---
-    // A pill of the elevated surface, opaque (no glass on the lock screen), 24 px high: the lock icon (14 px) and "Caps Lock" in
-    // the caption size (12 / 16) in text_secondary. It stays while Caps Lock is on, in the password field's right end (below the
-    // field is the Unlock button, so the field is where the mark can stand); words and icon, never colour alone.
+    // --- Caps Lock mark (shell-micro-visuals 4.1, BL1859; BL9494) ---
+    // BL9494: the mark stands in its own reserved 24 px-high row BELOW the password
+    // capsule (16 px gap), so the field itself never moves when Caps Lock toggles:
+    // a 16 px lock glyph and an 11 px "Caps Lock" label on an elevated-surface pill,
+    // left-aligned with the capsule; words and icon, never colour alone. Hidden while
+    // the smartcard states replace the capsule.
     if state.lock_prompt.caps_lock && !state.lock_prompt.card.visible() {
-        let ph = 24.0 * k;
-        let caption = 12.0 * k;
+        let row_h = 24.0 * k;
+        let row_y = capsule_rect.1 + capsule_rect.3 + 16.0 * k;
+        let caption = 11.0 * k;
         let font = inter_font_weight(500.0);
         let text = "Caps Lock";
         let tw = {
@@ -2158,14 +2164,14 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
             let sc = font.as_scaled(ab_glyph::PxScale::from(caption));
             text.chars().map(|c| sc.h_advance(sc.glyph_id(c))).sum::<f32>()
         };
-        let pw = 8.0 * k + 14.0 * k + 6.0 * k + tw + 8.0 * k;
-        // BL5142: position relative to the capsule, left of the inline arrow button.
-        let arrow_reserve = (crate::session::lock_switch::CAPSULE_ARROW_SIZE + crate::session::lock_switch::CAPSULE_ARROW_MARGIN * 2.0) * k;
-        let bx = capsule_rect.0 + capsule_rect.2 - arrow_reserve - pw - 4.0 * k;
-        let by = capsule_rect.1 + (capsule_rect.3 - ph) / 2.0;
-        osd::fill_rr(&mut px, w, h, (bx, by, pw, ph), ph / 2.0, hex3(&state.active_theme.colours.surface_alt), 1.0);
-        osd::draw_vector_icon(&mut px, w, h, "lock", bx + 8.0 * k + 7.0 * k, by + ph / 2.0, 14.0 * k, text_secondary, 1.0);
-        draw_aa_text(&mut px, w, h, (bx + (8.0 + 14.0 + 6.0) * k).round() as u32, (by + (ph - caption) / 2.0 - k / 2.0).max(0.0) as u32, text, [text_secondary[0], text_secondary[1], text_secondary[2], 255], &font, caption);
+        let glyph = 16.0 * k;
+        let pill_h = row_h;
+        let pw = 8.0 * k + glyph + 6.0 * k + tw + 8.0 * k;
+        let bx = capsule_rect.0;
+        let by = row_y;
+        osd::fill_rr(&mut px, w, h, (bx, by, pw, pill_h), pill_h / 2.0, hex3(&state.active_theme.colours.surface_alt), 1.0);
+        osd::draw_vector_icon(&mut px, w, h, "lock", bx + 8.0 * k + glyph / 2.0, by + pill_h / 2.0, glyph, text_secondary, 1.0);
+        draw_aa_text(&mut px, w, h, (bx + (8.0 * k + glyph + 6.0 * k)).round() as u32, (by + (pill_h - caption) / 2.0 - k / 2.0).max(0.0) as u32, text, [text_secondary[0], text_secondary[1], text_secondary[2], 255], &font, caption);
     }
 
     // BL3076: the user picker in the card's place: the card's own pixels go back to the backdrop, then the picker is drawn there.
@@ -2250,6 +2256,95 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         }
     }
     px
+}
+
+/// BL5321: the live snap-destination overlay (accent zone fill + luminous 4 px rim + accent badge),
+/// drawn above the windows. Shared by BOTH compose paths: compose_physical_with (HiDPI) and
+/// compose_frame (scale-1). Previously only the HiDPI path drew it, so on a 1x display the snap
+/// destination was invisible — the "no unmistakable snap destination" defect.
+fn draw_snap_previews(pixels: &mut [u8], pw: u32, ph: u32, state: &CompositorState, s: u32) {
+    let ks = s as i32;
+    for (id, ws) in &state.windows {
+        let Some(preview) = ws.snap_preview else { continue };
+        if ws.drag_pointer_origin.is_none() { continue; }
+        let p = crate::windows::motion::snap_preview_progress(state, *id);
+        if p <= 0.0 { continue; }
+        // Compute the destination rect for this snap zone.
+        let out_w = pw / s;
+        let out_h = ph / s;
+        let zone_rect = match preview {
+            crate::state::SnapPreview::Left => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h },
+            crate::state::SnapPreview::Right => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h },
+            crate::state::SnapPreview::TopLeft => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h / 2 },
+            crate::state::SnapPreview::TopRight => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h / 2 },
+            crate::state::SnapPreview::BottomLeft => crate::state::Rect { x: 0, y: (out_h / 2) as i32, width: out_w / 2, height: out_h - out_h / 2 },
+            crate::state::SnapPreview::BottomRight => crate::state::Rect { x: (out_w / 2) as i32, y: (out_h / 2) as i32, width: out_w - out_w / 2, height: out_h - out_h / 2 },
+            crate::state::SnapPreview::Maximize => crate::state::Rect { x: 0, y: 0, width: out_w, height: out_h },
+        };
+        let grown = grown_preview_rect(zone_rect, p);
+        let rx = grown.x * ks;
+        let ry = grown.y * ks;
+        let rw = grown.width * s;
+        let rh = grown.height * s;
+        // BL5321 (defect/44-snap-preview, P0): unmistakable snap destination —
+        // accent-tinted background fill at 0.18α so the zone reads as a solid
+        // coloured region distinct from ordinary window surfaces, plus 4px
+        // luminous accent rim at 0.60α. Replaces BL9268's subtle popover glass
+        // (2px rim at 0.55α) which scored 2/5 on screen defect tracker.
+        let accent = {
+            let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
+            let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
+            [c(0), c(2), c(4)]
+        };
+        let gap = 8 * s;
+        let preview_rect = crate::state::Rect {
+            x: rx + gap as i32,
+            y: ry + gap as i32,
+            width: rw.saturating_sub(gap * 2),
+            height: rh.saturating_sub(gap * 2),
+        };
+        let rim_radius = 12.0 * s as f32;
+        // BL5321: accent-tinted background fill at 0.18α, faded by preview progress.
+        let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
+        switcher::fill_rr(pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
+        // Stroke: 4px luminous accent rim at 0.60α, faded by preview progress.
+        let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
+        switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 4.0 * s as f32, accent, rim_alpha);
+        // BL5321: a 1px bright inner highlight (accent lifted toward white at 0.90α) makes the
+        // rim read as luminous glass rather than a flat stroke, so the destination is
+        // unmistakable over bright wallpaper regions as well as dark ones.
+        let lift = |c: u8| (c as f32 + (255.0 - c as f32) * 0.6).round() as u8;
+        let highlight = [lift(accent[0]), lift(accent[1]), lift(accent[2])];
+        let hi_alpha = (0.90_f32 * p * 255.0).round() as u8;
+        switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 1.0 * s as f32, highlight, hi_alpha);
+        // Bold label badge centred in the preview zone.
+        let label = match preview {
+            crate::state::SnapPreview::Left => "Left half",
+            crate::state::SnapPreview::Right => "Right half",
+            crate::state::SnapPreview::TopLeft => "Top left",
+            crate::state::SnapPreview::TopRight => "Top right",
+            crate::state::SnapPreview::BottomLeft => "Bottom left",
+            crate::state::SnapPreview::BottomRight => "Bottom right",
+            crate::state::SnapPreview::Maximize => "Maximise",
+        };
+        // Larger badge: 10 px char width + 32 px padding, 36 px height.
+        let badge_w = (label.len() as u32 * 10 + 32) * s;
+        let badge_h = 36 * s;
+        let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
+        let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
+        // Badge background: accent colour at 0.85 α for strong contrast.
+        let badge_alpha = (0.85_f32 * p * 255.0).round() as u8;
+        switcher::fill_rr(pixels, pw, ph, crate::state::Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 10.0 * s as f32, accent, badge_alpha);
+        // Label text in white for maximum contrast on accent badge.
+        let text_colour: [u8; 4] = [255, 255, 255, (p * 255.0).round() as u8];
+        let font = Some(inter_font());
+        if let Some(font) = font {
+            draw_aa_text(pixels, pw, ph,
+                (badge_x as u32 + 16 * s) as u32,
+                (badge_y as u32 + 10 * s) as u32,
+                label, text_colour, &font, 15.0 * s as f32);
+        }
+    }
 }
 
 fn compose_physical_with(
@@ -2440,83 +2535,7 @@ fn compose_physical_with(
     // A frosted badge labels the proposed layout in text_primary. Keyboard
     // selection uses the same SnapPreview targets via keyboard_snap_zone()
     // in tessera_integration.rs.
-    {
-        let ks = s as i32;
-        for (id, ws) in &state.windows {
-            let Some(preview) = ws.snap_preview else { continue };
-            if ws.drag_pointer_origin.is_none() { continue; }
-            let p = crate::windows::motion::snap_preview_progress(state, *id);
-            if p <= 0.0 { continue; }
-            // Compute the destination rect for this snap zone.
-            let out_w = pw / s;
-            let out_h = ph / s;
-            let zone_rect = match preview {
-                crate::state::SnapPreview::Left => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h },
-                crate::state::SnapPreview::Right => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h },
-                crate::state::SnapPreview::TopLeft => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h / 2 },
-                crate::state::SnapPreview::TopRight => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h / 2 },
-                crate::state::SnapPreview::BottomLeft => crate::state::Rect { x: 0, y: (out_h / 2) as i32, width: out_w / 2, height: out_h - out_h / 2 },
-                crate::state::SnapPreview::BottomRight => crate::state::Rect { x: (out_w / 2) as i32, y: (out_h / 2) as i32, width: out_w - out_w / 2, height: out_h - out_h / 2 },
-                crate::state::SnapPreview::Maximize => crate::state::Rect { x: 0, y: 0, width: out_w, height: out_h },
-            };
-            let grown = grown_preview_rect(zone_rect, p);
-            let rx = grown.x * ks;
-            let ry = grown.y * ks;
-            let rw = grown.width * s;
-            let rh = grown.height * s;
-            // BL5321 (defect/44-snap-preview, P0): unmistakable snap destination —
-            // accent-tinted background fill at 0.18α so the zone reads as a solid
-            // coloured region distinct from ordinary window surfaces, plus 4px
-            // luminous accent rim at 0.60α. Replaces BL9268's subtle popover glass
-            // (2px rim at 0.55α) which scored 2/5 on screen defect tracker.
-            let accent = {
-                let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
-                let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
-                [c(0), c(2), c(4)]
-            };
-            let gap = 8 * s;
-            let preview_rect = crate::state::Rect {
-                x: rx + gap as i32,
-                y: ry + gap as i32,
-                width: rw.saturating_sub(gap * 2),
-                height: rh.saturating_sub(gap * 2),
-            };
-            let rim_radius = 12.0 * s as f32;
-            // Fill: accent-tinted background at 0.18α, faded by preview progress.
-            let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
-            switcher::fill_rr(&mut pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
-            // Stroke: 4px luminous accent rim at 0.60α, faded by preview progress.
-            let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
-            switcher::stroke_rr(&mut pixels, pw, ph, preview_rect, rim_radius, 4.0 * s as f32, accent, rim_alpha);
-            // Bold label badge centred in the preview zone.
-            let label = match preview {
-                crate::state::SnapPreview::Left => "Left half",
-                crate::state::SnapPreview::Right => "Right half",
-                crate::state::SnapPreview::TopLeft => "Top left",
-                crate::state::SnapPreview::TopRight => "Top right",
-                crate::state::SnapPreview::BottomLeft => "Bottom left",
-                crate::state::SnapPreview::BottomRight => "Bottom right",
-                crate::state::SnapPreview::Maximize => "Maximise",
-            };
-            // Larger badge: 10 px char width + 32 px padding, 36 px height.
-            let badge_w = (label.len() as u32 * 10 + 32) * s;
-            let badge_h = 36 * s;
-            let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
-            let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
-            // Badge background: accent colour at 0.85 α for strong contrast.
-            let badge_alpha = (0.85_f32 * p * 255.0).round() as u8;
-            switcher::fill_rr(&mut pixels, pw, ph, crate::state::Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 10.0 * s as f32, accent, badge_alpha);
-            // Label text in white for maximum contrast on accent badge.
-            let text_colour: [u8; 4] = [255, 255, 255, (p * 255.0).round() as u8];
-            let font = Some(inter_font());
-            if let Some(font) = font {
-                draw_aa_text(&mut pixels, pw, ph,
-                    (badge_x as u32 + 16 * s) as u32,
-                    (badge_y as u32 + 10 * s) as u32,
-                    label, text_colour, &font, 15.0 * s as f32);
-            }
-        }
-    }
+    draw_snap_previews(&mut pixels, pw, ph, state, s);
     }
     // BL5186 (fixes VERIFY FAIL): render fading snap preview overlays from
     // snap_preview_fade state. The live preview loop above only checks
@@ -4215,16 +4234,31 @@ pub(crate) fn note_glass_windows(state: &CompositorState, s: u32) {
     if state.display_modes.reduced_transparency {
         return;
     }
+    // BL9778: per window and commit, whether it is translucent and its buffer size: the pixels are fetched only for a new
+    // commit (PC5: every frame read each dmabuf window back from the GPU, 12 % of the compositor's CPU, to learn this)
+    type Seen = std::collections::HashMap<u64, (u64, Option<(u32, u32, u32)>)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(Default::default);
+    seen.retain(|k, _| state.windows.keys().any(|w| w.0 == *k));
     for id in crate::windows::visible_stacking_order(state) {
         let Some(ws) = state.windows.get(&id) else { continue };
         if ws.minimized {
             continue;
         }
-        if let Some(cb) = crate::state::window_pixels(ws) {
-            if crate::window_opacity::window_has_translucency(ws, &cb.pixels) {
-                let b = cb.scale.max(1);
-                glass::push_glass_level(Rect { x: ws.geometry.x * s as i32, y: ws.geometry.y * s as i32, width: cb.width * s / b, height: cb.height * s / b });
+        let known = seen.get(&id.0).filter(|(seq, _)| ws.client_seq != 0 && *seq == ws.client_seq).map(|e| e.1);
+        let glass = match known {
+            Some(g) => g,
+            None => {
+                let g = crate::state::window_pixels(ws)
+                    .filter(|cb| crate::window_opacity::window_has_translucency(ws, &cb.pixels))
+                    .map(|cb| (cb.width, cb.height, cb.scale.max(1)));
+                seen.insert(id.0, (ws.client_seq, g));
+                g
             }
+        };
+        if let Some((w, h, b)) = glass {
+            glass::push_glass_level(Rect { x: ws.geometry.x * s as i32, y: ws.geometry.y * s as i32, width: w * s / b, height: h * s / b });
         }
     }
 }
@@ -5275,6 +5309,10 @@ fn compose_frame(
     }
     note_glass_windows(state, 1);
     switcher::scrim_workspace(&mut pixels, state);
+    // BL5321: the scale-1 path draws the snap destination too (shared with the HiDPI path).
+    if with_clients_and_cursor {
+        draw_snap_previews(&mut pixels, w, h, state, 1);
+    }
 
     if with_clients_and_cursor {
         // layer-shell clients on the Top and Overlay layers: above the windows
@@ -5409,6 +5447,62 @@ pub(crate) fn blend_px(pixels: &mut [u8], i: usize, c: [u8; 3], alpha: f32) {
     pixels[i + 3] = 255;
 }
 
+/// BL9791 (owner/toolkit-font-fallback): split text into runs the primary face
+/// covers (None) and runs that need the shared fontconfig fallback face (Some).
+/// Consecutive characters resolving to the same face share one run so HarfBuzz
+/// shapes joins and reordering across the whole run. Whitespace stays with the
+/// primary run. Shared by drawing and measuring so they always agree.
+pub(crate) fn text_fallback_runs(
+    font: &impl ab_glyph::Font,
+    text: &str,
+) -> Vec<(String, Option<&'static sankasi_toolkit::text::fallback::FallbackFace>)> {
+    use sankasi_toolkit::text::fallback;
+    let mut runs: Vec<(String, Option<&'static fallback::FallbackFace>)> = Vec::new();
+    for ch in text.chars() {
+        let fb = if ch.is_whitespace() || font.glyph_id(ch).0 != 0 {
+            None
+        } else {
+            fallback::fallback_for(ch)
+        };
+        let same = match runs.last() {
+            Some((_, prev)) => match (prev, fb) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::ptr::eq(*a, b),
+                _ => false,
+            },
+            None => false,
+        };
+        if same {
+            runs.last_mut().unwrap().0.push(ch);
+        } else {
+            runs.push((ch.to_string(), fb));
+        }
+    }
+    runs
+}
+
+/// BL9791: one premultiplied text pixel — the blend both the outline path and
+/// the fallback bitmap path use (BL3821: RGB clamped to the new alpha).
+fn blend_text_px(pixels: &mut [u8], w: u32, h: u32, px: i32, py: i32, color: [u8; 4], coverage: f32) {
+    if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
+        let off = ((py as u32 * w + px as u32) * 4) as usize;
+        if off + 3 < pixels.len() {
+            // Variable-font contours can overlap: raster coverage above one
+            // must not overbrighten a foreground glyph or subtract its
+            // premultiplied backdrop at the edge.
+            let a = coverage.clamp(0.0, 1.0) * (color[3] as f32 / 255.0);
+            let new_a = (255.0 * a + pixels[off + 3] as f32 * (1.0 - a)).round() as u8;
+            let r = ((color[0] as f32 * a) + (pixels[off] as f32 * (1.0 - a))).round() as u8;
+            let g = ((color[1] as f32 * a) + (pixels[off + 1] as f32 * (1.0 - a))).round() as u8;
+            let b = ((color[2] as f32 * a) + (pixels[off + 2] as f32 * (1.0 - a))).round() as u8;
+            pixels[off] = r.min(new_a);
+            pixels[off + 1] = g.min(new_a);
+            pixels[off + 2] = b.min(new_a);
+            pixels[off + 3] = new_a;
+        }
+    }
+}
+
 fn draw_aa_text(
     pixels: &mut [u8],
     w: u32,
@@ -5424,41 +5518,44 @@ fn draw_aa_text(
     let scaled = font.as_scaled(px_size);
     let mut pen_x = x as f32;
     let baseline = y as f32 + scaled.ascent();
-    for ch in text.chars() {
-        let glyph_id = scaled.glyph_id(ch);
-        let positioned =
-            glyph_id.with_scale_and_position(px_size, ab_glyph::point(pen_x, baseline));
-        if let Some(outline) = scaled.outline_glyph(positioned.clone()) {
-            let bounds = outline.px_bounds();
-            let ox = bounds.min.x as i32;
-            let oy = bounds.min.y as i32;
-            outline.draw(|gx, gy, coverage| {
-                let px = ox + gx as i32;
-                let py = oy + gy as i32;
-                if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
-                    let off = ((py as u32 * w + px as u32) * 4) as usize;
-                    if off + 3 < pixels.len() {
-                        // Variable-font contours can overlap: raster coverage
-                        // above one must not overbrighten a foreground glyph or
-                        // subtract its premultiplied backdrop at the edge.
-                        let a = coverage.clamp(0.0, 1.0) * (color[3] as f32 / 255.0);
-                        let new_a = (255.0 * a + pixels[off + 3] as f32 * (1.0 - a)).round() as u8;
-                        // BL3821: clamp RGB to new alpha so the result stays
-                        // valid premultiplied (no channel above alpha). Without
-                        // this, opaque text over a semi-transparent glass pixel
-                        // produces RGB > alpha after blending.
-                        let r = ((color[0] as f32 * a) + (pixels[off] as f32 * (1.0 - a))).round() as u8;
-                        let g = ((color[1] as f32 * a) + (pixels[off + 1] as f32 * (1.0 - a))).round() as u8;
-                        let b = ((color[2] as f32 * a) + (pixels[off + 2] as f32 * (1.0 - a))).round() as u8;
-                        pixels[off] = r.min(new_a);
-                        pixels[off + 1] = g.min(new_a);
-                        pixels[off + 2] = b.min(new_a);
-                        pixels[off + 3] = new_a;
+    // BL9791: characters the primary face lacks (Tamil, CJK, Arabic, emoji in a
+    // window title) render through the shared fontconfig fallback, shaped with
+    // HarfBuzz — the same engine the toolkit and the bar use — instead of tofu.
+    for (run, fb) in text_fallback_runs(font, text) {
+        match fb {
+            None => {
+                for ch in run.chars() {
+                    let glyph_id = scaled.glyph_id(ch);
+                    let positioned =
+                        glyph_id.with_scale_and_position(px_size, ab_glyph::point(pen_x, baseline));
+                    if let Some(outline) = scaled.outline_glyph(positioned.clone()) {
+                        let bounds = outline.px_bounds();
+                        let ox = bounds.min.x as i32;
+                        let oy = bounds.min.y as i32;
+                        outline.draw(|gx, gy, coverage| {
+                            blend_text_px(pixels, w, h, ox + gx as i32, oy + gy as i32, color, coverage);
+                        });
                     }
+                    pen_x += scaled.h_advance(glyph_id);
                 }
-            });
+            }
+            Some(fb) => {
+                for g in sankasi_toolkit::text::fallback::shape_run(fb.data(), &run, px_size) {
+                    let (m, alpha) = fb.font.rasterize_indexed(g.glyph_id, px_size);
+                    if !alpha.is_empty() {
+                        let ox = (pen_x + g.x_offset).round() as i32 + m.xmin;
+                        let oy = (baseline - g.y_offset).round() as i32 - m.ymin - m.height as i32;
+                        for gy in 0..m.height {
+                            for gx in 0..m.width {
+                                let coverage = alpha[gy * m.width + gx] as f32 / 255.0;
+                                blend_text_px(pixels, w, h, ox + gx as i32, oy + gy as i32, color, coverage);
+                            }
+                        }
+                    }
+                    pen_x += g.x_advance;
+                }
+            }
         }
-        pen_x += scaled.h_advance(glyph_id);
     }
 }
 
@@ -6704,6 +6801,8 @@ mod bl5248_tests;
 mod bl5322_tests;
 #[cfg(test)]
 mod bl5433_tests;
+#[cfg(test)]
+mod bl5321_composed_tests;
 #[cfg(test)]
 #[path = "bl5068_tests.rs"]
 mod bl5068_tests;
@@ -9510,6 +9609,10 @@ mod bl1949_tests;
 mod bl2092_tests;
 
 #[cfg(test)]
+#[path = "bl9777_tests.rs"]
+mod bl9777_tests;
+
+#[cfg(test)]
 #[path = "bl1696_tests.rs"]
 mod bl1696_tests;
 
@@ -11142,49 +11245,50 @@ mod bl5321_tests {
 /// radius matching target tile corners (12 px).
 #[cfg(test)]
 mod bl9268_tests {
-    /// BL9268: snap preview uses material.popover tokens — tint_alpha for
-    /// fill, rim_light for stroke — not the old edge_definition/selected
-    /// token approach from BL9205.
+    /// BL5321 supersedes BL9268: the snap destination is an unmistakable accent zone
+    /// (0.18α accent fill + 4px luminous accent rim at 0.60α + accent badge), not the
+    /// subtle material.popover glass BL9268 asserted. Assert the shipped parameters.
     #[test]
     fn bl9268_snap_preview_uses_material_popover_tokens() {
         let src = include_str!("mod.rs");
-        let section = src.find("BL9268 (astra42/window-snap-preview)")
-            .expect("BL9268 snap preview comment must exist in shipped code");
-        let block = &src[section..section + 3000];
-        assert!(block.contains("material_tint_rgb(\"popover\")"),
-            "BL9268: snap preview must use material.popover tint_rgb for fill colour");
-        assert!(block.contains("material_mode_num(\"popover\", \"tint_alpha\""),
-            "BL9268: snap preview must use material.popover tint_alpha for fill opacity");
-        assert!(block.contains("material_mode_num(\"popover\", \"rim_light\""),
-            "BL9268: snap preview must use material.popover rim_light for stroke alpha");
+        let section = src.find("fn draw_snap_previews")
+            .expect("BL5321 shared snap-preview painter must exist in shipped code");
+        let block = &src[section..section + 4000];
+        assert!(block.contains("0.18_f32 * p * 255.0"),
+            "BL5321: snap preview zone fill must be accent at 0.18 alpha");
+        assert!(block.contains("0.60_f32 * p * 255.0"),
+            "BL5321: snap preview rim must be accent at 0.60 alpha");
+        assert!(block.contains("4.0 * s as f32"),
+            "BL5321: snap preview rim must be 4 px thick (unmistakable)");
         assert!(block.contains("stroke_rr") && block.contains("fill_rr"),
-            "BL9268: must use stroke_rr/fill_rr helpers (not manual pixel loops)");
+            "BL5321: must use stroke_rr/fill_rr helpers (not manual pixel loops)");
         assert!(!block.contains("dash_on") && !block.contains("dash_off"),
-            "BL9268: old dashed border code must be removed");
+            "BL5321: old dashed border code must be removed");
     }
 
-    /// BL9268: snap preview radius is 12 px matching target tile corners.
+    /// BL5321 (supersedes BL9268): snap preview radius is 12 px matching target tile corners.
     #[test]
     fn bl9268_snap_preview_radius_is_12() {
         let src = include_str!("mod.rs");
-        // Find the FIRST occurrence (rendering code, not test module).
-        let section = src.find("// BL9268 (astra42/window-snap-preview): luminous glass")
-            .expect("BL9268 rendering comment must exist");
-        let block = &src[section..section + 3000];
+        let section = src.find("fn draw_snap_previews")
+            .expect("BL5321 shared snap-preview painter must exist");
+        let block = &src[section..section + 4000];
         assert!(block.contains("rim_radius = 12.0"),
-            "BL9268: snap preview radius must be 12 px matching target tile corners");
+            "BL5321: snap preview radius must be 12 px matching target tile corners");
     }
 
-    /// BL9268: snap preview uses e2 elevation context (popover material
-    /// implies e2 per glass::glass_level mapping).
+    /// BL5321 (supersedes BL9268): the destination reads as a raised luminous zone via the
+    /// bright inner highlight + accent badge, not the popover material BL9268 asserted.
     #[test]
     fn bl9268_snap_preview_uses_popover_elevation_context() {
         let src = include_str!("mod.rs");
-        let section = src.find("BL9268 (astra42/window-snap-preview)")
-            .expect("BL9268 comment must exist");
-        let block = &src[section..section + 2000];
-        assert!(block.contains("\"popover\""),
-            "BL9268: snap preview must reference popover material (implies e2 elevation)");
+        let section = src.find("fn draw_snap_previews")
+            .expect("BL5321 shared snap-preview painter must exist");
+        let block = &src[section..section + 8000];
+        assert!(block.contains("0.90_f32 * p * 255.0"),
+            "BL5321: snap preview must carry the bright luminous inner highlight");
+        assert!(block.contains("0.85_f32 * p * 255.0"),
+            "BL5321: snap preview badge must use a strong accent fill");
     }
 }
 
@@ -11290,5 +11394,38 @@ mod bl9531_tests {
             src.contains("prev_ghost_rects.drain(..)"),
             "compose_cached reuse path must drain prev_ghost_rects into damage"
         );
+    }
+}
+
+/// BAR-FREEZE (PC5 14 Dec, 10:29-10:59): the GPU composition failed (CG2) and the CPU presented every frame from then on, but
+/// screencopy kept returning the last frame the GPU path had kept for it: the top-bar clock at 10:29 and no window that opened
+/// later, in every grim and usercheck capture, for 30 minutes, while the panel itself showed the live desktop.
+#[cfg(test)]
+mod bar_freeze_capture_tests {
+    use crate::state::{CompositorState, OutputConfig};
+
+    fn corner(px: &[u8], w: u32, h: u32) -> [u8; 4] {
+        let i = (((h - 1) * w + (w - 1)) * 4) as usize;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    }
+
+    #[test]
+    fn bar_freeze_a_capture_after_the_gpu_fallback_is_composed_not_the_last_gpu_frame() {
+        let mut state = CompositorState::new(OutputConfig { physical_size: (320, 200), ..Default::default() });
+        let (w, h) = state.output.physical_size;
+        // the GPU path's kept frame: a colour the desktop never has
+        let kept = [0x11u8, 0x22, 0x33, 0xff].repeat((w * h) as usize);
+        crate::gpu::store_last_gpu_frame(w, h, kept);
+        let shot = super::capture_screenshot(&state).expect("capture");
+        assert_eq!(corner(&shot, w, h), [0x11, 0x22, 0x33, 0xff], "while the GPU presents, the capture is its frame (BL5151)");
+
+        // CG2: the GPU composition failed: the CPU draws from now on
+        state.gpu_degraded.fall_back("GPU composition failed: test", std::time::Instant::now());
+        let shot = super::capture_screenshot(&state).expect("capture");
+        assert_ne!(corner(&shot, w, h), [0x11, 0x22, 0x33, 0xff], "BAR-FREEZE: after the fallback the capture is composed now");
+
+        // and the frame is dropped with the GPU path (GpuCompositor's drop)
+        crate::gpu::forget_last_gpu_frame();
+        assert!(crate::gpu::last_gpu_frame(w, h).is_none());
     }
 }

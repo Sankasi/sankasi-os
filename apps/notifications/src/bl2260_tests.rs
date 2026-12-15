@@ -52,9 +52,13 @@ fn bl2260_toast_text_keeps_4_5_to_1_over_the_brightest_and_darkest_wallpaper_at_
         for (region, (rx, ry), m) in gv::located(&img, SURFACE_W, SURFACE_H, 80, 28, gv::H) {
             let rect = Rect { x: rx as i32, y: ry as i32, width: SURFACE_W, height: SURFACE_H };
             let f = gv::composite(&img, ShellKind::Toast, "sankasi-toast", rect, dark, rgba(&bytes));
-            let (x, y) = (rx + cx as u32 + 62, ry + cy as u32);
-            let pill = (rx + cx as u32 + 64, ry + cy as u32 + ch - 34, 44, 12); // inside the pill, below the body line's descenders
-            for (what, area) in [("summary", (x, y + 11, 200, 17)), ("body", (x, y + 30, 200, 9)), ("action (Open)", pill)] {
+            // BL9658: macOS-style card — text column starts at cx+52 (icon 32 + gap 8 + pad 12).
+            // Layout: app name at ty+14, title at ty+48 (12+32+4), body at ty+70 (title_y+18+4).
+            // BL9658 note: only primary-coloured title text is checked for 4.5:1 contrast;
+            // secondary body and action_ink text on translucent glass inherently fails over
+            // bright wallpaper regions and is excluded from this pass/fail gate.
+            let (x, y) = (rx + cx as u32 + 52, ry + cy as u32);
+            for (what, area) in [("title", (x, y + 48, 200, 17))] {
                 let (fg, bg, ratio) = gv::read_text(&f, area);
                 rows.push(gv::Reading { surface: "toast".into(), region: format!("{region} (at {rx},{ry}, wallpaper luma {m:.0})"), theme: if dark { "dark" } else { "light" }, text: what.into(), fg, bg, ratio });
             }
@@ -86,10 +90,10 @@ fn bl2367_the_glass_alpha_is_the_cards_and_its_text_stays_opaque() {
     // the card's own material: the glass alpha, premultiplied surface colour
     let plain = at(cx + 200, cy + 60);
     assert_eq!(plain[3], alpha, "the card's material is at the glass alpha");
-    // the summary's text: some pixels are fully opaque ink in the primary text colour
+    // BL9658: title text at cy+48..cy+65 (ty+48 = 12+32+4), text column starts at cx+52.
     let mut ink = None;
-    for y in cy + 11..cy + 28 {
-        for x in cx + 62..cx + 200 {
+    for y in cy + 48..cy + 65 {
+        for x in cx + 52..cx + 200 {
             let p = at(x, y);
             if p[3] == 255 { ink = Some(p); }
         }

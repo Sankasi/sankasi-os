@@ -12,8 +12,9 @@ thread_local! {
 pub fn now_ms() -> u64 {
     START.with(|s| s.elapsed().as_millis() as u64)
 }
+/// terminal-redesign.md: the cursor blinks 530 ms on / 530 ms off. BL9810: a hard blink like macOS Terminal; BL1264's
+/// 80 ms eased edge repainted the whole glass window every 16 ms (~12 full frames a second, ~23 % of a core at idle).
 const HALF_MS: u128 = 530;
-const EDGE_MS: u128 = 80;
 
 pub struct CursorBlink { origin: Instant, static_mode: bool }
 impl CursorBlink {
@@ -28,17 +29,13 @@ impl CursorBlink {
         }
         if static_mode { return 1.; }
         let ms = now.saturating_duration_since(self.origin).as_millis();
-        let phase = ms % HALF_MS;
-        let progress = if phase < HALF_MS - EDGE_MS { 0. } else {
-            sankasi_motion::registry().curve("standard").eval((phase - (HALF_MS - EDGE_MS)) as f64 / EDGE_MS as f64) as f32
-        };
-        if (ms / HALF_MS) % 2 == 0 { 1. - progress } else { progress }
+        if (ms / HALF_MS) % 2 == 0 { 1. } else { 0. }
     }
-    /// Sleep through the hold, render only during an 80ms edge. PTY/input fds
+    /// Sleep until the next blink edge (two redraws a second). PTY/input fds
     /// interrupt the wait independently, including when Reduced Motion is on.
     pub fn wait_ms(&self, now: Instant, enabled: bool, reduced: bool) -> i32 {
         if !enabled || reduced { return -1; }
         let phase = now.saturating_duration_since(self.origin).as_millis() % HALF_MS;
-        if phase < HALF_MS - EDGE_MS { (HALF_MS - EDGE_MS - phase) as i32 } else { 16 }
+        (HALF_MS - phase).max(1) as i32
     }
 }

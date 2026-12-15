@@ -14,7 +14,7 @@ fn bl9537_tray_icons_have_no_capsule_at_rest() {
     assert!(src.contains(marker),
         "BL9537: tray icon no-capsule comment must exist in paint_icon_button_fill");
     let idx = src.find(marker).unwrap();
-    let block = &src[idx..idx + 800];
+    let block = &src[idx..idx + 1400]; // BL9792 widened: the flat-at-rest comment grew
     // Must return early for tray icons at rest (no fill, no edge).
     assert!(block.contains("return"),
         "BL9537: tray icon path must return early to skip capsule fill/edge");

@@ -2871,6 +2871,10 @@ pub struct CompositorState {
     pub touch_arena: sankasi_motion::recognizer::Arena,
     pub touch_t0: u32,
     pub touch_drag: Option<(WindowId, bool)>,
+    /// BL9779: a touch-drag of a window has finger motion waiting to be applied. Touch motion is coalesced to one
+    /// `update_move` per frame (the frame loop applies it at display refresh), not one per wl_touch event, so a
+    /// touchscreen's burst of motion events does not re-composite the window many times between two frames.
+    pub touch_move_pending: bool,
     pub touch_pos: (f64, f64),
     /// BL9107: second finger position for two-finger touchscreen scroll (slot 1).
     pub touch_pos1: Option<(f64, f64)>,
@@ -2987,6 +2991,8 @@ pub struct CompositorState {
     pub input_seq: u64,
     /// Physical device activity for power wake, including input blocked by lock.
     pub physical_input_seq: u64,
+    /// BL9805: when a real key or button was last pressed (the menu bar's edit chords wait for one)
+    pub last_physical_press: Option<std::time::Instant>,
     /// MO40: Sleep/wake fade animation state. Transitions: Awake → Protecting
     /// → FadingOut → Suspended → WakingUp → Awake. The fade-out (150 ms) only
     /// begins after protection confirms; wake (200 ms) restores compositor first.
@@ -3101,6 +3107,12 @@ pub struct CompositorState {
     pub power_stage: &'static str,
     /// Per-window count of buffer commits (power: a fullscreen window committing continuously is playing video).
     pub commit_counts: HashMap<WindowId, u64>,
+    /// BL9778: the buffer columns (x0..x1) a window's partial commit changed, with that commit's `client_seq`: the GPU's
+    /// damage takes them with `client_rows` (PC5: Claude Desktop redrew 471 px of a 2560 px row band 31 times a second and
+    /// the whole band was composed again). An entry of another commit is stale and ignored.
+    pub client_cols: HashMap<WindowId, (u64, (u32, u32))>,
+    /// BL9796: the two-finger scroll that coasts after the fingers lift (see `kinetic_scroll`).
+    pub kinetic: crate::kinetic_scroll::Kinetic,
     /// Lid switch edge from libinput (Some(true) = closed), taken by the power block of the main loop.
     pub lid_switch: Option<bool>,
     /// Active outputs confirmed powered off (DRM DPMS), read by inspect.
@@ -3411,6 +3423,14 @@ pub struct CompositorState {
     pub errors: crate::shell::errors::ErrorSurfaces,
     /// The window overview (Super+Tab, the top-left hot corner, a three-finger swipe up): every window as a live thumbnail.
     pub overview: Option<Overview>,
+    /// BL9700: the window currently in its own macOS-style fullscreen Space (bar hidden, reveals at top edge).
+    pub fullscreen_space_window: Option<WindowId>,
+    /// BL9700: true when a window is in fullscreen-in-Space mode and the bar should auto-hide.
+    pub bar_auto_hide: bool,
+    /// BL9700: true when the bar is revealed (pointer at top edge) during fullscreen-in-Space.
+    pub bar_reveal: bool,
+    /// BL9700: when the bar was last revealed; used for the 500 ms hide timer.
+    pub bar_reveal_at: Option<std::time::Instant>,
     /// the zone each tiled window was last placed in (by the picker, the Super+arrow keys, Snap Assist or an edge drag): the keys
     /// walk from it, the dividers pair by it; trusted only while the window's rectangle still is that zone's (`windows::tiled_zone`)
     pub tile_zone: std::collections::HashMap<WindowId, sankasi_pane::TileZone>,
@@ -3612,6 +3632,8 @@ pub enum HudKind {
     Track(TrackToast),
     /// BL4899: a workspace layout was saved or restored (Super+Ctrl+S / Super+Ctrl+L): the pill's words.
     Message(String),
+    /// BL9785: the airplane hotkey turned Airplane Mode on (true) or off.
+    Airplane(bool),
 }
 
 /// What the media-key toast shows: the title and artist from the player's MPRIS metadata and its cover (`mpris:artUrl`), already decoded
@@ -3742,6 +3764,7 @@ impl CompositorState {
             HudKind::Track(t) if t.artist.is_empty() => format!("Now playing: {}", t.title),
             HudKind::Track(t) => format!("Now playing: {}, {}", t.title, t.artist),
             HudKind::Message(m) => m.clone(),
+            HudKind::Airplane(on) => format!("Airplane Mode {}", if *on { "on" } else { "off" }),
         };
         let dwell = match &kind {
             HudKind::Track(_) => HudOsd::TRACK_TOTAL_MS,
@@ -3844,6 +3867,17 @@ pub struct OverviewMotion {
 }
 
 impl CompositorState {
+    /// BL9775: whether a shell overlay that owns the screen and the keyboard is open
+    /// right now (the launcher's modal backdrop and every other ShellKind registered
+    /// with `modal_backdrop`). While one is up no X11 window may keep the X11 active
+    /// state or be raised: the overlay must always read as on top of every client
+    /// window, Xwayland ones included.
+    pub fn exclusive_overlay_open(&self) -> bool {
+        self.shell_surfaces
+            .values()
+            .any(|s| s.modal_backdrop && s.visible && s.client_drawn)
+    }
+
     /// BL3271: per-output opacity for external displays reconnecting after resume.
     /// Returns 1.0 when the output is not in a reconnect fade or the 220 ms base
     /// fade-in has completed. During the fade, returns 0.0..1.0 linearly interpolated.
@@ -4115,6 +4149,7 @@ impl CompositorState {
             touch_arena: sankasi_motion::recognizer::Arena::standard(),
             touch_t0: 0,
             touch_drag: None,
+            touch_move_pending: false,
             touch_pos: (0.0, 0.0),
             touch_pos1: None,
             touch_scroll_prev_mid: None,
@@ -4164,6 +4199,7 @@ impl CompositorState {
             lock_notices: Vec::new(),
             input_seq: 0,
             physical_input_seq: 0,
+            last_physical_press: None,
             sleep_wake_state: SleepWakeState::Awake,
             resume_reconnect_fades: HashMap::new(), // BL3271
             active_user: String::new(),
@@ -4335,6 +4371,8 @@ impl CompositorState {
             bindings: sankasi_shortcuts::Bindings::defaults(),
             power_stage: "active",
             commit_counts: HashMap::new(),
+            client_cols: HashMap::new(),
+            kinetic: Default::default(),
             lid_switch: None,
             power_outputs_off: 0,
             output_power: HashMap::new(),
@@ -4362,6 +4400,10 @@ window_menu: None,
             ime_popup: None,
             errors: Default::default(),
             overview: None,
+            fullscreen_space_window: None,
+            bar_auto_hide: false,
+            bar_reveal: false,
+            bar_reveal_at: None,
             tile_zone: Default::default(),
             overview_corner: None,
             notification_corner: None,

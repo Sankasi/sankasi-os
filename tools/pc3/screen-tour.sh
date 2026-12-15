@@ -229,6 +229,8 @@ while True:
             mv(int(p[1]),int(p[2]));time.sleep(0.3);ptr.write(e.EV_KEY,e.BTN_LEFT,1);ptr.syn();time.sleep(0.15)
             ms=int(p[5]) if len(p)>5 else 400
             for i in range(1,21): mv(round(int(p[1])+(int(p[3])-int(p[1]))*i/20),round(int(p[2])+(int(p[4])-int(p[2]))*i/20));time.sleep(ms/1000.0/20)
+            dw=int(p[6]) if len(p)>6 else 0  # BL5321: dwell at the endpoint so a grab shows the snap preview
+            time.sleep(dw/1000.0)
             time.sleep(0.15);ptr.write(e.EV_KEY,e.BTN_LEFT,0);ptr.syn();conn.sendall(b"OK\n")
         else: conn.sendall(("ERR unknown: {}\n".format(line)).encode())
     except Exception as ex:
@@ -267,7 +269,10 @@ shot() {
   # BL4977: park the pointer off-screen before every grab so grim never captures
   # the cursor arrow in the bar or on content — the review's persistent diagonal
   # stray mark was the compositor-drawn cursor vector sitting in the bar region.
-  wlrctl pointer move -100 -100 2>/dev/null || true
+  # BL5321: a mid-drag grab must NOT park: parking yanks the pointer out of the snap
+  # zone (or cancels the move) and the preview disappears before grim. shot ID SETTLE nopark
+  # keeps the pointer where the drag left it; the cursor in a drag capture is evidence.
+  [ "${3:-}" = nopark ] || wlrctl pointer move -100 -100 2>/dev/null || true
   wake; dismiss_capture_ui; sleep "${2:-2.5}"; timeout 10 grim "$T/$1.png" 2>/dev/null || echo "grim failed: $1"
   record "$1"; reject_if_ui "$1"
   # ... and one that locked during the settle is not a capture of the desktop
@@ -334,6 +339,15 @@ problem() {
         *sankasi-launcher*) echo "the launcher is open over the popover (BL4820)" ;;
         -) echo "no popover is open" ;;
       esac ;;
+    desktop)
+      # BL9767: the desktop capture must show the bare desktop — no launcher or popover (as clean)
+      # AND no application window covering it. The pc5 audit's 00-desktop was almost entirely
+      # covered by an open Teams window, so the icons, spacing and unobstructed shell could not be
+      # reviewed. `apps` (tour-state.py visible_apps) counts the non-minimized app windows; Show
+      # Desktop (the show_desktop setup) minimizes them all. An old report without `apps` skips the
+      # check, as the other self-checks do when the report cannot be read.
+      [ "$pops" = "-" ] || { echo "a launcher or popover is open where none should be ($pops)"; return 0; }
+      case "$s" in *apps=*) local ap; ap=${s#*apps=}; ap=${ap%% *}; [ "$ap" = 0 ] || echo "an application window covers the desktop (apps=$ap)" ;; esac ;;
     *) [ "$pops" = "-" ] || echo "a launcher or popover is open where none should be ($pops)" ;;
   esac
 }
@@ -351,6 +365,22 @@ wait_launcher() {
   return 1
 }
 open_launcher() { key super; wait_launcher || { key super; wait_launcher; }; }
+# BL9767: show_desktop — the Show Desktop step of the desktop capture. An app window left open
+# (the audit's Teams) covers the wallpaper, the desktop icons and the shell, so the desktop grab
+# is unusable. Super+D minimizes every app window (compositor show_desktop_toggle, staggered up to
+# 200 ms, BL2529). It is a TOGGLE: over an already-bare desktop it would RESTORE the last hidden
+# set, so press it only while an app window is actually up (apps>0), then poll until apps=0. When
+# the inspect report cannot be read (no socket) there is nothing to verify or hide: skip, as the
+# other self-checks do. A press that did not land leaves apps>0; the desktop want then rejects the
+# capture and cap_reset_retry re-runs this setup.
+show_desktop() {
+  local s i
+  s=$(tstate); [ -z "$s" ] && return 0
+  case "$s" in *apps=0*) return 0 ;; esac
+  key super+d
+  for i in $(seq 1 12); do s=$(tstate); case "$s" in *apps=0*) return 0 ;; esac; sleep 0.3; done
+  return 1
+}
 # BL4723: wait_overview: the window overview is up — tour-state.py reports overview=1 only while
 # the inspect tree carries the Overview group. Super+Tab toggles, so retry the chord when it did not open.
 wait_overview() {
@@ -584,7 +614,11 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
   for _m in alt super ctrl shift; do keyd_cmd "RELEASE $_m" >/dev/null 2>&1; done
   [ "$arg" = "-" ] && arg=""
   case "$action" in
-    none) cap_reset_retry "$id" "$settle" clean ;;
+    # BL9767: the desktop capture (01-desktop) runs Show Desktop first (minimize every app window)
+    # and wants `desktop`: no launcher/popover AND no application window covering the desktop, so
+    # the wallpaper, shell controls and desktop items are fully visible (the audit's 00-desktop was
+    # almost all Teams).
+    none) cap_reset_retry "$id" "$settle" desktop show_desktop ;;
     key)
       if [ "$expect" = launcher ]; then
         # the populated grid: open the launcher and wait until it is up before the grab (a launcher left open by an earlier step
@@ -835,6 +869,14 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         keyd_cmd "RELEASE super" >/dev/null; key Escape; sleep 1
       done
       if ! wait_soverlay; then rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported)"; continue; fi
+      # BL9819: soverlay=1 means the state machine set shown_at (the 300 ms hold
+      # passed), but the overlay is still INVISIBLE at that instant - its fade-in
+      # runs 360 ms (BL3200 FADE_IN, compositor/src/shortcut_overlay.rs), so grim
+      # firing right after the poll grabbed opacity ~0 frames that show only the
+      # desktop (defect 39-shortcut-overlay.png). Wait out the fade (plus a
+      # margin) while Super is still held before the grab.
+      sleep 0.6
+      case "$(tstate_clean)" in *soverlay=1*) ;; *) keyd_cmd "RELEASE super" >/dev/null; contam "$id" "the shortcut overlay closed during the fade-in wait"; continue ;; esac
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *soverlay=1*) ;; *) contam "$id" "the shortcut overlay closed before the capture landed" ;; esac
       keyd_cmd "RELEASE super" >/dev/null
@@ -998,10 +1040,34 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # The drag runs in the background so the grab lands while the button is held.
       clean_up
       ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
+      # BL5321: never drag at a window that is not mapped yet (a slow VM launch left the grab on the
+      # bare desktop): poll windows.json like the alt-tab step does before restoring and dragging
+      for _sw in $(seq 1 20); do
+        _wc=$(python3 -I -c "import json; print(len(json.load(open('$XDG_RUNTIME_DIR/sankasi/windows.json')).get('windows',[])))" 2>/dev/null || echo 0)
+        [ "$_wc" -ge 1 ] && break
+        sleep 0.5
+      done
       key super+down; sleep 1
-      ( timeout 25 python3 -I "$HERE/sk-click.py" drag 960 80 16 540 2600 >/dev/null 2>&1 & )  # BL5321: endpoint x=16 lands within 32px left-edge snap zone (was 160, outside threshold)
-      sleep 2.4; shot "$id" 0   # BL5321: capture at ~2.85s after drag start so pointer is within 32px left-edge snap zone (was 1.2s, too early — pointer still at x≈528)
-      sleep 3; shot "$id-settled" 0
+      # BL5321: grab the RESTORED window by its titlebar, not a fixed point: a centred normal window's
+      # titlebar is well below y=80, so the old fixed press landed on the wallpaper and no drag (and no
+      # preview) ever started. windows.json gives the client area; the SSD titlebar is the 28 px above it.
+      _grab=$(python3 -I -c "
+import json
+try:
+    ws = json.load(open('$XDG_RUNTIME_DIR/sankasi/windows.json')).get('windows', [])
+    w = next((x for x in ws if x.get('focused')), ws[0] if ws else None)
+    if w: print(w['x'] + w['w'] // 2, max(14, w['y'] - 14))
+    else: print(960, 80)
+except Exception: print(960, 80)
+" 2>/dev/null || echo "960 80")
+      set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
+      # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 4000 ms DWELL holds
+      # the button there before release: with a uniform 20-step move the pointer is in the zone only
+      # for the last step (~130 ms), so any fixed grab time missed the preview. Timeline from the drag
+      # command: press ~0.3 s, move 0.45→3.05 s, dwell (pointer in zone) 3.05→7.05 s, release ~7.2 s.
+      ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 4000 >/dev/null 2>&1 & )
+      sleep 3.4; shot "$id" 0 nopark   # grab ~4 s (+ shot overhead): inside the dwell, preview up, pointer not parked
+      sleep 4; shot "$id-settled" 0    # ~8.5 s: after the release, the window is snapped to the left half
       kill "$(cat /tmp/t1)" 2>/dev/null
       sleep 1 ;;
     browse-url)

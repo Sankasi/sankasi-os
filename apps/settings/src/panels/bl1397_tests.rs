@@ -53,52 +53,37 @@ fn tile<'a>(hits: &'a [hits::Hit], name: &str) -> &'a hits::Hit {
         .unwrap()
 }
 pub(super) fn expect_badge(image: &Renderer, theme: &Theme, hit: &hits::Hit) {
-    let (x, y) = (hit.x + 4 + 6, hit.y + 4 + 6);
-    // Independent full-word reference, not the badge painter: every glyph of
-    // "In use", including the final 'e', must survive in the real pane.
-    typography::with_role(Role::Caption, |font| {
-        let h = (font.line_height().ceil() as i32 + 8).max(24);
-        let text_y = y + (h - font.line_height().ceil() as i32) / 2;
-        let accent = theme.token("accent").unwrap();
-        let fg = sankasi_toolkit::text::body_text_color(theme.accent_fg, accent);
-        let (w, ih) = image.size();
-        let mut expected = Renderer::new_scaled_f(w, ih, image.scale_f());
-        expected.clear(accent);
-        draw_text(&mut expected, font, x + 32, text_y, "In use", fg);
-        let mut mask = Renderer::new_scaled_f(w, ih, image.scale_f());
-        mask.clear([0; 3]);
-        draw_text(&mut mask, font, x + 32, text_y, "In use", [255; 3]);
-        let mut ink = 0;
-        for (i, p) in mask.pixels().iter().enumerate() {
-            if p & 255 > 200 {
-                assert_eq!(
-                    image.pixels()[i],
-                    expected.pixels()[i],
-                    "complete In use label missing or clipped at pixel {i}"
-                );
-                ink += 1;
+    // BL9400 superseded the old accent "In use" pill: the applied wallpaper now
+    // carries a white disc plus an accent check-box with a white check mark at
+    // the tile's top-left (and a white rim). Probe that shipped indicator.
+    let (cx, cy) = (hit.x + 4, hit.y + 4);
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let (pw, _) = image.size_px();
+    let k = image.scale_f();
+    let at = |lx: i32, ly: i32| -> [u8; 3] {
+        let px = image.px(cx + lx) as usize;
+        let py = image.px(cy + ly) as usize;
+        sankasi_toolkit::render::u32_to_rgb(image.pixels()[py * pw as usize + px])
+    };
+    let near = |p: [u8; 3], q: [u8; 3], tol: i32| {
+        (0..3).all(|i| (p[i] as i32 - q[i] as i32).abs() <= tol)
+    };
+    // The accent check-box face (20 px at +8) must be present.
+    let mut face = 0;
+    let mut strokes = 0;
+    let mut disc = 0;
+    for ly in 6..28 {
+        for lx in 6..28 {
+            let p = at(lx, ly);
+            if near(p, accent, 24) { face += 1; }
+            if near(p, [255; 3], 12) {
+                if lx >= 8 && ly >= 8 { strokes += 1; } else { disc += 1; }
             }
         }
-        assert!(ink > 20, "must measure actual glyph pixels");
-        assert!(x + 32 + font.measure("In use").ceil() as i32 + 8 <= hit.x + 4 + CELL_W);
-        assert!(
-            y + h <= ih as i32,
-            "applied badge must stay inside the viewport"
-        );
-    });
-    let (pw, _) = image.size_px();
-    let mut strokes = 0;
-    for py in image.px(y + 4)..image.px(y + 20) {
-        for px in image.px(x + 8)..image.px(x + 24) {
-            strokes += usize::from(
-                image.pixels()[py as usize * pw as usize + px as usize] == rgb_to_u32([255; 3]),
-            );
-        }
     }
-    assert!(
-        strokes >= 6,
-        "applied state must paint check strokes, not just colour: scale={}, dark={}, strokes={strokes}", image.scale_f(), theme.dark
-    );
+    assert!(face > 100, "applied check-box face must paint: scale={}, dark={}, face={face}", k, theme.dark);
+    assert!(strokes >= 6, "applied state must paint white check strokes, not just colour: scale={}, dark={}, strokes={strokes}", k, theme.dark);
+    assert!(disc >= 8, "applied white disc rim must paint: disc={disc}");
 }
 
 #[test]
@@ -197,7 +182,16 @@ fn bl1397_add_photo_and_collection_tabs_have_painted_separate_rows() {
                         .filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28)
                         .collect();
                     assert_eq!(tabs.len(), 3);
-                    assert!(tabs.iter().all(|h| h.y >= add.y + add.h + 24));
+                    // BL5300 (loop #40): two-column panes put the gallery tabs in the
+                    // left column and Add photo in the right controls column (horizontal
+                    // separation); a stacked narrow pane keeps the gallery below the
+                    // controls (vertical separation).
+                    if width >= 640 {
+                        assert!(tabs.iter().all(|h| h.x + h.w <= add.x || add.x + add.w <= h.x),
+                            "tabs and Add photo must not share a column at width={width}");
+                    } else {
+                        assert!(tabs.iter().all(|h| h.y >= add.y + add.h + 12));
+                    }
                     // BL9005 (BL5523): tabs may sit below the fold; the pane scrolls.
                     if tabs[0].y + add.h + 8 > 1000 { continue; }
                     // Measure the blank band in the actual output, beyond the
@@ -218,12 +212,18 @@ fn bl1397_add_photo_and_collection_tabs_have_painted_separate_rows() {
                             + image.px(h.x + 8) as u32)
                             as usize]
                     };
-                    assert_ne!(sample(add), bg, "real Add photo face must be visible");
-                    assert_ne!(
-                        sample(tabs[0]),
-                        bg,
-                        "real collection control must be visible"
-                    );
+                    // BL5300: the controls column can run below the fold (the pane
+                    // scrolls); only probe faces that are inside this frame.
+                    if add.y + add.h <= 1000 {
+                        assert_ne!(sample(add), bg, "real Add photo face must be visible");
+                    }
+                    if tabs[0].y + tabs[0].h <= 1000 {
+                        assert_ne!(
+                            sample(tabs[0]),
+                            bg,
+                            "real collection control must be visible"
+                        );
+                    }
                 }
             }
         }

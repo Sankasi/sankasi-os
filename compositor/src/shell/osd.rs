@@ -397,6 +397,13 @@ fn draw_hud_core(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorSt
                 HUD_LAYOUT_MAX_W + 120,
             )
         }
+        // BL9785: the airplane hotkey
+        HudKind::Airplane(on) => (
+            "airplane",
+            vec![("Airplane Mode ".to_string(), primary), (if *on { "On" } else { "Off" }.to_string(), if *on { accent } else { muted })],
+            HUD_LOCK_MIN_W,
+            HUD_LAYOUT_MAX_W + 120,
+        ),
         // drawn above by draw_track_toast
         HudKind::Track(_) => return None,
     };

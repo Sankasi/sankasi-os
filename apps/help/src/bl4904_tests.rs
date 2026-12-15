@@ -44,7 +44,8 @@ fn bl4904_help_startup_theme_honours_increased_contrast() {
 fn bl5171_help_card_regions_geometry_and_material() {
     // Standard window size: 1120x760 (DEFAULT_WINDOW from ux_tokens).
     let regions = crate::card_regions(1120, 760);
-    assert_eq!(regions.len(), 2, "BL5171: Help must declare exactly 2 card regions (sidebar + content)");
+    // BL5559 adds the related-articles card below the content card (8 px vertical gutter).
+    assert_eq!(regions.len(), 3, "BL5559: Help declares sidebar + content + related card regions");
 
     let mat = sankasi_toolkit::vibrancy::MATERIAL_CARD;
 
@@ -63,8 +64,13 @@ fn bl5171_help_card_regions_geometry_and_material() {
     assert_eq!(content.1, 12, "BL5171: content card y must be 12 px margin");
     let expected_w = 1120u32 - (sankasi_help::SIDEBAR_W as u32 + 8 + 12);
     assert_eq!(content.2, expected_w, "BL5171: content card width must fill remaining space");
-    assert_eq!(content.3, 760 - 24, "BL5171: content card height must be h - 2*margin");
+    let related_h = sankasi_help::RELATED_CARD_H;
+    assert_eq!(content.3, 760 - 24 - related_h - 8, "BL5559: content card leaves room for the related card + 8 px gutter");
     assert_eq!(content.4, mat, "BL5171: content card must use MATERIAL_CARD");
+    let related = &regions[2];
+    assert_eq!(related.1, content.1 + content.3 as i32 + 8, "BL5559: related card 8 px below content");
+    assert_eq!(related.3, related_h, "BL5559: related card height");
+    assert_eq!(related.4, mat, "BL5559: related card uses MATERIAL_CARD");
 
     // 8 px gutter between sidebar right edge and content left edge.
     let sidebar_right = sidebar.0 + sidebar.2 as i32;

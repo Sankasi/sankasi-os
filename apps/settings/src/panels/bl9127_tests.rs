@@ -118,6 +118,71 @@ fn bl9127_text_primary_contrast_over_frosted_surface() {
     );
 }
 
+/// BL9731 (pc5audit/settings-network-density): at the captured window size every network
+/// row is drawn and scroll-reachable (the old 8-row cap left networks 9+ undrawn), rows keep
+/// a relaxed >=44 px rhythm, and the registered content bottom leaves padding below the final
+/// row so scrolling fully exposes it and its action instead of clipping it at the window edge.
+#[test]
+fn bl9731_all_network_rows_drawn_with_rhythm_and_bottom_padding() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let networks: Vec<crate::network::WifiNetwork> = (0..12)
+        .map(|i| crate::network::WifiNetwork {
+            ssid: format!("Net{i:02}"),
+            signal_strength: 90 - i as u8,
+            secured: i % 2 == 0,
+            connected: i == 0,
+        })
+        .collect();
+    let snapshot = crate::network::Snapshot {
+        available: true,
+        pending: false,
+        stopped: false,
+        message: None,
+        failed: None,
+        connecting: None,
+        adapter: true,
+        enterprise: vec![],
+        status: crate::network::NetworkStatus {
+            wired_connected: false,
+            wired_interface: None,
+            wired_mac: None,
+            wired_speed: None,
+            wired_ip: None,
+            wifi_enabled: true,
+            connected_ssid: Some("Net00".into()),
+            ip_address: Some("10.10.1.10".into()),
+        },
+        networks,
+        saved: vec![],
+    };
+    let (w, h) = (900u32, 600u32);
+    let mut buf = Renderer::new(w, h);
+    reset_content_bottom();
+    hits::clear();
+    draw_network_snapshot(&mut buf, &theme, &mut font, 16, 48, w - 32, snapshot);
+    // every one of the 12 networks registers a row action (no cap at 8)
+    let row_hits: Vec<_> = hits::all()
+        .into_iter()
+        .filter(|hh| matches!(hh.act, Act::WifiConnect(_) | Act::WifiJoin(_) | Act::WifiDisconnect))
+        .collect();
+    assert!(row_hits.len() >= 12, "BL9731: all 12 network rows drawn, got {}", row_hits.len());
+    // relaxed row rhythm: consecutive rows at least 44 px apart
+    let mut ys: Vec<i32> = row_hits.iter().map(|hh| hh.y).collect();
+    ys.sort_unstable();
+    ys.dedup();
+    for pair in ys.windows(2) {
+        assert!(pair[1] - pair[0] >= 44, "BL9731: row rhythm >=44 px, got {}", pair[1] - pair[0]);
+    }
+    // the final row is fully reachable: content bottom leaves padding below it
+    let last_row_bottom = ys.last().copied().unwrap() + 44;
+    assert!(
+        raw_content_bottom() >= last_row_bottom + 8,
+        "BL9731: bottom padding below final row (content bottom {} vs last row bottom {})",
+        raw_content_bottom(), last_row_bottom
+    );
+}
+
 /// BL9399 (astra50/settings-network-summary): state_word_with_internet
 /// distinguishes "Connected (no internet)" from "Connected" so the sidebar
 /// reflects actual reachability, not just link status.

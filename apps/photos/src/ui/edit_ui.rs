@@ -493,9 +493,13 @@ impl PhotosUi {
         if tool == Tool::Crop {
             self.draw_crop_overlay(buf, theme, pic, &mut items);
         }
-        // toolbar
-        fill(buf, tb, surface);
-        fill_alpha(buf, (0, EDIT_TOOLBAR_H - 1, w, 1), tok(theme, "divider"), 0.4);
+        // BL5262: edit tools panel as frosted card with tool buttons as glass capsules.
+        // Toolbar background is frosted glass instead of opaque surface fill.
+        let tb_tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tb_tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, tb.0, tb.1, tb.2 as u32, tb.3 as u32, 12, tb_tint, tb_tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, tb.0, tb.1, tb.2 as u32, tb.3 as u32, 12, rim_colour, 0.10);
         let tools: [(&str, &str, &str, bool); 5] = [
             ("edit:crop", "crop", "Crop", tool == Tool::Crop),
             ("edit:rotate", "arrow_clockwise", "Rotate", tool == Tool::Rotate),
@@ -506,10 +510,15 @@ impl PhotosUi {
         for (i, (id, glyph, name, active)) in tools.into_iter().enumerate() {
             let r = (16 + i as i32 * (EDIT_TOOL_BTN + 4), (EDIT_TOOLBAR_H - EDIT_TOOL_BTN) / 2, EDIT_TOOL_BTN, EDIT_TOOL_BTN);
             let k = self.hover_alpha(id);
+            // BL5262: tool buttons as glass capsules — frosted background with rim light
             if active {
                 rrect(buf, r, 10.0, tok(theme, "selected"));
-            } else if k > 0.0 {
-                rrect_a(buf, r, 10.0, tok(theme, "hover"), k);
+                sankasi_toolkit::glass::uniform_rim(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10, rim_colour, 0.15);
+            } else {
+                let cap_tint = if theme.dark { [40, 42, 52] } else { [225, 228, 236] };
+                let cap_alpha: f32 = if theme.dark { 0.35 } else { 0.40 };
+                sankasi_toolkit::glass::blend_rounded(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10, cap_tint, cap_alpha + k * 0.15);
+                sankasi_toolkit::glass::uniform_rim(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10, rim_colour, 0.08 + k * 0.10);
             }
             let ink = if active { tok(theme, "accent") } else { mix(tok(theme, "text_secondary"), tok(theme, "text_primary"), k) };
             self.glyphs.draw(buf, glyph, 18, r.0 + (r.2 - 18) / 2, r.1 + (r.3 - 18) / 2, ink);

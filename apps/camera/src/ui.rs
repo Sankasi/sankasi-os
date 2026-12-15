@@ -64,6 +64,8 @@ pub enum Mode {
 pub struct Requests {
     /// the Open Settings button
     pub open_settings: bool,
+    /// BL9753: the Check Again button — re-ask the permission broker and reopen the camera
+    pub check_again: bool,
     /// the thumbnail was clicked: open this capture in the Image Viewer from this rectangle
     pub open_viewer: Option<(PathBuf, Rect)>,
     /// play the shutter sound
@@ -699,21 +701,54 @@ impl CameraUi {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn state_block(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, icon: fn(&mut Renderer, Rect, Rgb, Rgb), heading: &str, body: &str, action: Option<&str>) {
-        let group = 48 + 16 + 24 + 8 + 18 + if action.is_some() { 12 + 28 } else { 0 };
-        let top = (h - group) / 2;
-        icon(buf, ((w - 48) / 2, top, 48, 48), tok(theme, "text_muted"), tok(theme, "surface"));
-        // BL4984: the strings are fitted to the window first - no clipping in narrow windows
-        let (heading, body) = Self::fitted_state_texts(fonts, heading, body, w);
+    /// BL9721 (pc5audit/camera-permission-presentation): the recovery state is a
+    /// properly scaled frosted card — the shared glass_panel material (shadow,
+    /// rim, frost, 24 px content pad) — holding the icon, the heading, the
+    /// explanation wrapped to a readable text width, and the actions as 36 px
+    /// buttons. BL9753 (pc5audit/camera-recovery-controls): the denied state
+    /// stacks two actions — a prominent primary "Open Settings" and a visible
+    /// secondary "Check Again" — so the person can grant access in Settings and
+    /// retry without restarting. Before, these floated as tiny text and a 28 px
+    /// button on an empty window. The card scales with the window (clamped
+    /// 160..=420 px wide) and every dimension is logical px, so the owner's 2x
+    /// display scale renders it at full size. The 24 px card margin keeps the
+    /// glass shadow (21 px spread) off the window edge in narrow windows (BL4984).
+    fn state_block(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, icon: fn(&mut Renderer, Rect, Rgb, Rgb), heading: &str, body: &str, actions: &[(&str, &str, Kind)]) {
+        const CARD_MARGIN: i32 = 24;
+        const CARD_PAD: i32 = 24; // glass_panel's content pad
+        const BTN_H: i32 = 36;
+        const BTN_GAP: i32 = 8;
+        let card_w = (w - 2 * CARD_MARGIN).clamp(160, 420);
+        let text_w_max = card_w - 2 * CARD_PAD;
+        let heading = fit(&fonts.title3, heading, text_w_max);
+        let lines = sankasi_toolkit::glass::wrap_text(&fonts.body, body, text_w_max as f32);
+        let title_lh = fonts.title3.line_height().ceil() as i32;
+        let body_lh = fonts.body.line_height().ceil() as i32;
+        // BL9753: each action is a 36 px button — 16 px above the first, 8 px between stacked buttons
+        let actions_h = if actions.is_empty() { 0 } else { 16 + BTN_H + (actions.len() as i32 - 1) * (BTN_GAP + BTN_H) };
+        let content_h = 48 + 16 + title_lh + 8 + lines.len() as i32 * body_lh + actions_h;
+        let card_h = content_h + 2 * CARD_PAD;
+        let card_x = (w - card_w) / 2;
+        let card_y = ((h - card_h) / 2).max(8);
+        let (cx, cy, cw, _) = sankasi_toolkit::glass::glass_panel(buf, theme, card_x, card_y, card_w as u32, card_h as u32);
+        let cw = cw as i32;
+        icon(buf, (cx + (cw - 48) / 2, cy, 48, 48), tok(theme, "text_muted"), tok(theme, "surface"));
         let hw = text_w(&fonts.title3, &heading);
-        text(buf, &mut fonts.title3, (w - hw) / 2, top + 48 + 16, &heading, tok(theme, "text_primary"));
-        let bw = text_w(&fonts.body, &body);
-        text(buf, &mut fonts.body, (w - bw) / 2, top + 48 + 16 + 24 + 8, &body, tok(theme, "text_secondary"));
-        if let Some(a) = action {
-            let bwid = text_w(&fonts.headline, a) + 32;
-            let r = ((w - bwid) / 2, top + 48 + 16 + 24 + 8 + 18 + 12, bwid, 28);
-            button(buf, theme, fonts, r, a, Kind::Primary, 10.0, self.hover.as_deref() == Some("settings"));
-            self.hits.add(r, "settings");
+        text(buf, &mut fonts.title3, cx + (cw - hw) / 2, cy + 48 + 16, &heading, tok(theme, "text_primary"));
+        let mut by = cy + 48 + 16 + title_lh + 8;
+        for line in &lines {
+            let lw = text_w(&fonts.body, line);
+            text(buf, &mut fonts.body, cx + (cw - lw) / 2, by, line, tok(theme, "text_secondary"));
+            by += body_lh;
+        }
+        // BL9753: the actions stack vertically, primary first; each registers its own hit id
+        for (i, (id, label, kind)) in actions.iter().enumerate() {
+            by += if i == 0 { 16 } else { BTN_GAP };
+            let bwid = (text_w(&fonts.headline, *label) + 48).min(cw);
+            let r = (cx + (cw - bwid) / 2, by, bwid, BTN_H);
+            button(buf, theme, fonts, r, *label, *kind, 10.0, self.hover.as_deref() == Some(*id));
+            self.hits.add(r, *id);
+            by += BTN_H;
         }
     }
 
@@ -742,16 +777,18 @@ impl CameraUi {
     }
 
     fn draw_denied(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
-        self.state_block(buf, theme, fonts, w, h, camera_slash_icon, "Camera access denied", "Grant camera permission in Settings to use Camera.", Some("Open Settings"));
+        // BL9753: a prominent Open Settings and a visible Check Again, stacked in the frosted card
+        self.state_block(buf, theme, fonts, w, h, camera_slash_icon, "Camera access denied", "Grant camera permission in Settings to use Camera.",
+            &[("settings", "Open Settings", Kind::Primary), ("check_again", "Check Again", Kind::Secondary)]);
     }
 
     fn draw_no_camera(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
-        self.state_block(buf, theme, fonts, w, h, camera_icon, "No camera detected", "Connect an external camera or check device drivers.", None);
+        self.state_block(buf, theme, fonts, w, h, camera_icon, "No camera detected", "Connect an external camera or check device drivers.", &[]);
     }
 
     // BL3444: camera in use by another application — clear error within fast token (140 ms).
     fn draw_in_use(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
-        self.state_block(buf, theme, fonts, w, h, camera_slash_icon, "Camera in use", "Another application is using the camera. Close it and try again.", None);
+        self.state_block(buf, theme, fonts, w, h, camera_slash_icon, "Camera in use", "Another application is using the camera. Close it and try again.", &[]);
     }
 
     // ---- input ----
@@ -804,6 +841,8 @@ impl CameraUi {
             // BL3144: toggle the rule-of-thirds grid overlay and persist the preference.
             "grid" => self.set_grid(!self.show_grid),
             "settings" => self.requests.open_settings = true,
+            // BL9753: Check Again re-asks the permission broker and reopens the camera
+            "check_again" => self.requests.check_again = true,
             "thumb" => {
                 if let Some((t, _, _)) = self.thumb.as_ref() {
                     let r = self.thumb_rect(self.size.1 as i32).unwrap_or((MARGIN, self.size.1 as i32 - MARGIN - 80, 80, 80));
@@ -835,6 +874,8 @@ impl CameraUi {
             34 => self.act("grid"),
             // BL4984: O opens Settings from a blocked state (the state block's action)
             24 if matches!(self.access, Access::Denied | Access::InUse) => self.act("settings"),
+            // BL9753: R checks again from the denied state (re-ask the broker, reopen the camera)
+            19 if self.access == Access::Denied => self.act("check_again"),
             47 => self.act("seg:video"),
             25 => self.act("seg:photo"),
             1 => self.focus.take().is_some(),
@@ -852,6 +893,8 @@ impl CameraUi {
             "mirror" => 4,
             "gear" => 5,
             "thumb" => 6,
+            "settings" => 6,
+            "check_again" => 7,
             _ => 6,
         };
         stops.sort_by_key(|s| order(s));

@@ -1,0 +1,4 @@
+# BL9659: grant the 'input' group rw access to /dev/uinput so the
+# pc5-controls-test harness (and other input-injection tools) can create
+# UInput devices without sudo. The session user must be in the 'input' group.
+KERNEL=="uinput", GROUP="input", MODE="0660"

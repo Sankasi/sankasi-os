@@ -60,6 +60,13 @@ impl TextRenderer {
             db.load_font_data(face.to_vec());
         }
         db.set_sans_serif_family("Inter");
+        // BL9791 (owner/toolkit-font-fallback): load the host's fonts so cosmic-text
+        // can fall back PER CLUSTER (its rustybuzz/HarfBuzz shaping) to Noto Sans
+        // Tamil/Devanagari/CJK/Arabic/Emoji etc. for titles the bundled Inter faces
+        // cannot render — the Tamil window titles that were tofu boxes in the bar's
+        // centre title and window chips. Inter stays the primary and sans-serif
+        // family, so Latin UI text is unchanged (BL1444).
+        db.load_system_fonts();
         let font_system = FontSystem::new_with_locale_and_db(
             String::from("en"),
             db,

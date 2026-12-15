@@ -130,7 +130,8 @@ fn permission_denied_and_no_camera_have_their_own_states() {
     u.access = Access::Denied;
     let (b, t) = frame(&mut u);
     let r = u.hits.rect_of("settings").expect("Open Settings");
-    assert_eq!(r.3, 28, "a 28 px filled button");
+    // BL9721: the action is a 36 px primary button inside the frosted recovery card (was a 28 px floating button)
+    assert_eq!(r.3, 36, "a 36 px filled button");
     assert_eq!(pixel(&b, r.0 + 4, r.1 + 14), tok(&t, "accent"), "accent fill");
     let surface = tok(&t, "surface");
     let icon = (r.1 - 140..r.1 - 40).any(|y| (W as i32 / 2 - 24..W as i32 / 2 + 24).any(|x| pixel(&b, x, y) != surface));
@@ -863,6 +864,7 @@ fn every_control_the_camera_draws_is_in_the_accessibility_tree_with_a_name_and_t
     den.access = Access::Denied;
     let t = check(&mut den, "denied");
     assert_eq!(t.nodes.iter().find(|n| n.key == "settings").unwrap().name, "Open Settings");
+    assert_eq!(t.nodes.iter().find(|n| n.key == "check_again").unwrap().name, "Check Again");
     let (mut v, _l2, _d3) = live();
     v.act("shutter");
     v.tick(v.now_ms + 400);
@@ -951,12 +953,12 @@ fn tab_reaches_every_control_in_every_camera_state_and_comes_back() {
     u.key(1, false);
     assert!(!u.sheet_open, "the second closes the sheet at once (its slide is the 220 ms token)");
     assert_eq!(u.focus.as_deref(), Some("gear"));
-    // the denied state has one stop and Tab stays on it without trapping the window
+    // the denied state has two stops (Open Settings, Check Again) and Tab cycles them without trapping the window
     let d2 = tempfile::tempdir().unwrap();
     let mut den = new_ui(d2.path().into(), d2.path().into());
     den.access = Access::Denied;
     let w = tab_loop(&mut den);
-    assert_eq!(w, vec!["settings".to_string()]);
+    assert_eq!(w, vec!["settings".to_string(), "check_again".to_string()]);
 }
 
 /// Frames for looking at: written as PPM when /tmp/sk-camera-shots exists (a folder switch; nothing otherwise).

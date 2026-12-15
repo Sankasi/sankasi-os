@@ -122,8 +122,9 @@ struct WindowInner {
     app_presented: bool,
     /// BL9535 (music/idle-cpu-spin): extra FDs (a11y wake, memory-pressure release) whose
     /// write end was closed report POLLHUP/POLLERR forever; poll then returns at once every
-    /// call and the app spins at 100% CPU. FDs added here are skipped in subsequent polls.
-    dead_extra_fds: Vec<std::os::fd::RawFd>,
+    /// call and the app spins at 100% CPU. BL9810: each extra FD with the number of polls in a row
+    /// it reported hang-up/error (`note_extra_fd`); at `HUP_STRIKES` it is skipped (`skipped_extra_fds`).
+    dead_extra_fds: Vec<(std::os::fd::RawFd, u8)>,
     /// BL4439: the compositor's first xdg_toplevel configure has arrived (its size may equal the one asked for).
     toplevel_configured: bool,
     /// The buffer scale the compositor prefers for this surface (wl_surface.preferred_buffer_scale, the integer
@@ -290,14 +291,10 @@ struct WindowState {
     pointer: Option<wl_pointer::WlPointer>,
     /// BL9605: wl_touch for touchscreen drag-to-scroll on PC5 (ASUS ROG Flow Z13).
     touch: Option<wl_touch::WlTouch>,
-    /// BL9605: position of the active touch-down for drag-to-scroll delta computation.
-    touch_last: Option<(f64, f64)>,
-    /// BL9650: when and where the current touch-down began, for tap-to-click
-    /// detection. A touch that lifts within 300 ms and moved < 8 px is a tap
-    /// (click); otherwise it is a drag (scroll). The button press is deferred
-    /// until the gesture type is determined so taps don't start drags.
-    touch_down_time: Option<std::time::Instant>,
-    touch_down_pos: Option<(f64, f64)>,
+    /// BL9650: tap-to-click + drag-to-scroll gesture recognition (8 px / 300 ms
+    /// slop). The wl_touch dispatch forwards every event to it and queues the
+    /// WindowEvents it returns; see touch.rs.
+    touch_gesture: crate::touch::TouchGesture,
     /// BL4348: wp_cursor_shape_v1 (to show the default cursor again after `set_cursor_hidden(true)`), the serial of the pointer's last enter, and whether the app wants the cursor hidden.
     cursor_shape_manager: Option<WpCursorShapeManagerV1>,
     pointer_serial: u32,
@@ -428,10 +425,8 @@ impl Window {
             pointer: None,
             // BL9605: touchscreen drag-to-scroll support for PC5 (ASUS ROG Flow Z13).
             touch: None,
-            touch_last: None,
-            // BL9650: tap-to-click tracking for 8 px / 300 ms slop detection.
-            touch_down_time: None,
-            touch_down_pos: None,
+            // BL9650: tap-to-click + drag-to-scroll gesture recognition.
+            touch_gesture: crate::touch::TouchGesture::default(),
             cursor_shape_manager: None,
             pointer_serial: 0,
             cursor_kind: None,
@@ -906,13 +901,16 @@ impl Window {
                 // BL9535 (music/idle-cpu-spin): filter out extra FDs that previously
                 // reported POLLHUP/POLLERR (their write end was closed). Without this,
                 // poll returns immediately every call and the app spins at 100% CPU.
-                let dead = self.inner.lock().unwrap().dead_extra_fds.clone();
+                let dead = skipped_extra_fds(&mut self.inner.lock().unwrap().dead_extra_fds, fds);
                 let mut pfds = vec![libc::pollfd {
                     fd: guard.connection_fd().as_raw_fd(),
                     events: libc::POLLIN,
                     revents: 0,
                 }];
-                pfds.extend(fds.iter().filter(|fd| !dead.contains(fd)).map(|&fd| libc::pollfd {
+                // BL9573: also skip negative fds (a11y wake_fd returns -1 when
+                // the provider's write end is closed); poll treats fd < 0 as
+                // POLLNVAL and returns immediately, spinning the event loop.
+                pfds.extend(fds.iter().filter(|fd| **fd >= 0 && !dead.contains(fd)).map(|&fd| libc::pollfd {
                     fd,
                     events: libc::POLLIN,
                     revents: 0,
@@ -934,36 +932,14 @@ impl Window {
                 } else {
                     drop(guard);
                 }
-                // BL9535: drain extra FDs that fired and record any that are now dead
-                // (POLLHUP/POLLERR with no data) so they are excluded from future polls.
+                // BL9535 + BL9810 (design review 14 Dec: "not able to type" in Terminal): extra FDs are the APP's (a terminal's PTY, an
+                // a11y wake pipe): never read here. BL9535 drained them with a 64-byte read, and that ate the shell's echo and
+                // output from the Terminal's PTY, so typed text "vanished". An FD that keeps reporting POLLHUP/POLLERR is
+                // only skipped (its write end is gone), so poll cannot spin on it.
                 if n > 0 {
-                    let mut newly_dead = Vec::new();
+                    let mut inner = self.inner.lock().unwrap();
                     for pfd in pfds.iter().skip(1) {
-                        if pfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
-                            let mut sink = [0u8; 64];
-                            let mut got_data = false;
-                            loop {
-                                match unsafe {
-                                    libc::read(pfd.fd, sink.as_mut_ptr() as *mut libc::c_void, sink.len())
-                                } {
-                                    n if n > 0 => { got_data = true; }
-                                    _ => break,
-                                }
-                            }
-                            // POLLHUP/POLLERR with no readable data means the write end
-                            // is closed permanently — mark this FD as dead.
-                            if !got_data && pfd.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
-                                newly_dead.push(pfd.fd);
-                            }
-                        }
-                    }
-                    if !newly_dead.is_empty() {
-                        let mut inner = self.inner.lock().unwrap();
-                        for fd in newly_dead {
-                            if !inner.dead_extra_fds.contains(&fd) {
-                                inner.dead_extra_fds.push(fd);
-                            }
-                        }
+                        note_extra_fd(&mut inner.dead_extra_fds, pfd.fd, pfd.revents & (libc::POLLHUP | libc::POLLERR) != 0);
                     }
                 }
             }
@@ -2724,17 +2700,15 @@ impl Dispatch<wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDial
     fn event(_: &mut Self, _: &wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1, _: wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-// BL9605 + BL9650: wl_touch → tap-to-click + drag-to-scroll. Touch-down
-// records position and time but does NOT emit a button press yet. On motion,
-// if the finger has moved > 8 px from the down position the gesture becomes
-// a drag and scroll deltas are emitted (no button press). On touch-up, if
-// the finger moved < 8 px AND lifted within 300 ms it is a tap: a full
-// press+release click is emitted at the down position. Otherwise the up
-// just ends an in-progress drag. This gives every toolkit app working
-// tap-to-click on touchscreen without per-app changes.
-const TAP_SLOP_PX: f64 = 8.0;
-const TAP_MAX_MS: u128 = 300;
-
+// BL9605 + BL9650: wl_touch → tap-to-click + drag-to-scroll. The gesture
+// decision (8 px / 300 ms slop, BTN_LEFT click at the down point, scroll on
+// every motion past the slop) lives in touch::TouchGesture so the shipped
+// path is testable without a Wayland connection; this dispatch only forwards
+// events and queues what the recogniser returns. Every toolkit app (Settings
+// sidebar and its popovers, Files, Store, launcher) gets working tap-to-click
+// and drag-to-scroll without per-app touch handling; surfaces that never bind
+// wl_touch (the top bar and its popovers) get the compositor's BL9107 pointer
+// emulation instead.
 impl Dispatch<wl_touch::WlTouch, ()> for WindowState {
     fn event(
         state: &mut Self,
@@ -2744,73 +2718,39 @@ impl Dispatch<wl_touch::WlTouch, ()> for WindowState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        match event {
-            wl_touch::Event::Down { x, y, .. } => {
-                // Record touch origin; defer button press until gesture type is known.
-                state.touch_down_time = Some(std::time::Instant::now());
-                state.touch_down_pos = Some((x, y));
-                state.touch_last = Some((x, y));
-                let mut g = state.inner.lock().unwrap();
-                g.pending_events.push(WindowEvent::PointerMotion { x, y });
-            }
-            wl_touch::Event::Motion { x, y, .. } => {
-                if let Some((dx0, dy0)) = state.touch_down_pos {
-                    let dist_sq = (x - dx0).powi(2) + (y - dy0).powi(2);
-                    if dist_sq > TAP_SLOP_PX * TAP_SLOP_PX {
-                        // Exceeded slop: this is a drag. Emit scroll deltas.
-                        // No button press is ever sent for drags.
-                        if let Some((lx, ly)) = state.touch_last {
-                            let dy = ly - y;
-                            let dx = lx - x;
-                            let mut g = state.inner.lock().unwrap();
-                            g.pending_events.push(WindowEvent::Scroll { dx, dy });
-                            g.pending_events.push(WindowEvent::PointerMotion { x, y });
-                        }
-                        // Clear down tracking so Up won't emit a click.
-                        state.touch_down_time = None;
-                        state.touch_down_pos = None;
-                    } else {
-                        // Still within slop: update hover position but don't scroll yet.
-                        let mut g = state.inner.lock().unwrap();
-                        g.pending_events.push(WindowEvent::PointerMotion { x, y });
-                    }
-                }
-                state.touch_last = Some((x, y));
-            }
-            wl_touch::Event::Up { .. } => {
-                // BL9650: determine if this was a tap or the end of a drag.
-                // Extract last known position first so it is available in both
-                // the tap-distance check and the click-position fallback.
-                let (ux, uy) = state.touch_last.unwrap_or((0.0, 0.0));
-                let is_tap = if let (Some(t0), Some((dx0, dy0))) =
-                    (state.touch_down_time, state.touch_down_pos)
-                {
-                    let elapsed = t0.elapsed().as_millis();
-                    let dist_sq = (ux - dx0).powi(2) + (uy - dy0).powi(2);
-                    elapsed <= TAP_MAX_MS && dist_sq <= TAP_SLOP_PX * TAP_SLOP_PX
-                } else {
-                    false
-                };
-                if is_tap {
-                    // Tap: emit a full click (press + release) at the down position.
-                    let (cx, cy) = state.touch_down_pos.unwrap_or((ux, uy));
-                    let mut g = state.inner.lock().unwrap();
-                    g.pending_events.push(WindowEvent::PointerMotion { x: cx, y: cy });
-                    g.pending_events.push(WindowEvent::PointerButton { button: 1, pressed: true });
-                    g.pending_events.push(WindowEvent::PointerButton { button: 1, pressed: false });
-                }
-                // End of drag or tap: clear all touch state.
-                state.touch_last = None;
-                state.touch_down_time = None;
-                state.touch_down_pos = None;
-            }
+        let now = std::time::Instant::now();
+        let events = match event {
+            wl_touch::Event::Down { id, x, y, .. } => state.touch_gesture.down(id, x, y, now),
+            wl_touch::Event::Motion { id, x, y, .. } => state.touch_gesture.motion(id, x, y),
+            wl_touch::Event::Up { id, .. } => state.touch_gesture.up(id, now),
             wl_touch::Event::Cancel => {
-                state.touch_last = None;
-                state.touch_down_time = None;
-                state.touch_down_pos = None;
+                state.touch_gesture.cancel();
+                Vec::new()
             }
-            _ => {}
+            _ => Vec::new(),
+        };
+        if !events.is_empty() {
+            state.inner.lock().unwrap().pending_events.extend(events);
         }
+    }
+}
+
+#[cfg(test)]
+mod bl9650_touch_wiring_tests {
+    /// BL9650: the wl_touch dispatch must run the gesture recogniser on every
+    /// event — a tap that never reaches TouchGesture (or a recogniser nothing
+    /// calls) is not wired. The recogniser's own behaviour is tested in
+    /// touch.rs; apps drive the same recogniser in their BL9650 tests.
+    #[test]
+    fn bl9650_wl_touch_dispatch_forwards_to_the_gesture_recogniser() {
+        let src = include_str!("window.rs");
+        let start = src.find("impl Dispatch<wl_touch::WlTouch, ()> for WindowState").expect("the wl_touch dispatch");
+        let body = &src[start..start + src[start..].find("\n}\n").expect("the end of the dispatch impl")];
+        assert!(body.contains("state.touch_gesture.down(id, x, y, now)"), "touch down must reach the recogniser");
+        assert!(body.contains("state.touch_gesture.motion(id, x, y)"), "touch motion must reach the recogniser");
+        assert!(body.contains("state.touch_gesture.up(id, now)"), "touch up must reach the recogniser");
+        assert!(body.contains("state.touch_gesture.cancel()"), "touch cancel must reach the recogniser");
+        assert!(body.contains("pending_events.extend(events)"), "the recogniser's events must reach the app");
     }
 }
 
@@ -2894,6 +2834,72 @@ mod bl4439_first_frame_tests {
     }
 }
 
+/// BL9810: polls in a row an extra FD must report hang-up/error before `wait_events_or_fds` stops polling it.
+const HUP_STRIKES: u8 = 3;
+
+/// BL9810: count `fd`'s hang-up/error reports in a row (`hup`), reset when it polls clean.
+fn note_extra_fd(list: &mut Vec<(std::os::fd::RawFd, u8)>, fd: std::os::fd::RawFd, hup: bool) {
+    match (list.iter().position(|(f, _)| *f == fd), hup) {
+        (Some(i), true) => list[i].1 = list[i].1.saturating_add(1),
+        (Some(i), false) => {
+            list.swap_remove(i);
+        }
+        (None, true) => list.push((fd, 1)),
+        (None, false) => {}
+    }
+}
+
+/// BL9810: the extra FDs not to poll: those that reported hang-up/error `HUP_STRIKES` polls in a row. An FD the app no
+/// longer passes is forgotten, so a new descriptor that reuses its number (a new tab's PTY) is polled again.
+fn skipped_extra_fds(list: &mut Vec<(std::os::fd::RawFd, u8)>, fds: &[std::os::fd::RawFd]) -> Vec<std::os::fd::RawFd> {
+    list.retain(|(f, _)| fds.contains(f));
+    list.iter().filter(|(_, n)| *n >= HUP_STRIKES).map(|(f, _)| *f).collect()
+}
+
+#[cfg(test)]
+mod bl9810_tests {
+    use super::*;
+
+    /// The toolkit never reads an app's extra FD: its bytes (a terminal's shell output) are the app's.
+    #[test]
+    fn bl9810_a_wait_never_reads_the_apps_descriptors() {
+        let src = include_str!("window.rs");
+        let wait = src.find("pub fn wait_events_or_fds").expect("wait_events_or_fds");
+        let end = wait + src[wait..].find("\n    pub fn ").unwrap_or(6000);
+        let body = &src[wait..end];
+        assert!(!body.contains("libc::read("), "wait_events_or_fds must not read the app's FDs");
+    }
+
+    /// A PTY with output pending stays polled and its bytes stay for the app; an FD that keeps hanging up is skipped after
+    /// `HUP_STRIKES` polls; a reused number the app passes again after dropping it is polled again.
+    #[test]
+    fn bl9810_b_hang_ups_are_skipped_after_strikes_and_data_is_left_for_the_app() {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (r, w) = (fds[0], fds[1]);
+        assert_eq!(unsafe { libc::write(w, b"ok".as_ptr().cast(), 2) }, 2);
+        let mut list = Vec::new();
+        // readable, no hang-up: never skipped, and the data is still there for the app
+        for _ in 0..5 {
+            note_extra_fd(&mut list, r, false);
+        }
+        assert!(skipped_extra_fds(&mut list, &[r]).is_empty());
+        let mut buf = [0u8; 8];
+        assert_eq!(unsafe { libc::read(r, buf.as_mut_ptr().cast(), 8) }, 2, "the app reads its own bytes");
+        // the writer goes: hang-up reported poll after poll -> skipped at the third
+        unsafe { libc::close(w) };
+        note_extra_fd(&mut list, r, true);
+        note_extra_fd(&mut list, r, true);
+        assert!(skipped_extra_fds(&mut list, &[r]).is_empty(), "two strikes: still polled");
+        note_extra_fd(&mut list, r, true);
+        assert_eq!(skipped_extra_fds(&mut list, &[r]), vec![r]);
+        // the app stops passing it (the tab closed): forgotten, so a reuse of the number is polled
+        assert!(skipped_extra_fds(&mut list, &[]).is_empty());
+        assert!(skipped_extra_fds(&mut list, &[r]).is_empty());
+        unsafe { libc::close(r) };
+    }
+}
+
 #[cfg(test)]
 mod bl9535_tests {
     /// BL9535: wait_events_or_fds must drain extra FDs (a11y wake, release
@@ -2904,7 +2910,7 @@ mod bl9535_tests {
     fn bl9535_extra_fds_are_drained_after_poll() {
         let src = include_str!("window.rs");
         let wait = src.find("pub fn wait_events_or_fds").expect("wait_events_or_fds");
-        let body = &src[wait..wait + 3000];
+        let body = &src[wait..wait + 4000];
         assert!(
             body.contains("BL9535") && body.contains("extra FDs"),
             "BL9535: wait_events_or_fds must document the extra-FD drain"
@@ -2917,9 +2923,10 @@ mod bl9535_tests {
             body.contains("POLLHUP") && body.contains("POLLERR"),
             "BL9535: must check POLLHUP and POLLERR on extra FDs"
         );
+        // BL9810: never read them (the drain ate a terminal's PTY output); a hang-up is skipped instead
         assert!(
-            body.contains("libc::read"),
-            "BL9535: must drain signaled extra FDs with libc::read"
+            body.contains("note_extra_fd"),
+            "BL9535/BL9810: must note hang-ups of extra FDs (and never read them)"
         );
     }
 
@@ -2933,11 +2940,23 @@ mod bl9535_tests {
         let body = &src[wait..wait + 4000];
         assert!(body.contains("dead_extra_fds"),
             "BL9535: wait_events_or_fds must reference dead_extra_fds for persistent tracking");
-        assert!(body.contains("newly_dead"),
-            "BL9535: must collect newly dead FDs during drain");
+        assert!(body.contains("skipped_extra_fds"),
+            "BL9535/BL9810: must skip FDs that keep hanging up");
         assert!(body.contains("!dead.contains(fd)") || body.contains("filter"),
             "BL9535: must filter dead FDs from pfds before poll");
-        assert!(body.contains("inner.dead_extra_fds.push"),
-            "BL9535: must persist newly dead FDs in WindowInner");
+        assert!(body.contains("inner.dead_extra_fds"),
+            "BL9535: must persist the hang-up count in WindowInner");
+    }
+
+    /// BL9573 (files/idle-cpu-spin): negative FDs (e.g. a11y wake_fd returning -1
+    /// when the provider's write end is closed) must be filtered out before poll;
+    /// poll treats fd < 0 as POLLNVAL and returns immediately, spinning the loop.
+    #[test]
+    fn bl9573_negative_fds_are_filtered_from_poll_set() {
+        let src = include_str!("window.rs");
+        let wait = src.find("pub fn wait_events_or_fds").expect("wait_events_or_fds");
+        let body = &src[wait..wait + 4000];
+        assert!(body.contains(">= 0") || body.contains("> -1") || body.contains("fd >= 0"),
+            "BL9573: wait_events_or_fds must filter negative FDs to prevent POLLNVAL spin");
     }
 }

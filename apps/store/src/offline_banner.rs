@@ -12,9 +12,9 @@ pub const BANNER_H: i32 = 36;
 const ICON_SIZE: i32 = 18;
 /// Close (x) button size.
 const CLOSE_SIZE: i32 = 24;
-/// Retry button dimensions.
-const RETRY_W: i32 = 64;
-const RETRY_H: i32 = 28;
+/// Retry button dimensions (BL9742: pub so the event loop can hit-test Retry).
+pub const RETRY_W: i32 = 64;
+pub const RETRY_H: i32 = 28;
 
 /// The banner's colour: the theme's `warning_surface`, else the warning colour at 14 % in the surface.
 pub fn surface_colour(theme: &Theme) -> [u8; 3] {
@@ -143,6 +143,29 @@ mod tests {
         assert_eq!(cw, CLOSE_SIZE);
         assert_eq!(ch, CLOSE_SIZE);
         assert!(cx > rx, "BL3004: close button must be right of retry button");
+    }
+
+    /// BL9742: the Retry button's hit-test in the event loop (main.rs, content_x=220)
+    /// must land exactly on the rect `draw` returns, so a click on the drawn Retry
+    /// refreshes the catalogue through the real CatalogRefresh worker.
+    #[test]
+    fn bl9742_retry_rect_matches_event_loop_hit_test() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(1200, 800);
+        // The event loop uses content_x = 220 (V3_SIDEBAR_W) for the banner.
+        let content_x = 220;
+        let (retry, _) = draw(&mut buf, &theme, &mut font, content_x, 1200, Some(60), 1.0);
+        let (rx, ry, rw, rh) = retry.expect("BL9742: retry rect must exist while banner shows");
+        // Reproduce the handler's geometry exactly as written in main.rs.
+        let banner_w = 1200 - content_x;
+        let close_x = content_x + banner_w - CLOSE_SIZE - 8;
+        let hit_x = close_x - RETRY_W - 8;
+        let hit_y = (BANNER_H - RETRY_H) / 2;
+        assert_eq!(rx, hit_x, "BL9742: drawn Retry x must equal event-loop hit-test x");
+        assert_eq!(ry, hit_y, "BL9742: drawn Retry y must equal event-loop hit-test y");
+        assert_eq!(rw, RETRY_W, "BL9742: drawn Retry width must match");
+        assert_eq!(rh, RETRY_H, "BL9742: drawn Retry height must match");
     }
 
     #[test]

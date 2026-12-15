@@ -196,6 +196,39 @@ fn the_undo_plan_of_a_move_reverses_it_and_never_overwrites() {
 }
 
 #[test]
+fn bl5290_startup_app_menu_publish_resolves_every_command_id() {
+    // BL5290 (loop #40): main() publishes the app menu at startup (batch4::publish_app_menu ->
+    // app_menu_model -> Id::id()). Id::Refresh sat in the View menu and in Id::ALL but had neither a
+    // bound() chord nor an id() arm, so id() reached unreachable!() and the process died before its
+    // window ever mapped (the tour captured bare desktop). Id::Upload (context menu) had the same gap.
+    // Every registry command must yield a non-empty id, and the published startup menu must build.
+    for i in Id::ALL {
+        assert!(!i.id().is_empty(), "{:?} has an id", i);
+        assert!(!i.title().is_empty(), "{:?} has a title", i);
+    }
+    assert_eq!(Id::Refresh.id(), "refresh");
+    assert_eq!(Id::Upload.id(), "upload");
+    // Refresh is bound to the shortcut table's F5 command, so its chord and from_bound round-trip.
+    assert_eq!(Id::from_bound(crate::shortcuts::Command::Refresh), Id::Refresh);
+    assert!(Id::Refresh.chord().is_some(), "Refresh carries its F5 chord into the menu");
+    // The startup publish path itself (model None, as main() calls it) must not panic.
+    let model = crate::batch4::app_menu_model(None);
+    let view = model.groups.iter().find(|g| g.title == "View").expect("View group");
+    let refresh = view.items.iter().find(|i| i.label == "Refresh").expect("Refresh row");
+    assert_eq!(refresh.command, "refresh");
+    assert!(refresh.enabled, "Refresh is runnable with no selection");
+    // every published item's command id resolves back through the shortcut table or is a known id
+    for g in &model.groups {
+        for item in &g.items {
+            if item.separator {
+                continue;
+            }
+            assert!(!item.command.is_empty(), "{} has a command id", item.label);
+        }
+    }
+}
+
+#[test]
 fn copy_and_rename_have_undo_plans_too() {
     let t = tempfile::tempdir().unwrap();
     let (src, dst) = (t.path().join("src"), t.path().join("dst"));

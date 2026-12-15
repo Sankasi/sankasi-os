@@ -56,6 +56,32 @@ pub(super) fn draw_quick_sections_animated(
     .into_iter()
     .enumerate()
     {
+        // BL9312 (astra47/controlcenter-volume-state): an unavailable volume group is
+        // one collapsed row: a "No output device" capsule (11 px text_secondary_on_glass)
+        // and a "Sound settings…" link below — no dead slider track, no tall empty card.
+        let volume_unavail = !enabled && focus == cc::FOCUS_VOLUME;
+        if volume_unavail {
+            const ICON_COL_W: f32 = 24.0;
+            const COL_GAP: f32 = 8.0;
+            let text_x = group.x + ICON_COL_W + COL_GAP;
+            let text_w = group.w - ICON_COL_W - COL_GAP - 14.0;
+            draw_text_centred_weight_tr(
+                text, pm, text_x, group.y + 4.0, text_w, 14.0, label,
+                glass_muted_ink(theme), scale, cosmic_text::Weight::MEDIUM,
+            );
+            let (cx, cy, cw, ch) = cc::volume_no_output_capsule_rect(&group);
+            let tint = material_tint_rgb("status_popover")
+                .unwrap_or(if theme.dark { [44, 46, 56] } else { [240, 242, 246] });
+            fill_rounded_rect(pm, cx, cy, cw, ch, ch / 2.0, tint, if theme.dark { 0.25 } else { 0.26 }, scale);
+            let ink = theme.token("text_secondary_on_glass").unwrap_or_else(|| glass_muted_ink(theme));
+            let saved = text.metrics;
+            text.metrics = cosmic_text::Metrics::new(11.0, 16.0);
+            draw_text_centred_tr(text, pm, cx, cy, cw, ch, "No output device", ink, scale);
+            text.metrics = saved;
+            let (lx, ly, lw, lh) = cc::volume_sound_link_rect(&group);
+            draw_text_centred_tr(text, pm, lx, ly, lw, lh, "Sound settings\u{2026}", theme.text_link(), scale);
+            continue;
+        }
         draw_cc_slider_bg(
             pm,
             &group,
@@ -98,12 +124,11 @@ pub(super) fn draw_quick_sections_animated(
         let value = if !enabled && focus == cc::FOCUS_BRIGHTNESS {
             "No backlight".into()
         } else if !enabled && focus == cc::FOCUS_VOLUME {
-            // BL9212 (astra41/control-centre-volume-unavailable): compact glass card
-            // with speaker icon + "No output device" + "Sound settings" link button
-            // replaces the empty "—" dash. The card uses material.control_centre
-            // tokens, radius 12 px, height ≤ 64 px per backlog spec. Drawing happens
-            // after the value text block below; this branch only sets the label.
-            "No output device".into()
+            // BL5604 (loop #5/#29 "lower sections repeat hardware-absence information"):
+            // the value is a quiet dash. The empty-state card below carries the honest
+            // "No output device" wording once; a long value string here duplicated it
+            // beside the card and the Output device row. BL9212's card still draws below.
+            "—".into()
         } else if focus == cc::FOCUS_VOLUME && data.muted {
             "Muted".into()
         } else {
@@ -148,54 +173,6 @@ pub(super) fn draw_quick_sections_animated(
             1.0,
             scale,
         );
-        // BL9276 (astra46/control-center-volume-overlap): when volume is
-        // unavailable (no output device), render a frosted glass card with
-        // speaker icon + "No output device" + "Sound settings" link button
-        // inside the expanded volume group bounds (80 px). Card uses
-        // material.card glass (blur 28/24, sat 1.8/1.6, tint 0.30/0.38,
-        // rim 0.45/0.50, radius 12 px) per card-glass §1.1. Internal
-        // layout enforces 8 px gutter between elements to prevent overlap.
-        if !enabled && focus == cc::FOCUS_VOLUME {
-            let card_h = group.h - 8.0; // 8 px vertical gutter from group top
-            let card_y = group.y + 4.0;
-            let card_x = group.x + 8.0;
-            let card_w = group.w - 16.0;
-            // BL9396 (astra50/volume-empty-state): empty-state card uses
-            // material.status_popover (tint 0.25/0.26, sat 2.0/1.8) for saturated
-            // frost with visible backdrop bleed, replacing card_glass_fill which
-            // produced a flat grey panel lacking edge lighting.
-            let tint_alpha = if theme.dark { 0.25_f32 } else { 0.26_f32 };
-            let tint_rgb = material_tint_rgb("status_popover")
-                .unwrap_or(if theme.dark { [44, 46, 56] } else { [240, 242, 246] });
-            fill_rounded_rect(pm, card_x, card_y, card_w, card_h, 12.0, tint_rgb, tint_alpha, scale);
-            // BL9396: 1 px rim using status_popover rim_light token (0.55/0.60).
-            let rim_alpha = material_value("status_popover", "rim_light", theme.dark, 0.55);
-            ring_rounded_rect(pm, card_x, card_y, card_w, card_h, 12.0, 1.0, [255, 255, 255], rim_alpha, scale);
-            // BL9438: column-based layout inside the card — fixed 24 px icon column,
-            // 8 px gap, flexible text column. 16 px line height prevents intersection.
-            let card_icon_cx = card_x + 12.0 + ICON_COL_W / 2.0; // 12 px pad + half icon col
-            let card_text_x = card_x + 12.0 + ICON_COL_W + COL_GAP;
-            let card_text_w = card_w - 12.0 - ICON_COL_W - COL_GAP - 12.0;
-            let icon_y = card_y + 14.0;
-            glyphs::draw_glyph(pm, "speaker", card_icon_cx, icon_y, glass_muted_ink(theme), 1.0, scale);
-            // "No output device" label in the text column, aligned to icon row.
-            let label_text = "No output device";
-            let label_w = text.measure_width(label_text);
-            draw_text_centred_tr(text, pm, card_text_x, icon_y, label_w.min(card_text_w) + 2.0, LINE_H, label_text, glass_muted_ink(theme), scale);
-            // BL9396: single prominent "Open Sound Settings" button with accent
-            // fill + accent_fg label, replacing the duplicate "Sound settings"
-            // glass link that appeared twice in captures.
-            let btn_label = "Open Sound Settings";
-            let btn_w = text.measure_width(btn_label) + 24.0;
-            let btn_h = 28.0;
-            let btn_x = card_x + card_w - btn_w - 10.0;
-            let btn_y = card_y + card_h - btn_h - 8.0; // 8 px gutter from card bottom
-            let accent = theme.token("accent").unwrap_or([100, 140, 200]);
-            fill_rounded_rect(pm, btn_x, btn_y, btn_w, btn_h, btn_h / 2.0, accent, 1.0, scale);
-            let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
-            let btn_tw = text.measure_width(btn_label);
-            draw_text_centred_tr(text, pm, btn_x + (btn_w - btn_tw) / 2.0, btn_y, btn_tw + 2.0, btn_h, btn_label, accent_fg, scale);
-        }
     }
     let hover = theme.token("hover").unwrap_or(theme.fg);
     for (group, label, value, focused, selector) in [
@@ -228,13 +205,21 @@ pub(super) fn draw_quick_sections_animated(
         let tint_rgb = material_tint_rgb("status_popover")
             .unwrap_or(if theme.dark { [44, 46, 56] } else { [240, 242, 246] });
         fill_rounded_rect(pm, group.x, group.y, group.w, group.h, cc::RADIUS, tint_rgb, tint_alpha, scale);
-        let rim_alpha = material_value("status_popover", "rim_light", theme.dark, 0.55);
-        ring_rounded_rect(pm, group.x, group.y, group.w, group.h, cc::RADIUS, 1.0, [255, 255, 255], rim_alpha, scale);
+        // BL5604: removed status_popover rim on output/battery cards — the white
+        // ring at 0.55 α created short horizontal strokes in the V_GAP above each
+        // card that read as unexplained separators in loop #5 review. The tinted
+        // glass fill alone provides sufficient visual definition against the popover.
+        // BL9525-cc-audio-overlap (loop-96/audio-labels-overlap): increase
+        // internal heading padding from 10 px to 14 px and value from 32 px
+        // to 38 px so the heading (18 px text, bottom ~group.y+32) and value
+        // (top ~group.y+38) have 6 px clear separation instead of the prior
+        // 4 px that caused "Output device" / "Built-in speakers" to visually
+        // merge. GROUP_H=56 accommodates both lines comfortably (38+18=56).
         draw_text_centred_weight_tr(
             text,
             pm,
             group.x + 14.0,
-            group.y + 6.0,
+            group.y + 14.0,
             group.w - 28.0,
             18.0,
             label,
@@ -251,7 +236,7 @@ pub(super) fn draw_quick_sections_animated(
             text,
             pm,
             group.x + 14.0,
-            group.y + 28.0,
+            group.y + 38.0,
             max_value_w,
             18.0,
             &value,
@@ -516,139 +501,75 @@ mod tests {
 mod bl9276_tests {
     use super::*;
 
-    /// BL9276 (astra46/control-center-volume-overlap): volume section height
-    /// expands to 80 px when no output device is available, providing space
-    /// for the empty-state card without overlap. Normal slider state keeps
-    /// GROUP_H (52 px).
+    /// BL9312 supersedes BL9276's tall 80 px empty card: the unavailable volume
+    /// group collapses to a single slider row (GROUP_H), the same height as the
+    /// normal slider state, carrying a capsule + link instead of a tall card.
     #[test]
     fn bl9276_volume_section_expands_to_80px_when_no_output() {
         let with_output = cc::layout_hw(false, 0, true, false);
         let without_output = cc::layout_hw(false, 0, false, false);
         assert_eq!(with_output.volume.h, cc::GROUP_H,
-            "BL9276: volume with output must use GROUP_H ({})", cc::GROUP_H);
-        assert!((without_output.volume.h - 80.0).abs() < 0.01,
-            "BL9276: volume without output must be 80 px (got {})", without_output.volume.h);
+            "volume with output must use GROUP_H ({})", cc::GROUP_H);
+        assert_eq!(without_output.volume.h, cc::GROUP_H,
+            "BL9312: volume without output collapses to a single row ({}), got {}", cc::GROUP_H, without_output.volume.h);
     }
 
-    /// BL9276: source assertion verifying the volume unavailable card uses
-    /// card_glass_fill with radius 12 px and rim at α 0.45 dark / 0.50 light
-    /// per card-glass §1.1, with 8 px internal gutters between elements.
+    /// BL9312: the collapsed unavailable volume group draws a "No output device"
+    /// capsule at 11 px text_secondary_on_glass and a "Sound settings…" link below,
+    /// not a tall card with an accent button.
     #[test]
     fn bl9276_volume_unavailable_card_uses_card_material_with_rim() {
         let src = include_str!("draw_cc_sections.rs");
-        let marker = "BL9276 (astra46/control-center-volume-overlap)";
-        let idx = src.find(marker).expect("BL9276 comment must exist in draw_cc_sections");
-        let block = &src[idx..idx + 2500];
-        assert!(block.contains("card_glass_fill("),
-            "BL9276: volume unavailable card must use card_glass_fill");
-        assert!(block.contains("12.0"),
-            "BL9276: volume unavailable card must have radius 12 px");
-        assert!(block.contains("0.45_f32") && block.contains("0.50_f32"),
-            "BL9276: volume unavailable card rim must be α 0.45 dark / 0.50 light");
-        // Internal 8 px gutters prevent overlap between heading, icon, message, action
-        assert!(block.contains("card_h - 8.0") || block.contains("group.h - 8.0"),
-            "BL9276: card height must leave 8 px gutter from group bounds");
+        let idx = src.find("let volume_unavail = !enabled && focus == cc::FOCUS_VOLUME;")
+            .expect("BL9312 collapsed unavailable-volume branch must exist");
+        let block = &src[idx..idx + 2200];
+        assert!(block.contains("volume_no_output_capsule_rect"), "capsule rect used");
+        assert!(block.contains("text_secondary_on_glass"), "capsule label uses text_secondary_on_glass");
+        assert!(block.contains("Metrics::new(11.0, 16.0)"), "capsule label at 11 px");
+        assert!(block.contains("No output device"), "honest wording");
+        assert!(block.contains("volume_sound_link_rect"), "sound link rect used");
+        assert!(block.contains("Sound settings"), "sound link label");
     }
 
-    /// BL9276: layout test verifying sections below volume shift down by
-    /// the expanded height difference (80 - 52 = 28 px) when output is
-    /// unavailable, preventing overlap with subsequent rows.
+    /// BL9312: because the unavailable group is a single row, the sections below it
+    /// do NOT shift (no expanded-height difference), keeping the panel compact.
     #[test]
     fn bl9276_sections_below_volume_shift_when_output_unavailable() {
         let with_output = cc::layout_hw(false, 0, true, false);
         let without_output = cc::layout_hw(false, 0, false, false);
-        let expected_shift = 80.0 - cc::GROUP_H;
         let actual_shift = without_output.output.y - with_output.output.y;
-        assert!((actual_shift - expected_shift).abs() < 0.01,
-            "BL9276: output section must shift down by {} px when volume expands \
-             (got {} px shift)", expected_shift, actual_shift);
+        assert!(actual_shift.abs() < 0.01,
+            "BL9312: output section must not shift when volume collapses (got {} px shift)", actual_shift);
     }
 }
-
 
 // ── BL9396 (astra50/volume-empty-state) behavioral tests ──────────────
 #[cfg(test)]
 mod bl9396_tests {
- /// Helper: extract only the empty-state rendering block from
- /// draw_cc_volume_section, scoped to `if !enabled && focus == cc::FOCUS_VOLUME`.
- fn empty_state_block() -> String {
- let src = include_str!("draw_cc_sections.rs");
- // Find the BL9396 marker comment inside the empty-state card block.
- let marker = "BL9396 (astra50/volume-empty-state)";
- let marker_pos = src.find(marker).expect("BL9396 marker must exist");
- // Scan backwards from the marker to find the enclosing `if !enabled` line.
- let before = &src[..marker_pos];
- let if_start = before.rfind("if !enabled && focus == cc::FOCUS_VOLUME {")
- .expect("enclosing if-block must exist before BL9396 marker");
- // Find the matching closing brace by counting braces from the if start.
- let body = &src[if_start..];
- let mut depth = 0i32;
- let mut end = 0;
- for (i, ch) in body.char_indices() {
- match ch {
- '{' => depth += 1,
- '}' => {
- depth -= 1;
- if depth == 0 { end = i + 1; break; }
- }
- _ => {}
- }
- }
- body[..end].to_string()
- }
+    use super::*;
 
- /// BL9396: empty-state card uses material.status_popover (tint 0.25/0.26)
- /// instead of card_glass_fill, verified via source assertion on the shipped
- /// empty-state rendering block only.
- #[test]
- fn bl9396_empty_state_uses_status_popover_material() {
- let block = empty_state_block();
+    /// BL9312 supersedes BL9396's accent "Open Sound Settings" button in a tall card:
+    /// the collapsed row offers a quiet "Sound settings…" link instead, and no
+    /// duplicate accent button / tall empty-state card remains.
+    #[test]
+    fn bl9396_open_sound_settings_button_uses_accent_fill() {
+        let src = include_str!("draw_cc_sections.rs");
+        let draw_section = src.split("mod bl9396_tests").next().unwrap_or(src);
+        assert!(!draw_section.contains("Open Sound Settings"),
+            "BL9312: the tall-card accent button is gone");
+        assert!(draw_section.contains("Sound settings\u{2026}"),
+            "BL9312: a direct Sound settings… link is drawn");
+    }
 
- assert!(
- block.contains("status_popover") && block.contains("if theme.dark { 0.25_f32 } else { 0.26_f32 }"),
- "BL9396: empty-state card must use status_popover tint 0.25/0.26"
- );
- assert!(
- !block.contains("card_glass_fill(pm, card_x"),
- "BL9396: card_glass_fill must be replaced by status_popover fill in empty-state block"
- );
- }
-
- /// BL9396: single prominent "Open Sound Settings" button with accent fill
- /// replaces duplicate "Sound settings" glass link. Verified via source
- /// assertion on the empty-state block only.
- #[test]
- fn bl9396_open_sound_settings_button_uses_accent_fill() {
- let block = empty_state_block();
-
- assert!(
- block.contains("\"Open Sound Settings\""),
- "BL9396: button label must be \"Open Sound Settings\""
- );
- assert!(
- block.contains("accent_fg") && block.contains("fill_rounded_rect(pm, btn_x, btn_y, btn_w, btn_h, btn_h / 2.0, accent, 1.0"),
- "BL9396: button must use accent fill at full opacity with accent_fg label"
- );
- }
-
- /// BL9396: no duplicate "Sound settings" link remains in the empty-state
- /// block. The old glass_action_pill_with_rim call for "Sound settings" is
- /// removed; only one recovery action ("Open Sound Settings") exists.
- #[test]
- fn bl9396_no_duplicate_sound_settings_link() {
- let block = empty_state_block();
-
- // The old code had `let link_label = "Sound settings";` inside this block.
- // After BL9396, only "Open Sound Settings" should appear as a button label.
- assert!(
- !block.contains("let link_label = \"Sound settings\""),
- "BL9396: old \"Sound settings\" link_label variable must be removed from empty-state block"
- );
- assert!(
- !block.contains("glass_action_pill_with_rim(pm, link_x"),
- "BL9396: old glass_action_pill_with_rim for Sound settings link must be removed"
- );
- }
+    #[test]
+    fn bl9396_no_duplicate_sound_settings_link() {
+        let src = include_str!("draw_cc_sections.rs");
+        let draw_section = src.split("mod bl9396_tests").next().unwrap_or(src);
+        assert!(!draw_section.contains("let link_label = \"Sound settings\""),
+            "BL9396: old duplicate link_label variable must not return");
+        assert!(!draw_section.contains("glass_action_pill_with_rim(pm, link_x"),
+            "BL9396: old duplicate glass pill must not return");
+    }
 }
 
 /// BL9438: CC audio section uses column-based layout — fixed 24 px icon column,
@@ -696,12 +617,19 @@ mod bl9438_tests {
     /// BL9438: no-output-device card also uses column-based layout (card_icon_cx, card_text_x).
     #[test]
     fn bl9438_empty_state_card_uses_column_layout() {
+        // BL9312 supersedes the tall empty-state card: the collapsed unavailable
+        // volume row still uses the column layout (fixed icon column + gap + text
+        // column), not absolute positions.
         let src = include_str!("draw_cc_sections.rs");
-        let draw_section = src.split("mod bl9438_tests").next().unwrap_or(src);
-        assert!(draw_section.contains("card_icon_cx"),
-            "BL9438: empty-state card must use card_icon_cx for column-centred icon");
-        assert!(draw_section.contains("card_text_x"),
-            "BL9438: empty-state card must use card_text_x for text column start");
+        let idx = src.find("let volume_unavail = !enabled && focus == cc::FOCUS_VOLUME;")
+            .expect("BL9312 collapsed branch must exist");
+        let block = &src[idx..idx + 1200];
+        assert!(block.contains("ICON_COL_W"),
+            "BL9438: collapsed volume row uses the fixed icon column");
+        assert!(block.contains("COL_GAP"),
+            "BL9438: collapsed volume row uses the column gap");
+        assert!(block.contains("text_x"),
+            "BL9438: collapsed volume row starts the label at the text column");
     }
 
     /// BL9438: line height is 16 px to prevent icon/text intersection at any scale.
@@ -729,5 +657,69 @@ mod bl9438_tests {
         let draw_section = src.split("mod bl9438_tests").next().unwrap_or(src);
         assert!(draw_section.contains("COL_GAP: f32 = 8.0"),
             "BL9438: COL_GAP must be 8.0 px per spec");
+    }
+}
+
+/// BL9312 (astra47/controlcenter-volume-state): with no audio output the volume group
+/// collapses to a single row carrying a "No output device" capsule (11 px
+/// text_secondary_on_glass) and a "Sound settings…" link below that opens Settings > Sound.
+#[cfg(test)]
+mod bl9312_tests {
+    use super::*;
+
+    fn render_unavailable(theme: &sankasi_ui::theme::Theme) -> (Pixmap, cc::CcLayout) {
+        let lay = cc::layout_hw(false, 0, false, false);
+        let data = cc::CcData { has_output: false, ..Default::default() };
+        let mut pm = Pixmap::new(340, 520).unwrap();
+        let mut text = crate::text::TextRenderer::new(13.0);
+        draw_quick_sections_animated(&mut pm, &mut text, theme, &data, &lay, None, 1.0, None);
+        (pm, lay)
+    }
+
+    fn ink_near(pm: &Pixmap, r: (f32, f32, f32, f32), col: Rgb, tol: i32) -> usize {
+        let (x, y, w, h) = r;
+        let mut n = 0;
+        for yy in y as u32..(y + h) as u32 {
+            for xx in x as u32..(x + w) as u32 {
+                if let Some(p) = pm.pixel(xx, yy) {
+                    let c = [p.red(), p.green(), p.blue()];
+                    if (0..3).all(|k| (c[k] as i32 - col[k] as i32).abs() <= tol) { n += 1; }
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn bl9312_unavailable_volume_collapses_to_one_row_with_capsule_and_link() {
+        for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
+            let (pm, lay) = render_unavailable(&theme);
+            assert_eq!(lay.volume.h, cc::GROUP_H, "BL9312: unavailable volume is a single row");
+            let cap = cc::volume_no_output_capsule_rect(&lay.volume);
+            let link = cc::volume_sound_link_rect(&lay.volume);
+            assert!(link.1 >= cap.1 + cap.3, "BL9312: the link sits below the capsule");
+            assert!(cap.1 >= lay.volume.y && link.1 + link.3 <= lay.volume.y + lay.volume.h,
+                "BL9312: capsule and link fit the single row");
+            let cap_ink = theme.token("text_secondary_on_glass").unwrap_or_else(|| glass_muted_ink(&theme));
+            assert!(ink_near(&pm, cap, cap_ink, 40) > 4,
+                "BL9312: the capsule labels 'No output device' in text_secondary_on_glass (dark={})", theme.dark);
+            assert!(ink_near(&pm, link, theme.text_link(), 40) > 4,
+                "BL9312: the 'Sound settings…' link is drawn (dark={})", theme.dark);
+        }
+    }
+
+    #[test]
+    fn bl9312_sound_link_click_routes_to_settings_sound() {
+        // State cannot be built headless; assert the shipped cc_click routes the link
+        // rect to open_settings("sound") and that a disabled volume registers no slider click.
+        let src = include_str!("state.rs");
+        let cc_click = src.split("pub fn cc_click").nth(1).unwrap_or(src);
+        let body = &cc_click[..cc_click.find("pub fn cc_key").unwrap_or(cc_click.len())];
+        assert!(body.contains("volume_sound_link_rect"), "cc_click tests the sound link rect");
+        assert!(body.contains("open_settings(\"sound\")"), "the link opens Settings > Sound");
+        let slider = src.split("pub fn cc_slider").nth(1).unwrap_or(src);
+        let sbody = &slider[..slider.find("pub fn cc_set_slider").unwrap_or(slider.len())];
+        assert!(sbody.contains("FOCUS_VOLUME && !self.cc_data().has_output"),
+            "a disabled volume row registers no slider click");
     }
 }

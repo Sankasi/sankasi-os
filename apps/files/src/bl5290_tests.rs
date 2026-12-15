@@ -98,7 +98,8 @@ fn bl5290_card_bottom_margin_is_12px() {
     );
 }
 
-/// BL5290-6: filename typography is 13px/600 (distinct from metadata 12px/500).
+/// BL5290-6 (loop #43): filename typography is 13px/500; hierarchy over metadata (12px/500)
+/// comes from size, not a bold weight that overpowers the supporting metadata.
 #[test]
 fn bl5290_filename_typography_distinct_from_metadata() {
     assert_eq!(
@@ -106,13 +107,17 @@ fn bl5290_filename_typography_distinct_from_metadata() {
         "BL5290: filename font size must be 13px"
     );
     assert_eq!(
-        ux_tokens::LIST_FILENAME.weight, 600,
-        "BL5290: filename font weight must be 600"
+        ux_tokens::LIST_FILENAME.weight, 500,
+        "BL5290 loop #43: filename weight 500 so bold names do not overpower metadata"
     );
-    // Filenames must be visually distinct from metadata.
-    assert_ne!(
+    // Hierarchy over metadata comes from size, not a heavier weight.
+    assert!(
+        ux_tokens::LIST_FILENAME.size > ux_tokens::METADATA.size,
+        "BL5290: filename larger than metadata for hierarchy"
+    );
+    assert_eq!(
         ux_tokens::LIST_FILENAME.weight, ux_tokens::METADATA.weight,
-        "BL5290: filename and metadata must have different weights for hierarchy"
+        "BL5290 loop #43: same weight so names do not overpower metadata"
     );
 }
 

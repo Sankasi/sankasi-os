@@ -417,6 +417,27 @@ pub fn is_real_artwork(pm: &Pixmap, px: u32) -> bool {
 /// the shared 14-hue icon system (design/tokens.json icon_palette.hues), keyed by the app's
 /// AppStream category, by a stable hash of its id when it has none.
 pub fn category_tile_spec(categories: &[String], app_id: &str) -> (&'static str, &'static str) {
+    // BL9670 (pc5audit/global-app-icons): per-app overrides give distinct
+    // silhouettes and hues to apps that would otherwise share a generic
+    // category tile (camera, music, photos, image-viewer, store). The
+    // glass highlight added to icon_tile_pixmap gives every tile equal
+    // visual weight; these overrides ensure recognisability.
+    let id_lower = app_id.to_lowercase();
+    if id_lower.contains("camera") || id_lower.contains("cheese") || id_lower.contains("snapshot") {
+        return ("rose", "camera-photo");
+    }
+    if id_lower.contains("music") || id_lower.contains("rhythmbox") || id_lower.contains("lollypop") {
+        return ("magenta", "audio-x-generic");
+    }
+    if id_lower.contains("photo") || id_lower.contains("shotwell") || id_lower.contains("gthumb") {
+        return ("violet", "image-x-generic");
+    }
+    if id_lower.contains("image") && (id_lower.contains("viewer") || id_lower.contains("view")) {
+        return ("cyan", "image-x-generic");
+    }
+    if id_lower.contains("store") || id_lower.contains("software") || id_lower.contains("gnome-software") {
+        return ("sky", "system-software-install");
+    }
     match sankasi_app_discovery::fallback_icon_name(categories) {
         "sankasi-category-game" => ("violet", "applications-games"),
         "sankasi-category-development" => ("cyan", "applications-development"),
@@ -980,3 +1001,79 @@ mod tests {
         assert!(sankasi_ui::theme::ICON_HUES.contains(&h2), "{h2} is a shared palette hue");
         assert!(!g2.is_empty());
     }
+
+#[cfg(test)]
+mod bl9670_tests {
+    /// BL9670: icon_tile_pixmap renders a glass highlight band across the
+    /// top third of every tile so all icons share equal visual weight.
+    #[test]
+    fn bl9670_icon_tile_pixmap_has_glass_highlight() {
+        let src = include_str!("../../../crates/sankasi-toolkit/src/icon_tile.rs");
+        assert!(src.contains("BL9670"), "icon_tile.rs must reference BL9670");
+        assert!(src.contains("glass highlight") || src.contains("specular"),
+            "BL9670: icon_tile_pixmap must add a glass highlight comment");
+        assert!(src.contains("0.22"),
+            "BL9670: highlight alpha 0.22 at top edge for consistent sheen");
+        assert!(src.contains("size / 3.0"),
+            "BL9670: highlight spans top third of the tile");
+    }
+
+    /// BL9670: category_tile_spec maps camera, music, photos, image-viewer,
+    /// and store to distinct glyphs instead of generic category tiles.
+    #[test]
+    fn bl9670_category_tile_spec_maps_per_app_glyphs() {
+        let src = include_str!("app_icons.rs");
+        let fn_start = src.find("pub fn category_tile_spec")
+            .expect("category_tile_spec must exist");
+        let fn_body = &src[fn_start..fn_start + 2000];
+        assert!(fn_body.contains("\"camera\""), "BL9670: camera app override");
+        assert!(fn_body.contains("\"music\""), "BL9670: music app override");
+        assert!(fn_body.contains("\"photo\""), "BL9670: photos app override");
+        assert!(fn_body.contains("\"image\"") && fn_body.contains("\"viewer\""),
+            "BL9670: image-viewer app override");
+        assert!(fn_body.contains("\"store\""), "BL9670: store app override");
+        // Distinct glyphs, not generic category fallbacks
+        assert!(fn_body.contains("camera-photo"), "BL9670: camera gets camera-photo glyph");
+        assert!(fn_body.contains("audio-x-generic"), "BL9670: music gets audio-x-generic glyph");
+        assert!(fn_body.contains("image-x-generic"), "BL9670: photos/image-viewer get image-x-generic glyph");
+        assert!(fn_body.contains("system-software-install"), "BL9670: store gets system-software-install glyph");
+    }
+
+    /// BL9670: each per-app override assigns a distinct hue so icons are
+    /// visually distinguishable by colour as well as silhouette.
+    #[test]
+    fn bl9670_per_app_overrides_use_distinct_hues() {
+        let src = include_str!("app_icons.rs");
+        let fn_start = src.find("pub fn category_tile_spec")
+            .expect("category_tile_spec must exist");
+        let fn_body = &src[fn_start..fn_start + 2000];
+        // camera=rose, music=magenta, photos=violet, image-viewer=cyan, store=sky
+        assert!(fn_body.contains("(\"rose\", \"camera-photo\")"));
+        assert!(fn_body.contains("(\"magenta\", \"audio-x-generic\")"));
+        assert!(fn_body.contains("(\"violet\", \"image-x-generic\")"));
+        assert!(fn_body.contains("(\"cyan\", \"image-x-generic\")"));
+        assert!(fn_body.contains("(\"sky\", \"system-software-install\")"));
+    }
+}
+
+#[cfg(test)]
+mod bl9790_tests {
+    use super::*;
+
+    /// BL9790: the bar resolves a Sankasi web app's icon by its class. A YouTube window reports its
+    /// WM_CLASS (`sankasi-youtube`, set by the own-profile Chrome `--class`) as the foreign-toplevel
+    /// app_id; the bar tries that name and the shipped tile decodes to real coloured artwork — so the
+    /// bar shows a YouTube icon, not the generic Chrome tile or a missing-icon glyph.
+    #[test]
+    fn bl9790_the_bar_resolves_a_web_app_icon_by_its_class() {
+        let names = bar_icon_names("sankasi-youtube", "sankasi-youtube");
+        assert!(names.iter().any(|n| n == "sankasi-youtube"), "the bar tries the web app's own icon name: {names:?}");
+        let theme = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/icon-theme/Sankasi/scalable/apps");
+        let yt = load(&theme.join("sankasi-youtube.svg"), 48).expect("the YouTube icon decodes");
+        assert!(is_real_artwork(&yt, 48), "the YouTube tile is real coloured artwork, not the grey fallback");
+        let teams = load(&theme.join("sankasi-teams.svg"), 48).expect("the Teams icon decodes");
+        assert!(is_real_artwork(&teams, 48), "the Teams tile is real coloured artwork");
+        // distinct artwork: YouTube and Teams are not the same tile
+        assert_ne!(yt.data(), teams.data(), "the two web apps have distinct icons");
+    }
+}

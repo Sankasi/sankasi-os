@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
-"""pc5-controls-test — BL9659: all-apps all-controls test harness for PC5.
+"""pc5-controls-test — BL9659 REOPENED: all-apps all-controls test harness for PC5.
 
-Walks every Sankasi app's accessibility tree (from $XDG_RUNTIME_DIR/sankasi/a11y/*.json),
-activates each interactive control via the compositor input socket or uinput, verifies
-the app did not crash/hang, captures a thumbnail, then restores state.
+Walks EVERY Sankasi app's accessibility tree ($XDG_RUNTIME_DIR/sankasi/a11y/*.json),
+launches apps that are not running, activates each interactive control via uinput
+(absolute pointer through /dev/uinput), verifies the app did not crash,
+and reports PASS/FAIL per control.
 
-SAFETY: never restarts the desktop, changes Wi-Fi, logs out, deletes files, or sends messages.
-Must finish in < 10 minutes.
+SAFETY CONTRACT:
+ - NEVER restarts the desktop, changes Wi-Fi, logs out, deletes files, or sends messages.
+ - NEVER posts notifications (notify-send is never called).
+ - Skips controls matching destructive/outbound/sensitive patterns.
+ - Must finish in < 10 minutes (540s default budget).
+ - Runs as the SESSION USER (never root). Apps launch in user context.
+ - /dev/uinput access via 'input' group membership + udev rule
+   (ships in sankasi-os packages as 99-sankasi-uinput.rules).
 
-Output: PASS/FAIL table per app/control + crash list to stdout; exit 0 if all pass, 1 otherwise.
+INPUT BACKEND:
+ Primary: UInput absolute-pointer device created directly (no sudo).
+ Requires session user in 'input' group and udev rule installed.
+ Screen size auto-detected from compositor inspect socket (logical_w/logical_h).
+
+OUTPUT:
+ PASS/FAIL table per app/control to stdout; exit 0 if all pass, 1 otherwise.
 
 Usage: pc5-controls-test [--timeout SECS] [--apps APP1,APP2,...] [--dry-run] [--launch]
 """
@@ -28,15 +41,14 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 DEFAULT_TIMEOUT = 540  # 9 minutes total budget (< 10 min requirement)
-PER_CONTROL_TIMEOUT = 8  # seconds per control activation + verification
+PER_CONTROL_SETTLE = 0.4  # seconds after click before liveness check
 
 
 def _find_runtime_dir() -> str:
-    """Auto-detect the Sankasi runtime dir (may not match os.getuid() on shared machines)."""
+    """Auto-detect the Sankasi runtime dir."""
     explicit = os.environ.get("XDG_RUNTIME_DIR")
     if explicit and os.path.isdir(os.path.join(explicit, "sankasi")):
         return explicit
-    # Probe common uids for the sankasi runtime dir
     for uid in sorted(set([os.getuid(), 1000, 1001, 1002])):
         candidate = f"/run/user/{uid}"
         if os.path.isdir(os.path.join(candidate, "sankasi")):
@@ -46,138 +58,14 @@ def _find_runtime_dir() -> str:
 
 _RT = _find_runtime_dir()
 A11Y_DIR = os.environ.get("SANKASI_A11Y_DIR", os.path.join(_RT, "sankasi", "a11y"))
-INPUT_SOCK = os.environ.get("SANKASI_INPUT_SOCKET", os.path.join(_RT, "sankasi", "input.sock"))
 INSPECT_SOCK = os.environ.get("INSPECT_SOCK", os.path.join(_RT, "sankasi", "compositor.sock"))
 THUMB_DIR = os.environ.get("PC5_THUMB_DIR", "/tmp/pc5-controls-thumbs")
 
-# Roles we activate (AT-SPI role numbers from sankasi-a11y)
-INTERACTIVE_ROLES = {
-    43: "push_button",
-    62: "toggle_button",   # switch
-    51: "slider",
-    37: "page_tab",
-    32: "list_item",
-    35: "menu_item",
-    7:  "check_box",
-    44: "radio_button",
-    11: "combo_box",
-    79: "entry",
-    53: "spin_button",
-    88: "link",
-}
 
-# Controls to SKIP for safety (never activate these)
-SAFE_SKIP_PATTERNS = [
-    "wi-fi", "wifi", "network", "bluetooth",     # connectivity
-    "log out", "logout", "sign out",              # session
-    "shut down", "shutdown", "restart", "reboot", # power
-    "delete", "remove", "trash", "empty",         # destructive
-    "send", "message", "email", "share",          # outbound
-    "install", "uninstall", "update",             # system changes
-    "format", "erase", "wipe",                    # destructive
-    "password", "credential", "token",            # sensitive
-]
-
-# Apps to skip entirely (system-critical or headless)
-SKIP_APPS = {
-    "sankasi-greeter", "sankasi-installer", "sankasi-polkit-agent",
-    "sankasi-portal", "sankasi-crash-dialog", "sankasi-update-checker",
-    "sankasi-files-helper", "sankasi-files-services",
-    "ciyora-compositor",  # compositor itself is not an app to test
-}
-
-# Known Sankasi app binaries for --launch mode
-KNOWN_APPS = [
-    "sankasi-files", "sankasi-settings", "sankasi-terminal",
-    "sankasi-store", "sankasi-calculator", "sankasi-clock",
-    "sankasi-calendar", "sankasi-text", "sankasi-image-viewer",
-    "sankasi-music", "sankasi-weather", "sankasi-camera",
-    "sankasi-system-monitor", "sankasi-logs-viewer",
-    "sankasi-document-viewer", "sankasi-media-player",
-    "sankasi-photos", "sankasi-maps", "sankasi-help",
-    "sankasi-welcome", "sankasi-hub",
-]
-
-
-def is_safe_control(name: str) -> bool:
-    """Return True if the control name does not match any unsafe pattern."""
-    nl = name.lower()
-    return not any(p in nl for p in SAFE_SKIP_PATTERNS)
-
-
-# ---------------------------------------------------------------------------
-# Input injection
-# ---------------------------------------------------------------------------
-
-def click_via_socket(x: int, y: int, button: int = 1) -> bool:
-    """Send CLICK x y button through the compositor input socket."""
-    if not os.path.exists(INPUT_SOCK):
-        return False
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(2.0)
-        s.connect(INPUT_SOCK)
-        s.sendall(f"CLICK {x} {y} {button}\n".encode())
-        resp = s.recv(64)
-        s.close()
-        return b"OK" in resp
-    except Exception:
-        return False
-
-
-def _find_sk_click() -> str | None:
-    """Locate sk-click.py across common development paths on PC3/PC5."""
-    candidates = [
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pc3", "sk-click.py"),
-        "/srv/sankasi/wt-sk/u5/tools/pc3/sk-click.py",
-        "/home/ciyora/sk-repo/tools/pc3/sk-click.py",
-        "/home/ciyora/Documents/pc3-a18/sk-click.py",
-        "/home/ciyora/pc3-a15/sk-click.py",
-        "/home/ciyora/pc3-a13/sk-click.py",
-        "$HOME/sankasi/tools/pc3/sk-click.py",
-    ]
-    for c in candidates:
-        if os.path.exists(c):
-            return c
-    # Try PATH-based discovery
-    try:
-        r = subprocess.run(["which", "sk-click.py"], timeout=2, capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    except Exception:
-        pass
-    return None
-
-_SK_CLICK_PATH = _find_sk_click()
-
-def click_via_sk_click(x: int, y: int) -> bool:
-    """Use sk-click.py uinput driver for click injection."""
-    if _SK_CLICK_PATH is None:
-        return False
-    try:
-        r = subprocess.run(
-            ["python3", "-I", _SK_CLICK_PATH, "click", str(int(x)), str(int(y))],
-            timeout=3, capture_output=True)
-        return r.returncode == 0
-    except Exception:
-        return False
-
-
-def click_at(x: int, y: int) -> bool:
-    """Click at absolute coordinates, trying socket first then sk-click."""
-    if click_via_socket(int(x), int(y)):
-        return True
-    return click_via_sk_click(int(x), int(y))
-
-
-# ---------------------------------------------------------------------------
-# App liveness check
-# ---------------------------------------------------------------------------
-
-def get_inspect_json() -> dict | None:
-    """Read the compositor inspect socket report."""
+def _detect_screen_size() -> tuple[int, int]:
+    """Read logical_w/logical_h from the compositor inspect socket."""
     if not os.path.exists(INSPECT_SOCK):
-        return None
+        return (1280, 800)  # PC5 default fallback
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(3.0)
@@ -189,45 +77,208 @@ def get_inspect_json() -> dict | None:
                 break
             data += chunk
         s.close()
-        return json.loads(data.decode("utf-8", "replace"))
+        report = json.loads(data.decode("utf-8", "replace"))
+        output = report.get("output", {})
+        lw = output.get("logical_w", 1280)
+        lh = output.get("logical_h", 800)
+        return (int(lw), int(lh))
     except Exception:
-        return None
+        return (1280, 800)
 
+
+WIDTH, HEIGHT = _detect_screen_size()
+
+# AT-SPI role numbers from sankasi-a11y
+INTERACTIVE_ROLES = {
+    43: "push_button",
+    62: "toggle_button",
+    51: "slider",
+    37: "page_tab",
+    32: "list_item",
+    35: "menu_item",
+    7:  "check_box",
+    44: "radio_button",
+    11: "combo_box",
+    79: "entry",
+    53: "spin_button",
+    88: "link",
+    98: "label",  # clickable labels (breadcrumbs etc.)
+}
+
+# Controls to SKIP for safety
+SAFE_SKIP_PATTERNS = [
+    "wi-fi", "wifi", "network", "bluetooth",
+    "log out", "logout", "sign out",
+    "shut down", "shutdown", "restart", "reboot",
+    "delete", "remove", "trash", "empty",
+    "send", "message", "email", "share",
+    "install", "uninstall", "update",
+    "format", "erase", "wipe",
+    "password", "credential", "token",
+    "forget",  # network forget
+]
+
+# Apps to skip entirely
+SKIP_APPS = {
+    "sankasi-greeter", "sankasi-installer", "sankasi-polkit-agent",
+    "sankasi-portal", "sankasi-crash-dialog", "sankasi-update-checker",
+    "sankasi-files-helper", "sankasi-files-services",
+    "ciyora-compositor",
+}
+
+# Known Sankasi app binaries
+KNOWN_APPS = [
+    "sankasi-files", "sankasi-settings", "sankasi-terminal",
+    "sankasi-store", "sankasi-clock", "sankasi-calendar",
+    "sankasi-text", "sankasi-image-viewer", "sankasi-music",
+    "sankasi-weather", "sankasi-camera", "sankasi-system-monitor",
+    "sankasi-logs-viewer", "sankasi-photos", "sankasi-maps",
+    "sankasi-welcome", "sankasi-notifications", "sankasi-snap",
+]
+
+
+def is_safe_control(name: str) -> bool:
+    nl = name.lower()
+    return not any(p in nl for p in SAFE_SKIP_PATTERNS)
+
+
+# ---------------------------------------------------------------------------
+# Input injection via uinput (direct, no sudo)
+# ---------------------------------------------------------------------------
+
+_uinput_ptr = None
+_uinput_kbd = None
+
+
+def _ensure_uinput():
+    """Create uinput pointer and keyboard devices directly.
+
+    BL9659 loop-97 fix: PC5 ships /etc/udev/rules.d/99-sankasi-uinput.rules
+    granting the 'input' group rw access to /dev/uinput (root:input 0660).
+    The harness runs as the session user (who must be in the input group)
+    and creates UInput devices directly — no sudo, no helper subprocess.
+    This prevents orphaned root-owned sankasi processes and root-owned
+    files in the user's home directory.
+    """
+    global _uinput_ptr, _uinput_kbd
+    if _uinput_ptr is not None:
+        return True
+    # Refuse to run as root — apps must launch in session user context
+    if os.getuid() == 0:
+        print("ERROR: pc5-controls-test must NOT be run as root. "
+              "Run as the session user (robin) with XDG_RUNTIME_DIR set. "
+              "Ensure robin is in the 'input' group and "
+              "/etc/udev/rules.d/99-sankasi-uinput.rules is installed.",
+              file=sys.stderr)
+        return False
+    try:
+        import evdev
+        from evdev import UInput, AbsInfo
+        from evdev import ecodes as e
+    except ImportError:
+        print("ERROR: python3-evdev not installed", file=sys.stderr)
+        return False
+    try:
+        ptr_caps = {
+            e.EV_ABS: [
+                (e.ABS_X, AbsInfo(value=0, min=0, max=WIDTH - 1, fuzz=0, flat=0, resolution=0)),
+                (e.ABS_Y, AbsInfo(value=0, min=0, max=HEIGHT - 1, fuzz=0, flat=0, resolution=0)),
+            ],
+            e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
+        }
+        _uinput_ptr = UInput(ptr_caps, name="pc5-controls-pointer", version=0x3)
+
+        key_codes = [e.KEY_TAB, e.KEY_ENTER, e.KEY_ESC, e.KEY_SPACE,
+                     e.KEY_UP, e.KEY_DOWN, e.KEY_LEFT, e.KEY_RIGHT,
+                     e.KEY_LEFTALT, e.KEY_LEFTCTRL, e.KEY_LEFTSHIFT, e.KEY_LEFTMETA]
+        kbd_caps = {e.EV_KEY: key_codes}
+        _uinput_kbd = UInput(kbd_caps, name="pc5-controls-keyboard", version=0x3)
+
+        # Wait for compositor to pick up the new devices
+        settle = float(os.environ.get("SK_CLICK_SETTLE", "2.0"))
+        time.sleep(settle)
+        return True
+    except PermissionError:
+        print("ERROR: /dev/uinput not accessible. Ensure the session user is in "
+              "the 'input' group (sudo usermod -aG input $USER) and that "
+              "/etc/udev/rules.d/99-sankasi-uinput.rules is installed "
+              "(ships in sankasi-os packages). Then: sudo udevadm control "
+              "--reload-rules && sudo udevadm trigger. Log out and back in "
+              "for group membership to take effect.", file=sys.stderr)
+        return False
+    except Exception as ex:
+        print(f"ERROR: uinput setup failed: {ex}", file=sys.stderr)
+        return False
+
+
+def click_at(x: int, y: int) -> bool:
+    """Click at absolute coordinates via uinput."""
+    if not _ensure_uinput():
+        return False
+    try:
+        import evdev
+        from evdev import ecodes as e
+        x = max(0, min(int(x), WIDTH - 1))
+        y = max(0, min(int(y), HEIGHT - 1))
+        # Move
+        _uinput_ptr.write(e.EV_ABS, e.ABS_X, x)
+        _uinput_ptr.write(e.EV_ABS, e.ABS_Y, y)
+        _uinput_ptr.syn()
+        time.sleep(0.08)
+        # Press
+        _uinput_ptr.write(e.EV_KEY, e.BTN_LEFT, 1)
+        _uinput_ptr.syn()
+        time.sleep(0.04)
+        # Release
+        _uinput_ptr.write(e.EV_KEY, e.BTN_LEFT, 0)
+        _uinput_ptr.syn()
+        return True
+    except Exception as ex:
+        print(f"WARN: click_at({x},{y}) failed: {ex}", file=sys.stderr)
+        return False
+
+
+def cleanup_uinput():
+    global _uinput_ptr, _uinput_kbd
+    for dev in (_uinput_ptr, _uinput_kbd):
+        if dev is not None:
+            try:
+                dev.close()
+            except Exception:
+                pass
+    _uinput_ptr = None
+    _uinput_kbd = None
+
+
+# ---------------------------------------------------------------------------
+# App liveness
+# ---------------------------------------------------------------------------
 
 def app_is_alive(app_id: str) -> bool:
-    """Check if an app is running. Uses pgrep as primary (the inspect socket often has
-    window_count=0 for toolkit apps); falls back to inspect report when available."""
-    # Primary: pgrep for the app binary name
     try:
         r = subprocess.run(["pgrep", "-x", app_id], timeout=2, capture_output=True)
         if r.returncode == 0:
             return True
     except Exception:
         pass
-    # Secondary: partial match (sankasi-files may be /usr/bin/sankasi-files)
     try:
         r = subprocess.run(["pgrep", "-f", app_id], timeout=2, capture_output=True)
         if r.returncode == 0:
             return True
     except Exception:
         pass
-    # Tertiary: inspect socket window list (may be empty for toolkit apps)
-    report = get_inspect_json()
-    if report is not None:
-        for w in report.get("windows", []):
-            aid = w.get("app_id", "")
-            if app_id in aid:
-                return True
     return False
 
 
 def capture_thumbnail(app_id: str) -> str | None:
-    """Capture a screenshot thumbnail for the app."""
     os.makedirs(THUMB_DIR, exist_ok=True)
     safe_name = app_id.replace("/", "_").replace("-", "_")
     out = os.path.join(THUMB_DIR, f"{safe_name}-{int(time.time())}.png")
     try:
-        subprocess.run(["grim", "-o", out], timeout=3, capture_output=True)
+        env = os.environ.copy()
+        env["XDG_RUNTIME_DIR"] = _RT
+        env["WAYLAND_DISPLAY"] = "wayland-0"
+        subprocess.run(["grim", "-o", out], timeout=3, capture_output=True, env=env)
         if os.path.exists(out) and os.path.getsize(out) > 0:
             return out
     except Exception:
@@ -236,16 +287,19 @@ def capture_thumbnail(app_id: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# App launching (safe: only launches, never kills unrelated processes)
+# App launching
 # ---------------------------------------------------------------------------
 
 def launch_app(app_binary: str) -> bool:
-    """Launch a Sankasi app by binary name. Returns True if it started."""
+    """Launch a Sankasi app as the SESSION USER (never root)."""
     try:
+        env = os.environ.copy()
+        env["XDG_RUNTIME_DIR"] = _RT
+        env["WAYLAND_DISPLAY"] = "wayland-0"
         subprocess.Popen(
             [app_binary],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+            start_new_session=True, env=env)
         return True
     except FileNotFoundError:
         return False
@@ -254,7 +308,6 @@ def launch_app(app_binary: str) -> bool:
 
 
 def wait_for_a11y_tree(app_id: str, timeout: float = 8.0) -> bool:
-    """Wait until the app's a11y tree file appears."""
     tree_path = os.path.join(A11Y_DIR, f"{app_id}.json")
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -264,39 +317,11 @@ def wait_for_a11y_tree(app_id: str, timeout: float = 8.0) -> bool:
     return False
 
 
-def ensure_apps_launched(launch: bool, apps_filter: list[str] | None) -> None:
-    """If --launch, start apps that don't have a11y trees yet."""
-    if not launch:
-        return
-    targets = apps_filter if apps_filter else KNOWN_APPS
-    launched = 0
-    for app in targets:
-        if app in SKIP_APPS:
-            continue
-        tree_path = os.path.join(A11Y_DIR, f"{app}.json")
-        if os.path.exists(tree_path):
-            continue
-        if app_is_alive(app):
-            continue
-        if launch_app(app):
-            launched += 1
-            print(f"  launched {app}", file=sys.stderr)
-    if launched:
-        print(f"  waiting for {launched} apps to publish a11y trees...", file=sys.stderr)
-        time.sleep(3)  # give them time to start and publish trees
-        # Wait a bit more for each
-        for app in targets:
-            if app in SKIP_APPS:
-                continue
-            wait_for_a11y_tree(app, timeout=5.0)
-
-
 # ---------------------------------------------------------------------------
 # Tree loading
 # ---------------------------------------------------------------------------
 
 def load_a11y_trees(a11y_dir: str, apps_filter: list[str] | None = None) -> list[dict]:
-    """Load all a11y tree JSON files from the directory."""
     trees = []
     p = Path(a11y_dir)
     if not p.exists():
@@ -319,19 +344,22 @@ def load_a11y_trees(a11y_dir: str, apps_filter: list[str] | None = None) -> list
 
 
 def iter_interactive_controls(tree: dict):
-    """Yield (node_index, node_dict, status_tag) for each interactive control."""
-    children = tree.get("children", [])
-    for i, node in enumerate(children):
-        role = node.get("role", 0)
-        if role not in INTERACTIVE_ROLES:
-            continue
-        if not node.get("enabled", True):
-            continue
-        name = node.get("name", "")
-        if not is_safe_control(name):
-            yield i, node, "SKIPPED_UNSAFE"
-            continue
-        yield i, node, "OK"
+    """Recursively yield (node_dict, status_tag) for each interactive control."""
+    def walk(nodes):
+        for node in nodes:
+            role = node.get("role", 0)
+            if role in INTERACTIVE_ROLES:
+                if not node.get("enabled", True):
+                    continue
+                name = node.get("name", "")
+                if not is_safe_control(name):
+                    yield node, "SKIPPED_UNSAFE"
+                else:
+                    yield node, "OK"
+            children = node.get("children", [])
+            if children:
+                yield from walk(children)
+    yield from walk(tree.get("children", []))
 
 
 # ---------------------------------------------------------------------------
@@ -343,30 +371,27 @@ class TestResult:
         self.app = app
         self.control = control
         self.role_name = role_name
-        self.status = status  # PASS, FAIL, SKIP, CRASH
+        self.status = status
         self.detail = detail
 
 
-def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, launch: bool) -> list[TestResult]:
+def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, do_launch: bool) -> list[TestResult]:
     results = []
     start = time.monotonic()
 
+    # Ensure uinput is ready
+    if not dry_run:
+        if not _ensure_uinput():
+            return [TestResult("*", "*", "*", "FAIL", "uinput setup failed — cannot inject clicks")]
+
     trees = load_a11y_trees(A11Y_DIR, apps_filter)
     if not trees:
-        print("ERROR: no a11y trees found. Is the desktop running with SANKASI_A11Y enabled?", file=sys.stderr)
+        print("ERROR: no a11y trees found. Is the desktop running?", file=sys.stderr)
         return [TestResult("*", "*", "*", "FAIL", "no a11y trees found")]
 
-    total_controls = sum(1 for t in trees for _ in iter_interactive_controls(t))
-    tested = 0
-    print(f"BL9659 harness: {len(trees)} apps, ~{total_controls} interactive controls", file=sys.stderr)
-    print(f"A11Y dir: {A11Y_DIR}", file=sys.stderr)
-    print(f"Input socket: {INPUT_SOCK} ({'exists' if os.path.exists(INPUT_SOCK) else 'missing'})", file=sys.stderr)
-    print(f"Inspect socket: {INSPECT_SOCK} ({'exists' if os.path.exists(INSPECT_SOCK) else 'missing'})", file=sys.stderr)
-    print(file=sys.stderr)
-
-    # Track which apps we launched ourselves (so we don't skip them as stale)
+    # Launch missing apps if requested
     launched_apps = set()
-    if launch:
+    if do_launch:
         targets = apps_filter if apps_filter else KNOWN_APPS
         for app in targets:
             if app in SKIP_APPS:
@@ -387,6 +412,12 @@ def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, laun
         # Reload trees after launching
         trees = load_a11y_trees(A11Y_DIR, apps_filter)
 
+    total_controls = sum(1 for t in trees for _ in iter_interactive_controls(t))
+    tested = 0
+    print(f"BL9659 harness: {len(trees)} apps, ~{total_controls} interactive controls", file=sys.stderr)
+    print(f"Screen: {WIDTH}x{HEIGHT}, A11Y: {A11Y_DIR}", file=sys.stderr)
+    print(file=sys.stderr)
+
     for tree in trees:
         app_id = tree.get("app", "unknown")
         elapsed = time.monotonic() - start
@@ -394,13 +425,12 @@ def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, laun
             results.append(TestResult(app_id, "*", "*", "SKIP", f"timeout after {elapsed:.0f}s"))
             break
 
-        # Skip apps with stale a11y trees (not running and not launched by us)
         if not app_is_alive(app_id) and app_id not in launched_apps:
             results.append(TestResult(app_id, "*", "*", "SKIP", "app not running (stale tree)"))
             continue
 
         controls = list(iter_interactive_controls(tree))
-        for idx, node, status_tag in controls:
+        for node, status_tag in controls:
             elapsed = time.monotonic() - start
             if elapsed > timeout:
                 results.append(TestResult(app_id, "*", "*", "SKIP", f"timeout after {elapsed:.0f}s"))
@@ -409,7 +439,7 @@ def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, laun
             role_num = node.get("role", 0)
             role_label = INTERACTIVE_ROLES.get(role_num, f"role_{role_num}")
             name = node.get("name", "(unnamed)")
-            ctrl_id = f"{role_label}:{name}"
+            ctrl_id = f"{role_label}:{name[:50]}"
 
             if status_tag == "SKIPPED_UNSAFE":
                 results.append(TestResult(app_id, ctrl_id, role_label, "SKIP", "unsafe pattern"))
@@ -420,7 +450,6 @@ def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, laun
                 tested += 1
                 continue
 
-            # Compute click target (center of bounds)
             bx = float(node.get("x", 0))
             by = float(node.get("y", 0))
             bw = float(node.get("w", 0))
@@ -428,27 +457,22 @@ def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, laun
             cx = int(bx + bw / 2)
             cy = int(by + bh / 2)
 
-            # Pre-check: app alive?
             if not app_is_alive(app_id):
                 results.append(TestResult(app_id, ctrl_id, role_label, "FAIL", "app not alive before click"))
                 continue
 
-            # Activate
             clicked = click_at(cx, cy)
             if not clicked:
                 results.append(TestResult(app_id, ctrl_id, role_label, "FAIL", "click failed (no input backend)"))
                 continue
 
-            # Brief settle time
-            time.sleep(0.3)
+            time.sleep(PER_CONTROL_SETTLE)
 
-            # Post-check: app still alive?
             if not app_is_alive(app_id):
                 capture_thumbnail(app_id)
                 results.append(TestResult(app_id, ctrl_id, role_label, "CRASH", "app died after activation"))
                 continue
 
-            # Capture thumbnail
             thumb = capture_thumbnail(app_id)
             detail = f"clicked ({cx},{cy})"
             if thumb:
@@ -461,11 +485,9 @@ def run_harness(timeout: int, apps_filter: list[str] | None, dry_run: bool, laun
 
 
 def print_report(results: list[TestResult]) -> bool:
-    """Print the PASS/FAIL table and crash list. Returns True if all passed."""
-    # Header
-    print("=" * 100)
-    print(f"{'APP':<30} {'CONTROL':<40} {'ROLE':<15} {'STATUS':<8} DETAIL")
-    print("-" * 100)
+    print("=" * 110)
+    print(f"{'APP':<30} {'CONTROL':<45} {'ROLE':<15} {'STATUS':<8} DETAIL")
+    print("-" * 110)
 
     crashes = []
     fails = []
@@ -474,8 +496,8 @@ def print_report(results: list[TestResult]) -> bool:
 
     for r in results:
         app_short = r.app[:29]
-        ctrl_short = r.control[:39]
-        print(f"{app_short:<30} {ctrl_short:<40} {r.role_name:<15} {r.status:<8} {r.detail}")
+        ctrl_short = r.control[:44]
+        print(f"{app_short:<30} {ctrl_short:<45} {r.role_name:<15} {r.status:<8} {r.detail}")
         if r.status == "PASS":
             passes += 1
         elif r.status == "SKIP":
@@ -485,7 +507,7 @@ def print_report(results: list[TestResult]) -> bool:
         else:
             fails.append(r)
 
-    print("=" * 100)
+    print("=" * 110)
     print(f"\nSUMMARY: {passes} PASS, {len(fails)} FAIL, {len(crashes)} CRASH, {skips} SKIP")
     print(f"Total: {len(results)} controls tested")
 
@@ -516,17 +538,18 @@ def main():
 
     apps_filter = [a.strip() for a in args.apps.split(",")] if args.apps else None
 
-    # Set up timeout alarm
     def alarm_handler(signum, frame):
         print("\nTIMEOUT: harness exceeded time budget", file=sys.stderr)
+        cleanup_uinput()
         sys.exit(2)
     signal.signal(signal.SIGALRM, alarm_handler)
-    signal.alarm(args.timeout + 30)  # extra 30s grace for cleanup
+    signal.alarm(args.timeout + 30)
 
     results = run_harness(args.timeout, apps_filter, args.dry_run, args.launch)
     all_pass = print_report(results)
 
-    signal.alarm(0)  # cancel alarm
+    signal.alarm(0)
+    cleanup_uinput()
     sys.exit(0 if all_pass else 1)
 
 

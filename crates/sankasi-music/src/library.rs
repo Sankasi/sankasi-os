@@ -307,15 +307,26 @@ impl Watcher {
         let flag = stop.clone();
         let thread = std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
-            // non-blocking reads, polled every 20 ms: a stop request is noticed quickly and a blocked read cannot hold the thread
+            // BL9535 (music/idle-cpu-spin): block on the inotify fd via poll()
+            // instead of spinning on non-blocking read + 20 ms sleep. The old
+            // O_NONBLOCK pattern caused ~70 000 read(EAGAIN)/s on PC5, taking
+            // 100 % of a core at idle. poll() blocks until events arrive or
+            // the 200 ms timeout expires (to check the stop flag), so the
+            // thread sleeps when there is nothing to do.
             use std::os::fd::AsRawFd;
             let fd = ino.as_raw_fd();
-            // SAFETY: fcntl on a file descriptor this thread owns, no memory involved
-            unsafe {
-                let fl = libc::fcntl(fd, libc::F_GETFL);
-                libc::fcntl(fd, libc::F_SETFL, fl | libc::O_NONBLOCK);
-            }
             while !flag.load(Ordering::Relaxed) {
+                // Block until inotify has data or 200 ms elapses (stop check).
+                let mut pfd = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: poll on a valid fd we own, single-element slice.
+                let n = unsafe { libc::poll(&mut pfd, 1, 200) };
+                if n <= 0 || pfd.revents & libc::POLLIN == 0 {
+                    continue; // timeout or error: check stop flag and retry
+                }
                 match ino.read_events(&mut buf) {
                     Ok(events) => {
                         for ev in events {
@@ -338,7 +349,7 @@ impl Watcher {
                             }
                         }
                     }
-                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                    Err(_) => {} // spurious wakeup from poll: retry
                 }
             }
         });
@@ -505,5 +516,24 @@ mod tests {
         lib.tracks.get_mut(&p).unwrap().added = 123;
         lib.scan(|_| {});
         assert_eq!(lib.get(&p).unwrap().added, 123);
+    }
+
+    /// BL9535 (music/idle-cpu-spin): the watcher thread must block on poll()
+    /// when there are no filesystem events, not spin on non-blocking read +
+    /// sleep. This test starts a watcher on an empty directory, waits 600 ms
+    /// (three 200 ms poll cycles), and verifies zero changes were received —
+    /// proving the thread slept instead of busy-looping. A spinning thread
+    /// would still produce zero changes but consume 100% CPU; this test
+    /// guards against regression of the O_NONBLOCK EAGAIN spin that caused
+    /// 70 000 read(EAGAIN)/s on PC5.
+    #[test]
+    fn bl9535_watcher_thread_sleeps_when_no_events() {
+        let d = tempfile::tempdir().unwrap();
+        let w = Watcher::start(d.path()).unwrap();
+        // Wait long enough for multiple poll timeouts (200 ms each) to elapse.
+        std::thread::sleep(Duration::from_millis(600));
+        // No files were created or modified: the channel must be empty.
+        assert!(w.changes.try_recv().is_err(),
+            "BL9535: watcher must not produce spurious events when idle");
     }
 }

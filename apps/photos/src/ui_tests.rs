@@ -138,16 +138,44 @@ fn window_has_a_240_px_sidebar_with_a_divider() {
 
 #[test]
 fn sidebar_lists_the_five_places_in_36_px_rows() {
+    // BL9761: rows grew from 36 to 40 px so the labels are not cramped.
     let h = H::new();
     let ids = ["side:library", "side:albums", "side:favourites", "side:deleted", "side:imports"];
     for (i, id) in ids.iter().enumerate() {
-        assert_eq!(h.rect(id), (16, 12 + i as i32 * 36, 208, 36), "{id}");
+        assert_eq!(h.rect(id), (16, 12 + i as i32 * 40, 208, 40), "{id}");
     }
     let names: Vec<String> = Section::ALL.iter().map(|s| s.label().to_string()).collect();
     assert_eq!(names, ["Library", "Albums", "Favourites", "Recently Deleted", "Imports"]);
     // the active row has the selected fill; the others are the sidebar's surface
     assert_eq!(h.px(20, 12 + 3), h.tok("selected"));
-    assert_eq!(h.px(20, 12 + 36 + 3), h.tok("surface"));
+    assert_eq!(h.px(20, 12 + 40 + 3), h.tok("surface"));
+}
+
+/// BL9761 (pc5audit/photos-sidebar-actions): album creation is an easy target (a
+/// 32 px control with a clear hover capsule inside the taller Albums row) and the
+/// sidebar labels stay legible (14 px medium) at the captured scale.
+#[test]
+fn bl9761_album_creation_easy_to_target_and_sidebar_legible() {
+    let mut h = H::new();
+    let row = h.rect("side:albums");
+    assert_eq!(row.3, 40, "BL9761: sidebar row height increased for legibility");
+    let b = h.rect("side:newalbum");
+    assert!(b.2 >= 32 && b.3 >= 32, "BL9761: adequate hit area for album creation: {b:?}");
+    assert!(b.0 >= row.0 && b.0 + b.2 <= row.0 + row.2 && b.1 >= row.1 && b.1 + b.3 <= row.1 + row.3,
+        "BL9761: the control sits inside the Albums row: {b:?} vs {row:?}");
+    // clear hover state: resting corner is not the hover fill; after the fade it is
+    let corner = (b.0 + 3, b.1 + 3);
+    h.at(1000.0);
+    let rest = h.px(corner.0, corner.1);
+    h.ui.hover_at(b.0 + b.2 / 2, b.1 + b.3 / 2);
+    h.at(1000.0);
+    h.at(1200.0);
+    let full = h.px(corner.0, corner.1);
+    assert_eq!(full, h.tok("hover"), "BL9761: a clear hover capsule covers the target");
+    assert_ne!(rest, full, "BL9761: hover is visibly distinct from rest");
+    // the label ink is present and tall enough to read (14 px medium, not 13 px body)
+    let lab = h.ink((row.0 + 38, row.1, 120, row.3), h.tok("text_primary")).expect("label ink");
+    assert!(lab.3 >= 10, "BL9761: sidebar label legible at captured scale: {lab:?}");
 }
 
 #[test]
@@ -366,7 +394,7 @@ fn choosing_a_sidebar_place_switches_the_content() {
     h.click("side:favourites");
     assert_eq!(h.ui.section, Section::Favourites);
     assert!(h.ui.hits.rect_of("tile:0").is_none());
-    assert_eq!(h.px(20, 12 + 2 * 36 + 3), h.tok("selected"));
+    assert_eq!(h.px(20, 12 + 2 * 40 + 3), h.tok("selected"));
     h.click("side:library");
     assert_eq!(h.ui.section, Section::Library);
     assert!(h.ui.hits.rect_of("tile:0").is_some());
@@ -453,7 +481,7 @@ fn tab_reaches_the_sidebar_then_the_tiles_and_names_them() {
 fn hidpi_geometry_is_logical() {
     let h = H::with(12, (1200, 800), 2, |_| "2026-11-28".into());
     assert_eq!(h.rect("tile:0").2, 120);
-    assert_eq!(h.rect("side:library"), (16, 12, 208, 36));
+    assert_eq!(h.rect("side:library"), (16, 12, 208, 40));
     assert_eq!(h.r.size(), (1200, 800));
     // the thumbnail is painted at the physical pixel density
     let t = h.rect("tile:0");
@@ -494,10 +522,10 @@ fn albums_are_listed_under_albums_newest_change_first() {
     let order: Vec<_> = h.ui.side_rows().iter().map(|(r, _)| *r).collect();
     assert_eq!(order[..5], [Row::Place(Section::Library), Row::Place(Section::Albums), Row::Album(3), Row::Album(2), Row::Album(1)]);
     assert_eq!(order[5], Row::Place(Section::Favourites));
-    // each a 36 px row, directly under Albums
-    assert_eq!(h.rect("album:3"), (16, 12 + 2 * 36, 208, 36));
-    assert_eq!(h.rect("album:1").1, 12 + 4 * 36);
-    assert_eq!(h.rect("side:favourites").1, 12 + 5 * 36);
+    // each a 40 px sidebar row (BL9761), directly under Albums
+    assert_eq!(h.rect("album:3"), (16, 12 + 2 * 40, 208, 40));
+    assert_eq!(h.rect("album:1").1, 12 + 4 * 40);
+    assert_eq!(h.rect("side:favourites").1, 12 + 5 * 40);
     assert!(h.ink(h.rect("album:3"), h.tok("text_primary")).is_some());
 }
 
@@ -935,9 +963,9 @@ fn a_plus_beside_albums_makes_an_untitled_album_named_in_place() {
     let mut h = H::new();
     let row = h.rect("side:albums");
     let plus = h.rect("side:newalbum");
-    assert_eq!((plus.2, plus.3), (28, 28));
+    assert_eq!((plus.2, plus.3), (32, 32)); // BL9761: adequate hit area
     assert_eq!(plus.0 + plus.2, row.0 + row.2 - 4);
-    assert!(h.ink_tol(plus, h.tok("text_secondary"), 150).is_some(), "an 18 px + in text_secondary");
+    assert!(h.ink_tol(plus, h.tok("text_secondary"), 150).is_some(), "a 16 px + in text_secondary");
     h.click("side:newalbum");
     assert_eq!(h.ui.albums.len(), 1);
     assert_eq!(h.ui.albums[0].name, "Untitled album");
@@ -2413,3 +2441,130 @@ fn bl4983_print_dialog_uses_theme_tokens() {
     assert!(!body.contains("[120, 120, 120]") && !body.contains("[160, 160, 160]"), "BL4983: no hardcoded greys in the print dialog");
     assert!(body.contains("tok(theme, \"text_muted\")") && body.contains("tok(theme, \"accent_fg\")"), "BL4983: labels use theme tokens");
 }
+
+/// BL5262: thumbnail grid area renders as a frosted card with radius 12 px.
+#[test]
+fn bl5262_thumbnail_grid_renders_frosted_card_with_12px_radius() {
+    let src = include_str!("ui.rs");
+    // Grid card uses blend_rounded with radius 12 per card-glass §3.2
+    assert!(src.contains("blend_rounded(buf, grid_card_x, grid_card_y, grid_card_w, grid_card_h, 12,"),
+        "BL5262: thumbnail grid must use blend_rounded with radius 12");
+    assert!(src.contains("uniform_rim(buf, grid_card_x, grid_card_y, grid_card_w, grid_card_h, 12,"),
+        "BL5262: thumbnail grid must have uniform_rim with radius 12");
+}
+
+/// BL5262: edit tools toolbar renders as frosted card with glass capsule buttons.
+#[test]
+fn bl5262_edit_toolbar_renders_frosted_card_with_glass_capsules() {
+    let src = include_str!("ui/edit_ui.rs");
+    // Edit toolbar uses blend_rounded with radius 12 for frosted glass
+    assert!(src.contains("blend_rounded(buf, tb.0, tb.1, tb.2 as u32, tb.3 as u32, 12,"),
+        "BL5262: edit toolbar must use blend_rounded with radius 12");
+    // Tool buttons use glass capsules (blend_rounded + uniform_rim per button)
+    assert!(src.contains("blend_rounded(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10, cap_tint,"),
+        "BL5262: tool buttons must use glass capsules via blend_rounded");
+    assert!(src.contains("uniform_rim(buf, r.0, r.1, r.2 as u32, r.3 as u32, 10, rim_colour,"),
+        "BL5262: tool buttons must have glass capsule rim via uniform_rim");
+}
+
+// BL5444 (astra28/photos-grid-card): sidebar rendered as individual frosted card
+// per card-glass.md §3.2 — radius 12 px, 8 px gutter from window edges and grid card.
+// Slideshow overlay uses HUD material (glass_popover), not card glass. Source assertions
+// verify the shipped code patterns.
+
+/// BL5444: draw_sidebar must render a frosted card with blend_rounded at radius 12.
+#[test]
+fn bl5444_sidebar_uses_frosted_card() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_sidebar(&mut self").expect("draw_sidebar must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("blend_rounded(buf, sx, sy, sw, sh, 12,"),
+        "BL5444: draw_sidebar must call blend_rounded with radius 12 for frosted card");
+    assert!(fn_body.contains("uniform_rim(buf, sx, sy, sw, sh, 12,"),
+        "BL5444: draw_sidebar must call uniform_rim with radius 12 for glass highlight");
+}
+
+/// BL5444: sidebar frosted card starts at 8 px offset from window edge for gutter.
+#[test]
+fn bl5444_sidebar_card_has_8px_gutter() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_sidebar(&mut self").expect("draw_sidebar must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("let sx = 8_i32"),
+        "BL5444: sidebar card must start at 8 px offset for gutter spacing");
+    assert!(fn_body.contains("let sy = 8_i32"),
+        "BL5444: sidebar card must have 8 px top offset for gutter spacing");
+}
+
+/// BL5444: grid card uses frosted glass with 8 px gutter from sidebar and edges.
+#[test]
+fn bl5444_grid_card_has_8px_gutter() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_frame(&mut self").expect("draw_frame must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("let grid_card_x = SIDEBAR_W + 8"),
+        "BL5444: grid card must have 8 px gutter from sidebar");
+    assert!(fn_body.contains("let grid_card_y = 8"),
+        "BL5444: grid card must have 8 px top gutter");
+}
+
+/// BL5444: slideshow overlay uses glass_popover (HUD material), not card glass.
+#[test]
+fn bl5444_slideshow_uses_hud_material() {
+    let src = include_str!("ui/show.rs");
+    let fn_start = src.find("fn draw_show(&mut self").expect("draw_show must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    pub").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("glass_popover(buf, bar,"),
+        "BL5444: slideshow controls must use glass_popover (HUD material), not card glass");
+}
+
+/// BL5444: edit toolbar uses frosted glass treatment with radius 12.
+#[test]
+fn bl5444_edit_toolbar_uses_frosted_glass() {
+    let src = include_str!("ui/edit_ui.rs");
+    let fn_start = src.find("fn draw_edit(&mut self").expect("draw_edit must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    pub").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("blend_rounded(buf, tb.0, tb.1, tb.2 as u32, tb.3 as u32, 12,"),
+        "BL5444: edit toolbar must use frosted glass with radius 12");
+}
+
+// BL5548 (astra29/photos-grid-glass): the selected thumbnail gets the card-glass §5.1
+// selected state — a rim alpha boost to 0.16 and a subtle 1.005× scale about the tile
+// centre. Source assertions verify the shipped code patterns.
+
+/// BL5548: draw_grid must apply the §5.1 rim alpha boost to 0.16 on selected tiles.
+#[test]
+fn bl5548_selected_thumbnail_gets_rim_boost_016() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_grid(&mut self").expect("draw_grid must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("uniform_rim(buf, r.0, r.1, r.2 as u32, r.3 as u32, TILE_RADIUS as u32, a, 0.16)"),
+        "BL5548: selected thumbnail must use the §5.1 rim alpha boost to 0.16");
+}
+
+/// BL5548: selected thumbnail must be scaled 1.005× about the tile centre per §5.1.
+#[test]
+fn bl5548_selected_thumbnail_scaled_1_005x() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_grid(&mut self").expect("draw_grid must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("0.005"),
+        "BL5548: selected thumbnail must scale by 1.005× (0.005 growth) per §5.1");
+    assert!(fn_body.contains("let sel = self.lib.photos[i].selected;"),
+        "BL5548: scale and rim must be driven by the tile's selected state");
+}
+

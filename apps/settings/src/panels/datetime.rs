@@ -563,6 +563,15 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     // BL2629: the clock format: four radios; Custom adds the strftime field and its live preview
     cy += draw_clock_format(buf, theme, font, x, cy, card_w);
 
+    // BL9656: Show date in top bar toggle (owner default OFF).
+    {
+        let show_date = crate::desktop_config::load().show_date_in_bar;
+        draw_card(buf, theme, x, cy, card_w, card_height(1));
+        draw_switch_row(buf, font, theme, x, cy, card_w, "Show date in top bar", show_date, false);
+        hits::add(x, cy, card_w, CONTROL_ROW_HEIGHT, Act::ToggleShowDateInBar);
+        cy += card_height(1) as i32 + 8;
+    }
+
     // BL2518: NTP server list with latency display
     let ntp_section_h = draw_ntp_servers(buf, theme, font, x, cy, card_w, ntp_on);
     if ntp_section_h > 0 {

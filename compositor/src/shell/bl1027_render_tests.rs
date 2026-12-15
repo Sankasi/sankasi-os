@@ -316,14 +316,17 @@ fn bl1194_caps_lock_badge_appears_when_active_and_absent_when_inactive() {
     s_on.lock_prompt.caps_lock = true;
     let frame_on = lock_frame(&s_on, w, h, scale);
 
-    // BL9023 (BL5142, BL4387): the mark stands in the 48 px glass capsule, left of the inline arrow button (32 px + 8 px margins) and 4 px
-    // clear of it: its right end is capsule right - 52 px; "Caps Lock" with its icon is about 90 px wide, so 25 px in from that end is inside it.
+    // BL9494: the mark stands in its own reserved 24 px-high row BELOW the password
+    // capsule (16 px gap), left-aligned with the capsule's left edge; the field never
+    // moves when Caps Lock toggles. Sample the pill's centre: the lock glyph sits at
+    // capsule left + 8 px + glyph/2, the row starts at capsule bottom + 16 px.
     let cap = crate::shell::lock_fingerprint_paint::field_rect(w, h, scale as f32);
-    let badge_cx = (cap.0 + cap.2 - 52.0 - 25.0) as u32;
-    let badge_cy = (cap.1 + cap.3 / 2.0) as u32;
+    let badge_cx = (cap.0 + 8.0 + 8.0) as u32;
+    let badge_cy = (cap.1 + cap.3 + 16.0 + 12.0) as u32;
 
-    // Also sample a point clearly outside the badge but still in the capsule: its left part, past the placeholder text.
-    let field_cx = (cap.0 + 150.0) as u32;
+    // Also sample a point clearly outside the pill but still near it: past its
+    // right end on the same row.
+    let field_cx = (cap.0 + 250.0) as u32;
     let field_cy = badge_cy;
 
     let pixel = |frame: &[u8], x: u32, y: u32| -> [u8; 4] {

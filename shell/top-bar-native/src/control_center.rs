@@ -42,8 +42,12 @@ pub const CIRCLE_D: f32 = 52.0;
 /// padding (84 − 74 = 10). Capsule radius remains height/2 = 42 px per
 /// liquid-glass ref; the pill shape is preserved.
 pub const CIRCLE_H: f32 = 84.0;
-/// BL9058: the disc's top inside the circle tile.
-pub const CIRCLE_DISC_TOP: f32 = 4.0;
+/// BL9058: the disc's top inside the circle tile. BL5604 (loop #29 "captions sit
+/// close to capsule edges"): the disc sits flush at the tile top so its 52 px
+/// body ends at y=52, leaving a clear 4 px breathing band before the caption box
+/// at CIRCLE_LABEL_TOP (56). The old +4 offset pushed the disc's bottom rim into
+/// that band, so the Airplane/Dark Mode captions read as touching the disc.
+pub const CIRCLE_DISC_TOP: f32 = 0.0;
 /// BL9468 (astra54/cc-feature-label-bounds): the caption box's top inside the
 /// circle tile. With 16 px label height and 12 px bottom padding, the label
 /// top sits at CIRCLE_H - 12 - 16 = 56 px from tile top. The 20 px glyph
@@ -318,7 +322,27 @@ pub struct CcLayout {
     pub output: Row2,
     pub battery: Row2,
     pub media: Option<Row2>,
+    /// BL9815: the account and power row at the foot (avatar and name, Lock, Log Out, Shut Down)
+    pub session: Row2,
     pub height: f32,
+}
+
+/// BL9815 (design review 14 Dec 6:46 PM: no way to lock, log out or shut down once the account button went): the Control Centre's
+/// session buttons, right to left from the row's end: icon, spoken label, the action (each asks first).
+pub const SESSION_BUTTONS: [(&str, &str, crate::state::HubConfirmAction); 3] = [
+    ("lock", "Lock", crate::state::HubConfirmAction::Lock),
+    ("log-out", "Log Out", crate::state::HubConfirmAction::LogOut),
+    ("power", "Shut Down", crate::state::HubConfirmAction::PowerOff),
+];
+/// The session buttons' diameter.
+pub const SESSION_BTN_D: f32 = 32.0;
+
+/// The session buttons' rects in the session row, in `SESSION_BUTTONS` order, the last at the row's right end.
+pub fn session_buttons(r: &Row2) -> [Row2; 3] {
+    let gap = 8.0;
+    let y = r.y + (r.h - SESSION_BTN_D) / 2.0;
+    let x0 = r.x + r.w - 8.0 - 3.0 * SESSION_BTN_D - 2.0 * gap;
+    std::array::from_fn(|i| Row2 { x: x0 + i as f32 * (SESSION_BTN_D + gap), y, w: SESSION_BTN_D, h: SESSION_BTN_D })
 }
 
 /// A rectangle, popup-local logical px.
@@ -376,37 +400,48 @@ pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery:
     }).collect();
     let mut y = display_y + TILE_H + V_GAP;
     let full = WIDTH - PAD * 2.0;
+    // BL9525-cc-voids: detail section also uses V_GAP for uniform spacing.
     let detail = if detail_rows > 0 {
         let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
-        y += r.h + GAP;
+        y += r.h + V_GAP;
         Some(r)
     } else {
         None
     };
+    // BL9525-cc-voids (astra55/control-centre-section-spacing): use V_GAP
+    // (10 px) instead of GAP (12 px) between brightness/volume/output/battery/
+    // media sections to eliminate "large voids disrupting grouping" per loop
+    // 93 review. Tiles already use V_GAP; sections now match for uniform rhythm.
     let brightness = Row2 { x: PAD, y, w: full, h: GROUP_H };
-    y += GROUP_H + GAP;
+    y += GROUP_H + V_GAP;
     // BL9276 (astra46/control-center-volume-overlap): when no output device,
     // the volume section needs extra height for the empty-state card containing
     // heading, speaker icon, "No output device" message and "Sound settings"
     // action pill without overlap. Normal slider state keeps GROUP_H.
-    let volume_h = if has_output { GROUP_H } else { 80.0 };
+    // BL9312 (astra47/controlcenter-volume-state): an unavailable volume group is a
+    // single slider row (GROUP_H), not the tall 80 px empty card: a "No output device"
+    // capsule plus a "Sound settings…" link fit one row.
+    let volume_h = GROUP_H;
     let volume = Row2 { x: PAD, y, w: full, h: volume_h };
-    y += volume_h + GAP;
+    y += volume_h + V_GAP;
     // BL4804: without the hardware the section is a compact status row.
     let output = Row2 { x: PAD, y, w: full, h: if has_output { GROUP_H } else { STATUS_ROW_H } };
-    y += output.h + GAP;
+    y += output.h + V_GAP;
     // BL9377 (astra49/controlcenter-volume-collision): battery tile uses
     // BATTERY_H (68 px) with 12 px bottom padding to prevent content clipping.
     let battery = Row2 { x: PAD, y, w: full, h: if has_battery { BATTERY_H } else { STATUS_ROW_H } };
-    y += battery.h + GAP;
+    y += battery.h + V_GAP;
     let media_r = if media {
         let r = Row2 { x: PAD, y, w: full, h: MEDIA_H };
-        y += MEDIA_H + GAP;
+        y += MEDIA_H + V_GAP;
         Some(r)
     } else {
         None
     };
-    CcLayout { tiles, detail, brightness, volume, output, battery, media: media_r, height: (y - GAP + PAD).ceil() }
+    // BL9525-cc-voids: height uses V_GAP to match section spacing above.
+    let session = Row2 { x: PAD, y, w: full, h: STATUS_ROW_H };
+    y += STATUS_ROW_H + V_GAP;
+ CcLayout { tiles, detail, brightness, volume, output, battery, media: media_r, session, height: (y - V_GAP + PAD).ceil() }
 }
 
 /// BL5572: the tallest Control Centre panel an output of `out_h` logical px can show: the screen minus the
@@ -429,7 +464,7 @@ impl CcLayout {
         let dy = -scroll.clamp(0.0, max_scroll);
         let mv = |r: &mut Row2| r.y += dy;
         self.tiles.iter_mut().for_each(mv);
-        for r in [&mut self.brightness, &mut self.volume, &mut self.output, &mut self.battery] { r.y += dy; }
+        for r in [&mut self.brightness, &mut self.volume, &mut self.output, &mut self.battery, &mut self.session] { r.y += dy; }
         if let Some(r) = self.detail.as_mut() { r.y += dy; }
         if let Some(r) = self.media.as_mut() { r.y += dy; }
         self.height = max_h;
@@ -466,6 +501,18 @@ pub fn media_buttons(m: &Row2) -> [Row2; 3] {
     let s = 32.0;
     let cx = m.x + m.w - 12.0 - s * 3.0 - 16.0;
     [0, 1, 2].map(|i| Row2 { x: cx + i as f32 * (s + 8.0), y: m.y + (m.h - s) / 2.0, w: s, h: s })
+}
+
+/// BL9312: the "No output device" capsule inside the collapsed unavailable volume
+/// group (single row). 11 px text_secondary_on_glass label on a glass capsule.
+pub fn volume_no_output_capsule_rect(group: &Row2) -> (f32, f32, f32, f32) {
+    (group.x + 8.0, group.y + 20.0, group.w - 16.0, 16.0)
+}
+
+/// BL9312: the "Sound settings…" link action below the capsule, inside the collapsed
+/// unavailable volume group. Clicking it opens Settings > Sound.
+pub fn volume_sound_link_rect(group: &Row2) -> (f32, f32, f32, f32) {
+    (group.x + 8.0, group.y + 38.0, group.w - 16.0, 16.0)
 }
 
 /// Keyboard focus order: seven tiles, brightness, volume, output device, then prev/play/next with a player.
@@ -1271,9 +1318,13 @@ mod tests {
         assert!(l.brightness.y >= l.tiles[6].y + TILE_H && l.volume.y >= l.brightness.y + GROUP_H);
         assert!(l.media.is_none());
         let m = layout(true);
-        assert_eq!(m.height - l.height, MEDIA_H + GAP);
+        // BL9525-cc-voids: section spacing uses V_GAP (10 px) not GAP (12 px).
+        assert_eq!(m.height - l.height, MEDIA_H + V_GAP);
         let md = m.media.unwrap();
-        assert!(md.y >= m.volume.y + GROUP_H && md.y + md.h + PAD <= m.height + 0.01);
+        // BL9525-cc-voids: media sits after volume + V_GAP; check non-overlap
+        // and containment without assuming a specific gap constant.
+        assert!(md.y >= m.volume.y + m.volume.h, "media must not overlap volume");
+        assert!(md.y + md.h + PAD <= m.height + 0.01, "media must fit inside panel");
         for b in media_buttons(&md) {
             assert!(b.x >= md.x && b.x + b.w <= md.x + md.w && b.y >= md.y && b.y + b.h <= md.y + md.h);
         }
@@ -1375,9 +1426,10 @@ mod tests {
         let b = layout_with(false, 4);
         let d = b.detail.unwrap();
         assert!(a.detail.is_none());
-        assert_eq!(d.y, a.tiles[6].y + TILE_H + GAP, "BL4898: detail opens under the last full-width tile");
-        assert_eq!(b.brightness.y - a.brightness.y, d.h + GAP);
-        assert_eq!(b.height - a.height, d.h + GAP);
+        // BL9525-cc-voids: section spacing uses V_GAP (10 px) not GAP (12 px).
+        assert_eq!(d.y, a.tiles[6].y + TILE_H + V_GAP, "BL4898: detail opens under the last full-width tile");
+        assert_eq!(b.brightness.y - a.brightness.y, d.h + V_GAP);
+        assert_eq!(b.height - a.height, d.h + V_GAP);
         let r3 = detail_row(&d, 3);
         assert!(r3.y + r3.h <= d.y + d.h);
         let ch = chevron_rect(&a.tiles[0]);

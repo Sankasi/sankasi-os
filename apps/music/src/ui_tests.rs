@@ -1546,3 +1546,33 @@ fn bl5261_frosted_glass_cards_and_glass_player_controls() {
     );
 }
 
+/// BL5443: content area (library/album art/songs) renders as a frosted card with radius 12 px.
+#[test]
+fn bl5443_content_area_renders_frosted_card_with_12px_radius() {
+    let src = include_str!("ui.rs");
+    // Content card uses blend_rounded with radius 12 per card-glass §3.2
+    assert!(src.contains("blend_rounded(buf, card_x, card_y, card_w, card_h, 12,"),
+        "BL5443: content area must use blend_rounded with radius 12");
+    assert!(src.contains("uniform_rim(buf, card_x, card_y, card_w, card_h, 12,"),
+        "BL5443: content area must have uniform_rim with radius 12");
+    // Verify 8 px gutter from sidebar and top edges
+    assert!(src.contains("let card_x = c.0 + 8;"),
+        "BL5443: content card must have 8 px left gutter from sidebar");
+    assert!(src.contains("let card_y = 8;"),
+        "BL5443: content card must have 8 px top gutter");
+}
+
+/// BL5443: queue panel renders as a frosted card with radius 12 px (replaces gfx::glass).
+#[test]
+fn bl5443_queue_panel_renders_frosted_card_not_gfx_glass() {
+    let src = include_str!("ui.rs");
+    // Queue panel uses blend_rounded with radius 12 per card-glass §3.2
+    assert!(src.contains("blend_rounded(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, 12,"),
+        "BL5443: queue panel must use blend_rounded with radius 12");
+    assert!(src.contains("uniform_rim(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, 12,"),
+        "BL5443: queue panel must have uniform_rim with radius 12");
+    // Verify old gfx::glass call is no longer used for queue panel
+    assert!(!src.contains("gfx::glass(buf, panel,"),
+        "BL5443: queue panel must NOT use gfx::glass (replaced by blend_rounded)");
+}
+

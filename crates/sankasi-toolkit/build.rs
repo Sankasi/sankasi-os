@@ -18,6 +18,7 @@ fn main() {
         ("menu_row", "MENU_ROW"),
         ("row_compact", "ROW_COMPACT"),
         ("card_pad", "CARD_PAD"),
+        ("card_pad_top", "CARD_PAD_TOP"),
         ("section_gap", "SECTION_GAP"),
     ] {
         let value = tokens["space"][key]

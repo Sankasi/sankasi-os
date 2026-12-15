@@ -315,7 +315,16 @@ pub fn text_width(text: &str, size: f32, weight: f32) -> f32 {
     use ab_glyph::{Font, ScaleFont};
     let font = crate::shell::inter_font_weight(weight);
     let sc = font.as_scaled(ab_glyph::PxScale::from(size));
-    text.chars().map(|ch| sc.h_advance(sc.glyph_id(ch))).sum()
+    // BL9791: fallback runs measure their shaped advances, matching draw_aa_text.
+    let mut w = 0.0;
+    for (run, fb) in crate::shell::text_fallback_runs(&font, text) {
+        match fb {
+            None => w += run.chars().map(|ch| sc.h_advance(sc.glyph_id(ch))).sum::<f32>(),
+            Some(fb) => w += sankasi_toolkit::text::fallback::shape_run(fb.data(), &run, size)
+                .iter().map(|g| g.x_advance).sum::<f32>(),
+        }
+    }
+    w
 }
 
 // ── BL3334: Switch-User transition model ───────────────────────────────────────

@@ -59,8 +59,10 @@ impl Alarm {
         Ok(Alarm { id, label: label.into(), hour, minute, days, tone: TONES[0].into(), enabled: true })
     }
 
+    // BL9679: use shared 12/24-hour formatter so alarm times respect
+    // the user's clock_format_24h preference instead of always 24-hour.
     pub fn time_text(&self) -> String {
-        format!("{:02}:{:02}", self.hour, self.minute)
+        sankasi_ui::time_format::format_time_from_parts(self.hour, self.minute)
     }
 
     /// "Weekdays", "Every day", "Mon, Wed" or "Once".

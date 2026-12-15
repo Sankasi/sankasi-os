@@ -537,6 +537,45 @@ fn connector_type_name(connector_type: u32, type_id: u32) -> String {
 }
 
 /// Whether this connector type is an internal panel (laptop display).
+/// BL9796: wait up to `timeout_ms` for `fd` to become readable. Input that arrives meanwhile (`input_fd`) is read at
+/// once by `read_input` and the wait goes on for the rest of the time, so the touchpad is never left in the kernel for
+/// a whole flip wait (libinput: "event processing lagging behind by 20-32ms"). True when `fd` is readable.
+pub(crate) fn wait_readable_reading_input(
+    fd: RawFd,
+    timeout_ms: i32,
+    input_fd: Option<RawFd>,
+    mut read_input: impl FnMut(),
+) -> bool {
+    let deadline = Instant::now() + std::time::Duration::from_millis(timeout_ms.max(0) as u64);
+    // a descriptor that stays readable after a read is not polled again: never a busy wait
+    let mut reads = 0u32;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(i32::MAX as u128) as i32;
+        let mut pfds = [
+            libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: input_fd.filter(|_| reads < 16).unwrap_or(-1), events: libc::POLLIN, revents: 0 },
+        ];
+        // SAFETY: two valid pollfd records; a negative fd is ignored by poll
+        let n = unsafe { libc::poll(pfds.as_mut_ptr(), 2, left) };
+        if n <= 0 {
+            return false;
+        }
+        if pfds[0].revents & libc::POLLIN != 0 {
+            return true;
+        }
+        if pfds[1].revents & libc::POLLIN != 0 {
+            reads += 1;
+            read_input();
+        } else {
+            // an error or hang-up on either descriptor: not a flip
+            return false;
+        }
+        if left == 0 {
+            return false;
+        }
+    }
+}
+
 fn is_internal_connector(connector_type: u32) -> bool {
     matches!(
         connector_type,
@@ -550,6 +589,39 @@ fn is_internal_connector(connector_type: u32) -> bool {
 /// BL9108: read EDID from sysfs (`/sys/class/drm/card*/*/edid`) as fallback when the DRM
 /// blob ioctl fails (common on amdgpu eDP panels like PC5's ASUS ROG Flow Z13). Tries every
 /// card directory for a matching connector name. Returns empty when no sysfs EDID is found.
+/// BL9778: the EDID of each connector, kept between hotplug scans (PC5: the scan every 2 s read eDP-1's EDID from sysfs
+/// each time). Only an EDID that was read is kept, so a connector that had none is asked again.
+pub(crate) mod edid_cache {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static CACHE: Mutex<Option<HashMap<(u32, String), Vec<u8>>>> = Mutex::new(None);
+
+    pub fn get_or_read(conn_id: u32, name: &str, read: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
+        let key = (conn_id, name.to_string());
+        if let Some(e) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
+            return e.clone();
+        }
+        let edid = read();
+        if !edid.is_empty() {
+            CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, edid.clone());
+        }
+        edid
+    }
+
+    /// A connector unplugged: its next EDID is read again.
+    pub fn forget(name: &str) {
+        if let Some(m) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            m.retain(|(_, n), _| n != name);
+        }
+    }
+
+    /// A DRM uevent: every EDID is read again.
+    pub fn forget_all() {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 fn read_sysfs_edid(connector_name: &str) -> Vec<u8> {
     let drm_dir = std::path::Path::new("/sys/class/drm");
     let Ok(entries) = std::fs::read_dir(drm_dir) else { return vec![] };
@@ -1352,12 +1424,7 @@ impl DrmOutput {
     /// Wait up to `timeout_ms` for the pending page flip's event: then the buffers swap and the vblank's time and
     /// counter come back. None on a timeout (the flip stays pending).
     unsafe fn wait_flip(&mut self, timeout_ms: i32) -> Option<(std::time::Duration, u32)> {
-        let mut pfd = libc::pollfd {
-            fd: self.fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        if libc::poll(&mut pfd, 1, timeout_ms) <= 0 || (pfd.revents & libc::POLLIN) == 0 {
+        if !wait_readable_reading_input(self.fd, timeout_ms, crate::input::early_read_fd(), crate::input::read_early) {
             return None;
         }
         let mut event_buf = [0u8; 64];
@@ -2260,6 +2327,8 @@ impl BackendHandle {
         let now_t = std::time::Instant::now();
         if kicked {
             self.hotplug.burst_until = Some(now_t + uevent::BURST);
+            // BL9778: a monitor may have changed: its EDID is read again
+            edid_cache::forget_all();
         }
         if !uevent::scan_due(now_t, self.hotplug.last_scan, kicked, self.hotplug.burst_until, HOTPLUG_SCAN_EVERY) {
             return Vec::new();
@@ -2291,6 +2360,7 @@ impl BackendHandle {
         let (added, removed) = connector_diff(&self.hotplug.names, &now);
         let mut events = Vec::new();
         for name in removed {
+            edid_cache::forget(&name);
             if let Some(i) = self.hotplug.names.iter().position(|n| *n == name) {
                 // dropping the DrmOutput restores its CRTC and closes its fd
                 self.drm_outputs.remove(i);
@@ -2739,6 +2809,15 @@ impl BackendHandle {
             // desktop before submission; never write the front scan-out BO.
             g.force_whole();
             result=g.frame(&*state,true,buf).and_then(|()|g.readback_into(buf));
+        }
+        // BL9803: a layer without its texture is a cache that lied, not a GPU that failed: drop the caches and draw the
+        // whole frame again on the GPU; only a second failure falls back
+        if self.gpu_checked {
+            if let Some(missing) = result.as_ref().err().and_then(|e| e.chain().find_map(|c| c.downcast_ref::<crate::gpu::MissingLayer>()).copied()) {
+                warn!(layer = format!("{:#x}", missing.0), "BL9803: a layer had no texture; uploading again and redrawing on the GPU");
+                g.forget_uploads();
+                result = g.frame(&*state, true, buf).and_then(|()| g.readback_into(buf));
+            }
         }
         match result {
             Ok(()) => {
@@ -4214,6 +4293,13 @@ impl BackendHandle {
             self.dirty = true;
             state.wayland_dirty = true;
         }
+        // BL9779: a touch-drag of a window coalesces its wl_touch motion to one update per frame. Apply the finger's
+        // latest point once here (after this pass's touch events were drained, before the frame is composed) so the
+        // window follows the finger at display refresh — the same way a pointer drag moves it — instead of once per
+        // motion event. The scene diff damages only the window's old and new rectangles.
+        if crate::touch_gesture::apply_move(state) {
+            self.dirty = true;
+        }
         // the workspace pill (TS4) is asked for once when it comes up and once more when it goes. D09: it used to mark
         // every frame dirty for its 1.8 s, and the frame cache was off meanwhile: whole 4K frames on the CPU at 60 a
         // second (about 50 ms each) after every workspace switch, which pushed a probe's idle CPU over 2%
@@ -4643,8 +4729,11 @@ pub fn enumerate_drm_connectors_on(fd: RawFd) -> Vec<DrmConnectorInfo> {
         // SAFETY: fd is a valid open DRM device fd; read_connector_edid only
         // performs GETCONNECTOR/GETPROPERTY ioctls which are safe on any fd.
         // BL9108: fall back to sysfs EDID when DRM blob read fails (amdgpu eDP).
-        let drm_edid = unsafe { read_connector_edid(fd, conn_id) };
-        let edid = if drm_edid.is_empty() { read_sysfs_edid(&name) } else { drm_edid };
+        // BL9778: the hotplug scan enumerates every 2 s: the EDID comes from the cache (read again after a DRM uevent or an unplug)
+        let edid = edid_cache::get_or_read(conn_id, &name, || {
+            let drm_edid = unsafe { read_connector_edid(fd, conn_id) };
+            if drm_edid.is_empty() { read_sysfs_edid(&name) } else { drm_edid }
+        });
         // BL9108: update primary physical mm from sysfs EDID when the startup probe missed it
         // (e.g. compositor was installed after the startup probe already ran with an older binary).
         // BL9269: only an internal panel's EDID stands in for the primary's size; the first connector enumerated with an EDID
@@ -7800,6 +7889,52 @@ mod tests {
         );
         assert!(handle.is_dirty(), "the switch must be drawn");
         assert!(state.wayland_dirty);
+    }
+
+    /// BL9779: the shipped frame-loop wiring. A touch-drag's burst of wl_touch motion events is coalesced, and the
+    /// backend's `poll_input` (called once per frame by the main loop) applies ONE `update_move` at display refresh,
+    /// moving the window to the finger's latest point and marking the frame dirty. A second frame with no new motion
+    /// moves nothing; the lift ends the drag. This is the path a finger drag of a window takes on the touchscreen.
+    #[test]
+    fn bl9779_poll_input_applies_the_coalesced_touch_drag_once_per_frame() {
+        use crate::input::CollectedEvent as E;
+        use crate::state::Rect;
+        let mut state = CompositorState::new(test_output());
+        // headless directly (as the integration tests do): no DRM/libseat probing, so the test is deterministic
+        let mut handle = init_headless(&mut state).expect("init_headless should succeed");
+        let id = crate::state::WindowId(77);
+        crate::windows::add_window(&mut state, id, "drag".into(), Rect { x: 200, y: 200, width: 400, height: 300 }, "org.example.drag".into());
+        {
+            let ws = state.windows.get_mut(&id).unwrap();
+            ws.geometry = Rect { x: 200, y: 200, width: 400, height: 300 };
+            ws.chrome = true;
+        }
+        state.motion.active.clear();
+        let bar = crate::ssd::titlebar_rect(&state.windows[&id]);
+        let (bx, by) = ((bar.x + bar.width as i32 / 2) as f64, (bar.y + bar.height as i32 / 2) as f64);
+        let x0 = state.windows[&id].geometry.x;
+        // down on the title bar, then a burst of motion events, all before the next frame
+        let mut ev = vec![E::TouchDown { slot: 0, x: bx, y: by, time: 1000 }];
+        ev.push(E::TouchMotion { slot: 0, x: bx + 12.0, y: by, time: 1010 }); // past the threshold: the drag begins
+        for i in 1..=5 {
+            ev.push(E::TouchMotion { slot: 0, x: bx + 12.0 + (i * 30) as f64, y: by, time: 1010 + i * 4 });
+        }
+        handle.input_seat_mut().handle_events(ev, &mut state);
+        assert_eq!(state.windows[&id].geometry.x, x0, "the burst moved nothing per event");
+        assert!(state.touch_move_pending, "one coalesced move waits for the frame");
+        handle.dirty = false;
+        // the frame loop applies the coalesced move once
+        handle.poll_input(&mut state).expect("poll_input");
+        assert_eq!(state.windows[&id].geometry.x, x0 + 150, "one update per frame to the latest finger point (5 * 30)");
+        assert!(handle.is_dirty(), "the move must be drawn");
+        // a frame with no new motion moves nothing
+        let before = state.windows[&id].geometry.x;
+        handle.poll_input(&mut state).expect("poll_input 2");
+        assert_eq!(state.windows[&id].geometry.x, before, "no new motion, no move");
+        // the lift ends the drag
+        handle.input_seat_mut().handle_events(vec![E::TouchUp { slot: 0, time: 1200 }], &mut state);
+        assert!(state.touch_drag.is_none(), "the lift ends the drag");
+        assert!(!state.touch_move_pending);
     }
 
     /// Row 593 (M1 SUPPORT B): input events dispatched through the headless seat

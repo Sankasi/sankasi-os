@@ -39,6 +39,10 @@ pub fn available(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// BL9770: where test builds point PipeWire and PulseAudio clients unless a test names its own daemon: nothing listens here.
+#[cfg(test)]
+pub const TEST_NO_SESSION_AUDIO: &str = "/nonexistent/sankasi-test-no-session-audio";
+
 pub fn command(name: &str) -> Command {
     #[cfg(test)]
     let executable = crate::tenv::var(&format!(
@@ -50,6 +54,15 @@ pub fn command(name: &str) -> Command {
     let executable = name;
     let mut command = Command::new(executable);
     command.env("LC_ALL", "C");
+    // BL9770: a test never talks to the session's real PipeWire or PulseAudio. Sound tests without a fake ran
+    // `wpctl set-volume 50%` and `wpctl set-mute toggle` on the default sink, so a `cargo test` on PC5 left the owner's
+    // speaker muted. An unreachable runtime dir by default; the private-daemon harness (and any test) still sets its own
+    // PIPEWIRE_RUNTIME_DIR through TEST_ENV below, which overrides this.
+    #[cfg(test)]
+    {
+        command.env("PIPEWIRE_RUNTIME_DIR", TEST_NO_SESSION_AUDIO).env_remove("PIPEWIRE_REMOTE");
+        command.env("PULSE_SERVER", format!("unix:{TEST_NO_SESSION_AUDIO}/native"));
+    }
     #[cfg(test)]
     TEST_ENV.with(|e| {
         for (k, v) in e.borrow().iter().flatten() {

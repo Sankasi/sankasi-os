@@ -198,8 +198,9 @@ pub struct Playing {
 pub struct TodayData {
     pub now: NaiveDateTime,
     pub events: Vec<Upcoming>,
-    /// (percent, charging, time remaining text)
-    pub battery: Option<(u8, bool, String)>,
+    // BL9654: ac_online distinguishes on-AC glyph variants in the battery card.
+    /// (percent, charging, ac_online, time remaining text)
+    pub battery: Option<(u8, bool, bool, String)>,
     pub power_profile: String,
     /// CPU and RAM use history, 0..1, oldest first
     pub cpu: Vec<f32>,
@@ -683,7 +684,8 @@ mod tests {
         let l = today_layout(&DEFAULT_ORDER, &d);
         let ids: Vec<Card> = l.cards.iter().map(|c| c.card).collect();
         assert_eq!(ids, vec![Card::Date, Card::Monitor], "battery, clocks, now playing and weather have no source");
-        d.battery = Some((80, false, String::new()));
+        // BL9654: ac_online added to battery tuple.
+        d.battery = Some((80, false, false, String::new()));
         d.clocks = vec![("Tokyo".into(), "19:00".into())];
         d.playing = Some(Playing { title: "t".into(), artist: "a".into(), playing: true });
 d.weather = Some(Weather { place: "x".into(), temp_c: 1.0, condition: String::new(), cached_at_secs: None, hourly: vec![] });
@@ -766,7 +768,8 @@ d.weather = Some(Weather { place: "x".into(), temp_c: 1.0, condition: String::ne
     #[test]
     fn dragging_finds_the_slot_and_reorders_keeping_hidden_cards_in_place() {
         let mut d = data();
-        d.battery = Some((50, false, String::new()));
+        // BL9654: ac_online added to battery tuple.
+ d.battery = Some((50, false, false, String::new()));
         // visible: Date, Battery, Monitor (clocks, now playing, weather hidden)
         let l = today_layout(&DEFAULT_ORDER, &d);
         assert_eq!(l.cards.len(), 3);

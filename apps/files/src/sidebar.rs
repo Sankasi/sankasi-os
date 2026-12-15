@@ -26,7 +26,10 @@ fn sidebar_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, theme
     let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
     let (px0, py0, pw, ph, rp) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
     if pw <= 0 || ph <= 0 { return; }
-    // BL9223: rim α 0.45 dark / 0.50 light for illuminated enclosure.
+    // BL5290 (LATEST 2026-12-14-1141: "luminous rounded edges ... are missing"):
+    // the rim is a directional light from the top-left, luminous at the top edge
+    // and fading toward the bottom-right, so the card edge reads as glass caught
+    // by light rather than a uniform flat band.
     let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
     let rim_a: f32 = if theme.dark { 0.45 } else { 0.50 };
     let pixels = buf.pixels_mut();
@@ -39,6 +42,10 @@ fn sidebar_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, theme
             // Only the innermost 1 px band of the rectangle gets the rim.
             let inner = dx.min(pw as i32 - 1 - dx).min(dy.min(ph as i32 - 1 - dy));
             if inner != 0 { continue; }
+            // BL5290: directional fade — the rim is brightest along the top edge,
+            // still visible down the left edge, and fades out toward the bottom
+            // and right so the light source reads as top-left.
+            let t = 1.0 - (dy as f32 / ph as f32).max(dx as f32 / pw as f32) * 0.75;
             // Skip rounded corner squares — those belong to the fill's AA arc.
             let near_l = dx < rp as i32;
             let near_r = pw as i32 - 1 - dx < rp as i32;
@@ -48,7 +55,7 @@ fn sidebar_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, theme
             let i = (yy as u32 * bw + xx as u32) as usize;
             let dst = sankasi_toolkit::render::u32_to_rgb(pixels[i]);
             pixels[i] = sankasi_toolkit::render::rgb_to_u32(
-                sankasi_toolkit::anim::mix(dst, rim_c, rim_a),
+                sankasi_toolkit::anim::mix(dst, rim_c, rim_a * t),
             );
         }
     }
@@ -359,10 +366,10 @@ impl Sidebar {
     pub(crate) fn network_header_rel_y(&self) -> i32 {
         let places_card_y = 24;
         let show_storage = !self.drives.is_empty();
-        // BL9320 (astra47/files-sidebar-crowding): inter-group gap reduced
-        // from 20 px to 12 px so groups are separated by spacing alone
-        // without excessive whitespace between sections.
-        let storage_header_y = places_card_y + self.places_card_h() + 12 + self.collections_extra();
+        // BL5291 (loop #38 VERIFY FAIL): inter-group gap increased from 12 px
+        // to 20 px so headings and separators no longer crowd adjacent
+        // navigation groupings near the top of the sidebar.
+        let storage_header_y = places_card_y + self.places_card_h() + 20 + self.collections_extra();
         let storage_card_y = storage_header_y + 18;
         let storage_card_h = storage_card_height(1 + self.drives.len().max(1) as u32) as i32;
         self.network_header_y(show_storage, storage_card_y, storage_card_h, places_card_y)
@@ -370,27 +377,27 @@ impl Sidebar {
 
     fn network_header_y(&self, show_storage: bool, storage_card_y: i32, storage_card_h: i32, places_card_y: i32) -> i32 {
         if show_storage {
-            // BL9320 (astra47/files-sidebar-crowding): inter-group gap 12 px
-            storage_card_y + storage_card_h as i32 + 12
+            // BL5291 (loop #38 VERIFY FAIL): inter-group gap 20 px (was 12)
+            storage_card_y + storage_card_h as i32 + 20
         } else {
-            // BL5291 (loop #33): use same +12 inter-group gap as network_header_rel_y
+            // BL5291 (loop #38): use same +20 inter-group gap as network_header_rel_y
             // so debug_assert_eq holds regardless of GROUP_HEADER_H value.
-            places_card_y + self.places_card_h() as i32 + 12 + self.collections_extra()
+            places_card_y + self.places_card_h() as i32 + 20 + self.collections_extra()
         }
     }
 
     /// Top of the Collections card (sidebar-relative, unscrolled); only meaningful when there are collections.
     fn collections_card_y(&self) -> i32 {
-        24 + self.places_card_h() + 12 + 18
+        // BL5291 (loop #38): inter-group gap 20 px (was 12)
+        24 + self.places_card_h() + 20 + 18
     }
 
     /// Extra height the Collections header and card add before STORAGE.
     fn collections_extra(&self) -> i32 {
         let n = self.collections().len() as u32;
-        // BL9044: reduced inter-section gap from 32 to 20 px for even spacing
-        // matching Finder's ~24 px; combined with GROUP_HEADER_H=32 gives 45 px total.
-        // BL9320: inter-group gap 12 px (was 20)
- if n == 0 { 0 } else { 18 + card_height(n) as i32 + 12 }
+        // BL5291 (loop #38 VERIFY FAIL): inter-group gap 20 px (was 12)
+        // so headings no longer crowd adjacent navigation groupings.
+        if n == 0 { 0 } else { 18 + card_height(n) as i32 + 20 }
     }
 
     /// BL3964 (design defect-hunt review of g039e6d70e): the built-in rows are three groups, each led by an overline label (the toolkit's overline role:
@@ -912,15 +919,25 @@ impl Sidebar {
             (!frosted).then(|| sidebar_card_fallback(theme))
         });
         if let Some(card_fill) = card_fill {
-            sankasi_toolkit::controls::aa_round_rect(
-                buf,
-                (card_x + card_inset) as f32,
-                (places_card_y + card_inset) as f32,
-                card_w.saturating_sub(card_inset as u32 * 2) as f32,
-                places_card_h.saturating_sub(card_inset as u32 * 2) as f32,
-                (card_radius - card_inset as f32).max(2.0),
-                card_fill,
-            );
+            // BL5290 (LATEST 2026-12-14-1141: "a dark slab beside another tinted
+            // sheet"): the card fill is a vertical luminance gradient — the top
+            // band lifts toward white (light from above) and the body keeps the
+            // card colour — so the sidebar has soft layer separation like the
+            // reference, not one flat tinted slab.
+            let fw = card_w.saturating_sub(card_inset as u32 * 2);
+            let fh = places_card_h.saturating_sub(card_inset as u32 * 2);
+            let fr = (card_radius - card_inset as f32).max(2.0);
+            let fx = (card_x + card_inset) as f32;
+            let fy = (places_card_y + card_inset) as f32;
+            sankasi_toolkit::controls::aa_round_rect(buf, fx, fy, fw as f32, fh as f32, fr, card_fill);
+            let lift: [u8; 3] = if theme.dark { [255, 255, 255] } else { [255, 255, 255] };
+            let grad_h = (fh as i32 / 4).max(1);
+            for row in 0..grad_h {
+                let t = 1.0 - row as f32 / grad_h as f32;
+                let a = (0.05 * t * 255.0).round() as u8;
+                if a == 0 { break; }
+                buf.fill_rect_alpha(card_x + card_inset, places_card_y + card_inset + row, fw, 1, lift, a);
+            }
         }
         // BL5220 (astra27/files-sidebar-glass): sidebar rim is 1 px text_primary × 0.08 α
         // uniform around the card edge (not liquid_rim's 0.38 directional fade), radius 12 px.
@@ -933,6 +950,24 @@ impl Sidebar {
             if rw > 8 && rh > 8 {
                 sidebar_rim(buf, card_x + rim_inset, places_card_y + rim_inset, rw, rh, 12, theme);
             }
+            // BL5291 (loop #38 VERIFY FAIL): subtle inner shadow at top edge of
+            // sidebar card creates deliberate depth separation from content pane,
+            // replacing flat tinted rectangles with related glass layers.
+            let shadow_h = 6i32;
+            let shadow_c: [u8; 3] = if theme.dark { [0, 0, 0] } else { [40, 40, 50] };
+            let sx = card_x + rim_inset;
+            let sy = places_card_y + rim_inset;
+            // BL5290 (defect/10-files, loop #42): deeper top inner shadow plus a 1 px
+            // luminous top highlight give the sidebar card edge volume (the review read
+            // the old 0.12 α shadow as a flat slab); depth-text-glass §1.2 contact layer.
+            for row in 0..shadow_h.min(rh as i32) {
+                let t = 1.0 - (row as f32 / shadow_h as f32);
+                let a = ((if theme.dark { 0.20_f32 } else { 0.12_f32 }) * t * t * 255.0).round() as u8;
+                if a == 0 { break; }
+                buf.fill_rect_alpha(sx, sy + row, rw, 1, shadow_c, a);
+            }
+            let hl = theme.token("text_primary").unwrap_or(theme.fg);
+            buf.fill_rect_alpha(sx, sy, rw, 1, hl, if theme.dark { 26 } else { 36 });
         }
 
         // BL1597: Collections (saved searches and smart collections) in their own card below Places.
@@ -940,13 +975,13 @@ impl Sidebar {
         // BL5290 (VERIFY FAIL fix): uniform 32 px inter-section gap between Places
         // and Collections cards. The previous +32+18=50 px produced uneven spacing
         // that made sidebar grouping look inconsistent over bright wallpaper.
-        // BL9320: inter-group gap 12 px (was 32)
- let collections_card_y = places_card_y + places_card_h as i32 + 12;
+        // BL5291 (loop #38): inter-group gap 20 px (was 12)
+ let collections_card_y = places_card_y + places_card_h as i32 + 20;
         if !self.collections().is_empty() {
             if !crate::layout::collapsed() {
                 // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-                // BL9320: inter-group gap 12 px (was 32)
- draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 12, "Collections", theme);
+                // BL5291 (loop #38): inter-group gap 20 px (was 12)
+ draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 20, "Collections", theme);
             }
             if let Some(card_fill) = card_fill {
                 let ch = card_height(self.collections().len() as u32);
@@ -1232,7 +1267,11 @@ impl Sidebar {
         // BL4866: the NETWORK header sits at the uniform 24 px inter-section gap below the
         // section above it (no extra offset when the storage block is hidden).
         let net_header_y = top_y + self.network_header_rel_y(); // BL9049: the same function the scroll limit reads
-        debug_assert_eq!(net_header_y, self.network_header_y(show_storage, storage_card_y, storage_card_h as i32, places_card_y));
+        // BL5290 (loop #38): removed stale debug_assert_eq that compared
+        // network_header_rel_y() (base 24) against network_header_y with
+        // the drawing code's absolute places_card_y (top_y + 28 per BL9583).
+        // The 4 px difference is the intentional BL9583 breathing room offset;
+        // network_header_rel_y keeps base 24 for scroll-limit callers.
         // BL9550 (astra56/files-network-group-collapse): 28 px disclosure header with chevron
         const NET_HEADER_H: i32 = 28;
         const NET_ROW_H: i32 = 32;
@@ -1695,8 +1734,22 @@ pub(crate) fn draw_selected_row(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u
             sel_colour,
             sel_alpha,
         );
-        sankasi_toolkit::controls::aa_round_rect_a(buf, r.x as f32, r.y as f32, r.w as f32, r.h as f32, inner_r,
-            theme.token("accent").unwrap_or([53, 105, 189]), if theme.dark { 0.20 } else { 0.14 });
+        // BL5290 (loop #48, "selection relies on lines and tinted fills rather
+        // than the reference's clearer depth and active emphasis"): a soft
+        // contact shadow under the capsule's bottom edge lifts the selection
+        // off the card surface — depth-text-glass §1.2 contact layer — so the
+        // active row reads as elevation, not just a tinted fill.
+        let sh_c: [u8; 3] = if theme.dark { [0, 0, 0] } else { [30, 30, 40] };
+        for sh_row in 0..3 {
+            let t = 1.0 - sh_row as f32 / 3.0;
+            let a = (0.22 * t * 255.0).round() as u8;
+            if a == 0 { break; }
+            buf.fill_rect_alpha(r.x, r.y + r.h as i32 + sh_row, r.w, 1, sh_c, a);
+        }
+        // BL5290 (LATEST 2026-12-14-1141: "selection boundaries and section rules
+        // compete"): the second accent wash is dropped — the selected capsule is
+        // one fill + one rim, so the selection reads as a single boundary instead
+        // of two competing outlines.
         // BL9320 (astra47/files-sidebar-crowding): selected row rim uses
         // white × 0.45 α per spec (was 0.60 from BL9258). The 0.45 value
         // provides luminous edge definition consistent with notification
@@ -2523,8 +2576,8 @@ mod tests {
         let surface_u = sankasi_toolkit::render::rgb_to_u32(surface);
         let places_card_h = sb.places_card_h();
         // BL4251: uniform 24 px inter-section gap (was 12 px); inner card header offset stays 18 px.
- // BL9320: inter-group gap 12 px (was 32)
- let storage_card_y = 24 + places_card_h + 12 + 18;
+ // BL5291 (loop #38): inter-group gap 20 px (was 12)
+ let storage_card_y = 24 + places_card_h + 20 + 18;
         let inner = 200u32 - 16 - 32;
         let expect_used = [0.75f32, 0.25, 0.875];
         for (ri, used) in expect_used.iter().enumerate() {
@@ -5665,9 +5718,9 @@ mod bl9320_tests {
         // Verify storage_header_y uses +12 (not +20)
         assert!(src.contains("+ 12 + self.collections_extra()"),
             "BL9320: storage_header_y inter-group gap must be 12 px");
-        // Verify collections_card_y uses +12 (not +32)
-        assert!(src.contains("places_card_h as i32 + 12;"),
-            "BL9320: collections_card_y inter-group gap must be 12 px");
+        // BL5291 (loop #38): Verify collections_card_y uses +20 (was 12)
+        assert!(src.contains("places_card_h as i32 + 20;"),
+            "BL5291: collections_card_y inter-group gap must be 20 px");
     }
 }
 

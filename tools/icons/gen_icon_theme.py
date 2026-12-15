@@ -260,6 +260,23 @@ def g_calendar():
         + '</g>')
     return defs, glyph
 
+# BL9790: Sankasi web apps (YouTube, Teams) — flat brand-coloured tiles with a white glyph.
+def g_youtube():
+    defs = lg("yt", "#FF3D3D", "#CC0000") + lg("yw", "#FFFFFF", "#F2F2F2")
+    glyph = (
+        '<rect x="24" y="38" width="80" height="52" rx="14" fill="url(#yw)"/>'
+        '<path d="M56 52l26 12-26 12z" fill="url(#yt)"/>')
+    return defs, glyph
+
+def g_teams():
+    defs = lg("tm", "#7B83EB", "#464775") + lg("tw", "#FFFFFF", "#EDEFF9")
+    glyph = (
+        '<rect x="38" y="40" width="52" height="11" rx="3" fill="url(#tw)"/>'
+        '<rect x="58" y="40" width="12" height="50" rx="3" fill="url(#tw)"/>'
+        '<circle cx="92" cy="52" r="9" fill="url(#tw)" fill-opacity="0.85"/>'
+        '<path d="M84 64a8 8 0 0 1 16 0v18a8 8 0 0 1-16 0z" fill="url(#tw)" fill-opacity="0.85"/>')
+    return defs, glyph
+
 def g_docs():
     defs = lg("db", "#4B84F5", "#2563EB") + lg("dp", "#FFFFFF", "#E8F0FE") + lg("dl", "#B0C4E8", "#8AA0CC")
     glyph = (
@@ -475,6 +492,9 @@ APPS = {
     "sankasi-category-education":    ("#FFCB52", "#E08A12", g_cat_education, ["applications-education", "category-education"]),
     "sankasi-category-system":       ("#97A2B6", "#434D5F", g_cat_system, ["applications-system", "category-system", "nvidia-settings", "nvidia-settings-icon", "gpu", "cpu"]),
     "sankasi-browser":        ("#5CC0FF", "#2563EB", g_browser, ["web-browser", "browser", "internet-web-browser"]),
+    # BL9790: Sankasi web apps — own Chrome profile + StartupWMClass; the bar resolves these tiles by class.
+    "sankasi-youtube":        ("#FF3D3D", "#CC0000", g_youtube, ["youtube", "org.sankasi.YouTube"]),
+    "sankasi-teams":          ("#7B83EB", "#464775", g_teams, ["teams", "microsoft-teams", "org.sankasi.Teams"]),
     "sankasi-mail":           ("#5CC0FF", "#1F6FE5", g_mail, ["mail", "email", "internet-mail", "emblem-mail"]),
     "sankasi-calendar":       ("#FF6B57", "#D0214A", g_calendar, ["office-calendar", "x-office-calendar", "calendar"]),
     "sankasi-docs":           ("#4B84F5", "#2563EB", g_docs, ["x-office-document", "document", "text-plain"]),

@@ -67,12 +67,17 @@ struct Capture {
     child: OwnedChild,
     reader: Option<JoinHandle<()>>,
     peak: Arc<Mutex<Option<(u8, Instant)>>>,
+    /// BL9615: the acknowledged device id this capture was started against.
+    /// The runtime only starts a capture from the backend-acknowledged default
+    /// and restarts it when that changes, so the recorded source always
+    /// identifies the same device as the selection marker.
+    target: Option<String>,
 }
 impl Capture {
     /// BL4889: `monitor` captures the default sink's monitor (what plays) instead of
     /// the default source (the microphone); the stream is named accordingly so the
     /// per-app volume list can exclude it.
-    fn start(monitor: bool) -> Result<Self, String> {
+    fn start(monitor: bool, target: Option<String>) -> Result<Self, String> {
         let name = if monitor { crate::sound::OUTPUT_METER_NAME } else { crate::sound::INPUT_METER_NAME };
         // BL2117: PipeWire's own recorder when parec (pipewire-pulse) is not installed; it records the default source too
         let mut command = if crate::service_cli::available("parec") {
@@ -90,15 +95,33 @@ impl Capture {
             c
         } else {
             let mut c = crate::service_cli::command("pw-record");
-            c.args(["--raw", "--format", "f32", "--latency", "50ms", "-P"]);
+            c.args(["--raw", "--format", "f32", "--latency", "50ms"]);
             if monitor {
                 // BL4889: the sink's monitor is the capture target; the placeholder resolves on the server side
                 c.arg("--target=@DEFAULT_AUDIO_SINK@");
             }
-            c.arg(format!("{{ application.name=\"{n}\" node.name=\"{n}\" }}", n = name))
+            // BL9768: -P must sit right before its properties: after `-P --target=...` pw-record took --target as the
+            // properties and wrote the sink monitor to a file named "{ application.name=... }" in the working directory
+            c.arg("-P").arg(format!("{{ application.name=\"{n}\" node.name=\"{n}\" }}", n = name))
                 .arg("-");
             c
         };
+        // BL9778: the recorder dies with Settings however Settings ends (an exit or a crash runs no Drop): PC5 had a
+        // "Sankasi Settings output meter" pw-record running 3 h after Settings had gone, keeping the sink's monitor busy.
+        // Started from the UI thread, which lives as long as the process.
+        {
+            use std::os::unix::process::CommandExt;
+            let parent = std::process::id() as libc::pid_t;
+            unsafe {
+                command.pre_exec(move || {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    if libc::getppid() != parent {
+                        libc::_exit(0);
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -107,7 +130,7 @@ impl Capture {
             .map_err(|e| e.to_string())?;
         let mut stdout = child.stdout.take().unwrap();
         let peak = Arc::new(Mutex::new(None));
-        let target = peak.clone();
+        let peak_out = peak.clone();
         let reader = std::thread::spawn(move || {
             let mut decoder = PcmPeak::default();
             let mut bytes = [0u8; 3200];
@@ -115,7 +138,7 @@ impl Capture {
                 match stdout.read(&mut bytes) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => decoder.feed(&bytes[..n], |value| {
-                        *target.lock().unwrap() = Some((value, Instant::now()))
+                        *peak_out.lock().unwrap() = Some((value, Instant::now()))
                     }),
                 }
             }
@@ -124,6 +147,7 @@ impl Capture {
             child: OwnedChild(child),
             reader: Some(reader),
             peak,
+            target,
         })
     }
     fn level(&self, now: Instant) -> u8 {
@@ -173,6 +197,14 @@ struct Runtime {
     mic_test_result: Option<MicTestResult>,
     /// BL9485: when to clear the mic test result display (2 s after stop).
     mic_test_clear: Option<Instant>,
+    /// BL9615: the input device the person clicked, waiting for the audio
+    /// service to confirm it as the default (id, when requested). The marker,
+    /// the Input Volume control and the capture stay on the acknowledged
+    /// device until the backend read reports this id.
+    input_pending: Option<(String, Instant)>,
+    /// BL9615: the last input selection that failed or was never confirmed
+    /// (device id, reason) — the row shows it as an 11 px error line.
+    input_error: Option<(String, String)>,
 }
 
 /// BL9485: outcome of a mic test run — distinguishes detected input from silence.
@@ -208,6 +240,8 @@ impl Default for Runtime {
             mic_test_peak: 0,
             mic_test_result: None,
             mic_test_clear: None,
+            input_pending: None,
+            input_error: None,
         }
     }
 }
@@ -263,6 +297,27 @@ impl Runtime {
             self.reading = Some((self.revision, rx));
             self.next_read = Some(now + Duration::from_millis(200));
         }
+        // BL9615: a pending input selection is acknowledged only when the
+        // backend read reports it as the default. Until then the marker, the
+        // Input Volume control and the capture stay on the acknowledged device;
+        // a request the service never confirms becomes an error line, not a
+        // silent lie.
+        if let Some((pending_id, since)) = self.input_pending.clone() {
+            let acked = self.state.as_ref().and_then(|s| s.default_input.clone());
+            if acked.as_deref() == Some(pending_id.as_str()) {
+                self.input_pending = None;
+                self.input_error = None;
+            } else if now.saturating_duration_since(since) >= Duration::from_secs(2) {
+                self.input_pending = None;
+                self.input_error = Some((pending_id, "the audio service did not confirm the selection".into()));
+            }
+        }
+        // an error clears itself once the backend reports that device as the default
+        if let Some((err_id, _)) = &self.input_error {
+            if self.state.as_ref().and_then(|s| s.default_input.as_deref()) == Some(err_id.as_str()) {
+                self.input_error = None;
+            }
+        }
         let input = self.state.as_ref().and_then(|s| s.default_input.clone());
         if input != self.input {
             self.capture = None;
@@ -292,7 +347,7 @@ impl Runtime {
             && self.capture.is_none()
             && self.retry_capture.is_none_or(|at| now >= at)
         {
-            self.capture = Capture::start(false).ok();
+            self.capture = Capture::start(false, self.input.clone()).ok();
             self.retry_capture = Some(now + Duration::from_secs(2));
         }
         // BL4889: the output meter listens to the default sink's monitor; it starts
@@ -321,7 +376,7 @@ impl Runtime {
             && self.output_capture.is_none()
             && self.output_retry.is_none_or(|at| now >= at)
         {
-            self.output_capture = Capture::start(true).ok();
+            self.output_capture = Capture::start(true, None).ok();
             self.output_retry = Some(now + Duration::from_secs(2));
         }
         if let Some(player) = self.player.as_mut() {
@@ -697,6 +752,82 @@ pub(crate) fn device_changed(id: &str) {
         r.invalidate();
     });
 }
+/// BL9615: the shipped device-row click. Outputs keep the request-and-mark
+/// flow; inputs request the default change and wait for the audio service to
+/// ACKNOWLEDGE it: the marker, the Input Volume control and the capture stay
+/// on the acknowledged device until a backend read confirms the clicked id.
+/// A failed request (or one never confirmed) leaves the marker where it was
+/// and shows the reason as an 11 px error line on that row.
+pub(crate) fn select_device(id: &str) -> Result<String, String> {
+    let is_input = RUNTIME
+        .with(|r| r.borrow().state.as_ref().map(|s| s.inputs.iter().any(|d| d.id == id)))
+        .unwrap_or_else(|| crate::sound::get_state().inputs.iter().any(|d| d.id == id));
+    if !is_input {
+        return crate::sound::set_default_device(id)
+            .map(|_| {
+                device_changed(id);
+                format!("default device {id}")
+            })
+            .map_err(|e| e.to_string());
+    }
+    if let Err(e) = crate::sound::set_default_device(id) {
+        let why = e.to_string();
+        RUNTIME.with(|r| {
+            let mut r = r.borrow_mut();
+            r.input_pending = None;
+            r.input_error = Some((id.into(), why.clone()));
+        });
+        return Err(why);
+    }
+    RUNTIME.with(|r| {
+        let mut r = r.borrow_mut();
+        r.input_pending = Some((id.into(), now()));
+        r.input_error = None;
+        // stop the current capture at once (as before); the next poll restarts
+        // it against the acknowledged id — immediately, without waiting out
+        // the death-retry delay, so the meter keeps listening while pending
+        r.capture = None;
+        r.retry_capture = None;
+        r.invalidate();
+    });
+    Ok(format!("default device {id}"))
+}
+
+/// BL9615: the input device the person clicked that the audio service has not
+/// confirmed yet — its row shows an 11 px "Selecting…" line.
+pub(crate) fn input_pending_id() -> Option<String> {
+    RUNTIME.with(|r| r.borrow().input_pending.as_ref().map(|(id, _)| id.clone()))
+}
+
+/// BL9615: the last input selection that failed or was never confirmed
+/// (device id, reason) — its row shows an 11 px error line.
+pub(crate) fn input_select_error() -> Option<(String, String)> {
+    RUNTIME.with(|r| r.borrow().input_error.clone())
+}
+
+/// BL9615: the acknowledged default input — the backend-reported id the
+/// selection marker, the Input Volume control and the capture are bound to.
+/// Never the clicked-but-unconfirmed id. Falls back to a fresh backend read
+/// when the pane runtime is not active.
+pub(crate) fn acknowledged_input() -> Option<String> {
+    RUNTIME
+        .with(|r| {
+            let r = r.borrow();
+            if r.active {
+                r.state.as_ref().and_then(|s| s.default_input.clone())
+            } else {
+                None
+            }
+        })
+        .or_else(|| crate::sound::get_state().default_input)
+}
+
+/// BL9615: the device id the running input capture records — always the
+/// acknowledged default the runtime started it against.
+pub(crate) fn capture_target() -> Option<String> {
+    RUNTIME.with(|r| r.borrow().capture.as_ref().and_then(|c| c.target.clone()))
+}
+
 pub(crate) fn shutdown() {
     RUNTIME.with(|r| r.borrow_mut().stop());
     VISUALS.with(|v| v.borrow_mut().clear());

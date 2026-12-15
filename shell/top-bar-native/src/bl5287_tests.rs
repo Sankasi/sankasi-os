@@ -216,10 +216,11 @@ fn bl5287_selected_row_has_strong_accent_wash() {
         .unwrap_or(src.len());
     let body = &src[fn_start..fn_end];
 
-    // Selected row must use stronger accent wash alphas.
+    // BL5286 (loop #41, supersedes the 0.30/0.22 wash over a grey layer, "a broad purple-grey slab"): the selection is one accent
+    // glass tint with a sheen and a top-lit rim, still clearly separated (rendered in bl5286_loop41_tests).
     assert!(
-        body.contains("if panel_dark { 0.30 } else { 0.22 }"),
-        "BL5287: selected row must use 0.30/0.22 accent wash for clear separation"
+        body.contains("search_selection_spec(panel_dark)") && body.contains("ctx.accent, spec.tint"),
+        "BL5286: selected row must use the accent glass selection spec"
     );
     // Must NOT use the old weak 0.20/0.14 alphas.
     assert!(

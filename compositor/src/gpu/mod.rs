@@ -19,6 +19,7 @@ mod motion;
 pub mod rastertime;
 pub mod readback;
 mod scene;
+pub use scene::MissingLayer;
 
 pub use egl::gbm_device;
 pub use egl::GlContext;
@@ -68,6 +69,11 @@ thread_local! {
 /// finish_layers on Display targets. The pixels are RGBA at physical size.
 pub fn store_last_gpu_frame(w: u32, h: u32, pixels: Vec<u8>) {
     LAST_GPU_FRAME.with(|f| *f.borrow_mut() = Some((w, h, pixels)));
+}
+
+/// The GPU path that kept the last frame stopped composing: captures compose on the CPU from now on.
+pub fn forget_last_gpu_frame() {
+    LAST_GPU_FRAME.with(|f| *f.borrow_mut() = None);
 }
 
 /// Read the last GPU-composited frame if available and matching `(w, h)`.
@@ -492,6 +498,9 @@ pub struct GpuCompositor {
     uploaded: std::collections::HashMap<u64, (usize, usize)>,
     /// the window overview's thumbnails: each window's snapshot, remade when its buffer or frame changed (SANKASI_GPU_OVERVIEW)
     ov_snaps: std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
+    /// BL9807: overview thumbnails rebuilt on the CPU, and content refreshes drawn on the GPU instead (counters).
+    pub ov_rebuilds: u64,
+    pub ov_gpu_refreshes: u64,
     client_seq: std::collections::HashMap<u64, u64>,
     frost: std::collections::HashMap<u64, bool>,
     /// CG3: clients' dmabufs imported as textures, by buffer identity (inode), with the frame they were last drawn in
@@ -576,6 +585,10 @@ impl Drop for GpuCompositor {
         let _=self.ctx.make_current();
         if let Target::Display(buffers)=&mut self.target {
             for (_,view) in buffers {if let Some(view)=view.take() {self.ctx.release_dmabuf(view);}}
+            // BAR-FREEZE (PC5 14 Dec 10:29): the GPU path that kept this frame for screencopy is gone (CG2 fallback, a hotplug,
+            // an output rebuild). Kept, it was what every capture returned from then on (capture_screenshot prefers it) while
+            // the CPU presented new frames: grim and the usercheck saw the screen frozen at the fallback for 30 minutes.
+            forget_last_gpu_frame();
         }
     }
 }
@@ -631,6 +644,8 @@ impl GpuCompositor {
             deco_add_px: 0,
             uploaded: Default::default(),
             ov_snaps: Default::default(),
+            ov_rebuilds: 0,
+            ov_gpu_refreshes: 0,
             client_seq: Default::default(),
             frost: Default::default(),
             imported: Default::default(),
@@ -702,6 +717,9 @@ impl GpuCompositor {
         }
         note_frame_path(0, if crate::session::idle_lock::is_locked(state) { "not layered: locked" } else if state.overview.is_some() { "not layered: overview" } else { "not layered: a bar of the compositor's own (capture or safe mode)" });
         // windows in motion or the window switcher: the CPU composes the desktop (under the overlay, if any)
+        // BL9778: the kept copy of the layered frame is patched by damage from now on: it is dropped (a capture composes on
+        // the CPU) and read whole at the next layered frame
+        LAST_GPU_FRAME.with(|f| *f.borrow_mut() = None);
         self.bg_sig = None;
         self.blur_under.clear();
         self.prev_items = None;
@@ -903,6 +921,19 @@ impl GpuCompositor {
     }
 
     /// The next layered frame is drawn whole whatever changed (the performance probe's whole frames).
+    /// BL9803: forget what the upload caches say is on the GPU, so the next frame uploads every layer it draws again
+    /// (after a `scene::MissingLayer`).
+    pub fn forget_uploads(&mut self) {
+        self.deco.clear();
+        self.deco_solid.clear();
+        self.deco_pbox.clear();
+        self.deco_base.clear();
+        self.deco_bar.clear();
+        self.uploaded.clear();
+        self.client_seq.clear();
+        self.force_whole();
+    }
+
     pub fn force_whole(&mut self) {
         self.whole_next = true;
     }
@@ -1004,7 +1035,9 @@ impl GpuCompositor {
                 key: key(ws.client_seq),
                 prev_key: key(ws.client_prev),
                 rect,
-                part: layers::client_part(ws.client_pixels.as_ref(), ws.client_rows, None, at, s),
+                // BL9778: with the columns that commit changed (Claude Desktop: 471 px of a 2560 px band)
+                part: layers::client_part(ws.client_pixels.as_ref(), ws.client_rows,
+                    state.client_cols.get(&id).filter(|(seq, _)| *seq == ws.client_seq).map(|c| c.1), at, s),
             });
             for popup in &ws.popups {
                 let Some(cb) = &popup.client_pixels else { continue };
@@ -1142,8 +1175,10 @@ impl GpuCompositor {
         ov_snaps: &mut std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
         state: &CompositorState,
         s: u32,
-    ) -> Vec<motion::MotionDraw> {
-        let Some(l) = crate::shell::overview::layout_now(state) else { return Vec::new() };
+    ) -> (Vec<motion::MotionDraw>, Vec<crate::state::WindowId>, u64) {
+        let mut refresh = Vec::new();
+        let mut rebuilt = 0;
+        let Some(l) = crate::shell::overview::layout_now(state) else { return (Vec::new(), refresh, rebuilt) };
         let look = crate::shell::SsdLook::for_state(state);
         let mut now = std::collections::HashSet::new();
         for t in &l.thumbs {
@@ -1153,14 +1188,38 @@ impl GpuCompositor {
             let revision = (ws.client_seq, crate::window_opacity::for_window(state, t.id).to_bits());
             let current = ov_snaps.get(&t.id).is_some_and(|(q, f, _)| *q == revision && *f == frame);
             if !current {
-                let snap = std::sync::Arc::new(crate::windows::motion::snapshot_opacity(ws, s, &look, crate::window_opacity::for_window(state, t.id)));
-                ov_snaps.insert(t.id, (revision, frame, snap));
+                // BL9807 (PC5 14 Dec: the overview drew 6 to 9 frames a second, each ~115 ms, and input waited behind
+                // them): a GPU client's new content (the frame the same) is drawn into its thumbnail on the GPU from the
+                // buffer already imported, not read back to the CPU (16 MB out of GPU memory per commit) and uploaded again
+                let gpu_content = ov_snaps.get(&t.id).is_some_and(|(_, f, _)| *f == frame)
+                    && Self::overview_refreshable(state, ws, s);
+                if gpu_content {
+                    if let Some(e) = ov_snaps.get_mut(&t.id) {
+                        e.0 = revision;
+                    }
+                    refresh.push(t.id);
+                } else {
+                    let snap = std::sync::Arc::new(crate::windows::motion::snapshot_opacity(ws, s, &look, crate::window_opacity::for_window(state, t.id)));
+                    ov_snaps.insert(t.id, (revision, frame, snap));
+                    rebuilt += 1;
+                }
             }
         }
         ov_snaps.retain(|id, _| now.contains(id));
         let snaps: std::collections::HashMap<_, _> = ov_snaps.iter().map(|(id, (_, _, a))| (*id, a.clone())).collect();
-        motion::overview_draws(state, s, &snaps)
+        (motion::overview_draws(state, s, &snaps), refresh, rebuilt)
     }
+
+    /// BL9807: whether a window's thumbnail content can be drawn on the GPU: a dmabuf, copied one to one
+    /// (`snapshot_client_place`), at full opacity, and not a surface kept out of captures (the CPU fills those).
+    fn overview_refreshable(state: &CompositorState, ws: &crate::state::WindowState, s: u32) -> bool {
+        ws.client_dmabuf.is_some()
+            && !ws.client_released
+            && crate::window_opacity::for_window(state, ws.id) >= 1.0
+            && !crate::or10::should_exclude_from_capture(ws.protection, false)
+            && crate::windows::motion::snapshot_client_place(ws, s).is_some()
+    }
+
 
     /// The per-layer times (milliseconds) of the frames whose GPU timer queries came in since the last call.
     pub fn take_layer_times(&mut self) -> Vec<rastertime::Sample> {
@@ -1324,8 +1383,12 @@ impl GpuCompositor {
         // the window overview, when it is on the GPU path: every thumbnail is a window snapshot at its pose, and the windows themselves
         // are not drawn (the three window loops below skip them)
         let ov_gpu = state.overview.is_some() && layers::overview_on_gpu();
+        let mut ov_refresh: Vec<crate::state::WindowId> = Vec::new();
         let moves = if ov_gpu {
-            Self::overview_moves(&mut self.ov_snaps, state, s)
+            let (moves, refresh, rebuilt) = Self::overview_moves(&mut self.ov_snaps, state, s);
+            ov_refresh = refresh;
+            self.ov_rebuilds += rebuilt;
+            moves
         } else {
             self.ov_snaps.clear();
             motion::draws(
@@ -1504,6 +1567,41 @@ impl GpuCompositor {
             &mut self.timer,
             &moves,
         )?;
+        // BL9807: each refreshed window's imported buffer drawn into its overview thumbnail (between the rounded corners)
+        for &id in &ov_refresh {
+            let Some(ws) = state.windows.get(&id) else { continue };
+            let (Some(d), Some((place, rows))) = (ws.client_dmabuf.as_ref(), crate::windows::motion::snapshot_client_place(ws, s)) else { continue };
+            // a buffer the overview has not seen yet (a client turns two or three): imported here, once
+            if !self.imported.contains_key(&d.inode) {
+                match self.ctx.import_dmabuf(d) {
+                    Ok(i) => {
+                        self.imports += 1;
+                        self.imported.insert(d.inode, (i, self.layered_frames));
+                    }
+                    Err(e) => {
+                        // not importable: this thumbnail is made on the CPU, now, as before
+                        tracing::warn!(error = %e, "BL9807: a window's dmabuf could not be imported; its overview thumbnail is made by the CPU");
+                        let look = crate::shell::SsdLook::for_state(state);
+                        let snap = std::sync::Arc::new(crate::windows::motion::snapshot_opacity(ws, s, &look, crate::window_opacity::for_window(state, id)));
+                        let layer = motion::overview_layer(id);
+                        self.scene.upload_layer(gl, layer, &snap.pixels, snap.width, snap.height, None)?;
+                        self.scene.mipmap_layer(gl, layer);
+                        self.uploaded.insert(layer, (std::sync::Arc::as_ptr(&snap) as usize, snap.pixels.len()));
+                        if let Some(e) = self.ov_snaps.get_mut(&id) {
+                            e.2 = snap;
+                        }
+                        self.ov_rebuilds += 1;
+                        continue;
+                    }
+                }
+            }
+            let Some((imp, used)) = self.imported.get_mut(&d.inode) else { continue };
+            *used = self.layered_frames;
+            let tex = imp.tex;
+            self.scene.draw_into_layer(gl, motion::overview_layer(id), tex, place, rows)?;
+            self.ov_gpu_refreshes += 1;
+        }
+
         keep.extend(moves.iter().map(|m| m.layer));
         match direct {
             Some((tex, fb)) => self.scene.begin_layers_direct(gl, fb, tex, pw, ph),
@@ -2479,11 +2577,15 @@ impl GpuCompositor {
                 // BL5173: diagnose ghost frost rect at top-right (x 1160-1920, y 60-790).
                 // Log every above-windows surface that gets frost so the next the test machine capture
                 // identifies which namespace/kind/geometry produces the artifact.
+                // BL9778: once per surface and rect, and the cheap position test first: it logged a WARN every frame while a
+                // toast was up and scanned the whole buffer for translucency each frame to decide it
                 let r = layer_client_rect(ss, cb, s);
-                let is_frost_candidate = crate::shell::glass::is_glass(ss.kind)
-                    && (crate::shell::glass::has_translucency(&cb.pixels)
-                        || crate::shell::glass::force_frost(ss.kind, &ss.namespace));
-                if is_frost_candidate && r.x >= 1000 && r.y < 100 && r.width > 500 {
+                if r.x >= 1000 && r.y < 100 && r.width > 500
+                    && bl5173_first_report(ss.id.0, (r.x, r.y, r.width, r.height))
+                    && crate::shell::glass::is_glass(ss.kind)
+                    && (crate::shell::glass::force_frost(ss.kind, &ss.namespace)
+                        || crate::shell::glass::has_translucency(&cb.pixels))
+                {
                     tracing::warn!(
                         id = ss.id.0,
                         kind = ?ss.kind,
@@ -2649,8 +2751,8 @@ impl GpuCompositor {
                     // BL9367 (astra49/desktop-bar-rim): the top bar's 1 px inner rim highlight on the GPU path,
                     // matching the CPU fallback's liquid_rim_light call. The rim uses the material's rim_light
                     // token (bar: white × 0.45 dark / 0.50 light) per liquid-glass.md.
-                    let rim_alpha = named.and_then(|n| crate::shell::glass::material_mode_num(n, "rim_light", look.dark))
-                        .unwrap_or(0.0) as f32;
+                    // BL5286: through glass::compositor_rim_alpha, which leaves the launcher (its client paints a shaped edge) out
+                    let rim_alpha = named.map_or(0.0, |n| crate::shell::glass::compositor_rim_alpha(n, look.dark));
                     self.scene.draw_glass(gl, lid, r, region, size, saturation, (0, 0), adapt, noise, clamp, lift, force, rim_alpha)?;
                 } else {
                     // a client's buffer: premultiplied
@@ -2789,6 +2891,14 @@ impl GpuCompositor {
         for w in state.windows.values().filter(|w| w.client_released) {
             keep.insert(readback::window_layer(w.id));
         }
+        // BL9803 (PC5 14 Dec 13:08: "no texture for layer 0x100000400000021" turned the GPU off for the session): a window
+        // that still exists keeps its textures whatever path this frame took for it (a frame without its decoration
+        // placement dropped the decoration's K while `deco` still said it was uploaded, and it was never uploaded again);
+        // only a closed window's go
+        for id in state.windows.keys() {
+            let lid = (1u64 << 56) | (id.0 << 2);
+            keep.extend([lid, lid | 1, lid | 2, lid | 3]);
+        }
         self.scene.retain_layers(gl, &keep);
         // CG3: imports of buffers no window showed for 120 frames go (a client keeps two or three in turn)
         let now = self.layered_frames;
@@ -2872,10 +2982,24 @@ impl GpuCompositor {
         // proved blur runs on the scanout. read_display reads back the just-
         // finished framebuffer; this is a one-time glReadPixels per frame that
         // only fires when the compositor is actively presenting.
+        // BL9778: only what this frame drew is read back into the kept copy (PC5: the whole 2560 x 1600 frame was read
+        // every frame, 16 MB and 9 % of the compositor's CPU, while Claude changed 139k pixels); the whole frame when it
+        // was drawn whole or the copy is missing
         if matches!(&self.target, Target::Display(_)) {
-            if let Some(px) = self.read_display(buf) {
-                store_last_gpu_frame(pw, ph, px);
-            }
+            let rects = match &plan {
+                damage::Plan::Rects(v) => Some(v.as_slice()),
+                _ => None,
+            };
+            LAST_GPU_FRAME.with(|f| {
+                let mut g = f.borrow_mut();
+                let patched = match (g.as_mut().filter(|(fw, fh, px)| (*fw, *fh) == (pw, ph) && px.len() == pw as usize * ph as usize * 4), rects) {
+                    (Some((_, _, px)), Some(rects)) => self.read_display_rects(buf, rects, px),
+                    _ => false,
+                };
+                if !patched {
+                    *g = self.read_display(buf).map(|px| (pw, ph, px));
+                }
+            });
         }
         self.timer.end_frame(gl);
         self.layered_frames += 1;
@@ -3016,6 +3140,48 @@ impl GpuCompositor {
 
     /// Inspect a display attachment only for self-check or explicit evidence.
     /// Normal GBM presentation never calls this per-frame diagnostic read.
+    /// BL9778: read the parts `rects` of display buffer `slot` into `frame` (the whole frame, RGBA rows as `read_display`
+    /// gives them). False when it could not (the caller reads the whole frame).
+    pub(crate) fn read_display_rects(&self, slot: usize, rects: &[Rect], frame: &mut [u8]) -> bool {
+        if self.ctx.make_current().is_err() {
+            return false;
+        }
+        let Target::Display(buffers) = &self.target else {
+            return false;
+        };
+        let Some((fb, _)) = buffers.get(slot) else { return false };
+        let (w, h) = self.target_size;
+        if frame.len() != w as usize * h as usize * 4 {
+            return false;
+        }
+        let mut part = Vec::new();
+        let mut ok = true;
+        unsafe {
+            self.ctx.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(*fb));
+            self.ctx.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+            for r in rects {
+                let r = damage::clip(*r, w, h);
+                if r.width == 0 || r.height == 0 {
+                    continue;
+                }
+                part.resize(r.width as usize * r.height as usize * 4, 0);
+                self.ctx.gl.read_pixels(r.x, r.y, r.width as i32, r.height as i32, glow::RGBA, glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut part)));
+                if self.ctx.gl.get_error() != glow::NO_ERROR {
+                    ok = false;
+                    break;
+                }
+                let row = r.width as usize * 4;
+                for (i, src) in part.chunks_exact(row).enumerate() {
+                    let at = ((r.y as usize + i) * w as usize + r.x as usize) * 4;
+                    frame[at..at + row].copy_from_slice(src);
+                }
+            }
+            self.ctx.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        ok
+    }
+
     pub(crate) fn read_display(&self, slot: usize) -> Option<Vec<u8>> {
         self.ctx.make_current().ok()?;
         let Target::Display(buffers) = &self.target else {
@@ -3944,3 +4110,20 @@ pub fn dump_mismatch(
 
 #[cfg(test)]
 mod tests;
+
+/// BL9778: whether the BL5173 ghost-rect diagnostic has not yet reported this surface at this rect (it is a one-off clue,
+/// not a per-frame line).
+pub(crate) fn bl5173_first_report(id: u64, rect: (i32, i32, u32, u32)) -> bool {
+    static SEEN: std::sync::Mutex<Vec<(u64, (i32, i32, u32, u32))>> = std::sync::Mutex::new(Vec::new());
+    SEEN.lock().map_or(false, |mut v| {
+        if v.contains(&(id, rect)) {
+            false
+        } else {
+            if v.len() >= 256 {
+                v.clear();
+            }
+            v.push((id, rect));
+            true
+        }
+    })
+}

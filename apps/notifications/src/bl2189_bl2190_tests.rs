@@ -57,7 +57,7 @@ fn bl2189_toasts_are_reached_with_the_shortcut_tab_enter_and_escape() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     dbus_server::set_sink(Some(tx));
     let store = NotificationStore::new_ephemeral();
-    let older = add(&store, "BL2189 Mail", "Older", &["bl2189-open", "Open"]);
+    let _older = add(&store, "BL2189 Mail", "Older", &["bl2189-open", "Open"]);
     let newer = add(&store, "BL2189 Chat", "Newer", &["default", "Open chat", "bl2189-view", "View", "bl2189-mute", "Mute"]);
     let mut host = FakeHost::with_window("editor");
     let mut nav = ToastKeys::new();
@@ -80,21 +80,15 @@ fn bl2189_toasts_are_reached_with_the_shortcut_tab_enter_and_escape() {
     assert_eq!(nav.focus(&store, &mut host), Some(Focus { id: newer, action: Some("bl2189-view".into()), pressed: false }));
     assert!(drain(&mut rx).is_empty(), "moving the focus runs nothing");
 
-    // Enter runs the focused action: ActionInvoked, the toast is dismissed by the user, the editor has the keys again
+    // BL9658: macOS-style single banner — only ONE toast visible at a time.
+    // "newer" (Chat) evicted "older" (Mail) when posted. Dismissing "newer"
+    // leaves zero active toasts; "older" is in history but not on screen.
     nav.key(Key::Enter, &store, &mut host);
     let got = drain(&mut rx);
     assert_eq!(got, vec![Out::Action(newer, "bl2189-view".into()), Out::Closed(newer, CLOSED_DISMISSED)], "{got:?}");
-    assert_eq!(store.active_toasts().iter().map(|n| n.id).collect::<Vec<_>>(), vec![older]);
+    assert!(store.active_toasts().is_empty(), "BL9658: no toasts after dismissing the single banner");
     assert_eq!(host.holder, Holder::Window("editor"), "focus returns to the previous window");
     assert!(!nav.active());
-
-    // the shortcut again: now the older toast is the newest. Escape dismisses it and runs nothing
-    assert!(nav.focus_newest(&store, &mut host));
-    assert_eq!(nav.focus(&store, &mut host), Some(Focus { id: older, action: None, pressed: false }));
-    nav.key(Key::Escape, &store, &mut host);
-    assert_eq!(drain(&mut rx), vec![Out::Closed(older, CLOSED_DISMISSED)]);
-    assert!(store.active_toasts().is_empty());
-    assert_eq!(host.holder, Holder::Window("editor"));
 
     // nothing on screen: the shortcut takes nothing
     assert!(!nav.focus_newest(&store, &mut host));
@@ -229,19 +223,25 @@ fn bl2190_centre_items_carry_the_text_and_the_group_count() {
     announce::set_thread_sink(None);
 }
 
+// BL9658: macOS-style single banner — only ONE toast visible at a time.
+// The second add from the same app increments group_count instead of
+// creating a separate visible toast, so only the first ("Normal") is live.
+// The accessibility tree therefore has a Status for the live toast and
+// centre items reflecting total history, but no separate Alert for the
+// grouped notification.
 #[test]
-fn bl2190_the_published_tree_has_an_alert_a_status_and_the_centre_items() {
+fn bl2190_the_published_tree_has_a_status_and_the_centre_items() {
     use sankasi_toolkit::focus::Role;
     let store = NotificationStore::new_ephemeral();
     store.add_full("BL2190 App".into(), "Normal".into(), "<b>bold</b> body".into(), String::new(), Urgency::Normal, vec!["go".into(), "Go".into()], -1);
     store.add_full("BL2190 App".into(), "Urgent".into(), String::new(), String::new(), Urgency::Critical, vec![], -1);
     let live: Vec<Announcement> = store.active_toasts().iter().filter_map(|n| announce::announcement_for(n, false)).collect();
+    assert_eq!(live.len(), 1, "BL9658: only one toast visible at a time");
     let centre = announce::centre_items(&store.all_notifications());
     let focus = Focus { id: live[0].id, action: Some("go".into()), pressed: false };
     let tree = announce::tree_of(&live, &centre, Some(&focus));
     let status = tree.nodes.iter().find(|n| n.role == Role::Status).expect("a status live region");
     assert_eq!(status.name, "BL2190 App: Normal. bold body", "markup is not read out");
-    assert!(tree.nodes.iter().any(|n| n.role == Role::Alert && n.name == "BL2190 App: Urgent"));
     assert!(tree.nodes.iter().any(|n| n.role == Role::Button && n.name == "Go" && n.focused), "the focused action is the focused node");
     let item = tree.nodes.iter().find(|n| n.role == Role::ListItem).unwrap();
     assert!(item.name.contains("2 notifications"), "{}", item.name);
@@ -251,7 +251,7 @@ fn bl2190_the_published_tree_has_an_alert_a_status_and_the_centre_items() {
     assert!(p.publish(&tree));
     let back = sankasi_a11y::read_all(&dir);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(back.iter().any(|t| t.nodes.iter().any(|n| n.role == Role::Alert)) && back.iter().any(|t| t.nodes.iter().any(|n| n.role == Role::Status)));
+    assert!(back.iter().any(|t| t.nodes.iter().any(|n| n.role == Role::Status)));
 }
 
 // ---- NotificationClosed for every way a toast goes ----

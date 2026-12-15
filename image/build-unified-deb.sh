@@ -156,6 +156,9 @@ for bin in "${RUNTIME_BINS[@]}"; do
     fi
 done
 
+# BL9768: per-board hardware support (ROG Flow Z13 GZ302EA internal mic profile + udev rule)
+bash "$IMAGE_DIR/hardware/install-hardware-support.sh" "$STG"
+
 # BL522: Settings' polkit entry point and fixed-path native TOML editor.
 install -m 755 "$CARGO_TARGET_DIR/release/sankasi-autologin-helper" "$STG/usr/libexec/sankasi/sankasi-autologin-helper"
 install -m 755 "$IMAGE_DIR/usr/bin/sankasi-set-autologin" "$STG/usr/bin/sankasi-set-autologin"

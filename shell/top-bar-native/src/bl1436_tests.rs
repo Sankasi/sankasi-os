@@ -22,15 +22,22 @@ fn ink_extent(pm: &Pixmap) -> (u32, u32) {
 fn bl1436_icon_constant_is_18_and_hit_target_is_32() {
     // BL9365 (astra48/desktop-bar-height): status glyphs increased from 18 px
     // to 24 px so the network indicator meets the minimum optical size.
-    assert_eq!(crate::glyphs::BAR_ICON_PX, 24.0, "BL9365: glyph size constant");
+    assert_eq!(crate::glyphs::BAR_ICON_PX, 16.0, "BL9802: every tray glyph 16 px of ink (was BL9792 18, BL9365 24)");
     let mut layout = crate::bar::BarLayout::default();
     let measure = |s: &str| s.len() as f32 * 7.0;
     layout.compute(1920.0, crate::bar::BAR_HEIGHT as f32, &[], "", &measure, 0, "", &[], crate::bar::ClockFormat::TwentyFour);
     let mut checked = 0;
     for (e, _, _, w) in &layout.elements {
         use crate::bar::Element::*;
-        if matches!(e, AppGrid | AppMenu | ShowDesktop | User) {
+        // BL9643: AppMenu was replaced by MenuBarTitles; it is no longer an
+        // icon button with a 32 px hit target, so drop it from this check.
+        // BL9772: AppGrid keeps the 32 px left-cluster target; the island's
+        // ShowDesktop sits in the uniform 28 px tray slot, and Control Centre (BL9800: the User circle is gone).
+        if matches!(e, AppGrid) {
             assert_eq!(*w, 32.0, "BL4395: {:?} hit width must be 32", e);
+            checked += 1;
+        } else if matches!(e, ShowDesktop | ControlCenter) {
+            assert_eq!(*w, crate::bar::BAR_TRAY_W, "BL9772: {:?} island slot must be 28", e);
             checked += 1;
         }
     }

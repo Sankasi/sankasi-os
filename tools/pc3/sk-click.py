@@ -18,8 +18,10 @@ Usage:
     sk-click.py modclick X Y MOD[,MOD...] [HOLD_S]  # left-click at (X, Y) with the modifiers held (ctrl, shift, alt, super);
                                      # HOLD_S keeps the button down that long (a popup menu that closes on release stays
                                      # open while it is held: xterm's Ctrl+click menu)
-    sk-click.py drag X1 Y1 X2 Y2 [MS]  # press at (X1, Y1), move in steps over MS (default 400), release at (X2, Y2);
-                                     # one device for the whole drag, so the button is held throughout
+    sk-click.py drag X1 Y1 X2 Y2 [MS] [DWELL_MS]  # press at (X1, Y1), move in steps over MS (default 400), release at (X2, Y2);
+                                     # one device for the whole drag, so the button is held throughout.
+                                     # DWELL_MS (BL5321) holds the button at (X2, Y2) that long before release, so a
+                                     # capture taken while the pointer rests in a snap zone shows the snap preview
     sk-click.py key KEY [MOD...]    # press KEY with optional modifiers
                                      e.g. sk-click.py key a ctrl shift
     sk-click.py combo MOD+KEY       # shorthand: sk-click.py combo ctrl+a
@@ -186,8 +188,15 @@ def click_at(ptr, x, y, button=None):
     ptr.syn()
 
 
-def drag(ptr, x1, y1, x2, y2, ms=400, steps=20):
-    """Press BTN_LEFT at (x1, y1), move to (x2, y2) in `steps` steps over `ms` milliseconds, release."""
+def drag(ptr, x1, y1, x2, y2, ms=400, steps=20, dwell_ms=0):
+    """Press BTN_LEFT at (x1, y1), move to (x2, y2) in `steps` steps over `ms` milliseconds, release.
+
+    BL5321: `dwell_ms` holds the button down at (x2, y2) for that many milliseconds before the
+    release. The snap preview only draws while the pointer is inside an edge zone, and with a
+    uniform 20-step move the pointer is in the 32 px zone for just the last step (~ms/20): a grab
+    scheduled anywhere else misses it. Dwelling at the endpoint keeps the preview up for a whole
+    capture window instead of a 130 ms sliver.
+    """
     move_to(ptr, x1, y1)
     time.sleep(0.3)
     ptr.write(e.EV_KEY, e.BTN_LEFT, 1)
@@ -196,6 +205,8 @@ def drag(ptr, x1, y1, x2, y2, ms=400, steps=20):
     for i in range(1, steps + 1):
         move_to(ptr, round(x1 + (x2 - x1) * i / steps), round(y1 + (y2 - y1) * i / steps))
         time.sleep(ms / 1000.0 / steps)
+    if dwell_ms > 0:
+        time.sleep(dwell_ms / 1000.0)
     time.sleep(0.15)
     ptr.write(e.EV_KEY, e.BTN_LEFT, 0)
     ptr.syn()
@@ -311,7 +322,7 @@ def main():
     try:
         if cmd in _dm and len(sys.argv) == 4 and daemon_line(_dm[cmd].format(int(sys.argv[2]), int(sys.argv[3]))):
             sys.exit(0)
-        if cmd == "drag" and len(sys.argv) in (6, 7) and daemon_line("DRAG " + " ".join(sys.argv[2:])):
+        if cmd == "drag" and len(sys.argv) in (6, 7, 8) and daemon_line("DRAG " + " ".join(sys.argv[2:])):
             sys.exit(0)
     except ValueError:
         pass
@@ -423,16 +434,17 @@ def main():
                 time.sleep(0.06)
 
     elif cmd == "drag":
-        if len(sys.argv) not in (6, 7):
-            print("Usage: sk-click.py drag X1 Y1 X2 Y2 [MS]", file=sys.stderr)
+        if len(sys.argv) not in (6, 7, 8):
+            print("Usage: sk-click.py drag X1 Y1 X2 Y2 [MS] [DWELL_MS]", file=sys.stderr)
             sys.exit(1)
         x1, y1, x2, y2 = (int(v) for v in sys.argv[2:6])
-        ms = int(sys.argv[6]) if len(sys.argv) == 7 else 400
+        ms = int(sys.argv[6]) if len(sys.argv) >= 7 else 400
+        dwell = int(sys.argv[7]) if len(sys.argv) == 8 else 0
         if not HAS_EVDEV:
             print("FAIL: drag needs evdev", file=sys.stderr)
             sys.exit(1)
         with make_pointer() as ptr:
-            drag(ptr, x1, y1, x2, y2, ms)
+            drag(ptr, x1, y1, x2, y2, ms, dwell_ms=dwell)
 
     elif cmd in ("double-click", "doubleclick"):
         # the test machine 25 Nov: two separate `click` runs are ~2 s apart (device start-up), never a double-click.
@@ -567,7 +579,9 @@ def serve():
             elif cmd == "DRAG" and len(parts) >= 5:
                 x1, y1, x2, y2 = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])
                 ms = int(parts[5]) if len(parts) > 5 else 400
-                drag(ptr, x1, y1, x2, y2, ms)
+                # BL5321: optional dwell at the endpoint keeps the snap preview up across a grab
+                dwell = int(parts[6]) if len(parts) > 6 else 0
+                drag(ptr, x1, y1, x2, y2, ms, dwell_ms=dwell)
                 conn.sendall(b"OK\n")
             else:
                 conn.sendall(("ERR unknown command: {}\n".format(line)).encode())

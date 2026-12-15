@@ -2089,7 +2089,16 @@ let next_disabled = self.step == WelcomeStep::Language && !self.language_touched
             buf.fill_rounded_rect(nx - 2, ny - 2, nw + 4, nh + 4, RADIUS_SM + 2, ring_outer);
             buf.fill_rounded_rect(nx - 1, ny - 1, nw + 2, nh + 2, RADIUS_SM + 1, ring_inner);
         }
-        buf.fill_rounded_rect(nx, ny, nw, nh, RADIUS_SM, draw_nfill);
+        // BL5267: action button card uses frosted glass base with accent fill
+        // overlay, matching card-glass.md §1.1 radius and rim treatment. The
+        // accent wash sits on top of the frosted surface so the glass material
+        // remains visible through the button colour.
+        frosted_card(buf, theme, nx, ny, nw, nh);
+        if !next_disabled {
+            sankasi_toolkit::glass::blend_rounded(buf, nx, ny, nw, nh, RADIUS_LG, draw_nfill, 0.85);
+        } else {
+            sankasi_toolkit::glass::blend_rounded(buf, nx, ny, nw, nh, RADIUS_LG, draw_nfill, 0.40);
+        }
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
             font.role_scale(), |headline| {
                 let nlw = headline.measure(nl);
@@ -2734,7 +2743,7 @@ let next_disabled = self.step == WelcomeStep::Language && !self.language_touched
                     draw_check(&mut r, cx0, 131, [255, 255, 255]);
                 }
                 let (lx, lw) = (PAD, cw - 2 * PAD as u32);
-                summary_card(&mut r, lx, top, lw, (n * row_h) as u32 + 2, border, input_bg);
+                summary_card(&mut r, theme, lx, top, lw, (n * row_h) as u32 + 2);
                 // BL4450 (design: "Increase summary-text size and contrast"): the names in the secondary text colour (not the muted one), the
                 // choices in the headline role
                 let key_c = theme.token("text_secondary").unwrap_or(fg);
@@ -2801,10 +2810,23 @@ let next_disabled = self.step == WelcomeStep::Language && !self.language_touched
 
     #[allow(clippy::too_many_arguments)]
     fn card(&self, r: &mut Renderer, it: &Item, selected: bool, hovered: bool, focused: bool, theme: &Theme, accent: [u8; 3], surface: [u8; 3], border: [u8; 3], selected_bg: [u8; 3], input_bg: [u8; 3]) {
-        let _ = theme;
-        let edge = if selected { accent } else if focused && self.has_focus_ring() { accent } else { border };
-        let fill = if selected { selected_bg } else if hovered { input_bg } else { surface };
-        round_box(r, it.x, it.y, it.w, it.h, RADIUS_MD, fill, edge);
+        // BL5267: frosted glass card with 12 px radius per card-glass.md §1.1.
+        // Selected/hovered states overlay a tinted wash on top of the frosted
+        // base so the glass material remains visible through state changes.
+        frosted_card(r, theme, it.x, it.y, it.w, it.h);
+        if selected {
+            sankasi_toolkit::glass::blend_rounded(r, it.x, it.y, it.w, it.h, RADIUS_LG, selected_bg, 0.35);
+        } else if hovered {
+            sankasi_toolkit::glass::blend_rounded(r, it.x, it.y, it.w, it.h, RADIUS_LG, input_bg, 0.25);
+        }
+        // Focus ring drawn outside the frosted card for keyboard navigation.
+        if focused && self.has_focus_ring() {
+            let ring_outer = theme.token("focus_ring_outer").unwrap_or([255, 255, 255]);
+            let ring_inner = theme.token("focus_ring_inner").unwrap_or([10, 24, 40]);
+            r.fill_rounded_rect(it.x - 2, it.y - 2, it.w + 4, it.h + 4, RADIUS_LG + 2, ring_outer);
+            r.fill_rounded_rect(it.x - 1, it.y - 1, it.w + 2, it.h + 2, RADIUS_LG + 1, ring_inner);
+        }
+        let _ = (surface, border, accent);
     }
 
     /// BL426: Write desktop.json with the choices, in DesktopConfig format, so Settings shows what was picked.
@@ -3129,6 +3151,24 @@ pub fn done_marker_path_for_test() -> String {
 /// BL682: role-based corner radii (look-and-feel §Spacing): controls `sm` 6 px, cards `md` 10 px, the panel `lg` 16 px.
 pub const RADIUS_SM: u32 = 6;
 pub const RADIUS_MD: u32 = 10;
+/// BL5267: frosted glass cards use 12 px radius per card-glass.md §1.1.
+pub const RADIUS_LG: u32 = 12;
+
+/// BL5267: frosted glass card with 12 px radius, tint fill at alpha, soft
+/// shadow beneath, and a luminous rim. Replaces opaque round_box for feature
+/// showcase cards, setup step cards, and action button cards. The tint alpha
+/// is tuned so text_primary achieves ≥ 4.5:1 contrast through the card surface.
+fn frosted_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
+    let tint = sankasi_toolkit::window_focus::glass_tint(theme, 0.42)
+        .unwrap_or_else(|| theme.token("surface").unwrap_or([21, 24, 29]));
+    // Soft shadow beneath the card for depth separation.
+    sankasi_toolkit::glass::soft_shadow(buf, x, y, w, h, RADIUS_LG);
+    // Frosted fill at 0.42 alpha — matches glass_panel tint for consistency.
+    sankasi_toolkit::glass::blend_rounded(buf, x, y, w, h, RADIUS_LG, tint, 0.42);
+    // Luminous rim: white at 0.18 alpha for subtle edge definition without
+    // competing with the shadow. Matches card-glass.md §1.1 rim treatment.
+    sankasi_toolkit::glass::uniform_rim(buf, x, y, w, h, RADIUS_LG, [255, 255, 255], 0.18);
+}
 
 // ---------------------------------------------------------------------------
 // BL2616: First-boot welcome screen card specification
@@ -3269,12 +3309,14 @@ fn accent_for(i: usize) -> [u8; 3] {
 /// ambient shadow (the shared soft_shadow, darkest layer 0.032 alpha), a 1 px `border`
 /// stroke and the input fill inset inside it, so the summary reads as one lifted
 /// surface instead of two flat stacked slabs (look-and-feel.md elevation rule).
-fn summary_card(r: &mut Renderer, x: i32, y: i32, w: u32, h: u32, border: [u8; 3], input_bg: [u8; 3]) {
+fn summary_card(r: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
     if w == 0 || h == 0 {
         return;
     }
-    sankasi_toolkit::glass::soft_shadow(r, x, y, w, h, RADIUS_MD);
-    round_box(r, x, y, w, h, RADIUS_MD, input_bg, border);
+    // BL5267: frosted glass card with 12 px radius per card-glass.md §1.1.
+    // Replaces opaque round_box so the Done summary reads as a distinct
+    // frosted layer consistent with all other Welcome cards.
+    frosted_card(r, theme, x, y, w, h);
 }
 
 /// A check mark centred on (cx, cy), drawn as two short thick strokes.
@@ -5453,5 +5495,77 @@ mod bl4702_tests {
             main.contains("write_face_for(state.selected_avatar, &state.full_name)"),
             "the Finish path must persist the picked avatar as a real PNG"
         );
+    }
+
+    /// BL5267: frosted glass cards with 12 px radius replace opaque round_box
+    /// fills for feature showcase, setup step, and action button cards. The
+    /// frosted_card helper uses blend_rounded + uniform_rim from the toolkit
+    /// glass module, and is called from card(), summary_card(), and the
+    /// Next/Finish button rendering path.
+    #[test]
+    fn bl5267_frosted_glass_cards_use_12px_radius_and_toolkit_glass() {
+        let src = include_str!("lib.rs");
+        // RADIUS_LG constant defined at 12 px per card-glass.md §1.1.
+        assert!(src.contains("pub const RADIUS_LG: u32 = 12"),
+            "BL5267: RADIUS_LG must be 12 px for frosted glass cards");
+        // frosted_card helper exists and uses toolkit glass primitives.
+        assert!(src.contains("fn frosted_card("),
+            "BL5267: frosted_card helper must exist");
+        assert!(src.contains("sankasi_toolkit::glass::blend_rounded") &&
+                src.contains("sankasi_toolkit::glass::uniform_rim"),
+            "BL5267: frosted_card must use blend_rounded and uniform_rim");
+        // card() helper calls frosted_card instead of opaque round_box.
+        assert!(src.contains("frosted_card(r, theme, it.x, it.y, it.w, it.h)"),
+            "BL5267: card() must call frosted_card for step content cards");
+        // summary_card calls frosted_card for Done step summary.
+        assert!(src.contains("frosted_card(r, theme, x, y, w, h)"),
+            "BL5267: summary_card must call frosted_card");
+        // Next/Finish button uses frosted_card with accent overlay.
+        assert!(src.contains("frosted_card(buf, theme, nx, ny, nw, nh)"),
+            "BL5267: Next/Finish button must use frosted_card base");
+    }
+
+    // -----------------------------------------------------------------------
+    // BL5449 (astra28/welcome-setup-cards): feature showcase, setup step, and
+    // action button regions use frosted cards per card-glass.md §3.2; action
+    // buttons use glass capsules (accent fill 0.85 α); title bar remains chrome.
+    // -----------------------------------------------------------------------
+
+    /// BL5449: action buttons use glass capsules with accent fill at 0.85 alpha.
+    #[test]
+    fn bl5449_action_buttons_use_glass_capsules_with_accent_085() {
+        let src = include_str!("lib.rs");
+        assert!(src.contains("blend_rounded(buf, nx, ny, nw, nh, RADIUS_LG, draw_nfill, 0.85)"),
+            "BL5449: action button must use accent fill at 0.85 alpha for glass capsule");
+    }
+
+    /// BL5449: each setup step content card uses frosted_card (not opaque round_box).
+    #[test]
+    fn bl5449_step_cards_use_frosted_card() {
+        let src = include_str!("lib.rs");
+        assert!(src.contains("frosted_card(r, theme, it.x, it.y, it.w, it.h)"),
+            "BL5449: step content cards must use frosted_card for glass treatment");
+    }
+
+    /// BL5449: the main Welcome panel uses glass_panel for the outer chrome container.
+    #[test]
+    fn bl5449_welcome_panel_uses_glass_panel_chrome() {
+        let src = include_str!("lib.rs");
+        assert!(src.contains("glass_panel(buf, theme, l.card_x, l.card_y, l.card_w, l.card_h)"),
+            "BL5449: Welcome panel must use glass_panel for chrome container");
+    }
+
+    /// BL5449: frosted_card uses RADIUS_LG (12 px) per card-glass.md §1.1.
+    #[test]
+    fn bl5449_frosted_card_uses_radius_12() {
+        let src = include_str!("lib.rs");
+        assert!(src.contains("pub const RADIUS_LG: u32 = 12;"),
+            "BL5449: RADIUS_LG must be 12 px for frosted glass cards");
+        let fn_start = src.find("fn frosted_card(").expect("frosted_card must exist");
+        let rest = &src[fn_start..];
+        let fn_end = rest.find("\n}").unwrap_or(rest.len());
+        let fn_body = &rest[..fn_end];
+        assert!(fn_body.contains("RADIUS_LG"),
+            "BL5449: frosted_card must use RADIUS_LG for consistent 12 px radius");
     }
 }

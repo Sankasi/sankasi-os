@@ -22,6 +22,7 @@ pub mod window_focus;
 pub mod icon_tile;
 pub mod brand;
 pub mod glass;
+pub mod solid;
 pub mod login_glass;
 pub mod elevation;
 pub mod shadow;
@@ -29,6 +30,7 @@ pub mod error_dialog;
 pub mod bl3407_dialog_enter_motion;
 pub mod ctrl_n_new_window;
 pub mod window;
+pub mod touch;
 pub mod transition;
 pub mod vibrancy;
 pub mod titlebar;
@@ -59,6 +61,8 @@ pub mod hover;
 mod bl4410_widget_tests;
 #[cfg(test)]
 mod bl4520_tests;
+#[cfg(test)]
+mod bl9791_tests;
 /// Immediate per-renderer pressed-state capture shared by native applications.
 pub mod press;
 /// Shared desktop pointer-target sizing and overlap resolution (§6).
@@ -92,5 +96,44 @@ mod bl1413_tests {
         assert_eq!(spacing::MENU_ROW, 32, "BL1413: space.menu_row must be 32 px for the app menu's rows, got {}", spacing::MENU_ROW);
         assert_eq!(spacing::ROW, 28, "space.row is the standard 28 px control row, got {}", spacing::ROW);
         assert_eq!(spacing::CARD_PAD, 12, "BL1413: space.card_pad must be 12 px for app menu left padding, got {}", spacing::CARD_PAD);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9672 (pc5audit/global-card-gutters): enforce minimum logical card gutters
+// of 12 px sides/bottom and 8 px top across all apps.
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod bl9672_tests {
+    use super::spacing;
+
+    /// BL9672: CARD_PAD (sides/bottom) must be at least 12 px.
+    #[test]
+    fn bl9672_card_pad_sides_bottom_at_least_12() {
+        assert!(
+            spacing::CARD_PAD >= 12,
+            "BL9672: CARD_PAD must be ≥ 12 px for sides/bottom gutters, got {}",
+            spacing::CARD_PAD
+        );
+    }
+
+    /// BL9672: CARD_PAD_TOP must be exactly 8 px.
+    #[test]
+    fn bl9672_card_pad_top_is_8() {
+        assert_eq!(
+            spacing::CARD_PAD_TOP, 8,
+            "BL9672: CARD_PAD_TOP must be 8 px for top gutter, got {}",
+            spacing::CARD_PAD_TOP
+        );
+    }
+
+    /// BL9672: design tokens contain both card_pad and card_pad_top entries.
+    #[test]
+    fn bl9672_tokens_define_both_gutters() {
+        let src = include_str!("../build.rs");
+        assert!(
+            src.contains("\"card_pad\"") && src.contains("\"card_pad_top\""),
+            "BL9672: build.rs must map both card_pad and card_pad_top tokens"
+        );
     }
 }

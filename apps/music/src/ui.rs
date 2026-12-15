@@ -499,8 +499,19 @@ impl MusicUi {
         let bg = sankasi_toolkit::window_focus::root(theme.bg, theme);
         let surface = tok(theme, "surface");
         fill(buf, (0, 0, w, h), bg);
-        let mut content_items = vec![];
+        // BL5443: content area (library list, album art, songs) as frosted card
+        // (radius 12 px) with 8 px gutter from sidebar and bar edges per card-glass §3.2.
         let c = content_rect(w, h);
+        let card_x = c.0 + 8;
+        let card_y = 8;
+        let card_w = (c.2 - 16).max(1) as u32;
+        let card_h = (c.3 - 16).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w, card_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w, card_h, 12, rim_colour, 0.10);
+        let mut content_items = vec![];
         match (&self.lib, self.empty()) {
             (Lib::Scanning(p), true) => self.draw_scan(buf, theme, fonts, c, *p),
             (Lib::Ready, true) => self.draw_empty(buf, theme, fonts, c, &mut content_items),
@@ -1409,11 +1420,13 @@ impl MusicUi {
         let p = if self.reduce_motion { self.queue_p.round() } else { gfx::ease_out(self.queue_p) };
         let top = bar_top - (ph as f32 * p).round() as i32;
         let panel = (0, top, w, bar_top - top);
-        // the glass: blur 18, saturation 0.95, the popover tint at 0.68 (solid with reduced transparency)
-        let popover = tk(theme, "popover", tok(theme, "surface"));
-        let alpha = if theme.reduce_transparency { 1.0 } else { 0.68 };
-        gfx::glass(buf, panel, 20.0, 18.0, 0.95, popover, alpha);
-        buf.fill_rect_alpha(20, top, (w - 40).max(0) as u32, 1, tok(theme, "border"), (0.12f32 * 255.0).round() as u8);
+        // BL5443: queue panel as frosted card (radius 12 px) with blend_rounded + uniform_rim
+        // per card-glass §3.2, replacing the old gfx::glass call.
+        let q_tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let q_tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, 12, q_tint, q_tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, 12, rim_colour, 0.10);
         self.hits.shadow(panel);
         // content is laid out as if the panel were fully up and slid down by what is not shown
         let shift = ph - (bar_top - top);
@@ -1456,7 +1469,8 @@ impl MusicUi {
             let ox = swipe;
             let moved = (r.0 + ox, r.1, r.2, r.3);
             if swipe > 0 {
-                rrect(buf, moved, 6.0, mix(popover, tok(theme, "surface"), 0.5));
+                let swipe_bg = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+                rrect(buf, moved, 6.0, mix(swipe_bg, tok(theme, "surface"), 0.5));
             }
             if current == Some(i) {
                 rrect(buf, moved, 6.0, tok(theme, "selected"));

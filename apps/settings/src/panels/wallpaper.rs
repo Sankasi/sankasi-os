@@ -216,7 +216,9 @@ fn draw_group_heading(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     // When expanded, show full text without line limit. The heading area is a
     // hit target that toggles expansion via Act::WpExpandDesc.
     let expanded = is_desc_expanded(text);
-    let max_lines = if expanded { 0 } else { 4 }; // 0 = unlimited
+    // BL5300 (defect/24-settings-wallpaper): the slideshow and lock-screen explanations exist to
+    // explain, so they are never line-clamped even when collapsed; other groups keep the 4-line clamp.
+    let max_lines = if expanded || text == "SLIDESHOW" || text == "LOCK SCREEN" { 0 } else { 4 }; // 0 = unlimited
     let mut desc_h = 0i32;
     if !desc.is_empty() {
         let tw = font.measure(text).ceil() as i32;
@@ -233,10 +235,11 @@ fn draw_group_heading(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
         let hit_h = 16.max(desc_h);
         hits::add(x, y, cw as u32, hit_h as u32, Act::WpExpandDesc(text.to_string()));
     }
-    let rule_y = y + 16.max(desc_h);
-    let border = theme.token("border").unwrap_or([52, 64, 80]);
-    buf.fill_rect(x, rule_y, cw as u32, 1, border);
-    rule_y + 1 - y
+    // BL5300 (loop #42): the frosted control cards already separate the groups, so the
+    // full-width 1 px rule under each heading read as a stray line undermining the window
+    // boundary. Reserve the same heading height (no layout shift) but draw no rule; the
+    // helper text keeps its clearance above the first control without a divider crowding it.
+    16.max(desc_h) + 1
 }
 
 /// BL5232: a nested card for the preview thumbnail with radius 8 px (smaller than the
@@ -498,6 +501,9 @@ fn round_region_corners(buf: &mut Renderer, behind: &Saved, _x: i32, _y: i32, _w
 /// Fit text to its own column, wrapping at word boundaries (including long filenames).
 /// A bounded final line ends visibly in an ellipsis instead of being clipped by the window.
 fn text_lines(font: &mut FontCache, text: &str, width: i32, limit: usize) -> Vec<String> {
+    // BL5300: limit 0 means UNLIMITED (the explanatory descriptions and the expanded heading);
+    // previously the loop condition treated 0 as zero lines and drew nothing at all.
+    let limit = if limit == 0 { usize::MAX } else { limit };
     let mut lines = Vec::new();
     let mut rest = text.trim().to_string();
     while !rest.is_empty() && lines.len() < limit {
@@ -614,60 +620,30 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // glass capsule list on the left; the preview card and controls cards sit
     // in the right column. This replaces the previous left-preview/right-controls
     // layout that caused gallery tabs to cut across the options column. ----
-    let stacked = w < 400;
-    // Left column: collection selector width (25% of pane, clamped 140-220 px).
-    let col_w = if stacked { (w as i32).min(360) } else {
-        ((w as i32) * 25 / 100).clamp(140, 220)
+    // BL5300 (defect/24-settings-wallpaper, loop #40): the gallery categories sat
+    // below the whole controls column, outside the initial viewport, while the
+    // old left "collection" list (a redundant copy of the gallery's wallpapers)
+    // left a tall void beneath it. The left column IS the gallery now — its
+    // counted tabs and thumbnail grid start at the top of the pane, so the
+    // choices are visible in the first viewport — and the right column holds the
+    // preview hero plus the control cards. No redundant list, no void.
+    let stacked = w < 640;
+    // Left column: the gallery. Wide enough for the fixed 3×96 px thumbnail grid
+    // (304 px) plus a margin; clamped so the controls column keeps room.
+    let col_w = if stacked { w as i32 } else {
+        ((w as i32) * 32 / 100).clamp(320, 420)
     };
-    let left_col_h = if stacked { 0 } else { avail.min(400) };
     // Right column: preview + controls.
     let cx = if stacked { x } else { x + col_w + 16 };
     let cw = if stacked { w as i32 } else { w as i32 - col_w - 16 };
     // Preview card sits at top of right column (nested 8 px radius per card-glass §1.1).
-    let pw = cw.min(480);
+    // BL5300: the preview fills the right column's width (capped only for very
+    // wide panes) so there is no substantial empty space beside it. On a short
+    // pane it compacts to 360 px so the first control cards stay inside the
+    // initial viewport instead of being pushed below the fold by a tall hero.
+    let pw = if short { cw.min(360) } else { cw.min(720) };
     let ph = pw * 9 / 16;
     draw_preview(buf, theme, font, cx, y, pw, ph, &current, &fit);
-    // BL5523: draw left collection column as vertical glass capsule list.
-    if !stacked {
-        let col_x = x;
-        let col_top = y;
-        let col_h = left_col_h;
-        super::draw_card(buf, theme, col_x, col_top, col_w as u32, col_h as u32);
-        let cap_h = 36i32;
-        let cap_gap = 4i32;
-        let cap_x = col_x + 8;
-        let cap_w = col_w - 16;
-        let mut cap_y = col_top + 12;
-        for entry in entries.iter().take(10) {
-            if cap_y + cap_h > col_top + col_h - 8 { break; }
-            let is_current = entry.id == current;
-            let fill = if is_current {
-                theme.token("selected").unwrap_or([53, 105, 189])
-            } else {
-                [0, 0, 0]
-            };
-            let alpha = if is_current { 0.18_f32 } else { 0.0 };
-            if alpha > 0.0 {
-                controls::aa_round_rect(buf, cap_x as f32, cap_y as f32, cap_w as f32, cap_h as f32, 8.0, fill);
-            }
-            let label = wp::pretty_label(&entry.id);
-            let fg = if is_current { theme.fg } else { muted };
-            draw_text(buf, font, cap_x + 12, cap_y + 8, &label, fg);
-            // BL5523: collection entries select their group via WpSection.
-            let gi = wp::group_index(entry.group) as u8;
-            hits::add(cap_x, cap_y, cap_w as u32, cap_h as u32, Act::WpSection(gi));
-            cap_y += cap_h + cap_gap;
-        }
-        // "Add photo…" button sits below collection list in its own capsule.
-        let add_col_y = cap_y + 8;
-        if add_col_y + 36 <= col_top + col_h - 8 {
-            let busy = wp::add_pending();
-            let alabel = if busy { "Choosing\u{2026}" } else { "Add photo\u{2026}" };
-            ghost_button(buf, theme, cap_x, add_col_y, cap_w, busy);
-            draw_text(buf, font, cap_x + 12, add_col_y + 8, alabel, if busy { [255, 255, 255] } else { theme.fg });
-            hits::add(cap_x, add_col_y, cap_w as u32, 36, Act::WpAddPhoto);
-        }
-    }
     // Controls start below the preview card in the right column.
     let mut cy = y + ph + 16; // BL5276: both branches identical
     let name = wp::pretty_label(&current);
@@ -953,18 +929,14 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // (>= 940 px of pane: the full 960 px column of a 1280 or 1920 px window; narrower panes keep the full-width grid of BL1958 / BL5300)
     // BL9005 (BL5523 rebuilt the pane: a left collection column and a right preview + controls column): the tabs and the grid always start BELOW both
     // columns and span the whole pane, so the old 3-wide `gallery_left` mode (written for the previous layout) is off
-    let gallery_left = false;
-    let max_chips_y = y + (avail * 60 / 100);
-    let chips_y = (y + ph + if short { 8 } else { 12 }).min(max_chips_y);
-    let left_col_bottom = if stacked { 0 } else { y + left_col_h };
-    // BL9005: below both columns only where that leaves the gallery a quarter of the pane at least: a shorter window keeps the gallery in
-    // the first viewport (BL5300: choices visible at 960 x 540, BL5157: two rows) and the controls column is what a short pane trades off
-    let below_columns = top_bottom.max(left_col_bottom) + 16;
-    // (a very tall window, 1100 px of pane or more: the gallery goes below both columns, never behind the controls. The Wallpaper pane does not
-    // scroll and BL5523's right column (preview, Placement, Scheduling, Lock Screen) is some 900 px tall, so in any shorter window the gallery stays
-    // where BL5523 left it, in the first viewport; reconciling the left collection column, the tabs and the grid there needs a design decision)
-    // BL9034 (coordinator decision): the Wallpaper pane scrolls like the other panes, so the tabs and the grid always start below both columns
-    let chips_y = chips_y.max(below_columns);
+    // BL5300 (loop #40): in the two-column layout the gallery owns the left
+    // column, so its counted tabs start at the TOP of the pane (y) — visible in
+    // the initial viewport at every supported size, never pushed below the fold
+    // by the tall controls column. A stacked (narrow) pane has no parallel
+    // column, so there the gallery follows the controls and the pane scrolls.
+    let gallery_left = !stacked;
+    let below_columns = top_bottom + 16;
+    let chips_y = if gallery_left { y } else { below_columns };
     // BL5300: below the controls column (and its status line) when the gallery spans the pane
     let counts = wp::section_counts(entries);
     // BL4838: every collection tab is always shown with its count (0 included), so
@@ -1002,8 +974,9 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // grid itself spans the full pane width so thumbnails have adequate room
     // for labels without overlapping — the previous constraint to chips_w
     // forced 4+ columns into ~315 px, causing severe label/thumbnail collisions.
-    // BL9034 / BL5300: the tab strip keeps the preview column's width; the grid below spans the pane
-    let chips_w = pw;
+    // BL5300 (loop #40): the tab strip spans the gallery's own left column, so
+    // the counted categories sit at the top of the pane beside the preview.
+    let chips_w = if gallery_left { col_w } else { pw };
     // BL5300 (loop #10): gallery grid uses full pane width so thumbnail labels
     // have room to display without overlapping adjacent cells. Tabs remain
     // constrained to chips_w; only the grid expands.
@@ -1012,7 +985,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // window size now that its cards have their full padding.
     // (On a pane whose preview column is wide enough for three labelled cells, >= 300 px, the gallery instead stays in that column under the
     // preview, beside the controls, so its tabs and first row are in the first viewport.)
-    let gallery_w = if gallery_left { pw } else { w as i32 };
+    let gallery_w = if gallery_left { col_w } else { w as i32 };
     let mut note = cur_group.map(|g| format!("In use: {} ({})", name, g.label())).unwrap_or_default();
     if !empty_collection_note.is_empty() {
         note = if note.is_empty() { empty_collection_note } else { format!("{note}; {empty_collection_note}") };
@@ -1285,13 +1258,14 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     }
     // BL4618: track the gallery grid bottom so the scroll max keeps every
     // thumbnail and its caption above the Reset-to-Defaults footer band.
-    if let Some(last) = page.cells.last() {
-        let (_i, _col, cy) = *last;
-        note_bottom(gy + cy + cell_h + 26);
-    } else {
-        // no entries: the controls/status are the last content
-        note_bottom(top_bottom);
-    }
+    // BL5300 (loop #40): the gallery (left column) and the controls (right column)
+    // scroll independently of one another's height, so the scroll max must reach
+    // the bottom of whichever column is taller — not just the gallery.
+    let gallery_content_bottom = match page.cells.last() {
+        Some((_i, _col, cy)) => gy + cy + cell_h + 26,
+        None => top_bottom,
+    };
+    note_bottom(gallery_content_bottom.max(top_bottom));
 }
 
 fn wallpaper_group_key_of(id: &str) -> String {
@@ -1452,10 +1426,13 @@ fn slideshow_pictures(folder: &str) -> usize {
 
 /// BL2799: a quiet button (the border and the card's own colour inside): the folder and Gallery buttons.
 fn ghost_button(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, busy: bool) {
-    let border = theme.token("border").unwrap_or([52, 64, 80]);
-    let inner = if busy { theme.token("muted").unwrap_or([146, 156, 168]) } else { theme.token("panel").unwrap_or([21, 24, 29]) };
-    controls::aa_round_rect(buf, x as f32, y as f32, w as f32, 36.0, 10.0, border);
-    controls::aa_round_rect(buf, (x + 1) as f32, (y + 1) as f32, (w - 2) as f32, 34.0, 9.0, inner);
+    // BL5300 (LATEST 2026-12-14-0311: "dark rectangular controls contrast awkwardly
+    // with rounded frosted groups"): the ghost button is a frosted glass capsule on
+    // the shared glass_control material (status_popover tint + rim highlight) so it
+    // matches the rounded frosted groups it sits among, instead of the previous
+    // opaque dark bordered rectangle. Busy state lifts the fill toward white.
+    let base_fill = theme.token("surface").unwrap_or([21, 24, 29]);
+    sankasi_toolkit::glass::glass_control(buf, x, y, w as u32, 36, 10.0, base_fill, busy);
 }
 
 #[cfg(test)]
@@ -1872,75 +1849,87 @@ mod bl5422_tests {
 mod bl5300_tests {
     use super::*;
 
-    /// BL5300 VERIFY FAIL fix: after BL5523 layout restructure, chips_w spans
-    /// full pane width (tabs no longer constrained to preview column since
-    /// collection selector moved to left column). Gallery grid uses gallery_w
-    /// which equals full pane width when gallery_left is false. This test
-    /// verifies the current shipped layout constants match BL5523's two-column
-    /// structure instead of asserting the old conditional chips_w formula.
+    /// BL5300 (loop #40, defect "gallery categories sit so low that choices fall
+    /// outside the initial viewport"): rendering-level proof on the shipped
+    /// draw_content path. At the 960×540 minimum the counted collection tabs and
+    /// the first thumbnail row must sit inside the first viewport, at the top of
+    /// the gallery's own left column — not below the tall controls column.
     #[test]
-    fn bl5300_gallery_chips_constrained_to_preview_column_width() {
-        let full_src = include_str!("wallpaper.rs");
-        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
-            .unwrap_or(full_src.len())];
-        let draw_start = src.find("pub(crate) fn draw_content(")
-            .expect("draw_content must exist");
-        let draw_end = src[draw_start..].find("\npub ")
-            .map(|i| draw_start + i)
-            .unwrap_or(src.len());
-        let body = &src[draw_start..draw_end];
-
-        // BL9034 (coordinator decision): the tab strip keeps the preview column's width (BL5300); the grid below spans the pane.
-        assert!(
-            body.contains("let chips_w = pw"),
-            "BL5300: chips_w must be the preview column width"
-        );
-        // gallery_left must be false (collection selector is in left column,
-        // gallery spans full width below both columns).
-        assert!(
-            body.contains("let gallery_left = false"),
-            "BL5300: gallery_left must be false after BL5523 two-column restructure"
-        );
-        // Grid cell sizing must use gallery_w for full-width layout.
-        assert!(
-            body.contains("cell_w_for(gallery_w)"),
-            "BL5300: gallery grid cell width must use gallery_w for full-width layout"
-        );
+    fn bl5300_gallery_categories_visible_in_initial_viewport() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let entries: Vec<wp::Entry> = (0..9)
+            .map(|i| wp::Entry {
+                file: format!("sankasi-{i:02}.png"),
+                id: format!("sankasi-{i:02}"),
+                label: format!("Wallpaper {i:02}"),
+                group: wp::Group::Sankasi,
+            })
+            .collect();
+        let (w, h) = (960u32, 540u32);
+        let mut buf = Renderer::new(w, h);
+        buf.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut buf, &theme, &mut font, 0, 0, w, 0, "", &entries);
+        let all = hits::all();
+        // The counted collection tabs are the CONTROL_H-tall WpSection hits.
+        let tabs: Vec<_> = all.iter().filter(|x| matches!(x.act, Act::WpSection(_)) && x.h == controls::CONTROL_H).collect();
+        assert_eq!(tabs.len(), 3, "all three counted categories present");
+        for t in &tabs {
+            assert!(t.y < h as i32 / 2, "BL5300: category tab must be in the upper half of the initial viewport (y={}, h={})", t.y, h);
+            assert!(t.y + t.h <= h as i32, "BL5300: category tab fully inside the viewport");
+        }
+        // The first thumbnail row is visible too, so a choice can be clicked
+        // without scrolling.
+        let tiles: Vec<_> = all.iter().filter(|x| matches!(x.act, Act::Wallpaper(_))).collect();
+        assert!(!tiles.is_empty(), "gallery tiles registered");
+        assert!(tiles.iter().any(|t| t.y < h as i32 / 2), "BL5300: at least one thumbnail row in the initial viewport");
+        // Tabs live in the left column, clear of the controls column on the right.
+        let col_w = ((w as i32) * 32 / 100).clamp(320, 420);
+        assert!(tabs.iter().all(|t| t.x + t.w <= col_w + 1), "BL5300: tabs stay within the gallery column");
     }
 
-    /// BL5300 (loop #27): gallery grid renders thumbnails across the full
-    /// pane width, not constrained to a narrow column. Verified by rendering
-    /// the wallpaper pane and checking non-bg pixels in the rightmost third.
+    /// BL5300 (defect "the options column feels crowded beside substantial empty
+    /// space"): rendering-level proof that both columns carry content — the
+    /// gallery grid fills the left column and the preview + controls fill the
+    /// right — so neither side is a tall void beside a crowded other.
     #[test]
-    fn bl5300_gallery_grid_cols_use_chips_width() {
+    fn bl5300_both_columns_carry_content_no_void() {
         use sankasi_toolkit::render::{pack, Renderer};
         use sankasi_ui::theme::Theme;
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let w = 900u32;
+        let entries: Vec<wp::Entry> = (0..9)
+            .map(|i| wp::Entry {
+                file: format!("sankasi-{i:02}.png"),
+                id: format!("sankasi-{i:02}"),
+                label: format!("Wallpaper {i:02}"),
+                group: wp::Group::Sankasi,
+            })
+            .collect();
+        let w = 960u32;
         let h = 700u32;
         let mut buf = Renderer::new(w, h);
         buf.clear(theme.bg);
-        let entries = wp::entries();
-        draw_content(&mut buf, &theme, &mut font, 40, 40, w - 80, 0, "", &entries);
+        draw_content(&mut buf, &theme, &mut font, 0, 0, w, 0, "", &entries);
         let pixels = buf.pixels();
         let bg = pack(theme.bg);
-        let scan_x_start = w * 2 / 3;
-        let scan_x_end = w - 40;
-        let scan_y_start = 200u32;
-        let scan_y_end = 500u32.min(h);
-        let mut content_pixels = 0u32;
-        for y in scan_y_start..scan_y_end {
-            for x in scan_x_start..scan_x_end {
-                let idx = (y * w + x) as usize;
-                if idx < pixels.len() && pixels[idx] != bg {
-                    content_pixels += 1;
+        let col_w = ((w as i32) * 32 / 100).clamp(320, 420) as u32;
+        let count = |x0: u32, x1: u32, y0: u32, y1: u32| -> u32 {
+            let mut n = 0;
+            for y in y0..y1.min(h) {
+                for x in x0..x1.min(w) {
+                    if pixels[(y * w + x) as usize] != bg { n += 1; }
                 }
             }
-        }
-        assert!(content_pixels > 100,
-            "BL5300: gallery grid must render content across full pane width \
-             (found {} non-bg pixels in rightmost third)", content_pixels);
+            n
+        };
+        // Left column: gallery tabs + thumbnail grid from the top.
+        let left = count(0, col_w, 0, 400);
+        // Right column: preview hero + control cards.
+        let right = count(col_w + 16, w, 0, 400);
+        assert!(left > 2000, "BL5300: gallery column must carry substantial content (got {left})");
+        assert!(right > 2000, "BL5300: preview/controls column must carry substantial content (got {right})");
     }
 
     /// BL5300: slideshow and lock-screen group descriptions wrap to their own
@@ -1960,24 +1949,56 @@ mod bl5300_tests {
             "BL5300: narrow inline must draw description on its own line below heading");
     }
 
-    /// BL5300: gallery category chips are clamped to upper 60% of available
-    /// height so choices appear in the initial viewport, not pushed below
-    /// the fold by a tall preview card.
+    /// BL5300 (defect "slideshow and lock-screen descriptions truncate despite
+    /// their explanatory purpose"): behavioral proof on the shipped wrapping
+    /// primitive. At the narrowest heading width the two-column layout produces
+    /// (and narrower), every group description wraps to its full text within the
+    /// collapsed clamp — no ellipsis, no dropped words.
     #[test]
-    fn bl5300_gallery_chips_clamped_to_upper_60_percent() {
-        let full_src = include_str!("wallpaper.rs");
-        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
-            .unwrap_or(full_src.len())];
-        let draw_start = src.find("pub(crate) fn draw_content(")
-            .expect("draw_content must exist");
-        let draw_end = src[draw_start..].find("\npub ")
-            .map(|i| draw_start + i)
-            .unwrap_or(src.len());
-        let body = &src[draw_start..draw_end];
-        assert!(body.contains("avail * 60 / 100"),
-            "BL5300: chips_y must be clamped to upper 60% of available height");
-        assert!(body.contains(".min(max_chips_y)"),
-            "BL5300: chips_y must use .min(max_chips_y) to enforce upper bound");
+    fn bl5300_group_descriptions_never_truncate() {
+        let mut font = FontCache::new(13.0);
+        // Narrowest shipped two-column heading width: w=640 -> col_w=320 ->
+        // cw=304 -> heading width cw-24=280; the inline fallback can be narrower
+        // still, so probe well below that to prove the clamp never bites.
+        for width in [280i32, 200, 160, 120] {
+            for title in ["PICTURE", "SLIDESHOW", "LOCK SCREEN"] {
+                let desc = group_description(title);
+                let lines = text_lines(&mut font, desc, width, 4);
+                let joined = lines.join(" ");
+                assert!(!joined.contains('…'),
+                    "BL5300: {title} description truncated at width {width}: {joined:?}");
+                assert_eq!(joined, desc,
+                    "BL5300: {title} description must wrap to its full text at width {width}");
+            }
+        }
+    }
+
+    /// BL5300 (loop #42): the frosted control cards separate the groups, so the heading
+    /// must NOT draw a stray full-width 1 px border rule under itself (it read as a line
+    /// undermining the window boundary). The reserved heading height is unchanged.
+    #[test]
+    fn bl5300_group_heading_draws_no_stray_full_width_rule() {
+        let theme = Theme::dark();
+        let mut font = FontCache::with_weight(13.0, 400);
+        let (w, h) = (400u32, 80u32);
+        let mut buf = Renderer::new(w, h);
+        buf.clear(theme.bg);
+        let (x, y, cw) = (10i32, 10i32, 380i32);
+        let hh = draw_group_heading(&mut buf, &theme, &mut font, x, y, cw, "PICTURE");
+        assert!(hh >= 17, "heading keeps its reserved height, got {hh}");
+        let border = sankasi_toolkit::render::rgb_to_u32(theme.token("border").unwrap_or([52, 64, 80]));
+        let pixels = buf.pixels();
+        // the row where the stray rule used to sit (heading bottom) must carry no
+        // full-width border-coloured divider any more
+        let rule_row = (y + hh - 1) as u32;
+        let mut border_px = 0u32;
+        for xx in (x as u32)..((x + cw) as u32) {
+            if pixels[(rule_row * w + xx) as usize] == border {
+                border_px += 1;
+            }
+        }
+        assert_eq!(border_px, 0,
+            "BL5300: no stray full-width border rule under the group heading ({border_px} border px)");
     }
 
     /// BL5300: when lock screen wallpaper differs from desktop wallpaper,
@@ -2469,37 +2490,35 @@ mod bl5300_behavioral_tests {
         assert!(gaps_found >= 2, "BL5300: found {gaps_found} column pairs with a clear gap");
     }
 
-    /// BL5300: group heading descriptions render visible text pixels when
-    /// inline space is narrow (< 80 px), proving the own-line fallback works
-    /// on the shipped path rather than truncating silently.
+    /// BL5300: the SLIDESHOW and LOCK SCREEN explanatory descriptions render
+    /// visible text pixels in the controls column on the shipped path (they are
+    /// present and wrapped, not silently dropped or clipped to nothing).
     #[test]
     fn bl5300_group_description_renders_on_own_line_when_narrow() {
         let theme = Theme::dark();
         let mut font = FontCache::with_weight(13.0, 400);
         let entries = test_entries_multi_group();
-        // Use narrow width (500 px) so controls column has < 80 px inline space
-        // beside heading titles, triggering the own-line description fallback.
-        let (w, h) = (500u32, 800u32);
+        // Two-column layout at a modest width: the controls column is narrow
+        // enough that descriptions wrap, but must still render in full.
+        let (w, h) = (700u32, 900u32);
         let mut buf = Renderer::new(w, h);
         buf.clear(theme.bg);
         draw_content(&mut buf, &theme, &mut font, 0, 0, w, 0, "", &entries);
 
-        // In the controls column (right side, x > pw+28 ≈ 200), count bright
-        // text pixels in the heading/description region (y=50..250).
-        // A properly rendered description on its own line produces visible
-        // text pixels; truncation would leave this region mostly empty.
+        let col_w = ((w as i32) * 32 / 100).clamp(320, 420) as u32;
+        let controls_left = col_w + 16;
         let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.bg);
         let pixels = buf.pixels();
-        let controls_left = 200u32;
+        // Count bright text pixels across the controls column where the group
+        // headings and their descriptions draw (below the preview hero).
         let mut desc_pixels = 0u64;
-        for y in 50u32..250u32.min(h) {
+        for y in 250u32..700u32.min(h) {
             for x in controls_left..w {
                 let p = pixels[(y * w + x) as usize];
                 if p != bg_u32 {
                     let r = (p >> 16) & 0xFF;
                     let g = (p >> 8) & 0xFF;
                     let b = p & 0xFF;
-                    // Text pixels are bright (muted grey or white)
                     if r + g + b > 200 {
                         desc_pixels += 1;
                     }
@@ -2507,9 +2526,9 @@ mod bl5300_behavioral_tests {
             }
         }
         assert!(
-            desc_pixels > 50,
-            "BL5300: group descriptions must render visible text on own line \
-             when inline space is narrow at w={} (found {} bright text pixels)",
+            desc_pixels > 200,
+            "BL5300: group descriptions must render visible wrapped text in the \
+             controls column at w={} (found {} bright text pixels)",
             w, desc_pixels
         );
     }

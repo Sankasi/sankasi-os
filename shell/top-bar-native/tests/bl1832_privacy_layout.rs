@@ -70,7 +70,7 @@ fn bl1832_a_crowded_bar_gives_the_title_room_not_the_indicators() {
     assert!(dx + dw <= xs[0]);
     if let Some((_, tx, _, tw)) = l.elements.iter().find(|(e, ..)| matches!(e, Element::CentreTitle { .. })) {
         let title_right = tx + tw;
-        let cluster_left = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. } | Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::AppOverflow { .. })).map(|(_, x, ..)| *x).fold(f32::MAX, f32::min);
+        let cluster_left = l.elements.iter().filter(|(e, ..)| !matches!(e, Element::CentreTitle { .. } | Element::AppGrid | Element::AppIcon { .. } | Element::AppOverflow { .. })).map(|(_, x, ..)| *x).fold(f32::MAX, f32::min);
         assert!(title_right <= cluster_left, "the title ends before the right cluster begins");
     }
 }

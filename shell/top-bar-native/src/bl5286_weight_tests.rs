@@ -50,10 +50,14 @@ fn bl5286_bar_glyphs_share_one_size_box_and_ink_weight() {
         let rows: Vec<(&str, u32, u32, f32)> = PAIRS.iter().filter_map(|(v, t)| measure(v, t, scale).map(|(w, h, c)| (*v, w, h, c))).collect();
         for r in &rows { eprintln!("WEIGHT|x{scale}|{}|{}x{}|stroke {:.2} px", r.0, r.1, r.2, r.3); }
         assert!(rows.len() >= 6, "most glyphs resolve ({} of {})", rows.len(), PAIRS.len());
-        // BL9365: BAR_ICON_PX changed from 18 to 24; the longer side of every glyph is the 24 px bar box (within a pixel)
+        // BL9792 (over BL9365): every glyph is 18 px tall; wide glyphs are capped
+        // at TRAY_GLYPH_MAX_W wide, so the long side is one of those two boxes.
         for (name, w, h, _) in &rows {
-            let long = (*w).max(*h) as f32 / scale;
-            assert!((long - glyphs::BAR_ICON_PX).abs() <= 1.0, "{name} x{scale}: ink box {w}x{h} is not the 24 px box");
+            let (w, h) = (*w as f32 / scale, *h as f32 / scale);
+            assert!(
+                (h - glyphs::BAR_ICON_PX).abs() <= 1.0 || (w - glyphs::TRAY_GLYPH_MAX_W).abs() <= 1.0,
+                "{name} x{scale}: ink box {w}x{h} is neither 18 px tall nor at the width cap"
+            );
         }
         // one ink weight: the mean stroke width of every glyph is within 30 % of the median
         let mut cov: Vec<f32> = rows.iter().map(|r| r.3).collect();

@@ -47,15 +47,18 @@ pub enum Command {
     Back,
     Forward,
     Up,
+    /// BL9621: refresh the current directory listing, preserving selection by file ID.
+    Refresh,
 }
 
 impl Command {
-    pub const ALL: [Command; 33] = [
+    pub const ALL: [Command; 34] = [
         Command::Open, Command::QuickPreview, Command::NewTab, Command::SplitView, Command::Search, Command::SearchSubfolders, Command::LocationBar,
         Command::ShowHidden, Command::Rename, Command::MoveToTrash, Command::DeletePermanently, Command::Undo,
         Command::Inspector, Command::OpenTerminal, Command::AdvancedProperties, Command::Properties, Command::Preferences, Command::Copy, Command::Cut, Command::Paste,
         Command::SelectAll, Command::NewFolder, Command::Compare, Command::MakeLink, Command::AdvancedInfo, Command::DiskUsage,
         Command::LargeFiles, Command::FindDuplicates, Command::AskSankasi, Command::Extract, Command::Back, Command::Forward, Command::Up,
+        Command::Refresh,
     ];
 
     /// Stable command id (used in the config file and by assistive tech).
@@ -94,6 +97,8 @@ impl Command {
             Command::Back => "back",
             Command::Forward => "forward",
             Command::Up => "up",
+            // BL9621: refresh the current directory listing.
+            Command::Refresh => "refresh",
         }
     }
 
@@ -137,6 +142,8 @@ impl Command {
             Command::Back => "Alt+Left",
             Command::Forward => "Alt+Right",
             Command::Up => "Alt+Up",
+            // BL9621: F5 is the standard refresh shortcut across file managers.
+            Command::Refresh => "F5",
         })
     }
 }
@@ -276,6 +283,8 @@ pub fn run(cmd: Command, model: &mut FileModel, _content: &mut ContentView, tool
         Command::Back => model.go_back(),
         Command::Forward => model.go_forward(),
         Command::Up => model.go_up(),
+        // BL9621: refresh the current directory listing, preserving selection by file ID.
+        Command::Refresh => model.refresh(),
         Command::NewTab => model.new_tab(),
         Command::SplitView => model.toggle_split(),
         Command::Search => toolbar.toggle_search(),

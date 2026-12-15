@@ -20,8 +20,9 @@ fn bl1441_pointer_enter_fills_only_the_hovered_element_and_leave_clears_it() {
             let mut wifi = HighlightTransition::settled(false, t0);
             let mut volume = HighlightTransition::settled(false, t0);
             let idle = painted(&theme, wifi.frame_value(t0, false), false, scale);
-            // BL5179: status buttons rest as glass capsules, so the resting state is a quiet capsule, not an empty pixmap
-            assert!(idle.pixel((20.0 * scale) as u32, (20.0 * scale) as u32).unwrap().alpha() > 0, "the resting glass capsule is painted");
+            // BL9792 (over BL5179): the island rests flat — away from the glyph there
+            // is no fill at all; the hover wash is the only rest-adjacent chrome.
+            assert_eq!(idle.pixel((10.0 * scale) as u32, (20.0 * scale) as u32).unwrap().alpha(), 0, "no rest fill away from the glyph");
 
             wifi.retarget(true, t0, false);
             let t1 = t0 + Duration::from_secs(1);

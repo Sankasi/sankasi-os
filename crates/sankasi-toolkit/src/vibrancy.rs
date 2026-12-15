@@ -149,8 +149,14 @@ pub fn halo_alpha(argb: &[u32], w: usize, h: usize, scale: f32) -> Vec<u8> {
 
 /// BL4416: whether a window is drawn as glass: the compositor offers vibrancy (so it also has the window acrylic), and the person asked for neither
 /// Reduce transparency nor high contrast.
+/// BL5317 (defect/42-motion-window-reduced): under reduced motion, glass must
+/// be disabled so present_glass does not produce alpha-0 root pixels via the
+/// dual-render transparency extraction. Without this check, the compositor
+/// composites rear content through the transparent root regardless of what
+/// the app paints, letting toolbar controls and filenames compete with
+/// search and app labels in the launcher and any other glass window.
 pub fn glass_wanted(window_supports_vibrancy: bool, theme: &sankasi_ui::theme::Theme) -> bool {
-    window_supports_vibrancy && !theme.reduce_transparency && !theme.hc
+    window_supports_vibrancy && !theme.reduce_transparency && !theme.hc && !theme.reduce_motion
 }
 
 /// BL4416: the one glass frame for every toolkit app. `draw` paints the whole window (an app's ordinary frame function) into the buffer it is
@@ -580,5 +586,30 @@ mod bl5164_tests {
         assert!((CARD_TINT_ALPHA_LIGHT - 0.48).abs() < 0.001, "BL5164: light tint alpha must be 0.48");
         assert!((CARD_RADIUS - 12.0).abs() < 0.01, "BL5164: card radius must be 12 px");
         assert!((CARD_MIN_CONTRAST - 4.5).abs() < 0.01, "BL5164: min contrast must be 4.5:1");
+    }
+
+    /// BL5317 (defect/42-motion-window-reduced): glass_wanted must return false
+    /// under reduced motion so present_glass does not produce alpha-0 root pixels
+    /// via dual-render transparency extraction. Without this, the compositor
+    /// composites rear content through the transparent root regardless of what
+    /// the app paints, letting toolbar controls and filenames bleed through.
+    #[test]
+    fn bl5317_glass_wanted_returns_false_under_reduce_motion() {
+        let mut theme = sankasi_ui::theme::Theme::dark();
+        // With vibrancy supported and no accessibility overrides, glass is wanted.
+        theme.reduce_motion = false;
+        assert!(super::glass_wanted(true, &theme),
+            "precondition: glass_wanted must be true with vibrancy and no overrides");
+        // Under reduced motion, glass must NOT be wanted.
+        theme.reduce_motion = true;
+        assert!(!super::glass_wanted(true, &theme),
+            "BL5317 VERIFY FAIL: glass_wanted must return false under reduce_motion \
+             to prevent present_glass from producing transparent root pixels");
+        // Reduced motion must override even when reduce_transparency is false.
+        theme.reduce_transparency = false;
+        theme.hc = false;
+        assert!(!super::glass_wanted(true, &theme),
+            "BL5317 VERIFY FAIL: reduce_motion must disable glass regardless of \
+             reduce_transparency and hc settings");
     }
 }

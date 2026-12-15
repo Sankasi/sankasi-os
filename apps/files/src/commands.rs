@@ -71,18 +71,23 @@ pub enum Id {
     OpenEncryptedArchive,
     /// BL9319: upload files via overflow menu at narrow widths.
     Upload,
+    /// BL9621: refresh the current directory listing, preserving selection by file ID.
+    Refresh,
 }
 
 impl Id {
-    pub const ALL: [Id; 52] = [
+    pub const ALL: [Id; 54] = [
         Id::Open, Id::OpenWith, Id::Copy, Id::Cut, Id::Paste, Id::Rename, Id::MoveToTrash, Id::DeletePermanently, Id::Properties, Id::Preferences,
         Id::NewFolder, Id::SelectAll, Id::Undo, Id::Compress, Id::Extract, Id::ToggleStar, Id::CopyPath, Id::OpenTerminal,
         Id::EmptyTrash, Id::RenameBookmark, Id::RemoveBookmark, Id::Compare, Id::MakeLink, Id::AdvancedInfo, Id::DiskUsage,
         Id::LargeFiles, Id::FindDuplicates, Id::AskSankasi, Id::MakeOffline, Id::FreeUpSpace, Id::ExtensionAction, Id::Back, Id::Forward, Id::Up, Id::Search, Id::LocationBar, Id::ViewToggle, Id::ViewColumns, Id::ViewCycle,
         Id::SortCycle, Id::NewTab, Id::SplitView, Id::ShowHidden, Id::Inspector, Id::QuickPreview, Id::AddQuickAccess,
-        Id::RemoveQuickAccess, Id::FindSimilarImages, Id::BrowseAsRoot,
+        Id::RemoveQuickAccess, Id::FindSimilarImages, Id::BrowseAsRoot, Id::Refresh,
         // BL2106: workflow commands in the Tools menu.
         Id::CompressEncryptSend, Id::BackupFolders, Id::OpenEncryptedArchive,
+        // BL5290: the overflow menu's Upload command is part of the registry too; leaving it out
+        // made Id::ALL miss a variant and its id() unreachable from the context-menu path.
+        Id::Upload,
     ];
 
     /// The stable id (the shortcut config file and assistive tech use it).
@@ -109,6 +114,9 @@ impl Id {
             Id::FreeUpSpace => "free-up-space",
             Id::FindSimilarImages => "find-similar-images",
             Id::BrowseAsRoot => "browse-as-root",
+            // BL5290: Upload has no chord (overflow menu only), so it needs its own id arm;
+            // without it the context-menu path reached unreachable!() and killed the process.
+            Id::Upload => "upload",
             // BL2106: workflow command ids.
             Id::CompressEncryptSend => "compress-encrypt-send",
             Id::BackupFolders => "backup-folders",
@@ -151,6 +159,10 @@ impl Id {
             Id::ShowHidden => Bound::ShowHidden,
             Id::Inspector => Bound::Inspector,
             Id::QuickPreview => Bound::QuickPreview,
+            // BL5290: BL9621 wired Refresh (F5) into the shortcut table but not into bound(), so
+            // Id::Refresh had neither a chord nor an id() arm: publishing the app menu at startup
+            // (batch4::publish_app_menu -> Id::id()) hit unreachable!() and the window never mapped.
+            Id::Refresh => Bound::Refresh,
             _ => return None,
         })
     }
@@ -219,6 +231,8 @@ impl Id {
             Id::BackupFolders => "Back up folders\u{2026}",
             Id::OpenEncryptedArchive => "Open encrypted archive\u{2026}",
             Id::Upload => "Upload files",
+            // BL9621: refresh the current directory listing.
+            Id::Refresh => "Refresh",
         }
     }
 
@@ -318,6 +332,10 @@ pub fn for_context(a: ContextAction) -> Id {
  ContextAction::CreateNewFolder => Id::NewFolder,
         // BL9319: overflow menu Upload item maps to Upload command.
         ContextAction::UploadFiles => Id::Upload,
+        // BL9707 (pc5audit/files-directory-size): Calculate Size opens
+        // Properties with the recursive size worker — same command as
+        // Properties since the dispatch layer triggers the calculation.
+        ContextAction::CalculateSize => Id::Properties,
     }
 }
 

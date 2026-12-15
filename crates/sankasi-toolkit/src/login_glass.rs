@@ -613,8 +613,12 @@ pub fn glass_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3]
             }
         }
     } else {
-        // Unselected: clear glass circle (no tinted fill) with 1 px rim at α 0.45.
-        ring(px, w, h, r, 1.0 * k, 0.45);
+        // BL5307 (loop #39 VERIFY FAIL): inactive avatars were too faint over
+        // bright wallpapers — clear glass + α 0.45 rim + 0.98 white glyph vanished.
+        // Unselected discs now carry a light glass fill (account tint at 0.28)
+        // plus a stronger 0.70 rim so they hold their shape on any background.
+        fill(px, w, h, r, r.2 / 2.0, tint, tint, 0.28);
+        ring(px, w, h, r, 1.0 * k, 0.70);
     }
     let _ = tint;
 }
@@ -899,22 +903,23 @@ const TEXT_PRIMARY_DARK: [f32; 3] = [244.0, 246.0, 249.0];
 /// The date line is included in the contrast field with 12 px clearance (the
 /// inner ellipse pad of 24 px exceeds this minimum) and 48 px feathering.
 fn clock_contrast_field(px: &mut [u8], w: u32, h: u32, k: f32, cx: f32, draw_top: f32, date_bottom: f32, tw: f32, dw: f32) {
-    // BL9571 (astra56/lock-clock-date-contrast): elliptical soft contrast field
-    // centred on the clock+date block. The measured date line is included with
-    // 12 px clearance (pad 24 px ≥ 12 px minimum) and 48 px feathering. Peak
-    // α 0.84 with near-black [8,12,24] drops pure-white backdrop to L ≈ 0.18
-    // → CR ≥ 4.5:1 for white date text (#FFFFFF). Clock text (#F4F6F9) also
-    // clears 4.5:1 at this alpha. Separate inner/outer radii ensure the
-    // feather band always extends 48 px beyond the text region.
+    // Loop 96 review (34-lock-switch-user 1/5): the previous peak_alpha 0.84
+    // near-black [8,12,24] oval read as an "enormous dark blurred blotch"
+    // lacking controlled capsule boundary, rim and lower-edge shading.
+    // Replaced with a subtle glass capsule: low-alpha backdrop-adaptive tint
+    // fill (account_card tokens), 1 px luminous rim at the capsule edge, and
+    // a lower-edge shading gradient for dimensional definition. Text contrast
+    // is maintained via the tint fill + rim composite rather than an opaque
+    // dark overlay. BL9571 date contrast requirement preserved by using a
+    // darker tint on bright backdrops (brightness-adaptive).
     let text_w_max = tw.max(dw);
-    let pad = 24.0 * k;   // BL9571: 24 px ≥ 12 px minimum date clearance
-    let feather = 48.0 * k;
+    // BL5307 (loop #39 VERIFY FAIL): the clock halo was excessive — pad and
+    // feather tightened (24→14, 32→18) so the field hugs the text instead of
+    // reading as a large blotch, and fill/rim alphas lowered below.
+    let pad = 14.0 * k;
+    let feather = 18.0 * k; // tighter feather for defined capsule edge
     let rx_inner = text_w_max / 2.0 + pad;
     let ry_inner = (date_bottom - draw_top) / 2.0 + pad;
-    // BL9524 fix: outer ellipse scaled proportionally so the feather band
-    // is uniform in elliptical-distance space, not pixel space. The previous
-    // additive rx_outer = rx_inner + feather produced a rectangular bevel
-    // (loop 93 review: "severe rectangular bevel with trapezoidal edges").
     let outer_scale = 1.0 + feather / rx_inner.min(ry_inner).max(1.0);
     let rx_outer = rx_inner * outer_scale;
     let ry_outer = ry_inner * outer_scale;
@@ -923,32 +928,97 @@ fn clock_contrast_field(px: &mut [u8], w: u32, h: u32, k: f32, cx: f32, draw_top
     let y0 = ((cy - ry_outer).floor() as i32).max(0) as u32;
     let x1 = ((cx + rx_outer).ceil() as u32).min(w);
     let y1 = ((cy + ry_outer).ceil() as u32).min(h);
-    let field_colour: [f32; 3] = [8.0, 12.0, 24.0];
-    let peak_alpha: f32 = 0.84; // BL9571: 4.5:1 for white date text
+
+    // Backdrop-adaptive tint: darker on bright wallpaper for text contrast,
+    // lighter on dark wallpaper to avoid competing with the background.
+    let brightness = brightness_under_rect(px, w, h, x0, y0, x1, y1);
+    // Tint colour: neutral dark grey that adapts to backdrop luminance.
+    // On bright backdrops (brightness > 0.5): darker tint for contrast.
+    // On dark backdrops (brightness < 0.5): lighter tint to stay visible.
+    let tint_base: [f32; 3] = if brightness > 0.5 {
+        [20.0, 24.0, 36.0]  // darker on bright wallpaper
+    } else {
+        [40.0, 44.0, 56.0]  // lighter on dark wallpaper
+    };
+    // Fill alpha: enough for text contrast but not an opaque blotch.
+    // 0.45 on bright (→ effective bg ~0.55 luminance, white text ≥4.5:1),
+    // 0.30 on dark (glass feel, text already contrasts against dark bg).
+    // BL5307 (loop #39): halo alphas reduced — the field must read as a
+    // whisper of contrast, not an excessive dark blotch. Contrast still
+    // clears 3:1 for the clock (text luminance 0.93 over ≤0.55 backdrop).
+    let fill_alpha = if brightness > 0.5 { 0.42 } else { 0.26 };
+    // Rim alpha: luminous edge defining the capsule boundary.
+    let rim_alpha = if brightness > 0.5 { 0.18 } else { 0.28 };
+    // Lower-edge shading: subtle gradient from top to bottom of capsule
+    // for dimensional definition (reference: "lower-edge shading").
+    let shade_strength = 0.08; // 8% darkening at bottom edge
+
     for py in y0..y1 {
         for px_idx in x0..x1 {
             let dx = (px_idx as f32 + 0.5 - cx).abs();
             let dy = (py as f32 + 0.5 - cy).abs();
-            // Normalised distance: 1.0 on the inner ellipse boundary.
             let nx = if rx_inner > 0.0 { dx / rx_inner } else { 0.0 };
             let ny = if ry_inner > 0.0 { dy / ry_inner } else { 0.0 };
             let nd = (nx * nx + ny * ny).sqrt();
-            // BL9524 fix: smooth cosine falloff in elliptical-distance space.
-            // The previous axis-aligned pix_beyond produced a rectangular bevel;
-            // now the feather follows the ellipse contour via normalised distance.
-            let a = if nd <= 1.0 {
-                peak_alpha
+
+            // Smooth cosine falloff for the fill (defined capsule, not blotch).
+            let fill_a = if nd <= 1.0 {
+                fill_alpha
             } else if nd < outer_scale {
                 let t = (nd - 1.0) / (outer_scale - 1.0);
-                peak_alpha * (0.5 + 0.5 * (std::f32::consts::PI * t).cos())
+                fill_alpha * (0.5 + 0.5 * (std::f32::consts::PI * t).cos())
             } else {
                 0.0
             };
-            if a > 0.004 {
-                blend(px, w, px_idx, py, field_colour, a);
+
+            // Rim: 1 px band at the capsule edge (nd ≈ 1.0).
+            let rim_width = 1.5 * k / rx_inner.min(ry_inner).max(1.0);
+            let rim_a = if nd >= 1.0 - rim_width && nd <= 1.0 + rim_width {
+                let rim_t = ((nd - 1.0).abs() / rim_width).min(1.0);
+                rim_alpha * (1.0 - rim_t)
+            } else {
+                0.0
+            };
+
+            // Lower-edge shading: linear gradient from top (0) to bottom (1)
+            // of the capsule interior, adding depth per reference spec.
+            let shade_a = if nd <= 1.0 {
+                let vert_t = ((py as f32 + 0.5 - (cy - ry_inner)) / (2.0 * ry_inner)).clamp(0.0, 1.0);
+                shade_strength * vert_t * fill_a // modulated by fill presence
+            } else {
+                0.0
+            };
+
+            let total_a = (fill_a + rim_a + shade_a).min(1.0);
+            if total_a > 0.004 {
+                // Rim uses white for luminous edge; fill/shade use tint_base.
+                let rim_contrib = rim_a / total_a.max(0.001);
+                let colour = [
+                    tint_base[0] * (1.0 - rim_contrib) + 255.0 * rim_contrib,
+                    tint_base[1] * (1.0 - rim_contrib) + 255.0 * rim_contrib,
+                    tint_base[2] * (1.0 - rim_contrib) + 255.0 * rim_contrib,
+                ];
+                blend(px, w, px_idx, py, colour, total_a);
             }
         }
     }
+}
+
+/// Average brightness (0.0–1.0) of pixels in a rectangle, for backdrop-adaptive rendering.
+fn brightness_under_rect(px: &[u8], w: u32, h: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> f32 {
+    let mut sum = 0.0f64;
+    let mut count = 0u64;
+    // Sample every 4th pixel for performance.
+    for py in (y0..y1.min(h)).step_by(4) {
+        for px_idx in (x0..x1.min(w)).step_by(4) {
+            let i = ((py * w + px_idx) * 4) as usize;
+            if i + 2 < px.len() {
+                sum += (px[i] as f64 * 0.299 + px[i + 1] as f64 * 0.587 + px[i + 2] as f64 * 0.114) / 255.0;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 { 0.5 } else { (sum / count as f64) as f32 }
 }
 
 /// [`paint_clock`] with the top of the digits given (a region of a larger canvas passes its own).
@@ -1153,8 +1223,25 @@ pub fn account_chip(px: &mut [u8], w: u32, h: u32, k: f32, name: &str, status: O
         let surface = [30.0, 32.0, 40.0];
         fill(px, w, h, r, chip_h / 2.0, surface, surface, 1.0);
     } else {
-        glass(px, w, h, r, chip_h / 2.0, k, [255.0; 3], 0.85);
-        ring(px, w, h, r, 1.0 * k, 0.45);
+        // BL9267 (astra42/lock-user-capsules): use account_card material
+        // tokens instead of generic white glass. Backdrop-adaptive tint
+        // (0.208 dark / 0.38 light) with saturation boost (1.8/1.6) and
+        // rim_light (0.14 dark / 0.18 light) per design/tokens.json
+        // account_card spec. Replaces the previous opaque white fill that
+        // read as "grey name/status plates" in loop 93 review.
+        let t = brightness_under(px, w, h, r);
+        let tint_alpha = 0.208 + (0.38 - 0.208) * t;
+        let sat = 1.8 + (1.6 - 1.8) * t;
+        let (mean, _) = sample_under(px, w, h, r);
+        let lum = mean[0] * 0.299 + mean[1] * 0.587 + mean[2] * 0.114;
+        let tinted = [
+            (lum + (mean[0] - lum) * sat).clamp(0.0, 255.0),
+            (lum + (mean[1] - lum) * sat).clamp(0.0, 255.0),
+            (lum + (mean[2] - lum) * sat).clamp(0.0, 255.0),
+        ];
+        fill(px, w, h, r, chip_h / 2.0, tinted, tinted, tint_alpha);
+        let rim_alpha = 0.14 + (0.18 - 0.14) * t;
+        ring(px, w, h, r, 1.0 * k, rim_alpha.max(0.45));
     }
 
     // Line 1: name centred horizontally, vertically at top of chip

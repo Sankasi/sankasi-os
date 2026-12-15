@@ -84,6 +84,9 @@ mod hang;
 mod icon_theme;
 mod ime;
 mod input;
+mod trackpad_gestures;
+mod touchpad_raw;
+mod kinetic_scroll;
 mod vt;
 // BL1867: the bin's own copy, not `sankasi_compositor::ipc_channel`: the first path into the lib from this bin linked the lib's `input::or13` next to the bin's
 // own `mod input`, and its #[no_mangle] sankasi_secure_input_mode_exists was then defined twice in the fat-LTO release link
@@ -112,6 +115,8 @@ mod sheaf_transition;
 mod transition_protocol;
 mod object_bridge;
 mod occlusion;
+mod bar_watchdog;
+mod airplane_key;
 mod or10;
 mod touch_gesture;
 mod frame_rates;
@@ -258,6 +263,8 @@ fn deferred_startup(theme_variant: &str) {
 
 fn run_compositor() -> Result<()> {
     let _ = std::fs::write("/tmp/bl5139-ckpt", "enter_run_compositor\n");
+    // BL9785: the airplane key is the session's (the kernel would toggle the radios behind Airplane Mode's back)
+    crate::airplane_key::take_over();
     // Row 530: honor SANKASI_SAFE_MODE / SANKASI_MINIMAL_ENGINE so the safe-fallback
     // session can start a stripped-down compositor (no effects, no shell chrome).
     // CA5: serial log marker so QEMU headless boot test can detect compositor readiness.
@@ -990,6 +997,8 @@ fn run_compositor() -> Result<()> {
     let mut log_frames_presented: u64 = 0;
     let mut first_frame_latch = startup_clock::FirstFrameLatch::new();
     let mut any_present = false;
+    // BL9778: the top bar presentation watchdog
+    let mut bar_watchdog = crate::bar_watchdog::BarWatchdog::default();
     let mut idle_seconds: u32 = 0;
     // D09: the GPU's top clock while frames animate (see gpu_power.rs)
     let mut gpu_boost = gpu_power::GpuBoost::new();
@@ -1334,6 +1343,8 @@ fn run_compositor() -> Result<()> {
             // SC7: pointer speed / tap / natural scroll and the keyboard layout apply live (Settings > Mouse, Touchpad,
             // Keyboard; Super+Space in the top bar writes the active layout to desktop.json).
             {
+                // BL9798: the trackpad gestures' switches (Settings > Trackpad)
+                trackpad_gestures::set_prefs(cfg.trackpad_gestures.clone());
                 let prefs = input::pointer_prefs(&cfg);
                 let layout = input::active_layout(&cfg);
                 if applied_input != Some((prefs, layout.clone())) {
@@ -1646,6 +1657,10 @@ fn run_compositor() -> Result<()> {
             let now = std::time::Instant::now();
             session::power_mgr::input_activity(&mut power, &mut state, now,
                 |name, on| backend_handle.set_output_dpms(name, on));
+            // BL9657 (compositor/activation-raise): drain queued _NET_ACTIVE_WINDOW
+            // requests from XWayland apps so URL-scheme activations (claude://)
+            // raise and focus the target window on the next frame.
+            wayland_socket.drain_pending_x11_activates(&mut state);
             wayland_socket.apply_output_power_requests(&mut state,
                 |name, on| backend_handle.set_output_dpms(name, on));
             power.set_inhibited(wl_inhibited || video_playing || players_playing.load(std::sync::atomic::Ordering::Relaxed), now);
@@ -2073,7 +2088,7 @@ fn run_compositor() -> Result<()> {
         // a window that takes the focus (opened or raised from the dock) takes the keys back from it
         if state.focused_window != last_focused {
             if let Some(w) = state.focused_window {
-                wayland_socket.window_took_focus(w);
+                wayland_socket.window_took_focus_in(&state, w);
             }
             last_focused = state.focused_window;
         }
@@ -2432,6 +2447,29 @@ fn run_compositor() -> Result<()> {
         *launch_socket::WORKSPACES.lock().unwrap() = (state.pane.workspaces().len(), state.pane.active_workspace());
         workspace_thumbnails::tick(&state);
 
+        // BL9805: an edit chord the menu bar asked for, typed into the focused app once the bar has given the keys back
+        {
+            let mut pending = launch_socket::PENDING_EDIT_KEY.lock().unwrap();
+            if let Some((key, asked)) = *pending {
+                let bar_has_keys = wayland_socket.ondemand_focus_id().is_some();
+                match launch_socket::EditKey::due(asked, state.last_physical_press, bar_has_keys, std::time::Instant::now()) {
+                    launch_socket::EditDue::Wait => {}
+                    launch_socket::EditDue::Drop => {
+                        *pending = None;
+                        tracing::warn!(?key, "BL9805: edit chord dropped (no person behind it, or the keys never came back)");
+                    }
+                    launch_socket::EditDue::Type => {
+                        *pending = None;
+                        drop(pending);
+                        info!(?key, "BL9805: the menu bar's edit chord typed into the focused app");
+                        backend_handle.inject_events(
+                            key.events().into_iter().map(|(keycode, pressed)| input::CollectedEvent::KeyboardKey { keycode, pressed }).collect(),
+                            &mut state,
+                        );
+                    }
+                }
+            }
+        }
         // BL373: workspace switch requested via launch socket (hub menu).
         // Consumed on the next main-loop tick so the bar doesn't need direct compositor access.
         if let Some(idx) = launch_socket::PENDING_WORKSPACE_SWITCH.lock().unwrap().take() {
@@ -2829,7 +2867,7 @@ fn run_compositor() -> Result<()> {
                     // BL185: the click that sent the request (a toast, a dock tile) gave an on-demand layer the keyboard: the window with the focus takes it back, whether the
                     // request found a window, found the one that already had the focus, or found nothing (the focus moved by none of them, so the loop's own hand-back never ran)
                     if let Some(w) = focused {
-                        wayland_socket.window_took_focus(w);
+                        wayland_socket.window_took_focus_in(&state, w);
                     }
                 }
             }
@@ -3428,6 +3466,12 @@ fn run_compositor() -> Result<()> {
             state.telemetry.frame(&display, budget, frame_start, took, std::time::Instant::now());
         }
         any_present |= presented_now.is_some();
+        // BL9778: warn when the top bar's newest picture has waited over 5 s for the screen (it froze for five minutes on PC5)
+        match bar_watchdog.observe(crate::bar_watchdog::bar_seq(&state), presented_now.is_some(), state.power_outputs_off == 0, std::time::Instant::now()) {
+            crate::bar_watchdog::Verdict::Stalled(d) => tracing::warn!(target: "compositor::bar_watchdog", waited_ms = d.as_millis() as u64, presented_frames = state.presented_frames, "BAR NOT PRESENTED: the top bar's newest picture has waited over 5 s for a frame"),
+            crate::bar_watchdog::Verdict::Recovered(d) => tracing::info!(target: "compositor::bar_watchdog", stalled_ms = d.as_millis() as u64, "bar presented again"),
+            crate::bar_watchdog::Verdict::Fine => {}
+        }
         let first_present = any_present;
         wayland_socket.send_frame_callbacks(presented_now, &occluded);
         theme_gen::callbacks_sent(&mut state.theme_gen, std::time::Instant::now());

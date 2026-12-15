@@ -133,7 +133,7 @@ fn bl1294_shaped_date_pixels_fit_their_right_cluster_hit_box() {
                     if matches!(
                         element,
                         Element::AppGrid
-                            | Element::AppMenu
+                            
                             | Element::AppIcon { .. }
                             | Element::CentreTitle { .. }
                             | Element::DateTime(_)

@@ -1143,7 +1143,8 @@ fn bl4447_the_empty_state_offers_open_file_as_a_primary_button_under_a_drag_and_
     let (l, r) = (W as i32 / 2 - 150, W as i32 / 2 + 150);
     let hint_ink = (open.1 - 26..open.1 - 10).flat_map(|y| (l..r).map(move |x| (x, y))).filter(|&(x, y)| pixel(&b, x, y) != surface).count();
     assert!(hint_ink > 150, "the drag-and-drop hint is drawn above the button: {hint_ink} px");
-    assert_eq!(crate::ui::EMPTY_HINT, "Drag a picture here, or open one from your files.");
+    // BL9683: EMPTY_HINT now shows supported-file guidance instead of drag hint.
+    assert_eq!(crate::ui::EMPTY_HINT, "Supports PNG, JPEG, BMP, GIF, WebP");
     assert!(u.click_id("open") && u.want_open, "the button opens the file chooser");
 }
 
@@ -1165,16 +1166,23 @@ fn bl4748_empty_state_tile_is_the_app_icon_orange_in_light_and_dark() {
         let mut r = Renderer::new(900, 508);
         u.draw(&mut r, &theme, &mut Fonts::new(), (900, 508));
         let (top, _bottom) = theme.icon_hue("tangerine").unwrap();
-        let tile_size = 64i32;
-        // the production layout (draw_empty): tile + 16 + heading 24 + 8 + hint 18 + 12 + button 28
-        let group_h = tile_size + 16 + 24 + 8 + 18 + 12 + 28;
-        let tile_y = (508 - group_h) / 2;
-        let tile_x = (900 - tile_size) / 2;
-        // the tile's second physical row: inside the fill (clear of the 12 px corner), above the glyph's 2 px inset
-        let got = pixel(&r, tile_x + 13, tile_y + 1);
+        // BL9755: locate the tile by scanning for its hue stops (robust to layout
+        // drift), then sample a pure-gradient corner inside the 12 px radius but
+        // clear of the glyph (which is inset 2 px and may reach the top rows).
+        let near = |p: [u8; 3], c: [u8; 3]| (0..3).all(|i| (p[i] as i32 - c[i] as i32).abs() <= 10);
+        let (mut x0, mut y0) = (i32::MAX, i32::MAX);
+        for y in 0..508i32 {
+            for x in 0..900i32 {
+                if near(pixel(&r, x, y), top) || near(pixel(&r, x, y), _bottom) {
+                    x0 = x0.min(x); y0 = y0.min(y);
+                }
+            }
+        }
+        assert!(x0 < i32::MAX, "{n}: the empty state must render a tangerine tile");
+        let got = pixel(&r, x0 + 6, y0 + 6);
         assert!(
-            bl4748_near(got, top, 12),
-            "{n}: the empty-state tile is the tangerine top stop near its top edge, got {got:?} want {top:?}"
+            bl4748_near(got, top, 18),
+            "{n}: the empty-state tile is the tangerine gradient near its top, got {got:?} want {top:?}"
         );
     }
 }
@@ -1311,4 +1319,261 @@ fn bl4985_the_copy_feedback_plate_is_rounded_with_a_check() {
     assert!(body.contains("rrect("), "BL4985: the copy plate is a rounded rect");
     assert!(!body.contains("fill_rect(x, y, size, size"),
         "BL4985: the bare square plate is gone");
+}
+
+// ── BL9683 (pc5audit/image-viewer-identity): frosted empty-state panel ───────
+
+/// BL9683: the empty state renders a frosted glass panel (not bare centred text)
+/// with a visible drop-target dashed border inside it.
+#[test]
+fn bl9683_empty_state_has_frosted_panel_with_drop_target() {
+    let mut u = ViewerUi::new(1.0);
+    let (b, t) = frame(&mut u);
+    let surface = tok(&t, "surface");
+    // The glass panel is centred in the 900×650 canvas; sample its interior
+    // for non-surface pixels proving the frosted fill was drawn.
+    let (cx, cy) = (W as i32 / 2, H as i32 / 2);
+    let mut glass_pixels = 0u32;
+    for dy in -40..40 {
+        for dx in -60..60 {
+            if pixel(&b, cx + dx, cy + dy) != surface {
+                glass_pixels += 1;
+            }
+        }
+    }
+    assert!(glass_pixels > 200, "BL9683: frosted glass panel must be visible ({glass_pixels} non-surface px)");
+
+    // Dashed border: sample the panel's top edge region for border-colour pixels.
+    let border_c = tok(&t, "border");
+    let panel_top = (H as i32 - 320) / 2;
+    let panel_left = (W as i32 - 360) / 2;
+    let mut dash_pixels = 0u32;
+    for x in panel_left..panel_left + 360 {
+        if pixel(&b, x, panel_top + 6) == border_c {
+            dash_pixels += 1;
+        }
+    }
+    assert!(dash_pixels >= 10, "BL9683: dashed drop-target border must be visible on top edge ({dash_pixels} border px)");
+}
+
+/// BL9683: the empty state shows supported-file guidance text listing formats.
+#[test]
+fn bl9683_empty_state_shows_supported_file_guidance() {
+    assert_eq!(
+        crate::ui::EMPTY_HINT,
+        "Supports PNG, JPEG, BMP, GIF, WebP",
+        "BL9683: EMPTY_HINT must list supported image formats"
+    );
+    // Verify the hint is rendered by checking for non-surface pixels in the
+    // expected text region (below the heading, above the button).
+    let mut u = ViewerUi::new(1.0);
+    let (b, t) = frame(&mut u);
+    let surface = tok(&t, "surface");
+    let open = u.hits.rect_of("open").expect("BL9683: Open Image button");
+    // The supported-file hint sits ~30 px above the button.
+    let mut hint_pixels = 0u32;
+    for y in open.1 - 40..open.1 - 20 {
+        for x in W as i32 / 2 - 120..W as i32 / 2 + 120 {
+            if pixel(&b, x, y) != surface {
+                hint_pixels += 1;
+            }
+        }
+    }
+    assert!(hint_pixels > 50, "BL9683: supported-file guidance text must be visible ({hint_pixels} px)");
+}
+
+/// BL9683: the primary action button label is "Open Image…" (not "Open File…").
+#[test]
+fn bl9683_open_button_label_is_open_image() {
+    assert_eq!(
+        crate::ui::OPEN_FILE,
+        "Open Image\u{2026}",
+        "BL9683: button label must say 'Open Image…'"
+    );
+    // Verify the button is still clickable and triggers the file chooser.
+    let mut u = ViewerUi::new(1.0);
+    frame(&mut u);
+    assert!(u.click_id("open"), "BL9683: Open Image button must be clickable");
+    assert!(u.want_open, "BL9683: clicking Open Image must request the file portal");
+}
+
+/// BL9683: the drop CTA ("Drop an image here") is rendered between the heading
+/// and the supported-file guidance.
+#[test]
+fn bl9683_drop_cta_is_rendered() {
+    assert_eq!(crate::ui::DROP_CTA, "Drop an image here");
+    // Source-level verification that draw_empty references DROP_CTA.
+    let src = include_str!("ui.rs");
+    assert!(
+        src.contains("DROP_CTA"),
+        "BL9683: draw_empty must render the DROP_CTA text"
+    );
+}
+
+/// BL9683: unsupported files still produce a readable inline explanation via
+/// draw_unsupported (unchanged path, verified not regressed by empty-state rewrite).
+#[test]
+fn bl9683_unsupported_files_show_readable_explanation() {
+    let mut u = ViewerUi::new(1.0);
+    // Simulate opening an unsupported file.
+    u.load = Load::Unsupported("tiff".into());
+    let (b, t) = frame(&mut u);
+    let surface = tok(&t, "surface");
+    // The unsupported state draws a warning icon + heading + body text.
+    // Verify non-surface content exists in the centre of the canvas.
+    let (cx, cy) = (W as i32 / 2, H as i32 / 2);
+    let mut content_pixels = 0u32;
+    for dy in -60..60 {
+        for dx in -100..100 {
+            if pixel(&b, cx + dx, cy + dy) != surface {
+                content_pixels += 1;
+            }
+        }
+    }
+    assert!(content_pixels > 200, "BL9683: unsupported state must render visible content ({content_pixels} px)");
+    // Verify the "Choose another file" action button is present.
+    assert!(u.hits.rect_of("open").is_some(), "BL9683: unsupported state must offer a way out");
+}
+
+/// BL5264: image viewport uses window_canvas (+0.000 lift) instead of root surface.
+#[test]
+fn bl5264_viewport_uses_window_canvas_not_root_surface() {
+    let src = include_str!("ui.rs");
+    assert!(src.contains("window_focus::canvas(tok(theme, \"surface\"), theme)"),
+        "BL5264: viewport must use window_focus::canvas for stable +0.000 lift");
+    // Verify the old root() call is no longer used for the viewport fill.
+    assert!(!src.contains("window_focus::root(tok(theme, \"surface\"), theme)"),
+        "BL5264: viewport must NOT use window_focus::root (was replaced by canvas)");
+}
+
+/// BL5264: info panel renders as a frosted card with radius 12 px and 8 px gutter.
+#[test]
+fn bl5264_info_panel_renders_frosted_card_with_8px_gutter() {
+    let src = include_str!("ui.rs");
+    assert!(src.contains("blend_rounded(buf, panel_x, panel_y, panel_w, panel_h, 12,"),
+        "BL5264: info panel must use blend_rounded with radius 12");
+    assert!(src.contains("uniform_rim(buf, panel_x, panel_y, panel_w, panel_h, 12,"),
+        "BL5264: info panel must have uniform_rim with radius 12");
+    // Verify 8 px gutter from viewport edge (panel_x = cw + 8)
+    assert!(src.contains("let panel_x = cw + 8;"),
+        "BL5264: info panel must have 8 px gutter from viewport");
+    assert!(src.contains("let panel_y = 8;"),
+        "BL5264: info panel must have 8 px top gutter");
+}
+
+// BL5550 (astra29/image-viewer-info): info panel uses frosted card material with
+// radius 12 px and 8 px gutter from viewport; metadata labels use text_secondary
+// for ≥ 4.5:1 contrast on glass; image viewport remains unfrosted canvas. Source
+// assertions verify the shipped code patterns.
+
+/// BL5550: draw_panel renders info panel as frosted card with blend_rounded at radius 12.
+#[test]
+fn bl5550_info_panel_uses_frosted_card_radius_12() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_panel(&mut self").expect("draw_panel must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("blend_rounded(buf, panel_x, panel_y, panel_w, panel_h, 12,"),
+        "BL5550: draw_panel must call blend_rounded with radius 12 for frosted card");
+    assert!(fn_body.contains("uniform_rim(buf, panel_x, panel_y, panel_w, panel_h, 12,"),
+        "BL5550: draw_panel must call uniform_rim with radius 12 for glass highlight");
+}
+
+/// BL5550: info panel has 8 px gutter from viewport edge per card-glass §3.2.
+#[test]
+fn bl5550_info_panel_has_8px_gutter() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_panel(&mut self").expect("draw_panel must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("let panel_x = cw + 8"),
+        "BL5550: info panel must have 8 px gutter from viewport right edge");
+    assert!(fn_body.contains("let panel_y = 8"),
+        "BL5550: info panel must have 8 px top gutter");
+}
+
+/// BL5550: metadata labels use text_secondary for ≥ 4.5:1 contrast on glass.
+/// Missing-value fallback still uses text_muted which is acceptable for placeholder "-".
+#[test]
+fn bl5550_metadata_labels_use_text_secondary_for_contrast() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn draw_panel(&mut self").expect("draw_panel must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    // The label line must use text_secondary for contrast on the frosted card.
+    assert!(fn_body.contains("label, tok(theme, \"text_secondary\")"),
+        "BL5550: metadata labels must use text_secondary for ≥ 4.5:1 contrast on frosted glass");
+    // Verify the comment documenting the contrast fix is present.
+    assert!(fn_body.contains("≥ 4.5:1 contrast on the frosted glass card"),
+        "BL5550: contrast fix comment must document the rationale");
+}
+
+// ── BL9755: the empty-state icon reads as an image viewer and matches the launcher identity ──
+
+/// BL9755 (pc5audit/image-viewer-icon): the empty state's glass tile carries the
+/// "image" glyph — framed rect + sun + mountains, the same artwork as the
+/// launcher's sankasi-image-viewer icon — on the tangerine tile, not a generic
+/// white folder. Verified through the production painter on a rendered frame:
+/// the tile's pixels match an icon_tile render of the image glyph and differ
+/// from a folder glyph.
+#[test]
+fn bl9755_empty_state_icon_is_the_image_glyph_matching_the_launcher_identity() {
+    // the icon theme ships the image glyph (the launcher identity's artwork)…
+    let mut icons = sankasi_toolkit::icons::IconCache::new();
+    assert!(icons.get("image", 60, [255, 255, 255]).is_some(),
+        "BL9755: the icon theme must provide the image glyph the empty state renders");
+    // …alongside the folder glyph, so the comparison below is meaningful.
+    assert!(icons.get("folder", 60, [255, 255, 255]).is_some());
+
+    let theme = Theme::dark();
+    let mut u = ViewerUi::new(1.0);
+    let mut r = Renderer::new(900, 508);
+    u.draw(&mut r, &theme, &mut Fonts::new(), (900, 508));
+
+    // Locate the tangerine tile in the rendered frame: the tile's gradient spans
+    // the hue's top→bottom stops, so pixels near either stop bound the tile.
+    let (top, bottom) = theme.icon_hue("tangerine").unwrap();
+    let near = |p: [u8; 3], c: [u8; 3]| (0..3).all(|i| (p[i] as i32 - c[i] as i32).abs() <= 10);
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, -1, -1);
+    for y in 0..508 as i32 {
+        for x in 0..900 as i32 {
+            let p = pixel(&r, x, y);
+            if near(p, top) || near(p, bottom) {
+                x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y);
+            }
+        }
+    }
+    assert!(x1 >= 0, "BL9755: the empty state must render a tangerine tile");
+    // The tile is a 64 px slot with a 12 px radius; anti-aliasing widens the bbox by ≤ 1 px per side.
+    let (tw, th) = (x1 - x0 + 1, y1 - y0 + 1);
+    assert!((62..=66).contains(&tw) && (62..=66).contains(&th),
+        "BL9755: the tangerine region is one 64 px tile, got {tw}x{th} at ({x0},{y0})");
+
+    // The tile's inner pixels equal a production render of the IMAGE glyph tile…
+    let image_tile = sankasi_toolkit::icon_tile::IconTile::new("tangerine", "image", 64, 12.0);
+    let mut ref_image = Renderer::new(64, 64);
+    assert!(sankasi_toolkit::icon_tile::icon_tile(&mut ref_image, &theme, &mut icons, &image_tile, 0, 0, sankasi_toolkit::icon_tile::TileState::Rest));
+    // …and differ from the same tile with a folder glyph (the audit's complaint).
+    let mut ref_folder = Renderer::new(64, 64);
+    let folder_tile = sankasi_toolkit::icon_tile::IconTile::new("tangerine", "folder", 64, 12.0);
+    assert!(sankasi_toolkit::icon_tile::icon_tile(&mut ref_folder, &theme, &mut icons, &folder_tile, 0, 0, sankasi_toolkit::icon_tile::TileState::Rest));
+
+    let mut matched_image = 0u32;
+    let mut matched_image = 0u32;
+    let mut differs_from_folder = 0u32;
+    for y in 8..56 {
+        for x in 8..56 {
+            let got = pixel(&r, x0 + x, y0 + y);
+            if got == pixel(&ref_image, x, y) { matched_image += 1; }
+            if got != pixel(&ref_folder, x, y) { differs_from_folder += 1; }
+        }
+    }
+    let total = 48 * 48;
+    assert!(matched_image as usize * 20 > total,
+        "BL9755: the empty-state tile renders the image glyph, {matched_image}/{total} inner pixels match");
+    assert!(differs_from_folder as usize * 2 > total,
+        "BL9755: the empty-state tile is not the folder glyph, only {differs_from_folder}/{total} pixels differ");
 }

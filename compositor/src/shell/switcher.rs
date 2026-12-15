@@ -30,6 +30,19 @@ const COMPACT: Metrics = Metrics { card_w: 232, card_h: 196, gap: 12, pad: 20, p
 fn metrics(logical_h: u32) -> Metrics {
     if logical_h >= 700 { BIG } else { COMPACT }
 }
+/// BL5613: a single window does not need the big 328x224 composition — one item uses
+/// the compact card so the panel is not oversized for what it shows.
+fn metrics_for(logical_h: u32, n: usize) -> Metrics {
+    if n == 1 {
+        // BL5613: one item does not need the full panel padding — halve it so the
+        // composition hugs the single tile instead of feeling oversized. Card size
+        // (and thus label size) is unchanged.
+        let m = metrics(logical_h);
+        Metrics { pad: m.pad / 2, pad_y: m.pad_y / 2, ..m }
+    } else {
+        metrics(logical_h)
+    }
+}
 // BL9273 (astra46/alt-tab-scrim-remove): corner radius 20 px per depth-text-glass §1.2 and §4.5;
 /// replaces previous 18 px which produced a tighter curve against the e4 overlay spec.
 pub const R_PANEL: f32 = 20.0;
@@ -384,14 +397,14 @@ pub fn tile_width(pw: u32, ph: u32) -> u32 {
 /// The cards' rects in logical pixels for `n` windows on a `w` x `h` output, and the first card shown (when
 /// there are more than fit, the row scrolls so the picked one stays visible). Every tile has the base size.
 pub fn layout(n: usize, picked: usize, w: u32, h: u32) -> (Rect, Vec<Rect>, usize) {
-    let m = metrics(h);
+    let m = metrics_for(h, n);
     layout_sizes(&vec![(m.card_w, m.card_h); n], picked, w, h)
 }
 
 /// `layout` for the windows of the open switcher: each tile's width follows its preview's aspect (addendum A1; the big set only, the compact
 /// set of short screens keeps its single size).
 pub fn layout_state(state: &CompositorState, sw: &crate::state::Switcher, w: u32, h: u32) -> (Rect, Vec<Rect>, usize) {
-    let m = metrics(h);
+    let m = metrics_for(h, sw.order.len());
     let sizes: Vec<(u32, u32)> = sw.order.iter().map(|id| match state.windows.get(id) {
         Some(ws) if m.card_w == BIG.card_w => (tile_width(ws.geometry.width, ws.geometry.height), m.card_h),
         _ => (m.card_w, m.card_h),
@@ -403,7 +416,7 @@ pub fn layout_state(state: &CompositorState, sw: &crate::state::Switcher, w: u32
 /// adjacent tiles whatever their widths, as many as fit the panel's inner width starting so that the picked one is shown (the row scrolls
 /// to it), a panel as wide as the tiles shown plus its padding and as high as the tallest plus its.
 pub fn layout_sizes(sizes: &[(u32, u32)], picked: usize, w: u32, h: u32) -> (Rect, Vec<Rect>, usize) {
-    let m = metrics(h);
+    let m = metrics_for(h, sizes.len());
     let n = sizes.len();
     let max_inner = (w * 9 / 10).saturating_sub(2 * m.pad);
     let span = |a: usize, b: usize| -> u32 { sizes[a..b].iter().map(|s| s.0).sum::<u32>() + m.gap * (b - a).saturating_sub(1) as u32 };
@@ -1108,7 +1121,7 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
     let outline = hex(&colours.outline, [90, 90, 100]);
     let body = state.active_theme.typography.body_size.clamp(8.0, 32.0) as f32;
     let (panel, cards, first) = layout_state(state, sw, frame.0 / s, frame.1 / s);
-    let m = metrics(frame.1 / s);
+    let m = metrics_for(frame.1 / s, sw.order.len());
     let (CARD_H, CARD_W, INSET, THUMB_H) = (m.card_h, m.card_w, m.inset, m.thumb_h);
     let sc = |r: Rect| Rect {
         x: r.x * s as i32 - origin.0,
@@ -1208,6 +1221,19 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
     let draw_fill = |pixels: &mut [u8], c: Rect| {
         fill_rr(pixels, w, h, c, R_CARD * sf, sel_col, (selection_alpha * 255.0).round() as u8);
     };
+    // BL5613: luminous edge depth on the selected card — a uniform 1 px rim at the
+    // material's rim_light so the blue selection reads as lit glass, not a flat slab.
+    // BL5613: a restrained luminous rim (0.7 x rim_light) so it lifts the selection's
+    // edge without reaching the caption/text ink luma band over bright previews.
+    let card_rim_alpha = (glass::material_mode_num("switcher", "rim_light", state.active_theme.variant == "dark").unwrap_or(0.5) * 0.7 * 255.0).round() as u8;
+    let draw_rim = |pixels: &mut [u8], c: Rect| {
+        // BL5613 (LATEST 2026-12-14-1311: "blue selected slab, outline and marker
+        // compete" / "clearer rounded glass depth"): one continuous 1 px luminous
+        // rim around the WHOLE selected card at its own radius, so the selection
+        // reads as a single lit glass capsule instead of a slab plus a separate
+        // well-only ring competing with the accent marker.
+        stroke_rr(pixels, w, h, c, R_CARD * sf, sf, [255; 3], card_rim_alpha);
+    };
     let draw_marker = |pixels: &mut [u8], c: Rect| {
         // 3 px wide vertical accent marker flush with tile left edge, spanning caption band (32 px)
         let marker_w = 3 * s;
@@ -1239,6 +1265,7 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         // BL4014: filled background BEFORE preview (z-order), then accent marker after caption
         if idx == sw.index && slide.is_none() {
             draw_fill(pixels, c);
+            draw_rim(pixels, c);
         }
         // BL1398: this is only an allocation for aspect fitting, never a painted
         // well. Portrait and wide windows expose the same panel around them.
@@ -1380,7 +1407,7 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         draw_aa_text(pixels, w, h, tx.max(0) as u32, ty.max(0) as u32, &primary_shown, [on[0], on[1], on[2], 255], &font, px);
         if let Some(sec) = secondary.as_deref() {
             let sx = tx as f32 + width_of(&primary_shown);
-            let alpha = (0.60f32 * 255.0).round() as u8;
+            let alpha = (0.75f32 * 255.0).round() as u8; // BL5613: stronger foreground identity (was 0.60)
             draw_aa_text(pixels, w, h, sx.round().max(0.0) as u32, ty.max(0) as u32, &sec, [on[0], on[1], on[2], alpha], &font, px);
         }
         // BL2846: a suspended app shows " · Suspended to save battery" after its
@@ -1391,7 +1418,7 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
             let sx = tx as f32
                 + width_of(&primary_shown)
                 + secondary.as_deref().map(|s| width_of(s) + width_of(" · ")).unwrap_or(width_of(" · "));
-            let alpha = (0.60f32 * 255.0).round() as u8;
+            let alpha = (0.75f32 * 255.0).round() as u8; // BL5613: stronger foreground identity (was 0.60)
             let tip_text = format!(" · {tip}");
             draw_aa_text(pixels, w, h, sx.round().max(0.0) as u32, ty.max(0) as u32, &tip_text, [on[0], on[1], on[2], alpha], &font, px);
         }
@@ -2287,7 +2314,8 @@ mod tests {
             (1u64, "user@host:~", "org.sankasi.terminal"),
             (2, "Files - Documents", "org.sankasi.files"),
             (3, "report.pdf", "org.sankasi.viewer"),
-            (4, "user@host:~/src", "org.sankasi.terminal"),
+            // BL9777: Alt+Tab lists apps, so the fourth tile is another app (a second terminal would be grouped)
+            (4, "notes.txt", "org.sankasi.text"),
         ] {
             crate::windows::add_window(&mut s, WindowId(id), title.into(), r(), app.into());
             crate::windows::activate(&mut s, WindowId(id));
@@ -2976,8 +3004,9 @@ mod tests {
         let mut frame = vec![30u8; (w * h * 4) as usize];
         for p in frame.chunks_exact_mut(4) { p[3] = 255; }
         draw(&mut frame, w, h, &s, 1);
-        // Verify caption_layout produces "App: title" for both windows.
-        let caps = captions(&s, &sw.order);
+        // Verify caption_layout produces "App: title" for both windows. BL9777: Alt+Tab groups the two terminals into one
+        // entry; the per-window list (Alt+` and the overview) still shows both, so the captions are checked there.
+        let caps = captions(&s, &crate::windows::switcher_order(&s));
         assert!(caps.len() >= 2, "BL4033: need at least 2 windows");
         let (c1, _) = caption_layout(&caps[0].0, caps[0].1.as_deref(), 268.0, 13.0);
         let (c2, _) = caption_layout(&caps[1].0, caps[1].1.as_deref(), 268.0, 13.0);
@@ -3056,7 +3085,8 @@ mod tests {
         );
         crate::windows::switcher_step(&mut s, false, false);
         let sw = s.switcher.clone().unwrap();
-        let caps = captions(&s, &sw.order);
+        // BL9777: Alt+Tab groups the two terminals; their captions are checked on the per-window list (Alt+`, the overview)
+        let caps = captions(&s, &crate::windows::switcher_order(&s));
         assert!(caps.len() >= 3, "BL4126: need at least 3 windows");
         // Verify caption_layout output for each window.
         let layouts: Vec<String> = caps.iter()
@@ -5044,5 +5074,60 @@ mod bl9502_tests {
             avg[0], expected);
         assert!((avg[3] - 255.0).abs() < 1.0,
             "BL9502: area_average_stride alpha {:.1} != 255.0", avg[3]);
+    }
+}
+
+/// BL5613 (tour/switcher-depth): a single item gets a tighter panel (not oversized),
+/// and the selected preview well carries a luminous rim (edge depth) rather than a
+/// flat grey frost / flat blue selection.
+#[cfg(test)]
+mod bl5613_tests {
+    use super::*;
+
+    #[test]
+    fn bl5613_single_item_panel_hugs_the_tile() {
+        let m = metrics(1080);
+        let (panel1, cards1, _) = layout_sizes(&[(m.card_w, m.card_h)], 0, 1920, 1080);
+        let (panel2, _, _) = layout_sizes(&[(m.card_w, m.card_h); 2], 0, 1920, 1080);
+        assert_eq!(cards1.len(), 1);
+        assert_eq!(panel1.width, m.card_w + m.pad, "BL5613: single-item panel uses halved side padding");
+        assert_eq!(panel1.height, m.card_h + m.pad_y, "BL5613: single-item panel uses halved top/bottom padding");
+        assert!(panel1.width < panel2.width, "one item is a tighter composition than two");
+    }
+
+    #[test]
+    fn bl5613_selected_preview_well_has_a_luminous_rim() {
+        let mut s = CompositorState::new(crate::state::OutputConfig {
+            name: "T".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60,
+            transform: crate::output::Transform::Normal, ..Default::default()
+        });
+        s.display_modes.reduced_motion = true;
+        crate::windows::add_window(&mut s, crate::state::WindowId(1), "Documents".into(),
+            Rect { x: 0, y: 0, width: 640, height: 360 }, "org.sankasi.files".into());
+        let ws = s.windows.get_mut(&crate::state::WindowId(1)).unwrap();
+        ws.chrome = false;
+        ws.client_pixels = Some(crate::state::ClientBufferPixels { width: 640, height: 360, scale: 1, pixels: [60u8, 60, 60, 255].repeat(640 * 360) });
+        crate::windows::activate(&mut s, crate::state::WindowId(1));
+        crate::windows::switcher_step(&mut s, false, false);
+        let sw = s.switcher.clone().unwrap();
+        let (panel, cards, first) = layout_state(&s, &sw, 1920, 1080);
+        let card = cards[sw.index - first];
+        let m = metrics_for(1080, sw.order.len());
+        let mut frame = vec![0u8; 1920 * 1080 * 4];
+        for px in frame.chunks_exact_mut(4) { px.copy_from_slice(&[0, 0, 0, 255]); }
+        draw(&mut frame, 1920, 1080, &s, 1);
+        let luma = |x: i32, y: i32| {
+            let i = ((y as u32 * 1920 + x as u32) * 4) as usize;
+            0.299 * frame[i] as f64 + 0.587 * frame[i + 1] as f64 + 0.114 * frame[i + 2] as f64
+        };
+        // BL5613 (LATEST 1311): the rim now wraps the WHOLE selected card, so the
+        // card's top edge must be lit above the preview inside it.
+        let well_x = card.x + m.inset as i32;
+        let well_y = card.y + m.inset as i32;
+        let cx = well_x + (card.width as i32 - 2 * m.inset as i32) / 2;
+        let rim = luma(cx, card.y);
+        let inside = luma(cx, well_y + 6);
+        assert!(rim > inside + 8.0, "BL5613: the selected card edge is lit above the preview: rim {rim:.1} vs inside {inside:.1}");
+        let _ = panel;
     }
 }

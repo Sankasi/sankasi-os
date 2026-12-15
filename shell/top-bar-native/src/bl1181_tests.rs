@@ -43,7 +43,7 @@ fn bl1181_battery_tooltip_shows_time_remaining_when_discharging() {
             battery: true,
             charging: false,
             percent: battery.percent,
-            time: battery.time.clone(),
+            time: battery.time.clone(), ac_online: false
         },
         0.0,
         0.0,
@@ -76,7 +76,7 @@ fn bl1181_battery_tooltip_shows_time_until_full_when_charging() {
             battery: true,
             charging: true,
             percent: battery.percent,
-            time: battery.time.clone(),
+            time: battery.time.clone(), ac_online: false
         },
         0.0,
         0.0,
@@ -108,7 +108,7 @@ fn bl1181_battery_tooltip_omits_time_when_estimate_unavailable() {
             battery: true,
             charging: false,
             percent: battery.percent,
-            time: battery.time.clone(),
+            time: battery.time.clone(), ac_online: false
         },
         0.0,
         0.0,

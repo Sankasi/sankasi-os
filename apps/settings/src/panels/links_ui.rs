@@ -480,39 +480,27 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     }
     let (ww, wh) = buf.size();
     let (ww, wh) = (ww as i32, wh as i32);
-    // BL9539 (settings/footer-glass-material): footer uses increased tint
-    // alpha (0.42 dark / 0.48 light) matching card-glass.md §1.1 saturated
-    // frost spec, replacing the previous 0.30/0.38 which read as opaque.
-    // The footer now transmits backdrop colour like content cards, eliminating
-    // the "opaque reset strip" appearance flagged in loop 93 review.
-    let card_tint_a: f32 = if theme.dark { 0.42 } else { 0.48 };
-    let card_tint_rgb: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
-    let base = theme.token("bg").unwrap_or(theme.bg);
-    let band = [
-        ((base[0] as f32 * (1.0 - card_tint_a)) + (card_tint_rgb[0] as f32 * card_tint_a)).round() as u8,
-        ((base[1] as f32 * (1.0 - card_tint_a)) + (card_tint_rgb[1] as f32 * card_tint_a)).round() as u8,
-        ((base[2] as f32 * (1.0 - card_tint_a)) + (card_tint_rgb[2] as f32 * card_tint_a)).round() as u8,
-    ];
-    let band_w = (right + 16).min(ww) - left;
-    // Footer gutter uses the same card frost as the footer band instead of
-    // clear glass showing raw wallpaper, producing a continuous frosted
-    // surface from content bottom through to the footer band.
+    // BL9430 (astra52/settings-reset-footer-layer): footer uses card-glass.md
+    // §1.1 saturated frost [40,42,52]/[220,222,228] at α 0.42/0.48 matching
+    // content cards, with 12 px horizontal inset and 8 px clear channel above
+    // so the footer reads as luminous frosted glass connected to content
+    // rather than a dark disconnected band. Corner radius 12 px per spec.
+    let footer_tint: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
+    let footer_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+    let inset: i32 = 12;
+    let band_x = left + inset;
+    let band_w = ((right + 16).min(ww) - left).saturating_sub(2 * inset);
+    // Footer gutter + band drawn as single rounded glass surface for continuity.
     let gutter = 8i32;
-    buf.fill_rect(left, wh - FOOTER_H - gutter, band_w.max(0) as u32, gutter as u32, band);
-    // Subtle gradient at the top of the gutter blending from transparent
-    // to the card frost for smooth transition.
-    let shadow_c = [0u8, 0, 0];
-    for i in 0..4 {
-        let alpha = ((4 - i) as f32 / 4.0 * 0.08).clamp(0.0, 1.0);
-        let c = sankasi_toolkit::anim::mix(band, shadow_c, alpha);
-        buf.fill_rect(left, wh - FOOTER_H - gutter - 4 + i, band_w.max(0) as u32, 1, c);
-    }
-    buf.fill_rect(left, wh - FOOTER_H, band_w.max(0) as u32, FOOTER_H as u32, band);
+    let total_h = (FOOTER_H + gutter) as u32;
+    sankasi_toolkit::glass::blend_rounded(buf, band_x, wh - FOOTER_H - gutter, band_w.max(0) as u32, total_h, 12, footer_tint, footer_alpha);
     // Rim highlight on footer top edge matching card rim α 0.45/0.50 so the
     // footer reads as frosted glass consistent with content cards.
+    // BL9430: rim spans the inset band_x..band_x+band_w range, not the
+    // full pane width, so the highlight aligns with the inset footer surface.
     let rim_a: f32 = if theme.dark { 0.45 } else { 0.50 };
     let rim_c = [255u8, 255, 255];
-    for rpx in left..(left + band_w) {
+    for rpx in band_x..(band_x + band_w) {
         if rpx < 0 || rpx >= ww { continue; }
         let idx = ((wh - FOOTER_H) as u32 * buf.size_px().0 + rpx as u32) as usize;
         let pixels = buf.pixels_mut();
@@ -537,11 +525,11 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     // for stronger action emphasis instead of the previous tertiary border-only style.
     let accent = tok(theme, "accent", [100, 140, 200]);
     let accent_fg = tok(theme, "accent_fg", [255, 255, 255]);
-    let edge = if enabled { accent } else { mix_c(accent, band, 0.6) };
+    let edge = if enabled { accent } else { mix_c(accent, footer_tint, 0.6) };
     buf.fill_rounded_rect(x, y, w as u32, h as u32, 10, edge);
-    let inner = if !enabled { mix_c(accent, band, 0.6) } else if pressed { mix_c(accent, [0, 0, 0], 0.15) } else if hover { mix_c(accent, [255, 255, 255], 0.10) } else { accent };
+    let inner = if !enabled { mix_c(accent, footer_tint, 0.6) } else if pressed { mix_c(accent, [0, 0, 0], 0.15) } else if hover { mix_c(accent, [255, 255, 255], 0.10) } else { accent };
     buf.fill_rounded_rect(x + 1, y + 1, (w - 2) as u32, (h - 2) as u32, 9, inner);
-    let label_c = if !enabled { mix_c(accent_fg, band, dim) } else { accent_fg };
+    let label_c = if !enabled { mix_c(accent_fg, footer_tint, dim) } else { accent_fg };
     role_text(buf, font, Role::Headline, x + 12, y + (h - 20) / 2, RESET_LABEL, label_c);
     if enabled {
         // the footer is not content: it must not move the end of the scroll

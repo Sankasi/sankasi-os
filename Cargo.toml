@@ -34,6 +34,7 @@ members = [
 "apps/terminal",
     "apps/text",
     "apps/calculator",
+    "apps/keyboard",
     "apps/calendar",
     "apps/clock",
     "apps/update-checker",

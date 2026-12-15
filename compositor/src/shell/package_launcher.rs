@@ -238,6 +238,21 @@ pub fn open_app_in(app_id: &str, dir: Option<&std::path::Path>) -> bool {
         return ps::open_if_closed(Surface::Overview);
     }
 
+    // BL9790: a Sankasi web app (YouTube, Teams) launches single-instance in its own Chrome profile.
+    // A second launch raises the running window through the activation request instead of spawning a
+    // new browser instance (the owner's "open again it runs new instance"). The browser holds the
+    // debounce lock for its lifetime, so this matches the engine-app single-instance shape.
+    if let Some(web) = sankasi_app_discovery::webapps::by_id(app_id) {
+        use sankasi_app_discovery::webapps::Launch;
+        return match sankasi_app_discovery::webapps::launch_from_env(web) {
+            Launch::Raised | Launch::Spawned => true,
+            Launch::NoBrowser => {
+                tracing::error!(app_id = %app_id, "BL9790: no browser installed for web app");
+                false
+            }
+        };
+    }
+
     // Resolve via .desktop file.
     let exec = match resolve_desktop_exec(app_id) {
         Some(e) => e,

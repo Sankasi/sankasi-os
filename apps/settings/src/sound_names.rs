@@ -14,6 +14,11 @@ pub struct Hints {
     pub bus: Option<String>,
     pub port_type: Option<String>,
     pub profile: Option<String>,
+    /// BL9768: the card (`device.id`) a node belongs to, to read its active route.
+    pub device_id: Option<String>,
+    /// BL9768: the card's active capture route, (name, description), e.g.
+    /// ("analog-input-internal-mic", "Internal Microphone"). From `pw-dump <device.id>`.
+    pub input_route: Option<(String, String)>,
 }
 
 /// Parse `wpctl inspect` output: lines such as `  * device.form-factor = "headset"`.
@@ -33,16 +38,40 @@ pub fn parse_inspect(text: &str) -> Hints {
             "device.bus" => h.bus = Some(val.to_lowercase()),
             "port.type" | "api.alsa.path" | "device.port.type" => h.port_type = Some(val.to_lowercase()),
             "device.profile.name" | "api.alsa.pcm.id" => h.profile = Some(val.to_lowercase()),
+            "device.id" => h.device_id = Some(val),
             _ => {}
         }
     }
     h
 }
 
+/// BL9768: the active capture route of a card from `pw-dump <device.id>` JSON: the first `Route` param whose
+/// direction is Input, as (name, description).
+pub fn parse_input_route(pw_dump: &str) -> Option<(String, String)> {
+    let objects: Vec<serde_json::Value> = serde_json::from_str(pw_dump).ok()?;
+    objects.iter().find_map(|o| {
+        o.pointer("/info/params/Route")?.as_array()?.iter().find_map(|r| {
+            (r.get("direction")?.as_str()? == "Input")
+                .then(|| Some((r.get("name")?.as_str()?.to_string(), r.get("description")?.as_str().unwrap_or("").to_string())))
+                .flatten()
+        })
+    })
+}
+
+/// BL9768: whether a capture node is the computer's own built-in microphone: its active route is an internal or digital
+/// (DMIC) mic, or, with no route known, PipeWire calls the device internal. A headset or jack mic on the same card is not.
+pub fn is_internal_mic(h: &Hints) -> bool {
+    if let Some((name, desc)) = &h.input_route {
+        let (n, d) = (name.to_lowercase(), desc.to_lowercase());
+        return n.contains("internal-mic") || n.contains("dmic") || d.contains("internal mic") || d.contains("digital mic") || d.contains("internal microphone");
+    }
+    matches!(h.form_factor.as_deref(), Some("internal"))
+}
+
 /// The role of a device: its job, not its hardware.
 pub fn role_name(description: &str, h: &Hints, direction: &SoundDirection) -> &'static str {
     if *direction == SoundDirection::Input {
-        return "Microphone";
+        return if is_internal_mic(h) { "Internal Microphone" } else { "Microphone" };
     }
     let d = description.to_lowercase();
     let node = h.node_name.as_deref().unwrap_or("").to_lowercase();
@@ -144,6 +173,18 @@ pub fn hints_for(id: &str, description: &str) -> Hints {
         .filter(|o| o.status.success())
         .map(|o| parse_inspect(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or_default();
+    let mut h = h;
+    // BL9768: a capture node's card route says whether it is the built-in mic ("Internal Microphone") or a jack/headset one
+    if h.node_name.as_deref().is_some_and(|n| n.starts_with("alsa_input")) {
+        if let Some(dev) = h.device_id.clone() {
+            h.input_route = crate::service_cli::command("pw-dump")
+                .arg(&dev)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| parse_input_route(&String::from_utf8_lossy(&o.stdout)));
+        }
+    }
     HINTS.with(|c| c.borrow_mut().insert(key, h.clone()));
     h
 }
@@ -221,6 +262,45 @@ mod tests {
         // other devices keep their role names
         let other = label("Built-in Audio Analog Stereo", &parse_inspect(ANALOG), &SoundDirection::Output, &UserNames::load());
         assert_eq!((other.primary.as_str(), other.user_set), ("Speakers", false));
+    }
+
+    /// BL9768: PC5 (ROG Flow Z13 GZ302EA): the ALC294 card's capture route is the internal mic, so the source reads
+    /// "Internal Microphone"; the same card with a headset plugged in, and a USB headset, stay "Microphone".
+    #[test]
+    fn bl9768_built_in_mic_is_named_internal_microphone() {
+        const PC5_SOURCE: &str = "  * device.id = \"52\"\n  * node.description = \"Ryzen HD Audio Controller Analog Stereo\"\n  * node.name = \"alsa_input.pci-0000_c4_00.6.analog-stereo\"\n    device.bus = \"pci\"\n";
+        const PC5_DUMP: &str = r#"[{"id":52,"info":{"params":{"Route":[
+            {"index":0,"direction":"Input","device":0,"name":"sankasi-gz302-internal-mic","description":"Internal Microphone","available":"unknown"},
+            {"index":1,"direction":"Output","device":3,"name":"analog-output-speaker","description":"Speakers","available":"unknown"}]}}}]"#;
+        const HEADSET_DUMP: &str = r#"[{"id":52,"info":{"params":{"Route":[
+            {"index":2,"direction":"Input","device":0,"name":"analog-input-headset-mic","description":"Headset Microphone"}]}}}]"#;
+        let none = UserNames::default();
+        let mut h = parse_inspect(PC5_SOURCE);
+        assert_eq!(h.device_id.as_deref(), Some("52"));
+        h.input_route = parse_input_route(PC5_DUMP);
+        assert_eq!(h.input_route, Some(("sankasi-gz302-internal-mic".into(), "Internal Microphone".into())));
+        let l = label("Ryzen HD Audio Controller Analog Stereo", &h, &SoundDirection::Input, &none);
+        assert_eq!(l.primary, "Internal Microphone");
+        assert_eq!(l.secondary.as_deref(), Some("Ryzen HD Audio Controller Analog Stereo"));
+        // stock ACP path name and a UCM DMIC route are built-in too
+        h.input_route = Some(("analog-input-internal-mic".into(), "Internal Microphone".into()));
+        assert!(is_internal_mic(&h));
+        h.input_route = Some(("[In] Mic1".into(), "Digital Microphone".into()));
+        assert!(is_internal_mic(&h));
+        // the same card with a headset mic active is not the internal one
+        h.input_route = parse_input_route(HEADSET_DUMP);
+        assert_eq!(label("Ryzen HD Audio Controller Analog Stereo", &h, &SoundDirection::Input, &none).primary, "Microphone");
+        // a USB headset has no internal route and a headset form factor
+        assert_eq!(label("G435 Wireless Gaming Headset Mono", &parse_inspect(USB_IN), &SoundDirection::Input, &none).primary, "Microphone");
+        // garbage from pw-dump gives no route
+        assert_eq!(parse_input_route("not json"), None);
+        // a user's own name still wins
+        let dir = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", dir.path());
+        let mut h = parse_inspect(PC5_SOURCE);
+        h.input_route = parse_input_route(PC5_DUMP);
+        UserNames::set(&key_of("Ryzen HD Audio Controller Analog Stereo", &h), "Laptop mic").unwrap();
+        assert_eq!(label("Ryzen HD Audio Controller Analog Stereo", &h, &SoundDirection::Input, &UserNames::load()).primary, "Laptop mic");
     }
 
     #[test]

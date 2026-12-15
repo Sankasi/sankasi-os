@@ -194,7 +194,9 @@ impl WorldClocks {
                 _ => "Earlier",
             };
             let abbr = abbreviation(tz, now);
-            Some(Entry { name: city_name(&id), tz: id, offset: offset_text(off), offset_secs: off, abbreviation: abbr, time: format!("{h:02}:{m:02}"), day, hour_angle: ha, minute_angle: ma, local: is_local })
+            // BL9679: use shared 12/24-hour formatter so World clock respects
+            // the user's clock_format_24h preference instead of always 24-hour.
+            Some(Entry { name: city_name(&id), tz: id, offset: offset_text(off), offset_secs: off, abbreviation: abbr, time: sankasi_ui::time_format::format_time_from_parts(h, m), day, hour_angle: ha, minute_angle: ma, local: is_local })
         }).collect()
     }
 }
@@ -334,15 +336,16 @@ pub fn compute_civil_twilight_utc(
     Some(event_min / 60.0)
 }
 
-/// BL3151: Format a decimal-hours UTC time into "HH:MM" string with tabular-nums.
-/// The returned string uses ASCII digits suitable for tabular-nums rendering.
+/// BL3151: Format a decimal-hours UTC time into local time string.
+/// BL9679: uses shared 12/24-hour formatter so sunrise/sunset times
+/// respect the user's clock_format_24h preference instead of always 24-hour.
 pub fn format_sun_time(decimal_hours_utc: f64, tz_offset_secs: i32) -> String {
     let total_secs = (decimal_hours_utc * 3600.0).round() as i64 + tz_offset_secs as i64;
     // Normalize to 0..86400 range.
     let day_secs = ((total_secs % 86400) + 86400) % 86400;
     let h = day_secs / 3600;
     let m = (day_secs % 3600) / 60;
-    format!("{:02}:{:02}", h, m)
+    sankasi_ui::time_format::format_time_from_parts(h as u32, m as u32)
 }
 
 /// BL3151: Sunrise and sunset times for a city on a given date.
@@ -693,5 +696,65 @@ mod bl3464_tests {
         assert_eq!(local.second(), 0, "BL3464: local second must match UTC second at transition");
         assert_eq!(local.hour(), 3, "BL3464: local hour must be 3 (post spring-forward)");
         assert_eq!(local.minute(), 0, "BL3464: local minute must be 0");
+    }
+}
+
+#[cfg(test)]
+mod bl9679_tests {
+    use super::*;
+
+    /// BL9679: World clock entry time uses shared 12/24-hour formatter.
+    /// In test environments desktop.json is absent → default 12-hour.
+    /// Evening time (22:32) must render as "10:32 PM", not "22:32".
+    #[test]
+    fn bl9679_world_clock_entry_uses_12h_format_by_default() {
+        // format_time_from_parts is the function used by Entry construction.
+        let result = sankasi_ui::time_format::format_time_from_parts(22, 32);
+        assert_eq!(result, "10:32 PM",
+            "BL9679: Denver 22:32 must display as '10:32 PM' in 12-hour mode, got '{}'", result);
+    }
+
+    /// BL9679: midnight renders as "12:00 AM" not "00:00".
+    #[test]
+    fn bl9679_midnight_is_12_am() {
+        let result = sankasi_ui::time_format::format_time_from_parts(0, 0);
+        assert_eq!(result, "12:00 AM",
+            "BL9679: midnight must display as '12:00 AM', got '{}'", result);
+    }
+
+    /// BL9679: noon renders as "12:00 PM" not "12:00" or "00:00 PM".
+    #[test]
+    fn bl9679_noon_is_12_pm() {
+        let result = sankasi_ui::time_format::format_time_from_parts(12, 0);
+        assert_eq!(result, "12:00 PM",
+            "BL9679: noon must display as '12:00 PM', got '{}'", result);
+    }
+
+    /// BL9679: morning time renders correctly with AM suffix.
+    #[test]
+    fn bl9679_morning_time_has_am_suffix() {
+        let result = sankasi_ui::time_format::format_time_from_parts(8, 15);
+        assert_eq!(result, "8:15 AM",
+            "BL9679: morning must display as '8:15 AM', got '{}'", result);
+    }
+
+    /// BL9679: sunrise/sunset times also use shared 12/24-hour formatter.
+    /// A sun event at decimal_hours_utc=6.5 (06:30 UTC) with +0 offset
+    /// should render as "6:30 AM" in 12-hour default mode.
+    #[test]
+    fn bl9679_sun_time_uses_12h_format_by_default() {
+        // 6.5 decimal hours = 06:30, offset 0 → local 06:30
+        let result = format_sun_time(6.5, 0);
+        assert_eq!(result, "6:30 AM",
+            "BL9679: sunrise at 06:30 must display as '6:30 AM', got '{}'", result);
+    }
+
+    /// BL9679: sunset at evening UTC renders with PM suffix.
+    #[test]
+    fn bl9679_sunset_evening_has_pm_suffix() {
+        // 18.75 decimal hours = 18:45, offset 0 → local 18:45 = 6:45 PM
+        let result = format_sun_time(18.75, 0);
+        assert_eq!(result, "6:45 PM",
+            "BL9679: sunset at 18:45 must display as '6:45 PM', got '{}'", result);
     }
 }

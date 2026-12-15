@@ -490,6 +490,9 @@ let output = self.clicked_output_slot();
             battery_time: !self.system.battery_time_remaining.is_empty() && self.system.battery_time_remaining != "unknown",
             // BL4956: the other signed-in accounts listed in the user menu size and draw its popover.
             user_other: self.system.other_sessions.len(),
+            // BL9618: no error on fresh popup construction; set only when
+            // Date & Time activation fails via open_settings_verified.
+            cal_settings_error: None,
         }
     }
 
@@ -707,6 +710,18 @@ let output = self.clicked_output_slot();
             .map_or(self.width, |bar| bar.width)
     }
 
+    /// BL9855: the launcher's grid part (its surface less the power row at the bottom), which every launcher hit test and the
+    /// grid painter use.
+    pub fn launcher_dims(&self) -> (u32, u32) {
+        let (w, h) = self.popup_dims(PopupKind::Launcher);
+        (w, h.saturating_sub(self.launcher_power_h() as u32))
+    }
+
+    /// BL9855: the power row's height: none while searching (the compact capsule).
+    pub fn launcher_power_h(&self) -> f32 {
+        if self.launcher_searching() { 0.0 } else { crate::launcher_grid::POWER_ROW_H }
+    }
+
     pub fn popup_dims(&self, kind: PopupKind) -> (u32, u32) {
         let max_width = self.popup_bar_width().saturating_sub(16).max(1);
         if kind == PopupKind::HubMenu {
@@ -828,6 +843,7 @@ let output = self.clicked_output_slot();
 
     pub fn close_popup(&mut self) {
         self.app_menu_sub = None;
+        self.wifi_space_armed = false;
         self.power_feedback.dismiss();
         self.volume_drag = false;
         if let Some(p) = self.popup.as_ref().filter(|p| p.closing_since.is_none()) {
@@ -843,6 +859,10 @@ let output = self.clicked_output_slot();
             if configured && crate::motion::popover_duration_ms(false, reduce) > 0.0 {
                 popup.motion_from = displayed.unwrap_or_else(|| crate::motion::popover_frame(true, 140.0, false));
                 popup.closing_since = Some(std::time::Instant::now());
+                // BL9817: give the keyboard up now, not when the fade ends, so the compositor hands it to the app just
+                // launched or activated (keys typed during the fade went into the launcher's search)
+                popup.layer_surface.set_keyboard_interactivity(smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity::None);
+                smithay_client_toolkit::shell::WaylandSurface::commit(&popup.layer_surface);
                 self.popup_dirty = true;
                 log::info!("closing popup (fade out)");
                 self.sync_popover_rect_file();
@@ -916,7 +936,8 @@ let output = self.clicked_output_slot();
         let mut d = crate::today::TodayData::empty(chrono::Local::now().naive_local());
         d.events = self.today_events.clone();
         if self.system.battery_available {
-            d.battery = Some((self.system.battery_percent, self.system.battery_charging, self.system.battery_time_remaining.clone()));
+            // BL9654: ac_online threads sysfs AC state for plugged-in glyph variants.
+ d.battery = Some((self.system.battery_percent, self.system.battery_charging, self.system.battery_ac_online, self.system.battery_time_remaining.clone()));
         }
         d.power_profile = self.system.power_profile.clone();
         d.cpu = self.monitor.cpu.clone();

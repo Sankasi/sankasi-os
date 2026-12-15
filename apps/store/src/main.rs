@@ -835,6 +835,28 @@ fn main() {
                                 continue;
                             }
                         }
+                        // BL9742: offline banner Retry click handling. The Retry button sits left of
+                        // the close (×): same geometry offline_banner::draw uses, with the
+                        // banner's content_x = 220 (matches ui_browse::SIDEBAR_W / V3_SIDEBAR_W).
+                        if state.offline_now() && !state.offline_banner_dismissed.get() {
+                            let content_x: i32 = 220;
+                            let banner_w = win_w as i32 - content_x;
+                            let close_size: i32 = 24;
+                            let close_x = content_x + banner_w - close_size - 8;
+                            let retry_x = close_x - offline_banner::RETRY_W - 8;
+                            let retry_y = (offline_banner::BANNER_H - offline_banner::RETRY_H) / 2;
+                            if pointer_x >= retry_x && pointer_x < retry_x + offline_banner::RETRY_W
+                                && pointer_y >= retry_y && pointer_y < retry_y + offline_banner::RETRY_H
+                            {
+                                // BL9742: Retry refreshes the catalogue through the real refresh
+                                // worker (CatalogRefresh); on success poll_catalog_refresh dismisses
+                                // the banner, on failure it re-opens with the specific error shown.
+                                state.offline_banner_dismissed.set(false);
+                                state.refresh_catalog();
+                                needs_redraw = true;
+                                continue;
+                            }
+                        }
                         // BL3004: offline banner dismiss click handling. The close (×) button
                         // is at top-right of the 40 px banner: right-aligned with 8 px padding, 24×24 px.
                         if state.offline_now() && !state.offline_banner_dismissed.get() {
@@ -1831,7 +1853,10 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     // BL3469: the banner fades over `fast` with the link (at once under Reduce Motion)
     state.observe_offline(now);
     let banner_alpha = if theme.reduce_motion { if state.offline_now() { 1.0 } else { 0.0 } } else { state.offline_banner_alpha(now) };
-    let show_offline_banner = banner_alpha > 0.0 && !state.offline_banner_dismissed.get();
+    // BL9732: hide the banner while a refresh/retry is in flight so the status line
+    // ("Retrying…") is the single source of progress; the banner returns on completion
+    // if still offline, keeping the two from disagreeing.
+    let show_offline_banner = state.offline_banner_visible(now, theme.reduce_motion);
     if state.offline_no_cache() {
         draw_offline_state(buf, theme, font, w, h);
         // Still draw the status bar at the bottom.
@@ -2714,6 +2739,7 @@ mod bl4416_glass_tests {
 #[cfg(test)]
 #[path = "bl4897_tests.rs"]
 mod bl4897_tests;
+mod bl9711_tests;
 
 /// BL5167 (VERIFY FAIL fix): structural test verifying the Store does NOT
 /// clear vibrancy regions before presentation in the glass path. The previous

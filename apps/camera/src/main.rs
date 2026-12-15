@@ -28,3 +28,7 @@ fn main() {
 
 #[cfg(test)]
 mod bl3444_tests;
+#[cfg(test)]
+mod bl9721_tests;
+#[cfg(test)]
+mod bl9753_tests;

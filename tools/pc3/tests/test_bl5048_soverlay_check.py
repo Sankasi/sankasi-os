@@ -74,6 +74,19 @@ class TourCapturesSoverlay(unittest.TestCase):
         self.assertIn('keyd_cmd "RELEASE super"', sh, "Super is released after the capture")
         self.assertIn("case '$s' in *soverlay=1*)", sh.replace('"', chr(39)))
 
+    def test_soverlay_step_waits_out_the_fade_in_before_the_grab(self):
+        sh = SCREEN_TOUR.read_text()
+        # BL9819 (defect 39-shortcut-overlay): soverlay=1 means shown_at is set,
+        # but the overlay's fade-in runs 360 ms (BL3200 FADE_IN), so a grab right
+        # after the poll captured opacity ~0 frames showing only the desktop.
+        # The step must wait out the fade while Super stays held.
+        self.assertIn("BL9819", sh, "the fade-in wait carries the BL9819 note")
+        self.assertIn("sleep 0.6", sh, "the fade-in wait (360 ms plus margin) precedes the grab")
+        self.assertLess(sh.index("sleep 0.6"), sh.index("grim \"$T/$id.png\"; record \"$id\"; reject_if_ui"),
+                        "the fade-in wait must come before the shortcut overlay grab")
+        self.assertIn("the shortcut overlay closed during the fade-in wait", sh,
+                      "closing during the wait contaminates the step")
+
     def test_manifest_has_the_shortcut_overlay_step(self):
         steps = json.loads(MANIFEST.read_text())["steps"]
         step = [s for s in steps if s["id"] == "39-shortcut-overlay"]

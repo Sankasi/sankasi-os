@@ -231,3 +231,38 @@ fn bl4409_a_flip_whose_event_never_comes_is_given_up_after_a_while_without_stall
     assert_eq!(rig.out.back_idx, 0, "the slot the plane does not show");
     assert!(!rig.out.flip_pending && rig.out.queued_slot.is_none());
 }
+
+/// BL9796: input that arrives while the loop waits for a page flip is read at once, and the wait goes on for the flip.
+#[test]
+fn bl9796_f_the_flip_wait_reads_input_as_it_comes() {
+    use std::os::fd::AsRawFd;
+    let (flip_r, mut flip_w) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (input_r, mut input_w) = std::os::unix::net::UnixStream::pair().unwrap();
+    use std::io::{Read, Write};
+    input_w.write_all(b"x").unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        flip_w.write_all(b"f").unwrap();
+        flip_w
+    });
+    let t = std::time::Instant::now();
+    let mut reads = Vec::new();
+    let mut input_r2 = input_r.try_clone().unwrap();
+    let got = super::wait_readable_reading_input(flip_r.as_raw_fd(), 500, Some(input_r.as_raw_fd()), || {
+        let mut b = [0u8; 8];
+        let n = input_r2.read(&mut b).unwrap();
+        reads.push((t.elapsed(), n));
+    });
+    let _w = writer.join().unwrap();
+    assert!(got, "the flip came");
+    assert_eq!(reads.len(), 1, "the input was read once");
+    assert!(reads[0].0 < std::time::Duration::from_millis(20), "at once, not after the flip: {:?}", reads[0].0);
+    assert!(t.elapsed() >= std::time::Duration::from_millis(35), "and the wait went on for the flip");
+    // nothing comes: false at the timeout; an input descriptor that stays readable is not a busy wait
+    let (quiet, _keep) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (noisy, mut noisy_w) = std::os::unix::net::UnixStream::pair().unwrap();
+    noisy_w.write_all(b"never read").unwrap();
+    let mut n = 0;
+    assert!(!super::wait_readable_reading_input(quiet.as_raw_fd(), 30, Some(noisy.as_raw_fd()), || n += 1));
+    assert!(n <= 16, "a descriptor left readable is polled at most 16 times: {n}");
+}

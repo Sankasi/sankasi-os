@@ -1025,7 +1025,8 @@ mod tests {
         let mut d = open();
         select(&mut d, Field::FontSize);
         assert_eq!(d.key(106, false, false, false), DialogKey::Changed);
-        assert_eq!(d.working.font_size, 14.0);
+        // BL9696: default 15 + 1 = 16.
+ assert_eq!(d.working.font_size, 16.0);
         for _ in 0..40 { d.key(105, false, false, false); }
         assert_eq!(d.working.font_size, 8.0);
         select(&mut d, Field::LineHeight);
@@ -1085,11 +1086,13 @@ mod tests {
         d.key(106, false, false, false);
         assert_eq!(d.key(28, false, false, false), DialogKey::Apply);
         assert!(!d.open);
-        assert_eq!(d.working.font_size, 14.0);
+        // BL9696: default 15 + 1 = 16.
+ assert_eq!(d.working.font_size, 16.0);
         d.open(&TermConfig::default());
         d.key(1, false, false, false);
         assert!(!d.open);
-        assert_eq!(d.original.font_size, 13.0, "Esc: the app puts `original` back");
+        // BL9696: default font size increased from 13→15 px.
+        assert_eq!(d.original.font_size, 15.0, "Esc: the app puts `original` back");
     }
 
     #[test]

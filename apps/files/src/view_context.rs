@@ -44,7 +44,12 @@ impl ContentView {
                 (h.saturating_sub(GRID_TOP) / (grid_card_h() + GRID_GAP)).max(1) as usize
                     * grid_columns(w) as usize
             }
-            _ => (h.saturating_sub(LIST_HEADER_H as u32) / crate::view::list_row_h() as u32).max(1) as usize,
+            // BL9663: match the drawing code's card margins (8 px top + 12 px bottom)
+            // so scroll clamping allows the final row to be fully visible.
+            _ => {
+                let card_margins: u32 = 8 + 12;
+                (h.saturating_sub(LIST_HEADER_H as u32 + card_margins) / crate::view::list_row_h() as u32).max(1) as usize
+            }
         }
     }
     /// Reconcile after actual model actions; keep the top file, not a stale row

@@ -76,7 +76,7 @@ fn read_badge(image: &Renderer, empty: &Renderer, theme: &Theme, scale: u32) -> 
             state.badge_fade_start.set(Some(now - std::time::Duration::from_millis(300)));
             let mut cand = Renderer::new_scaled_f(1200, 800, scale as f32);
             cand.pixels_mut().copy_from_slice(empty.pixels());
-            crate::ui_nav_badge::draw(&mut cand, theme, &mut FontCache::new(13.0), 0, 0, &state, now);
+            crate::ui_nav_badge::draw(&mut cand, theme, &mut FontCache::new(13.0), 0, 0, 800, &state, now);
             (320 * scale..364 * scale).all(|y| (100 * scale..220 * scale).all(|x| {
                 let i = (y * stride + x) as usize;
                 cand.pixels()[i] == image.pixels()[i]

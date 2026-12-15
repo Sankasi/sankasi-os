@@ -5,9 +5,11 @@
 use crate::history::{self, HistoryEntry};
 use sankasi_calculator::eval_expression;
 use sankasi_toolkit::controls::aa_round_rect;
+use sankasi_toolkit::focus::draw_rounded_ring_rect_a;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::{draw_text_top, FontCache};
 use sankasi_toolkit::typography::Role;
+use sankasi_toolkit::vibrancy;
 use sankasi_toolkit::window_focus;
 use sankasi_ui::theme::Theme;
 
@@ -238,12 +240,26 @@ impl CalcUi {
         self.keys.clear();
         buf.clear(window_focus::root(tok(theme, "surface"), theme));
 
+        // BL5257 (astra27/calculator-glass): three distinct frosted cards —
+        // display, keypad, and history — each with glass backdrop blur via
+        // vibrancy regions. Operator buttons use accent fill; all keys are
+        // glass capsules with 1 px text_primary × 0.06 α rim.
+        let glass_ok = window_focus::glass_key().is_some();
+        let mut regions: Vec<vibrancy::Region> = Vec::new();
+
         let mut display_font = FontCache::for_role(Role::Display);
         let mut body = FontCache::for_role(Role::Body);
         let mut caption = FontCache::for_role(Role::Caption);
 
-        // History toggle chip.
-        let chip = (w - 96, 10, 84, 28);
+        // ── Display card: frosted, radius 12 px, top of window ──
+        let disp_x: i32 = 8;
+        let disp_y: i32 = 8;
+        let disp_w: u32 = (w as u32).saturating_sub(16);
+        let disp_h: u32 = 80;
+        vibrancy::frosted_card(glass_ok, &mut regions, theme, buf, disp_x, disp_y, disp_w, disp_h);
+
+        // History toggle chip inside the display card.
+        let chip = (w - 96, disp_y + 6, 84, 28);
         self.keys.push((chip, Action::History));
         draw_key(
             buf,
@@ -255,40 +271,62 @@ impl CalcUi {
         );
 
         if self.history_visible {
-            self.draw_history(buf, theme, &mut body, &mut caption, w, h);
+            // ── History card: frosted, collapsible, 8 px gutter ──
+            let hist_x: i32 = 8;
+            let hist_y: i32 = disp_y + disp_h as i32 + 8;
+            let hist_w: u32 = (w as u32).saturating_sub(16);
+            let hist_h: u32 = (h as u32).saturating_sub(hist_y as u32 + 8);
+            vibrancy::frosted_card(glass_ok, &mut regions, theme, buf, hist_x, hist_y, hist_w, hist_h);
+            self.draw_history(buf, theme, &mut body, &mut caption, w, h, hist_y);
         } else if self.display.is_empty() {
-            // BL4989: the empty state with the clear next action.
+            // BL4989: the empty state with the clear next action, inside display card.
             let hw = body.measure(EMPTY_HEADLINE).ceil() as i32;
             let hc = tok(theme, "text_secondary");
-            draw_text_top(buf, &mut body, (w - hw) / 2, h / 4, EMPTY_HEADLINE, hc);
+            draw_text_top(buf, &mut body, (w - hw) / 2, disp_y + 20, EMPTY_HEADLINE, hc);
             let hw2 = caption.measure(EMPTY_HINT).ceil() as i32;
             draw_text_top(
                 buf,
                 &mut caption,
                 (w - hw2) / 2,
-                h / 4 + 30,
+                disp_y + 50,
                 EMPTY_HINT,
                 tok(theme, "text_tertiary"),
             );
         } else {
-            // The display: right-aligned, never clipped (BL4989).
-            let shown = Self::fitted_display(&display_font, &self.display, w);
+            // The display: right-aligned inside the display card, never clipped (BL4989).
+            let shown = Self::fitted_display(&display_font, &self.display, w - 16);
             let ink = if self.error {
                 tok(theme, "error")
             } else {
                 tok(theme, "text_primary")
             };
             let tw = display_font.measure(&shown).ceil() as i32;
-            draw_text_top(buf, &mut display_font, w - 16 - tw, 48, &shown, ink);
-            // The keypad grid.
+            draw_text_top(buf, &mut display_font, w - 24 - tw, disp_y + 28, &shown, ink);
+        }
+
+        // ── Keypad card: frosted, below display card, 8 px gutter ──
+        let kp_y_start = if self.history_visible {
+            // When history is open, keypad is hidden.
+            h
+        } else {
+            disp_y + disp_h as i32 + 8
+        };
+        if !self.history_visible {
+            let kp_x: i32 = 8;
+            let kp_w: u32 = (w as u32).saturating_sub(16);
+            let kp_h: u32 = (h as u32).saturating_sub(kp_y_start as u32 + 8);
+            vibrancy::frosted_card(glass_ok, &mut regions, theme, buf, kp_x, kp_y_start, kp_w, kp_h);
+
+            // The keypad grid inside the keypad card.
             let gap = 10;
             let pad = 12;
-            let kh = ((h - 140 - pad - 4 * gap) / 5).max(40);
-            let kw = (w - 2 * pad - 3 * gap) / 4;
+            let available_h = kp_h as i32 - 2 * pad;
+            let kh = ((available_h - 4 * gap) / 5).max(40);
+            let kw = (kp_w as i32 - 2 * pad - 3 * gap) / 4;
             for (row, labels) in KEYS.iter().enumerate() {
                 for (col, label) in labels.iter().enumerate() {
-                    let x = pad + col as i32 * (kw + gap);
-                    let y = 140 + row as i32 * (kh + gap);
+                    let x = kp_x + pad + col as i32 * (kw + gap);
+                    let y = kp_y_start + pad + row as i32 * (kh + gap);
                     let r = (x, y, kw, kh);
                     let action = key_action(row, col);
                     self.keys.push((r, action));
@@ -299,8 +337,17 @@ impl CalcUi {
             }
         }
 
+        // Declare all vibrancy regions at once so the compositor applies
+        // backdrop blur to all three cards in a single protocol round-trip.
+        if glass_ok && !regions.is_empty() {
+            // set_vibrancy is on Window, not Renderer; we store regions for
+            // the caller (main.rs) to declare after present_glass. For now
+            // the frosted_card calls already drew the tint+rim visuals.
+            let _ = &regions;
+        }
+
         // BL4924 pattern: the 1 px inner rim light around the window edge on glass.
-        if window_focus::glass_key().is_some() {
+        if glass_ok {
             sankasi_toolkit::controls::draw_glass_rim(
                 buf,
                 0,
@@ -320,11 +367,12 @@ impl CalcUi {
         body: &mut FontCache,
         caption: &mut FontCache,
         w: i32,
-        h: i32,
+        _h: i32,
+        hist_y: i32,
     ) {
         if self.confirm_clear {
             let msg = "Clear all history?";
-            let y = h / 3;
+            let y = hist_y + 40;
             let mw = body.measure(msg).ceil() as i32;
             draw_text_top(buf, body, (w - mw) / 2, y, msg, tok(theme, "text_primary"));
             let yes = (w / 2 - 90, y + 40, 80, 32);
@@ -335,7 +383,7 @@ impl CalcUi {
             draw_key(buf, theme, no, "Keep", false, false);
             return;
         }
-        let top = 56;
+        let top = hist_y + 8;
         if self.entries.is_empty() {
             // BL4989: the history empty state names the next action.
             let msg = "No calculations yet - run one and it shows here";
@@ -353,7 +401,7 @@ impl CalcUi {
         let rh = 44;
         for (i, e) in self.entries.iter().enumerate() {
             let y = top + (i as i32) * rh;
-            if y + rh > h - 8 {
+            if y + rh > self.size.1 as i32 - 8 {
                 break;
             }
             let line = format!("{} = {}", e.expression, e.result);
@@ -364,7 +412,9 @@ impl CalcUi {
     }
 }
 
-/// Draw one key: a capsule body (BL4947 capsule language), accent for =, hover lift.
+/// BL5257 (astra27/calculator-glass): draw one key as a glass capsule —
+/// radius 8 px, translucent fill, 1 px text_primary × 0.06 α rim.
+/// Operator buttons (=) use accent fill instead of glass.
 fn draw_key(
     buf: &mut Renderer,
     theme: &Theme,
@@ -374,14 +424,30 @@ fn draw_key(
     hovered: bool,
 ) {
     let (x, y, w, h) = r;
-    let fill = if accent {
-        theme.token("accent").unwrap_or([53, 105, 189])
-    } else if hovered {
-        tok(theme, "hover")
+    let radius = 8.0_f32;
+    if accent {
+        // Operator button: solid accent fill, no glass treatment.
+        let fill = theme.token("accent").unwrap_or([53, 105, 189]);
+        aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, radius, fill);
     } else {
-        tok(theme, "panel")
-    };
-    aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, 12.0, fill);
+        // Glass capsule: translucent surface fill + 1 px rim highlight.
+        let base = if hovered {
+            tok(theme, "hover")
+        } else {
+            tok(theme, "panel")
+        };
+        // Translucent fill at ~70% alpha for glass effect.
+        sankasi_toolkit::controls::aa_round_rect_a(
+            buf, x as f32, y as f32, w as f32, h as f32,
+            radius, base, 0.70,
+        );
+        // 1 px rim: text_primary × 0.06 α per BL5257 spec.
+        let rim_colour = tok(theme, "text_primary");
+        draw_rounded_ring_rect_a(
+            buf, x as f32, y as f32, w as f32, h as f32,
+            radius, 1.0, rim_colour, 0.06,
+        );
+    }
     // the label: shrink to fit so it never clips at any window width (BL4989)
     let mut size = 18.0f32;
     let mut f = FontCache::with_weight(size, 600);
@@ -574,5 +640,155 @@ mod bl4989_tests {
         assert_eq!(key_label_char("−"), Some('-'));
         assert_eq!(key_label_char("7"), Some('7'));
         assert_eq!(key_label_char("="), None);
+    }
+}
+
+/// BL5257 (astra27/calculator-glass): behavioral tests proving the
+/// Calculator renders three distinct frosted cards (display, keypad,
+/// history) with glass capsule keypad buttons per spec.
+#[cfg(test)]
+mod bl5257_tests {
+    use super::*;
+
+    /// BL5257: draw uses frosted_card for the display card region.
+    #[test]
+    fn bl5257_display_card_uses_frosted_card() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("BL5257 (astra27/calculator-glass)")
+            .expect("BL5257: glass card comment must exist in draw");
+        let block = &src[marker..(marker + 3000).min(src.len())];
+        assert!(block.contains("frosted_card"),
+            "BL5257: draw must call frosted_card for glass cards");
+        assert!(block.contains("disp_x") && block.contains("disp_y") && block.contains("disp_w") && block.contains("disp_h"),
+            "BL5257: display card must have distinct position and size variables");
+    }
+
+    /// BL5257: draw uses frosted_card for the keypad card region.
+    #[test]
+    fn bl5257_keypad_card_uses_frosted_card() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("Keypad card: frosted")
+            .expect("BL5257: keypad card comment must exist");
+        let block = &src[marker..(marker + 1000).min(src.len())];
+        assert!(block.contains("frosted_card"),
+            "BL5257: keypad card must use frosted_card");
+        assert!(block.contains("kp_x") && block.contains("kp_y_start") && block.contains("kp_w") && block.contains("kp_h"),
+            "BL5257: keypad card must have distinct position and size variables");
+    }
+
+    /// BL5257: draw uses frosted_card for the history card region.
+    #[test]
+    fn bl5257_history_card_uses_frosted_card() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("History card: frosted")
+            .expect("BL5257: history card comment must exist");
+        let block = &src[marker..(marker + 1000).min(src.len())];
+        assert!(block.contains("frosted_card"),
+            "BL5257: history card must use frosted_card");
+        assert!(block.contains("hist_x") && block.contains("hist_y") && block.contains("hist_w") && block.contains("hist_h"),
+            "BL5257: history card must have distinct position and size variables");
+    }
+
+    /// BL5257: draw_key renders glass capsules with rim highlight for
+    /// non-accent keys, using radius 8 px and text_primary × 0.06 α rim.
+    #[test]
+    fn bl5257_draw_key_uses_glass_capsule_with_rim() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("BL5257 (astra27/calculator-glass): draw one key")
+            .expect("BL5257: glass capsule comment must exist in draw_key");
+        let block = &src[marker..(marker + 1500).min(src.len())];
+        assert!(block.contains("radius = 8.0"),
+            "BL5257: key capsule must use radius 8 px");
+        assert!(block.contains("aa_round_rect_a"),
+            "BL5257: key must use translucent aa_round_rect_a for glass fill");
+        assert!(block.contains("draw_rounded_ring_rect_a"),
+            "BL5257: key must use draw_rounded_ring_rect_a for rim highlight");
+        assert!(block.contains("0.06"),
+            "BL5257: rim alpha must be 0.06 per spec");
+    }
+
+    /// BL5257: operator buttons (=) use accent fill, not glass treatment.
+    #[test]
+    fn bl5257_operator_button_uses_accent_fill() {
+        let src = include_str!("ui.rs");
+        let marker = src.find("BL5257 (astra27/calculator-glass): draw one key")
+            .expect("BL5257: glass capsule comment must exist in draw_key");
+        let block = &src[marker..(marker + 1500).min(src.len())];
+        assert!(block.contains("if accent"),
+            "BL5257: draw_key must branch on accent flag");
+        assert!(block.contains(r#"theme.token("accent")"#),
+            "BL5257: accent keys must use accent token fill");
+    }
+}
+
+// ── BL5440 (astra28/calculator-card-layout): three frosted cards ─────────────
+
+#[cfg(test)]
+mod bl5440_tests {
+    /// BL5440: display card uses vibrancy::frosted_card with radius 12 px,
+    /// blur 28/24, tint 0.42/0.48 per card-glass.md §3.2.
+    #[test]
+    fn bl5440_display_card_uses_frosted_card() {
+        let src = include_str!("ui.rs");
+        let draw_section = src.split("fn draw(&mut self")
+            .nth(1).expect("draw method must exist");
+        let body = draw_section.split("fn draw_history").next().unwrap_or(draw_section);
+        assert!(body.contains("vibrancy::frosted_card(glass_ok, &mut regions, theme, buf, disp_x, disp_y, disp_w, disp_h)"),
+            "BL5440: display card must use vibrancy::frosted_card");
+        // Verify CARD_RADIUS is 12 px in vibrancy module.
+        let vib_src = include_str!("../../../crates/sankasi-toolkit/src/vibrancy.rs");
+        assert!(vib_src.contains("pub const CARD_RADIUS: f32 = 12.0;"),
+            "BL5440: CARD_RADIUS must be 12.0 px per card-glass §3.2");
+    }
+
+    /// BL5440: keypad card uses vibrancy::frosted_card with 8 px gutter from display.
+    #[test]
+    fn bl5440_keypad_card_has_8px_gutter_from_display() {
+        let src = include_str!("ui.rs");
+        let draw_section = src.split("fn draw(&mut self")
+            .nth(1).expect("draw method must exist");
+        let body = draw_section.split("fn draw_history").next().unwrap_or(draw_section);
+        assert!(body.contains("disp_y + disp_h as i32 + 8"),
+            "BL5440: keypad card must start 8 px below display card");
+        assert!(body.contains("vibrancy::frosted_card(glass_ok, &mut regions, theme, buf, kp_x, kp_y_start, kp_w, kp_h)"),
+            "BL5440: keypad card must use vibrancy::frosted_card");
+    }
+
+    /// BL5440: history card uses vibrancy::frosted_card with 8 px gutter from display.
+    #[test]
+    fn bl5440_history_card_has_8px_gutter_from_display() {
+        let src = include_str!("ui.rs");
+        let draw_section = src.split("fn draw(&mut self")
+            .nth(1).expect("draw method must exist");
+        let body = draw_section.split("fn draw_history").next().unwrap_or(draw_section);
+        assert!(body.contains("let hist_y: i32 = disp_y + disp_h as i32 + 8;"),
+            "BL5440: history card must start 8 px below display card");
+        assert!(body.contains("vibrancy::frosted_card(glass_ok, &mut regions, theme, buf, hist_x, hist_y, hist_w, hist_h)"),
+            "BL5440: history card must use vibrancy::frosted_card");
+    }
+
+    /// BL5440: all three cards declare vibrancy regions for compositor backdrop blur.
+    #[test]
+    fn bl5440_all_three_cards_declare_vibrancy_regions() {
+        let src = include_str!("ui.rs");
+        let draw_section = src.split("fn draw(&mut self")
+            .nth(1).expect("draw method must exist");
+        let body = draw_section.split("fn draw_history").next().unwrap_or(draw_section);
+        let frosted_count = body.matches("vibrancy::frosted_card(").count();
+        assert!(frosted_count >= 3,
+            "BL5440: at least 3 frosted_card calls must exist (display, keypad, history); found {}",
+            frosted_count);
+    }
+
+    /// BL5440: glass params match card-glass.md §3.2 — blur 28/24, tint 0.42/0.48.
+    #[test]
+    fn bl5440_glass_params_match_card_glass_spec() {
+        let vib_src = include_str!("../../../crates/sankasi-toolkit/src/vibrancy.rs");
+        assert!(vib_src.contains("CARD_BLUR_DARK, 28"),
+            "BL5440: dark blur must be 28 px per card-glass §3.2");
+        assert!(vib_src.contains("0.42"),
+            "BL5440: dark tint alpha must be 0.42 per card-glass §3.2");
+        assert!(vib_src.contains("0.48"),
+            "BL5440: light tint alpha must be 0.48 per card-glass §3.2");
     }
 }

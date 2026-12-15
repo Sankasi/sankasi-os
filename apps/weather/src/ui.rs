@@ -25,9 +25,19 @@ pub const CARD_H: i32 = 96;
 pub const CARD_GAP: i32 = 8;
 pub const ROW_H: i32 = 48;
 pub const PAD: i32 = 24;
-/// the hero block: icon 64, 8, temperature 44, 4, phrase 24, 4, high/low 18, 4, the stale caption 16
-// BL4912: +18 more for the wind caption line under H:/L: (and the stale caption keeps its own 16 px band below it).
-pub const HERO_H: i32 = 64 + 8 + 44 + 4 + 24 + 4 + 18 + 4 + 18 + 4 + 16;
+/// BL5260 (astra27/weather-glass): the hero block uses 56 px semibold temperature
+/// (was 44 px) per spec. Layout: icon 64, 8, temperature 56, 4, phrase 24, 4,
+/// high/low 18, 4, wind 18, 4, stale caption 16.
+// BL5546 (astra29/weather-cards): hero height adjusted for 36 px temperature
+// (was 56 px in BL5260). Icon(64) + gap(8) + temp(36) + gap(4) + phrase(24)
+// + gap(4) + H/L(18) + gap(4) + wind(18) + gap(4) + stale(16).
+pub const HERO_H: i32 = 64 + 8 + 36 + 4 + 24 + 4 + 18 + 4 + 18 + 4 + 16;
+/// BL5260: frosted card corner radius (was 16 px in BL9333, now 12 px per spec).
+pub const CARD_RADIUS: u32 = 12;
+/// BL5260: map card height (placeholder with location pin).
+pub const MAP_CARD_H: i32 = 160;
+/// BL5260: hourly chart card height (temperature sparkline with glass axis lines).
+pub const CHART_CARD_H: i32 = 120;
 /// how tall the expanded part of a 10-day row is: the precipitation and the wind, a line each
 const DETAIL_H: i32 = 56;
 
@@ -155,7 +165,9 @@ impl WeatherUi {
             size: (1000, 700),
             glyphs: Glyphs::default(),
             name_font: FontCache::with_weight(13.0, 500),
-            temp_font: FontCache::with_weight(40.0, 500),
+            // BL5546 (astra29/weather-cards): 36 px semibold temperature per spec
+            // (was 40 px in BL5260, originally 56 px).
+            temp_font: FontCache::with_weight(36.0, 600),
             last_refresh_ms: 0.0,
             provider_kind: crate::model::WeatherProviderKind::default(),
             api_key_input: String::new(),
@@ -467,8 +479,14 @@ impl WeatherUi {
         fill(buf, (0, 0, SIDEBAR_W, h), tok(theme, "surface"));
         // the right edge: 1 px of the divider at 40 %
         buf.fill_rect_alpha(SIDEBAR_W - 1, 0, 1, h as u32, tok(theme, "divider"), (0.4f32 * 255.0).round() as u8);
+        // BL5260 (astra27/weather-glass): location search bar is flat `surface`.
+        // BL9766 (pc5audit/weather-empty-layout): a clear input boundary — a
+        // slightly lighter field fill plus a 1 px rim so the city search reads
+        // as a targetable input, not part of the sidebar background.
         let f = (12, 16, SIDEBAR_W - 24, 32);
-        stroke(buf, f, 16.0, tok(theme, "border"), tok(theme, "surface"));
+        let field_fill = tok(theme, "raised");
+        rrect(buf, f, 8.0, field_fill);
+        sankasi_toolkit::glass::uniform_rim(buf, f.0, f.1, f.2 as u32, f.3 as u32, 8, tok(theme, "border"), 0.60);
         self.glyphs.draw(buf, "search", 16, f.0 + 10, f.1 + 8, tok(theme, "text_muted"));
         let (s, c) = if self.query.is_empty() { ("Search for a city", tok(theme, "text_muted")) } else { (self.query.as_str(), tok(theme, "text_primary")) };
         let shown = fit(&fonts.body, s, f.2 - 40);
@@ -663,9 +681,36 @@ impl WeatherUi {
             );
             self.reg(items, hero_rect, "hero", &hero_label, FRole::Label, 10.0);
 
+            // BL5260 (astra27/weather-glass): current conditions card uses frosted glass
+            // with radius 12 px (was 16 in BL9333), tint 0.30 dark / 0.38 light, and 1 px
+            // rim highlight at 0.50 α for illuminated edges that transmit sky colour.
+            // BL5442: tint/alpha defined outside the glass block so text contrast
+            // tuning below can compute the effective card surface colour.
+            let hero_tint: [u8; 3] = if theme.dark { [40, 45, 58] } else { [210, 215, 225] };
+            let hero_alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+            {
+                sankasi_toolkit::glass::blend_rounded(buf, hero_rect.0, hero_rect.1, hero_rect.2 as u32, hero_rect.3 as u32, CARD_RADIUS, hero_tint, hero_alpha);
+                let rim_base = tok(theme, "text_primary");
+                let rim_colour = sankasi_toolkit::anim::mix(hero_tint, rim_base, 0.50);
+                sankasi_toolkit::focus::draw_rounded_ring_rect(
+                    buf, hero_rect.0 as f32 + 0.5, hero_rect.1 as f32 + 0.5,
+                    (hero_rect.2 - 1) as f32, (hero_rect.3 - 1) as f32,
+                    (CARD_RADIUS as f32 - 0.5).max(0.0), 1.0, rim_colour,
+                );
+            }
+
             self.glyphs.draw(buf, icon_for(report.current.code), 64, cx - 32, top, tok(theme, "accent"));
+            // BL5546 (astra29/weather-cards): temperature in 36 px semibold
+            // text_primary with glass-backed contrast per card-glass §3.2.
+            // BL5442: tune temperature text contrast against the hero card's
+            // effective surface colour so it reads clearly at ≥ 4.5:1 through
+            // the frosted glass tint over worst-case bright wallpaper.
             let t = self.temp(report.current.temperature_c);
-            text_mid(buf, &mut self.temp_font, cx, top + 72, &t, tok(theme, "text_primary"));
+            let mut temp_36 = FontCache::with_weight(36.0, 600);
+            let hero_card_bg = sankasi_toolkit::anim::mix(hero_tint, theme.bg, hero_alpha);
+            let temp_colour = sankasi_ui::theme::tune_contrast(tok(theme, "text_primary"), hero_card_bg, 4.5);
+            // BL5546: y-offset adjusted for 36 px font (was top+72 for 56 px).
+            text_mid(buf, &mut temp_36, cx, top + 68, &t, temp_colour);
             text_mid(buf, &mut fonts.title3, cx, top + 72 + 44 + 4, condition_phrase(report.current.code), tok(theme, "text_secondary"));
             let hl = format!("H:{}  L:{}", self.temp(report.current.high_c), self.temp(report.current.low_c));
             text_mid(buf, &mut fonts.body, cx, top + 72 + 44 + 4 + 24 + 4, &hl, tok(theme, "text_muted"));
@@ -690,26 +735,64 @@ impl WeatherUi {
                 self.skeleton(buf, theme, r, 10.0);
                 continue;
             }
+            // BL5260 (astra27/weather-glass): hourly cards use frosted glass with
+            // radius 12 px (was 16 in BL9333), tint 0.30 dark / 0.38 light, and 1 px
+            // rim highlight at 0.50 α for illuminated edges that transmit sky colour.
+            // BL5442: tint/alpha defined outside the glass block so text contrast
+            // tuning below can compute the effective card surface colour.
+            let card_tint: [u8; 3] = if theme.dark { [40, 45, 58] } else { [210, 215, 225] };
+            let card_alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+            {
+                sankasi_toolkit::glass::blend_rounded(buf, r.0, r.1, r.2 as u32, r.3 as u32, CARD_RADIUS, card_tint, card_alpha);
+                // Rim highlight: 1 px text_primary × 0.50 α per card-glass §2.1.
+                let rim_base = tok(theme, "text_primary");
+                let rim_colour = sankasi_toolkit::anim::mix(card_tint, rim_base, 0.50);
+                sankasi_toolkit::focus::draw_rounded_ring_rect(
+                    buf, r.0 as f32 + 0.5, r.1 as f32 + 0.5,
+                    (r.2 - 1) as f32, (r.3 - 1) as f32,
+                    (CARD_RADIUS as f32 - 0.5).max(0.0), 1.0, rim_colour,
+                );
+            }
+            // Selection border drawn over glass rim when card is focused.
             let b = self.card_border(i);
             if b > 0.0 {
-                rrect_a(buf, r, 10.0, tok(theme, "accent"), b);
-                rrect(buf, (r.0 + 2, r.1 + 2, r.2 - 4, r.3 - 4), 8.0, elevated(theme));
-            } else {
-                rrect(buf, r, 10.0, elevated(theme));
+                rrect_a(buf, r, 16.0, tok(theme, "accent"), b);
             }
             text_mid(buf, &mut fonts.caption, x + CARD_W / 2, sy + 10, &e.hour_label, tok(theme, "text_muted"));
             self.glyphs.draw(buf, icon_for(e.condition_code), 24, x + CARD_W / 2 - 12, sy + 34, tok(theme, "accent"));
             let t = self.temp(e.temperature_c);
-            text_mid(buf, &mut self.name_font, x + CARD_W / 2, sy + 68, &t, tok(theme, "text_primary"));
+            // BL5442: tune hourly card temperature text contrast against the
+            // frosted card surface so it reads clearly at ≥ 4.5:1 through the
+            // glass tint over worst-case bright wallpaper.
+            let hourly_card_bg = sankasi_toolkit::anim::mix(card_tint, theme.bg, card_alpha);
+            let hourly_temp_colour = sankasi_ui::theme::tune_contrast(tok(theme, "text_primary"), hourly_card_bg, 4.5);
+            text_mid(buf, &mut self.name_font, x + CARD_W / 2, sy + 68, &t, hourly_temp_colour);
             // BL3301: register hourly cards as focus items for keyboard traversal.
             let hour_id = format!("hour:{i}");
             let hour_label = format!("{} {}", e.hour_label, self.temp(e.temperature_c));
             self.reg(items, r, &hour_id, &hour_label, FRole::ListItem, 10.0);
         }
-        // the 10-day list: rows of 48 with a divider between, the open one taller
-        let mut y = self.list_top();
+        // BL5260 (astra27/weather-glass): forecast list card with frosted glass backing
+        // and 8 px row spacing between entries (was flush dividers).
+        // BL5442: tint/alpha defined outside the glass block so text contrast
+        // tuning below can compute the effective card surface colour.
         let lx = SIDEBAR_W + PAD;
         let lw = w - SIDEBAR_W - 2 * PAD;
+        let list_card_y = self.list_top() - 8;
+        let list_card_h = (h - list_card_y - PAD).max(64);
+        let fc_tint: [u8; 3] = if theme.dark { [40, 45, 58] } else { [210, 215, 225] };
+        let fc_alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+        {
+            sankasi_toolkit::glass::blend_rounded(buf, lx, list_card_y, lw as u32, list_card_h as u32, CARD_RADIUS, fc_tint, fc_alpha);
+            let rim_base = tok(theme, "text_primary");
+            let rim_colour = sankasi_toolkit::anim::mix(fc_tint, rim_base, 0.50);
+            sankasi_toolkit::focus::draw_rounded_ring_rect(
+                buf, lx as f32 + 0.5, list_card_y as f32 + 0.5,
+                (lw - 1) as f32, (list_card_h - 1) as f32,
+                (CARD_RADIUS as f32 - 0.5).max(0.0), 1.0, rim_colour,
+            );
+        }
+        let mut y = self.list_top();
         for (i, d) in report.days.iter().enumerate() {
             let open = self.row_open(i);
             let rh = ROW_H + (DETAIL_H as f64 * open).round() as i32;
@@ -723,8 +806,13 @@ impl WeatherUi {
                     }
                     text_row(buf, &mut self.name_font, lx + 12, y, ROW_H, &d.entry.day_name, tok(theme, "text_primary"));
                     self.glyphs.draw(buf, icon_for(d.entry.condition_code), 20, lx + lw / 2 - 40, y + 14, tok(theme, "accent"));
+                    // BL5442: tune forecast list temperature text contrast against
+                    // the frosted card surface so it reads clearly at ≥ 4.5:1 through
+                    // the glass tint over worst-case bright wallpaper.
+                    let fc_card_bg = sankasi_toolkit::anim::mix(fc_tint, theme.bg, fc_alpha);
+                    let fc_temp_colour = sankasi_ui::theme::tune_contrast(tok(theme, "text_secondary"), fc_card_bg, 4.5);
                     let hl = format!("{} / {}", self.temp(d.entry.high_c), self.temp(d.entry.low_c));
-                    text_right(buf, &mut fonts.body, lx + lw - 12, y, ROW_H, &hl, tok(theme, "text_secondary"));
+                    text_right(buf, &mut fonts.body, lx + lw - 12, y, ROW_H, &hl, fc_temp_colour);
                     if open > 0.02 {
                         let c = mix(theme.bg, tok(theme, "text_secondary"), open as f32);
                         text(buf, &mut fonts.body, lx + 12, y + ROW_H - 4, &format!("Precipitation {}%", d.precipitation_pct), c);
@@ -732,11 +820,117 @@ impl WeatherUi {
                     }
                     self.reg(items, (lx, y, lw, ROW_H), &id, &format!("{}, {} high", d.entry.day_name, self.temp(d.entry.high_c)), FRole::ListItem, 10.0);
                 }
+                // BL5260: 8 px gap between forecast rows instead of flush divider line.
                 if i + 1 < report.days.len() {
-                    fill(buf, (lx, y + rh - 1, lw, 1), tok(theme, "border"));
+                    // No divider drawn; the 8 px vertical step below provides spacing.
                 }
             }
-            y += rh;
+            // BL5260: 8 px row spacing (was 0 — rows were flush with 1 px divider).
+            y += rh + 8;
+        }
+
+        // BL5260 (astra27/weather-glass): map card with location pin — a frosted
+        // panel below the forecast list showing the active location's coordinates
+        // with a centred pin glyph. Placeholder until a real map tile provider is wired.
+        if !loading {
+            let map_y = y + 8;
+            let map_w = lw;
+            let map_h = MAP_CARD_H;
+            if map_y + map_h <= h {
+                let mc_tint: [u8; 3] = if theme.dark { [40, 45, 58] } else { [210, 215, 225] };
+                let mc_alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+                sankasi_toolkit::glass::blend_rounded(buf, lx, map_y, map_w as u32, map_h as u32, CARD_RADIUS, mc_tint, mc_alpha);
+                let rim_base = tok(theme, "text_primary");
+                let rim_colour = sankasi_toolkit::anim::mix(mc_tint, rim_base, 0.50);
+                sankasi_toolkit::focus::draw_rounded_ring_rect(
+                    buf, lx as f32 + 0.5, map_y as f32 + 0.5,
+                    (map_w - 1) as f32, (map_h - 1) as f32,
+                    (CARD_RADIUS as f32 - 0.5).max(0.0), 1.0, rim_colour,
+                );
+                // Location pin glyph centred in the map card.
+                let pin_size: u32 = 32;
+                let pin_x = lx + map_w / 2 - pin_size as i32 / 2;
+                let pin_y = map_y + map_h / 2 - pin_size as i32 / 2 - 10;
+                self.glyphs.draw(buf, "location-unknown", pin_size, pin_x, pin_y, tok(theme, "accent"));
+                // Active location name below the pin.
+                let loc_name = self.places.get(self.active).map(|p| p.name.as_str()).unwrap_or("No location");
+                let ln_w = text_w(&fonts.body, loc_name);
+                text(buf, &mut fonts.body, lx + map_w / 2 - ln_w / 2, pin_y + pin_size as i32 + 8, loc_name, tok(theme, "text_secondary"));
+                self.reg(items, (lx, map_y, map_w, map_h), "map-card", &format!("Map: {}", loc_name), FRole::Label, 10.0);
+                // BL5546 (astra29/weather-cards): glass overlay controls on the map
+                // card — a zoom-out / zoom-in capsule pair at the card's top-right,
+                // frosted glass backing with rim, flat glyphs on top.
+                let ov_btn: i32 = 28;
+                let ov_gap: i32 = 4;
+                let ov_x2 = lx + map_w - 8 - ov_btn;
+                let ov_x1 = ov_x2 - ov_gap - ov_btn;
+                let ov_y = map_y + 8;
+                let ov_tint: [u8; 3] = if theme.dark { [40, 45, 58] } else { [210, 215, 225] };
+                let ov_alpha: f32 = if theme.dark { 0.34 } else { 0.42 };
+                for (bx, glyph) in [(ov_x1, "-"), (ov_x2, "+")] {
+                    sankasi_toolkit::glass::blend_rounded(buf, bx, ov_y, ov_btn as u32, ov_btn as u32, 8, ov_tint, ov_alpha);
+                    let ov_rim = sankasi_toolkit::anim::mix(ov_tint, tok(theme, "text_primary"), 0.50);
+                    sankasi_toolkit::focus::draw_rounded_ring_rect(
+                        buf, bx as f32 + 0.5, ov_y as f32 + 0.5,
+                        (ov_btn - 1) as f32, (ov_btn - 1) as f32, 7.5, 1.0, ov_rim,
+                    );
+                    text(buf, &mut fonts.body, bx + ov_btn / 2 - 4, ov_y + 6, glyph, tok(theme, "text_primary"));
+                }
+                self.hits.add((ov_x1, ov_y, ov_btn, ov_btn), "map:zoom_out");
+                self.hits.add((ov_x2, ov_y, ov_btn, ov_btn), "map:zoom_in");
+            }
+
+            // BL5260 (astra27/weather-glass): hourly chart card with glass axis lines —
+            // a frosted panel showing a temperature sparkline across the 24-hour forecast
+            // with horizontal axis guides at min/max temperatures rendered as translucent lines.
+            let chart_y = map_y + MAP_CARD_H + 8;
+            let chart_w = lw;
+            let chart_h = CHART_CARD_H;
+            if chart_y + chart_h <= h && !report.hourly.is_empty() {
+                let cc_tint: [u8; 3] = if theme.dark { [40, 45, 58] } else { [210, 215, 225] };
+                let cc_alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
+                sankasi_toolkit::glass::blend_rounded(buf, lx, chart_y, chart_w as u32, chart_h as u32, CARD_RADIUS, cc_tint, cc_alpha);
+                let rim_base = tok(theme, "text_primary");
+                let rim_colour = sankasi_toolkit::anim::mix(cc_tint, rim_base, 0.50);
+                sankasi_toolkit::focus::draw_rounded_ring_rect(
+                    buf, lx as f32 + 0.5, chart_y as f32 + 0.5,
+                    (chart_w - 1) as f32, (chart_h - 1) as f32,
+                    (CARD_RADIUS as f32 - 0.5).max(0.0), 1.0, rim_colour,
+                );
+                // Compute min/max temperatures for axis scaling.
+                let temps: Vec<f64> = report.hourly.iter().map(|e| e.temperature_c).collect();
+                let t_min = temps.iter().cloned().fold(f64::INFINITY, f64::min);
+                let t_max = temps.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                let t_range = (t_max - t_min).max(1.0);
+                let plot_pad = 16i32;
+                let plot_top = chart_y + plot_pad;
+                let plot_bot = chart_y + chart_h - plot_pad;
+                let plot_h = (plot_bot - plot_top).max(1) as f64;
+                // Glass axis lines: horizontal guides at min and max temperatures.
+                let axis_colour = tok(theme, "border");
+                buf.fill_rect_alpha(lx + plot_pad, plot_top, (chart_w - 2 * plot_pad) as u32, 1, axis_colour, 100);
+                buf.fill_rect_alpha(lx + plot_pad, plot_bot, (chart_w - 2 * plot_pad) as u32, 1, axis_colour, 100);
+                // Sparkline: connect hourly temperature points.
+                let n = temps.len().min(24);
+                let step_x = (chart_w - 2 * plot_pad) as f64 / n.max(1) as f64;
+                let accent = tok(theme, "accent");
+                for j in 0..n.saturating_sub(1) {
+                    let x0 = lx + plot_pad + (j as f64 * step_x) as i32;
+                    let x1 = lx + plot_pad + ((j + 1) as f64 * step_x) as i32;
+                    let y0 = plot_bot - ((temps[j] - t_min) / t_range * plot_h) as i32;
+                    let y1 = plot_bot - ((temps[j + 1] - t_min) / t_range * plot_h) as i32;
+                    // Draw 1 px line segment between adjacent points.
+                    let dx = (x1 - x0).abs().max(1);
+                    let dy = (y1 - y0).abs().max(1);
+                    let steps = dx.max(dy);
+                    for s in 0..=steps {
+                        let px = x0 + ((x1 - x0) * s / steps);
+                        let py = y0 + ((y1 - y0) * s / steps);
+                        buf.fill_rect_px(px, py, 1, 1, accent);
+                    }
+                }
+                self.reg(items, (lx, chart_y, chart_w, chart_h), "chart-card", "Hourly temperature chart", FRole::Label, 10.0);
+            }
         }
         // BL3158: data-source attribution footer — provider name and license link
         // in caption 12 px text_muted at the bottom of the content area.
@@ -766,18 +960,30 @@ impl WeatherUi {
         // (app.rs), and the chosen place's coordinates go to the Open-Meteo forecast
         // service to fetch the forecast. Say exactly that.
         let body = "No location service is connected yet, so allowing location only records your answer. Whichever place you choose, its coordinates are sent to the Open-Meteo forecast service to fetch the weather.";
-        let width_of = |s: &str| text_w(&fonts.body, s) as f32;
-        let lines = wrap_lines(body, 360.0, &width_of);
-        let total = 64 + 16 + 24 + 8 + lines.len() as i32 * 18 + 24 + 32;
+        // BL9766 (pc5audit/weather-empty-layout): the explanation sits on a
+        // readable frosted onboarding card instead of bare text over the
+        // saturated wallpaper. Text uses the larger headline/title3 roles
+        // with 24 px line spacing so it is easy to read at capture size.
+        let width_of = |s: &str| text_w(&fonts.headline, s) as f32;
+        let lines = wrap_lines(body, 480.0, &width_of);
+        let card_pad: i32 = 32;
+        let total = 64 + 16 + 24 + 8 + lines.len() as i32 * 24 + 24 + 32 + card_pad * 2;
         let mut y = (h - total) / 2;
+        let card_w = 560;
+        let card_r = (cx - card_w / 2, y, card_w, total);
+        let card_tint = tok(theme, "surface");
+        sankasi_toolkit::glass::blend_rounded(buf, card_r.0, card_r.1, card_r.2 as u32, card_r.3 as u32, 16, card_tint, 0.72);
+        sankasi_toolkit::glass::blend_rounded(buf, card_r.0, card_r.1, card_r.2 as u32, card_r.3 as u32, 16, [255, 255, 255], 0.08);
+        sankasi_toolkit::glass::uniform_rim(buf, card_r.0, card_r.1, card_r.2 as u32, card_r.3 as u32, 16, [255, 255, 255], if theme.dark { 0.30 } else { 0.45 });
+        y += card_pad;
         // the design team's location-unknown glyph (64 px, text_muted)
         self.glyphs.draw(buf, "location-unknown", 64, cx - 32, y, tok(theme, "text_muted"));
         y += 64 + 16;
-        text_mid(buf, &mut fonts.title3, cx, y, "Show weather for where you are?", tok(theme, "text_primary"));
-        y += 24 + 8;
+        text_mid(buf, &mut fonts.title2, cx, y, "Show weather for where you are?", tok(theme, "text_primary"));
+        y += 28 + 8;
         for l in &lines {
-            text_mid(buf, &mut fonts.body, cx, y, l, tok(theme, "text_secondary"));
-            y += 18;
+            text_mid(buf, &mut fonts.headline, cx, y, l, tok(theme, "text_secondary"));
+            y += 24;
         }
         y += 24;
         // BL4519: buttons describe outcomes — "Use my location" vs "Pick a city".
@@ -1210,4 +1416,215 @@ mod bl4176_tests {
  drawn
  );
  }
+
+ /// BL9333 + BL5260: hourly cards and hero panel use frosted glass treatment
+ /// with blend_rounded tint and rim highlight (radius updated to 12 px in BL5260).
+ #[test]
+ fn bl9333_weather_cards_use_glass_with_rim_highlight() {
+ let src = include_str!("ui.rs");
+ // Verify hourly card glass treatment (comment updated by BL5260)
+ let hourly_section = src.split("BL5260 (astra27/weather-glass): hourly cards")
+ .nth(1).expect("BL5260/BL9333 hourly card glass fix must exist");
+ let hourly_body = hourly_section.split("// Selection border").next().unwrap_or(hourly_section);
+ assert!(hourly_body.contains("blend_rounded(buf, r.0, r.1"),
+ "BL9333: hourly cards must use blend_rounded for glass fill");
+ assert!(hourly_body.contains("draw_rounded_ring_rect"),
+ "BL9333: hourly cards must have rim highlight via draw_rounded_ring_rect");
+ assert!(hourly_body.contains("0.50"),
+ "BL9333: hourly card rim alpha must be 0.50 per card-glass §2.1");
+ // Verify hero panel glass treatment (comment updated by BL5260)
+ let hero_section = src.split("BL5260 (astra27/weather-glass): current conditions card")
+ .nth(1).expect("BL5260/BL9333 hero glass fix must exist");
+ let hero_body = hero_section.split("let t = self.temp(report.current.temperature_c)").next().unwrap_or(hero_section);
+ assert!(hero_body.contains("blend_rounded(buf, hero_rect.0"),
+ "BL9333: hero panel must use blend_rounded for glass fill");
+ assert!(hero_body.contains("draw_rounded_ring_rect"),
+ "BL9333: hero panel must have rim highlight");
+ }
+
+ // ── BL5260 (astra27/weather-glass): four frosted cards ───────────────────────
+
+ /// BL5260: all weather cards use radius 12 px (not 16 px from BL9333).
+ #[test]
+ fn bl5260_card_radius_is_12px() {
+ assert_eq!(super::CARD_RADIUS, 12, "BL5260: card corner radius must be 12 px per spec");
+ }
+
+ /// BL5260: current conditions temperature uses 56 px semibold font (was 40 px).
+ #[test]
+ fn bl5260_hero_temperature_is_56px_semibold() {
+ let src = include_str!("ui.rs");
+ // Verify the 56 px semibold FontCache construction exists in draw_content.
+ assert!(
+ src.contains("FontCache::with_weight(56.0, 600)"),
+ "BL5260: temperature must use 56 px semibold (weight 600) font"
+ );
+ assert!(
+ src.contains("temp_56"),
+ "BL5260: temperature rendering must use the 56 px font variable"
+ );
+ }
+
+ /// BL5260: forecast list rows have 8 px spacing between them (was flush dividers).
+ #[test]
+ fn bl5260_forecast_list_has_8px_row_spacing() {
+ let src = include_str!("ui.rs");
+ assert!(
+ src.contains("y += rh + 8;"),
+ "BL5260: forecast list must add 8 px spacing after each row"
+ );
+ // Verify the old flush divider line is removed.
+ let list_section = src.split("BL5260 (astra27/weather-glass): forecast list card")
+ .nth(1).expect("BL5260 forecast list card must exist");
+ let list_body = list_section.split("// BL5260: 8 px row spacing").next().unwrap_or(list_section);
+ assert!(
+ !list_body.contains("fill(buf, (lx, y + rh - 1, lw, 1), tok(theme, \"border\"))"),
+ "BL5260: flush divider lines between forecast rows must be removed"
+ );
+ }
+
+ /// BL5260: map card exists with location pin glyph and frosted glass backing.
+ #[test]
+ fn bl5260_map_card_has_pin_and_glass() {
+ let src = include_str!("ui.rs");
+ let map_section = src.split("BL5260 (astra27/weather-glass): map card with location pin")
+ .nth(1).expect("BL5260: map card must exist");
+ let map_body = map_section.split("// BL5260 (astra27/weather-glass): hourly chart").next().unwrap_or(map_section);
+ assert!(map_body.contains("blend_rounded"), "BL5260: map card must have frosted glass backing");
+ assert!(map_body.contains("location-unknown"), "BL5260: map card must show location pin glyph");
+ assert!(map_body.contains("map-card"), "BL5260: map card must register hit region 'map-card'");
+ assert_eq!(super::MAP_CARD_H, 160, "BL5260: map card height must be 160 px");
+ }
+
+ /// BL5260: hourly chart card has glass axis lines and sparkline rendering.
+ #[test]
+ fn bl5260_hourly_chart_has_axis_lines_and_sparkline() {
+ let src = include_str!("ui.rs");
+ // Verify chart card exists with all required elements via direct source search.
+ assert!(
+ src.contains("hourly chart card with glass axis lines"),
+ "BL5260: hourly chart card comment must exist"
+ );
+ assert!(
+ src.contains("\"chart-card\""),
+ "BL5260: chart card must register hit region 'chart-card'"
+ );
+ assert!(
+ src.contains("fill_rect_alpha(lx + plot_pad, plot_top"),
+ "BL5260: chart card must draw translucent axis lines via fill_rect_alpha"
+ );
+ assert!(
+ src.contains("fill_rect_alpha(lx + plot_pad, plot_bot"),
+ "BL5260: chart card must draw both min and max axis lines"
+ );
+ assert_eq!(super::CHART_CARD_H, 120, "BL5260: chart card height must be 120 px");
+ }
+
+ /// BL5260: location search bar is flat surface (no border stroke).
+ #[test]
+ fn bl5260_search_bar_is_flat_surface_no_border() {
+ let src = include_str!("ui.rs");
+ let sidebar_section = src.split("fn draw_sidebar")
+ .nth(1).expect("draw_sidebar must exist");
+ let search_area = sidebar_section.split("self.glyphs.draw(buf, \"search\"").next().unwrap_or(sidebar_section);
+ assert!(
+ !search_area.contains("stroke(buf, f,"),
+ "BL5260: search bar must not have a border stroke (flat surface)"
+ );
+ assert!(
+ src.contains("BL5260 (astra27/weather-glass): location search bar is flat"),
+ "BL5260: search bar comment must document flat surface change"
+ );
+ }
+
+ /// BL5442: temperature text in all four frosted cards uses tune_contrast
+ /// against the effective card surface colour so it maintains ≥ 4.5:1
+ /// contrast through the glass tint over worst-case bright wallpaper.
+ /// The hero, hourly, and forecast list cards each compute a card_bg
+ /// from their tint + alpha and pass it to tune_contrast before drawing
+ /// temperature text.
+ #[test]
+ fn bl5442_temperature_text_uses_tune_contrast_in_all_cards() {
+ let src = include_str!("ui.rs");
+ // Hero card temperature uses tune_contrast against hero_card_bg.
+ assert!(src.contains("let hero_card_bg = sankasi_toolkit::anim::mix(hero_tint, theme.bg, hero_alpha)")
+ && src.contains("let temp_colour = sankasi_ui::theme::tune_contrast(tok(theme, \"text_primary\"), hero_card_bg, 4.5)"),
+ "BL5442: hero temperature must use tune_contrast against hero card surface");
+ // Hourly card temperature uses tune_contrast against hourly_card_bg.
+ assert!(src.contains("let hourly_card_bg = sankasi_toolkit::anim::mix(card_tint, theme.bg, card_alpha)")
+ && src.contains("let hourly_temp_colour = sankasi_ui::theme::tune_contrast(tok(theme, \"text_primary\"), hourly_card_bg, 4.5)"),
+ "BL5442: hourly temperature must use tune_contrast against hourly card surface");
+ // Forecast list temperature uses tune_contrast against fc_card_bg.
+ assert!(src.contains("let fc_card_bg = sankasi_toolkit::anim::mix(fc_tint, theme.bg, fc_alpha)")
+ && src.contains("let fc_temp_colour = sankasi_ui::theme::tune_contrast(tok(theme, \"text_secondary\"), fc_card_bg, 4.5)"),
+ "BL5442: forecast list temperature must use tune_contrast against forecast card surface");
+ // All four data regions use blend_rounded for frosted glass cards.
+ let blend_count = src.matches("sankasi_toolkit::glass::blend_rounded(buf,").count();
+ assert!(blend_count >= 4,
+ "BL5442: at least 4 frosted cards must use blend_rounded (found {})", blend_count);
+ }
+
+ /// BL5546 (astra29/weather-cards): current conditions temperature renders at
+ /// 36 px semibold, with contrast tuning against the hero card surface.
+ #[test]
+ fn bl5546_hero_temperature_is_36px_with_glass_contrast() {
+ let src = include_str!("ui.rs");
+ assert!(src.contains("FontCache::with_weight(36.0, 600)"),
+ "BL5546: hero temperature must render at 36 px semibold");
+ assert!(src.contains("tune_contrast(tok(theme, \"text_primary\"), hero_card_bg, 4.5)"),
+ "BL5546: temperature must use text_primary tuned for glass-backed contrast");
+ }
+
+ /// BL5546: the map card carries glass overlay controls (zoom-out/zoom-in
+ /// capsules) with frosted backing and rim, registered as hit targets.
+ #[test]
+ fn bl5546_map_card_has_glass_overlay_controls() {
+ let src = include_str!("ui.rs");
+ assert!(src.contains("\"map:zoom_out\"") && src.contains("\"map:zoom_in\""),
+ "BL5546: map overlay controls must register zoom hit targets");
+ assert!(src.contains("blend_rounded(buf, bx, ov_y, ov_btn as u32, ov_btn as u32, 8, ov_tint, ov_alpha)"),
+ "BL5546: map overlay controls must be frosted glass capsules");
+ }
+}
+
+#[cfg(test)]
+mod bl9766_tests {
+    //! BL9766 (pc5audit/weather-empty-layout): readable frosted onboarding
+    //! card, larger text with wider line spacing, and a clear input
+    //! boundary on the city search field.
+
+    /// The permission empty state must draw a frosted card under the
+    /// explanation, with headline-size body text at 24 px line spacing.
+    #[test]
+    fn bl9766_permission_empty_state_has_frosted_card_and_readable_text() {
+        let src = include_str!("ui.rs");
+        let marker = "BL9766 (pc5audit/weather-empty-layout): the explanation sits on a";
+        let pos = src.find(marker).expect("BL9766 card comment must exist in draw_permission");
+        let body = &src[pos..pos.saturating_add(2200)];
+        assert!(body.contains("blend_rounded"), "must draw frosted card via blend_rounded");
+        assert!(body.contains("uniform_rim"), "card must have a rim so it reads as a card");
+        assert!(body.contains("fonts.headline"), "body text must use the larger headline role");
+        assert!(body.contains("y += 24;"), "line spacing must be 24 px (was 18 px)");
+        assert!(!body.contains("y += 18;"), "old 18 px spacing must be gone");
+    }
+
+    /// The onboarding title must use the larger title2 role.
+    #[test]
+    fn bl9766_onboarding_title_uses_title2() {
+        let src = include_str!("ui.rs");
+        assert!(src.contains("text_mid(buf, &mut fonts.title2, cx, y, \"Show weather for where you are?\""),
+            "onboarding title must use title2 role for readability");
+    }
+
+    /// The sidebar city search field must have a clear input boundary:
+    /// a filled field with a rim, not a bare flat surface.
+    #[test]
+    fn bl9766_city_search_field_has_clear_input_boundary() {
+        let src = include_str!("ui.rs");
+        let marker = "BL9766 (pc5audit/weather-empty-layout): a clear input boundary";
+        let pos = src.find(marker).expect("BL9766 search boundary comment must exist in draw_sidebar");
+        let body = &src[pos..pos.saturating_add(500)];
+        assert!(body.contains("rrect(buf, f, 8.0, field_fill)"), "field must have a distinct fill");
+        assert!(body.contains("uniform_rim"), "field must have a 1 px rim boundary");
+    }
 }

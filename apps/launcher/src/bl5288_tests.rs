@@ -847,3 +847,31 @@ fn bl5288_category_chips_render_via_shipped_path() {
     assert!(non_bg > 500,
         "BL5288: category chips must render visible content, found {} non-bg pixels", non_bg);
 }
+
+/// BL5286 (loop #45): search and grid modes present ONE consistent panel width — the
+/// renderer, the content layout and the search-bar / grid hit-tests all share
+/// LAUNCHER_CARD_MAX_W, so the drawn capsule and the click region agree.
+#[test]
+fn bl5286_search_and_grid_share_one_panel_width() {
+    let (w, h) = (400u32, 500u32);
+    let grid = grid_geom(w, h, "", 10, 0);
+    let search = grid_geom(w, h, "cal", 3, 0);
+    let grid_card_w = grid.inner_w + grid.pad * 2;
+    let search_card_w = search.inner_w + search.pad * 2;
+    assert_eq!(grid_card_w, search_card_w, "BL5286: search and grid one panel width");
+    assert_eq!(grid_card_w, w.min(LAUNCHER_CARD_MAX_W), "card width is the shared constant");
+    let src = include_str!("main.rs");
+    assert!(!src.contains("cw.min(560)"), "BL5286: search-bar hit test must not use a wider 560 card");
+    assert!(src.contains("cw.min(LAUNCHER_CARD_MAX_W as i32)"), "hit test uses the shared card width");
+}
+
+/// BL5286 (loop #45): the selected result row is a distinctly elevated luminous capsule
+/// (frosted tint 0.50 + white wash 0.16 + rim), not the weak lavender wash that lost
+/// contrast against the transmitted background.
+#[test]
+fn bl5286_selection_is_a_stronger_luminous_capsule() {
+    let src = include_str!("main.rs");
+    assert!(src.contains("sel_r, sel_tint, 0.50"), "BL5286: selection frosted tint raised to 0.50");
+    assert!(src.contains("sel_r, [255, 255, 255], 0.16"), "BL5286: selection white wash raised to 0.16");
+    assert!(src.contains("sel_rim_alpha"), "BL5286: selection keeps its luminous rim");
+}

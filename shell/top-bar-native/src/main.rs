@@ -23,6 +23,8 @@ mod bl2152_tests;
 #[cfg(test)]
 mod bl1293_tests;
 #[cfg(test)]
+mod bl9717_panel_density_tests;
+#[cfg(test)]
 mod bl546_tests;
 #[cfg(test)]
 mod bl1829_tests;
@@ -33,6 +35,8 @@ mod bl2097_tests;
 mod bl1385_tests;
 #[cfg(test)]
 mod bl1444_tests;
+#[cfg(test)]
+mod bl9791_golden_tests;
 #[cfg(test)]
 mod bl2719_tests;
 #[cfg(test)]
@@ -138,6 +142,7 @@ mod output;
 mod status_menu;
 mod popover_data;
 mod app_menu;
+mod menu_bar;
 mod popup;
 mod privacy;
 mod audio_devices;
@@ -481,6 +486,25 @@ fn main() -> Result<()> {
     }).map_err(|e| anyhow::anyhow!("insert capture poll timer: {e}"))?;
     info!("capture state poll timer started (200ms interval)");
 
+    // BL9619 (astra58/volume-hotplug-empty-transition): poll audio sinks every
+    // 200 ms so the open volume popover replaces its empty "No output device"
+    // state within 250 ms of an acknowledged device arrival, without requiring
+    // the popover to be reopened. Only polls while the volume popover is open
+    // to avoid unnecessary wpctl calls at rest.
+    let audio_hotplug_timer = calloop::timer::Timer::from_duration(Duration::from_millis(200));
+    event_loop.handle().insert_source(audio_hotplug_timer, |_, _, state| {
+        if state.popup_kind() == Some(crate::popup::PopupKind::VolumeMenu) {
+            let new_sinks = crate::dbus::read_wpctl_sinks();
+            if new_sinks.len() != state.system.audio_sinks.len() {
+                state.system.audio_sinks = new_sinks;
+                state.popup_dirty = true;
+                state.dirty = true;
+            }
+        }
+        calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(200))
+    }).map_err(|e| anyhow::anyhow!("insert audio hotplug poll timer: {e}"))?;
+    info!("BL9619: audio hotplug poll timer started (200ms, active only while volume popover is open)");
+
     // The clock: the bar is drawn again when the minute changes. Nothing else redraws it while the person is away (an
     // idle desktop, a lock and unlock): the test machine 25 Nov showed 09:09 at 09:17.
     let mut clock_watch = crate::bar::ClockWatch::default();
@@ -504,6 +528,18 @@ fn main() -> Result<()> {
         }
         if clock_watch.changed(crate::bar::clock_text(&chrono::Local::now(), state.clock_format)) {
             state.dirty = true;
+            // BL5319: a new minute must also invalidate the open popover — the
+            // calendar's header shows the current time (draw_analog_clock_header
+            // via layout_now), so a stale cached popup kept showing the old
+            // time (the 3:07/3:08 discrepancy) until another interaction
+            // dirtied it. Same for a format change picked up above.
+            state.popup_dirty = true;
+        }
+        if state.dirty && state.popup.is_some() {
+            // BL5319: the bar's clock text is part of every popover frame
+            // (the calendar header); keep the open popup's cache in step with
+            // any bar-level redraw trigger.
+            state.popup_dirty = true;
         }
         calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(crate::bar::CLOCK_POLL_MS))
     }).map_err(|e| anyhow::anyhow!("insert clock timer: {e}"))?;
@@ -563,7 +599,10 @@ fn main() -> Result<()> {
                 match child {
                     Ok(mut child) => {
                         if let Some(out) = child.0.stdout.take() {
+                            crate::dbus::PW_MONITOR.store(true, std::sync::atomic::Ordering::Relaxed);
                             privacy::stream_updates(out, |uses| { let _ = tx.send(privacy::Msg::Streams(uses)); });
+                            crate::dbus::PW_MONITOR.store(false, std::sync::atomic::Ordering::Relaxed);
+                            crate::dbus::PW_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                         drop(child);
                         std::thread::sleep(Duration::from_secs(1));
@@ -772,6 +811,24 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// BL5319: the minute-change clock timer must invalidate the open popover
+    /// (popup_dirty) as well as the bar, so the calendar header never shows a
+    /// stale time (the 3:07/3:08 discrepancy on the test machine loop #40).
+    #[test]
+    fn bl5319_minute_change_invalidates_open_popup_cache() {
+        let src = include_str!("main.rs");
+        // Find the clock-timer callback body.
+        let fn_start = src.find("if clock_watch.changed(crate::bar::clock_text").expect("clock timer callback exists");
+        let after = &src[fn_start..];
+        // Within the callback, the minute-change branch must set popup_dirty.
+        let branch_end = after.find("TimeoutAction::ToDuration").expect("callback tail exists");
+        let body = &after[..branch_end];
+        assert!(
+            body.contains("state.popup_dirty = true"),
+            "BL5319: minute-change branch must set state.popup_dirty so the open calendar popover redraws its clock header"
+        );
+    }
+
     /// the test machine 26 Nov: top-bar.log reached 29.9 GB of zbus INFO lines (the Debug of the socket reader per D-Bus message). The bar
     /// fixes zbus's level at warn whatever RUST_LOG says, and the session script starts it with the same filter and caps the log.
     #[test]
@@ -909,6 +966,15 @@ mod bl4977_tests;
 #[path = "bl5138_tests.rs"]
 mod bl5138_tests;
 #[cfg(test)]
+#[path = "bl9772_tests.rs"]
+mod bl9772_tests;
+#[cfg(test)]
+#[path = "bl9787_tests.rs"]
+mod bl9787_tests;
+#[cfg(test)]
+#[path = "bl9792_tests.rs"]
+mod bl9792_tests;
+#[cfg(test)]
 #[path = "bl5163_tests.rs"]
 mod bl5163_tests;
 #[cfg(test)]
@@ -930,3 +996,51 @@ mod bl9368_tests;
 #[cfg(test)]
 mod bl5315_tests;
 
+
+// ---------------------------------------------------------------------------
+// BL9619 (astra58/volume-hotplug-empty-transition): audio hotplug poll timer
+// subscribes the open volume popover to device changes so the empty state
+// is replaced within 250 ms of an acknowledged device arrival.
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod bl9619_tests {
+    /// BL9619: the audio hotplug timer is registered in main.rs.
+    #[test]
+    fn bl9619_audio_hotplug_timer_registered() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("audio_hotplug_timer"),
+            "BL9619: audio hotplug poll timer must be registered in main.rs"
+        );
+        assert!(
+            src.contains("Duration::from_millis(200)"),
+            "BL9619: poll interval must be 200 ms (within 250 ms budget)"
+        );
+    }
+
+    /// BL9619: polling only occurs while the volume popover is open.
+    #[test]
+    fn bl9619_polls_only_when_volume_popover_open() {
+        let src = include_str!("main.rs");
+        let marker = src.find("BL9619 (astra58/volume-hotplug-empty-transition)")
+            .expect("BL9619 comment marker must be present");
+        let context = &src[marker..marker + 800];
+        assert!(
+            context.contains("VolumeMenu"),
+            "BL9619: must check for VolumeMenu popup kind before polling"
+        );
+    }
+
+    /// BL9619: sink count change triggers popup_dirty and dirty flags.
+    #[test]
+    fn bl9619_sink_change_triggers_redraw() {
+        let src = include_str!("main.rs");
+        let marker = src.find("BL9619 (astra58/volume-hotplug-empty-transition)")
+            .expect("BL9619 comment marker must be present");
+        let context = &src[marker..marker + 1200];
+        assert!(
+            context.contains("popup_dirty = true") && context.contains("dirty = true"),
+            "BL9619: sink change must set both popup_dirty and dirty for immediate redraw"
+        );
+    }
+}

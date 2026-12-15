@@ -64,7 +64,7 @@ fn bl2884_toolbar_switcher_is_three_80_by_32_segments_and_the_month_grid_has_sev
     assert_eq!(d1.2, d2.0 - d1.0, "equal columns");
     assert!(d1.3 >= 100, "cells are at least 100 px high: {}", d1.3);
     // BL3148 put the 32 px ISO week-number gutter left of the grid, so the seven columns share what is left of it
-    assert_eq!(d1.2, (W as i32 - 240 - 32) / 7);
+    assert_eq!(d1.2, (W as i32 - SIDEBAR_W - 32) / 7);
     // today is a 28 px accent circle behind the number
     let today = u.hits.rect_of("day:2026-03-14").unwrap();
     assert_eq!(pixel(&b_of(&mut u), today.0 + 18, today.1 + 3), tok(&t, "accent"));
@@ -238,7 +238,7 @@ fn week_and_day_views_have_a_64_px_gutter_64_px_hours_and_a_danger_line_for_now(
     let (b, t) = frame(&mut u, (W, H));
     let slot = u.hits.0.iter().find(|h| h.1.starts_with("slot:")).unwrap().0;
     // BL3148 put a 32 px week-number gutter left of the 64 px time gutter
-    assert_eq!(slot.0, 240 + 32 + 64, "64 px time gutter after the 32 px week-number gutter");
+    assert_eq!(slot.0, SIDEBAR_W + 32 + 64, "64 px time gutter after the 32 px week-number gutter");
     // the current time 10:30 with the view starting at 06:00: 4.5 hours of 64 px below the first line
     let y = 45 + 28 + (4 * 60 + 30) * 64 / 60;
     let col_x = u.hits.rect_of("slot:2026-03-14").unwrap().0;
@@ -654,42 +654,42 @@ fn bl4503_mini_calendar_week_gutter_and_date_hierarchy() {
     let muted = tok(&t, "text_muted");
     let _primary = tok(&t, "text_primary");
     let accent_fg = tok(&t, "accent_fg");
-    // The mini calendar's week gutter occupies x=16..36 (20 px); day cells start at x=36.
+    // BL9752: the week gutter is MINI_X..MINI_GRID_X (24 px); day cells start at MINI_GRID_X on a MINI_PITCH pitch.
     // Week 9 of 2026 (the first full week of March) should appear in the gutter.
     // Check that the gutter column has text ink (week number labels) while the area left of it does not.
-    let gutter_has_ink = (66..234).any(|y| {
-        (16..36).any(|x| {
+    let gutter_has_ink = (MINI_ROWS_Y..MINI_ROWS_Y + 6 * MINI_CELL).any(|y| {
+        (MINI_X..MINI_GRID_X).any(|x| {
             let p = pixel(&b, x, y);
             p != tok(&t, "surface") && p != tok(&t, "bg")
         })
     });
     assert!(gutter_has_ink, "BL4503: mini-calendar week number gutter must contain week labels");
-    // Adjacent-month date (Feb 28, row 0 col 5 = x=36+5*29=181, y=66): must be muted.
-    let adj_cell_x = 36 + 5 * 29;
-    let adj_cell_y = 66;
-    // Scan the full 28px cell (with 2px margin) for each colour assertion.
-    let adj_is_muted = (adj_cell_y + 2..adj_cell_y + 26).any(|y| {
-        (adj_cell_x + 2..adj_cell_x + 26).any(|x| pixel(&b, x, y) == muted)
+    // Adjacent-month date (Feb 28, row 0 col 5): must be muted.
+    let adj_cell_x = MINI_GRID_X + 5 * MINI_PITCH;
+    let adj_cell_y = MINI_ROWS_Y;
+    // Scan the full cell (with 2px margin) for each colour assertion.
+    let adj_is_muted = (adj_cell_y + 2..adj_cell_y + MINI_CELL - 2).any(|y| {
+        (adj_cell_x + 2..adj_cell_x + MINI_CELL - 2).any(|x| pixel(&b, x, y) == muted)
     });
     assert!(adj_is_muted, "BL4503: adjacent-month dates in mini-calendar must use text_muted");
     // Today (March 14) uses accent_fg inside an accent circle — distinct from both muted and primary.
     // Selection also differs: it gets a filled rounded rect background.
     // Verify that today's cell has accent_fg pixels (not just primary or muted).
     // March 14 is Saturday (col 5), row 2 in a Mon-start grid where March 1 is Sunday (col 6).
-    let today_cell_x = 36 + 5 * 29;
-    let today_cell_y = 66 + 2 * 28;
-    let today_has_accent = (today_cell_y + 2..today_cell_y + 26).any(|y| {
-        (today_cell_x + 2..today_cell_x + 26).any(|x| pixel(&b, x, y) == accent_fg)
+    let today_cell_x = MINI_GRID_X + 5 * MINI_PITCH;
+    let today_cell_y = MINI_ROWS_Y + 2 * MINI_CELL;
+    let today_has_accent = (today_cell_y + 2..today_cell_y + MINI_CELL - 2).any(|y| {
+        (today_cell_x + 2..today_cell_x + MINI_CELL - 2).any(|x| pixel(&b, x, y) == accent_fg)
     });
     assert!(today_has_accent, "BL4503: today in mini-calendar must use accent_fg (distinct from muted and primary)");
     // A current-month non-today date (March 10, col 1 row 2) uses text_primary — distinct from muted.
     // Anti-aliased glyphs may not hit the exact token colour, so verify the cell has content pixels
     // that are neither background nor muted (proving it renders in a brighter, distinct colour).
-    let cur_cell_x = 36 + 1 * 29;
-    let cur_cell_y = 66 + 2 * 28;
+    let cur_cell_x = MINI_GRID_X + MINI_PITCH;
+    let cur_cell_y = MINI_ROWS_Y + 2 * MINI_CELL;
     let bg = tok(&t, "surface");
-    let cur_has_content = (cur_cell_y + 2..cur_cell_y + 26).any(|y| {
-        (cur_cell_x + 2..cur_cell_x + 26).any(|x| {
+    let cur_has_content = (cur_cell_y + 2..cur_cell_y + MINI_CELL - 2).any(|y| {
+        (cur_cell_x + 2..cur_cell_x + MINI_CELL - 2).any(|x| {
             let p = pixel(&b, x, y);
             p != bg && p != muted
         })
@@ -782,5 +782,101 @@ fn bl4938_calendar_rim_light_on_glass_and_plain_border_without() {
         ((g[2] as f32) * 0.45 + (light[2] as f32) * 0.55).round() as u8,
     ];
     assert_eq!(top, expected, "the glass rim light sits on the top edge");
+}
+
+/// BL9705: Today button and Ctrl+T restore cursor and selection to today's date
+/// in all three views (Month, Week, Day).
+#[test]
+fn bl9705_today_button_and_shortcut_restore_current_date() {
+    use chrono::{Datelike, NaiveDate, NaiveTime};
+    let today = NaiveDate::from_ymd_opt(2025, 6, 15).unwrap();
+    let mut u = CalendarUi::new(Store::default(), today, NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+
+    // Navigate 3 months away in Month view
+    u.act("nav:next");
+    u.act("nav:next");
+    u.act("nav:next");
+    assert_ne!(u.cursor.month(), today.month(), "cursor must have moved away from today's month");
+
+    // Click Today button restores cursor and selection
+    assert!(u.act("nav:today"), "nav:today click must be handled");
+    assert_eq!(u.cursor, today, "Today button must restore cursor to today");
+    assert_eq!(u.selected, today, "Today button must restore selection to today");
+
+    // Navigate away again and use Ctrl+T (evdev code 20)
+    u.act("nav:prev");
+    u.act("nav:prev");
+    assert_ne!(u.cursor, today);
+    assert!(u.chord(20), "Ctrl+T must be handled");
+    assert_eq!(u.cursor, today, "Ctrl+T must restore cursor to today");
+    assert_eq!(u.selected, today, "Ctrl+T must restore selection to today");
+
+    // Verify Today works in Week view
+    u.view = View::Week;
+    u.act("nav:next");
+    u.act("nav:next");
+    assert_ne!(u.cursor, today);
+    u.act("nav:today");
+    assert_eq!(u.cursor, today, "Today must work in Week view");
+
+    // Verify Today works in Day view
+    u.view = View::Day;
+    u.act("nav:next");
+    assert_ne!(u.cursor, today);
+    u.act("nav:today");
+    assert_eq!(u.cursor, today, "Today must work in Day view");
+}
+
+/// BL9705: the Today button renders in the toolbar with a hit target.
+#[test]
+fn bl9705_today_button_renders_with_hit_target() {
+    let mut u = ui();
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(W, H);
+    u.draw(&mut buf, &theme, &mut Fonts::new(), (W, H));
+    let today_rect = u.hits.rect_of("nav:today");
+    assert!(today_rect.is_some(), "BL9705: Today button must have a hit target in the toolbar");
+    let r = today_rect.unwrap();
+    assert!(r.2 > 30, "BL9705: Today button must be wide enough for text, got width {}", r.2);
+    assert!(r.3 >= 24, "BL9705: Today button must be tall enough, got height {}", r.3);
+}
+
+/// BL5259: main calendar view renders as a frosted card with radius 12 px.
+#[test]
+fn bl5259_main_view_renders_frosted_card_with_12px_radius() {
+    let src = include_str!("ui.rs");
+    // Main view card uses blend_rounded with radius 12 per card-glass §3.2
+    assert!(src.contains("blend_rounded(buf, card_x, card_y, card_w, card_h, 12,"),
+        "BL5259: main calendar view must use blend_rounded with radius 12");
+    assert!(src.contains("uniform_rim(buf, card_x, card_y, card_w, card_h, 12,"),
+        "BL5259: main calendar view must have uniform_rim with radius 12");
+}
+
+/// BL5259: mini-calendar in sidebar renders as nested frosted card with radius 8 px.
+#[test]
+fn bl5259_mini_calendar_renders_nested_frosted_card_with_8px_radius() {
+    let src = include_str!("ui.rs");
+    // Mini calendar card uses blend_rounded with radius 8
+    assert!(src.contains("blend_rounded(buf, mini_card_x, mini_card_y, mini_card_w, mini_card_h, 8,"),
+        "BL5259: mini-calendar must use blend_rounded with radius 8");
+    assert!(src.contains("uniform_rim(buf, mini_card_x, mini_card_y, mini_card_w, mini_card_h, 8,"),
+        "BL5259: mini-calendar must have uniform_rim with radius 8");
+}
+
+/// BL5259: today's date is highlighted by accent fill circle in both main and mini calendars.
+#[test]
+fn bl5259_today_highlighted_by_accent_fill_circle() {
+    let mut u = ui();
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(W, H);
+    u.draw(&mut buf, &theme, &mut Fonts::new(), (W, H));
+    // Verify today's cell exists in the month grid hit targets
+    let today_id = format!("day:{}", u.today.format("%Y-%m-%d"));
+    let today_rect = u.hits.rect_of(&today_id);
+    assert!(today_rect.is_some(), "BL5259: today's date cell must exist in month grid");
+    // Verify mini calendar today cell exists
+    let mini_today_id = format!("mini:{}", u.today.format("%Y-%m-%d"));
+    let mini_today_rect = u.hits.rect_of(&mini_today_id);
+    assert!(mini_today_rect.is_some(), "BL5259: today's date cell must exist in mini calendar");
 }
 }

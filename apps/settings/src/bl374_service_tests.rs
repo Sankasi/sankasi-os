@@ -30,11 +30,12 @@ if tool=='wpctl':
     if a[0]=='status': print(s['status'])
     elif a[0]=='--version': print('wpctl mock')
     elif a[0]=='get-volume':
-        key='source' if a[1]=='@DEFAULT_AUDIO_SOURCE@' else 'sink'
+        # BL9615: the pane's Input Volume control targets the acknowledged source's id (50), not the placeholder
+        key='source' if a[1] in ('@DEFAULT_AUDIO_SOURCE@','50') else 'sink'
         if s[key] is None: save(); sys.exit(3)
         print(s[key])
     elif a[0]=='set-volume':
-        key='source' if a[1]=='@DEFAULT_AUDIO_SOURCE@' else 'sink'
+        key='source' if a[1] in ('@DEFAULT_AUDIO_SOURCE@','50') else 'sink'
         s[key]='Volume: %.2f' % (float(a[2].rstrip('%'))/100 if a[2].endswith('%') else float(a[2]))
     elif a[0]=='set-default':
         if a[1]=='43': s['status']=s['status'].replace('*   42.','    42.').replace('    43.','*   43.')
@@ -144,7 +145,9 @@ fn bl374_sound_real_boundary_lists_audio_only_and_actual_controls_set_volume_and
         unreachable!()
     };
     pane.handle_click(track_x + track_w / 2, hit.y + hit.h / 2);
-    assert!(services.called("wpctl", &["set-volume", "@DEFAULT_AUDIO_SOURCE@", "50%"]));
+    // BL9615: the Input Volume write is bound to the acknowledged default source's id (50),
+    // so it lands on the device the selection marker shows
+    assert!(services.called("wpctl", &["set-volume", "50", "50%"]));
     assert_eq!(sound::get_state().input_level, 50);
     assert!(crate::pane_clicks::click(&mut pane, &Act::Mute));
     assert!(sound::get_state().muted);

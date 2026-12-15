@@ -8,3 +8,5 @@ design/icon-theme/*/cursors/
 evidence/pc5-amd-parity/
 evidence/bright-glass/
 evidence/pc5-wifi/*.png
+.build-tmp/
+.target/

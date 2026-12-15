@@ -11,6 +11,9 @@ pub(super) struct Battery {
     /// BL9460: energy rate in watts from UPower's energy-rate field.
     /// None when the field is absent, zero, or unparseable.
     pub energy_rate_watts: Option<f64>,
+    /// BL9654: true when any Mains/USB-PD source has online=1 in sysfs.
+    /// Distinguishes "on AC and full" from "on battery and full".
+    pub ac_online: bool,
 }
 
 pub(super) fn read(upower: &Path) -> Option<Battery> {
@@ -66,11 +69,14 @@ fn parse(info: &str) -> Option<Battery> {
     let energy_rate_watts = field("energy-rate")
         .and_then(|v| v.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c.is_whitespace()).trim().parse::<f64>().ok())
         .filter(|w| w.is_finite() && *w > 0.0);
+    // BL9654: read AC online state from sysfs to distinguish "on AC and full" from "on battery and full".
+    let ac_online = any_ac_online();
     Some(Battery {
         percent: percent.round() as u8,
         charging,
         time: estimate.and_then(format_estimate).unwrap_or_default(),
         energy_rate_watts,
+        ac_online,
     })
 }
 

@@ -10,7 +10,7 @@ fn badge_ink(s: &StoreState, theme: &Theme, now: std::time::Instant) -> usize {
     let mut font = FontCache::new(13.0);
     let bg = theme.token("bg").unwrap_or(theme.bg);
     buf.clear(bg);
-    crate::ui_nav_badge::draw(&mut buf, theme, &mut font, 0, 0, s, now);
+    crate::ui_nav_badge::draw(&mut buf, theme, &mut font, 0, 0, 400, s, now);
     let bgp = sankasi_toolkit::render::rgb_to_u32(bg);
     buf.pixels().iter().filter(|&&p| p != bgp).count()
 }

@@ -170,10 +170,17 @@ fn draw_card(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, d: &TodayData
                 }
             }
             Card::Battery => {
-                if let Some((pct, charging, left)) = &d.battery {
+                // BL9654: ac_online distinguishes on-AC states (Fully charged / Charging on AC).
+                if let Some((pct, charging, ac_online, left)) = &d.battery {
                     put(t, pm, ix, b.top + 10.0, 16.0, "BATTERY", pal.muted, 11.0, Weight::SEMIBOLD, scale);
                     put(t, pm, ix, b.top + 24.0, 28.0, &format!("{pct}%"), pal.fg, 22.0, Weight::SEMIBOLD, scale);
-                    let status = if *charging { "Charging".to_string() } else { "On battery".to_string() };
+                    let status = if !*charging && *ac_online && *pct >= 95 {
+                        "Fully charged".to_string()
+                    } else if *charging {
+                        "Charging".to_string()
+                    } else {
+                        "On battery".to_string()
+                    };
                     let sw = width(t, &status, 12.0, Weight::NORMAL);
                     put(t, pm, ix + iw - sw, b.top + 28.0, 18.0, &status, pal.muted, 12.0, Weight::NORMAL, scale);
                     // BL9435 (astra52/power-runtime-explanation): secondary 11 px
@@ -417,7 +424,8 @@ mod tests {
     fn full() -> TodayData {
         let mut d = TodayData::empty(now());
         d.events = vec![Upcoming { start: now(), all_day: true, title: "Thanksgiving".into() }];
-        d.battery = Some((82, true, "1 h 10 min to full".into()));
+        // BL9654: ac_online added to battery tuple.
+ d.battery = Some((82, true, true, "1 h 10 min to full".into()));
         d.cpu = vec![0.1, 0.4, 0.9, 0.6];
         d.ram = vec![0.5; 10];
         d.clocks = vec![("Tokyo".into(), "19:00".into()), ("London".into(), "10:00".into())];

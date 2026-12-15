@@ -1,16 +1,68 @@
 //! BL2558: captive portal detection.
 //!
-//! A probe is an HTTP GET of [`PROBE_URL`]. Status 204 means the internet is reachable; any other answer is a portal (the redirect target, when
-//! the answer carries one, is the login page). [`PortalWatcher`] is the state machine on top of it, driven by the caller's clock so the 30 s
-//! interval and the 2 s deadline are tested without waiting.
+//! A probe is an HTTP GET of [`PROBE_URL`]. Status 204, or status 200 whose body is the endpoint's expected response text, means the internet
+//! is reachable; any other answer is a portal (the redirect target, when the answer carries one, is the login page). [`PortalWatcher`] is the
+//! state machine on top of it, driven by the caller's clock so the 30 s interval and the 2 s deadline are tested without waiting.
+//!
+//! BL9794 (owner/connectivity-check-uri): the old `connectivity.sankasi.os` host does not exist, so every machine reported "limited" and the
+//! bar warned forever. The probe and NetworkManager now use a real endpoint with its expected body ([`PROBE_RESPONSE`]); when the primary is
+//! unreachable the daemon falls back to [`FALLBACK_URL`].
 use std::{
     io::{Read, Write},
     net::{TcpStream, ToSocketAddrs},
     time::{Duration, Instant},
 };
 
-pub const PROBE_URL: &str = "http://connectivity.sankasi.os/check";
+/// The primary connectivity endpoint — a real host returning a fixed body (the
+/// endpoint the owner verified by hand on PC5). Plain http: a captive portal
+/// cannot present a certificate for it.
+pub const PROBE_URL: &str = "http://nmcheck.gnome.org/check_network_status.txt";
+/// The exact body [`PROBE_URL`] returns; NetworkManager's `response=` and the
+/// daemon's portal classification both match it.
+pub const PROBE_RESPONSE: &str = "NetworkManager is online";
+/// The fallback endpoint the daemon probes when the primary does not resolve
+/// or answer (a portal answering the primary is still a portal, not a fallback
+/// case). Also documented in the shipped NetworkManager drop-in.
+pub const FALLBACK_URL: &str = "http://www.msftconnecttest.com/connecttest.txt";
+/// The exact body [`FALLBACK_URL`] returns.
+pub const FALLBACK_RESPONSE: &str = "Microsoft Connect Test";
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// The body a probe URL must return for status 200 to mean "online". Unknown
+/// URLs (a test rig's `SANKASI_PROBE_URL`) keep the original 204-only rule.
+pub fn expected_response(url: &str) -> &'static str {
+    if url == PROBE_URL {
+        PROBE_RESPONSE
+    } else if url == FALLBACK_URL {
+        FALLBACK_RESPONSE
+    } else {
+        ""
+    }
+}
+
+/// BL9788 (owner/wifi-false-warning): run NM's FRESH connectivity check
+/// (`nmcli networking connectivity check` re-probes and answers), not the cached
+/// general field. The warning triangle is based on this, not on our HTTP probe
+/// alone: a probe the network blocks must not warn while NM says full.
+/// `None` when nmcli is unavailable or refuses — an unknown verdict never warns
+/// (the row: warning only on none/limited).
+pub fn nm_connectivity_check(nmcli: &std::path::Path) -> Option<NmConnectivity> {
+    let out = std::process::Command::new(nmcli)
+        .env("LC_ALL", "C")
+        .args(["networking", "connectivity", "check"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(match String::from_utf8_lossy(&out.stdout).trim().to_lowercase().as_str() {
+        "full" => NmConnectivity::Full,
+        "limited" => NmConnectivity::Limited,
+        "portal" => NmConnectivity::Portal,
+        "none" => NmConnectivity::None,
+        _ => NmConnectivity::Unknown,
+    })
+}
 /// From the probe that finds the portal to the login being offered.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(2);
 /// Tooltip of the top-bar warning triangle that stays after the window is closed without logging in.
@@ -28,8 +80,11 @@ pub enum Probe {
     Unreachable,
 }
 
-pub fn classify(status: u16, location: Option<&str>, probe_url: &str) -> Probe {
-    if status == 204 {
+/// BL9794: 204, or 200 with the endpoint's expected body, is online; anything
+/// else is a portal (its redirect target, or the probe URL when it gave none).
+pub fn classify(status: u16, location: Option<&str>, body: &str, probe_url: &str) -> Probe {
+    let expected = expected_response(probe_url);
+    if status == 204 || (status == 200 && !expected.is_empty() && body.trim() == expected) {
         Probe::Online
     } else {
         let login = location.map(str::trim).filter(|l| !l.is_empty()).unwrap_or(probe_url);
@@ -84,18 +139,48 @@ pub fn probe(url: &str, timeout: Duration) -> Probe {
     if stream.write_all(request.as_bytes()).is_err() {
         return Probe::Unreachable;
     }
-    let mut head = Vec::new();
+    // BL9794: read the head AND the body — the expected response text decides
+    // online vs portal. The expected bodies are short; 16 KiB caps a portal page.
+    let mut raw = Vec::new();
     let mut buf = [0u8; 1024];
-    while head.len() < 16 * 1024 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
+    let mut head_end = None;
+    while raw.len() < 16 * 1024 {
         match stream.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => head.extend_from_slice(&buf[..n]),
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if head_end.is_none() {
+                    if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        head_end = Some(i + 4);
+                        // a short expected body may already be complete; keep
+                        // reading only until the connection closes or the cap
+                        if raw.len() - (i + 4) >= expected_response(url).len() && !expected_response(url).is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
             Err(_) => break,
         }
     }
-    match parse_response_head(&String::from_utf8_lossy(&head)) {
-        Some((status, location)) => classify(status, location.as_deref(), url),
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body) = match head_end {
+        Some(i) => (&text[..i], &text[i..]),
+        None => (text.as_ref(), ""),
+    };
+    match parse_response_head(head) {
+        Some((status, location)) => classify(status, location.as_deref(), body, url),
         None => Probe::Unreachable,
+    }
+}
+
+/// BL9794: probe the primary endpoint; when it does not resolve or answer,
+/// probe the fallback. A portal answering the primary is a portal — the
+/// fallback is only for an unreachable primary, never a way to dodge a login.
+pub fn probe_with_fallback(timeout: Duration) -> Probe {
+    match probe(PROBE_URL, timeout) {
+        Probe::DnsFailure | Probe::Unreachable => probe(FALLBACK_URL, timeout),
+        other => other,
     }
 }
 
@@ -197,10 +282,18 @@ impl PortalWatcher {
     }
 }
 
-/// NetworkManager's own connectivity check, set to the same URL and interval so its `Connectivity` property agrees with ours
-/// (`/etc/NetworkManager/conf.d/20-sankasi-connectivity.conf`). With no response text configured NetworkManager expects status 204.
+/// NetworkManager's own connectivity check, set to the same URL, expected body and interval so its `Connectivity` property agrees with ours
+/// (`/etc/NetworkManager/conf.d/20-sankasi-connectivity.conf`). BL9794: `response=` is set — without it NetworkManager expects status 204,
+/// which the fixed-body endpoint does not return, and every machine reads "limited". The fallback endpoint is documented for operators;
+/// NetworkManager checks one uri, and the connectivity daemon probes the fallback automatically when the primary is unreachable.
 pub fn networkmanager_dropin() -> String {
-    format!("[connectivity]\nenabled=true\nuri={PROBE_URL}\ninterval={}\n", PROBE_INTERVAL.as_secs())
+    format!(
+        "[connectivity]\nenabled=true\nuri={PROBE_URL}\nresponse={PROBE_RESPONSE}\ninterval={}\n\
+         # Fallback (the connectivity daemon probes it automatically when the primary is unreachable):\n\
+         # uri={FALLBACK_URL}\n\
+         # response={FALLBACK_RESPONSE}\n",
+        PROBE_INTERVAL.as_secs()
+    )
 }
 
 /// NetworkManager's `Connectivity` property values.
@@ -235,15 +328,20 @@ mod tests {
 
     #[test]
     fn bl2558_only_204_is_online_anything_else_is_a_portal_with_its_redirect() {
-        assert_eq!(classify(204, None, PROBE_URL), Probe::Online);
-        assert_eq!(classify(200, None, PROBE_URL), Probe::Portal { login_url: PROBE_URL.into() });
-        assert_eq!(classify(302, Some(" http://login.cafe/x "), PROBE_URL), Probe::Portal { login_url: "http://login.cafe/x".into() });
-        assert_eq!(classify(302, Some(""), PROBE_URL), Probe::Portal { login_url: PROBE_URL.into() });
+        assert_eq!(classify(204, None, "", PROBE_URL), Probe::Online);
+        // BL9794: 200 with the endpoint's expected body is online too
+        assert_eq!(classify(200, None, PROBE_RESPONSE, PROBE_URL), Probe::Online);
+        assert_eq!(classify(200, None, "<html>portal</html>", PROBE_URL), Probe::Portal { login_url: PROBE_URL.into() });
+        assert_eq!(classify(200, None, "", PROBE_URL), Probe::Portal { login_url: PROBE_URL.into() });
+        assert_eq!(classify(302, Some(" http://login.cafe/x "), "", PROBE_URL), Probe::Portal { login_url: "http://login.cafe/x".into() });
+        assert_eq!(classify(302, Some(""), "", PROBE_URL), Probe::Portal { login_url: PROBE_URL.into() });
+        // an unknown URL (a test rig) keeps the 204-only rule
+        assert_eq!(classify(200, None, PROBE_RESPONSE, "http://127.0.0.1:1/check"), Probe::Portal { login_url: "http://127.0.0.1:1/check".into() });
     }
 
     #[test]
     fn bl2558_urls_and_response_heads_are_parsed() {
-        assert_eq!(parse_http_url(PROBE_URL), Some(("connectivity.sankasi.os".into(), 80, "/check".into())));
+        assert_eq!(parse_http_url(PROBE_URL), Some(("nmcheck.gnome.org".into(), 80, "/check_network_status.txt".into())));
         assert_eq!(parse_http_url("http://127.0.0.1:8080"), Some(("127.0.0.1".into(), 8080, "/".into())));
         assert_eq!(parse_http_url("https://x/"), None);
         assert_eq!(parse_response_head("HTTP/1.1 204 No Content\r\nX: y\r\n\r\n"), Some((204, None)));
@@ -259,6 +357,7 @@ mod tests {
         assert_eq!(PROBE_INTERVAL, Duration::from_secs(30));
         assert_eq!(PORTAL_TOOLTIP, "Wi-Fi login required");
         assert!(networkmanager_dropin().contains("interval=30") && networkmanager_dropin().contains(PROBE_URL));
+        assert!(networkmanager_dropin().contains(&format!("response={PROBE_RESPONSE}")), "BL9794: NM must expect the endpoint's body");
     }
 
     #[test]

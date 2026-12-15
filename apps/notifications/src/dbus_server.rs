@@ -467,9 +467,11 @@ mod tests {
         let replaced = notifs.iter().find(|n| n.id == 1).unwrap();
         assert_eq!(replaced.summary, "Replaced");
 
-        // Close should remove from toasts.
+        // BL9658: macOS-style single banner — only ONE toast visible at a time.
+        // id=2 (different app) evicted id=1, so closing id=1 (already evicted)
+        // leaves zero active toasts.
         rt.block_on(iface.close_notification(1));
-        assert_eq!(store.active_toasts().len(), 1); // only id=2 remains
+        assert_eq!(store.active_toasts().len(), 0, "BL9658: id=1 was already evicted");
 
         // Capabilities should include expected entries.
         let caps = rt.block_on(iface.get_capabilities());

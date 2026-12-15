@@ -133,6 +133,13 @@ pub fn draw(
                 crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
             }
         }
+        // BL9711: category tiles get explicit loading skeletons at their
+        // actual grid positions, so loading placeholders carry a visible
+        // loading state instead of absent titles/descriptions.
+        for ci in 0..state.v3_categories().len() {
+            let (cx, cy, cw, ch) = bm::v3_category_tile_rect(ci, width, scroll_y);
+            crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
+        }
     }
 
     // ── Editorial Stories (§4.2) ──────────────────────────────────────────
@@ -309,7 +316,8 @@ pub(crate) fn draw_v3_sidebar_content(
         let ink = if nav[4].0 == active_nav { fg } else { secondary };
         crate::design::installed_count_badge(buf, theme, font, sb_x + 24, r.1 + (r.3 - 20) / 2, state.installed.len(), ink);
     }
-    crate::ui_nav_badge::draw(buf, theme, font, sb_x, sb_y, state, now);
+    // BL9795: pass the sidebar height so a clipped Updates row never draws a detached dot.
+    crate::ui_nav_badge::draw(buf, theme, font, sb_x, sb_y, _sb_h, state, now);
 
     // BL5294 (loop #10): removed sidebar CATEGORIES group to eliminate
     // overlapping navigation systems. Category browsing is provided by the
@@ -885,7 +893,13 @@ pub(crate) fn draw_medium_card(
     // text_primary token, not raw fg, so contrast is tuned for the frosted
     // card backdrop. Raw fg produces weak apparent contrast on glass surfaces
     // because it is not adjusted for the tinted backdrop luminance.
-    let text_primary = theme.token("text_primary").unwrap_or(fg);
+    // BL9693 (loop96/store-card-text): apply tune_contrast against the card's
+    // effective surface colour so text reads clearly on the test machine where the bottom-60%
+    // contrast boost overlay shifts the perceived card luminance. Without this,
+    // text_primary (#F4F6F9) blends into the frosted card and appears invisible.
+    let text_primary_raw = theme.token("text_primary").unwrap_or(fg);
+    let card_bg = crate::design::card_fill(theme);
+    let text_primary = sankasi_ui::theme::tune_contrast(text_primary_raw, card_bg, 4.5);
     let name = ellipsize_to_width(font, &display_name(&app.name), w - pad * 2);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title2,
         font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, meta_y, &name, text_primary));
@@ -896,6 +910,7 @@ pub(crate) fn draw_medium_card(
     // generic packaging terminology. Replaces meaningful_summary() which
     // only matched exact generic phrases and leaked jargon through.
     let (btn_x, btn_y, btn_w, btn_h) = bm::v3_medium_button_rect(x, y);
+    // BL9693: description also needs contrast tuning against card surface.
     let desc_lines = wrap_text(font, &crate::ui_browse::plain_summary(&app.summary), w - pad * 2, 2);
     for (li, line) in desc_lines.iter().enumerate() {
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body,
@@ -910,7 +925,9 @@ pub(crate) fn draw_medium_card(
     let meta = crate::browse_model::CardMeta::of(app);
     let source = ellipsize_to_width(font, &meta.source, (btn_x - x - pad - 8).max(40));
     let src_y = btn_y + (btn_h - 16) / 2;
-    let src_colour = theme.token("text_secondary_on_glass").unwrap_or(crate::design::mix(secondary, fg, 0.65));
+    // BL9693: tune secondary text contrast against card surface too.
+    let src_colour_raw = theme.token("text_secondary_on_glass").unwrap_or(crate::design::mix(secondary, fg, 0.65));
+    let src_colour = sankasi_ui::theme::tune_contrast(src_colour_raw, card_bg, 4.5);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
         font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, src_y, &source, src_colour));
     // BL5293: an unrated app shows no row of five identical grey dots; the stars follow the source when there is a rating and room for them
@@ -930,8 +947,10 @@ pub(crate) fn draw_medium_card(
     // single-line join that collapsed "Source: sankasi-main · 214 M…" via truncation.
     {
         let info_y = btn_y + btn_h + 6;
-        let info_colour = theme.token("text_secondary_on_glass")
+        // BL9693: tune info line contrast against card surface.
+        let info_colour_raw = theme.token("text_secondary_on_glass")
             .unwrap_or(crate::design::mix(secondary, fg, 0.65));
+        let info_colour = sankasi_ui::theme::tune_contrast(info_colour_raw, crate::design::card_fill(theme), 4.5);
         let info_pad = 12i32; // BL9415: 12 px horizontal padding per spec
         let line_h: i32 = 16; // BL9415: 16 px line height per spec
         let max_w = w - info_pad * 2;
@@ -1025,6 +1044,35 @@ fn category_vector_icon(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// BL9323 (astra47/store-category-artwork): a recognizable freedesktop-spec icon for
+/// any category without a curated vector mapping, so no tile falls back to a
+/// generated letter. Keyword-matched to the icon set; the default (`package`) is a
+/// generic but meaningful freedesktop-style mark present in the set.
+fn category_fallback_icon(name: &str) -> (&'static str, &'static str) {
+    let n = name.to_lowercase();
+    let has = |k: &str| n.contains(k);
+    if has("audio") || has("music") || has("sound") { return ("rose", "headphones"); }
+    if has("game") { return ("violet", "gamepad"); }
+    if has("photo") || has("video") || has("scanning") || has("ocr") { return ("teal", "camera"); }
+    if has("develop") || has("ide") || has("debug") || has("build") || has("revision") || has("version control") { return ("indigo", "terminal"); }
+    if has("education") || has("science") || has("dictionary") { return ("teal", "graduation"); }
+    if has("graphic") || has("publishing") || has("2d") || has("3d") { return ("rose", "palette"); }
+    if has("email") || has("communication") || has("contact") { return ("blue", "mail"); }
+    if has("network") || has("internet") { return ("blue", "globe"); }
+    if has("spreadsheet") || has("chart") || has("database") { return ("blue", "chart-bar"); }
+    if has("presentation") || has("word") || has("office") || has("flowchart") { return ("blue", "file-text"); }
+    if has("translation") || has("language") { return ("teal", "language"); }
+    if has("calendar") || has("pda") { return ("blue", "calendar"); }
+    if has("finance") { return ("emerald", "wallet"); }
+    if has("health") || has("fitness") { return ("rose", "heartbeat"); }
+    if has("travel") { return ("blue", "map"); }
+    if has("shopping") { return ("amber", "shopping-bag"); }
+    if has("news") { return ("amber", "rss"); }
+    if has("viewer") { return ("teal", "eye"); }
+    if has("system") || has("utility") || has("settings") { return ("slate", "cog"); }
+    ("slate", "package")
+}
+
 /// BL9228 (astra41/store-category-identity): draw a 48×48 px vector category
 /// icon centred in the tile above the label using `icon_glyph` from the design
 /// system. Replaces the previous emoji text rendering which communicated little
@@ -1049,12 +1097,16 @@ fn draw_category_icon(
     if let Some((hue, glyph)) = category_vector_icon(name) {
         let hue = match hue { "green" => "emerald", "purple" => "violet", h => h };
         if !sankasi_toolkit::icon_tile::icon_glyph(buf, theme, cache, hue, glyph, x, y, size, false) {
-            // Glyph not found in icon set — fall back to identity tile
-            crate::design::identity_tile_for(buf, theme, x, y, size, name, name);
+            // Glyph not found in icon set — fall back to a recognizable freedesktop
+            // icon, never a generated letter (BL9323).
+            let (fh, fg) = category_fallback_icon(name);
+            sankasi_toolkit::icon_tile::icon_glyph(buf, theme, cache, fh, fg, x, y, size, false);
         }
     } else {
-        // No vector mapping for this category — use identity tile
-        crate::design::identity_tile_for(buf, theme, x, y, size, name, name);
+        // BL9323 (astra47/store-category-artwork): no curated vector mapping — use a
+        // recognizable freedesktop-spec icon for the category, not a letter tile.
+        let (fh, fg) = category_fallback_icon(name);
+        sankasi_toolkit::icon_tile::icon_glyph(buf, theme, cache, fh, fg, x, y, size, false);
     }
     // BL9500: restore the parent clip before drawing neighbouring artwork.
     buf.set_clip_rect(prev_clip.map(|(cx, cy, cw, ch)| {
@@ -1200,7 +1252,11 @@ fn draw_install_button(
         crate::design::register_focus_button(buf, x, y, w, h, label, enabled && label != "Waiting");
         let level = if enabled && label != "Waiting" { sankasi_toolkit::hover::level(buf, (x, y, w, h), theme.reduce_motion) } else { 0.0 };
         let r = h as f32 / 2.0;
-        let text_primary = theme.token("text_primary").unwrap_or(fg);
+        // BL9693: tune button text contrast against card surface so labels
+        // are legible on the test machine where the frosted card shifts perceived luminance.
+        let card_bg = crate::design::card_fill(theme);
+        let text_primary_raw = theme.token("text_primary").unwrap_or(fg);
+        let text_primary = sankasi_ui::theme::tune_contrast(text_primary_raw, card_bg, 4.5);
         match label {
             "Get" | "Update" => {
                 let lifted = if theme.dark { crate::design::mix(accent, [255, 255, 255], 0.12) } else { crate::design::mix(accent, [0, 0, 0], 0.08) };
@@ -1222,7 +1278,12 @@ fn draw_install_button(
                 let a = if quiet { 0.08 } else { 0.24 + 0.10 * level };
                 crate::design::blend_rounded(buf, x, y, w, h, r, wash, a);
                 sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, x as f32, y as f32, w as f32, h as f32, r, 1.0, text_primary, if quiet { 0.10 } else { 0.28 });
-                label_in(buf, font, x, y, w, h, label, if quiet { secondary } else { text_primary });
+                let btn_label_colour = if quiet {
+                    sankasi_ui::theme::tune_contrast(secondary, card_bg, 4.5)
+                } else {
+                    text_primary
+                };
+                label_in(buf, font, x, y, w, h, label, btn_label_colour);
             }
         }
         let _ = (selected, text_col_unused());
@@ -3436,3 +3497,43 @@ mod bl9501_tests {
 #[cfg(test)]
 #[path = "bl9500_tests.rs"]
 mod bl9500_tests;
+
+/// BL9323 (astra47/store-category-artwork): category tiles must show recognizable
+/// artwork, never a generated letter tile. Every category (curated or not) resolves
+/// to an icon present in the icon set, and draw_category_icon has no letter fallback.
+#[cfg(test)]
+mod bl9323_tests {
+    use super::*;
+
+    #[test]
+    fn bl9323_category_tiles_have_real_icons_not_letter_fallbacks() {
+        let src = include_str!("v3_discover.rs");
+        let start = src.find("fn draw_category_icon").expect("draw_category_icon exists");
+        let end = src[start..].find("\nfn ").map(|i| start + i).unwrap_or(src.len());
+        let body = &src[start..end];
+        assert!(
+            !body.contains("identity_tile_for"),
+            "BL9323: draw_category_icon must not fall back to a generated letter tile"
+        );
+
+        let icons: serde_json::Value =
+            serde_json::from_str(include_str!("../../../design/icons.json")).expect("icons.json parses");
+        let set = icons["icons"].as_object().expect("icons map");
+        let names = [
+            "Productivity", "Games", "Audio", "Video", "Development Tools", "Education", "Graphics",
+            "Internet", "Office", "Science", "Settings", "System", "Utilities", "Build Tools",
+            "Debuggers", "IDEs", "Project Management", "Version Control", "Translation", "Calendar",
+            "Contacts", "Databases", "Dictionaries", "Charts", "Email", "Finance", "Flowcharts",
+            "PDA", "Presentations", "Spreadsheets", "Word Processors", "2D Graphics", "3D Graphics",
+            "Scanning", "OCR", "Photography", "Publishing", "Viewers", "Some Unknown Category",
+        ];
+        for n in names {
+            let vector = category_vector_icon(n).map(|(_, g)| g);
+            let glyph = match vector {
+                Some(g) if set.contains_key(g) => g,
+                _ => category_fallback_icon(n).1,
+            };
+            assert!(set.contains_key(glyph), "BL9323: {n} resolves to a real icon ({glyph})");
+        }
+    }
+}

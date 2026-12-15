@@ -162,6 +162,22 @@ pub struct InlineRename {
     pub caret: usize,
 }
 
+/// BL9610 (astra58/files-create-folder-feedback): inline new-folder state.
+/// When active, a 32 px-high name field is shown at the top of the file list;
+/// the user types a name, presses Enter to create, or Escape to cancel.
+/// Validation errors appear in a 13 px message below the field.
+#[derive(Clone, Debug)]
+pub struct InlineNewFolder {
+    /// Current text in the name field.
+    pub text: String,
+    /// Selected byte range of `text`.
+    pub sel: Option<(usize, usize)>,
+    /// Caret byte offset used when nothing is selected.
+    pub caret: usize,
+    /// Validation error message shown below the field, if any.
+    pub error: Option<String>,
+}
+
 impl InlineRename {
     /// Caret clamped to a valid char boundary of `text`.
     fn caret_clamped(&self) -> usize {
@@ -218,6 +234,15 @@ pub struct FileModel {
     pub network: crate::network::State,
     /// BL1618: list large folders incrementally (first page at once, the rest streamed by a worker thread).
     async_listing: bool,
+    /// BL9612 (astra58/files-navigation-request-order): monotonic counter incremented on each
+    /// navigate_to; passed to spawned listing threads so stale responses from older navigation
+    /// requests are discarded in pump_listing. Prevents directory A's delayed response from
+    /// overwriting directory B's contents when the user navigates A→B before A completes.
+    nav_generation: u64,
+    /// BL9612: when the current navigation request started; used to show a 16 px spinner after
+    /// 200 ms delay, providing visual feedback that the requested destination is pending.
+    /// BL9612: when the current navigation request started; read by draw_frame for spinner.
+    pub pending_nav_start: Option<std::time::Instant>,
     /// BL1618: the running background enumeration of the current folder, if any.
     listing: Option<ListingJob>,
     /// BL2319: the running background folder-size computation for Properties, if any.
@@ -295,6 +320,10 @@ pub struct FileModel {
     pub undo_progress: Option<UndoProgress>,
     /// Active inline rename state, if any.
     pub inline_rename: Option<InlineRename>,
+    /// BL9610 (astra58/files-create-folder-feedback): active inline new-folder
+    /// state. When Some, a 32 px-high name field is rendered at the top of the
+    /// file list; Enter creates the folder, Escape cancels.
+    pub inline_new_folder: Option<InlineNewFolder>,
     /// BL149: cancel flag for recursive search; shared with background walker.
     search_cancel: Arc<AtomicBool>,
     /// BL313: Remaining sources for an in-progress paste interrupted by conflict.
@@ -395,6 +424,10 @@ pub struct FileModel {
     pub(crate) snap_start: Option<std::time::Instant>,
     /// BL3448: when the eject spinner overlay started (fast token 140 ms).
     pub eject_spinner_start: Option<std::time::Instant>,
+    /// BL9621: when a directory refresh began; the toolbar draws a 16 px
+    /// activity symbol beside the location bar while this is Some and the
+    /// elapsed time is under 2 seconds (motion §9 fast token).
+    pub refresh_start: Option<std::time::Instant>,
     /// BL3448: drive that failed eject with inline error + retry (device path as key).
     pub eject_error_drive: Option<String>,
     /// BL3448: blocking processes for the failed eject (shown inline with retry).
@@ -647,6 +680,11 @@ struct ListingJob {
     keep: Option<PathBuf>,
     /// Set by the worker when it has returned (enumeration finished or cancelled).
     stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// BL9612 (astra58/files-navigation-request-order): the nav_generation value at the time
+    /// this listing was spawned. pump_listing discards responses from jobs whose generation
+    /// does not match the model's current nav_generation, preventing stale directory A results
+    /// from overwriting directory B when the user navigates A→B before A completes.
+    generation: u64,
 }
 
 struct StopGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
@@ -723,6 +761,14 @@ impl FileModel {
         let start = std::time::Instant::now();
         let mut changed = false;
         while let Some(job) = self.listing.as_ref() {
+            // BL9612 (astra58/files-navigation-request-order): discard responses from
+            // listings spawned by older navigation requests. The user navigated A→B
+            // before A completed; B's listing has a newer generation and A's results
+            // must not overwrite B's contents.
+            if job.generation != self.nav_generation {
+                self.listing = None;
+                break;
+            }
             if changed && start.elapsed().as_millis() as u64 >= budget_ms {
                 break;
             }
@@ -745,11 +791,15 @@ impl FileModel {
                     self.recompute_filtered();
                     let keep = job.keep.clone();
                     self.selected = keep.and_then(|p| self.entries().iter().position(|e| e.path == p)).or(self.selected);
+                    // BL9612: navigation completed — clear pending spinner state.
+                    self.pending_nav_start = None;
                     return true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.listing = None;
+                    // BL9612: listing ended without Done — clear pending spinner.
+                    self.pending_nav_start = None;
                     break;
                 }
             }
@@ -795,7 +845,7 @@ impl FileModel {
                 let _ = tx.send(ListingMsg::Done(all));
             }
         });
-        self.listing = Some(ListingJob { rx, cancel, sort_key, keep, stopped });
+        self.listing = Some(ListingJob { rx, cancel, sort_key, keep, stopped, generation: self.nav_generation });
     }
 }
 
@@ -1006,6 +1056,8 @@ impl FileModel {
             reauth_hook: None,
             index_override: None,
             async_listing: false,
+            nav_generation: 0, // BL9612: incremented on each navigate_to for request ordering
+            pending_nav_start: None, // BL9612: set on navigate_to for 200 ms spinner delay
             listing: None,
             folder_size: None,
             current: home.clone(),
@@ -1036,6 +1088,9 @@ impl FileModel {
             undo_stack: Self::load_undo_stack(),
             undo_progress: None,
             inline_rename: None,
+            // BL9610 (astra58/files-create-folder-feedback): no active inline
+            // new-folder field at startup.
+            inline_new_folder: None,
             search_cancel: Arc::new(AtomicBool::new(false)),
  paste_remaining_sources: Vec::new(),
  paste_bytes_done: 0,
@@ -1096,6 +1151,8 @@ impl FileModel {
             dragging_divider: false,
             snap_start: None,
             eject_spinner_start: None,
+            // BL9621: refresh activity indicator starts unset; set by refresh().
+            refresh_start: None,
             eject_error_drive: None,
             eject_error_holders: Vec::new(),
             eject_pending: None,
@@ -1156,6 +1213,15 @@ context_submenu: None,
     /// Navigate to an absolute path, pushing onto history.
     /// Restores per-folder sort/hidden preferences if previously set.
     pub fn navigate_to(&mut self, path: &str) {
+        // BL9612 (astra58/files-navigation-request-order): increment generation so any
+        // in-flight listing from a previous navigation is discarded by pump_listing.
+        self.nav_generation += 1;
+        // Cancel any pending listing from the previous navigation request.
+        if let Some(job) = self.listing.take() {
+            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        // BL9612: record when this navigation started for the 200 ms spinner delay.
+        self.pending_nav_start = Some(std::time::Instant::now());
         // BL1994: leaving the elevated folder ends the elevated view
         if self.root_view.as_ref().is_some_and(|v| v.path.to_string_lossy() != path) {
             self.end_root_view();
@@ -2229,7 +2295,11 @@ context_submenu: None,
     }
 
     /// Refresh the current directory listing.
+    /// BL9621: refresh the current directory listing, preserving selection by
+    /// file ID (path). Sets `refresh_start` so the toolbar draws a 16 px
+    /// activity symbol beside the location bar during reload.
     pub fn refresh(&mut self) {
+        self.refresh_start = Some(std::time::Instant::now());
         self.reload();
     }
 
@@ -3109,14 +3179,74 @@ context_submenu: None,
         }
     }
 
-    /// Create a new folder in the current directory and push an undo action.
-    pub fn new_folder_with_undo(&mut self, name: &str) {
+    /// BL9610 (astra58/files-create-folder-feedback): begin inline new-folder
+    /// editing instead of creating immediately. A 32 px-high name field appears
+    /// at the top of the file list; Enter commits, Escape cancels. Validation
+    /// errors show in a 13 px message below the field.
+    pub fn new_folder_with_undo(&mut self, _name: &str) {
         if self.refuse_in_root_view() { return; }
-        let path = self.current.join(name);
-        if !path.exists() && std::fs::create_dir_all(&path).is_ok() {
-            self.push_undo(UndoAction::NewFolder { path });
-            self.reload();
+        // Cancel any active inline rename or previous new-folder field.
+        self.inline_rename = None;
+        self.inline_new_folder = Some(InlineNewFolder {
+            text: "New Folder".into(),
+            sel: Some((0, "New Folder".len())),
+            caret: "New Folder".len(),
+            error: None,
+        });
+    }
+
+    /// BL9610: commit the inline new-folder field — validate the name locally,
+    /// create the directory, select it, and clear the field. On failure, set
+    /// the error message and keep the field open so the user can retry.
+    pub fn commit_inline_new_folder(&mut self) {
+        let Some(state) = self.inline_new_folder.take() else { return };
+        let name = state.text.trim();
+        // Validate locally before touching the filesystem.
+        if name.is_empty() {
+            self.inline_new_folder = Some(InlineNewFolder {
+                error: Some("Name cannot be empty".into()),
+                ..state
+            });
+            return;
         }
+        const RESERVED: &[char] = &['/', '\0'];
+        if name.contains(RESERVED) || name == "." || name == ".." {
+            self.inline_new_folder = Some(InlineNewFolder {
+                error: Some(format!("Invalid characters in name \u{201c}{}\u{201d}", name)),
+                ..state
+            });
+            return;
+        }
+        let path = self.current.join(name);
+        if path.exists() {
+            self.inline_new_folder = Some(InlineNewFolder {
+                error: Some(format!("\u{201c}{}\u{201d} already exists", name)),
+                ..state
+            });
+            return;
+        }
+        match std::fs::create_dir_all(&path) {
+            Ok(()) => {
+                self.push_undo(UndoAction::NewFolder { path: path.clone() });
+                self.reload();
+                // Select the newly created folder so it is visible immediately.
+                let entries = self.entries();
+                if let Some(idx) = entries.iter().position(|e| e.path == path) {
+                    self.selected = Some(idx);
+                }
+            }
+            Err(e) => {
+                self.inline_new_folder = Some(InlineNewFolder {
+                    error: Some(format!("Could not create folder: {}", e)),
+                    ..state
+                });
+            }
+        }
+    }
+
+    /// BL9610: cancel the inline new-folder field without creating anything.
+    pub fn cancel_inline_new_folder(&mut self) {
+        self.inline_new_folder = None;
     }
 
     /// Begin inline rename on the currently selected entry (F2).
@@ -4673,6 +4803,13 @@ context_submenu: None,
             }
             A::FindSimilarImages => self.open_similar(),
             A::BrowseAsRoot => self.browse_as_root(),
+            // BL9707 (pc5audit/files-directory-size): Calculate Size opens
+            // Properties on the selected directory and starts the recursive
+            // size worker so the user sees progress and the final total.
+            A::CalculateSize => {
+                self.open_properties();
+                self.properties_calculate_size();
+            }
             // BL9463 (astra53/files-favourite-reordering): move a Quick access row one
             // place up or down via quick_access::move_by, which persists the new order
             // by destination ID. The sidebar refreshes on quick_dirty.
@@ -13961,5 +14098,186 @@ mod bl9478_size_sort_tiebreak_tests {
     fn bl9478_size_label_says_size_then_name() {
         assert_eq!(SortKey::Size.label(), "Size, then Name",
             "sort menu must expose the filename tiebreak in the label");
+    }
+}
+#[cfg(test)]
+mod bl9610_tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn model_in_tmp() -> (FileModel, TempDir) {
+        let dir = TempDir::new().unwrap();
+        let mut m = FileModel::new();
+        m.current = dir.path().to_path_buf();
+        m.reload();
+        (m, dir)
+    }
+
+    /// BL9610 (astra58/files-create-folder-feedback): new_folder_with_undo
+    /// opens an inline name field instead of creating immediately.
+    #[test]
+    fn bl9610_new_folder_opens_inline_field() {
+        let (mut m, _dir) = model_in_tmp();
+        m.new_folder_with_undo("New Folder");
+        assert!(m.inline_new_folder.is_some(),
+            "BL9610: new_folder_with_undo must open inline field");
+        let state = m.inline_new_folder.as_ref().unwrap();
+        assert_eq!(state.text, "New Folder",
+            "BL9610: default name must be 'New Folder'");
+        assert_eq!(state.sel, Some((0, 10)),
+            "BL9610: entire default name must be selected for easy replacement");
+        assert!(state.error.is_none(),
+            "BL9610: no error on initial open");
+    }
+
+    /// BL9610: commit_inline_new_folder creates the directory and selects it.
+    #[test]
+    fn bl9610_commit_creates_folder_and_selects_it() {
+        let (mut m, dir) = model_in_tmp();
+        m.new_folder_with_undo("TestFolder");
+        // Clear selection to prove commit selects the new folder.
+        m.inline_new_folder.as_mut().unwrap().text = "MyDir".into();
+        m.inline_new_folder.as_mut().unwrap().sel = None;
+        m.inline_new_folder.as_mut().unwrap().caret = 5;
+        m.commit_inline_new_folder();
+        assert!(m.inline_new_folder.is_none(),
+            "BL9610: field must close after successful creation");
+        assert!(dir.path().join("MyDir").is_dir(),
+            "BL9610: directory must exist on disk");
+        // The newly created folder must be selected.
+        let entries = m.entries();
+        let idx = m.selected.expect("BL9610: new folder must be selected");
+        assert_eq!(entries[idx].path.file_name().unwrap().to_str().unwrap(), "MyDir",
+            "BL9610: selected entry must be the created folder");
+    }
+
+    /// BL9610: duplicate name keeps the field open with an error message
+    /// so the user can retry without losing the current location.
+    #[test]
+    fn bl9610_duplicate_name_shows_error_and_keeps_field() {
+        let (mut m, dir) = model_in_tmp();
+        // Create a folder first so the duplicate check triggers.
+        fs::create_dir_all(dir.path().join("Existing")).unwrap();
+        m.reload();
+        m.new_folder_with_undo("New Folder");
+        m.inline_new_folder.as_mut().unwrap().text = "Existing".into();
+        m.inline_new_folder.as_mut().unwrap().sel = None;
+        m.inline_new_folder.as_mut().unwrap().caret = 8;
+        m.commit_inline_new_folder();
+        assert!(m.inline_new_folder.is_some(),
+            "BL9610: field must stay open on duplicate name");
+        let err = m.inline_new_folder.as_ref().unwrap().error.as_ref()
+            .expect("BL9610: error message must be set for duplicate");
+        assert!(err.contains("already exists"),
+            "BL9610: error must mention the name already exists, got: {}", err);
+    }
+
+    /// BL9610: empty name shows validation error without touching filesystem.
+    #[test]
+    fn bl9610_empty_name_shows_validation_error() {
+        let (mut m, _dir) = model_in_tmp();
+        m.new_folder_with_undo("New Folder");
+        m.inline_new_folder.as_mut().unwrap().text = "   ".into();
+        m.inline_new_folder.as_mut().unwrap().sel = None;
+        m.inline_new_folder.as_mut().unwrap().caret = 3;
+        m.commit_inline_new_folder();
+        assert!(m.inline_new_folder.is_some(),
+            "BL9610: field must stay open on empty name");
+        let err = m.inline_new_folder.as_ref().unwrap().error.as_ref()
+            .expect("BL9610: error must be set for empty name");
+        assert!(err.contains("empty"),
+            "BL9610: error must mention empty name, got: {}", err);
+    }
+
+    /// BL9610: cancel_inline_new_folder closes the field without creating anything.
+    #[test]
+    fn bl9610_cancel_closes_field_without_creating() {
+        let (mut m, dir) = model_in_tmp();
+        m.new_folder_with_undo("New Folder");
+        m.inline_new_folder.as_mut().unwrap().text = "Cancelled".into();
+        m.cancel_inline_new_folder();
+        assert!(m.inline_new_folder.is_none(),
+            "BL9610: field must close on cancel");
+        assert!(!dir.path().join("Cancelled").exists(),
+            "BL9610: no directory must be created on cancel");
+    }
+
+    /// BL9610: shipped source contains InlineNewFolder struct with error field
+    /// for local validation feedback below the 32 px name field.
+    #[test]
+    fn bl9610_source_has_inline_new_folder_struct_with_error() {
+        let src = include_str!("model.rs");
+        assert!(src.contains("pub struct InlineNewFolder"),
+            "BL9610: InlineNewFolder struct must exist in shipped source");
+        assert!(src.contains("pub error: Option<String>"),
+            "BL9610: InlineNewFolder must have error field for validation feedback");
+    }
+
+    /// BL9610: shipped main.rs dispatches Enter and Escape for inline new-folder.
+    #[test]
+    fn bl9610_main_dispatches_enter_and_escape_for_inline_new_folder() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("commit_inline_new_folder"),
+            "BL9610: main.rs must call commit_inline_new_folder on Enter");
+        assert!(src.contains("cancel_inline_new_folder"),
+            "BL9610: main.rs must call cancel_inline_new_folder on Escape");
+    }
+}
+
+#[cfg(test)]
+mod bl9612_tests {
+    /// BL9612 (astra58/files-navigation-request-order): navigate_to must increment
+    /// nav_generation so pump_listing can discard stale responses from older
+    /// navigation requests when the user navigates A→B before A completes.
+    #[test]
+    fn bl9612_navigate_to_increments_nav_generation() {
+        let src = include_str!("model.rs");
+        let fn_start = src.find("pub fn navigate_to(&mut self, path: &str)").expect("navigate_to must exist");
+        let rest = &src[fn_start..];
+        let fn_end = rest.find("\n    pub fn ").unwrap_or(rest.len());
+        let fn_body = &rest[..fn_end];
+        assert!(fn_body.contains("self.nav_generation += 1"),
+            "BL9612: navigate_to must increment nav_generation for request ordering");
+        assert!(fn_body.contains("pending_nav_start = Some(std::time::Instant::now())"),
+            "BL9612: navigate_to must set pending_nav_start for 200 ms spinner delay");
+    }
+
+    /// BL9612: pump_listing must check job.generation against self.nav_generation
+    /// and discard stale responses to prevent directory A's delayed listing from
+    /// overwriting directory B's contents.
+    #[test]
+    fn bl9612_pump_listing_discards_stale_generation() {
+        let src = include_str!("model.rs");
+        let fn_start = src.find("pub fn pump_listing(&mut self, budget_ms: u64)").expect("pump_listing must exist");
+        let rest = &src[fn_start..];
+        let fn_end = rest.find("\n    /// ").unwrap_or(rest.len());
+        let fn_body = &rest[..fn_end];
+        assert!(fn_body.contains("job.generation != self.nav_generation"),
+            "BL9612: pump_listing must compare job.generation against current nav_generation");
+        assert!(fn_body.contains("self.listing = None"),
+            "BL9612: pump_listing must discard stale listing job on generation mismatch");
+    }
+
+    /// BL9612: ListingJob must carry a generation field set at spawn time so
+    /// pump_listing can identify which navigation request it belongs to.
+    #[test]
+    fn bl9612_listing_job_carries_generation() {
+        let src = include_str!("model.rs");
+        let struct_start = src.find("struct ListingJob {").expect("ListingJob struct must exist");
+        let rest = &src[struct_start..];
+        let struct_end = rest.find('}').expect("ListingJob struct must close") + 1;
+        let struct_body = &rest[..struct_end];
+        assert!(struct_body.contains("generation: u64"),
+            "BL9612: ListingJob must have generation: u64 field for request ordering");
+    }
+
+    /// BL9612: spawn_listing must pass self.nav_generation into the ListingJob
+    /// so the spawned thread's responses are tagged with the correct generation.
+    #[test]
+    fn bl9612_spawn_listing_passes_generation() {
+        let src = include_str!("model.rs");
+        assert!(src.contains("generation: self.nav_generation"),
+            "BL9612: spawn_listing must initialize ListingJob.generation from self.nav_generation");
     }
 }

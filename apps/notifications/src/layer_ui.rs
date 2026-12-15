@@ -17,12 +17,20 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use crate::model::{self, NotificationStore};
 
-/// Surface size (logical px): 380 wide, room for `MAX_TOASTS` cards of 80 px with 12 px gaps and 16 px margins.
+/// BL9658: macOS-style single banner — surface sized for ONE 118 px card
+/// with 12 px margins (was 3 stacked 80 px cards with 16 px margins).
 pub const SURFACE_W: u32 = 380;
-pub const SURFACE_H: u32 = 16 + 3 * (80 + crate::ACTION_EXTRA_H as u32) + 2 * 12 + 16;
-const CARD_H: i32 = 80;
+// BL9658: surface must fit the tallest possible card — a reply card
+// (118 + reply::EXTRA_H = 174 px) plus 12 px margins top and bottom.
+pub const SURFACE_H: u32 = 12 + 118 + crate::reply::EXTRA_H as u32 + 12;
+/// BL9658: macOS-style single banner — 118 px card height (was 80).
+/// Layout: 12 top pad + 32 icon row + 4 gap + 18 title + 4 gap + 36 body + 12 bottom pad.
+const CARD_H: i32 = 118;
+/// BL9658: gap between cards (retained for closing animation; single banner
+/// means no inter-card gap in normal operation).
 const GAP: i32 = 12;
-const MARGIN: i32 = 16;
+/// BL9658: macOS-style single banner — 12 px margin from edges (was 16).
+const MARGIN: i32 = 12;
 /// Glass card tint alpha, dark theme: the notification material's `tint_alpha` 0.68 (docs/design/depth-text-glass.md section 4.1).
 pub const GLASS_ALPHA: u8 = 173;
 
@@ -512,7 +520,7 @@ pub fn run(store: NotificationStore) -> bool {
     use lsurf::Anchor as A;
     layer.set_anchor(A::Top | A::Right);
     layer.set_size(SURFACE_W, SURFACE_H);
-    layer.set_margin(28, 0, 0, 0); // below the 28 px top bar
+    layer.set_margin(12, 0, 0, 0); // BL9658: 12 px below the top bar (was 28)
     layer.set_exclusive_zone(0);
     layer.set_keyboard_interactivity(lsurf::KeyboardInteractivity::None);
     surface.commit();
@@ -904,22 +912,23 @@ pub fn run(store: NotificationStore) -> bool {
 mod tests {
     use super::*;
 
+    /// BL9658: macOS-style single banner — only ONE card visible at a time,
+    /// 118 px tall with 12 px margins (was 3 stacked 80 px cards with 16 px margins).
     #[test]
     fn bl687_card_rects_stack_newest_first_from_the_top_right() {
         let r = card_rects(5, SURFACE_W, &[1000; 5], false);
-        assert_eq!(r.len(), 3, "at most 3 cards");
-        assert_eq!(r[0], (16, 16, 348, 80));
-        assert_eq!(r[1].1, 16 + 92);
-        assert_eq!(r[2].1, 16 + 2 * 92);
-        assert!(r[2].1 + 80 + 16 <= SURFACE_H as i32);
+        assert_eq!(r.len(), 1, "BL9658: at most 1 card (single banner)");
+        assert_eq!(r[0], (12, 12, 356, 118));
+        assert!(r[0].1 + 118 + 12 <= SURFACE_H as i32);
     }
 
     #[test]
     fn toast_card_starts_8px_right_and_transparent_and_settles_in_180ms() {
+        // BL9658: MARGIN is now 12 (was 16), so slide start is 12 + 8 = 20.
         let start = card_rects(1, SURFACE_W, &[0], false)[0].0;
-        assert_eq!(start, 16 + 8, "8 px from its place, not off the screen edge");
-        assert_eq!(card_rects(1, SURFACE_W, &[model::toast_settle_ms()], false)[0].0, 16, "BL1757: settled on the geometry.emphasis spring");
-        assert_eq!(card_rects(1, SURFACE_W, &[0], true)[0].0, 16, "Reduce Motion: no movement");
+        assert_eq!(start, 12 + 8, "8 px from its place, not off the screen edge");
+        assert_eq!(card_rects(1, SURFACE_W, &[model::toast_settle_ms()], false)[0].0, 12, "BL1757: settled on the geometry.emphasis spring");
+        assert_eq!(card_rects(1, SURFACE_W, &[0], true)[0].0, 12, "Reduce Motion: no movement");
         let a0 = card_alphas(GLASS_ALPHA, &[0], 1, false)[0];
         let a90 = card_alphas(GLASS_ALPHA, &[90], 1, false)[0];
         let a180 = card_alphas(GLASS_ALPHA, &[180], 1, false)[0];
@@ -957,11 +966,13 @@ mod tests {
         assert_eq!(solid[((40 * w + 100) * 4 + 3) as usize], 255);
     }
 
+    /// BL9658: macOS-style single banner — only ONE card visible at a time,
+    /// 118 px tall with 12 px margins (was 2 stacked 80 px cards with 16 px margins).
     #[test]
     fn bl687_hit_test_finds_card_and_close_button() {
-        let rects = card_rects(2, SURFACE_W, &[1000, 1000], false);
+        let rects = card_rects(1, SURFACE_W, &[1000], false);
+        // Card starts at (12, 12) with width 356, height 118.
         assert_eq!(hit_card(100, 40, &rects), Some((0, false)));
-        assert_eq!(hit_card(100, 16 + 92 + 40, &rects), Some((1, false)));
         let (x, y, w, _) = rects[0];
         assert_eq!(hit_card(x + w as i32 - 10, y + 20, &rects), Some((0, true)));
         assert_eq!(hit_card(2, 2, &rects), None);
@@ -969,7 +980,8 @@ mod tests {
 
     #[test]
     fn toast_corners_are_round_and_the_edges_solid() {
-        let (w, h) = (348, 80);
+        // BL9658: card is now 356×118 (was 348×80).
+        let (w, h) = (356, 118);
         assert!(corner_coverage(0, 0, w, h) < 0.05, "the very corner is clear");
         assert!(corner_coverage(2, 2, w, h) < 0.5);
         assert_eq!(corner_coverage(14, 14, w, h), 1.0);
@@ -1053,8 +1065,8 @@ mod tests {
         assert_eq!(hit_card(x + w as i32 / 2, y + h as i32 / 2, &moving), Some((0, false)), "clickable at frame 1");
         let (cx, cy, cw, _) = moving[0];
         assert_eq!(hit_card(cx + cw as i32 - 10, cy + 20, &moving), Some((0, true)), "and its close button too");
-        // Reduce Motion: no translation at any age, a cross-fade over 120 ms
-        assert!((0..40).all(|f| card_rects(1, SURFACE_W, &[f * 16], true)[0].0 == 16));
+        // BL9658: Reduce Motion — no translation at any age, settled at MARGIN (12 px, was 16).
+        assert!((0..40).all(|f| card_rects(1, SURFACE_W, &[f * 16], true)[0].0 == 12));
         let alphas: Vec<u8> = (0..10).map(|f| card_alphas(GLASS_ALPHA, &[f * 16], 1, true)[0]).collect();
         assert!(alphas[0] == 0 && alphas.windows(2).all(|w| w[1] >= w[0]) && *alphas.last().unwrap() == GLASS_ALPHA, "{alphas:?}");
     }

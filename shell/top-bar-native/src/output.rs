@@ -108,12 +108,42 @@ pub fn outputs_to_draw<K: Clone>(content_dirty: bool, flags: &[(K, bool)]) -> Ve
     flags.iter().filter(|(_, d)| content_dirty || *d).map(|(k, _)| k.clone()).collect()
 }
 
+/// BL9717: the effective hit span of element `idx`: its painted rect extended to the midpoint of the
+/// gutter on either side (neighbours taken in x order, since the right cluster is laid out right-to-left
+/// and the vec is not globally x-sorted). The outer edges of the leftmost/rightmost control keep their
+/// painted bounds. Larger effective targets with no dead zone between adjacent cramped controls.
+pub fn hit_span(elements: &[(crate::bar::Element, f32, f32, f32)], idx: usize) -> (f32, f32) {
+    let mut order: Vec<usize> = (0..elements.len()).collect();
+    order.sort_by(|a, b| elements[*a].1.partial_cmp(&elements[*b].1).unwrap_or(std::cmp::Ordering::Equal));
+    let pos = order.iter().position(|&i| i == idx).unwrap_or(0);
+    let (_, x, _, w) = elements[idx];
+    let start = if pos == 0 { x } else {
+        let p = order[pos - 1];
+        (elements[p].1 + elements[p].3 + x) / 2.0
+    };
+    let end = if pos + 1 == order.len() { x + w } else {
+        let n = order[pos + 1];
+        (x + w + elements[n].1) / 2.0
+    };
+    (start, end)
+}
+
 /// SC5: the element of `elements` under (x, y) of a 28 px bar: the pointer's target on that bar.
+/// BL9717 (pc5audit/panel-control-density): each control's hit span extends to the gutter midpoints
+/// (see hit_span), so adjacent cramped status controls have no dead zone between them and each
+/// effective target is larger than its painted glyph — adjacent controls select reliably.
 pub fn element_at(elements: &[(crate::bar::Element, f32, f32, f32)], x: f32, y: f32) -> Option<&crate::bar::Element> {
+    if !(0.0..BAR_HEIGHT as f32).contains(&y) {
+        return None;
+    }
     elements
         .iter()
-        .find(|(_, ex, _, ew)| x >= *ex && x < *ex + *ew && (0.0..BAR_HEIGHT as f32).contains(&y))
-        .map(|(e, ..)| e)
+        .enumerate()
+        .find(|(i, _)| {
+            let (start, end) = hit_span(elements, *i);
+            x >= start && x < end
+        })
+        .map(|(_, (e, ..))| e)
 }
 
 /// SC5: the size a configure gives a per-output bar (a zero axis keeps the old one).

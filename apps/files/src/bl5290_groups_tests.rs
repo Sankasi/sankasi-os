@@ -43,7 +43,7 @@ fn bl5290_toolbar_has_no_divider_lines_and_cycle_and_sort_are_one_capsule() {
             crate::controls::clear();
             let mut buf = Renderer::new(w, 48);
             buf.clear(theme.bg);
-            Toolbar::new().draw_with(&mut buf, &theme, &mut FontCache::new(13.0), 0, 0, w, "/home/user", "", crate::toolbar::NavState::all_enabled(), false, false, "Name");
+            Toolbar::new().draw_with(&mut buf, &theme, &mut FontCache::new(13.0), 0, 0, w, "/home/user", "", crate::toolbar::NavState::all_enabled(), false, false, "Name", false);
             let sep = sankasi_toolkit::render::rgb_to_u32(theme.token("divider").unwrap_or_else(|| sankasi_toolkit::anim::mix(theme.bg, theme.fg, 0.18)));
             let border = theme.token("border").map(sankasi_toolkit::render::rgb_to_u32);
             let (pw, _) = buf.size_px();

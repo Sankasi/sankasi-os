@@ -150,6 +150,16 @@ pub(crate) fn focused_identity(
 
 /// Changes to one handle are pending until Done, including activation and icon
 /// identity. Rendering between Wayland reads must never combine two batches.
+thread_local! {
+    /// BL9805: the toplevels the compositor reports maximised (by the bar's window id).
+    static MAXIMIZED: std::cell::RefCell<std::collections::HashSet<u64>> = Default::default();
+}
+
+/// BL9805: whether the compositor last reported window `id` maximised.
+pub(crate) fn is_maximized(id: u64) -> bool {
+    MAXIMIZED.with(|m| m.borrow().contains(&id))
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct PendingToplevel {
     title: Option<String>,
@@ -202,8 +212,13 @@ pub(crate) fn apply_event(
                 win.title = title;
             }
             if let Some(app_id) = update.app_id {
-                // Clear the old icon if the new app has no desktop entry.
+                // BL9607 (XWayland icon detection): resolve icon by app_id first,
+                // then fall back to StartupWMClass matching for XWayland windows
+                // whose foreign-toplevel app_id is the WM_CLASS instance name
+                // (e.g. "claude") rather than a .desktop basename. This ensures
+                // running XWayland apps always get an icon in the top bar.
                 win.icon = sankasi_app_discovery::lookup_by_id(&app_id)
+                    .or_else(|| sankasi_app_discovery::lookup_by_startup_wm_class(&app_id))
                     .map(|info| info.icon)
                     .unwrap_or_default();
                 win.app_id = app_id;
@@ -247,6 +262,11 @@ pub(crate) fn apply_event(
                 .collect();
             update.active = Some(values.contains(&2));
             update.minimized = Some(values.contains(&1));
+            // BL9805: the menu bar's Window > Zoom toggles maximised (state 0)
+            MAXIMIZED.with(|m| {
+                let mut m = m.borrow_mut();
+                if values.contains(&0) { m.insert(id); } else { m.remove(&id); }
+            });
             false
         }
         Event::OutputEnter { output } => {

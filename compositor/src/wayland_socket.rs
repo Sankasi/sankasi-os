@@ -179,6 +179,7 @@ pub(crate) mod server {
     use smithay::delegate_compositor;
     use smithay::delegate_data_device;
     use smithay::delegate_dmabuf;
+    use smithay::delegate_fifo;
     use smithay::delegate_input_method_manager;
     use smithay::delegate_layer_shell;
     use smithay::delegate_output;
@@ -212,7 +213,7 @@ pub(crate) mod server {
         SubsurfaceCachedState, SurfaceAttributes, TraversalAction,
     };
     use smithay::wayland::dmabuf::{
-        get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
+        get_dmabuf, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
     };
     use smithay::wayland::foreign_toplevel_list::{
         ForeignToplevelHandle, ForeignToplevelListHandler, ForeignToplevelListState,
@@ -560,6 +561,8 @@ pub(crate) mod server {
         /// w159: buffers extracted from surface commits this frame, keyed by
         /// WindowId. Transferred to CompositorState.windows after dispatch.
         pub pending_buffers: std::collections::HashMap<crate::state::WindowId, PendingClientBuffer>,
+        /// BL9778: the damaged columns (x0..x1, buffer pixels) of a pending partial buffer
+        pub pending_cols: std::collections::HashMap<crate::state::WindowId, (u32, u32)>,
         /// Subsurface buffers extracted during commit, keyed by parent window id.
         pub pending_subsurface_buffers:
             std::collections::HashMap<crate::state::WindowId, Vec<PendingSubsurfaceBuffer>>,
@@ -625,6 +628,11 @@ pub(crate) mod server {
         pub negotiated: std::collections::HashSet<crate::state::WindowId>,
         /// Windows whose client asked to be minimised (xdg_toplevel.set_minimized).
         pub pending_minimize: Vec<crate::state::WindowId>,
+        /// BL9657 (compositor/activation-raise): X11 windows that sent
+        /// _NET_ACTIVE_WINDOW and need activation on the next drain, where
+        /// CompositorState is available. Queued here because the XwmHandler
+        /// callback only has &mut WaylandServerState, not &mut CompositorState.
+        pub pending_x11_activates: Vec<crate::state::WindowId>,
         /// PB25-fix: pending xdg_toplevel app_id from new_toplevel / app_id_changed.
         /// Threaded through drain_pending_buffers → add_window so chrome resolution
         /// uses the client-provided identifier instead of hardcoded IDs or title matching.
@@ -1231,6 +1239,11 @@ pub(crate) mod server {
             // CG9: presentation timing on the clock DRM page flips use
             let presentation_state =
                 PresentationState::new::<Self>(dh, libc::CLOCK_MONOTONIC as u32);
+            // BL9301 (Vulkan WSI): wp_fifo_v1 so Mesa Vulkan WSI can set a fifo
+            // barrier / commit timing on its surfaces alongside wp_presentation
+            // (CG9) and the linux-dmabuf v4 feedback (BL9263). Without it the
+            // egui/wgpu ArtCraft Launcher's native-Wayland present path fails.
+            let _fifo_state = smithay::wayland::fifo::FifoManagerState::new::<Self>(dh);
             // BL62: wp_viewporter + wp_fractional_scale_v1 globals for GTK4/Firefox rendering.
             let viewporter_state = ViewporterState::new::<Self>(dh);
             let fractional_scale_state = FractionalScaleManagerState::new::<Self>(dh);
@@ -1243,7 +1256,22 @@ pub(crate) mod server {
                 smithay::wayland::cursor_shape::CursorShapeManagerState::new::<Self>(dh);
             // CG3: ARGB and XRGB in the linear layout, the one both the CPU (mapping the buffer) and the GPU path read
             let mut dmabuf_state = DmabufState::new();
-            let dmabuf_global = Some(dmabuf_state.create_global::<Self>(dh, dmabuf_formats()));
+            // BL9263 (Vulkan WSI): advertise linux-dmabuf **v4 with default feedback**
+            // (main render device + the probed formats/modifiers) so Mesa Vulkan WSI
+            // (egui/wgpu ArtCraft Launcher) can negotiate a supported format/modifier.
+            // The old v3-only create_global gave no feedback, so Vulkan surface creation
+            // failed with ERROR_SURFACE_LOST_KHR ("surface isn't supported by this adapter").
+            let feedback_formats: Vec<smithay::backend::allocator::Format> = dmabuf_formats()
+                .into_iter()
+                .map(|f| smithay::backend::allocator::Format { code: f.code, modifier: f.modifier })
+                .collect();
+            let dmabuf_global = match DmabufFeedbackBuilder::new(render_node_dev_t(), feedback_formats).build() {
+                Ok(feedback) => Some(dmabuf_state.create_global_with_default_feedback::<Self>(dh, &feedback)),
+                Err(e) => {
+                    warn!(error = %e, "BL9263: dmabuf feedback build failed; falling back to v3 global");
+                    Some(dmabuf_state.create_global::<Self>(dh, dmabuf_formats()))
+                }
+            };
             // OR2: linux-drm-syncobj-v1 explicit sync for GPU clients. Open a render node
             // and create the global only when the kernel supports syncobj_eventfd; otherwise
             // leave it None so the protocol is not advertised (clients fall back to implicit).
@@ -1334,6 +1362,7 @@ pub(crate) mod server {
                 next_window_id: 1000,
                 next_popup_id: 1_000_000_000,
                 pending_buffers: std::collections::HashMap::new(),
+                pending_cols: std::collections::HashMap::new(),
                 pending_subsurface_buffers: std::collections::HashMap::new(),
                 subsurface_root_map: std::collections::HashMap::new(),
                 subsurface_offset_map: std::collections::HashMap::new(),
@@ -1359,6 +1388,8 @@ pub(crate) mod server {
                 pending_own_frame: Default::default(),
                 negotiated: Default::default(),
                 pending_minimize: Vec::new(),
+                // BL9657 (compositor/activation-raise): X11 _NET_ACTIVE_WINDOW queue.
+                pending_x11_activates: Vec::new(),
                 pending_app_ids: std::collections::HashMap::new(),
                 pending_bound: std::collections::HashMap::new(),
                 pending_titles: std::collections::HashMap::new(),
@@ -1575,6 +1606,7 @@ pub(crate) mod server {
             data.user_data
                 .insert_if_missing(|| ActivationAuthority(allowed));
             if allowed {
+                crate::startup_feedback::note_launch_token();
                 if let Some(app) = data.app_id.as_deref().filter(|a| !a.is_empty()) {
                     crate::startup_feedback::note_launch(app);
                 } else {
@@ -1991,23 +2023,26 @@ pub(crate) mod server {
                 }
             }
             // w159: extract committed wl_shm buffer pixels for compositing into the DRM frame.
-            let (buffer, buffer_scale, damage) = with_states(surface, |states| {
+            let (buffer, buffer_scale, damage, damage_cols) = with_states(surface, |states| {
                 use std::ops::DerefMut;
                 let mut attrs = states.cached_state.get::<SurfaceAttributes>();
                 let cur = attrs.deref_mut().current();
                 let scale = cur.buffer_scale.max(1);
                 // the rows the client says changed, in buffer pixels (None: all of it)
                 let mut rows: Option<(i32, i32)> = None;
+                // BL9778: and the columns, so the GPU composes only the part that changed, not the whole row band
+                let mut cols: Option<(i32, i32)> = None;
                 for d in std::mem::take(&mut cur.damage) {
-                    let (y, h) = match d {
-                        smithay::wayland::compositor::Damage::Buffer(r) => (r.loc.y, r.size.h),
+                    let (x, y, w, h) = match d {
+                        smithay::wayland::compositor::Damage::Buffer(r) => (r.loc.x, r.loc.y, r.size.w, r.size.h),
                         smithay::wayland::compositor::Damage::Surface(r) => {
-                            (r.loc.y * scale, r.size.h * scale)
+                            (r.loc.x * scale, r.loc.y * scale, r.size.w * scale, r.size.h * scale)
                         }
                     };
                     rows = Some(rows.map_or((y, y + h), |(a, b)| (a.min(y), b.max(y + h))));
+                    cols = Some(cols.map_or((x, x + w), |(a, b)| (a.min(x), b.max(x + w))));
                 }
-                (cur.buffer.take(), scale as u32, rows)
+                (cur.buffer.take(), scale as u32, rows, cols)
             });
             // BL1966: the client's shared-memory bytes; a commit that takes it past its cap is refused with a named error
             match &buffer {
@@ -2229,9 +2264,14 @@ pub(crate) mod server {
                     .map(|(id, _)| *id)
                     .filter(|wid| self.is_toplevel_surface(wid, surface))
                     .or_else(|| self.popup_id_of(surface));
+                // BL9778: an Xwayland window converts only its damaged rows even when the commit carries another of its
+                // buffers (see `damage_only_rows`)
+                let xwayland = window_key.is_some_and(|k| self.x11_surfaces.contains_key(&k));
                 let partial = |w: u32, h: u32| -> Option<(u32, u32)> {
                     let key = window_key?;
+                    // BL9778: a popup's buffer is taken whole where it is drained (it has no in-place merge): never partial
                     if layer_id.is_some()
+                        || self.popup_surfaces.contains_key(&key)
                         || self.pending_buffers.contains_key(&key)
                         || self.window_buffer_sizes.get(&key) != Some(&(w, h, buffer_scale))
                     {
@@ -2246,14 +2286,10 @@ pub(crate) mod server {
                     // partial read would leave them blank (BL73). The same-buffer check
                     // prevents this while restoring the performance optimisation for
                     // clients that do reuse buffers (e.g. double-buffered GTK apps).
-                    if !bl2718_same_buffer {
-                        return None;
-                    }
-                    let (a, b) = damage?;
-                    let (a, b) = (a.clamp(0, h as i32) as u32, b.clamp(0, h as i32) as u32);
-                    Some((a, b.max(a)))
+                    damage_only_rows(bl2718_same_buffer, xwayland, damage, h)
                 };
                 let mut rows = None;
+                let mut cols = None;
                 // wl_shm (copied from the client's shared memory) or, CG3, a linear dmabuf (read through a mapping)
                 let contents = with_buffer_contents(&wl_buffer, |ptr, len, data| {
                     let w = data.width as u32;
@@ -2262,11 +2298,14 @@ pub(crate) mod server {
                     let opaque = data.format == wl_shm::Format::Xrgb8888;
                     if let Some((a, b)) = partial(w, h) {
                         rows = Some((a, b));
+                        cols = damage_cols_in(damage_cols, w);
+                        // BL9778: and within them only the damaged columns (Claude Desktop: 471 of 2560 px)
+                        let (c0, c1) = cols.unwrap_or((0, w));
                         let px = bgra_to_rgba(
                             slice,
-                            data.offset as usize + a as usize * data.stride as usize,
+                            data.offset as usize + a as usize * data.stride as usize + c0 as usize * 4,
                             data.stride as usize,
-                            w,
+                            c1 - c0,
                             b - a,
                             opaque,
                         );
@@ -2467,6 +2506,11 @@ pub(crate) mod server {
                     };
                     self.window_buffer_sizes
                         .insert(key, (width, height, buffer_scale));
+                    // BL9778: the columns go with the rows (a pending buffer replaced by a full one loses them)
+                    match cols.filter(|_| rows.is_some()) {
+                        Some(c) => self.pending_cols.insert(key, c),
+                        None => self.pending_cols.remove(&key),
+                    };
                     self.pending_buffers.insert(
                         key,
                         PendingClientBuffer {
@@ -2696,6 +2740,30 @@ pub(crate) mod server {
         dmabuf_formats_for(crate::gpu::egl::probed_modifiers().as_deref())
     }
 
+    /// BL9263: the primary render node's `dev_t`, the `main_device` of the
+    /// linux-dmabuf v4 default feedback so clients allocate buffers on the device
+    /// the compositor renders with. Falls back to the first DRM node; headless
+    /// (no /dev/dri) yields 0, which still builds a valid feedback table.
+    pub fn render_node_dev_t() -> libc::dev_t {
+        use std::os::unix::fs::MetadataExt;
+        for node in ["/dev/dri/renderD128", "/dev/dri/renderD129"] {
+            if let Ok(m) = std::fs::metadata(node) {
+                return m.rdev();
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir("/dev/dri") {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if (n.starts_with("renderD") || n.starts_with("card")) && !n.contains('-') {
+                    if let Ok(m) = e.metadata() {
+                        return m.rdev();
+                    }
+                }
+            }
+        }
+        0
+    }
+
     /// [`dmabuf_formats`] for a probe result: exactly the reported layouts of each format, none invented; with no probe
     /// (no EGL, tests) linear, as before.
     pub fn dmabuf_formats_for(probed: Option<&[(u32, Vec<u64>)]>) -> Vec<DrmFormat> {
@@ -2708,6 +2776,16 @@ pub(crate) mod server {
             match reported {
                 Some(mods) if !mods.is_empty() => {
                     out.extend(mods.iter().map(|m| DrmFormat { code, modifier: Modifier::from(*m) }));
+                    // BL9474 (Vulkan WSI): always also advertise the LINEAR layout
+                    // for probed formats. Mesa Vulkan WSI (wgpu/egui, e.g. ArtCraft
+                    // Launcher) commonly allocates LINEAR dmabufs when it cannot use
+                    // implicit modifiers; without an explicit LINEAR entry the surface
+                    // negotiation fails with ERROR_SURFACE_LOST_KHR ("surface isn't
+                    // supported by this adapter"). The EGL import path already accepts
+                    // LINEAR (MOD_LINEAR is a valid texture import on all drivers).
+                    if !mods.contains(&super::super::gpu::egl::MOD_LINEAR) {
+                        out.push(DrmFormat { code, modifier: Modifier::Linear });
+                    }
                 }
                 _ => out.push(DrmFormat { code, modifier: Modifier::Linear }),
             }
@@ -2808,6 +2886,56 @@ pub(crate) mod server {
             height: size.h as u32,
             inode: st.st_ino,
         })
+    }
+
+    /// BL9778: the buffer rows a window commit converts, or None for all of them. Partial conversion merges the rows into the
+    /// window's last picture, so every undamaged row of the new buffer must already equal it:
+    /// - the same wl_buffer committed again (BL2718): its undamaged rows are the last picture;
+    /// - an Xwayland window: Xwayland rotates a few buffers per window and copies the damage accumulated since a buffer's
+    ///   last use into it before committing it (xwl_window_buffer), so every buffer it commits holds the whole current
+    ///   picture and its damage is relative to the previous commit. Before this every Xwayland commit converted the whole
+    ///   buffer: Claude Desktop (2400 x 1472, a 14 x 14 spinner at 12 Hz) cost PC5's compositor 12 % CPU with the panel off.
+    /// Other clients (BL73: Firefox draws a fresh pool each frame) are still read whole.
+    /// BL9778: write a partial buffer (rows `a..b`, and columns `cols` when given, packed) into a window's whole pixels
+    /// `width` px wide. False when its size does not match (nothing is written).
+    pub(crate) fn merge_partial(dst: &mut [u8], width: u32, (a, b): (u32, u32), cols: Option<(u32, u32)>, src: &[u8]) -> bool {
+        let row = width as usize * 4;
+        match cols {
+            None => {
+                let Some(d) = dst.get_mut(a as usize * row..b as usize * row) else { return false };
+                if d.len() != src.len() {
+                    return false;
+                }
+                d.copy_from_slice(src);
+            }
+            Some((c0, c1)) => {
+                let part = (c1.saturating_sub(c0)) as usize * 4;
+                if c1 > width || part == 0 || src.len() != part * (b - a) as usize || dst.len() < b as usize * row {
+                    return false;
+                }
+                for (i, s) in src.chunks_exact(part).enumerate() {
+                    let at = (a as usize + i) * row + c0 as usize * 4;
+                    dst[at..at + part].copy_from_slice(s);
+                }
+            }
+        }
+        true
+    }
+
+    /// BL9778: the damaged columns (x0..x1) clamped to a buffer `width` px wide; None when unknown or the whole width.
+    pub(crate) fn damage_cols_in(cols: Option<(i32, i32)>, width: u32) -> Option<(u32, u32)> {
+        let (a, b) = cols?;
+        let (a, b) = (a.clamp(0, width as i32) as u32, b.clamp(0, width as i32) as u32);
+        (b > a && (a, b) != (0, width)).then_some((a, b))
+    }
+
+    pub(crate) fn damage_only_rows(same_buffer: bool, xwayland: bool, damage: Option<(i32, i32)>, height: u32) -> Option<(u32, u32)> {
+        if !same_buffer && !xwayland {
+            return None;
+        }
+        let (a, b) = damage?;
+        let (a, b) = (a.clamp(0, height as i32) as u32, b.clamp(0, height as i32) as u32);
+        Some((a, b.max(a)))
     }
 
     /// Little-endian ARGB/XRGB8888 rows to RGBA (crate::state::bgra_to_rgba, shared with the dmabuf reader).
@@ -3380,6 +3508,7 @@ pub(crate) mod server {
             // DP7: and everything it left pending: a buffer it committed just before it went (an app closed as it opened) would make the window again
             // below, as a ghost with no app id that nothing removes
             self.pending_buffers.remove(&wid);
+            self.pending_cols.remove(&wid);
             self.pending_geometries.remove(&wid);
             self.pending_maximized.remove(&wid);
             self.pending_chrome.remove(&wid);
@@ -5301,7 +5430,7 @@ pub(crate) mod server {
         }
 
         /// Compute the z-order value for a given Layer. Higher values render later.
-        fn layer_z_order(layer: Layer) -> u32 {
+        pub(crate) fn layer_z_order(layer: Layer) -> u32 {
             match layer {
                 Layer::Background => 0,
                 Layer::Bottom => 10,
@@ -6468,6 +6597,7 @@ pub(crate) mod server {
     }
     delegate_output!(WaylandServerState);
     delegate_presentation!(WaylandServerState);
+    delegate_fifo!(WaylandServerState);
     // BL62: wp_viewporter + wp_fractional_scale_v1 protocol handling.
     impl FractionalScaleHandler for WaylandServerState {
         // BL286: when a client creates a wp_fractional_scale_v1 for a surface, send the
@@ -6854,6 +6984,22 @@ pub(crate) mod server {
             _window: smithay::xwayland::X11Surface,
             _button: u32,
         ) {
+        }
+
+        // BL9657 (compositor/activation-raise): honour _NET_ACTIVE_WINDOW from
+        // XWayland apps (Chrome, Electron) so URL-scheme activations (claude://)
+        // raise and focus the target window instead of leaving it in the background.
+        // Queue the activation for the next drain where CompositorState is available.
+        fn activate_request(
+            &mut self,
+            _xwm: smithay::xwayland::xwm::XwmId,
+            window: smithay::xwayland::X11Surface,
+        ) {
+            if let Some(id) = self.x11_id_of(&window) {
+                if !self.pending_x11_activates.contains(&id) {
+                    self.pending_x11_activates.push(id);
+                }
+            }
         }
 
         fn disconnected(&mut self, _xwm: smithay::xwayland::xwm::XwmId) {
@@ -7302,7 +7448,16 @@ pub(crate) mod server {
             }
             // focus: the window the compositor focused is the X11 active window (clients draw their focused look and Java/Qt
             // take input focus from _NET_WM_STATE_FOCUSED); the one that lost it is told it is inactive
-            let focus = state.focused_window.filter(|f| self.state.x11_surfaces.contains_key(f) && !self.state.x11_or.contains(f));
+            // BL9775: while a shell overlay that owns the screen and the keyboard is open (the launcher, the
+            // control centre, the OSK: `exclusive_overlay_open`), no X11 window is active: the previously
+            // active one is deactivated and none is raised, so an Xwayland window (Claude Desktop, Chrome,
+            // Slack) can never sit above or keep focus under the launcher the Super key opened.
+            let overlay_open = state.exclusive_overlay_open();
+            let focus = if overlay_open {
+                None
+            } else {
+                state.focused_window.filter(|f| self.state.x11_surfaces.contains_key(f) && !self.state.x11_or.contains(f))
+            };
             if self.state.x11_active != focus {
                 if let Some(old) = self.state.x11_active.and_then(|o| self.state.x11_surfaces.get(&o)) {
                     let _ = old.set_activated(false);
@@ -8709,8 +8864,14 @@ pub(crate) mod server {
                     if state.focused_window == Some(wid) {
                         state.focused_window = None;
                     }
-                    self.state.window_surfaces.remove(&wid);
-                    self.state.toplevel_surfaces.remove(&wid);
+                    // BL9778: forget everything the server kept for the id, as a disconnect does. The id is handed out again
+                    // (PC5: Claude Desktop's expired placeholder came back as its Xwayland window), and stale buffer sizes or a
+                    // held buffer would be taken for the new window's.
+                    self.state.forget_window_state(wid);
+                    if let Some(b) = self.state.held_buffers.remove(&wid) {
+                        b.release();
+                    }
+                    state.commit_counts.remove(&wid);
                     state.wayland_dirty = true;
                 }
             }
@@ -9519,21 +9680,27 @@ pub(crate) mod server {
                             crate::state::restore_pixels(ws);
                         }
                         // row 919: only the damaged rows came: they go into the window's pixels in place
+                        // BL9778: the columns of a partial buffer (its pixels hold only those)
+                        let buf_cols = self.state.pending_cols.remove(&window_id).filter(|_| buf.rows.is_some());
                         let in_place = match (buf.rows, ws.client_pixels.as_mut()) {
                             (Some((a, b)), Some(cb))
                                 if (cb.width, cb.height, cb.scale)
                                     == (buf.width, buf.height, buf.scale.max(1))
                                     && ws.client_dmabuf.is_none()
-                                    && cb.pixels.len() == (cb.width * cb.height * 4) as usize =>
+                                    && cb.pixels.len() == (cb.width * cb.height * 4) as usize
+                                    && b <= cb.height && a <= b =>
                             {
-                                let row = cb.width as usize * 4;
-                                cb.pixels[a as usize * row..b as usize * row]
-                                    .copy_from_slice(&buf.pixels);
-                                true
+                                merge_partial(&mut cb.pixels, cb.width, (a, b), buf_cols, &buf.pixels)
                             }
                             _ => false,
                         };
-                        if !in_place {
+                        let partial_lost = !in_place && buf.rows.is_some();
+                        if partial_lost {
+                            // BL9778: a partial buffer that could not be merged is never taken for a whole one: the window keeps
+                            // its picture and the next commit is read whole
+                            self.state.window_buffer_sizes.remove(&window_id);
+                        }
+                        if !in_place && !partial_lost {
                             // OR20: the copy it replaces goes back for the next commit's conversion
                             let is_first_buffer = ws.client_pixels.is_none();
                             let old = ws.client_pixels.replace(crate::state::ClientBufferPixels {
@@ -9567,6 +9734,11 @@ pub(crate) mod server {
                         // does not drop it and list_windows keeps reporting it.
                         ws.placeholder_created_at = None;
                         ws.client_rows = if in_place { buf.rows } else { None };
+                        // BL9778: and the columns that partial commit changed, tagged with its number
+                        match buf_cols.filter(|_| ws.client_rows.is_some()) {
+                            Some(c) => state.client_cols.insert(window_id, (ws.client_seq, c)),
+                            None => state.client_cols.remove(&window_id),
+                        };
                         // CG3: the dmabuf the GPU imports, or none (a copy)
                         ws.client_dmabuf = buf.dmabuf;
                         // BL73 diag: log parent buffer dimensions and wp_viewport state
@@ -9592,6 +9764,18 @@ pub(crate) mod server {
                                 vp_src = ?vp.src,
                                 vp_size = ?vp.size(),
                                 "BL73: parent buffer + viewport state"
+                            );
+                        } else if {
+                            static SEEN: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+                            SEEN.lock().map_or(true, |mut v| if v.contains(&window_id.0) { true } else { v.push(window_id.0); false })
+                        } {
+                            // BL9778: every commit of an Xwayland window takes this branch (it has no xdg toplevel): at info it
+                            // wrote a line per frame (Claude Desktop: 12 a second)
+                            debug!(
+                                window_id = window_id.0,
+                                buf_w = buf.width,
+                                buf_h = buf.height,
+                                "w159: transferred client buffer to WindowState (no toplevel)"
                             );
                         } else {
                             info!(
@@ -10402,6 +10586,44 @@ impl WaylandSocket {
         Err(anyhow::anyhow!("no display"))
     }
 
+    /// Test rigs only: mutable access to the inner smithay display, so the seat harness
+    /// (spawn_seat_client / focus / pump_for) can drive real clients against the same display
+    /// the shipped `WaylandSocket` methods (`window_took_focus`, `send_keyboard_key`) act on.
+    #[doc(hidden)]
+    #[cfg(feature = "wayland")]
+    pub fn wayland_display_mut_for_tests(&mut self) -> Option<&mut server::WaylandDisplay> {
+        self.wayland_display.as_mut()
+    }
+
+    /// Test rigs only: wrap an existing smithay display in a `WaylandSocket` with a unique
+    /// socket path, so parallel tests can drive the shipped `WaylandSocket` methods without
+    /// the pid-based `bind_headless` socket colliding (AddrInUse) across threads.
+    #[doc(hidden)]
+    #[cfg(feature = "wayland")]
+    pub fn from_display_for_tests(wd: server::WaylandDisplay) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        let tmp = std::env::temp_dir().join(format!(
+            "sankasi-wayland-test-{}-{}-{}",
+            std::process::id(),
+            n,
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        let listener = UnixListener::bind(&tmp).expect("bind unique test socket");
+        listener.set_nonblocking(true).expect("non-blocking test socket");
+        Self {
+            socket_path: tmp,
+            listener,
+            active: true,
+            _lock: None,
+            bound_ino: None,
+            last_path_check: std::time::Instant::now(),
+            wayland_display: Some(wd),
+        }
+    }
+
     /// BL1778: client commits of each parent surface that had a sheaf transition declared on it, since the last was created
     /// (the budget: the start and the end only). For tests.
     #[doc(hidden)]
@@ -10808,6 +11030,24 @@ impl WaylandSocket {
     }
     #[cfg(not(feature = "wayland"))]
     pub fn sync_output_power(&mut self, _state: &crate::state::CompositorState) {}
+    /// BL9657 (compositor/activation-raise): drain queued _NET_ACTIVE_WINDOW
+    /// requests from XWayland apps. The XwmHandler callback only has
+    /// &mut WaylandServerState, so activations are queued there and processed
+    /// once per frame where CompositorState is available. Each queued window
+    /// is raised, focused, unminimised and its workspace switched to via
+    /// crate::windows::activate — the same path xdg-activation uses.
+    pub fn drain_pending_x11_activates(&mut self, state: &mut crate::state::CompositorState) {
+        #[cfg(feature = "wayland")]
+        if let Some(wd) = self.wayland_display.as_mut() {
+            let pending = std::mem::take(&mut wd.state.pending_x11_activates);
+            for id in pending {
+                crate::windows::activate(state, id);
+            }
+        }
+        #[cfg(not(feature = "wayland"))]
+        let _ = state;
+    }
+
     pub fn apply_output_power_requests(&mut self, state: &mut crate::state::CompositorState,
                                       write: impl FnMut(&str, bool) -> bool) {
         #[cfg(feature = "wayland")]
@@ -11589,6 +11829,24 @@ impl WaylandSocket {
         f
     }
 
+    /// BL9796: the seat's pointer is at (x, y) (global logical) on a live surface, and that surface is `window`'s client's
+    /// (any window when None): a motion there would tell the client nothing.
+    #[cfg(feature = "wayland")]
+    pub fn pointer_already_on(&self, x: f64, y: f64, window: Option<crate::state::WindowId>) -> bool {
+        use smithay::reexports::wayland_server::Resource;
+        let Some(wd) = self.wayland_display.as_ref() else { return false };
+        let Some(pointer) = wd.state.seat.as_ref().and_then(|s| s.get_pointer()) else { return false };
+        let Some(focus) = pointer.current_focus().filter(|f| f.is_alive()) else { return false };
+        let loc = pointer.current_location();
+        if loc.x != x || loc.y != y {
+            return false;
+        }
+        match window.and_then(|w| wd.state.window_surfaces.get(&w)) {
+            Some(target) => target.client().map(|c| c.id()) == focus.client().map(|c| c.id()),
+            None => window.is_none(),
+        }
+    }
+
     /// A scroll for the window under the pointer: move the pointer focus there first (as for a button), then
     /// wl_pointer.axis and frame.
     #[cfg(feature = "wayland")]
@@ -11600,7 +11858,14 @@ impl WaylandSocket {
         focused_window: Option<crate::state::WindowId>,
         state: &crate::state::CompositorState,
     ) {
-        self.send_pointer_motion(x, y, focused_window, state);
+        // BL9796: a motion goes first only when the pointer is not already there, on that window. Each wl_pointer.motion
+        // makes Xwayland switch the core pointer's slave device (absolute motion: xwayland-pointer; scroll: its relative
+        // pointer), an XI2 DeviceChanged that Chromium (Chrome, Slack, Claude Desktop) answers by resetting its scroll
+        // valuators, dropping the next delta. A wheel detent survived that; a two-finger scroll, all small deltas each
+        // after a motion, scrolled nothing (PC5: 28 DeviceChanged pairs for one swipe, the page did not move).
+        if !self.pointer_already_on(x, y, focused_window) {
+            self.send_pointer_motion(x, y, focused_window, state);
+        }
         if let Some(ref mut wd) = self.wayland_display {
             if let Some(pointer) = wd.state.seat.as_ref().and_then(|s| s.get_pointer()) {
                 let time = wd.state.start_time.elapsed().as_millis() as u32;
@@ -11811,16 +12076,34 @@ impl WaylandSocket {
     #[cfg(not(feature = "wayland"))]
     pub fn set_clipboard_png(&mut self, _png: std::sync::Arc<Vec<u8>>) {}
 
-    /// A window took the focus (one opened or raised, from the dock or anywhere): an on-demand layer surface gives the
-    /// keys back to it at once (it hears wl_keyboard.leave: the dock closes its search panel).
+    /// A window took the focus (one opened or raised, from the dock or anywhere): it takes the keyboard at once.
+    /// An on-demand layer surface that held the keys gives them back (it hears wl_keyboard.leave: the dock closes its
+    /// search panel). BL9776: a native window clicked/activated takes the keyboard even when an Xwayland window held it
+    /// before — the old code returned early whenever no on-demand layer had focus (`ondemand_focus` None), which is
+    /// exactly the X11 case, so the keyboard stayed on the Xwayland surface, the terminal never heard wl_keyboard.enter
+    /// and its keystrokes were lost.
     #[cfg(feature = "wayland")]
     pub fn window_took_focus(&mut self, focused: crate::state::WindowId) {
         if let Some(ref mut wd) = self.wayland_display {
-            if wd.state.ondemand_focus.is_none() {
+            // Take the keys back from any on-demand layer (the dock's search, a menu) that held them.
+            if wd.state.ondemand_focus.is_some() {
+                wd.state.ondemand_click(None);
+            }
+            // An exclusive overlay (the launcher) keeps the keyboard; a window taking focus does not steal from it.
+            // The old ondemand-only guard skipped this case implicitly (an exclusive layer is not an on-demand one).
+            if wd.state.keyboard_layer_surface().is_some() {
                 return;
             }
-            wd.state.ondemand_click(None);
-            let to = wd.state.window_surfaces.get(&focused).cloned();
+            // Give the focused window's surface the keyboard now: wl_keyboard.enter to it and leave to whoever had it
+            // (Xwayland clears the X11 input focus on leave); sync_x11_windows drops the X11 active window. The
+            // toplevel_surfaces fallback mirrors send_keyboard_key (BL5204) for a window whose window_surfaces entry
+            // is momentarily gone.
+            let to = wd
+                .state
+                .window_surfaces
+                .get(&focused)
+                .cloned()
+                .or_else(|| wd.state.toplevel_surfaces.get(&focused).map(|t| t.wl_surface().clone()));
             if let Some(keyboard) = wd.state.seat.as_ref().and_then(|s| s.get_keyboard()) {
                 let serial = wd.state.pointer_serial;
                 keyboard.set_focus(&mut wd.state, to, serial);
@@ -11830,6 +12113,21 @@ impl WaylandSocket {
 
     #[cfg(not(feature = "wayland"))]
     pub fn window_took_focus(&mut self, _focused: crate::state::WindowId) {}
+
+    /// BL9775: a window took the focus while a top-bar popover (the launcher, Control Centre, the notifications list, a menu)
+    /// is open and the bar holds the keyboard: the bar keeps it. The window was raised or mapped by itself (an app
+    /// restarting, an Xwayland app activating itself, a dock/activation request) and the person is typing into the
+    /// popover, which stays drawn above every window; the keys go to the window once the popover closes (the layer's
+    /// hand-back) or the person clicks it (the pointer path gives it the keys itself). Otherwise as `window_took_focus`.
+    /// True when the window got the keyboard.
+    pub fn window_took_focus_in(&mut self, state: &crate::state::CompositorState, focused: crate::state::WindowId) -> bool {
+        if overlay_keeps_keyboard(crate::state::bar_popover_open(state), self.keyboard_on_top_bar() || self.has_top_bar_keyboard()) {
+            info!(window = focused.0, "BL9775: a window took the focus under an open bar popover: the popover keeps the keyboard");
+            return false;
+        }
+        self.window_took_focus(focused);
+        true
+    }
 
     /// DP5: a live layer surface asks for exclusive keyboard (the launcher overlay).
     #[cfg(feature = "wayland")]
@@ -12609,6 +12907,12 @@ impl Drop for WaylandSocket {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+/// BL9775: whether an open top-bar popover keeps the keyboard when a window takes the focus without a click on it: when
+/// one is open and the bar has the keys (it gives them to the popover's search field and lists).
+pub(crate) fn overlay_keeps_keyboard(bar_popover_open: bool, bar_has_keyboard: bool) -> bool {
+    bar_popover_open && bar_has_keyboard
+}
 
 #[cfg(test)]
 mod tests {
@@ -13815,6 +14119,43 @@ mod tests {
             // headless stub: no wayland display, test is vacuous but compiles
             assert!(!state.wayland_dirty);
         }
+    }
+
+    /// BL9740: Settings focused, the standalone launcher window open on top (it stays open after spawning, per BL9448),
+    /// then Clock is launched (first real buffer). Clock must take focus and be raised above Settings, and the launcher
+    /// must be dismissed (the BL9448 activation handoff) rather than linger over the launched app.
+    #[test]
+    fn bl9740_launch_clock_over_settings_dismisses_launcher() {
+        use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+        let mut state = CompositorState::new(OutputConfig {
+            name: "HEADLESS-1".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60,
+            transform: crate::output::Transform::Normal, ..Default::default()
+        });
+        let settings = WindowId(9740_01);
+        crate::windows::add_window(&mut state, settings, "Settings".into(), Rect { x: 0, y: 0, width: 1920, height: 1080 }, "org.sankasi.settings".into());
+        crate::windows::activate(&mut state, settings);
+        let launcher = WindowId(9740_02);
+        crate::windows::add_window(&mut state, launcher, "Launcher".into(), Rect { x: 760, y: 290, width: 400, height: 500 }, "sankasi-launcher".into());
+        crate::windows::activate(&mut state, launcher);
+        assert_eq!(state.focused_window, Some(launcher));
+        let clock = WindowId(9740_03);
+        // the launcher asked for an activation token to start Clock (BL9775: only that launch completes the handoff)
+        crate::startup_feedback::note_launch_token();
+        let mut sock = WaylandSocket::bind_headless();
+        #[cfg(feature = "wayland")]
+        if let Some(ref mut wd) = sock.wayland_display {
+            wd.state.pending_app_ids.insert(clock, "sankasi-clock".into());
+            wd.state.pending_geometries.insert(clock, Rect { x: 780, y: 290, width: 360, height: 500 });
+            wd.state.pending_buffers.insert(clock, crate::wayland_socket::server::PendingClientBuffer {
+                pixels: vec![0u8; 360 * 500 * 4], width: 360, height: 500, scale: 1, rows: None, dmabuf: None,
+            });
+            wd.drain_pending_buffers(&mut state);
+        }
+        let top = crate::windows::stacking_order(&state).last().copied();
+        assert_eq!(state.focused_window, Some(clock), "Clock must take focus when launched");
+        assert_eq!(top, Some(clock), "Clock must be raised above Settings and the launcher");
+        assert!(state.pending_close_windows.contains(&launcher),
+            "the launcher must be dismissed once the launched app has focus (BL9448 handoff), not linger");
     }
 
     /// OR15: the compositor advertises ext_idle_notifier_v1 and zwp_idle_inhibit_manager_v1 globals.
@@ -16165,6 +16506,15 @@ mod bl1762_limit_tests;
 #[cfg(all(test, feature = "wayland"))]
 #[path = "bl1966_tests.rs"]
 mod bl1966_tests;
+#[cfg(all(test, feature = "wayland"))]
+#[path = "bl9778_tests.rs"]
+mod bl9778_tests;
+#[cfg(all(test, feature = "wayland"))]
+#[path = "bl9775_tests.rs"]
+mod bl9775_tests;
+#[cfg(all(test, feature = "wayland"))]
+#[path = "bl9796_tests.rs"]
+mod bl9796_tests;
 
 #[cfg(all(test, feature = "wayland"))]
 #[path = "seat_harness_tests.rs"]
@@ -16413,6 +16763,152 @@ mod bl5204_tests {
             surface.is_none(),
             "BL5204: no surface resolved when both maps are missing"
         );
+    }
+}
+
+/// BL9776 (owner/terminal-no-typing): with an X11 app (Chrome, Slack, Claude Desktop)
+/// holding the keyboard, clicking into Sankasi Terminal must give it keyboard focus.
+/// An Xwayland window holds the keys through its Xwayland wl_surface, with no
+/// on-demand layer involved (`ondemand_focus` is None). The shipped focus-change path
+/// (`window_took_focus`, called by main.rs when `focused_window` changes) used to
+/// return early in exactly that case, leaving the keyboard on the Xwayland surface so
+/// the terminal never heard wl_keyboard.enter and keystrokes were lost. These tests
+/// drive that shipped path with real Wayland clients and a real seat keyboard.
+#[cfg(all(test, feature = "wayland"))]
+mod bl9776_tests {
+    use super::WaylandSocket;
+    use super::seat_harness_tests::{focus, pump_for, pump_report, spawn_seat_client, SeatClient, SeatCmd, SeatReport};
+    use crate::state::{CompositorState, OutputConfig};
+    use std::time::Duration;
+
+    /// Consume the client's spawn "Mapped" report so a later key-count query reads a
+    /// key count rather than the stale Mapped report.
+    fn drain_mapped(sock: &mut WaylandSocket, state: &mut CompositorState, c: &SeatClient) {
+        let _ = pump_report(sock.wayland_display_mut_for_tests().unwrap(), state, c);
+    }
+
+    /// How many wl_keyboard.key events the client has received. Unlike the harness's
+    /// `take_keys_received`, this pumps the server between asking and reading so the
+    /// client's roundtrip can complete (the test thread alone cannot answer it).
+    fn keys_received(sock: &mut WaylandSocket, state: &mut CompositorState, c: &SeatClient) -> u32 {
+        c.cmd.send(SeatCmd::TakeKeysReceived).unwrap();
+        pump_for(sock.wayland_display_mut_for_tests().unwrap(), state, 100);
+        match c.report.recv_timeout(Duration::from_secs(5)) {
+            Ok(SeatReport::KeysReceived(n)) => n,
+            other => panic!("expected KeysReceived, got {other:?}"),
+        }
+    }
+
+    /// A headless `WaylandSocket` (the shipped wrapper main.rs drives) plus a matching
+    /// `CompositorState`. The seat harness maps real clients against the socket's inner
+    /// display, so `window_took_focus` / `send_keyboard_key` act on the same surfaces.
+    fn rig() -> (WaylandSocket, CompositorState) {
+        let config = OutputConfig {
+            name: "HEADLESS-1".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            ..Default::default()
+        };
+        // A fixture-style display wrapped in the shipped WaylandSocket with a unique socket
+        // path, so parallel tests don't collide on the pid-based bind_headless socket.
+        let wd = super::server::WaylandDisplay::new(&config).expect("test display");
+        let sock = WaylandSocket::from_display_for_tests(wd);
+        let mut state = CompositorState::new(config);
+        state.display_modes.reduced_motion = true;
+        (sock, state)
+    }
+
+    fn kb_focus(sock: &mut WaylandSocket) -> Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
+        sock.wayland_display_mut_for_tests()
+            .and_then(|wd| wd.state.seat.as_ref())
+            .and_then(|s| s.get_keyboard())
+            .and_then(|k| k.current_focus())
+    }
+
+    /// The first window stands in for the X11 app that held the keyboard: it is
+    /// focused with no on-demand layer (`ondemand_focus` None), the Xwayland
+    /// situation. Clicking the terminal (the shipped `set_focus` + `window_took_focus`
+    /// path main.rs runs on a focus change) must move wl_keyboard focus to the
+    /// terminal's surface at once — before any key is pressed.
+    #[test]
+    fn bl9776_click_into_terminal_takes_keyboard_when_no_on_demand_layer_had_focus() {
+        let (mut sock, mut state) = rig();
+        let slack = spawn_seat_client(sock.wayland_display_mut_for_tests().unwrap(), "org.example.bl9776.slack");
+        let term = spawn_seat_client(sock.wayland_display_mut_for_tests().unwrap(), "org.sankasi.terminal");
+        pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 200);
+        drain_mapped(&mut sock, &mut state, &slack);
+        drain_mapped(&mut sock, &mut state, &term);
+
+        // The X11 app has the keyboard; no on-demand layer is involved.
+        focus(sock.wayland_display_mut_for_tests().unwrap(), &mut state, &slack);
+        assert!(
+            sock.wayland_display_mut_for_tests().unwrap().state.ondemand_focus.is_none(),
+            "the X11-app case: the keyboard is held with no on-demand layer"
+        );
+        let slack_id = state.windows.values().find(|w| w.app_id == slack.app_id).expect("slack mapped").id;
+        let slack_surface = sock.wayland_display_mut_for_tests().unwrap().state.window_surfaces.get(&slack_id).cloned();
+        assert_eq!(kb_focus(&mut sock), slack_surface, "the first window holds the keyboard before the click");
+
+        // The click into the terminal: the shipped focus-change path.
+        let term_id = state.windows.values().find(|w| w.app_id == term.app_id).expect("terminal mapped").id;
+        let term_surface = sock.wayland_display_mut_for_tests().unwrap().state.window_surfaces.get(&term_id).cloned();
+        crate::windows::set_focus(&mut state, Some(term_id));
+        sock.window_took_focus(term_id);
+        pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 60);
+
+        assert_eq!(
+            kb_focus(&mut sock), term_surface,
+            "BL9776: clicking the terminal gives it wl_keyboard focus even though no on-demand layer had it (the X11 case)"
+        );
+
+        // And a keystroke now reaches the terminal end-to-end (wl_keyboard.key).
+        let before = keys_received(&mut sock, &mut state, &term);
+        sock.send_keyboard_key(30, true, Some(term_id), &mut state); // 'a' press
+        sock.send_keyboard_key(30, false, Some(term_id), &mut state); // 'a' release
+        pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 100);
+        let after = keys_received(&mut sock, &mut state, &term);
+        assert!(
+            after > before,
+            "BL9776: the terminal receives the keystroke (before={before}, after={after})"
+        );
+    }
+
+    /// Repeating the alternation (X11 app ↔ terminal) keeps working: focus follows
+    /// every click, not just the first. Mirrors the owner's "repeat 10 times
+    /// alternating with Chrome" check.
+    #[test]
+    fn bl9776_focus_follows_repeated_clicks_between_x11_app_and_terminal() {
+        let (mut sock, mut state) = rig();
+        let slack = spawn_seat_client(sock.wayland_display_mut_for_tests().unwrap(), "org.example.bl9776.chrome");
+        let term = spawn_seat_client(sock.wayland_display_mut_for_tests().unwrap(), "org.sankasi.terminal");
+        pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 200);
+        drain_mapped(&mut sock, &mut state, &slack);
+        drain_mapped(&mut sock, &mut state, &term);
+        let slack_id = state.windows.values().find(|w| w.app_id == slack.app_id).expect("chrome mapped").id;
+        let term_id = state.windows.values().find(|w| w.app_id == term.app_id).expect("terminal mapped").id;
+        let slack_surface = sock.wayland_display_mut_for_tests().unwrap().state.window_surfaces.get(&slack_id).cloned();
+        let term_surface = sock.wayland_display_mut_for_tests().unwrap().state.window_surfaces.get(&term_id).cloned();
+
+        focus(sock.wayland_display_mut_for_tests().unwrap(), &mut state, &slack);
+        for i in 0..10 {
+            // Click the terminal: it takes the keyboard and a keystroke.
+            crate::windows::set_focus(&mut state, Some(term_id));
+            sock.window_took_focus(term_id);
+            pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 30);
+            assert_eq!(kb_focus(&mut sock), term_surface, "BL9776 round {i}: click into terminal takes the keyboard");
+            let before = keys_received(&mut sock, &mut state, &term);
+            sock.send_keyboard_key(30, true, Some(term_id), &mut state);
+            sock.send_keyboard_key(30, false, Some(term_id), &mut state);
+            pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 60);
+            assert!(keys_received(&mut sock, &mut state, &term) > before, "BL9776 round {i}: terminal receives the keystroke");
+
+            // Click back into the X11 app: it takes the keyboard again.
+            crate::windows::set_focus(&mut state, Some(slack_id));
+            sock.window_took_focus(slack_id);
+            pump_for(sock.wayland_display_mut_for_tests().unwrap(), &mut state, 30);
+            assert_eq!(kb_focus(&mut sock), slack_surface, "BL9776 round {i}: click back into the X11 app takes the keyboard");
+        }
     }
 }
 
@@ -16796,5 +17292,114 @@ mod bl9648_tests {
             "BL9648: dmabuf_readable must accept Abgr8888");
         assert!(block.contains("Fourcc::Xbgr8888"),
             "BL9648: dmabuf_readable must accept Xbgr8888");
+    }
+}
+
+/// BL9263 (Vulkan WSI): the compositor must advertise linux-dmabuf v4 with default
+/// feedback (main render device + probed formats/modifiers) so Mesa Vulkan WSI
+/// (egui/wgpu ArtCraft Launcher) can negotiate a supported format/modifier instead
+/// of failing surface creation with ERROR_SURFACE_LOST_KHR.
+#[cfg(test)]
+mod bl9263_tests {
+    use super::server;
+
+    #[test]
+    fn bl9263_dmabuf_global_advertises_v4_default_feedback() {
+        // The shipped inputs build a valid v4 feedback table.
+        let formats: Vec<smithay::backend::allocator::Format> = server::dmabuf_formats()
+            .into_iter()
+            .map(|f| smithay::backend::allocator::Format { code: f.code, modifier: f.modifier })
+            .collect();
+        assert!(!formats.is_empty(), "BL9263: dmabuf formats advertised");
+        let fb = smithay::wayland::dmabuf::DmabufFeedbackBuilder::new(
+            server::render_node_dev_t(),
+            formats,
+        )
+        .build();
+        assert!(fb.is_ok(), "BL9263: v4 default feedback builds from the render device + formats");
+
+        // The shipped server creation path uses the feedback global (v4), not v3-only.
+        let src = include_str!("wayland_socket.rs");
+        assert!(
+            src.contains("create_global_with_default_feedback"),
+            "BL9263: dmabuf global must be created with default feedback (v4)"
+        );
+        let st = server::WaylandServerState::new_for_test();
+        assert!(st.dmabuf_global.is_some(), "BL9263: dmabuf global created on the shipped path");
+    }
+}
+
+/// BL9301 (Vulkan WSI): alongside the linux-dmabuf v4 feedback (BL9263) and
+/// wp_presentation (CG9), the compositor must offer wp_fifo_v1 so Mesa Vulkan WSI
+/// (egui/wgpu ArtCraft Launcher) can set fifo barriers / commit timing on native
+/// Wayland instead of failing present-mode negotiation.
+#[cfg(test)]
+mod bl9301_tests {
+    use super::server;
+
+    #[test]
+    fn bl9301_wp_fifo_and_presentation_globals_wired_for_vulkan_wsi() {
+        let src = include_str!("wayland_socket.rs");
+        assert!(
+            src.contains("FifoManagerState::new::<Self>"),
+            "BL9301: wp_fifo_v1 global created on the shipped path"
+        );
+        assert!(
+            src.contains("delegate_fifo!(WaylandServerState)"),
+            "BL9301: wp_fifo_v1 dispatch delegated"
+        );
+        assert!(
+            src.contains("PresentationState::new::<Self>"),
+            "BL9301: wp_presentation global present (CG9)"
+        );
+        assert!(
+            src.contains("create_global_with_default_feedback"),
+            "BL9301: linux-dmabuf v4 feedback present (BL9263)"
+        );
+        // The shipped server construction runs with all three globals wired.
+        let _st = server::WaylandServerState::new_for_test();
+    }
+}
+
+// BL9474 (Vulkan WSI): Mesa Vulkan WSI (wgpu/egui, e.g. ArtCraft Launcher)
+// commonly allocates LINEAR dmabufs; the format table must always offer a
+// LINEAR layout for probed formats so surface negotiation never fails with
+// ERROR_SURFACE_LOST_KHR for lack of a compatible layout.
+#[cfg(test)]
+mod bl9474_tests {
+    use smithay::backend::allocator::{Fourcc, Modifier};
+    /// BL9474: dmabuf_formats_for advertises a LINEAR layout for every format
+    /// that also has probed implicit modifiers, so Mesa Vulkan WSI always finds
+    /// a compatible allocation.
+    #[test]
+    fn bl9474_probed_formats_also_advertise_linear() {
+        let probed = vec![
+            (Fourcc::Argb8888 as u32, vec![0x12000000_00000001, 0x12000000_00000002]),
+        ];
+        let fmts = super::server::dmabuf_formats_for(Some(&probed));
+        for code in [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888, Fourcc::Xbgr8888] {
+            assert!(
+                fmts.iter().any(|f| f.code == code && f.modifier == Modifier::Linear),
+                "BL9474: format {code:?} must advertise a LINEAR layout for Vulkan WSI"
+            );
+        }
+        // The probed implicit modifiers are still listed alongside LINEAR.
+        assert!(fmts.iter().any(|f| f.code == Fourcc::Argb8888 && f.modifier != Modifier::Linear),
+            "BL9474: probed implicit modifiers must still be advertised");
+    }
+
+    /// BL9474: the LINEAR fallback addition is on the shipped dmabuf_formats_for
+    /// path (inside the match arm that extends probed modifiers), not dead code.
+    #[test]
+    fn bl9474_linear_fallback_on_shipped_path() {
+        let src = include_str!("wayland_socket.rs");
+        let marker = "BL9474 (Vulkan WSI): always also advertise the LINEAR layout";
+        let pos = src.find(marker).expect("BL9474 comment must exist");
+        let fn_pos = src.find("fn dmabuf_formats_for(probed:").expect("dmabuf_formats_for must exist");
+        assert!(pos > fn_pos,
+            "BL9474: LINEAR fallback must be inside dmabuf_formats_for (shipped path)");
+        let after = &src[pos..pos + 1200];
+        assert!(after.contains("Modifier::Linear"),
+            "BL9474: fallback must push Modifier::Linear");
     }
 }

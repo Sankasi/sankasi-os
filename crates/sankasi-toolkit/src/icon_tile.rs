@@ -212,6 +212,33 @@ pub fn icon_tile_pixmap(
             }
         }
     }
+    // BL9670 (pc5audit/global-app-icons): glass highlight — a soft white
+    // specular band across the top third of the tile gives every icon a
+    // consistent glassy sheen and equal visual weight regardless of hue.
+    // The highlight fades from α 0.22 at the top edge to 0 at one-third
+    // height, clamped to the rounded-rect SDF so it never bleeds outside.
+    {
+        let hl_h = size / 3.0;
+        for py in (py0.floor() as u32).min(ph)..((py0 + hl_h).ceil() as u32).min(ph) {
+            let t = ((py as f32 + 0.5 - py0) / hl_h).clamp(0.0, 1.0);
+            let hl_a = (1.0 - t) * 0.22;
+            if hl_a <= 0.0 { continue; }
+            for qx in (px0.floor() as u32).min(pw)..((px0 + size).ceil() as u32).min(pw) {
+                let (fx, fy) = ((qx as f32 + 0.5 - cx).abs(), (py as f32 + 0.5 - cy).abs());
+                let (ox, oy) = ((fx - half).max(0.0), (fy - half).max(0.0));
+                let sd = (ox * ox + oy * oy).sqrt() + (fx - half).max(fy - half).min(0.0) - r;
+                let cover = (0.5 - sd).clamp(0.0, 1.0);
+                if cover <= 0.0 { continue; }
+                let a = hl_a * cover;
+                let i = (py * pw + qx) as usize * 4;
+                let pa = data[i + 3] as f32;
+                if pa <= 0.0 { continue; }
+                for k in 0..3 {
+                    data[i + k] = (data[i + k] as f32 + (255.0 - data[i + k] as f32) * a).round().min(255.0) as u8;
+                }
+            }
+        }
+    }
     // Blit white glyph centred by visual centroid
     let (dx, dy) = centroid_shift(&bmp);
     let inset = (slot - glyph_px) as f32 / 2.0;

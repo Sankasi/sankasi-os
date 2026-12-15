@@ -1,7 +1,7 @@
 //! The bar's glyphs and button states, drawn by pure functions on a `Pixmap` so pixel tests can check them at every scale.
 //!
 //! * Optical sizing: bar controls span `BAR_ICON_PX` (18px); compact popover glyphs retain `INK_TARGET`. Icons use a
-//!   `STROKE_PX` (1.5 px) stroke at scale 1, so the left row reads as one weight (design review 26 Nov).
+//!   `STROKE_PX` (1.5 px; BL9852: `bar_stroke_px`, 1.75 px from 1.5x) stroke at scale 1, so the left row reads as one weight (design review 26 Nov).
 //!   Show Desktop uses explicit 18px visible artwork required by §1.3.
 //! * The nine-dot launcher is round dots; Show Desktop is a screen with a down arrow; the avatar falls back to the user's initial
 //!   or a person silhouette on a neutral disc, never a coloured disc with a "?".
@@ -19,9 +19,22 @@ pub const INK_TARGET: f32 = 16.0;
 // BL9365 (astra48/desktop-bar-height): network indicator and status glyphs use
 // minimum 24 px optical size per spec. Increased from 18 px so the glyph ink
 // meets the 24 px floor inside the 24 px status circle.
-pub const BAR_ICON_PX: f32 = 24.0;
+/// BL9861 (design review 14 Dec 9:57 PM): the menu button (three lines after the logo) about 78% of the tray glyphs' 16 px,
+/// centred in its slot; the stroke stays the bold bar weight (`bar_stroke_px` does not scale with the ink height).
+pub const MENU_BTN_INK_PX: f32 = 12.5;
+pub const BAR_ICON_PX: f32 = 16.0; // BL9802 (design review 14 Dec 1:05 PM, measured on PC5): every tray glyph 16 px of ink tall (BL9792 had 18)
+/// BL9792: width cap for the height-fit — wide glyphs (chevrons, battery) keep their
+/// aspect inside the 28 px slot instead of overflowing it at 18 px tall.
+pub const TRAY_GLYPH_MAX_W: f32 = 27.0; // BL9792: 28 px slot less half a pixel each side
 /// Stroke of every bar icon, logical px.
 pub const STROKE_PX: f32 = 1.5;
+
+/// BL9852 (design review 14 Dec 6:28 PM: the menu button and every tray glyph bold like macOS menu-bar SF Symbols): the bar's glyph
+/// stroke at an output scale. 2.25 logical px from 1.5x up (BL9861, design review 14 Dec 10:00 PM: clearly bolder, was 1.75); on a 1x or 1.25x output a 16 px glyph has too few pixels for it
+/// (the battery's cells close into a blob), so those keep `STROKE_PX`.
+pub fn bar_stroke_px(scale: f32) -> f32 {
+    if scale >= 1.5 { 2.25 } else { STROKE_PX }
+}
 /// Radius of the rounded button states.
 pub const BUTTON_RADIUS: f32 = 6.0;
 
@@ -145,26 +158,60 @@ pub fn draw_app_menu_glyph(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, opacit
 /// Draw a bar control with 18px visible ink and a 1.5px logical stroke.
 /// Center the geometry, including asymmetric glyphs, inside its 28px target.
 pub fn draw_bar_glyph(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32) -> bool {
+    draw_bar_glyph_h(pm, name, cx, cy, color, opacity, scale, BAR_ICON_PX)
+}
+
+/// BL9802: the width of `name`'s ink as `draw_bar_glyph` draws it (16 px tall), logical px.
+pub fn bar_glyph_ink_w(name: &str, scale: f32) -> Option<f32> {
+    bar_vector(name, scale, BAR_ICON_PX).and_then(|(image, ..)| ink_box_at(&image, 128).map(|(a, _, c, _)| (c - a) as f32 / scale))
+}
+
+/// BL9802: the width of `name`'s ink drawn `h` px tall by `draw_bar_glyph_h`, logical px.
+pub fn bar_glyph_ink_w_h(name: &str, scale: f32, h: f32) -> Option<f32> {
+    bar_vector(name, scale, h).and_then(|(image, ..)| ink_box_at(&image, 128).map(|(a, _, c, _)| (c - a) as f32 / scale))
+}
+
+/// `draw_bar_glyph` with its ink `h` logical px tall (the overflow chevron is smaller than the glyphs).
+pub fn draw_bar_glyph_h(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32, h: f32) -> bool {
+    let icon = bar_vector(name, scale, h);
+    let Some((mut image, icx, icy)) = icon else { return false; };
+    for p in image.pixels_mut() {
+        let a = p.alpha();
+        *p = tiny_skia::Color::from_rgba8(color[0], color[1], color[2], a).premultiply().to_color_u8();
+    }
+    let pp = native_mask_paint(opacity);
+    pm.draw_pixmap((cx*scale-icx).round() as i32, (cy*scale-icy).round() as i32,
+        image.as_ref(), &pp, Transform::identity(), None);
+    true
+}
+
+fn bar_vector(name: &str, scale: f32, target_h: f32) -> Option<(Pixmap, f32, f32)> {
     // Keep outline fitting/rasterisation off the animation path. Colour is
     // applied as a mask below, so the cache only depends on shape and scale.
-    let icon = BAR_VECTORS.with(|cache| {
-        let key = (name.to_string(), scale.to_bits());
+    BAR_VECTORS.with(|cache| {
+        let key = (format!("{name}@{target_h}"), scale.to_bits());
         if let Some(icon) = cache.borrow().get(&key) { return Some(icon.clone()); }
         let gid = fx::icon_index(name)?;
         let (l, t, r, b) = fx::icon_bounds(name)?;
-        let mut unit = BAR_ICON_PX / (r-l).max(b-t).max(1.0);
+        // BL9792 (owner/tray-icon-sizes): fit by HEIGHT so every tray glyph's
+        // bounding box is 18 px tall (wide glyphs keep their aspect and stay
+        // inside the 28 px slot); the owner's test measures height, not max side.
+        let _ = (l, r);
+        let mut unit = target_h / (b-t).max(1.0);
         // Fit the stroked outline; butt caps do not extend along the line.
         for _ in 0..4 {
-            let bounds = fx::icon_glyph(gid, STROKE_PX/unit)?.compute_tight_bounds()?;
-            unit = BAR_ICON_PX / bounds.width().max(bounds.height());
+            let bounds = fx::icon_glyph(gid, bar_stroke_px(scale)/unit)?.compute_tight_bounds()?;
+            unit = target_h / bounds.height().max(1.0);
+            // BL9792: cap the width so wide glyphs stay inside the 28 px slot
+            unit = unit.min(TRAY_GLYPH_MAX_W / bounds.width().max(1.0));
         }
         let side = (32.0 * scale).ceil() as u32;
-        let want = (BAR_ICON_PX * scale).round() as u32;
+        let want = (target_h * scale).round() as u32;
         let mut best = None;
         // Curved tips can lose a pixel at half coverage. Correct that raster
         // rounding at the actual output scale, retaining the 1.5px stroke.
         for _ in 0..4 {
-            let outline = fx::icon_glyph(gid, STROKE_PX/unit)?;
+            let outline = fx::icon_glyph(gid, bar_stroke_px(scale)/unit)?;
             let bounds = outline.compute_tight_bounds()?;
             let k = unit * scale;
             let tr = Transform::from_row(k, 0.0, 0.0, -k,
@@ -173,8 +220,9 @@ pub fn draw_bar_glyph(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb,
             let mut image = Pixmap::new(side, side)?;
             image.fill_path(&outline, &paint([255;3], 1.0), FillRule::Winding, tr, None);
             let (a,b,c,d) = ink_box_at(&image, 128)?;
-            let extent = (c-a).max(d-b);
-            let score = extent.abs_diff(want);
+            let extent = d-b; // BL9792: height is the uniform optical dimension
+            let wide = (c-a) as f32 > TRAY_GLYPH_MAX_W * scale + 1.0;
+            let score = if wide { u32::MAX } else { extent.abs_diff(want) };
             if best.as_ref().map(|(old,_,_,_)| score < *old).unwrap_or(true) {
                 best = Some((score, image, (a+c) as f32/2.0, (b+d) as f32/2.0));
             }
@@ -187,16 +235,7 @@ pub fn draw_bar_glyph(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb,
         if cache.len() > 200 { cache.clear(); }
         cache.insert(key, icon.clone());
         Some(icon)
-    });
-    let Some((mut image, icx, icy)) = icon else { return false; };
-    for p in image.pixels_mut() {
-        let a = p.alpha();
-        *p = tiny_skia::Color::from_rgba8(color[0], color[1], color[2], a).premultiply().to_color_u8();
-    }
-    let pp = native_mask_paint(opacity);
-    pm.draw_pixmap((cx*scale-icx).round() as i32, (cy*scale-icy).round() as i32,
-        image.as_ref(), &pp, Transform::identity(), None);
-    true
+    })
 }
 
 /// App fallback glyphs use the same visible 22px extent as decoded app art.
@@ -334,37 +373,89 @@ fn ink_box_at(pm: &Pixmap, threshold: u8) -> Option<(u32, u32, u32, u32)> {
 /// optically sized: drawn once at `THEME_ICON_PX` x `scale`, its ink measured, and drawn again scaled (within 0.78..1.25, so the stroke
 /// stays within about 25 % of 1.5 px) until the ink spans the requested logical extent. The wide battery and the three-wave speaker end up
 /// the same size. Kept after the first render.
-fn theme_icon(name: &str, scale: f32, color: Rgb, target: f32) -> Option<ThemeIcon> {
+/// `bar`: a tray glyph (BL4209 stroke normalisation and the raster search), not a popover's: BL9802 made both 16 px, so
+/// the size can no longer tell them apart.
+/// The mean stroke width of `pm`'s solid ink (alpha >= 128) in device px: 2 x its area over its edge length (a stroke of width t and length L has
+/// area t L and two edges of length L).
+fn mean_stroke_px(pm: &Pixmap) -> Option<f32> {
+    let (w, h) = (pm.width() as i64, pm.height() as i64);
+    let ink = |x: i64, y: i64| x >= 0 && y >= 0 && x < w && y < h && pm.pixel(x as u32, y as u32).is_some_and(|p| p.alpha() >= 128);
+    let (mut mass, mut edge) = (0.0f32, 0u32);
+    for y in 0..h {
+        for x in 0..w {
+            // solid ink only: a symbolic icon's dimmed parts (the speaker's quiet waves) are not stroke weight
+            let a = pm.pixel(x as u32, y as u32)?.alpha();
+            if a >= 128 {
+                mass += 1.0;
+                if !(ink(x - 1, y) && ink(x + 1, y) && ink(x, y - 1) && ink(x, y + 1)) {
+                    edge += 1;
+                }
+            }
+        }
+    }
+    (edge > 0).then(|| 2.0 * mass / edge as f32)
+}
+
+/// Grow `pm`'s ink by one device pixel on every side (3x3 maximum of the alpha), in `color`.
+fn dilate_alpha(pm: &mut Pixmap, color: Rgb) {
+    let (w, h) = (pm.width() as usize, pm.height() as usize);
+    let src: Vec<u8> = pm.pixels().iter().map(|p| p.alpha()).collect();
+    let px = pm.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let mut a = 0u8;
+            for yy in y.saturating_sub(1)..(y + 2).min(h) {
+                for xx in x.saturating_sub(1)..(x + 2).min(w) {
+                    a = a.max(src[yy * w + xx]);
+                }
+            }
+            if a > src[y * w + x] {
+                let c = |v: u8| ((v as u16 * a as u16 + 127) / 255) as u8;
+                if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(c(color[0]), c(color[1]), c(color[2]), a) {
+                    px[y * w + x] = q;
+                }
+            }
+        }
+    }
+}
+
+fn theme_icon(name: &str, scale: f32, color: Rgb, target: f32, bar: bool) -> Option<ThemeIcon> {
     let px = (THEME_ICON_PX * scale).round().max(8.0) as u32;
     THEME_ICONS.with(|c| {
-        let key = (name.to_string(), px, color, target.to_bits());
+        let key = (if bar { format!("bar:{name}") } else { name.to_string() }, px, color, target.to_bits());
         if let Some(hit) = c.borrow().get(&key) {
             return hit.clone();
         }
         let made = (|| {
             let first = render_theme_svg(name, px, color)?;
-            if target == BAR_ICON_PX {
+            if bar {
                 // BL4209: normalize stroke weight to STROKE_PX across all status icons.
                 // Measure the first render's median stroke width and adjust the raster
                 // size so the final glyph has uniform 1.5px optical weight (§1.3).
-                let want_stroke = (STROKE_PX * scale).round().max(1.0);
-                let first_stroke = measure_stroke_width(&first).unwrap_or(want_stroke);
-                let stroke_k = if first_stroke > 0.5 { want_stroke / first_stroke } else { 1.0 };
+                let want_stroke = (bar_stroke_px(scale) * scale).round().max(1.0);
+                // BL9861: the raster size is still chosen for the BL9852 1.75 px weight (a heavier target picked other SVG sizes,
+                // and the battery-charging art turned into a filled blob); the extra weight comes from `dilate_alpha` below
+                let size_stroke = (bar_stroke_px(scale).min(1.75) * scale).round().max(1.0);
+                let first_stroke = measure_stroke_width(&first).unwrap_or(size_stroke);
+                let stroke_k = if first_stroke > 0.5 { size_stroke / first_stroke } else { 1.0 };
                 // SVG raster sizes are integral. Select the nearest half-coverage
                 // extent at this output scale instead of shrinking AA fringes.
                 let (l, t, r, b) = ink_box_at(&first, 128)?;
-                let base_estimate = px as f32 * target * scale / (r-l).max(b-t) as f32;
+                let base_estimate = px as f32 * target * scale / (b-t).max(1) as f32; // BL9792: height is the uniform dimension
                 // Apply stroke normalization: scale up if strokes are too thin, down if too thick.
                 // BL5286: the SIZE box wins over the stroke: letting the stroke factor shrink the raster by up to 25 % left the heavier glyphs
                 // (volume, bell, plug) 15 px in a 18 px box at 2x, an uneven optical size next to the battery and Wi-Fi; the factor is now a
                 // +-5 % nudge and the search below picks the raster whose ink is nearest the box
+                let aspect = (r-l) as f32 / (b-t).max(1) as f32;
                 let estimate = (base_estimate * stroke_k.clamp(0.95, 1.05)).clamp(8.0, px as f32 * 1.5);
+                let estimate = estimate.min(TRAY_GLYPH_MAX_W * scale / aspect.max(0.1)); // BL9792 width cap
                 let want = (target * scale).round() as u32;
                 let mut best = None;
                 for size in ((estimate.floor() as u32).saturating_sub(4).max(8))..=(estimate.ceil() as u32 + 4) {
                     let image = render_theme_svg(name, size, color)?;
                     let (a, b, c, d) = ink_box_at(&image, 128)?;
-                    let score = (c-a).max(d-b).abs_diff(want);
+                    let wide = (c-a) as f32 > TRAY_GLYPH_MAX_W * scale + 1.0;
+                    let score = if wide { u32::MAX } else { (d-b).abs_diff(want) }; // BL9792: 18 px height, width capped
                     if best.as_ref().map(|(old, _, _, _)| score < *old).unwrap_or(true) {
                         best = Some((score, image, (a+c) as f32 / 2.0, (b+d) as f32 / 2.0));
                     }
@@ -372,7 +463,7 @@ fn theme_icon(name: &str, scale: f32, color: Rgb, target: f32) -> Option<ThemeIc
                 return best.map(|(_, image, cx, cy)| (image, cx, cy));
             }
             let (x0, y0, x1, y1) = ink_box(&first)?;
-            let ink = (x1 - x0).max(y1 - y0) as f32 / scale;
+            let ink = (y1 - y0) as f32 / scale; // BL9792: height is the uniform dimension
             let f = (target / ink).clamp(0.78, 1.25);
             let (pm, (a, b, c2, d)) = if (f - 1.0).abs() < 0.02 {
                 (first, (x0, y0, x1, y1))
@@ -396,19 +487,52 @@ fn theme_icon(name: &str, scale: f32, color: Rgb, target: f32) -> Option<ThemeIc
 /// Draw the theme's status icon `name` with the centre of its ink at (cx, cy) logical px in `color`, optically sized (see
 /// `theme_icon`) and rendered at the buffer `scale` (as sharp at 2x as at 1x). False when the theme lacks the icon.
 pub fn draw_theme_glyph(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32) -> bool {
-    draw_theme_glyph_at(pm, name, cx, cy, color, opacity, scale, INK_TARGET)
+    draw_theme_glyph_at(pm, name, cx, cy, color, opacity, scale, INK_TARGET, false)
 }
 
 /// Theme-backed bar controls use the same 18px visible extent as vector fallbacks.
 pub fn draw_bar_theme_glyph(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32) -> bool {
-    draw_theme_glyph_at(pm, name, cx, cy, color, opacity, scale, BAR_ICON_PX)
+    draw_theme_glyph_at(pm, name, cx, cy, color, opacity, scale, BAR_ICON_PX, true)
 }
 
-fn draw_theme_glyph_at(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32, target: f32) -> bool {
-    let Some((icon, icx, icy)) = theme_icon(name, scale, color, target) else { return false };
-    let (ox, oy) = ((cx * scale - icx).round() as i32, (cy * scale - icy).round() as i32);
+fn draw_theme_glyph_at(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32, target: f32, bar: bool) -> bool {
+    let Some((icon, icx, icy)) = theme_icon(name, scale, color, target, bar) else { return false };
+    // BL9792 (owner/tray-icon-sizes): the raster search lands on integral SVG sizes,
+    // so a glyph can arrive 1-2 px off the box (volume at 20 px in an 18 px box).
+    // Resample at blit time so every theme glyph's ink is exactly `target` px tall,
+    // centred on (cx, cy); width keeps the glyph's aspect.
+    let k = match ink_box_at(&icon, 128) {
+        Some((a, b, c, d)) if d > b => {
+            let kh = (target * scale) / (d - b) as f32;
+            kh.min(TRAY_GLYPH_MAX_W * scale / (c - a).max(1) as f32) // BL9792 width cap
+        }
+        _ => 1.0,
+    };
+    let (ox, oy) = (cx * scale - icx * k, cy * scale - icy * k);
     let pp = native_mask_paint(opacity);
-    pm.draw_pixmap(ox, oy, icon.as_ref(), &pp, Transform::identity(), None);
+    // BL9861 (design review 14 Dec 10:00 PM: clearly bolder, 2.25 px at 1.5x and up): the theme's art keeps its own stroke, so a tray
+    // glyph is thickened by whole device pixels at its final size until it is as heavy as the vector glyphs
+    let want = bar_stroke_px(scale) * scale;
+    if bar && bar_stroke_px(scale) > STROKE_PX {
+        const M: f32 = 3.0;
+        let (w, h) = ((icon.width() as f32 * k).ceil() + 2.0 * M, (icon.height() as f32 * k).ceil() + 2.0 * M);
+        if let Some(mut tmp) = Pixmap::new(w as u32, h as u32) {
+            tmp.draw_pixmap(0, 0, icon.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::from_row(k, 0.0, 0.0, k, M, M), None);
+            for _ in 0..2 {
+                let have = mean_stroke_px(&tmp).unwrap_or(want);
+                if have + 1.0 > want { break; }
+                // art with small counters (the charging bolt inside the battery) fills in: keep a pass only if the result
+                // is still near the bar weight
+                let mut grown = tmp.clone();
+                dilate_alpha(&mut grown, color);
+                if mean_stroke_px(&grown).is_none_or(|g| g > want * 1.5) { break; }
+                tmp = grown;
+            }
+            pm.draw_pixmap(0, 0, tmp.as_ref(), &pp, Transform::from_translate(ox - M, oy - M), None);
+            return true;
+        }
+    }
+    pm.draw_pixmap(0, 0, icon.as_ref(), &pp, Transform::from_row(k, 0.0, 0.0, k, ox, oy), None);
     true
 }
 
@@ -423,19 +547,31 @@ pub fn volume_icon(level: u8, muted: bool) -> &'static str {
     }
 }
 
-/// The theme icon for the battery at `percent`, charging or not; None without a battery (a desktop shows the plug).
-pub fn battery_icon(has_battery: bool, charging: bool, percent: u8) -> Option<&'static str> {
+/// BL9654: the theme icon for the battery at `percent`, with macOS-like states:
+/// - on AC and charging → green fill + bolt (`battery-charging-symbolic`)
+/// - on AC and full (≥90%) → green full + plug glyph (`battery-full-charging-symbolic`)
+/// - on battery → normal fill by level (yellow <20%, red <10%)
+/// Returns None without a battery (a desktop shows the plug).
+pub fn battery_icon(has_battery: bool, charging: bool, percent: u8, ac_online: bool) -> Option<&'static str> {
     if !has_battery {
         return None;
     }
-    Some(match (charging, percent) {
-        (true, 90..) => "battery-full-symbolic",
-        (true, _) => "battery-charging-symbolic",
-        (false, 0..=5) => "battery-empty-symbolic",
-        (false, 6..=20) => "battery-low-symbolic",
-        (false, 21..=50) => "battery-medium-symbolic",
-        (false, 51..=80) => "battery-good-symbolic",
-        _ => "battery-full-symbolic",
+    Some(if ac_online && charging {
+        // On AC and actively charging: bolt icon regardless of level.
+        "battery-charging-symbolic"
+    } else if ac_online && percent >= 90 {
+        // On AC and full: plug glyph indicating connected power source.
+        "battery-full-charging-symbolic"
+    } else {
+        // On battery: level-based fill with low/critical thresholds.
+        match percent {
+            0..=5 => "battery-empty-symbolic",
+            6..=10 => "battery-caution-symbolic",
+            11..=20 => "battery-low-symbolic",
+            21..=50 => "battery-medium-symbolic",
+            51..=80 => "battery-good-symbolic",
+            _ => "battery-full-symbolic",
+        }
     })
 }
 
@@ -513,6 +649,74 @@ pub const LAUNCHER_DOT_GAP_PX: f32 = 2.0;
 
 /// The nine-dot launcher, centred in its glyph canvas. Keep diameter and gap
 /// explicit: treating a 3 px dot on the same 6 px pitch as equivalent thins it.
+/// BL9645 (topbar/sankasi-launcher-logo): the Sankasi ribbon-knot brand logo
+/// for the launcher button. Loaded from the 32 px PNG at build time via
+/// `include_bytes!`. Rendered flat (no shadow/depth) centred in the hit
+/// target. On hover, a soft glass glow (white circle α 0.08) appears
+/// behind the logo.
+static SANKASI_LOGO_32: &[u8] = include_bytes!("../../../design/brand/logo/sankasi-logo-32.png");
+
+pub fn draw_sankasi_logo(pm: &mut Pixmap, cx: f32, cy: f32, size: f32, scale: f32, hover: f32) {
+    // Soft glass glow on hover: white circle behind the logo.
+    if hover > 0.01 {
+        let r = (size / 2.0 + 2.0) * scale;
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.push_circle(cx * scale, cy * scale, r);
+        if let Some(path) = pb.finish() {
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(255, 255, 255, (0.08 * hover as f32 * 255.0).round().min(255.0) as u8);
+            paint.anti_alias = true;
+            pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+        }
+    }
+    // Decode and blit the embedded 32 px PNG logo.
+    let px_size = (size * scale).round() as u32;
+    if px_size == 0 { return; }
+    let decoded = (|| -> Option<Pixmap> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(SANKASI_LOGO_32));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info().ok()?;
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).ok()?;
+        let pixels = &buf[..info.buffer_size()];
+        let src_w = info.width;
+        let src_h = info.height;
+        if src_w == 0 || src_h == 0 { return None; }
+        let chans: usize = match info.color_type {
+            png::ColorType::Grayscale => 1,
+            png::ColorType::GrayscaleAlpha => 2,
+            png::ColorType::Rgb => 3,
+            png::ColorType::Rgba => 4,
+            png::ColorType::Indexed => return None,
+        };
+        let mut logo = Pixmap::new(px_size, px_size)?;
+        let dst = logo.pixels_mut();
+        for dy in 0..px_size {
+            for dx in 0..px_size {
+                let sx = ((dx as f32 / px_size as f32) * src_w as f32) as u32;
+                let sy = ((dy as f32 / px_size as f32) * src_h as f32) as u32;
+                let si = ((sy.min(src_h - 1) * src_w + sx.min(src_w - 1)) as usize) * chans;
+                let di = (dy * px_size + dx) as usize;
+                if si + chans > pixels.len() || di >= dst.len() { continue; }
+                let p = &pixels[si..si + chans];
+                let (r, g, b, a) = match chans {
+                    1 => (p[0], p[0], p[0], 255),
+                    2 => (p[0], p[0], p[0], p[1]),
+                    3 => (p[0], p[1], p[2], 255),
+                    _ => (p[0], p[1], p[2], p[3]),
+                };
+                dst[di] = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+            }
+        }
+        Some(logo)
+    })();
+    if let Some(logo) = decoded {
+        let ox = ((cx * scale) - px_size as f32 / 2.0).round() as i32;
+        let oy = ((cy * scale) - px_size as f32 / 2.0).round() as i32;
+        pm.draw_pixmap(ox, oy, logo.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    }
+}
+
 pub fn draw_launcher_dots(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32) {
     let pitch = LAUNCHER_DOT_PX + LAUNCHER_DOT_GAP_PX;
     let span = 3.0 * LAUNCHER_DOT_PX + 2.0 * LAUNCHER_DOT_GAP_PX;
@@ -571,7 +775,7 @@ fn stroke_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgb, opacity: f32
 /// uses `draw_show_desktop_icon` for its required 18×18 visible artwork.
 pub fn draw_show_desktop(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32) {
     let s = scale;
-    let w = STROKE_PX * s;
+    let w = bar_stroke_px(scale) * s;
     // screen 14 x 10, top at cy - 6.5
     if let Some(p) = rounded_rect_path((cx - 7.0) * s, (cy - 6.5) * s, 14.0 * s, 10.0 * s, 1.5 * s) {
         stroke_path(pm, &p, color, opacity, w);
@@ -594,8 +798,12 @@ pub fn draw_show_desktop(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, opacity:
 /// BL1324: the native bar's 18×18 visible rect-with-arrow artwork.
 /// The older compact `draw_show_desktop` remains available to existing callers.
 pub fn draw_show_desktop_icon(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, opacity: f32, scale: f32) {
+    // BL9802: the 18 px drawing below scaled to the tray's 16 px of ink (the stroke stays 1.5 px)
+    let k = (BAR_ICON_PX - STROKE_PX) / (18.0 - STROKE_PX);
     let s = scale;
-    let stroke = STROKE_PX * s;
+    let (cx, cy) = (cx / k, cy / k);
+    let stroke = bar_stroke_px(scale) * scale; // BL9861: the tray's bold weight
+    let s = s * k;
     // 16.5px path + 1.5px stroke = 18px visible width. The screen and
     // stand together occupy exactly 18px vertically, centred in the 28px target.
     if let Some(p) = rounded_rect_path((cx - 8.25) * s, (cy - 8.25) * s,
@@ -611,6 +819,31 @@ pub fn draw_show_desktop_icon(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, opa
     pb.move_to((cx - 3.5) * s, (cy + 8.25) * s);
     pb.line_to((cx + 3.5) * s, (cy + 8.25) * s);
     if let Some(p) = pb.finish() { stroke_path(pm, &p, color, opacity, stroke); }
+}
+
+/// BL9800 (design review 14 Dec 11:58, macOS Tahoe): the Control Centre glyph: two switches, the upper one on (knob right), the
+/// lower one off (knob left), in the tray's one stroke weight, 18 px wide and 16 px tall like the other glyphs' box.
+pub fn draw_control_centre_glyph(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, scale: f32) {
+    let s = scale;
+    let stroke = bar_stroke_px(scale) * s;
+    // BL9802: 7 + 2 + 7 = 16 px of ink, the tray's glyph height
+    let (w, h, gap) = (17.0_f32, 7.0_f32, 2.0_f32);
+    let x = cx - w / 2.0;
+    for (i, knob_right) in [(0, true), (1, false)] {
+        let y = cy - (2.0 * h + gap) / 2.0 + i as f32 * (h + gap);
+        if let Some(p) = rounded_rect_path((x + 0.75) * s, (y + 0.75) * s, (w - 1.5) * s, (h - 1.5) * s, (h - 1.5) / 2.0 * s) {
+            stroke_path(pm, &p, color, 1.0, stroke);
+        }
+        // the knob: a filled dot inside the track's end
+        let r = h / 2.0 - 1.75;
+        let kx = if knob_right { x + w - h / 2.0 } else { x + h / 2.0 };
+        if let Some(c) = PathBuilder::from_circle(kx * s, (y + h / 2.0) * s, r * s) {
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(color[0], color[1], color[2], 255);
+            paint.anti_alias = true;
+            pm.fill_path(&c, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
 }
 
 /// What the avatar button shows when there is no photo.
@@ -736,13 +969,14 @@ mod tests {
         for (l, m) in [(0u8, true), (20, false), (50, false), (90, false), (120, false)] {
             names.push(volume_icon(l, m));
         }
+        // BL9654: ac_online defaults to false in existing icon-existence tests.
         for (b, c, p) in [(true, false, 3u8), (true, false, 15), (true, false, 40), (true, false, 70), (true, false, 95), (true, true, 50), (true, true, 95)] {
-            names.push(battery_icon(b, c, p).unwrap());
+            names.push(battery_icon(b, c, p, false).unwrap());
         }
         for st in [Connected, Limited, Offline] {
             names.push(network_icon(st));
         }
-        assert_eq!(battery_icon(false, false, 50), None, "no battery: the plug stays");
+        assert_eq!(battery_icon(false, false, 50, false), None, "no battery: the plug stays");
         let colour = [200u8, 40, 40];
         let mut sizes = vec![];
         for name in &names {
@@ -768,13 +1002,25 @@ mod tests {
                     }
                 }
                 let ink = ((x1 - x0 + 1).max(y1 - y0 + 1)) as f32 / scale;
-                assert!((15.0..=19.0).contains(&ink), "{name} at {scale}x: ink {ink} logical px");
+                // BL9792: 18 px tall, wide glyphs capped at 24 px wide
+                assert!((15.0..=TRAY_GLYPH_MAX_W).contains(&ink), "{name} at {scale}x: ink {ink} logical px");
+                let ink_h = (y1 - y0 + 1) as f32 / scale;
+                let ink_w = (x1 - x0 + 1) as f32 / scale;
+                // BL9792: 18 px tall; a glyph too wide for the slot is width-capped
+                // and keeps its aspect (shorter), which the cap marks.
+                // this test draws via draw_theme_glyph (the compact INK_TARGET box,
+                // popovers); the 18 px tray box is draw_bar_theme_glyph, covered by
+                // bl9792_tests. Here the height must match INK_TARGET or the cap.
+                assert!(
+                    (ink_h - INK_TARGET).abs() <= 2.0 || (ink_w - TRAY_GLYPH_MAX_W).abs() <= 1.0, // +/-2: the test counts AA fringe at alpha > 40
+                    "{name} at {scale}x: ink {ink_w}x{ink_h} matches neither INK_TARGET nor the width cap"
+                );
                 assert!(red > 10, "{name}: drawn in the requested colour");
                 // centred on the requested point
                 let (cx, cy) = ((x0 + x1) as f32 / 2.0 / scale, (y0 + y1) as f32 / 2.0 / scale);
                                 assert!((cx - 20.0).abs() < 1.5 && (cy - 20.0).abs() < 1.5, "{name}: the ink is centred on the point ({cx}, {cy})");
                 if scale == 1.0 {
-                    sizes.push(ink);
+                    sizes.push(ink_h); // BL9792: heights agree, widths keep aspect
                 }
             }
         }
@@ -789,9 +1035,9 @@ mod tests {
         assert_eq!(volume_icon(30, false), "audio-volume-low-symbolic");
         assert_eq!(volume_icon(50, false), "audio-volume-medium-symbolic");
         assert_eq!(volume_icon(100, false), "audio-volume-high-symbolic");
-        assert_eq!(battery_icon(true, false, 4), Some("battery-empty-symbolic"));
-        assert_eq!(battery_icon(true, true, 40), Some("battery-charging-symbolic"));
-        assert_eq!(battery_icon(true, false, 100), Some("battery-full-symbolic"));
+        assert_eq!(battery_icon(true, false, 4, false), Some("battery-empty-symbolic"));
+        assert_eq!(battery_icon(true, true, 40, false), Some("battery-charging-symbolic"));
+        assert_eq!(battery_icon(true, false, 100, false), Some("battery-full-symbolic"));
     }
 
     /// BL1037: power indicator accuracy — battery icon at 25% charging must be
@@ -800,16 +1046,72 @@ mod tests {
     #[test]
     fn bl1037_battery_icon_at_25_percent_charging_is_charging_variant() {
         assert_eq!(
-            battery_icon(true, true, 25),
+            battery_icon(true, true, 25, false),
             Some("battery-charging-symbolic"),
             "BL1037: 25% charging must show battery-charging-symbolic"
         );
         // Also verify the non-charging counterpart at the same percentage
         // selects the medium variant (21..=50 range).
         assert_eq!(
-            battery_icon(true, false, 25),
+            battery_icon(true, false, 25, false),
             Some("battery-medium-symbolic"),
             "BL1037: 25% discharging must show battery-medium-symbolic"
+        );
+    }
+
+    /// BL9654: on AC + charging → bolt overlay (battery-charging-symbolic).
+    #[test]
+    fn bl9654_ac_charging_shows_bolt_icon() {
+        assert_eq!(
+            battery_icon(true, true, 40, true),
+            Some("battery-charging-symbolic"),
+            "BL9654: on AC and charging at 40% must show bolt overlay"
+        );
+        assert_eq!(
+            battery_icon(true, true, 90, true),
+            Some("battery-charging-symbolic"),
+            "BL9654: on AC and charging at 90% must still show bolt overlay"
+        );
+    }
+
+    /// BL9654: on AC + fully charged (≥95%, not charging) → plug glyph.
+    #[test]
+    fn bl9654_ac_full_shows_plug_icon() {
+        assert_eq!(
+            battery_icon(true, false, 100, true),
+            Some("battery-full-charged-symbolic"),
+            "BL9654: on AC and 100% must show plug glyph"
+        );
+        assert_eq!(
+            battery_icon(true, false, 95, true),
+            Some("battery-full-charged-symbolic"),
+            "BL9654: on AC and 95% must show plug glyph"
+        );
+        // Below 95% on AC but not charging falls through to level icons.
+        assert_eq!(
+            battery_icon(true, false, 80, true),
+            Some("battery-good-symbolic"),
+            "BL9654: on AC and 80% not charging must show level icon, not plug"
+        );
+    }
+
+    /// BL9654: on battery (no AC) → standard level icons regardless of charge state.
+    #[test]
+    fn bl9654_on_battery_shows_level_icons() {
+        assert_eq!(
+            battery_icon(true, false, 4, false),
+            Some("battery-empty-symbolic"),
+            "BL9654: on battery at 4% must show empty"
+        );
+        assert_eq!(
+            battery_icon(true, false, 15, false),
+            Some("battery-low-symbolic"),
+            "BL9654: on battery at 15% must show low"
+        );
+        assert_eq!(
+            battery_icon(true, false, 100, false),
+            Some("battery-full-symbolic"),
+            "BL9654: on battery at 100% must show full (not plug)"
         );
     }
 
@@ -951,7 +1253,8 @@ mod tests {
         assert_eq!(a(15.0, 17.0), 0, "inside the screen, away from the arrow, is empty");
         assert!(a(13.0, 20.0) >= 200 || a(13.2, 20.0) >= 200, "the screen's left edge");
         assert!(a(20.0, 26.5) >= 200, "the stand line");
-        assert!(a(12.5, 13.0) < 60, "the screen's corner is rounded: just outside it is clear");
+        // BL9861: probed a quarter px further out for the bolder 2.25 px stroke
+        assert!(a(12.25, 12.75) < 60, "the screen's corner is rounded: just outside it is clear ({})", a(12.25, 12.75));
     }
 
     #[test]
@@ -1276,14 +1579,11 @@ mod bl1446_app_menu_icon_tests {
             );
         }
 
-        // Corners of the bounding box must be empty (not a square outline).
-        let corner_x = (14.0 * scale) as u32;
-        let corner_y = (14.0 * scale) as u32;
-        assert_eq!(
-            alpha_at(&pm, corner_x, corner_y),
-            0,
-            "top-left corner must be empty (not a square)"
-        );
+        // Not a square outline: near the left end, between the first two lines, there is no ink (a square's side would be
+        // there). BL9861: probed between the lines, not at a fixed corner point the bolder 2.25 px top line now reaches.
+        let left_x = (14.0 * scale) as u32;
+        let gap_min = (ink_rows[0] + 1..ink_rows[1]).map(|y| alpha_at(&pm, left_x, y)).min().unwrap_or(255);
+        assert!(gap_min < 15, "the left side between the lines must be empty (not a square), min alpha {gap_min}");
     }
 
     /// BL1446: the app-menu glyph uses rounded line caps (Round), distinguishing
@@ -1353,7 +1653,8 @@ mod bl1447_tests {
 /// BL2572: the warning triangle, an outline 16 x 14 logical px with a 1.5 px stroke and round joins, an exclamation mark (a 2 x 6 bar, a 1 px gap,
 /// a 2 x 2 dot) in it, flat in `color`, centred on (`cx`, `cy`) (docs/design/sysui-gpu-hotplug-storage.md 1.2).
 pub fn draw_warning_triangle(pm: &mut Pixmap, cx: f32, cy: f32, color: Rgb, scale: f32) {
-    let (w, h, sw) = (16.0 * scale, 14.0 * scale, STROKE_PX * scale);
+    // BL9802: 16 px tall like every tray glyph (was 14)
+    let (w, h, sw) = (18.0 * scale, 16.0 * scale, STROKE_PX * scale);
     let (x0, y0) = (cx * scale - w / 2.0, cy * scale - h / 2.0);
     let mut paint = Paint::default();
     paint.set_color_rgba8(color[0], color[1], color[2], 255);

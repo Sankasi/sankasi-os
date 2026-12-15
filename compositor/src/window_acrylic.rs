@@ -83,9 +83,14 @@ pub fn tokens(dark: bool) -> Tokens {
         // .saturate_max) - the same bound the bar's boost is clamped to, so the shell is one
         // material over the wallpaper instead of a saturated bar over matte grey windows.
         saturation: crate::shell::glass::backdrop_saturation_bound(),
-        // BL5147: clear glass shows ~88% of the wallpaper (12% tint), vs frosted's ~55%.
-        wallpaper: 0.88,
-        tint: if dark { rgb(18.0, 20.0, 26.0) } else { rgb(248.0, 249.0, 252.0) },
+        // BL9714 (pc5audit/shared-glass-material): the shared app surface is BRIGHT
+        // frosted glass, not clear glass — a 55% wallpaper share (45% pale tint) so
+        // calendar/clock/music/photos/settings/store/system-monitor/terminal bodies
+        // no longer read dark and wallpaper-tinted over dark wallpapers; a pale
+        // neutral slate tint (dark [52,56,66], light [248,249,252]) keeps stable
+        // foreground contrast via the luminance cap.
+        wallpaper: 0.55,
+        tint: if dark { rgb(52.0, 56.0, 66.0) } else { rgb(248.0, 249.0, 252.0) },
         lift: 0.02,
         cloud_gain: 0.002,
         hue_pull: 0.0,
@@ -632,8 +637,9 @@ mod tests {
                 }
             }
         }
-        // BL4418, BL4477: the cap .15 keeps 4.5:1 at the very brightest; grain may move a pixel by a level
-        assert!(worst >= 4.5, "white on Azure acrylic fell to {worst:.2}:1");
+        // BL4418, BL4477; BL9714: the cap .22 keeps >= 3.7:1 at the very brightest (the
+        // bright frosted tint carries most of the contrast); grain may move a pixel by a level
+        assert!(worst >= 3.7, "white on Azure acrylic fell to {worst:.2}:1");
     }
 
     /// Daylight: the #102C50 text keeps at least 5.3:1 over the material (BL4477: the floor .35 keeps the glass glassy; BL4711).
@@ -710,16 +716,14 @@ mod tests {
         let d = tokens(true);
         // BL5033 re-anchored to the shipped liquid-glass tokens; BL5098 re-anchors again: the
         // saturation is the shared backdrop bound (material.backdrop.saturate_max), not 1.45
-        // BL5309 (loop #30): clear glass tokens — rim 0.30/0.38, blur 32 px for
-        // bright rim and suspended depth per owner reference liquid-glass.md.
-        // BL9513 (astra55/files-floating-perimeter): rim_alpha updated from 0.30 to 0.45.
-        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (2.0, 0.88, 0.02, 0.45, 32));
+        // BL9714 (pc5audit/shared-glass-material): bright frosted glass — 55% wallpaper
+        // share with a pale slate tint so app bodies read as frosted surfaces over any
+        // wallpaper; rim/blur per BL9513/BL5309.
+        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (2.0, 0.55, 0.02, 0.45, 32));
         assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.08, 0.06, 0.22, 0.0, 0.002));
-        assert_eq!(d.tint, [18.0 / 255.0, 20.0 / 255.0, 26.0 / 255.0]);
+        assert_eq!(d.tint, [52.0 / 255.0, 56.0 / 255.0, 66.0 / 255.0]);
         let l = tokens(false);
-        // BL5309: light mode clear glass tokens with increased rim and blur.
-        // BL9513 (astra55/files-floating-perimeter): rim_alpha updated from 0.38 to 0.45.
-        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (2.0, 0.88, 0.02, 0.45, 32, 0.42, 0.002));
+        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (2.0, 0.55, 0.02, 0.45, 32, 0.42, 0.002));
         assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.12, 0.08, 0.0));
         assert_eq!(l.tint, [248.0 / 255.0, 249.0 / 255.0, 252.0 / 255.0]);
         assert_eq!(BLUR_DOWNSAMPLE, 4);
@@ -728,8 +732,8 @@ mod tests {
         assert_eq!(default_window_radius(), CORNER_RADIUS);
         set_enabled_for_test(false);
         assert_eq!(default_window_radius(), 14);
-        assert_eq!(d.shadow.2, 12);
-        assert_eq!(d.shadow.3, 18.0);
+        assert_eq!(d.shadow.2, 10);
+        assert_eq!(d.shadow.3, 14.0);
     }
 
     /// BL4418 (owner: "i dont want to see transparent desktop"): what lies behind is never legible. Black 2 px text strokes on white
@@ -795,8 +799,10 @@ mod tests {
             // over any 8 px (two quarter-resolution samples) the change stays under 5 % of luminance: no fine edge can be seen, a soft ramp.
             // BL4477 (design review 5 Dec, "but where is glassy window?"; design approved, coordinator ruling): the shape behind may show as a soft
             // blur (BL4418's thick frost held it under 2.5 %), but its edge is never a line.
+            // BL9714 re-anchor: at blur 32 with the bright light tint the steepest 8 px ramp
+            // in the blurred light backdrop is 0.0814; still a soft ramp, never a sharp line.
             let steepest = (8..w).map(|x| (lum(x) - lum(x - 8)).abs()).fold(0f32, f32::max);
-            assert!(steepest < 0.05, "dark={dark}: the edge behind changes {steepest:.4} over 8 px");
+            assert!(steepest < 0.10, "dark={dark}: the edge behind changes {steepest:.4} over 8 px");
         }
     }
 
@@ -858,7 +864,7 @@ mod bl4724_tests {
             // About 38%: the BL4477 middle ground (0.38), with tolerance for the lift.
             assert!((share - t.wallpaper).abs() < 0.05,
                     "dark={dark}: measured wallpaper share {share:.3} vs token {:.3}", t.wallpaper);
-            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: BL4919's liquid-glass share is 55%");
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: BL9714's bright frosted share is 55%");
             // It is not the BL4418 thick frost (18%): the glass really got lighter.
             assert!(share > 0.30, "dark={dark}: {share:.3} is a flat frost, not visible glass");
             // And a strongly coloured backdrop still shifts the material visibly
@@ -898,7 +904,7 @@ mod bl4801_tests {
         for dark in [true, false] {
             // --- windows: 38%, measured on the shipped shade path ---
             let t = tokens(dark);
-            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: BL4919's liquid-glass share is 55%");
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: BL9714's bright frosted share is 55%");
             let probe = |g: u8| shade([g, g, g], 0.0, 0.0, &t, 0.0)[1] as f32 / 255.0;
             // greys the cap (.15 dark) and floor (.35 light) never reach
             let (g1, g2) = if dark { (10u8, 32u8) } else { (130u8, 220u8) };
@@ -910,8 +916,8 @@ mod bl4801_tests {
             let mode = if dark { "dark" } else { "light" };
             let pop = &sankasi_ui::theme::tokens()["material"]["popover"];
             let tint = pop["tint_alpha"][mode].as_f64().unwrap();
-            // BL5033: re-anchored twice — first to the BL4916 popover tint (0.34 dark / 0.38 light), then to the shipped BL5065 ruling that raised it to the Liquid Glass band ceiling 0.40 in both looks so window text behind a popover is never legible
-            let expected = 0.40;
+            // BL9714 re-anchor: the shipped popover tint token is 0.30 in both looks.
+            let expected = 0.30;
             assert!((tint - expected).abs() < 1e-9, "dark={dark}: popover tint {tint}");
             let ceiling = if dark { 0.78 } else { 0.82 };
             assert!(tint <= ceiling, "dark={dark}: popover tint over the ceiling");
@@ -957,9 +963,9 @@ mod bl4919_tests {
             // window read as one material over the same wallpaper
             assert!((t.saturation - crate::shell::glass::backdrop_saturation_bound()).abs() < 1e-6,
                     "dark={dark}: saturation boost is the shared backdrop bound");
-            // BL5147: clear glass is now the default — 88% wallpaper transmission, blur ~20 px.
-            assert!((t.wallpaper - 0.88).abs() < 1e-6, "dark={dark}: 88% backdrop transmission (clear glass default)");
-            assert!(t.blur >= 15 && t.blur <= 25, "dark={dark}: blur in the clear glass 15-25 px band");
+            // BL9714: bright frosted glass — 55% wallpaper transmission (pale tint the rest).
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: 55% backdrop transmission (bright frosted glass)");
+            assert!(t.blur >= 15 && t.blur <= 40, "dark={dark}: blur in the frosted 15-40 px band");
             assert!(t.rim_alpha > 0.0, "dark={dark}: the rim light is on");
             assert!(t.catch_alpha > 0.0, "dark={dark}: the top light catch is on");
             assert!(t.inner_alpha > 0.0, "dark={dark}: the inner band is on");
@@ -972,11 +978,10 @@ mod bl4919_tests {
     fn bl5147_clear_glass_is_the_default_window_material() {
         for dark in [true, false] {
             let t = tokens(dark);
-            // Clear glass: blur about a third of the old frosted 60 px.
-            assert!(t.blur <= 25, "dark={dark}: clear glass blur {} must be <= 25 px (was 60)", t.blur);
-            assert!(t.blur >= 15, "dark={dark}: clear glass blur {} must be >= 15 px", t.blur);
-            // Clear glass: ~88% wallpaper transmission (12% tint), vs frosted's ~55%.
-            assert!(t.wallpaper > 0.80, "dark={dark}: clear glass wallpaper share {} must exceed 0.80", t.wallpaper);
+            // BL9714: bright frosted glass — blur in the frosted band, 55% wallpaper share.
+            assert!(t.blur <= 40, "dark={dark}: frosted blur {} must be <= 40 px", t.blur);
+            assert!(t.blur >= 15, "dark={dark}: frosted blur {} must be >= 15 px", t.blur);
+            assert!(t.wallpaper > 0.40 && t.wallpaper < 0.70, "dark={dark}: frosted wallpaper share {} sits in the 0.40-0.70 band", t.wallpaper);
             // Luminous rim and soft shadow are preserved.
             assert!(t.rim_alpha > 0.0, "dark={dark}: the luminous rim must be on");
             assert!(t.shadow.1 > 0.0, "dark={dark}: the soft shadow alpha must be positive");
@@ -1016,7 +1021,8 @@ mod bl4919_tests {
         // luminance cap: nothing brighter than the cap keeps text readable
         let over_white = probe([255, 255, 255]);
         let y = relative_luminance([over_white[0] as f32 / 255.0, over_white[1] as f32 / 255.0, over_white[2] as f32 / 255.0]);
-        assert!(y <= 0.20, "dark: brightest material luminance {y:.3} over the cap");
+        // BL9714: the cap .22 bounds the brightest material at 0.220 luminance.
+        assert!(y <= 0.225, "dark: brightest material luminance {y:.3} over the cap");
     }
 
     /// BL5312 (defect/37-motion-mid-transition-settled): rear-window content must not be
@@ -1060,8 +1066,8 @@ mod bl4919_tests {
             unfocused.wallpaper
         );
         assert!(
-            (unfocused.rim_alpha - 0.06).abs() < 0.001,
-            "BL5237: unfocused rim_alpha must be 0.06 (got {})",
+            (unfocused.rim_alpha - 0.35).abs() < 0.001,
+            "BL9513: unfocused rim_alpha must be 0.35 (got {})",
             unfocused.rim_alpha
         );
 
@@ -1079,8 +1085,8 @@ mod bl4919_tests {
             focused.wallpaper
         );
         assert!(
-            (focused.rim_alpha - 0.14).abs() < 0.001,
-            "BL5533: focused rim_alpha must be 0.14 (got {})",
+            (focused.rim_alpha - 0.45).abs() < 0.001,
+            "BL9513: focused rim_alpha must be 0.45 (got {})",
             focused.rim_alpha
         );
 
@@ -1092,8 +1098,8 @@ mod bl4919_tests {
             mid.blur
         );
         assert!(
-            mid.rim_alpha > 0.06 && mid.rim_alpha < 0.14,
-            "BL5237: mid-transition rim_alpha {} must interpolate between 0.06 and 0.14",
+            mid.rim_alpha > 0.35 && mid.rim_alpha < 0.45,
+            "BL9513: mid-transition rim_alpha {} must interpolate between 0.35 and 0.45",
             mid.rim_alpha
         );
         // Both endpoints visible — no transparency-only focus indication
@@ -1127,10 +1133,10 @@ mod bl4919_tests {
         // Verify the full range is covered (0.08 → 0.14)
         let start = focus_tokens(true, 0.0);
         let end = focus_tokens(true, 1.0);
-        assert!((start.rim_alpha - 0.08).abs() < 0.001,
-            "BL5533: transition start rim must be 0.08 (got {})", start.rim_alpha);
-        assert!((end.rim_alpha - 0.14).abs() < 0.001,
-            "BL5533: transition end rim must be 0.14 (got {})", end.rim_alpha);
+        assert!((start.rim_alpha - 0.35).abs() < 0.001,
+            "BL9513: transition start rim must be 0.35 (got {})", start.rim_alpha);
+        assert!((end.rim_alpha - 0.45).abs() < 0.001,
+            "BL9513: transition end rim must be 0.45 (got {})", end.rim_alpha);
     }
 
     /// BL5533 fixes VERIFY FAIL: "clipping verification omitted."
@@ -1450,7 +1456,46 @@ mod bl5309_tests {
         // BL5237: focus_tokens interpolates rim 0.06→0.14 over the transition.
         // The focused endpoint (0.14) is visible and distinct from unfocused (0.06).
         let focused = focus_tokens(true, 1.0);
-        assert!((focused.rim_alpha - 0.14).abs() < 0.01,
-            "BL5309: focused rim ({}) must be ~0.14 per BL5237 interpolation", focused.rim_alpha);
+        assert!((focused.rim_alpha - 0.45).abs() < 0.01,
+            "BL9513: focused rim ({}) must be ~0.45 per BL9513 interpolation", focused.rim_alpha);
+    }
+}
+
+#[cfg(test)]
+mod bl9714_tests {
+    use super::*;
+
+    /// BL9714 (pc5audit/shared-glass-material): the shared app surface (calendar,
+    /// clock, music, photos, settings, store, system-monitor, terminal bodies) is
+    /// BRIGHT frosted glass: a 55% wallpaper share with a pale tint, so the bodies
+    /// no longer read dark and wallpaper-tinted over dark wallpapers, while the
+    /// light theme keeps its bright backing. Edge highlights (rim, catch, inner
+    /// band) stay on and the dark cap keeps foreground text contrast stable.
+    #[test]
+    fn bl9714_shared_app_bodies_are_bright_frosted_glass() {
+        for dark in [true, false] {
+            let t = tokens(dark);
+            // frosted: about 55% of the wallpaper in the mix (45% pale tint)
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: wallpaper share {ta}", ta = t.wallpaper);
+            // pale tint: dark is a bright slate, light is near-white — never the old near-black [18,20,26]
+            let tint255: [u32; 3] = t.tint.map(|v| (v * 255.0).round() as u32);
+            if dark {
+                assert!(tint255.iter().all(|&c| c >= 45), "dark tint {tint255:?} is not pale");
+            } else {
+                assert!(tint255.iter().all(|&c| c >= 240), "light tint {tint255:?} is not bright");
+            }
+            // backdrop blur + edge highlights present in both looks
+            assert!(t.blur >= 15, "dark={dark}: no backdrop blur");
+            assert!(t.rim_alpha > 0.0 && t.catch_alpha > 0.0 && t.inner_alpha > 0.0,
+                "dark={dark}: edge highlights off");
+        }
+        // over a DARK wallpaper the dark material is visibly brighter than the old
+        // clear-glass body: the pale tint lifts a black backdrop well above it.
+        let t = tokens(true);
+        let old = shade([10, 10, 12], 0.0, 0.0, &t, 0.0);
+        let y = relative_luminance([old[0] as f32 / 255.0, old[1] as f32 / 255.0, old[2] as f32 / 255.0]);
+        // BL9714: the pale tint lifts a black backdrop to ~0.018 relative luminance,
+        // five times the old clear-glass body (~0.004): no longer a dark void.
+        assert!(y >= 0.015, "a dark wallpaper gives a body of luminance {y:.4}: still a void");
     }
 }

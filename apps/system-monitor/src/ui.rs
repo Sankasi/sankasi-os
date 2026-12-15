@@ -36,7 +36,9 @@ const FAST_MS: u64 = 140;
 const SLOW_MS: u64 = 360;
 const SAMPLE_MS: u64 = 1000;
 pub(crate) const CARD_HEIGHTS: [i32; 4] = [144, 168, 144, 168];
-const CARD_GAP: i32 = 16;
+// BL5268 (astra27/system-monitor-glass): 8 px gutters between frosted graph cards
+// per spec; was 16 px which left too much dead space between the four cards.
+const CARD_GAP: i32 = 8;
 const CARD_NAMES: [&str; 4] = ["CPU", "Memory", "Disk", "Network"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -470,6 +472,25 @@ impl MonitorUi {
 
     fn draw_processes(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts) {
         let top = self.table_top();
+        // BL5456 (astra28/system-monitor-cards): process list is a frosted card
+        // per card-glass.md §3.2 — blur 28/24, tint 0.42/0.48, radius 12 px,
+        // with 8 px gutters from window edges. Toolbar and tab strip remain flat.
+        {
+            let card_x = 8i32;
+            let card_y = top;
+            let card_w = self.w() - 16;
+            let card_h = self.h() - top - 8;
+            let card_r: u32 = 12;
+            let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
+            let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
+            let tint_color = tok(theme, "panel");
+            sankasi_toolkit::glass::soft_shadow(buf, card_x, card_y, card_w as u32, card_h as u32, card_r);
+            sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w as u32, card_h as u32, card_r, tint_color, tint_alpha);
+            sankasi_toolkit::glass::rim_light(buf, card_x, card_y, card_w, card_h, card_r as f32, rim_alpha);
+            let edge_alpha = if theme.dark { 0.10_f32 } else { 0.14 };
+            let edge_color = sankasi_toolkit::glass::mix(tint_color, tok(theme, "border"), edge_alpha);
+            sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w as u32, card_h as u32, card_r, edge_color, 1.0);
+        }
         let rows: Vec<crate::model::Row> = self.mon.visible().into_iter().cloned().collect();
         let query = self.mon.query.to_lowercase();
         if rows.is_empty() {
@@ -617,32 +638,20 @@ impl MonitorUi {
         let x = 16;
         let w = self.w() - 32;
         let h = CARD_HEIGHTS[g];
-        // BL4168 (dark-elevation.md addendum 4): card fill uses page_Y + 0.028 relative lift.
-        // Sample the page colour just outside the card's left edge and compute a lifted fill
-        // so the card is always lighter than its immediate page (ΔY ≥ 0.025). Falls back to
-        // the surface token when sampling is out of bounds.
+        // BL5456 (astra28/system-monitor-cards): each resource graph is a frosted
+        // card per card-glass.md §3.2 — blur 28/24, tint 0.42/0.48, radius 12 px.
+        // Replaces the previous BL5268 custom fill with proper card-glass helpers.
         {
-            let card_rect = (x, y, w, h);
-            let page_c = {
-                let (bw, bh) = buf.size();
-                let sample_x = (x - 4).max(0) as u32;
-                let sample_y = ((y + h / 2) as u32).min(bh.saturating_sub(1));
-                if sample_x < bw {
-                    sankasi_toolkit::render::u32_to_rgb(buf.pixels()[sample_y as usize * bw as usize + sample_x as usize])
-                } else {
-                    tok(theme, "surface")
-                }
-            };
-            let page_y = sankasi_ui::theme::luminance_y(page_c) as f64;
-            let target_y = (page_y + 0.028).min(1.0);
-            // Scale each channel proportionally to reach the target luminance.
-            let scale = if page_y > 0.001 { (target_y / page_y) as f32 } else { 1.3 };
-            let lifted: Rgb = [
-                (page_c[0] as f32 * scale).round().clamp(0.0, 255.0) as u8,
-                (page_c[1] as f32 * scale).round().clamp(0.0, 255.0) as u8,
-                (page_c[2] as f32 * scale).round().clamp(0.0, 255.0) as u8,
-            ];
-            rrect(buf, card_rect, 10.0, lifted);
+            let card_r: u32 = 12;
+            let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
+            let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
+            let tint_color = tok(theme, "panel");
+            sankasi_toolkit::glass::soft_shadow(buf, x, y, w as u32, h as u32, card_r);
+            sankasi_toolkit::glass::blend_rounded(buf, x, y, w as u32, h as u32, card_r, tint_color, tint_alpha);
+            sankasi_toolkit::glass::rim_light(buf, x, y, w, h, card_r as f32, rim_alpha);
+            let edge_alpha = if theme.dark { 0.10_f32 } else { 0.14 };
+            let edge_color = sankasi_toolkit::glass::mix(tint_color, tok(theme, "border"), edge_alpha);
+            sankasi_toolkit::glass::uniform_rim(buf, x, y, w as u32, h as u32, card_r, edge_color, 1.0);
         }
         // title row
         text_row(buf, &mut fonts.headline, x, y, 24, CARD_NAMES[g], tok(theme, "text_primary"));
@@ -1332,6 +1341,19 @@ fn plot(buf: &mut Renderer, chart: Rect, values: &[f64], c: Rgb, with_fill: bool
             }
         }
     }
+    // BL5558 (astra29/system-monitor-cards): glass-compatible glow — a soft wide
+    // halo of the line colour, tinted toward the card substrate so it reads as a
+    // gentle luminous band on the frost rather than a hard outline, under the crisp
+    // 2 px stroke. Sampled from the card background so it stays subtle on any theme.
+    let (bw, _) = buf.size();
+    let sx = (chart.0 as u32).min(bw - 1);
+    let sy = (chart.1 as u32).min(buf.size().1 - 1);
+    let bg = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(sy * bw + sx) as usize]);
+    let halo = sankasi_toolkit::anim::mix(c, bg, 0.8);
+    for i in 0..n - 1 {
+        let (x0, x1) = (chart.0 as f32 + first + i as f32 * step, chart.0 as f32 + first + (i + 1) as f32 * step);
+        sankasi_appui::line(buf, x0, y_of(values[i]), x1, y_of(values[i + 1]), 6.0, halo);
+    }
     for i in 0..n - 1 {
         let (x0, x1) = (chart.0 as f32 + first + i as f32 * step, chart.0 as f32 + first + (i + 1) as f32 * step);
         sankasi_appui::line(buf, x0, y_of(values[i]), x1, y_of(values[i + 1]), 2.0, c);
@@ -1426,5 +1448,128 @@ mod bl4169_tests {
             paint_code.contains("if enabled && self.kbd && self.focus == Focus::EndBtn"),
             "BL4169: focus ring must be suppressed when !enabled"
         );
+    }
+}
+
+// BL5456 (astra28/system-monitor-cards): CPU/memory/disk/network graphs and
+// process list are frosted cards per card-glass.md §3.2; toolbar and tab
+// strip remain flat.
+#[cfg(test)]
+mod bl5456_tests {
+    /// BL5456: each graph card uses glass::blend_rounded with tint 0.42/0.48,
+    /// glass::soft_shadow, glass::rim_light, and glass::uniform_rim per
+    /// card-glass.md §3.2 — replacing the old BL5268 custom fill approach.
+    #[test]
+    fn bl5456_graph_cards_use_card_glass_helpers() {
+        let src = include_str!("ui.rs");
+        let draw_card_start = src.find("fn draw_card").expect("draw_card must exist");
+        let after = &src[draw_card_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_card function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("BL5456"),
+            "BL5456: draw_card must document card-glass treatment");
+        assert!(fn_body.contains("glass::blend_rounded"),
+            "BL5456: graph cards must use glass::blend_rounded for frosted fill");
+        assert!(fn_body.contains("glass::soft_shadow"),
+            "BL5456: graph cards must use glass::soft_shadow for elevation");
+        assert!(fn_body.contains("glass::rim_light"),
+            "BL5456: graph cards must use glass::rim_light for rim highlight");
+        assert!(fn_body.contains("glass::uniform_rim"),
+            "BL5456: graph cards must use glass::uniform_rim for edge definition");
+        // Old BL5268 custom fill pattern must be gone.
+        assert!(!fn_body.contains("fill_alpha"),
+            "BL5456: old BL5268 fill_alpha custom fill must be removed");
+    }
+
+    /// BL5456: process list renders inside a frosted card with 8 px gutters
+    /// from window edges, using card-glass.md §3.2 parameters.
+    #[test]
+    fn bl5456_process_list_is_frosted_card() {
+        let src = include_str!("ui.rs");
+        let draw_proc_start = src.find("fn draw_processes").expect("draw_processes must exist");
+        let after = &src[draw_proc_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_processes function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("BL5456"),
+            "BL5456: draw_processes must document frosted card treatment");
+        assert!(fn_body.contains("glass::blend_rounded"),
+            "BL5456: process list must use glass::blend_rounded for frosted fill");
+        assert!(fn_body.contains("glass::soft_shadow"),
+            "BL5456: process list must use glass::soft_shadow for elevation");
+        assert!(fn_body.contains("card_x = 8"),
+            "BL5456: process list card must have 8 px left gutter");
+    }
+
+    /// BL5456: toolbar and tab strip remain flat — they do NOT use glass
+    /// frost helpers. Verified by checking draw_tabs and draw_toolbar lack
+    /// glass::blend_rounded calls.
+    #[test]
+    fn bl5456_toolbar_and_tabs_remain_flat() {
+        let src = include_str!("ui.rs");
+        // draw_tabs must not use glass frost.
+        let tabs_start = src.find("fn draw_tabs").expect("draw_tabs must exist");
+        let tabs_after = &src[tabs_start..];
+        let tabs_end = tabs_after.find("\n    fn ").unwrap_or(tabs_after.len());
+        let tabs_body = &tabs_after[..tabs_end];
+        assert!(!tabs_body.contains("glass::blend_rounded"),
+            "BL5456: tab strip must remain flat (no glass::blend_rounded)");
+        // draw_toolbar must not use glass frost.
+        let toolbar_start = src.find("fn draw_toolbar").expect("draw_toolbar must exist");
+        let toolbar_after = &src[toolbar_start..];
+        let toolbar_end = toolbar_after.find("\n    fn ").unwrap_or(toolbar_after.len());
+        let toolbar_body = &toolbar_after[..toolbar_end];
+        assert!(!toolbar_body.contains("glass::blend_rounded"),
+            "BL5456: toolbar must remain flat (no glass::blend_rounded)");
+    }
+}
+
+/// BL5558 (astra29/system-monitor-cards): resource graph lines carry a
+/// glass-compatible glow under the crisp accent stroke, and the graph cards keep
+/// the card-glass §3.2 geometry (12 px radius, 1 px rim, 8 px gutters).
+#[cfg(test)]
+mod bl5558_tests {
+    use super::*;
+    use sankasi_toolkit::render::{u32_to_rgb, Renderer};
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn bl5558_graph_line_has_glass_compatible_glow_and_crisp_stroke() {
+        let theme = Theme::dark();
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let card = theme.token("panel").unwrap_or(theme.panel);
+        let mut buf = Renderer::new(200, 140);
+        buf.clear(card);
+        let chart = (10, 10, 180, 100);
+        let v: Vec<f64> = (0..HISTORY_SECS).map(|i| i as f64 / HISTORY_SECS as f64).collect();
+        plot(&mut buf, chart, &v, accent, false);
+        let has_accent = buf.pixels().iter().any(|&p| u32_to_rgb(p) == accent);
+        assert!(has_accent, "BL5558: crisp accent stroke present");
+        let halo = sankasi_toolkit::anim::mix(accent, card, 0.8);
+        let halo_px = buf.pixels().iter().filter(|&&p| u32_to_rgb(p) == halo).count();
+        let accent_px = buf.pixels().iter().filter(|&&p| u32_to_rgb(p) == accent).count();
+        assert!(halo_px > 0, "BL5558: glass-compatible glow halo present");
+        assert!(halo_px > accent_px, "BL5558: the glow halo is wider than the crisp stroke ({halo_px} vs {accent_px})");
+    }
+
+    #[test]
+    fn bl5558_graph_cards_keep_12px_radius_1px_rim_8px_gutters() {
+        assert_eq!(CARD_GAP, 8, "BL5558: 8 px gutters between graph cards");
+        let src = include_str!("ui.rs");
+        let dc = src.find("fn draw_card").expect("draw_card exists");
+        let body = &src[dc..(dc + 2000).min(src.len())];
+        assert!(body.contains("let card_r: u32 = 12"), "BL5558: 12 px card radius");
+        assert!(body.contains("uniform_rim"), "BL5558: 1 px rim on the graph card");
     }
 }

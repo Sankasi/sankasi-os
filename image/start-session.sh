@@ -300,11 +300,22 @@ while true; do
  >>"$LOG_DIR/top-bar.log" 2>&1 &
  TOP_BAR_PID=$!
  fi
+ # BL9778: block until the bar exits (it does when the compositor goes) instead of waking every second; the pause
+ # only keeps a bar that dies at once from restarting in a tight loop
+ wait "$TOP_BAR_PID" 2>/dev/null || true
  sleep 1
  done
  # Compositor exited; clean up top bar.
  kill "$TOP_BAR_PID" 2>/dev/null || true
  wait "$TOP_BAR_PID" 2>/dev/null || true
+ fi
+
+ # BL9701: on-screen keyboard for tablet mode (detachable PC5).
+ # Starts with the session; auto-show logic is internal to the app.
+ if [ -x /usr/bin/sankasi-keyboard ]; then
+ echo "$(date -Iseconds) starting sankasi-keyboard" >>"$LOG_DIR/keyboard.log"
+ RUST_LOG=info /usr/bin/sankasi-keyboard >>"$LOG_DIR/keyboard.log" 2>&1 &
+ KEYBOARD_PID=$!
  fi
 
  # Reap compositor exit status.

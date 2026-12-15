@@ -262,9 +262,16 @@ impl DocUi {
     /// The BL2864 thumbnail rail on the glass sidebar backing, one numbered
     /// tile per page (up to 12), the current page accented.
     fn draw_rail(&mut self, buf: &mut Renderer, theme: &Theme, size: (u32, u32)) {
-        let backing = window_focus::glass_tint(theme, window_focus::BACKING_SIDEBAR)
-            .unwrap_or_else(|| tok(theme, "sidebar"));
-        buf.fill_rect(0, TOOLBAR_H as i32, RAIL_WIDTH_PX, size.1 - TOOLBAR_H, backing);
+        // BL5265: outline/thumbnails sidebar as separate frosted card with 8 px gutter.
+        let rail_x = 8;
+        let rail_y = TOOLBAR_H as i32 + 8;
+        let rail_w = (RAIL_WIDTH_PX - 16).max(1) as u32;
+        let rail_h = (size.1 - TOOLBAR_H - 16).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.38 } else { 0.44 };
+        sankasi_toolkit::glass::blend_rounded(buf, rail_x, rail_y, rail_w, rail_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, rail_x, rail_y, rail_w, rail_h, 12, rim_colour, 0.08);
         let (w, h) = (THUMBNAIL_WIDTH_PX, THUMBNAIL_HEIGHT_PX);
         let x = ((RAIL_WIDTH_PX - w) / 2) as i32;
         let (current, page_count) = match &self.view {
@@ -331,12 +338,34 @@ impl DocUi {
     /// BL4988: on glass the sheet is a window surface role (the acrylic shows through,
     /// the BL4924 look); on the opaque fallback it is the paper canvas.
     fn draw_page(&mut self, buf: &mut Renderer, theme: &Theme, x: i32, content: (i32, i32)) {
+        // BL5447 (astra28/document-viewer-cards): annotation panel as frosted card
+        // on the right side, 200 px wide with 8 px gutters from edges and viewport.
+        const ANNOTATION_W: i32 = 200;
+        let annot_x = x + content.0 - ANNOTATION_W - 8;
+        let annot_y = TOOLBAR_H as i32 + 8;
+        let annot_w = (ANNOTATION_W - 8).max(1) as u32;
+        let annot_h = (content.1 - TOOLBAR_H as i32 - 16).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, annot_x, annot_y, annot_w, annot_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, annot_x, annot_y, annot_w, annot_h, 12, rim_colour, 0.10);
+
+        // BL5265 + BL5447: page viewport as frosted card (radius 12 px) with 8 px
+        // gutter from edges and from the annotation panel on the right.
+        let vp_x = x + 8;
+        let vp_y = TOOLBAR_H as i32 + 8;
+        let vp_w = (content.0 - ANNOTATION_W - 24).max(1) as u32;
+        let vp_h = (content.1 - TOOLBAR_H as i32 - 16).max(1) as u32;
+        sankasi_toolkit::glass::blend_rounded(buf, vp_x, vp_y, vp_w, vp_h, 12, tint, tint_alpha);
+        sankasi_toolkit::glass::uniform_rim(buf, vp_x, vp_y, vp_w, vp_h, 12, rim_colour, 0.10);
+        // The page sheet itself sits inside the frosted viewport card.
         let page = if window_focus::glass_key().is_some() { tok(theme, "surface") } else { tok(theme, "window_canvas") };
         let k = self.zoom.render_scale();
-        let pw = ((595.0 * k) as i32).clamp(120, (content.0 - 2 * GAP).max(120));
-        let ph = ((842.0 * k) as i32).clamp(160, (content.1 - 2 * GAP).max(160));
-        let px = x + (content.0 - pw) / 2;
-        let py = TOOLBAR_H as i32 + GAP + ((content.1 - TOOLBAR_H as i32 - ph).max(GAP)) / 2;
+        let pw = ((595.0 * k) as i32).clamp(120, (vp_w as i32 - 2 * GAP).max(120));
+        let ph = ((842.0 * k) as i32).clamp(160, (vp_h as i32 - 2 * GAP).max(160));
+        let px = vp_x + (vp_w as i32 - pw) / 2;
+        let py = vp_y + GAP + ((vp_h as i32 - ph).max(GAP)) / 2;
         buf.fill_rounded_rect(px, py, pw as u32, ph as u32, 8, page);
     }
 
@@ -569,5 +598,149 @@ mod bl4988_tests {
         let (nx, ny) = u.hits.0.iter().find(|(_, id)| id == "next").map(|(r, _)| (r.0 + 2, r.1 + 2)).unwrap();
         assert!(matches!(u.click(nx, ny), Some(Action::NextPage)));
         assert!(matches!(u.view, View::Open { current: 1, .. }));
+    }
+
+    /// BL5265: page viewport renders as a frosted card with radius 12 px.
+    #[test]
+    fn bl5265_page_viewport_renders_frosted_card_with_12px_radius() {
+        let src = include_str!("ui.rs");
+        assert!(src.contains("blend_rounded(buf, vp_x, vp_y, vp_w, vp_h, 12,"),
+            "BL5265: page viewport must use blend_rounded with radius 12");
+        assert!(src.contains("uniform_rim(buf, vp_x, vp_y, vp_w, vp_h, 12,"),
+            "BL5265: page viewport must have uniform_rim with radius 12");
+    }
+
+    /// BL5265: outline/thumbnails sidebar renders as a separate frosted card with 8 px gutter.
+    #[test]
+    fn bl5265_sidebar_renders_frosted_card_with_8px_gutter() {
+        let src = include_str!("ui.rs");
+        assert!(src.contains("blend_rounded(buf, rail_x, rail_y, rail_w, rail_h, 12,"),
+            "BL5265: sidebar must use blend_rounded for frosted card");
+        assert!(src.contains("uniform_rim(buf, rail_x, rail_y, rail_w, rail_h, 12,"),
+            "BL5265: sidebar must have uniform_rim for frosted card rim");
+        // Verify 8 px gutter from edges (rail_x = 8, rail_y = TOOLBAR_H + 8)
+        assert!(src.contains("let rail_x = 8;"),
+            "BL5265: sidebar must have 8 px left gutter");
+        assert!(src.contains("let rail_y = TOOLBAR_H as i32 + 8;"),
+            "BL5265: sidebar must have 8 px top gutter from toolbar");
+    }
+
+    /// BL5447 (astra28/document-viewer-cards): annotation panel renders as a
+    /// frosted card on the right side with 8 px gutters from edges and viewport.
+    #[test]
+    fn bl5447_annotation_panel_renders_frosted_card_with_8px_gutters() {
+        let src = include_str!("ui.rs");
+        assert!(src.contains("blend_rounded(buf, annot_x, annot_y, annot_w, annot_h, 12,"),
+            "BL5447: annotation panel must use blend_rounded for frosted card");
+        assert!(src.contains("uniform_rim(buf, annot_x, annot_y, annot_w, annot_h, 12,"),
+            "BL5447: annotation panel must have uniform_rim for frosted card rim");
+        // Verify 8 px gutter from right edge and top
+        assert!(src.contains("let annot_y = TOOLBAR_H as i32 + 8;"),
+            "BL5447: annotation panel must have 8 px top gutter from toolbar");
+    }
+
+    /// BL5447: page viewport width accounts for annotation panel so they don't overlap.
+    #[test]
+    fn bl5447_viewport_width_accounts_for_annotation_panel() {
+        let src = include_str!("ui.rs");
+        // Viewport width subtracts ANNOTATION_W + gutter space
+        assert!(src.contains("let vp_w = (content.0 - ANNOTATION_W - 24).max(1)"),
+            "BL5447: viewport width must subtract annotation panel width plus gutters");
+    }
+
+    /// BL5447: open a PDF view and verify three frosted regions render (sidebar, viewport, annotation).
+    #[test]
+    fn bl5447_three_frosted_regions_render_in_open_view() {
+        let mut u = ui();
+        u.view = View::Open { path: "test.pdf".into(), page_count: 5, current: 0 };
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(W, H);
+        u.draw(&mut buf, &theme, &mut Fonts::new(), (W, H));
+        // The draw path ran without panic — the three frosted cards are rendered
+        // via blend_rounded calls in draw_rail (sidebar), draw_page (viewport + annotation).
+        // Pixel-level verification: content area differs from bare root fill.
+        let mut bare = Renderer::new(W, H);
+        bare.clear(window_focus::root(tok(&theme, "surface"), &theme));
+        let changed = buf.pixels().iter().zip(bare.pixels()).filter(|(a, b)| a != b).count();
+        assert!(changed > 5000, "BL5447: open view must paint three frosted card regions, got {changed} changed px");
+    }
+}
+
+// ── BL5551 (astra29/document-viewer-sidebar): frosted card verification ───────
+
+#[cfg(test)]
+mod bl5551_tests {
+    /// BL5551: search bar remains flat surface (no frosted card treatment).
+    #[test]
+    fn bl5551_search_bar_is_flat_surface() {
+        let src = include_str!("ui.rs");
+        let search_section = src.split("fn draw_search_bar")
+            .nth(1).expect("draw_search_bar must exist");
+        let body = search_section.split("fn draw_help").next().unwrap_or(search_section);
+        // Search bar uses fill_rounded_rect with surface_variant, not blend_rounded.
+        assert!(body.contains("fill_rounded_rect(x, y, SEARCH_BAR_WIDTH, SEARCH_BAR_HEIGHT, 20, tok(theme, \"surface_variant\"))"),
+            "BL5551: search bar must use flat surface_variant fill, not frosted glass");
+        assert!(!body.contains("blend_rounded"),
+            "BL5551: search bar must not use blend_rounded (flat surface per spec)");
+    }
+
+    /// BL5551: page viewport card uses frosted material with radius 12 px and
+    /// correct tint alpha (0.42 dark / 0.48 light) per card-glass §3.2.
+    #[test]
+    fn bl5551_viewport_card_uses_correct_glass_params() {
+        let src = include_str!("ui.rs");
+        let page_section = src.split("fn draw_page")
+            .nth(1).expect("draw_page must exist");
+        let body = page_section.split("fn draw_search_bar").next().unwrap_or(page_section);
+        assert!(body.contains("blend_rounded(buf, vp_x, vp_y, vp_w, vp_h, 12,"),
+            "BL5551: viewport card must use blend_rounded with radius 12 px");
+        assert!(body.contains("0.42"),
+            "BL5551: viewport card dark tint alpha must be 0.42 per card-glass §3.2");
+        assert!(body.contains("0.48"),
+            "BL5551: viewport card light tint alpha must be 0.48 per card-glass §3.2");
+    }
+
+    /// BL5551: outline sidebar uses frosted card with radius 12 px and 8 px gutter
+    /// from viewport (consistent with card-glass §3.2).
+    #[test]
+    fn bl5551_sidebar_card_radius_and_gutter() {
+        let src = include_str!("ui.rs");
+        let rail_section = src.split("fn draw_rail")
+            .nth(1).expect("draw_rail must exist");
+        let body = rail_section.split("fn draw_empty").next().unwrap_or(rail_section);
+        assert!(body.contains("blend_rounded(buf, rail_x, rail_y, rail_w, rail_h, 12,"),
+            "BL5551: sidebar must use blend_rounded with radius 12 px");
+        assert!(body.contains("let rail_x = 8;"),
+            "BL5551: sidebar must have 8 px left gutter");
+        assert!(body.contains("let rail_y = TOOLBAR_H as i32 + 8;"),
+            "BL5551: sidebar must have 8 px top gutter from toolbar");
+    }
+
+    /// BL5551: selected bookmark/thumbnail uses primary (selected) fill per §4.4.
+    #[test]
+    fn bl5551_selected_bookmark_uses_selected_fill() {
+        let src = include_str!("ui.rs");
+        let rail_section = src.split("fn draw_rail")
+            .nth(1).expect("draw_rail must exist");
+        let body = rail_section.split("fn draw_empty").next().unwrap_or(rail_section);
+        assert!(body.contains("if i == current { tok(theme, \"primary\") }"),
+            "BL5551: selected thumbnail must use primary (selected) fill per §4.4");
+        assert!(body.contains("else { tok(theme, \"surface_variant\") }"),
+            "BL5551: unselected thumbnails must use surface_variant fill");
+    }
+
+    /// BL5551: document content is rendered above the frosted viewport card
+    /// (page sheet drawn after blend_rounded call).
+    #[test]
+    fn bl5551_document_content_rendered_above_viewport_card() {
+        let src = include_str!("ui.rs");
+        let page_section = src.split("fn draw_page")
+            .nth(1).expect("draw_page must exist");
+        let body = page_section.split("fn draw_search_bar").next().unwrap_or(page_section);
+        let glass_pos = body.find("blend_rounded(buf, vp_x, vp_y").expect("viewport glass must exist");
+        let sheet_pos = body.find("fill_rounded_rect(px, py, pw as u32, ph as u32, 8, page)")
+            .expect("page sheet must exist");
+        assert!(glass_pos < sheet_pos,
+            "BL5551: frosted viewport card must be drawn before document content (sheet on top)");
     }
 }

@@ -8,6 +8,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// BL9790: Sankasi web apps (YouTube, Teams) as first-class apps — own Chrome profile, matching
+/// `StartupWMClass`, and single-instance launch that raises the running window.
+pub mod webapps;
+
 /// One discovered application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredApp {
@@ -186,6 +190,30 @@ fn parse_desktop_for(path: &Path, stem: &str, desktops: &[String]) -> Option<Dis
     })
 }
 
+/// BL9321 (Vulkan WSI): the per-app display-backend preference from `X-Sankasi-Backend=`
+/// (`wayland` / `x11`). Vulkan-WSI apps (egui/wgpu) whose native-Wayland surface the adapter
+/// rejects are pinned to `x11` so the launch path runs them under XWayland instead of panicking
+/// in wgpu_hal. Read on demand so no DiscoveredApp construction site changes.
+pub fn backend_preference(app_id: &str) -> Option<String> {
+    for dir in search_dirs() {
+        let path = dir.join(format!("{app_id}.desktop"));
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with('[') && line != "[Desktop Entry]" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    if k.trim() == "X-Sankasi-Backend" {
+                        return Some(v.trim().to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// BL115: Look up a single app by its `.desktop` file stem (app_id).
 ///
 /// Searches the standard freedesktop application directories for
@@ -201,6 +229,53 @@ pub fn lookup_by_id_in(app_id: &str, dirs: &[PathBuf], desktops: &[String]) -> O
         let path = dir.join(format!("{}.desktop", app_id));
         if path.exists() {
             return parse_desktop_for(&path, app_id, desktops);
+        }
+    }
+    None
+}
+
+/// BL9607 (XWayland icon detection): find a .desktop entry whose
+/// `StartupWMClass` matches the given WM_CLASS instance name (case-insensitive).
+/// XWayland windows report their WM_CLASS as the foreign-toplevel app_id
+/// (e.g. "claude"), which does not match any .desktop basename. This scans
+/// all .desktop files in the standard search directories for a matching
+/// `StartupWMClass=` field and returns the first match.
+pub fn lookup_by_startup_wm_class(wm_class: &str) -> Option<DiscoveredApp> {
+    lookup_by_startup_wm_class_in(wm_class, &search_dirs())
+}
+
+/// [`lookup_by_startup_wm_class`] over explicit directories (BL9790: tests pass the directory the web
+/// apps' entries were installed into, instead of setting process-wide environment variables).
+pub fn lookup_by_startup_wm_class_in(wm_class: &str, dirs: &[PathBuf]) -> Option<DiscoveredApp> {
+    let desktops = current_desktops();
+    let wm_lower = wm_class.trim().to_lowercase();
+    if wm_lower.is_empty() { return None; }
+    for dir in dirs {
+        if !dir.is_dir() { continue; }
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("desktop") { continue; }
+            let stem = match path.file_stem().and_then(|s| s.to_str()) {
+                Some(s) => s.to_string(),
+                None => continue,
+            };
+            // Read just enough to check StartupWMClass without full parsing.
+            let content = match std::fs::read_to_string(&path) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            for line in content.lines() {
+                let line = line.trim();
+                if let Some(value) = line.strip_prefix("StartupWMClass=") {
+                    if value.trim().to_lowercase() == wm_lower {
+                        return parse_desktop_for(&path, &stem, &desktops);
+                    }
+                }
+            }
         }
     }
     None
@@ -252,7 +327,10 @@ pub fn launch_spec_in(app_id: &str, dirs: &[PathBuf]) -> Option<LaunchSpec> {
 
 /// Directories to search for `.desktop` files, in priority order: the XDG ones, then Flatpak's exports (so a Flathub app
 /// installed by the Store shows up whether or not the session's `XDG_DATA_DIRS` names them).
-fn search_dirs() -> Vec<PathBuf> {
+/// BL9653: the directories scanned for `.desktop` files, in XDG priority order
+/// (user dirs first, then system dirs, then flatpak exports). Public so the
+/// launcher's inotify watcher can watch exactly the same set.
+pub fn search_dirs() -> Vec<PathBuf> {
     let mut dirs = search_dirs_from(
         std::env::var("XDG_DATA_HOME").ok().as_deref(),
         std::env::var("HOME").ok().as_deref(),
@@ -641,6 +719,19 @@ impl IconResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL9321: X-Sankasi-Backend is read so the launch path can pin Vulkan-WSI apps to XWayland.
+    #[test]
+    fn bl9321_backend_preference_read_from_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join("vulkan-app.desktop"), "[Desktop Entry]\nType=Application\nName=Vulkan App\nExec=/bin/true\nX-Sankasi-Backend=x11\n").unwrap();
+        std::fs::write(apps.join("plain-app.desktop"), "[Desktop Entry]\nType=Application\nName=Plain\nExec=/bin/true\n").unwrap();
+        std::env::set_var("XDG_DATA_HOME", dir.path());
+        assert_eq!(backend_preference("vulkan-app").as_deref(), Some("x11"));
+        assert_eq!(backend_preference("plain-app"), None);
+    }
 
     fn cats(s: &str) -> Vec<String> {
         s.split(';').filter(|c| !c.is_empty()).map(String::from).collect()
@@ -1506,5 +1597,82 @@ mod bl4927_tests {
         write(t.path(), "spec-like", "TryExec=sh\nExec=missing-bl4927-real %F\n");
         let ids: Vec<String> = all_apps_in(&apps, &[]).into_iter().map(|a| a.app_id).collect();
         assert!(ids.contains(&"spec-like".to_string()), "BL4927: the spec says list when TryExec OR Exec exists; TryExec is there: {ids:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9653: User .desktop entries override same-ID system entries (XDG spec)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl9653_tests {
+    use super::*;
+    use std::fs;
+
+    fn write(dir: &Path, stem: &str, body: &str) {
+        fs::create_dir_all(dir).unwrap();
+        // BL9653: only emit a default Name= when the body doesn't provide one,
+        // so override entries with their own Name= aren't shadowed by the stem.
+        let default_name = if body.contains("Name=") { "" } else { &format!("Name={stem}\n") };
+        fs::write(
+            dir.join(format!("{stem}.desktop")),
+            format!("[Desktop Entry]\nType=Application\n{default_name}{body}"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn bl9653_user_entry_overrides_same_id_system_entry() {
+        let t = tempfile::tempdir().unwrap();
+        let user_dir = t.path().join("user").join("applications");
+        let sys_dir = t.path().join("system").join("applications");
+        // System has "myapp" with name "System App"; user overrides with "User App".
+        write(&sys_dir, "myapp", "Exec=sh\n");
+        write(&user_dir, "myapp", "Exec=sh\nName=User App Override\n");
+        // User dir first (higher priority per XDG spec).
+        let dirs = vec![user_dir, sys_dir];
+        let apps = all_apps_in(&dirs, &[]);
+        let myapp = apps.iter().find(|a| a.app_id == "myapp").expect("myapp must be listed");
+        assert_eq!(
+            myapp.name, "User App Override",
+            "BL9653: user entry must override same-ID system entry"
+        );
+        // Only one entry for "myapp" — the system one is hidden by the user override.
+        assert_eq!(
+            apps.iter().filter(|a| a.app_id == "myapp").count(),
+            1,
+            "BL9653: only one entry per app_id after override"
+        );
+    }
+
+    #[test]
+    fn bl9653_user_only_entry_is_listed() {
+        let t = tempfile::tempdir().unwrap();
+        let user_dir = t.path().join("user").join("applications");
+        let sys_dir = t.path().join("system").join("applications");
+        // Only in user dir, not in system.
+        write(&user_dir, "user-only-app", "Exec=sh\nName=User Only\n");
+        write(&sys_dir, "system-only-app", "Exec=sh\nName=System Only\n");
+        let dirs = vec![user_dir, sys_dir];
+        let apps = all_apps_in(&dirs, &[]);
+        let ids: Vec<&str> = apps.iter().map(|a| a.app_id.as_str()).collect();
+        assert!(ids.contains(&"user-only-app"), "BL9653: user-only entry must be listed: {ids:?}");
+        assert!(ids.contains(&"system-only-app"), "BL9653: system-only entry must also be listed: {ids:?}");
+    }
+
+    #[test]
+    fn bl9653_hidden_user_entry_hides_system_entry() {
+        let t = tempfile::tempdir().unwrap();
+        let user_dir = t.path().join("user").join("applications");
+        let sys_dir = t.path().join("system").join("applications");
+        // System has "myapp"; user puts Hidden=true for the same ID.
+        write(&sys_dir, "myapp", "Exec=sh\nName=System App\n");
+        write(&user_dir, "myapp", "Hidden=true\nExec=sh\n");
+        let dirs = vec![user_dir, sys_dir];
+        let apps = all_apps_in(&dirs, &[]);
+        assert!(
+            !apps.iter().any(|a| a.app_id == "myapp"),
+            "BL9653: Hidden=true user entry must hide the system entry entirely"
+        );
     }
 }

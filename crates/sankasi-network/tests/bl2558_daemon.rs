@@ -127,6 +127,12 @@ impl Rig {
         let script = bin.join("xdg-open");
         std::fs::write(&script, format!("#!/bin/sh\necho \"$1\" >> {}/opened\n", root.path().display())).unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // BL9788: the warning is gated on NM's fresh connectivity check; the rig's
+        // stand-in nmcli answers from a verdict file the test flips portal -> full.
+        std::fs::write(root.path().join("nm-verdict"), "portal\n").unwrap();
+        let nmcli = bin.join("nmcli");
+        std::fs::write(&nmcli, format!("#!/bin/sh\ncat {}/nm-verdict\n", root.path().display())).unwrap();
+        std::fs::set_permissions(&nmcli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let run = root.path().join("run");
         std::fs::create_dir(&run).unwrap();
         let daemon = Command::new(env!("CARGO_BIN_EXE_sankasi-connectivityd"))
@@ -202,6 +208,7 @@ async fn bl2558_a_portal_is_offered_the_action_opens_it_with_xdg_open_dismissing
     assert!(rig.status().unwrap().portal_warning, "the warning persists across re-probes");
     assert_eq!(rig.seen.notes.lock().unwrap().len(), 1, "and does not offer the page again");
     // logged in: the next probe answers 204 and the warning clears
+    std::fs::write(rig.root.path().join("nm-verdict"), "full\n").unwrap();
     rig.online.store(true, Ordering::SeqCst);
     rig.until("cleared", |r| r.status() == Some(NetworkStatus::new(Presence::Online, false))).await;
 }
@@ -210,6 +217,7 @@ async fn bl2558_a_portal_is_offered_the_action_opens_it_with_xdg_open_dismissing
 async fn bl2558_logging_in_while_the_notification_is_open_closes_it() {
     let rig = Rig::new().await;
     rig.until("the notification", |r| !r.seen.notes.lock().unwrap().is_empty()).await;
+    std::fs::write(rig.root.path().join("nm-verdict"), "full\n").unwrap();
     rig.online.store(true, Ordering::SeqCst);
     rig.until("closed by the daemon", |r| r.seen.closed.lock().unwrap().contains(&1)).await;
     rig.until("online", |r| r.status() == Some(NetworkStatus::new(Presence::Online, false))).await;

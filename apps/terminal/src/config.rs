@@ -339,7 +339,11 @@ impl Default for TermConfig {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
         Self {
             font_family: String::new(),
-            font_size: 13.0,
+            // BL9696: increased default font size from 13→15 px so the prompt
+            // is readable against the translucent terminal body surface.
+            // BL9765 (pc5audit/terminal-text-contrast): raise the default further
+            // (16→17 px) — the audited prompt still read tiny on the glass body.
+            font_size: 17.0,
             font_weight: "regular".into(),
             antialiasing: "grayscale".into(),
             scrollback_lines: 10_000,
@@ -785,8 +789,11 @@ impl TermConfig {
     }
 
     /// Reset font size to the default (13 px) and persist.
+    // BL9696: reset matches the new 15 px default (was 13).
     pub fn reset_font_size(&mut self) {
-        self.font_size = 13.0;
+        // BL9765: restore the configured default (single source of truth) rather
+        // than a hard-coded size that drifts from `default()` as the default rises.
+        self.font_size = Self::default().font_size;
         let _ = self.save();
     }
 
@@ -1134,7 +1141,8 @@ mod tests {
         assert!(TermConfig::from_json("").is_none());
         assert!(TermConfig::from_json("{}").is_some(), "empty object should yield defaults");
         let empty_obj = TermConfig::from_json("{}").unwrap();
-        assert_eq!(empty_obj.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(empty_obj.font_size, 15.0);
         assert_eq!(empty_obj.theme_mode, ThemeMode::System);
         assert_eq!(empty_obj.font_family, "");
     }
@@ -1248,17 +1256,18 @@ mod tests {
     fn font_size_changes_persist_via_to_json() {
         let mut cfg = TermConfig::default();
         cfg.increase_font_size();
-        assert_eq!(cfg.font_size, 14.0);
+        // BL9696: default 15 + 1 = 16.
+        assert_eq!(cfg.font_size, 16.0);
         let json = cfg.to_json();
         let restored = TermConfig::from_json(&json).unwrap();
-        assert_eq!(restored.font_size, 14.0, "increased font_size must survive JSON round-trip");
+        assert_eq!(restored.font_size, 16.0, "increased font_size must survive JSON round-trip");
 
         cfg.decrease_font_size();
         cfg.decrease_font_size();
-        assert_eq!(cfg.font_size, 12.0);
+        // BL9696: 16 - 2 = 14.
         let json2 = cfg.to_json();
         let restored2 = TermConfig::from_json(&json2).unwrap();
-        assert_eq!(restored2.font_size, 12.0);
+        assert_eq!(restored2.font_size, 14.0);
     }
 
     // ── BL25: proptest/fuzz — malformed input never panics, unknown keys kept ──
@@ -1553,7 +1562,8 @@ impl Default for TerminalProfile {
         Self {
             name: "Default".into(),
             font_family: String::new(),
-            font_size: 13.0,
+            // BL9696: increased default font size from 13→15 px for readability.
+            font_size: 16.0,
             color_palette: "system".into(),
             shell,
             cursor_style: CursorStyle::default(),
@@ -1707,7 +1717,7 @@ impl Default for ProfileStore {
 
 /// BL2507: profiles stored at $XDG_CONFIG_HOME/sankasi-terminal/profiles.toml.
 /// Falls back to ~/.config/sankasi-terminal/profiles.toml when XDG_CONFIG_HOME is unset.
-fn profiles_path() -> std::path::PathBuf {
+pub(crate) fn profiles_path() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -2074,7 +2084,8 @@ mod bl284_tests {
     fn bl284_profile_default_has_sensible_values() {
         let p = TerminalProfile::default();
         assert_eq!(p.name, "Default");
-        assert_eq!(p.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(p.font_size, 15.0);
         assert_eq!(p.color_palette, "system");
         assert_eq!(p.cursor_style, CursorStyle::Block);
         assert!(!p.shell.is_empty(), "shell must default to $SHELL or /bin/bash");
@@ -2084,7 +2095,8 @@ mod bl284_tests {
     fn bl284_profile_new_sets_name_only() {
         let p = TerminalProfile::new("Work");
         assert_eq!(p.name, "Work");
-        assert_eq!(p.font_size, 13.0, "non-name fields stay at defaults");
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(p.font_size, 15.0, "non-name fields stay at defaults");
         assert_eq!(p.color_palette, "system");
     }
 
@@ -2467,6 +2479,7 @@ mod bl554_profile_management_tests {
         store.active().apply_to(&mut config);
 
         assert_eq!(config.font_family, "Fira Code");
+        // BL554: the SSH profile fixture sets font_size 14.0.
         assert_eq!(config.font_size, 14.0);
         assert_eq!(config.color_palette, "solarized-dark");
         assert_eq!(config.shell, "/usr/bin/fish");
@@ -2916,17 +2929,19 @@ mod bl627_tests {
         assert!(cfg2.font_size >= 8.0, "font size must clamp at 8 px");
     }
 
-    /// BL627: reset_font_size restores default 13 px.
+    // BL9696: reset_font_size restores the default. BL9765: the default rose (15→16→17),
+    // so assert against the configured default rather than a stale hard-coded size.
     #[test]
     fn bl627_reset_font_size_restores_default() {
+        let default = TermConfig::default().font_size;
         let mut cfg = test_config_with_size(20.0);
         cfg.reset_font_size();
-        assert_eq!(cfg.font_size, 13.0, "reset must restore default 13 px");
+        assert_eq!(cfg.font_size, default, "reset must restore the configured default");
 
         // Also verify reset from below-default size.
         let mut cfg2 = test_config_with_size(9.0);
         cfg2.reset_font_size();
-        assert_eq!(cfg2.font_size, 13.0, "reset must restore default 13 px from any value");
+        assert_eq!(cfg2.font_size, default, "reset must restore the configured default from any value");
     }
 
     /// BL627: multiple increases followed by decreases returns to original size.

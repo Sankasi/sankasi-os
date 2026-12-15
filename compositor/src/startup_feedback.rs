@@ -119,6 +119,27 @@ pub fn note_activation_launch() {
 pub fn note_mapped(app: &str) {
     with(|s| s.mapped(app));
 }
+/// BL9775: when a trusted client (the top bar's launcher, the dock) last asked for an activation token: the app it starts
+/// next. A window taking the focus within LAUNCH_TIMEOUT of it is that launch arriving, and completes the launcher
+/// handoff (BL9740); any other window that maps or raises itself (an app restarting, an X11 app activating itself) is not,
+/// and leaves an open launcher on screen with the keyboard.
+static LAUNCH_TOKEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn note_launch_token() {
+    if let Ok(mut t) = LAUNCH_TOKEN_AT.lock() {
+        *t = Some(Instant::now());
+    }
+}
+
+/// Whether a launch token is pending (made less than LAUNCH_TIMEOUT before `now`); taking it ends it.
+pub fn take_launch_token(now: Instant) -> bool {
+    LAUNCH_TOKEN_AT
+        .lock()
+        .ok()
+        .and_then(|mut t| t.take())
+        .is_some_and(|at| now.saturating_duration_since(at) < LAUNCH_TIMEOUT)
+}
+
 /// Whether the busy cursor shows now (also drops what timed out).
 pub fn is_busy() -> bool {
     with(|s| {

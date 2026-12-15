@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 mod bl584_tests;
+mod single_instance;
 #[cfg(test)]
 mod bl4420_tests;
 #[cfg(test)]
@@ -125,6 +126,9 @@ mod bl1357_tests;
 #[cfg(test)]
 mod bl5290_layout_tests;
 #[cfg(test)]
+mod bl5290_loop42_tests;
+mod bl5290_loop48_tests;
+#[cfg(test)]
 mod bl2161_tests;
 mod layout;
 mod ops;
@@ -183,6 +187,8 @@ mod view_bl1281_tests;
 mod bl1675_tests;
 #[cfg(test)]
 mod bl1677_tests;
+#[cfg(test)]
+mod bl5290_loop41_tests;
 #[cfg(test)]
 mod bl1924_tests;
 #[cfg(test)]
@@ -267,6 +273,8 @@ mod bl1763_tests;
 mod commands;
 #[cfg(test)]
 mod bl1766_tests;
+#[cfg(test)]
+mod bl5321_tests;
 mod provider_events;
 mod announce;
 mod duplicates;
@@ -561,6 +569,16 @@ fn main() {
     if let Some(code) = pick::maybe_run() {
         std::process::exit(code);
     }
+    // BL9781 (tour/files-second-window): a second launch hands a new-window request to
+    // the running instance and exits; a failed hand-off is logged and this process opens
+    // its own window so a window always appears within the budget.
+    match single_instance::startup() {
+        single_instance::Outcome::HandedOff => {
+            info!("sankasi-files: new-window request handed to the running instance");
+            std::process::exit(0);
+        }
+        single_instance::Outcome::Fallback | single_instance::Outcome::Primary | single_instance::Outcome::Skip => {}
+    }
     info!("sankasi-files starting");
     // BL1599/BL1600: index the home directory in the background for the search field.
     index_service::start_for_home();
@@ -679,6 +697,10 @@ fn main() {
     let mut tip_hover: Option<(String, std::time::Instant)> = None;
     // BL2632: the Trash row whose Original location the pointer rests on (the path shows after 400 ms)
     let mut trash_tip: Option<(String, std::time::Instant)> = None;
+    // BL9663: full filename tooltip when the displayed name is truncated with ellipsis.
+    let mut name_tip: Option<(String, std::time::Instant)> = None;
+    // BL9585: directory allocation tooltip state (11 px, 400 ms hover delay).
+    let mut dir_tip: Option<(String, std::time::Instant)> = None;
     let mut last_click: Option<(std::time::Instant, (i32, i32))> = None;
     // dragging the sidebar's edge (FX7)
     let mut sb_drag = false;
@@ -770,7 +792,10 @@ fn main() {
         // a folder the drag rests on opens after SPRING_MS: wake in time for it
         let tip_pending = layout::collapsed() && tip_hover.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < sidebar::tip::DELAY_MS + 100);
         let trash_tip_pending = trash_tip.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < trash_view::TOOLTIP_DELAY_MS + 100);
-        let spring_wait = crate::chooser::pending() || tip_pending || trash_tip_pending || dnd.as_ref().is_some_and(|d| d.row.is_some() && !d.opened) || rules_rx.is_some();
+        // BL9663: keep the event loop ticking while a truncated-name tooltip delay is pending.
+        let name_tip_pending = name_tip.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < trash_view::TOOLTIP_DELAY_MS + 100);
+        let dir_tip_pending = dir_tip.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < trash_view::TOOLTIP_DELAY_MS + 100);
+        let spring_wait = crate::chooser::pending() || tip_pending || trash_tip_pending || name_tip_pending || dir_tip_pending || dnd.as_ref().is_some_and(|d| d.row.is_some() && !d.opened) || rules_rx.is_some();
         let events = if transfer_changed || network_changed || first_frame { window.wait_events_or_fds(&a11y_fds, 0) } else if animating { window.wait_events_or_fds(&a11y_fds, 16) } else if let Some(wake) = model.search_wake(std::time::Instant::now()) { window.wait_events_or_fds(&a11y_fds, wake.as_millis().min(50) as i32) } else if spring_wait || model.network_pending() || model.announce_waiting() || model.ask_pending() || model.root_pending() { window.wait_events_or_fds(&a11y_fds, 50) } else { window.wait_events_or_fds(&a11y_fds, 60_000) };
         // BL1917: any input keeps a root session alive
         if !events.is_empty() { model.root_touch(shared_links::now()); }
@@ -784,7 +809,7 @@ fn main() {
         // BL3204: contextual help pane state.
         let mut help_pane = ContextualHelpPane::new(FILES_HELP_SECTIONS);
 
-        let mut needs_redraw = std::mem::take(&mut first_frame) || cloud_changed || tip_pending || trash_tip_pending || animating || transfer_changed || drives_changed || network_changed || rules_changed;
+        let mut needs_redraw = std::mem::take(&mut first_frame) || cloud_changed || tip_pending || trash_tip_pending || name_tip_pending || dir_tip_pending || animating || transfer_changed || drives_changed || network_changed || rules_changed;
         // BL3775: clear error_message when recovery toast dismissal animation completes.
         if let Some(start) = content.recovery_dismiss_start.get() {
             if std::time::Instant::now().duration_since(start).as_millis() >= crate::recovery_bar::DISMISSAL_MS as u128 {
@@ -995,6 +1020,18 @@ fn main() {
                         trash_tip = under_trash.map(|k| (k, std::time::Instant::now()));
                         needs_redraw = true;
                     }
+                    // BL9663: truncated filename tooltip — show full name after 400 ms hover on a truncated row.
+                    let under_name = content.truncated_name_tooltip();
+                    if name_tip.as_ref().map(|(k, _)| k) != under_name.as_ref() {
+                        name_tip = under_name.map(|k| (k, std::time::Instant::now()));
+                        needs_redraw = true;
+                    }
+                    // BL9585: directory allocation tooltip (11 px) for a hovered folder row.
+                    let under_dir = content.dir_alloc_tooltip();
+                    if dir_tip.as_ref().map(|(k, _)| k) != under_dir.as_ref() {
+                        dir_tip = under_dir.map(|k| (k, std::time::Instant::now()));
+                        needs_redraw = true;
+                    }
                     // BL1816: the control under the pointer restarts the 600 ms tooltip wait when it changes
                     let under = if pointer.0 < layout::sidebar_w() as i32 { controls::at(pointer.0, pointer.1).map(|a| format!("{a:?}")) } else { None };
                     if tip_hover.as_ref().map(|(k, _)| k) != under.as_ref() {
@@ -1007,6 +1044,22 @@ fn main() {
                             if model.op_notice.as_deref() != Some(tip.as_str()) {
                                 model.op_notice = Some(tip);
                                 needs_redraw = true;
+                            }
+                        }
+                    }
+                    // BL9681: toolbar control tooltips — identify every button without guessing.
+                    {
+                        let (ww, _) = renderer.size();
+                        let (tb_x, tb_y, tb_w, tb_h) = layout::toolbar_rect(ww);
+                        if pointer.0 >= tb_x && pointer.0 < tb_x + tb_w as i32
+                            && pointer.1 >= tb_y && pointer.1 < tb_y + tb_h as i32
+                            && model.active_dialog.is_none()
+                        {
+                            if let Some(tip) = toolbar.tooltip_at(tb_w, pointer.0 - tb_x, pointer.1 - tb_y, tb_h as i32) {
+                                if model.op_notice.as_deref() != Some(tip) {
+                                    model.op_notice = Some(tip.to_string());
+                                    needs_redraw = true;
+                                }
                             }
                         }
                     }
@@ -1489,13 +1542,28 @@ fn main() {
                     trash_view::draw_tooltip(&mut renderer, &theme, &mut font, text, pointer);
                 }
             }
+            // BL9663: full-name tooltip for truncated filenames after 400 ms hover.
+            if let Some((text, since)) = name_tip.as_ref() {
+                if since.elapsed().as_millis() >= trash_view::TOOLTIP_DELAY_MS {
+                    trash_view::draw_tooltip(&mut renderer, &theme, &mut font, text, pointer);
+                }
+            }
+            // BL9585: directory allocation tooltip (11 px) for hovered folder rows.
+            if let Some((text, since)) = dir_tip.as_ref() {
+                if since.elapsed().as_millis() >= trash_view::TOOLTIP_DELAY_MS {
+                    trash_view::draw_tooltip(&mut renderer, &theme, &mut font, text, pointer);
+                }
+            }
             // BL858: the sidebar is frosted by the compositor when it offers vibrancy
             if debug::enabled() {
                 // what the compositor configured vs what is drawn (a14: a unified window's size includes the 28 px row)
                 debug::log_on_change("files-size", format!("size window={:?} renderer={:?} px={:?}", window.size(), renderer.size(), renderer.size_px()));
             }
             // BL3281: high contrast has no glass: the sidebar is a solid surface, never the compositor's frosted one
+            // BL5290 (loop #42): the view's dark calm glass layer follows the same gate
+            crate::view::set_view_frosted(false);
             if window.vibrancy_supported() && !theme.hc {
+                crate::view::set_view_frosted(true);
                 // BL3562: the shipped vibrancy path is live — the Quick Look card paints
                 // its light tint and the compositor's material.popover glass shows through.
                 quicklook_view::set_glass_available(true);
@@ -1567,7 +1635,15 @@ fn main() {
                         regions.push((ox, oy, ow, oh, 1));
                     }
                 }
-                if window.set_vibrancy(&regions) {
+                // BL5317 (defect/42-motion-window-reduced): under reduced motion the
+                // glass ARGB frame leaves its root alpha 0, so the compositor's acrylic
+                // composites rear content through it and toolbar controls and filenames
+                // compete with the card text (loop #46 still 2/5). Suppress the vibrancy
+                // regions and present the opaque frame instead, the same rule the
+                // launcher applies under reduce_motion.
+                if theme.reduce_motion {
+                    window.set_vibrancy(&[]);
+                } else if window.set_vibrancy(&regions) {
                     debug::log(format!("vibrancy regions {}", regions.len()));
                 }
                 // BL4411: the whole window is glass (no sidebar region; the compositor's acrylic lies under every transparent pixel) unless an
@@ -1600,7 +1676,12 @@ fn main() {
                     };
                     window.set_title(&title);
                 }
-                if model.quick_look.is_none() && !help_pane.state.is_visible() {
+                // BL5317 (defect/42-motion-window-reduced): under reduced motion the
+                // glass ARGB frame's alpha-0 root lets the compositor's acrylic show
+                // rear content through the card, so present the opaque frame instead
+                // (glass_wanted already refuses reduce_motion for present_glass; this
+                // is Files' own glass_frame call site, which must follow the same rule).
+                if model.quick_look.is_none() && !help_pane.state.is_visible() && !theme.reduce_motion {
                     let argb = glass_frame(&mut renderer, &mut glass_white, &theme, &mut font, &mut icons, &model, &sidebar, &toolbar, &content, &ffocus);
                     window.present_argb(&argb);
                 } else {
@@ -2264,6 +2345,51 @@ fn handle_key_inner(model: &mut FileModel, content: &mut ContentView, toolbar: &
         }
         return;
     }
+    // BL9610 (astra58/files-create-folder-feedback): inline new-folder mode
+    // intercepts keys when active, mirroring the inline rename pattern.
+    if model.inline_new_folder.is_some() {
+        match key {
+            28 => model.commit_inline_new_folder(), // Enter creates folder
+            1 => model.cancel_inline_new_folder(),  // Escape cancels
+            14 => {
+                // Backspace deletes selection or one character before caret.
+                if let Some(ref mut state) = model.inline_new_folder {
+                    if let Some((start, end)) = state.sel {
+                        if start != end {
+                            state.text.replace_range(start..end, "");
+                            state.sel = None;
+                            state.caret = start;
+                        } else if state.caret > 0 {
+                            let prev = state.text[..state.caret]
+                                .char_indices()
+                                .last()
+                                .map(|(i, _)| i)
+                                .unwrap_or(0);
+                            state.text.replace_range(prev..state.caret, "");
+                            state.caret = prev;
+                        }
+                    } else if state.caret > 0 {
+                        let prev = state.text[..state.caret]
+                            .char_indices()
+                            .last()
+                            .map(|(i, _)| i)
+                            .unwrap_or(0);
+                        state.text.replace_range(prev..state.caret, "");
+                        state.caret = prev;
+                    }
+                    state.error = None; // clear error on edit
+                }
+            }
+            30 if ctrl => {
+                // Ctrl+A selects all text in the field.
+                if let Some(ref mut state) = model.inline_new_folder {
+                    state.sel = Some((0, state.text.len()));
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
 
 
 
@@ -2489,7 +2615,8 @@ fn handle_key_inner(model: &mut FileModel, content: &mut ContentView, toolbar: &
 
 /// BL1658: "/" focuses the search from anywhere a text field does not already have the keys.
 fn slash_focuses_search(model: &mut FileModel, toolbar: &mut Toolbar, text: &str) -> bool {
-    if text != "/" || toolbar.search_active || model.path_edit.is_some() || model.inline_rename.is_some() || model.bookmark_rename.is_some() || model.active_dialog.is_some() {
+    // BL9610: also suppress "/" search focus when inline new-folder field is active.⁢
+ if text != "/" || toolbar.search_active || model.path_edit.is_some() || model.inline_rename.is_some() || model.inline_new_folder.is_some() || model.bookmark_rename.is_some() || model.active_dialog.is_some() {
         return false;
     }
     toolbar.search_active = true;
@@ -2559,6 +2686,22 @@ pub(crate) fn handle_text(model: &mut FileModel, text: &str) -> bool {
             changed = true;
         } else if model.inline_rename.is_some() {
             model.inline_rename_input(ch);
+            changed = true;
+        } else if model.inline_new_folder.is_some() {
+            // BL9610 (astra58/files-create-folder-feedback): typed characters
+            // are inserted into the inline new-folder name field at the caret,
+            // replacing any selection.
+            if let Some(ref mut state) = model.inline_new_folder {
+                if let Some((start, end)) = state.sel {
+                    state.text.replace_range(start..end, &ch.to_string());
+                    state.caret = start + ch.len_utf8();
+                    state.sel = None;
+                } else {
+                    state.text.insert(state.caret, ch);
+                    state.caret += ch.len_utf8();
+                }
+                state.error = None; // clear validation error on edit
+            }
             changed = true;
         } else if let Some(ed) = model.rule_editor_mut() {
             ed.type_char(ch);
@@ -2956,6 +3099,13 @@ fn strips_h(model: &FileModel) -> i32 {
         + if model.search_chips_visible() { search_chips::STRIP_H } else { 0 }
 }
 
+/// BL9812 (owner/core-apps-solid-appearance): the content plane colour for the
+/// solid body — the shared toolkit appearance token, ignoring the glass key so
+/// the compositor's acrylic never shows through the Files content.
+pub(crate) fn bl9812_content_plane(theme: &Theme) -> [u8; 3] {
+    sankasi_toolkit::solid::body_fill(theme)
+}
+
 /// BL4411/BL4416: the whole window as premultiplied ARGB with its root background alpha 0 (the compositor's acrylic shows through it), made by the
 /// toolkit's one glass helper. The passes register no controls (the normal frame, drawn first, did).
 #[allow(clippy::too_many_arguments)]
@@ -3006,23 +3156,37 @@ fn draw_frame(
     let statusbar_h: u32 = 28;
 
     // Sidebar background
+    // BL9297 (astra46/files-sidebar-material-match): sidebar rail uses saturated
+    // frost matching content cards via blend_rounded with sidebar material tint
+    // (0.40 dark / 0.403 light), replacing the old flat vertical gradient that
+    // produced a much darker, more matte rail than the reference. The rail now
+    // shows saturated frost consistent with depth-text-glass §4.5 sidebar material.
     let sidebar_bg = theme.token("sidebar").unwrap_or(theme.side);
-    // Glass sidebar (design review 2026-11-26): a soft vertical tint over the panel, and a hairline edge in `border`
-    // at 40 % instead of the bright full-strength rule.
-    // BL3281: high contrast: a solid surface, no tint
-    let sidebar_top_tint = if theme.hc { sidebar_bg } else { sankasi_toolkit::anim::mix(sidebar_bg, [255, 255, 255], 0.05) };
-    // BL4411: in a glass pass the sidebar is on the acrylic like the rest of the window: no panel fill under it
     let glass = sankasi_toolkit::window_focus::glass_key().is_some();
-    if !glass {
-        sankasi_toolkit::anim::fill_vertical_gradient(
+    if !glass && !theme.hc {
+        let sidebar_tint: [u8; 3] = if theme.dark { [45, 48, 58] } else { [215, 218, 225] };
+        let sidebar_alpha: f32 = if theme.dark { 0.40 } else { 0.403 };
+        let rail_h = h.saturating_sub(sidebar_top).saturating_sub(statusbar_h);
+        sankasi_toolkit::glass::blend_rounded(
             buf,
             0,
             sidebar_top as i32,
             sidebar_w,
-            h - sidebar_top - statusbar_h,
-            sidebar_top_tint,
-            sidebar_bg,
+            rail_h,
+            12,
+            sidebar_tint,
+            sidebar_alpha,
         );
+    }
+
+    // BL9812 (owner/core-apps-solid-appearance): the Files content body is a
+    // SOLID appearance surface from the shared toolkit tokens (Dark #1e1e1e /
+    // Light #ffffff) — wallpaper never shows through the content. The sidebar
+    // rail above and the 8 px gutter keep the compositor's frost (glass only
+    // on bars/sidebars); the toolbar, cards and footer draw over this plane.
+    if glass {
+        let content_x = (sidebar_w + 8) as i32;
+        buf.fill_rect(content_x, 0, w.saturating_sub(content_x as u32), h, bl9812_content_plane(theme));
     }
 
     // Sidebar divider
@@ -3113,6 +3277,9 @@ fn draw_frame(
         content.mode == view::ViewMode::Column,
         model.sort_key_label(),
         tb_h as i32,
+        // BL9621: show 16 px activity indicator beside location bar while
+        // refresh is in progress (within 2 s of refresh_start).
+        model.refresh_start.map_or(false, |t| t.elapsed().as_secs() < 2),
     );
 
     // BL4249: inline recovery pill below the toolbar and the strips: 32 px, sm radius, accent fill at 12 % alpha, trailing dismiss x. Dismissal fades it out over
@@ -3159,6 +3326,24 @@ fn draw_frame(
             sankasi_toolkit::anim::mix(bg, [255, 255, 255], 0.035),
             bg,
         );
+    }
+
+    // BL9612 (astra58/files-navigation-request-order): 16 px spinner centred in the
+    // content area when the current navigation request has been pending for ≥200 ms.
+    // Provides visual feedback that the requested destination is loading and its
+    // listing response has not yet arrived. Cleared by pump_listing on Done/Disconnect.
+    if let Some(nav_start) = model.pending_nav_start {
+        if nav_start.elapsed().as_millis() >= 200 {
+            let spinner_size: u32 = 16;
+            let sx = sidebar_w as i32 + ((w - sidebar_w) / 2) as i32 - (spinner_size / 2) as i32;
+            let sy = content_top_y + ((h - content_top_y as u32 - statusbar_h) / 2) as i32 - (spinner_size / 2) as i32;
+            let spinner_c = theme.token("accent").unwrap_or(theme.fg);
+            // Simple pulsing dot: alpha oscillates with time for motion feedback.
+            let t = nav_start.elapsed().as_secs_f32();
+            let pulse = 0.4 + 0.6 * (t * std::f32::consts::TAU * 1.5).sin().abs();
+            let a = (pulse * 255.0_f32).round() as u8;
+            buf.fill_rect_alpha(sx, sy, spinner_size, spinner_size, spinner_c, a);
+        }
     }
 
     // Content area — BL89 #10: 12 px internal padding per spec §5.3.
@@ -3234,11 +3419,12 @@ fn draw_frame(
             buf.fill_rect(left_x, content_y + content_h as i32 - 2, half_w as u32, 2, focus_color);
             buf.fill_rect(left_x, content_y, 2, content_h, focus_color);
         }
-        // BL5221: split-pane divider rendered as 1 px card_rim at 0.06 α within
-        // the clear gutter, replacing the dark opaque stroke that crossed content.
+        // BL5305: split-pane divider rendered as 1 px card_rim at 0.18 α so the
+        // seam communicates a clean tiled layout between panes. The old 0.06 α
+        // (BL5221) was too subtle to establish the two-pane boundary visually.
         let div_rim = theme.token("card_rim").unwrap_or([200, 200, 200]);
         let div_x = left_x + half_w;
-        buf.fill_rect_alpha(div_x, content_y, 1, content_h, div_rim, 15); // 0.06 α ≈ 15/255
+        buf.fill_rect_alpha(div_x, content_y, 1, content_h, div_rim, 46); // 0.18 α ≈ 46/255
         // Draw right pane (split_path). We need a temporary entries list for the right pane.
         // For now, draw the right pane background and path label; full entry rendering requires
         // a second Model or cached entries which is beyond this render pass. The model already
@@ -5099,7 +5285,7 @@ mod bl1712_tests {
             let toolbar = Toolbar::new();
             let mut buf = Renderer::new(width, 48);
             buf.clear(theme.bg);
-            toolbar.draw_with(&mut buf, &theme, &mut FontCache::new(13.0), 0, 0, width, "/home/user", "", toolbar::NavState::all_enabled(), false, false, "Name");
+            toolbar.draw_with(&mut buf, &theme, &mut FontCache::new(13.0), 0, 0, width, "/home/user", "", toolbar::NavState::all_enabled(), false, false, "Name", false);
             let l = toolbar.control_layout(width);
             let xs = toolbar::separator_xs(&l);
             // BL5290 (coordinator, loop #13: "remove the stray dividers") replaces BL1712/BL89 #12: the group gaps stay, the lines go.
@@ -5451,11 +5637,10 @@ mod bl5221_tests {
     use sankasi_toolkit::render::{Renderer, u32_to_rgb};
     use sankasi_ui::theme::Theme;
 
-    /// BL5221: the split-pane divider rendered through glass_frame uses
-    /// fill_rect_alpha at 0.06 α with card_rim colour — exercised via the
-    /// real Files rendering path with split view enabled, not by duplicating
-    /// the primitive. fixes VERIFY FAIL: test now enables split view so the
-    /// divider rendering path is actually exercised.
+    /// BL5305: the split-pane divider rendered through glass_frame uses
+    /// fill_rect_alpha at 0.18 α with card_rim colour so the seam communicates
+    /// a clean tiled layout. The old 0.06 α (BL5221) was too subtle. Exercised
+    /// via the real Files rendering path with split view enabled.
     #[test]
     fn bl5221_split_pane_divider_rendered_through_glass_frame() {
         let theme = Theme::dark();
@@ -5478,15 +5663,16 @@ mod bl5221_tests {
         // Sample a pixel on the divider line (mid-height of content area).
         let div_px = u32_to_rgb(frame[300 * 800 + div_x]);
         let bg = theme.bg;
-        // The divider must be subtle (alpha blend at 0.06 ≈ 15/255), not an
-        // opaque dark stroke. Max channel delta from background must be < 25.
+        // BL5305: the divider must be visible (alpha blend at 0.18 ≈ 46/255) so the
+        // seam communicates a clean tiled layout, but still subtle (not opaque).
+        // Max channel delta from background must be > 5 (visible) and < 60 (subtle).
         let max_delta: i32 = (0..3)
             .map(|c| (div_px[c] as i32 - bg[c] as i32).abs())
             .max()
             .unwrap_or(0);
         assert!(
-            max_delta < 25,
-            "BL5221: split-pane divider via glass_frame is subtle ({max_delta} max delta from bg {bg:?}, got {div_px:?} at x={div_x})"
+            max_delta > 5 && max_delta < 60,
+            "BL5305: split-pane divider must be visible but subtle ({max_delta} max delta from bg {bg:?}, got {div_px:?} at x={div_x})"
         );
     }
 
@@ -5505,6 +5691,46 @@ mod bl5221_tests {
             "BL5221: sidebar divider_mix must be removed from glass_frame"
         );
     }
+}
+
+/// BL5305: behavioral render test proving the split-pane seam is visible in
+/// pixel output at 0.18 α, communicating a clean tiled layout between panes.
+#[test]
+fn bl5305_split_seam_is_visible_in_rendered_pixels() {
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut model = FileModel::new();
+    model.toggle_split();
+    let content = ContentView::new();
+    let sidebar = Sidebar::new();
+    let toolbar = Toolbar::new();
+    let focus = focusnav::FilesFocus::new();
+    let mut font = FontCache::new(13.0);
+    let mut icons = sankasi_toolkit::icons::IconCache::new();
+    let (mut black, mut white) = (Renderer::new(800, 600), Renderer::new(1, 1));
+    let frame = glass_frame(&mut black, &mut white, &theme, &mut font, &mut icons, &model, &sidebar, &toolbar, &content, &focus);
+    let sbw = crate::layout::sidebar_w() as usize;
+    let content_w = 800 - sbw;
+    let half_w = content_w / 2;
+    let div_x = sbw + half_w;
+    // Sample multiple pixels along the divider column to prove consistent visibility.
+    let bg = theme.bg;
+    let mut visible_count = 0u32;
+    for y in 100..500u32 {
+        let px = u32_to_rgb(frame[(y as usize) * 800 + div_x]);
+        let delta: i32 = (0..3)
+            .map(|c| (px[c] as i32 - bg[c] as i32).abs())
+            .max()
+            .unwrap_or(0);
+        if delta > 5 { visible_count += 1; }
+    }
+    assert!(
+        visible_count > 300,
+        "BL5305: split seam must be visible along most of its length ({}/400 pixels differ from bg {:?} by >5)",
+        visible_count, bg
+    );
 }
 
 /// BL5152 (defect/loop37/files-vertical-stroke): split-pane view must NOT
@@ -6342,5 +6568,70 @@ mod bl9584_tests {
             src.contains(", 12);"),
             "BL9584: rounded clip radius must be 12 px"
         );
+    }
+
+    /// BL9297 (astra46/files-sidebar-material-match): sidebar rail uses
+    /// blend_rounded with saturated frost tint [45,48,58]/[215,218,225] at
+    /// alpha 0.40/0.403 instead of flat vertical gradient, matching content
+    /// cards per depth-text-glass §4.5 sidebar material spec.
+    #[test]
+    fn bl9297_sidebar_rail_uses_saturated_frost_not_flat_gradient() {
+        let src = include_str!("main.rs");
+        let sidebar_section = src.split("BL9297 (astra46/files-sidebar-material-match)")
+            .nth(1).expect("BL9297 sidebar fix must exist");
+        let sidebar_body = sidebar_section.split("// Sidebar divider").next().unwrap_or(sidebar_section);
+        assert!(sidebar_body.contains("blend_rounded"),
+            "BL9297: sidebar rail must use blend_rounded for saturated frost fill");
+        assert!(sidebar_body.contains("[45, 48, 58]"),
+            "BL9297: dark sidebar tint must be [45,48,58] for saturated translucency");
+        assert!(sidebar_body.contains("0.40"),
+            "BL9297: dark sidebar alpha must be 0.40 per material.sidebar spec");
+        assert!(!sidebar_body.contains("fill_vertical_gradient"),
+            "BL9297: old flat vertical gradient must be replaced with blend_rounded");
+    }
+}
+mod bl9663_tests;
+
+#[cfg(test)]
+mod bl5317_files_tests {
+    /// BL5317 (defect/42-motion-window-reduced): under reduced motion Files must
+    /// NOT present the glass ARGB frame (alpha-0 root composites rear content
+    /// through the card) and must clear its vibrancy regions — the shipped frame
+    /// path checks theme.reduce_motion at both the vibrancy declaration and the
+    /// glass_frame call site, the same rule the launcher applies.
+    #[test]
+    fn bl5317_files_suppresses_glass_and_vibrancy_under_reduce_motion() {
+        let src = include_str!("main.rs");
+        // the vibrancy declaration honours reduce_motion (clears regions instead)
+        let vpos = src.find("BL5317 (defect/42-motion-window-reduced): under reduced motion the\n                // glass ARGB frame leaves").expect("BL5317 vibrancy suppression missing");
+        let vblock = &src[vpos..vpos + 600];
+        assert!(vblock.contains("if theme.reduce_motion {"), "vibrancy must be cleared under reduce_motion");
+        assert!(vblock.contains("set_vibrancy(&[])"), "regions must be cleared, not declared");
+        // the glass_frame call site honours reduce_motion (opaque frame instead)
+        let gpos = src.find("glass_frame call site").expect("BL5317 glass_frame gate comment missing");
+        let gblock = &src[gpos..gpos + 600];
+        assert!(gblock.contains("!theme.reduce_motion"), "glass_frame must be skipped under reduce_motion");
+        assert!(gblock.contains("glass_frame"), "the gate must sit on the glass_frame call site");
+    }
+}
+
+#[cfg(test)]
+mod bl9812_tests {
+    use super::*;
+
+    /// BL9812: the Files content plane is the solid appearance token, never
+    /// the glass acrylic — it must equal the toolkit's body_fill in both
+    /// modes and stay opaque even with a glass key set.
+    #[test]
+    fn bl9812_files_content_plane_is_solid_appearance_token() {
+        let dark = Theme::dark();
+        let light = Theme::light();
+        assert_eq!(bl9812_content_plane(&dark), sankasi_toolkit::solid::DARK_CONTENT);
+        assert_eq!(bl9812_content_plane(&light), sankasi_toolkit::solid::LIGHT_CONTENT);
+        sankasi_toolkit::window_focus::set_glass_key(Some([0, 0, 0]));
+        let got = bl9812_content_plane(&dark);
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        assert_eq!(got, sankasi_toolkit::solid::DARK_CONTENT,
+            "BL9812: Files content ignores the glass key — wallpaper never shows through");
     }
 }

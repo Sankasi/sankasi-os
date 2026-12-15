@@ -22,3 +22,8 @@ terms = []
 [[section]]
 name = "Mouse Acceleration"
 terms = []
+
+# BL9798: the macOS trackpad gestures, each on or off (a search for a gesture lands on its section)
+[[section]]
+name = "Trackpad gestures"
+terms = ["gesture", "gestures", "trackpad", "swipe", "swipe between pages", "swipe between spaces", "swipe between full-screen apps", "notification centre", "notification center", "mission control", "app expose", "app exposé", "launchpad", "show desktop", "pinch", "zoom", "smart zoom", "rotate", "secondary click", "right click", "look up", "three finger drag", "three-finger drag", "four fingers", "three fingers"]

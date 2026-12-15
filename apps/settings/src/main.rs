@@ -20,11 +20,17 @@ mod bl577_live_cx10;
 #[cfg(test)]
 mod bl5295c_tests;
 #[cfg(test)]
+mod bl5296_focus_distinct_tests;
+#[cfg(test)]
 mod bl5303c_tests;
 #[cfg(test)]
 mod bl9022_tests;
 #[cfg(test)]
 mod bl9028_tests;
+#[cfg(test)]
+mod bl9650_tests;
+#[cfg(test)]
+mod bl9615_tests;
 
 #[cfg(test)]
 mod bl584_tests;
@@ -200,6 +206,8 @@ mod notifications;
 mod panels;
 #[cfg(test)]
 mod bl1357_tests;
+#[cfg(test)]
+mod bl9798_tests;
 #[cfg(test)]
 mod bl1581_tests;
 #[cfg(test)]
@@ -1419,13 +1427,10 @@ pub(crate) fn draw_sidebar_layer(
     // `border` at 40 % (look-and-feel §1), instead of a flat slab. In RTL the hairline is on the left edge.
     let win_h = buf.size().1;
     if transparent {
-        // BL5042 (loop16/glass-settings-host): the sidebar is its own glass layer - the shared
-        // backing tint (window_focus::glass_tint at the sidebar strength, BL4443's token table)
-        // over the acrylic, so the sidebar reads as a distinct layer while the material still
-        // shows through; no per-surface copy, the same API the footer band uses.
-        if let Some(t) = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR) {
-            buf.fill_rect(sidebar_x, 0, sidebar_w, win_h, t);
-        }
+        // BL9811/BL9812 (owner/settings-black-bg): the sidebar is the SOLID appearance
+        // token (Dark #252525 / Light #f5f5f7) - no acrylic backing, the frosted
+        // material no longer shows through the sidebar body; the hairline edge stays.
+        buf.fill_rect(sidebar_x, 0, sidebar_w, win_h, sankasi_toolkit::solid::sidebar(theme));
         // the material shows through; only the 1 px hairline edge (border at 40 %) is drawn
         let edge_x = if rtl { sidebar_x } else { sidebar_w as i32 - 1 };
         sankasi_toolkit::anim::blend_rect(buf, edge_x, 0, 1, win_h, theme.token("border").unwrap_or(theme.mut_), 0.4);
@@ -1791,7 +1796,7 @@ fn draw_frame_hover(
     // The window role owns content; the sidebar keeps its own tint beneath its controls.
     {
         let (bw, bh) = buf.size();
-        let surf = sankasi_toolkit::window_focus::fill(theme.token("window").unwrap_or(theme.panel), theme, now);
+        let _surf = theme.token("window").unwrap_or(theme.panel);
         let side = layout::sidebar_w() as u32;
         // BL5085: on glass the content plane is its own layer - the shared faint backing
         // (window_focus::BACKING_CONTENT) over the acrylic, under the grouped cards, so the
@@ -1800,12 +1805,11 @@ fn draw_frame_hover(
         // per card-glass §3.2 so section headings inherit card frost and no sharp
         // wallpaper is visible behind heading text. Card material tint 0.42 provides
         // sufficient opacity to obscure wallpaper detail while maintaining glass feel.
-        let plane = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
-            sankasi_toolkit::window_focus::glass_tint(theme, 0.42)
-                .unwrap_or(surf)
-        } else {
-            surf
-        };
+        // BL9811/BL9812 (owner/settings-black-bg): the content plane is a SOLID
+        // dark/light body from the shared toolkit appearance tokens - no
+        // wallpaper shows through, no glass tint on the content area (glass
+        // stays only in the sidebar/title chrome).
+        let plane = sankasi_toolkit::solid::body_fill(theme);
         buf.fill_rect(side as i32, 0, bw.saturating_sub(side), bh, plane);
     }
     let _sidebar_w: u32 = layout::sidebar_w() as u32;
@@ -1872,11 +1876,8 @@ fn draw_frame_hover(
         // opaque `panel` colour in both glass passes. It now starts at the pane's physical x and, on glass, is the content plane's own tint.
         let sidebar_w = (crate::layout::sidebar_w() as f32 * k).round() as u32;
         let (pw, buf_h_px) = buf.size_px();
-        let bg = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
-            sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CONTENT).unwrap_or_else(|| theme.token("panel").unwrap_or(theme.panel))
-        } else {
-            theme.token("panel").unwrap_or(theme.panel)
-        };
+        // BL9811/BL9812: the footer band matches the solid body, not a glass tint.
+        let bg = sankasi_toolkit::solid::content(theme);
         let bg_packed = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
         let px = buf.pixels_mut();
         for y in band_top..band_end.min(buf_h_px) {

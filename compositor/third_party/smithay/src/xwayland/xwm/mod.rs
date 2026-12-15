@@ -387,6 +387,15 @@ pub trait XwmHandler {
         let _ = (xwm, selection);
     }
 
+    /// BL9657 (compositor/activation-raise): an X11 client sent
+    /// `_NET_ACTIVE_WINDOW` requesting that a window be raised and
+    /// focused. The compositor should honour this as a legitimate
+    /// activation from XWayland apps (Chrome, Electron) that cannot
+    /// use xdg-activation-v1 tokens for cross-process URL-scheme
+    /// launches. Default implementation does nothing.
+    fn activate_request(&mut self, _xwm: XwmId, _window: X11Surface) {
+    }
+
     /// WM has lost connection to X server
     fn disconnected(&mut self, _xwm: XwmId) {}
 }
@@ -2317,6 +2326,17 @@ where
                             8 => state.move_request(xwm_id, surface, data[3]),
                             _ => {} // ignore keyboard moves/resizes for now
                         }
+                    }
+                }
+                // BL9657 (compositor/activation-raise): dispatch _NET_ACTIVE_WINDOW
+                // to the compositor so XWayland apps (Chrome, Electron) can raise
+                // and focus their windows via the standard EWMH protocol. Without
+                // this, URL-scheme activations (claude://) from XWayland browsers
+                // are silently ignored and the target window stays in the background.
+                x if x == xwm.atoms._NET_ACTIVE_WINDOW => {
+                    if let Some(surface) = xwm.windows.iter().find(|w| w.window_id() == msg.window).cloned() {
+                        drop(_guard);
+                        state.activate_request(xwm_id, surface);
                     }
                 }
                 x => {

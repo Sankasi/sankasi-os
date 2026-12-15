@@ -31,6 +31,8 @@ wayland = [
 ]
 
 [dependencies]
+# BL9785: Airplane Mode for the airplane hotkey (rfkill, the same memory of radios the bar and Settings use)
+sankasi-network = { path = "../crates/sankasi-network" }
 sankasi-env = { path = "../crates/sankasi-env" }
 # SC6: the X resource Xft.dpi written on Xwayland's root window (wayland_socket::set_x11_xft_dpi)
 x11rb = "0.13"

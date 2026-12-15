@@ -65,7 +65,7 @@ pub fn describe_live(e: &Element, signal: Option<u8>) -> Option<(Role, String)> 
             Some((Role::Button, format!("Wi-Fi, Connected to {ssid}{strength}")))
         }
         // BL3323: announce as "<N>% battery, <time> estimated"; omit time when empty or >24 h.
-        Element::Power { battery: true, charging: _, percent, time } => {
+        Element::Power { battery: true, charging: _, percent, time, ac_online: _ } => {
             let mut s = format!("{percent}% battery");
             if !time.is_empty() && !over_24h(time) {
                 s.push_str(&format!(", {time} estimated"));
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(describe_live(&wifi(true, "Cafe"), None).unwrap().1, "Wi-Fi, Connected to Cafe", "no signal known: no invented strength");
         // not on a Wi-Fi network: what the bar already said (BL2141)
         assert_eq!(describe_live(&wifi(false, ""), Some(50)), describe(&wifi(false, "")));
-        let power = |charging: bool, percent: u8, time: &str| Element::Power { battery: true, charging, percent, time: time.into() };
+        let power = |charging: bool, percent: u8, time: &str| Element::Power { battery: true, charging, percent, time: time.into(), ac_online: false };
         // BL3323: announcement is "<N>% battery, <time> estimated"; charging/discharging omitted from main label.
         assert_eq!(describe_live(&power(true, 87, "1h 30m"), None).unwrap().1, "87% battery, 1h 30m estimated");
         assert_eq!(describe_live(&power(false, 63, "2h 14m"), None).unwrap().1, "63% battery, 2h 14m estimated");
@@ -696,7 +696,7 @@ mod tests {
         assert_eq!(describe_live(&power(true, 90, "25h 0m"), None).unwrap().1, "90% battery");
         assert_eq!(describe_live(&power(false, 40, "24h 0m"), None).unwrap().1, "40% battery");
         assert_eq!(describe_live(&power(false, 40, "23h 59m"), None).unwrap().1, "40% battery, 23h 59m estimated");
-        assert_eq!(describe_live(&Element::Power { battery: false, charging: false, percent: 0, time: String::new() }, None), describe(&Element::Power { battery: false, charging: false, percent: 0, time: String::new() }));
+        assert_eq!(describe_live(&Element::Power { battery: false, charging: false, percent: 0, time: String::new(), ac_online: false }, None), describe(&Element::Power { battery: false, charging: false, percent: 0, time: String::new(), ac_online: false }));
         // the volume button keeps the name that already carries its live level
         assert_eq!(describe_live(&Element::Volume { level: 40, muted: false }, None).unwrap().1, "Volume: 40%");
         assert_eq!(describe_live(&Element::Volume { level: 40, muted: true }, None).unwrap().1, "Volume: muted");

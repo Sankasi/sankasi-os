@@ -92,30 +92,12 @@ pub fn saved_location() -> Option<PathBuf> {
     config_value("save_location")?.as_str().map(PathBuf::from).filter(|p| p.is_dir())
 }
 
-pub fn run() {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Camera - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-camera".into() }, (480, 360), (0, 0)) {
-        Ok(w) => w,
-        Err(e) => {
-            eprintln!("sankasi-camera: no window: {e}");
-            std::process::exit(1);
-        }
-    };
-    let mut ui = CameraUi::new(home().join("Pictures"), home().join("Videos"));
-    // BL3711: `--avatar-crop OUT` (Settings > Users > Take a photo): one photo, cropped square into OUT, no copy left in Pictures
-    let mut avatar = false;
-    if let Some(out) = avatar_out_arg(std::env::args().collect()) {
-        ui.avatar_out = Some(std::path::PathBuf::from(out));
-        ui.pictures = std::env::temp_dir().join(format!("sankasi-avatar-{}", std::process::id()));
-        avatar = true;
-    }
-    ui.sound.set_enabled(capture_sound_enabled());
-    if let Some(p) = saved_location() {
-        ui.videos = p.clone();
-        ui.pictures = p;
-    }
-    let (reply_tx, reply_rx) = mpsc::channel::<Reply>();
-    // ask for the permission and open the camera off the window thread (the first use may show the system's prompt)
-    let (tx, rx) = mpsc::channel::<Opened>();
+/// BL9753: ask the permission broker and open the first camera off the window
+/// thread, sending the result back to the event loop. Shared by the initial
+/// open, the focus-regain re-check (BL9665) and the Check Again action (BL9753),
+/// so granting access in Settings then pressing Check Again replaces the denied
+/// card with the live preview without restarting the app.
+fn spawn_open(tx: mpsc::Sender<Opened>) {
     std::thread::spawn(move || {
         let r = match permission::ask() {
             Answer::Denied => Opened::Denied,
@@ -142,6 +124,36 @@ pub fn run() {
         };
         let _ = tx.send(r);
     });
+}
+
+pub fn run() {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Camera - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-camera".into() }, (480, 360), (0, 0)) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("sankasi-camera: no window: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut ui = CameraUi::new(home().join("Pictures"), home().join("Videos"));
+    // BL3711: `--avatar-crop OUT` (Settings > Users > Take a photo): one photo, cropped square into OUT, no copy left in Pictures
+    let mut avatar = false;
+    if let Some(out) = avatar_out_arg(std::env::args().collect()) {
+        ui.avatar_out = Some(std::path::PathBuf::from(out));
+        ui.pictures = std::env::temp_dir().join(format!("sankasi-avatar-{}", std::process::id()));
+        avatar = true;
+    }
+    ui.sound.set_enabled(capture_sound_enabled());
+    if let Some(p) = saved_location() {
+        ui.videos = p.clone();
+        ui.pictures = p;
+    }
+    let (reply_tx, reply_rx) = mpsc::channel::<Reply>();
+    // ask for the permission and open the camera off the window thread (the first use may show the system's prompt)
+    let (tx, rx) = mpsc::channel::<Opened>();
+    // BL9665: clone tx before the initial spawn so the focus-regain
+    // re-check path can also send Opened results back to the event loop.
+    let tx_focus = tx.clone();
+    spawn_open(tx);
     #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut theme = sankasi_ui::theme::current_theme();
     let mut scale = window.scale_f();
@@ -197,8 +209,20 @@ pub fn run() {
         if std::mem::take(&mut ui.requests.shutter_sound) {
             sankasi_sound::play_alert("camera-shutter");
         }
+        // BL9665 (pc5audit/camera-permission-recovery): deep-link Open Settings
+        // to the Camera permission row in Privacy & Security, not just the pane.
         if std::mem::take(&mut ui.requests.open_settings) {
-            let _ = std::process::Command::new("sankasi-settings").args(["--panel", "Privacy & Security"]).spawn();
+            let _ = std::process::Command::new("sankasi-settings")
+                .args(["--panel", "Privacy & Security", "--highlight", "Camera"])
+                .spawn();
+        }
+        // BL9753 (pc5audit/camera-recovery-controls): Check Again re-asks the
+        // permission broker and reopens the camera through the same path as the
+        // initial open and the focus-regain re-check, so granting access in
+        // Settings then pressing Check Again goes live without restarting.
+        if std::mem::take(&mut ui.requests.check_again) {
+            ui.access = Access::Checking;
+            spawn_open(tx_focus.clone());
         }
         if let Some((path, r)) = ui.requests.open_viewer.take() {
             let _ = std::process::Command::new("sankasi-image-viewer").arg(&path).arg("--origin").arg(format!("{},{},{},{}", r.0, r.1, r.2, r.3)).spawn();
@@ -258,6 +282,18 @@ pub fn run() {
                     ui.key(*keycode, modifiers.shift);
                 }
                 _ => {}
+            }
+        }
+        // BL9665 (pc5audit/camera-permission-recovery): when the window
+        // regains focus while access is denied or the camera was in use,
+        // re-ask permission and try to open the camera again so the user
+        // does not have to restart the app after granting permission in
+        // Settings. Focus change is polled via take_focus_change() since
+        // there is no WindowEvent::Focus variant.
+        if let Some(true) = window.take_focus_change() {
+            if matches!(ui.access, Access::Denied | Access::InUse) && ui.camera.is_none() {
+                ui.access = Access::Checking;
+                spawn_open(tx_focus.clone());
             }
         }
         if window.is_closed() {
@@ -358,5 +394,61 @@ mod bl5166_tests {
         assert_eq!(card_w, lw - 24, "BL5166: camera card width must leave 12 px gutters");
         assert_eq!(card_h, lh - 24, "BL5166: camera card height must leave 12 px gutters");
         assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_CARD, 4, "BL5166: MATERIAL_CARD must be 4");
+    }
+}
+
+#[cfg(test)]
+mod bl9665_tests {
+    /// BL9665 (pc5audit/camera-permission-recovery): the shipped run() wires
+    /// both the Open Settings deep-link to Camera permission and the
+    /// focus-regain permission re-check path. A source scan confirms the
+    /// real event loop calls take_focus_change(), checks for Denied|InUse
+    /// access states, spawns a re-ask thread via tx_focus, and passes
+    /// --highlight Camera to sankasi-settings.
+    #[test]
+    fn bl9665_open_settings_deep_links_to_camera_permission_and_focus_regain_rechecks() {
+        let src = include_str!("app.rs");
+        // Open Settings deep-links to Camera permission row
+        assert!(src.contains("--highlight"), "BL9665: Open Settings must pass --highlight argument");
+        assert!(src.contains("\"Camera\""), "BL9665: Open Settings must highlight the Camera row");
+        assert!(src.contains("Privacy & Security"), "BL9665: Open Settings must target Privacy & Security pane");
+        // Focus-regain re-check path is wired in the event loop
+        assert!(src.contains("take_focus_change"), "BL9665: event loop must poll take_focus_change() for focus regain");
+        assert!(src.contains("Access::Denied | Access::InUse"), "BL9665: re-check must gate on Denied or InUse state");
+        assert!(src.contains("tx_focus"), "BL9665: re-check must use tx_focus clone to send Opened results");
+        assert!(src.contains("Access::Checking"), "BL9665: re-check must set Checking state before spawning");
+        // Distinguish denial from missing hardware (pre-existing but verified)
+        assert!(src.contains("Access::NoCamera"), "BL9665: must distinguish NoCamera from Denied");
+        assert!(src.contains("Opened::Denied"), "BL9665: must handle Denied separately from None");
+    }
+}
+
+#[cfg(test)]
+mod bl9753_tests {
+    /// BL9753 (pc5audit/camera-recovery-controls): the shipped run() event loop
+    /// consumes the Check Again request, drops the denied card into the Checking
+    /// state and re-opens the camera through the same `spawn_open` helper the
+    /// initial open and the focus-regain re-check use. A source scan confirms the
+    /// button is wired into the real loop (not a stand-alone or dead-code path)
+    /// and that granting access then checking again re-asks the permission broker.
+    #[test]
+    fn bl9753_check_again_is_wired_into_the_event_loop_via_the_shared_open_path() {
+        let src = include_str!("app.rs");
+        // the request the Check Again button raises is consumed by the loop
+        assert!(src.contains("std::mem::take(&mut ui.requests.check_again)"),
+            "BL9753: the event loop must consume requests.check_again");
+        // checking again shows the loading state, then re-opens through the shared helper
+        assert!(src.contains("spawn_open(tx_focus.clone())"),
+            "BL9753: Check Again must re-open via spawn_open on the focus tx clone");
+        // spawn_open is the one shared open path: initial open, Check Again, focus-regain
+        assert!(src.contains("fn spawn_open(tx: mpsc::Sender<Opened>)"),
+            "BL9753: a single shared spawn_open helper must exist");
+        let calls = src.matches("spawn_open(").count();
+        assert!(calls >= 4, "BL9753: spawn_open must be defined once and called by all three paths (initial, check_again, focus-regain), found {calls}");
+        // the shared path really re-asks the broker (so a grant in Settings is honoured)
+        let helper = src.split("fn spawn_open(").nth(1).expect("spawn_open body");
+        assert!(helper.contains("permission::ask()"), "BL9753: spawn_open must re-ask the permission broker");
+        assert!(helper.contains("Answer::Allowed"), "BL9753: spawn_open must open the camera on a grant");
+        assert!(helper.contains("Opened::Camera"), "BL9753: a grant with a camera must send Opened::Camera (the live preview)");
     }
 }

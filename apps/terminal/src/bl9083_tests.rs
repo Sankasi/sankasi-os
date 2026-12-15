@@ -124,12 +124,14 @@ fn bl9225_active_indicator_is_white_underline_full_width() {
     let fn_end = after.find("\nfn ").or_else(|| after.find("\npub "))
         .map(|i| fn_start + i).unwrap_or(src.len());
     let body = &src[fn_start..fn_end];
-    // BL9354: must use accent underline via fill_rect_alpha with ink.accent
-    assert!(body.contains("fill_rect_alpha") && body.contains("ink.accent"),
-        "BL9354: active indicator must be accent underline via fill_rect_alpha");
-    // Must span full tab_w (not inset)
-    assert!(body.contains("tab_w, 2, ink.accent"),
-        "BL9354: accent underline must span full tab_w at 2px height");
+    // BL9764 supersedes BL9354's full-width underline: the active indicator is the
+    // inset 2 px accent bar (BL5292) drawn on the strip, consistent across tabs.
+    let src_all = include_str!("titlerow.rs");
+    assert!(src_all.contains("bar_w, 2, ink.accent"),
+        "BL9764: active indicator is the inset 2 px accent bar");
+    assert!(src_all.contains("bar_inset"),
+        "BL9764: the accent bar is inset inside the capsule, never past its rounded ends");
+    let _ = body;
 }
 
 /// BL9225 (fixes VERIFY FAIL): inactive tabs use text_secondary_on_glass
@@ -178,12 +180,13 @@ fn bl9390_active_tab_is_white_glass_capsule_with_dark_text() {
     let fn_end = after.find("\nfn ").or_else(|| after.find("\npub "))
         .map(|i| fn_start + i).unwrap_or(src.len());
     let body = &src[fn_start..fn_end];
-    // Active tab uses white fill [255,255,255] at full opacity
-    assert!(body.contains("[255, 255, 255], 1.0"),
-        "BL9390: active tab must use white fill at full opacity");
-    // Active tab text uses dark ink [26,29,35] on white capsule
-    assert!(body.contains("[26, 29, 35]"),
-        "BL9390: active tab text must use dark ink [26,29,35]");
+    // BL9549/BL9764 supersede the opaque white capsule: the active tab overlays the
+    // chrome texture at 0.18 alpha (frosted, not a pale island) and the text adapts
+    // to the transmitted backdrop instead of assuming a white ground.
+    assert!(body.contains("[255, 255, 255], 0.18"),
+        "BL9764: active tab is a frosted 0.18 white overlay, not an opaque capsule");
+    assert!(!body.contains("[255, 255, 255], 1.0"),
+        "BL9764: no opaque white tab fill on the frosted strip");
     // No accent underline indicator remains
     assert!(!body.contains("accent.*underline") && !body.contains("fill_rect_alpha.*accent"),
         "BL9390: must not draw accent underline indicator");
@@ -195,6 +198,8 @@ fn bl9390_active_tab_is_white_glass_capsule_with_dark_text() {
         "BL9390: TAB_RADIUS must be 18 (height/2 for pill shape)");
     assert!(tabs_src.contains("pub const MIN_TAB_W: u32 = 120;"),
         "BL9390: MIN_TAB_W must be ≥ 80 px (actual: 120)");
-    assert!(tabs_src.contains("const NEW_TAB_GAP: u32 = 4;"),
-        "BL9390: tab gutter must be 4 px");
+    // BL9764 supersedes the 4 px gutter: the new-tab gap clears the Find button
+    // (FIND_BTN + STRIP_BTN_GAP) so the two actions never overlap.
+    assert!(tabs_src.contains("const NEW_TAB_GAP: u32 = FIND_BTN + STRIP_BTN_GAP;"),
+        "BL9764: new-tab gap clears the Find button");
 }

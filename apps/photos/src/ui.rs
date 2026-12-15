@@ -87,6 +87,10 @@ pub const SIDEBAR_W: i32 = 240;
 pub const SIDE_PAD_X: i32 = 16;
 pub const SIDE_PAD_TOP: i32 = 12;
 pub const ROW_H: i32 = 36;
+/// BL9761 (pc5audit/photos-sidebar-actions): taller sidebar rows (was the shared
+/// 36 px ROW_H) so the labels are not cramped and each place/album is an easy
+/// target. The share sheet keeps ROW_H.
+pub const SIDEBAR_ROW_H: i32 = 40;
 /// space between the sidebar's edge and the grid, and between the grid and the window's edge (space.4)
 pub const GRID_PAD: i32 = 16;
 
@@ -222,6 +226,8 @@ pub struct PhotosUi {
     /// where a Shift+click range starts
     pub anchor: Option<usize>,
     name_font: FontCache,
+    /// BL9761: sidebar place/album labels at 14 px medium (was 13 px body) for legibility.
+    sidebar_font: FontCache,
     fade_pending: bool,
     fade: Option<Fade>,
     pub lib: PhotoLibrary,
@@ -308,6 +314,7 @@ impl PhotosUi {
             edited: HashSet::new(),
             anchor: None,
             name_font: FontCache::with_weight(13.0, 500),
+            sidebar_font: FontCache::with_weight(14.0, 500),
             fade_pending: false,
             fade: None,
             lib: PhotoLibrary::new(),
@@ -364,12 +371,12 @@ impl PhotosUi {
         let mut y = SIDE_PAD_TOP;
         let w = SIDEBAR_W - 2 * SIDE_PAD_X;
         for s in Section::ALL {
-            out.push((Row::Place(s), (SIDE_PAD_X, y, w, ROW_H)));
-            y += ROW_H;
+            out.push((Row::Place(s), (SIDE_PAD_X, y, w, SIDEBAR_ROW_H)));
+            y += SIDEBAR_ROW_H;
             if s == Section::Albums {
                 for a in self.sorted_albums() {
-                    out.push((Row::Album(a.id), (SIDE_PAD_X, y, w, ROW_H)));
-                    y += ROW_H;
+                    out.push((Row::Album(a.id), (SIDE_PAD_X, y, w, SIDEBAR_ROW_H)));
+                    y += SIDEBAR_ROW_H;
                 }
             }
         }
@@ -765,6 +772,17 @@ impl PhotosUi {
         // transmits through the thumbnail grid area.
         let canvas_bg = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), theme);
         fill(buf, (0, 0, w, h), canvas_bg);
+        // BL5262: thumbnail grid area as frosted card (radius 12 px) with 8 px gutter
+        // from sidebar and window edges. Thumbnails render on clear glass within the card.
+        let grid_card_x = SIDEBAR_W + 8;
+        let grid_card_y = 8;
+        let grid_card_w = (w - grid_card_x - 8).max(1) as u32;
+        let grid_card_h = (h - grid_card_y - 8).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, grid_card_x, grid_card_y, grid_card_w, grid_card_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, grid_card_x, grid_card_y, grid_card_w, grid_card_h, 12, rim_colour, 0.10);
         let mut content = vec![];
         let grid = self.section == Section::Library || (self.section == Section::Albums && self.active_album.is_some()) || matches!(self.section, Section::Favourites | Section::Deleted | Section::Imports);
         if self.albums_view() {
@@ -852,17 +870,22 @@ impl PhotosUi {
     }
 
     fn draw_sidebar(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, h: i32, items: &mut Vec<FocusItem>) {
-        // BL4939 (ux/glass-window-media-apps): on the window's Liquid Glass material the sidebar is
-        // the shared sidebar backing over the acrylic with a rim light along its edge
-        // (liquid-glass.md); the opaque path keeps the surface fill.
-        if sankasi_toolkit::window_focus::glass_key().is_some() {
-            let side = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR).unwrap_or(tok(theme, "surface"));
-            fill(buf, (0, 0, SIDEBAR_W, h), side);
-            sankasi_toolkit::glass::rim_light(buf, 0, 0, SIDEBAR_W, h, 0.0, 0.35);
-        } else {
-            fill(buf, (0, 0, SIDEBAR_W, h), tok(theme, "surface"));
+        // BL5444 (astra28/photos-grid-card): sidebar rendered as individual frosted card
+        // per card-glass.md §3.2 — radius 12 px, 8 px gutter from window edges and grid card.
+        // Replaces the previous flat surface fill / liquid-glass backing with a proper
+        // frosted glass card: translucent tint, uniform rim highlight, and soft shadow.
+        {
+            let sx = 8_i32;
+            let sy = 8_i32;
+            let sw = (SIDEBAR_W - 8) as u32;
+            let sh = (h - 16) as u32;
+            let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+            let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+            sankasi_toolkit::glass::blend_rounded(buf, sx, sy, sw, sh, 12, tint, tint_alpha);
+            let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+            sankasi_toolkit::glass::uniform_rim(buf, sx, sy, sw, sh, 12, rim_colour, 0.10);
         }
-        buf.fill_rect_alpha(SIDEBAR_W - 1, 0, 1, h as u32, tok(theme, "divider"), (0.4f32 * 255.0).round() as u8);
+        // BL5444: divider removed — the frosted card's rim provides visual separation.
         let active_fill = theme.token("surface_active").unwrap_or_else(|| tok(theme, "selected"));
         for (row, r) in self.side_rows() {
             match row {
@@ -878,17 +901,18 @@ impl PhotosUi {
                     }
                     let ic = if active { tok(theme, "text_primary") } else { tok(theme, "text_secondary") };
                     self.glyphs.draw(buf, s.icon(), 18, r.0 + 10, r.1 + (r.3 - 18) / 2, ic);
-                    text_row(buf, &mut fonts.body, r.0 + 10 + 18 + 10, r.1, r.3, s.label(), tok(theme, "text_primary"));
+                    text_row(buf, &mut self.sidebar_font, r.0 + 10 + 18 + 10, r.1, r.3, s.label(), tok(theme, "text_primary"));
                     self.reg(items, r, s.id(), s.label(), FRole::ListItem, 10.0);
                     if s == Section::Albums {
                         // the New Album control: a trailing + on the section's row, 28 x 28
                         let b = new_album_rect(r);
                         let k = self.hover_alpha("side:newalbum");
                         if k > 0.0 {
-                            rrect_a(buf, b, 6.0, tok(theme, "hover"), k);
+                            // BL9761: a clear rounded hover capsule over the whole 32 px target.
+                            rrect_a(buf, b, 8.0, tok(theme, "hover"), k);
                         }
                         let ink = mix(tok(theme, "text_secondary"), tok(theme, "text_primary"), k);
-                        self.glyphs.draw(buf, "add", 18, b.0 + (b.2 - 18) / 2, b.1 + (b.3 - 18) / 2, ink);
+                        self.glyphs.draw(buf, "add", 16, b.0 + (b.2 - 16) / 2, b.1 + (b.3 - 16) / 2, ink);
                         self.reg(items, b, "side:newalbum", "New album", FRole::Button, 6.0);
                     }
                 }
@@ -916,8 +940,8 @@ impl PhotosUi {
                             self.hits.add(f, hid);
                         }
                         _ => {
-                            let shown = fit(&fonts.body, &a.name, r.2 - (lx - r.0) - 8);
-                            text_row(buf, &mut fonts.body, lx, r.1, r.3, &shown, tok(theme, "text_primary"));
+                            let shown = fit(&self.sidebar_font, &a.name, r.2 - (lx - r.0) - 8);
+                            text_row(buf, &mut self.sidebar_font, lx, r.1, r.3, &shown, tok(theme, "text_primary"));
                             self.reg(items, r, &hid, &a.name, FRole::ListItem, 10.0);
                         }
                     }
@@ -1153,9 +1177,18 @@ impl PhotosUi {
             text_row(buf, &mut fonts.title3, l.x0, top, HEADER_H, &heading, tok(theme, "text_primary"));
             for i in s.start..s.end {
                 let k = i - s.start;
-                let r = (l.x0 + (k % l.cols) as i32 * step, ty + (k / l.cols) as i32 * step_y - self.vscroll, l.tile, l.tile);
+                let mut r = (l.x0 + (k % l.cols) as i32 * step, ty + (k / l.cols) as i32 * step_y - self.vscroll, l.tile, l.tile);
                 if r.1 + r.3 < 0 || r.1 > h || r.0 + r.2 > w {
                     continue;
+                }
+                // BL5548 (astra29/photos-grid-glass): a selected tile gets the card-glass §5.1
+                // selected state — a subtle 1.005× scale about the tile centre and a rim alpha
+                // boost to 0.16, drawn after the blit below.
+                let sel = self.lib.photos[i].selected;
+                if sel {
+                    let gx = (r.2 as f32 * 0.005) as i32;
+                    let gy = (r.3 as f32 * 0.005) as i32;
+                    r = (r.0 - gx / 2, r.1 - gy / 2, r.2 + gx, r.3 + gy);
                 }
                 // what is inside the window is decoded now (no pop-in), what is ahead of it by `tick`
                 self.load_thumb(i, px);
@@ -1175,9 +1208,11 @@ impl PhotosUi {
                     buf.aa_fill_circle(bx + 8, by + 8, 8, tok(theme, "accent"));
                     self.glyphs.draw(buf, "pen", 10, bx + 3, by + 3, tok(theme, "accent_fg"));
                 }
-                if self.lib.photos[i].selected {
-                    // the chosen look: a 2 px accent border on the tile's edge, and the checkmark
+                if sel {
+                    // the chosen look: a 2 px accent border on the tile's edge, the card-glass
+                    // §5.1 rim alpha boost to 0.16, and the checkmark
                     let a = tok(theme, "accent");
+                    sankasi_toolkit::glass::uniform_rim(buf, r.0, r.1, r.2 as u32, r.3 as u32, TILE_RADIUS as u32, a, 0.16);
                     fill(buf, (r.0, r.1, r.2, 2), a);
                     fill(buf, (r.0, r.1 + r.3 - 2, r.2, 2), a);
                     fill(buf, (r.0, r.1, 2, r.3), a);

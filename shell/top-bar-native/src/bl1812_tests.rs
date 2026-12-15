@@ -180,35 +180,38 @@ fn bl2595_the_search_field_end_is_a_half_circle_of_radius_16_on_every_row() {
 /// and rim highlight, not flat matte blocks. The active state shows a white
 /// wash over the capsule (macOS Tahoe style).
 #[test]
-fn bl5179_status_buttons_are_glass_capsules_with_rim_highlight() {
+fn bl9792_status_buttons_flat_at_rest_wash_on_hover_and_active_disc() {
     use super::paint_status_button;
     use sankasi_ui::theme::Theme;
     use tiny_skia::Pixmap;
 
     let theme = Theme::dark();
     let scale = 1.0_f32;
-    let (bw, bh) = (64u32, 64u32);
-    let mut pm = Pixmap::new(bw, bh).unwrap();
-    // Fill with a dark background so glass blending is visible.
-    for p in pm.pixels_mut() {
-        *p = tiny_skia::PremultipliedColorU8::from_rgba(20, 20, 24, 255).unwrap();
-    }
-    // Draw an inactive status button at (8, 8) size 32x32.
-    paint_status_button(&theme, false, &mut pm, 8.0, 8.0, 32.0, 32.0, "volume-high-symbolic", "audio-volume-high-symbolic", scale, 0.0, None);
-
-    // Sample centre pixel of the button — must differ from background (glass fill applied).
-    let centre = pm.pixel(24, 24).unwrap();
     let bg = tiny_skia::PremultipliedColorU8::from_rgba(20, 20, 24, 255).unwrap();
-    assert_ne!(centre, bg, "BL5179: button centre must have glass fill, not bare background");
-
-    // Sample left-edge pixel inside the button (away from the icon) — rim
-    // highlight makes it brighter than the bare background, proving the
-    // glass capsule and rim are rendered. The centre may be brighter due
-    // to the icon glyph, so we compare rim against background instead.
-    let rim = pm.pixel(10, 24).unwrap();
-    let rim_lum = rim.red() as u32 + rim.green() as u32 + rim.blue() as u32;
-    let bg_lum = bg.red() as u32 + bg.green() as u32 + bg.blue() as u32;
-    assert!(rim_lum > bg_lum, "BL5179: rim pixel must be brighter than background ({rim_lum} vs {bg_lum})");
+    let render = |hover: f64, active: bool| {
+        let mut pm = Pixmap::new(64, 64).unwrap();
+        for p in pm.pixels_mut() {
+            *p = bg;
+        }
+        paint_status_button(&theme, active, &mut pm, 8.0, 8.0, 32.0, 32.0, "volume-high-symbolic", "audio-volume-high-symbolic", scale, hover, None);
+        pm
+    };
+    // BL9792 (over BL5179): at rest the island is flat — a sample inside the slot
+    // but away from the glyph is bare backdrop, no capsule and no rim.
+    let rest = render(0.0, false);
+    assert_eq!(rest.pixel(10, 24).unwrap(), bg, "BL9792: no rest capsule/rim behind tray glyphs");
+    // hover paints a wash over the slot
+    let hover = render(1.0, false);
+    assert_ne!(hover.pixel(10, 24).unwrap(), bg, "BL9792: hover wash is present");
+    assert_ne!(hover.data(), rest.data(), "hover differs from rest");
+    // active/open keeps its disc behind the glyph (the network painter takes active)
+    let mut active = Pixmap::new(64, 64).unwrap();
+    for p in active.pixels_mut() {
+        *p = bg;
+    }
+    super::paint_network_button(&theme, false, &mut active, 8.0, 8.0, 32.0, 32.0, "wifi", "wifi", None, scale, 0.0, true);
+    assert_ne!(active.pixel(10, 24).unwrap(), bg, "BL9792: active disc is present");
+    assert_ne!(active.data(), hover.data(), "active disc differs from hover wash");
 }
 
 /// BL5210 (astra27/topbar-rim-light): the status button rim is a 1 px inner

@@ -12,7 +12,7 @@ fn bl2979_app_menu_present_when_model_has_content() {
     let mut l = BarLayout::new();
     l.has_app_menu = true;
     l.compute(1920.0, 28.0, &[], "Files", &measure, 0, "us", &["us".to_string()], crate::bar::ClockFormat::TwentyFour);
-    let has_app_menu_elem = l.elements.iter().any(|(e, _, _, _)| matches!(e, Element::AppMenu));
+    let has_app_menu_elem = l.elements.iter().any(|(e, _, _, _)| matches!(e, Element::MenuBarTitles { .. }));
     assert!(has_app_menu_elem, "BL2979: AppMenu must be present when has_app_menu is true");
 }
 
@@ -23,7 +23,7 @@ fn bl3907_app_menu_always_present_even_when_disabled() {
     let mut l = BarLayout::new();
     l.has_app_menu = false;
     l.compute(1920.0, 28.0, &[], "Files", &measure, 0, "us", &["us".to_string()], crate::bar::ClockFormat::TwentyFour);
-    let has_app_menu_elem = l.elements.iter().any(|(e, _, _, _)| matches!(e, Element::AppMenu));
+    let has_app_menu_elem = l.elements.iter().any(|(e, _, _, _)| matches!(e, Element::MenuBarTitles { .. }));
     assert!(has_app_menu_elem, "BL3907: AppMenu slot must always be present (disabled at 50% opacity)");
 }
 
@@ -68,19 +68,19 @@ fn bl3907_app_menu_slot_persists_across_toggle() {
     // Frame 1: menu enabled.
     l.has_app_menu = true;
     l.compute(1920.0, 28.0, &[], "Files", &measure, 0, "us", &["us".to_string()], crate::bar::ClockFormat::TwentyFour);
-    let count_enabled = l.elements.iter().filter(|(e, _, _, _)| matches!(e, Element::AppMenu)).count();
+    let count_enabled = l.elements.iter().filter(|(e, _, _, _)| matches!(e, Element::MenuBarTitles { .. })).count();
     assert_eq!(count_enabled, 1, "BL3907: exactly one AppMenu when enabled");
 
     // Frame 2: menu disabled — slot still present (drawn at 50% opacity).
     l.has_app_menu = false;
     l.compute(1920.0, 28.0, &[], "Files", &measure, 0, "us", &["us".to_string()], crate::bar::ClockFormat::TwentyFour);
-    let count_disabled = l.elements.iter().filter(|(e, _, _, _)| matches!(e, Element::AppMenu)).count();
+    let count_disabled = l.elements.iter().filter(|(e, _, _, _)| matches!(e, Element::MenuBarTitles { .. })).count();
     assert_eq!(count_disabled, 1, "BL3907: AppMenu slot must persist when disabled");
 
     // Frame 3: menu re-enabled — still exactly one slot.
     l.has_app_menu = true;
     l.compute(1920.0, 28.0, &[], "Files", &measure, 0, "us", &["us".to_string()], crate::bar::ClockFormat::TwentyFour);
-    let count_again = l.elements.iter().filter(|(e, _, _, _)| matches!(e, Element::AppMenu)).count();
+    let count_again = l.elements.iter().filter(|(e, _, _, _)| matches!(e, Element::MenuBarTitles { .. })).count();
     assert_eq!(count_again, 1, "BL3907: AppMenu slot count stable across toggles");
 }
 

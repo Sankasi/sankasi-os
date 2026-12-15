@@ -1,0 +1,7 @@
+# BL9768: ASUS ROG Flow Z13 GZ302EA - use the gain-capped internal-mic profile set
+# for the Realtek ALC294 HDA card (PCI 1022:15e3, subsystem 1043:1fb3).
+SUBSYSTEM!="sound", GOTO="sankasi_gz302_end"
+ACTION!="change", GOTO="sankasi_gz302_end"
+KERNEL!="card*", GOTO="sankasi_gz302_end"
+SUBSYSTEMS=="pci", ATTRS{vendor}=="0x1022", ATTRS{subsystem_vendor}=="0x1043", ATTRS{subsystem_device}=="0x1fb3", ATTRS{class}=="0x040300", ENV{ACP_PROFILE_SET}="sankasi-gz302.conf", ENV{PULSE_PROFILE_SET}="sankasi-gz302.conf"
+LABEL="sankasi_gz302_end"

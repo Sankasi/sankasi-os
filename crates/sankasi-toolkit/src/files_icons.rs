@@ -65,7 +65,8 @@ const DESKTOP_24: &str = FOLDER_24;
 const DOCUMENTS_24: &str = FOLDER_24;
 const DOWNLOADS_24: &str = FOLDER_24;
 const MUSIC_24: &str = FOLDER_24;
-const PICTURES_24: &str = FOLDER_24;
+// BL9755: "image" must read as an image (framed picture: sun + mountains), not a folder.
+const PICTURES_24: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4.5h16a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V6A1.5 1.5 0 0 1 4 4.5Zm1.5 2v11h13v-11Z"/><circle cx="9" cy="9" r="1.5" fill="currentColor"/><path fill="currentColor" d="M4.5 17l4.2-4.8a1 1 0 0 1 1.5 0l2.3 2.6 1.5-1.7a1 1 0 0 1 1.5 0l4 4.2v1.2h-15Z"/></svg>"#;
 const VIDEOS_24: &str = FOLDER_24;
 
 const TRASH_24: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 7H18L17 20C16.8954 20.5523 16.4103 21 15.8478 21H8.15217C7.58972 21 7.10457 20.5523 7 20L6 7ZM4 7H20M9 7V4C9 3.44772 9.44772 3 10 3H14C14.5523 3 15 3.44772 15 4V7M10 11V17M14 11V17"/></svg>"#;
@@ -129,7 +130,7 @@ const DESKTOP_64: &str = FOLDER_64;
 const DOCUMENTS_64: &str = FOLDER_64;
 const DOWNLOADS_64: &str = FOLDER_64;
 const MUSIC_64: &str = FOLDER_64;
-const PICTURES_64: &str = FOLDER_64;
+const PICTURES_64: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="currentColor" d="M12 10h40a4 4 0 0 1 4 4v36a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4Zm4 8v28h32V18Z"/><circle cx="25" cy="25" r="4" fill="currentColor"/><path fill="currentColor" d="M12.5 51l11-13a2.5 2.5 0 0 1 3.8 0l6 7 3.8-4.5a2.5 2.5 0 0 1 3.8 0L53 52.8V54H12.5Z"/></svg>"#;
 const VIDEOS_64: &str = FOLDER_64;
 
 const TRASH_64: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M16 18H48L45.5 52C45.2239 54.7614 42.8969 57 40.1217 57H23.8783C21.1031 57 18.7761 54.7614 18.5 52L16 18ZM10 18H54M24 18V10C24 8.89543 24.8954 8 26 8H38C39.1046 8 40 8.89543 40 10V18M26 28V47M38 28V47M32 28V47"/></svg>"#;
@@ -163,23 +164,29 @@ mod tests {
     #[test]
     fn bl5285_all_folder_icons_share_geometry_at_24() {
         let folders = ["folder", "home", "desktop", "folder-documents",
-                       "download", "music", "image", "video"];
+                       "download", "music", "video"];
         let base = svg_24("folder").unwrap();
         for name in &folders {
             assert_eq!(svg_24(name), Some(base),
                 "BL5285: {} must share folder geometry at 24px", name);
         }
+        // BL9755: "image" has its own picture glyph (sun + mountains), not folder geometry.
+        assert_ne!(svg_24("image"), Some(base),
+            "BL9755: image must not render as a folder at 24px");
     }
 
     #[test]
     fn bl5285_all_folder_icons_share_geometry_at_64() {
         let folders = ["folder", "home", "desktop", "folder-documents",
-                       "download", "music", "image", "video"];
+                       "download", "music", "video"];
         let base = svg_64("folder").unwrap();
         for name in &folders {
             assert_eq!(svg_64(name), Some(base),
                 "BL5285: {} must share folder geometry at 64px", name);
         }
+        // BL9755: "image" has its own picture glyph (sun + mountains), not folder geometry.
+        assert_ne!(svg_64("image"), Some(base),
+            "BL9755: image must not render as a folder at 64px");
     }
 
     #[test]

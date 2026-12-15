@@ -96,9 +96,10 @@ fn bl1264_real_pty_output_paints_on_the_same_animation_frame() {
     let now = Instant::now();
     render(&tabs,&theme,1.,now);
     tabs.set_active(1);
-    let mut blink = motion::CursorBlink::new(now-Duration::from_millis(490));
+    // BL9810: the cursor's hidden half of the hard blink
+    let mut blink = motion::CursorBlink::new(now-Duration::from_millis(600));
     let opacity = blink.opacity(now,true,false);
-    assert!(opacity>0. && opacity<1.);
+    assert_eq!(opacity, 0.);
     tabs.set_cursor_opacity(opacity);
     let blank = render(&tabs,&theme,1.,now);
     assert!(tabs.active_tab_mut().spawn_program("/bin/sh", &["-c".into(), "printf 'BL1264_IMMEDIATE_OUTPUT\r\n'".into()], "output"));
@@ -165,7 +166,7 @@ fn bl1264_real_cursor_pixels_ease_only_during_edges_and_reduced_motion_is_steady
                 tabs.active_tab_mut().state.feed_bytes(b"VISIBLE");
                 let now = Instant::now();
                 let mut blink = motion::CursorBlink::new(now);
-                assert_eq!(blink.wait_ms(now, true, false),450);
+                assert_eq!(blink.wait_ms(now, true, false),530);
                 tabs.set_cursor_opacity(0.);
                 let no_cursor = render(&tabs,&theme,scale,now);
                 let x = (TerminalState::LEFT_INSET_CELLS as u32 + 7) * 8;
@@ -180,16 +181,15 @@ fn bl1264_real_cursor_pixels_ease_only_during_edges_and_reduced_motion_is_steady
                     let opacity = blink.opacity(at,true,false);
                     tabs.set_cursor_opacity(opacity);
                     let r = render(&tabs,&theme,scale,at);
+                    // BL9810: a hard blink: shown for the first 530 ms, hidden for the next, shown again
                     let expected_alpha = match ms {
-                        0|450|1060 => 1.,
-                        530|980 => 0.,
-                        470|490|510 => 1.-standard((ms-450) as f64/80.) as f32,
-                        _ => standard((ms-980) as f64/80.) as f32,
+                        0..=529 | 1060.. => 1.,
+                        _ => 0.,
                     };
                     let expected = sankasi_toolkit::anim::mix(bg,accent,expected_alpha);
                     let actual = sankasi_toolkit::render::u32_to_rgb(r.pixels()[sample]);
                     assert!((0..3).all(|c| actual[c].abs_diff(expected[c])<=1),
-                        "cursor must render the eased endpoint/coverage at {ms}ms: actual={actual:?} expected={expected:?}");
+                        "cursor must be fully shown or hidden at {ms}ms: actual={actual:?} expected={expected:?}");
                     // A blink never changes already rendered output text or chrome.
                     let text_end = ((tabs::grid_top()+18) as f32*scale).round() as u32;
                     let text_start = (tabs::grid_top() as f32*scale).round() as u32;
@@ -208,7 +208,7 @@ fn bl1264_real_cursor_pixels_ease_only_during_edges_and_reduced_motion_is_steady
                 // Mid-edge input restores a fully visible insertion point at once.
                 blink.reset(now+Duration::from_millis(490));
                 assert_eq!(blink.opacity(now+Duration::from_millis(490),true,false),1.);
-                assert_eq!(blink.wait_ms(now+Duration::from_millis(490),true,false),450);
+                assert_eq!(blink.wait_ms(now+Duration::from_millis(490),true,false),530);
                 let mut reduced=theme.clone();reduced.reduce_motion=true;
                 let mut reference=None;
                 for ms in [500,600,1100,5000] {
@@ -224,7 +224,7 @@ fn bl1264_real_cursor_pixels_ease_only_during_edges_and_reduced_motion_is_steady
                 }
                 // Re-enabling blink starts a fresh visible hold, with no old fade replay.
                 assert_eq!(blink.opacity(now+Duration::from_millis(5001),true,false),1.);
-                assert_eq!(blink.wait_ms(now+Duration::from_millis(5001),true,false),450);
+                assert_eq!(blink.wait_ms(now+Duration::from_millis(5001),true,false),530);
                 let disabled = blink.opacity(now+Duration::from_millis(8000),false,false);
                 assert_eq!(disabled,1.);
                 assert_eq!(blink.wait_ms(now+Duration::from_millis(8000),false,false),-1);

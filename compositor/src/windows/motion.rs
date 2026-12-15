@@ -807,6 +807,36 @@ pub fn snapshot(ws: &WindowState, scale: u32, look: &crate::shell::SsdLook) -> S
     snapshot_opacity(ws, scale, look, 1.0)
 }
 
+/// BL9807: where `snapshot_opacity(ws, scale, ..)` puts the client's pixels (snapshot pixels), and the rows of that place a GPU
+/// copy of the client's buffer may replace: those between the rounded corners, which the snapshot cuts. Only when the
+/// snapshot copies the buffer one to one (a buffer at the snapshot's scale filling the geometry, no destination size);
+/// None otherwise.
+pub fn snapshot_client_place(ws: &WindowState, scale: u32) -> Option<(crate::state::Rect, crate::state::Rect)> {
+    let s = scale.max(1);
+    let cb = ws.client_pixels.as_ref()?;
+    let (gw, gh) = (ws.geometry.width, ws.geometry.height);
+    if cb.width != gw * s || cb.height != gh * s || ws.client_dest.is_some_and(|d| d != (gw, gh)) || gw == 0 || gh == 0 {
+        return None;
+    }
+    let frame = frame_of(ws);
+    let edged = !ws.fullscreen && !crate::ssd::frames_itself(ws) && crate::ssd::window_radius(ws) > 0;
+    let pad = if edged { crate::ssd::border_w() + 1 } else { 0 };
+    let origin = (frame.x - pad as i32, frame.y - pad as i32);
+    let place = crate::state::Rect {
+        x: (ws.geometry.x - origin.0) * s as i32,
+        y: (ws.geometry.y - origin.1) * s as i32,
+        width: gw * s,
+        height: gh * s,
+    };
+    let (top, bottom) = crate::ssd::client_radii(ws);
+    let (top, bottom) = (top * s, bottom * s);
+    if top + bottom >= place.height {
+        return None;
+    }
+    let rows = crate::state::Rect { x: place.x, y: place.y + top as i32, width: place.width, height: place.height - top - bottom };
+    Some((place, rows))
+}
+
 pub fn snapshot_opacity(ws: &WindowState, scale: u32, look: &crate::shell::SsdLook, opacity: f64) -> Snapshot {
     let s = scale.max(1);
     let frame = frame_of(ws);
@@ -824,7 +854,6 @@ pub fn snapshot_opacity(ws: &WindowState, scale: u32, look: &crate::shell::SsdLo
     if let Some(cb) = crate::window_opacity::pixels(ws, opacity) {
         let cb = cb.as_ref();
         // the content as it is (straight alpha), scaled from the client's buffer scale to `s`
-        let b = cb.scale.max(1);
         let ox = (ws.geometry.x - origin.0) as i64 * s as i64;
         let oy = (ws.geometry.y - origin.1) as i64 * s as i64;
         // BL73: when the buffer is smaller than the window geometry (e.g. Firefox
@@ -833,33 +862,23 @@ pub fn snapshot_opacity(ws: &WindowState, scale: u32, look: &crate::shell::SsdLo
         // but derived from the geometry/buffer mismatch so it works without
         // storing viewport state. Normal clients where buffer matches geometry
         // are unaffected (the ratios collapse to s/b).
-        let buf_logical_w = cb.width as u64 / b as u64;
-        let buf_logical_h = cb.height as u64 / b as u64;
         let geo_w = ws.geometry.width as u64;
         let geo_h = ws.geometry.height as u64;
         let (cw, ch) = (geo_w * s as u64, geo_h * s as u64);
+        // BL9807: each output pixel takes the buffer pixel under it, in buffer pixels (it was the logical pixel times the
+        // buffer scale, so at scale 2 the snapshot showed the window's top-left quarter at twice its size)
         for dy in 0..ch as i64 {
             let ty = oy + dy;
             if ty < 0 || ty >= h as i64 {
                 continue;
             }
-            // Map output pixel dy within geometry height to source buffer pixel,
-            // scaling proportionally when buffer != geometry.
-            let sy = if geo_h > 0 {
-                (dy as u64 * buf_logical_h / geo_h).min(cb.height as u64 / b as u64 - 1) * b as u64
-            } else {
-                0
-            };
+            let sy = (dy as u64 * cb.height as u64 / ch.max(1)).min(cb.height.max(1) as u64 - 1);
             for dx in 0..cw as i64 {
                 let tx = ox + dx;
                 if tx < 0 || tx >= w as i64 {
                     continue;
                 }
-                let sx = if geo_w > 0 {
-                    (dx as u64 * buf_logical_w / geo_w).min(cb.width as u64 / b as u64 - 1) * b as u64
-                } else {
-                    0
-                };
+                let sx = (dx as u64 * cb.width as u64 / cw.max(1)).min(cb.width.max(1) as u64 - 1);
                 let si = ((sy * cb.width as u64 + sx) * 4) as usize;
                 let di = ((ty as u64 * w as u64 + tx as u64) * 4) as usize;
                 if si + 4 <= cb.pixels.len() {
@@ -2845,6 +2864,58 @@ pub fn draw_windows(
                 let ly = tb.y * s as i32 + (tb.height as i32 * s as i32 - font_size.ceil() as i32) / 2;
                 let fg = look.dark.then(|| [200u8, 200, 200]).unwrap_or([80, 80, 80]);
                 crate::shell::ssd_paint::draw_line(pixels, w, h, label, font_size, 400.0, lx as f32, est_tw + 2.0, ly as f32, font_size * 1.2, fg);
+            }
+        }
+        // BL9816 (design-gap/browser-empty-surface): a bound window that has committed no buffer yet drew nothing
+        // here, so the screen showed a blank surface where the app was (the 50-browse-failure defect: Firefox active
+        // behind the launcher with a blank surface). Draw a visible waiting state in the client area instead: a dim
+        // plate with a headline and a recovery hint. Surface-pool placeholders (restart artefacts) and windows in a
+        // motion keep their previous behaviour; a window with a dmabuf but no shm copy still has a buffer and is not
+        // touched here.
+        if with_clients
+            && !ws.minimized
+            && ws.client_pixels.is_none()
+            && ws.client_dmabuf.is_none()
+            && ws.placeholder_created_at.is_none()
+            && !state.motion.active.contains_key(&id)
+        {
+            let area = crate::ssd::client_rect(ws);
+            let k = s as i32;
+            let ax = area.x * k;
+            let ay = area.y * k;
+            let aw = area.width * k as u32;
+            let ah = area.height * k as u32;
+            if aw > 0 && ah > 0 && ax < w as i32 && ay < h as i32 {
+                // a dim plate so the region reads as "something lives here", not dead wallpaper
+                let plate = if look.dark { [24u8, 26, 30] } else { [244u8, 245, 247] };
+                let alpha = 210u32;
+                let inv = 255 - alpha;
+                for py in ay.max(0)..(ay + ah as i32).min(h as i32) {
+                    for pxi in ax.max(0)..(ax + aw as i32).min(w as i32) {
+                        let di = ((py as usize) * w as usize + pxi as usize) * 4;
+                        let dr = pixels[di] as u32;
+                        let dg = pixels[di + 1] as u32;
+                        let db = pixels[di + 2] as u32;
+                        pixels[di] = ((plate[0] as u32 * alpha + dr * inv) / 255) as u8;
+                        pixels[di + 1] = ((plate[1] as u32 * alpha + dg * inv) / 255) as u8;
+                        pixels[di + 2] = ((plate[2] as u32 * alpha + db * inv) / 255) as u8;
+                        pixels[di + 3] = 255;
+                    }
+                }
+                let fg = if look.dark { [200u8, 200, 200] } else { [60u8, 64, 70] };
+                let hint_fg = if look.dark { [150u8, 150, 155] } else { [110u8, 115, 122] };
+                let headline = "Waiting for content";
+                let hs = 15.0 * s as f32;
+                let hw = headline.len() as f32 * 8.0 * s as f32;
+                let hx = ax as f32 + (aw as f32 - hw) / 2.0;
+                let hy = ay as f32 + (ah as f32 - hs) / 2.0 - 9.0 * s as f32;
+                crate::shell::ssd_paint::draw_line(pixels, w, h, headline, hs, 600.0, hx, hw + 2.0, hy, hs * 1.3, fg);
+                let hint = "Still blank? Close the window and launch the app again.";
+                let fs2 = 12.0 * s as f32;
+                let fw = hint.len() as f32 * 6.5 * s as f32;
+                let fx = ax as f32 + (aw as f32 - fw) / 2.0;
+                let fy = hy + hs * 1.7;
+                crate::shell::ssd_paint::draw_line(pixels, w, h, hint, fs2, 400.0, fx, fw + 2.0, fy, fs2 * 1.3, hint_fg);
             }
         }
         if with_clients {
@@ -6164,5 +6235,43 @@ mod bl5316_tests {
             "BL5316: interrupted close frame must produce visibly distinct pixels \
              from fully-open frame in shadow/edge region: {differing_pixels}/{sampled} \
              pixels differed (total_delta={total_delta})");
+    }
+}
+
+#[cfg(test)]
+mod bl9816_tests {
+    use super::*;
+    use crate::state::{ClientBufferPixels, OutputConfig, Rect, WindowId};
+
+    fn state_with(id: WindowId, pixels: Option<Vec<u8>>) -> CompositorState {
+        let mut state = CompositorState::new(OutputConfig { name: "T".into(), physical_size: (800, 600), scale: 1.0, ..Default::default() });
+        crate::windows::add_window(&mut state, id, "Browser".into(), Rect { x: 100, y: 100, width: 300, height: 200 }, "org.mozilla.firefox".into());
+        if let Some(px) = pixels {
+            let ws = state.windows.get_mut(&id).unwrap();
+            ws.client_pixels = Some(ClientBufferPixels { width: 300, height: 200, scale: 1, pixels: px });
+        }
+        state
+    }
+
+    #[test]
+    fn bl9816_a_window_with_no_buffer_shows_a_visible_waiting_state() {
+        let state = state_with(WindowId(9816_1), None);
+        let bg = [10u8, 20, 30, 255];
+        let mut frame = vec![0u8; 800 * 600 * 4];
+        for c in frame.as_chunks_mut::<4>().0 { *c = bg; }
+        draw_windows(&mut frame, 800, 600, &state, 1, true);
+        // the centre of the client area (low enough to clear the title bar) must no longer be the bare background
+        let i = ((250 * 800 + 250) * 4) as usize;
+        assert_ne!(&frame[i..i + 4], &bg[..], "BL9816: a window with no committed buffer must draw its waiting state, not a blank surface");
+    }
+
+    #[test]
+    fn bl9816_a_window_with_a_buffer_is_not_touched_by_the_waiting_state() {
+        let ink = [200u8, 120, 40, 255].repeat(300 * 200);
+        let state = state_with(WindowId(9816_2), Some(ink));
+        let mut frame = vec![0u8; 800 * 600 * 4];
+        draw_windows(&mut frame, 800, 600, &state, 1, true);
+        let i = ((250 * 800 + 250) * 4) as usize;
+        assert_eq!(&frame[i..i + 3], &[200u8, 120, 40][..], "BL9816: the waiting state must never cover real client content");
     }
 }

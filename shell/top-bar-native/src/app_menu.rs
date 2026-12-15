@@ -88,10 +88,13 @@ pub struct Layout {
 }
 
 /// The submenu width a group needs: its widest label, a gap, its widest shortcut, 12 px padding and the 18 px icon slot, 200 to 320.
+/// BL9805: a submenu row's label starts this far after the row's 12 px inset, clear of the 16 px icon before it.
+pub const LABEL_X: f32 = 26.0;
+
 pub fn sub_width(g: &Group) -> f32 {
     let label = g.items.iter().map(|i| i.label.chars().count()).max().unwrap_or(0) as f32 * 7.2;
     let short = g.items.iter().filter_map(|i| i.shortcut.as_ref()).map(|s| s.chars().count()).max().unwrap_or(0) as f32 * 6.4;
-    (12.0 + 18.0 + label + if short > 0.0 { 24.0 + short } else { 0.0 } + 12.0).clamp(SUB_MIN, SUB_MAX)
+    (12.0 + LABEL_X + label + if short > 0.0 { 24.0 + short } else { 0.0 } + 12.0).clamp(SUB_MIN, SUB_MAX)
 }
 
 pub fn layout(model: Option<&Model>, has_actions: bool) -> Layout {
@@ -239,7 +242,14 @@ use crate::state::State;
 
 impl State {
     /// The focused app's model (re-read when the app or the file changed).
+    /// BL9805: the app menu's submenus: the focused app's menus (its own model with Edit, Window and Help added, or the
+    /// standard File, Edit, View, Window, Help for an app that publishes none: `menu_bar::compose`). None with no app.
     pub fn app_menu_model(&self) -> Option<Model> {
+        Some(self.menu_bar_model()).filter(|m| !m.groups.is_empty())
+    }
+
+    /// The model the focused app publishes itself, if any.
+    pub fn app_menu_published(&self) -> Option<Model> {
         let mut c = self.app_menu_cache.borrow_mut();
         c.refresh(runtime_dir().as_deref(), &self.focused_app_id);
         c.model.clone()
@@ -301,7 +311,7 @@ impl State {
         use crate::popup::PopupKind;
         let Some(model) = self.app_menu_model() else { return false };
         let Some(g) = group_for_mnemonic(&model, c) else { return false };
-        let Some(ex) = self.layout.elements.iter().find(|(e, ..)| matches!(e, crate::bar::Element::AppMenu)).map(|(_, x, ..)| *x) else { return false };
+        let Some(ex) = self.layout.elements.iter().find(|(e, ..)| matches!(e, crate::bar::Element::MenuBarTitles { .. })).map(|(_, x, ..)| *x) else { return false };
         if !crate::state::app_menu_enabled(&self.focused_app_id, &self.focused_app_name) {
             return false;
         }
@@ -316,6 +326,16 @@ impl State {
 
     /// Send the chosen command to the focused app and close the menu.
     pub(crate) fn app_menu_run(&mut self, command: &str) {
+        // BL9805: the bar's own items (Close Window, Minimize, Edit's chords ...) are carried out by the bar
+        if crate::menu_bar::sys(command).is_some() {
+            self.menu_bar_run(command);
+            return;
+        }
+        self.app_menu_dispatch(command);
+    }
+
+    /// Send an app's own command to the app, and close the menu.
+    pub(crate) fn app_menu_dispatch(&mut self, command: &str) {
         let app = self.focused_app_id.clone();
         let sent = dispatch(runtime_dir().as_deref(), &app, command);
         crate::debug::log(format!("app menu command {command:?} for {app:?}: {}", if sent { "sent" } else { "dropped (no listener)" }));

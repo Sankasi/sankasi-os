@@ -26,13 +26,17 @@ const fn role(name: &'static str, size: f32, line: f32, weight: u16) -> TypeRole
 pub const PAGE_HEADING: TypeRole = role("page heading", 22.0, 30.0, 600);
 pub const APP_TITLE: TypeRole = role("app title", 12.0, 18.0, 600);
 pub const SECTION_HEADING: TypeRole = role("section heading", 16.0, 24.0, 600);
-// BL5185: weight raised from 500 to 600 so filenames stand out more clearly
+// BL5290 (loop #43): weight 500 (BL5185 had 600) so bold folder names do not overpower metadata
 // from metadata (400) — stronger visual hierarchy per macOS review item 4.
-pub const LIST_FILENAME: TypeRole = role("list filename", 13.0, 20.0, 600);
-// BL5290 (defect/10-files): metadata raised from 11px/400 to 12px/500 so
-// size, type and modified columns are readable on frosted card surfaces
-// instead of "extremely thin and faint" per the 2/5 review.
-pub const METADATA: TypeRole = role("metadata", 12.0, 18.0, 500);
+pub const LIST_FILENAME: TypeRole = role("list filename", 13.0, 20.0, 500);
+// BL5290 (defect/10-files): metadata raised from 11px to 12px so size, type and
+// modified columns are readable on frosted card surfaces.
+// BL9586 (astra57/files-name-weight-balance): metadata weight back to 400 (regular)
+// so folder names at 13px medium do not compete uniformly with the metadata band.
+pub const METADATA: TypeRole = role("metadata", 12.0, 18.0, 400);
+// BL9586: column headers are 13px semibold (600) - they lead the row band without
+// every filename carrying bold emphasis.
+pub const COLUMN_HEADER: TypeRole = role("column header", 13.0, 20.0, 600);
 pub const TOOLBAR_LABEL: TypeRole = role("toolbar label", 12.0, 18.0, 500);
 pub const SIDEBAR_ROW: TypeRole = role("sidebar row", 12.0, 18.0, 500);
 pub const MENU_ITEM: TypeRole = role("menu item", 13.0, 20.0, 400);
@@ -41,9 +45,9 @@ pub const INSPECTOR_HEADING: TypeRole = role("inspector heading", 15.0, 22.0, 60
 pub const STATUS: TypeRole = role("status", 11.0, 17.0, 500);
 pub const MONO: TypeRole = role("mono", 11.0, 18.0, 500);
 
-pub const ROLES: [TypeRole; 12] = [
-    PAGE_HEADING, APP_TITLE, SECTION_HEADING, LIST_FILENAME, METADATA, TOOLBAR_LABEL,
-    SIDEBAR_ROW, MENU_ITEM, TOOLTIP_TOAST, INSPECTOR_HEADING, STATUS, MONO,
+pub const ROLES: [TypeRole; 13] = [
+    PAGE_HEADING, APP_TITLE, SECTION_HEADING, LIST_FILENAME, METADATA, COLUMN_HEADER,
+    TOOLBAR_LABEL, SIDEBAR_ROW, MENU_ITEM, TOOLTIP_TOAST, INSPECTOR_HEADING, STATUS, MONO,
 ];
 
 /// 4 px base grid: every spacing value is a multiple of it.
@@ -75,16 +79,41 @@ mod tests {
     /// and weight. A failure names the role so the operator knows which
     /// token drifted from the design.
     #[test]
+    /// BL9586 (astra57/files-name-weight-balance): filenames 13px medium (500),
+    /// metadata 12px regular (400), column headers 13px semibold (600). Names
+    /// stay readable without competing uniformly with headers.
+    #[test]
+    fn bl9586_name_weight_balance_roles() {
+        assert_eq!((LIST_FILENAME.size, LIST_FILENAME.weight), (13.0, 500));
+        assert_eq!((METADATA.size, METADATA.weight), (12.0, 400));
+        assert_eq!((COLUMN_HEADER.size, COLUMN_HEADER.weight), (13.0, 600));
+    }
+
+    #[test]
+    fn bl9586_header_leads_metadata_in_weight_not_size_jump() {
+        // header semibold (600) > filename medium (500) > metadata regular (400)
+        assert!(COLUMN_HEADER.weight > LIST_FILENAME.weight);
+        assert!(LIST_FILENAME.weight > METADATA.weight);
+        // filename and header share the 13px size so hierarchy is weight-led.
+        assert_eq!(COLUMN_HEADER.size, LIST_FILENAME.size);
+        // metadata is a step smaller.
+        assert!(METADATA.size < LIST_FILENAME.size);
+    }
+
     fn bl2037_typography_roles_match_the_spec_table() {
         // (role constant, expected size, expected line height, expected weight)
         let spec: &[(&TypeRole, f32, f32, u16)] = &[
             (&PAGE_HEADING,      22.0, 30.0, 600),
             (&APP_TITLE,         12.0, 18.0, 600),
             (&SECTION_HEADING,   16.0, 24.0, 600),
-            // BL5185: LIST_FILENAME weight raised to 600 for stronger hierarchy.
-            (&LIST_FILENAME,     13.0, 20.0, 600),
-            // BL5290: metadata raised from 11/400 to 12/18/500 for readability on frosted card surfaces
-            (&METADATA,          12.0, 18.0, 500),
+            // BL5290 (loop #43): weight 500 (was 600) so bold folder names no longer
+            // overpower the supporting metadata; hierarchy comes from size (13 vs 12).
+            (&LIST_FILENAME,     13.0, 20.0, 500),
+            // BL5290: metadata raised from 11px to 12px for readability on frosted card surfaces.
+            // BL9586: weight 400 (regular) so names do not compete uniformly with metadata.
+            (&METADATA,          12.0, 18.0, 400),
+            // BL9586: column headers 13px semibold lead the band.
+            (&COLUMN_HEADER,     13.0, 20.0, 600),
             (&TOOLBAR_LABEL,     12.0, 18.0, 500),
             (&SIDEBAR_ROW,       12.0, 18.0, 500),
             (&MENU_ITEM,         13.0, 20.0, 400),

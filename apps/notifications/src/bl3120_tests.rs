@@ -58,9 +58,12 @@ fn turning_dnd_off_delivers_what_was_held() {
     let (b, _) = send(&store, "b", Urgency::Normal);
     assert!(store.display_toasts().is_empty());
     store.set_dnd(false);
-    let mut ids: Vec<u32> = store.display_toasts().iter().map(|(n, _)| n.id).collect();
-    ids.sort();
-    assert_eq!(ids, vec![a, b], "queued notifications deliver");
+    // BL9658: macOS-style single banner — only ONE toast visible at a time.
+    // DND-off delivers the newest held notification as the single banner;
+    // older ones stay in history unread.
+    let ids: Vec<u32> = store.display_toasts().iter().map(|(n, _)| n.id).collect();
+    assert_eq!(ids.len(), 1, "BL9658: single banner after DND off");
+    assert_eq!(ids[0], b, "the newest held notification is displayed");
     assert_eq!(suppressed(&store), 0, "and the badge is gone");
     // a second off does not deliver them again
     let before = store.display_toasts().len();

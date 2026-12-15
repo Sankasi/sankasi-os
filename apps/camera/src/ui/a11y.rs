@@ -21,6 +21,7 @@ impl CameraUi {
             "mute" => (Role::Button, self.mute_state().tooltip().to_string()),
             "thumb" => (Role::Button, "Last capture, open in Image Viewer".into()),
             "settings" => (Role::Button, "Open Settings".into()),
+            "check_again" => (Role::Button, "Check Again".into()),
             "res" => (Role::ComboBox, format!("Resolution, {}", self.camera.as_ref().map(|c| c.resolution()).filter(|m| m.0 > 0).map(sheet::mode_label).unwrap_or_default())),
             "set:grid" => (Role::Switch, format!("Grid overlay, {}", on(self.show_grid))),
             "set:sound" => (Role::Switch, format!("Capture sound, {}", on(self.sound.is_enabled()))),

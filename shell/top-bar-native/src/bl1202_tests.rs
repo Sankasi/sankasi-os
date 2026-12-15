@@ -17,7 +17,7 @@ fn bl1202_user_menu_has_six_session_actions() {
 /// Suspend, Log Out, Restart, Shut Down.
 #[test]
 fn bl1202_user_menu_items_in_correct_order() {
-    let expected_labels = ["Lock", "Switch User", "Suspend", "Log Out", "Restart", "Shut Down"];
+    let expected_labels = ["Lock", "Switch User", "Sleep", "Log Out", "Restart", "Shut Down"];
     for (i, expected) in expected_labels.iter().enumerate() {
         assert_eq!(USER_ACTIONS[i].label, *expected,
             "BL1202: action {} must be '{}', got '{}'",

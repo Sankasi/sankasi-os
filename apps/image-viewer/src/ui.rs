@@ -17,9 +17,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// BL4410: the hit ids whose painters draw a hover fill of their own (the toolkit's lift leaves them alone).
-/// BL4447: the empty state's hint (the window takes dropped files) and its one action.
-pub(crate) const EMPTY_HINT: &str = "Drag a picture here, or open one from your files.";
-pub(crate) const OPEN_FILE: &str = "Open File\u{2026}";
+/// BL9683 (pc5audit/image-viewer-identity): the empty state's supported-file guidance
+/// and primary action label. The frosted panel wraps these with a visible drop target.
+pub(crate) const EMPTY_HINT: &str = "Supports PNG, JPEG, BMP, GIF, WebP";
+pub(crate) const OPEN_FILE: &str = "Open Image\u{2026}";
+/// BL9683: the drag-and-drop call-to-action shown above the supported-file list.
+pub(crate) const DROP_CTA: &str = "Drop an image here";
 
 pub(crate) const HOVER_OWN: &[&str] = &["zoom:out", "zoom:in", "info", "trash", "open"];
 
@@ -556,7 +559,9 @@ delete_dialog: DeleteDialogState::Hidden,
         self.size = size;
         let (w, h) = (size.0 as i32, size.1 as i32);
         self.hits.clear();
-        let surface = sankasi_toolkit::window_focus::root(tok(theme, "surface"), theme); // BL3765: the root fill follows the window's focus
+        // BL5264: image viewport uses window_canvas (+0.000 lift) so the canvas stays
+        // stable regardless of window focus, per astra27/image-viewer-canvas spec.
+        let surface = sankasi_toolkit::window_focus::canvas(tok(theme, "surface"), theme);
         buf.clear(surface);
         let pw = self.panel_w();
         let cw = w - pw;
@@ -977,18 +982,16 @@ delete_dialog: DeleteDialogState::Hidden,
     }
 
     fn draw_panel(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, cw: i32, pw: i32, h: i32) {
-        // BL4939 (ux/glass-window-media-apps): on the window's Liquid Glass material the info
-        // panel is the shared sidebar backing over the acrylic with a rim light along its edge
-        // (liquid-glass.md); the opaque path keeps the surface fill.
-        if sankasi_toolkit::window_focus::glass_key().is_some() {
-            let side = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR).unwrap_or(tok(theme, "surface"));
-            fill(buf, (cw, 0, pw, h), side);
-            sankasi_toolkit::glass::rim_light(buf, cw, 0, pw, h, 0.0, 0.35);
-        } else {
-            fill(buf, (cw, 0, pw, h), tok(theme, "surface"));
-        }
-        let line = mix(tok(theme, "surface"), tok(theme, "divider"), 0.4);
-        fill(buf, (cw, 0, 1, h), line);
+        // BL5264: info panel as frosted card (radius 12 px) with 8 px gutter from viewport.
+        let panel_x = cw + 8;
+        let panel_y = 8;
+        let panel_w = (pw - 16).max(1) as u32;
+        let panel_h = (h - 16).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, panel_x, panel_y, panel_w, panel_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, panel_x, panel_y, panel_w, panel_h, 12, rim_colour, 0.10);
         let x = cw + MARGIN;
         let w = (INFO_PANEL_WIDTH_PX as i32 - 2 * MARGIN).max(0);
         // the rows start under the info button, which sits at the canvas corner
@@ -1004,7 +1007,9 @@ delete_dialog: DeleteDialogState::Hidden,
             ("Location", m.and_then(|m| m.gps.clone()), false),
         ];
         for (label, value, mono) in rows {
-            text(buf, &mut fonts.caption, x, y, label, tok(theme, "text_muted"));
+            // BL5550 (astra29/image-viewer-info): metadata labels use text_secondary
+            // instead of text_muted for ≥ 4.5:1 contrast on the frosted glass card.
+            text(buf, &mut fonts.caption, x, y, label, tok(theme, "text_secondary"));
             y += 16 + 4;
             let (v, c) = match &value {
                 Some(v) => (v.clone(), tok(theme, "text_primary")),
@@ -1085,25 +1090,88 @@ delete_dialog: DeleteDialogState::Hidden,
     }
 
     fn draw_empty(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, cw: i32, ch: i32) {
-        // BL4155: colourful tile with white glyph replaces mono picture_icon.
-        // BL4748 (design loop 7 the test machine: "match its identity and colour more closely to the
-        // orange Image Viewer icon in the top bar"): the tile is tangerine, the palette's
-        // orange, the app icon's own colour family (tile-colors.json image-viewer), so the
-        // empty state and the app chrome read as one app.
-        // BL4444: 64 px (was 48: the glyph came out at 28 px with visibly rough edges, design 5 Dec).
-        // Layout: tile + gap + heading + gap + action button, centred in canvas.
+        // BL9683 (pc5audit/image-viewer-identity): frosted glass panel with visible drop
+        // target border, image-specific icon, "Open Image" button, and supported-file
+        // guidance. Replaces the bare centred tile+text layout that lacked identity.
+        let panel_w: u32 = 360;
+        let panel_h: u32 = 320;
+        let px = (cw - panel_w as i32) / 2;
+        let py = (ch - panel_h as i32) / 2;
+
+        // Frosted glass panel (glass_panel returns content area inside 24 px padding).
+        let (cx, cy, _cwi, _chi) = sankasi_toolkit::glass::glass_panel(buf, theme, px, py, panel_w, panel_h);
+
+        // BL9683: visible drop-target dashed border inside the glass panel (2 px inset).
+        let dash_inset = 6i32;
+        let dx = px + dash_inset;
+        let dy = py + dash_inset;
+        let dw = panel_w as i32 - 2 * dash_inset;
+        let dh = panel_h as i32 - 2 * dash_inset;
+        let border_c = tok(theme, "border");
+        // Draw dashed rect: horizontal dashes along top/bottom, vertical along sides.
+        let dash_len = 8i32;
+        let gap_len = 6i32;
+        let step = dash_len + gap_len;
+        // Top and bottom edges.
+        let mut x = dx;
+        while x < dx + dw {
+            let end = (x + dash_len).min(dx + dw);
+            let span = (end - x) as u32;
+            buf.fill_rect_px(x, dy, span, 1, border_c);
+            buf.fill_rect_px(x, dy + dh - 1, span, 1, border_c);
+            x += step;
+        }
+        // Left and right edges.
+        let mut y = dy;
+        while y < dy + dh {
+            let end = (y + dash_len).min(dy + dh);
+            let span = (end - y) as u32;
+            buf.fill_rect_px(dx, y, 1, span, border_c);
+            buf.fill_rect_px(dx + dw - 1, y, 1, span, border_c);
+            y += step;
+        }
+
+        // Content layout inside the glass panel's content area (cx, cy are padded origins).
         let tile_size = 64i32;
-        // BL4447: tile, heading, the drag-and-drop hint, the Open File button (design: "a standard primary button and a short drag-and-drop hint")
-        let group = tile_size + 16 + 24 + 8 + 18 + 12 + 28;
-        let top = (ch - group) / 2;
-        let tile_x = (cw - tile_size) / 2;
-        let tile_y = top;
+        // Layout: icon + 12 + heading + 6 + drop CTA + 6 + supported-files hint + 16 + button
+        let content_h = tile_size + 12 + 24 + 6 + 16 + 6 + 16 + 16 + 28;
+        let content_top = cy as i32 + ((_chi as i32 - content_h) / 2).max(0);
+        let centre_x = cx as i32 + _cwi as i32 / 2;
+
+        // Image-specific glass icon tile (tangerine, matching app identity per BL4748).
+        let tile_x = centre_x - tile_size / 2;
+        let tile_y = content_top;
         let tile = IconTile::new("tangerine", "image", tile_size, 12.0);
-        // The icon_tile primitive needs an IconCache; construct a temporary one
-        // for headless rendering (no SVG assets loaded, gradient tile still draws).
         let mut icons = sankasi_toolkit::icons::IconCache::new();
         icon_tile(buf, theme, &mut icons, &tile, tile_x, tile_y, TileState::Rest);
-        self.state_text(buf, theme, fonts, cw, top + tile_size + 16, "No image open", "text_primary", Some(EMPTY_HINT), Some(OPEN_FILE));
+
+        // Heading.
+        let heading = "No image open";
+        let hw = text_w(&fonts.title3, heading);
+        let mut y = content_top + tile_size + 12;
+        text(buf, &mut fonts.title3, centre_x - hw / 2, y, heading, tok(theme, "text_primary"));
+
+        // Drop CTA ("Drop an image here").
+        y += 24 + 6;
+        let cta = DROP_CTA;
+        let cta_w = text_w(&fonts.body, cta);
+        text(buf, &mut fonts.body, centre_x - cta_w / 2, y, cta, tok(theme, "text_secondary"));
+
+        // Supported-file guidance.
+        y += 16 + 6;
+        let hint = EMPTY_HINT;
+        let hint_shown = fit(&fonts.caption, hint, _cwi as i32 - 16);
+        let hint_w = text_w(&fonts.caption, &hint_shown);
+        text(buf, &mut fonts.caption, centre_x - hint_w / 2, y, &hint_shown, tok(theme, "text_muted"));
+
+        // Primary action button ("Open Image…").
+        y += 16 + 16;
+        let action = OPEN_FILE;
+        let bw = text_w(&fonts.headline, action) + 32;
+        let r = (centre_x - bw / 2, y, bw, 28);
+        let hover = self.hover.as_deref() == Some("open");
+        button(buf, theme, fonts, r, action, Kind::Primary, 10.0, hover);
+        self.hits.add(r, "open");
     }
 
     fn draw_loading(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, cw: i32, ch: i32) {

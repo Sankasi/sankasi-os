@@ -261,6 +261,10 @@ pub struct DesktopConfig {
     pub natural_scroll: bool,
     #[serde(default = "default_true")]
     pub tap_to_click: bool,
+    /// BL9798: the macOS trackpad gestures, each on or off (Settings > Mouse & Touchpad > Trackpad gestures); the
+    /// compositor reads the same block (config::platform_files::TrackpadGestures).
+    #[serde(default)]
+    pub trackpad_gestures: TrackpadGestures,
     /// BL510: Enable or disable two-finger scroll on touchpads. Default true.
     #[serde(default = "default_true")]
     pub two_finger_scroll: bool,
@@ -581,6 +585,10 @@ pub settings_last_panel: usize,
     /// BL2629: the strftime pattern of the "custom" format.
     #[serde(default)]
     pub clock_custom: String,
+    /// BL9656: whether the top bar shows the date alongside the time.
+    /// Owner default OFF; 12-hour time remains the standing default.
+    #[serde(default)]
+    pub show_date_in_bar: bool,
     /// BL2629: the NTP server the clock is kept right with.
     #[serde(default = "default_ntp_server")]
     pub ntp_server: String,
@@ -803,6 +811,7 @@ impl Default for DesktopConfig {
             pointer_speed: default_pointer_speed(),
             natural_scroll: false,
             tap_to_click: true,
+            trackpad_gestures: TrackpadGestures::default(),
             two_finger_scroll: true,
             disable_while_typing: true,
             three_finger_tap: true,
@@ -857,6 +866,7 @@ impl Default for DesktopConfig {
             night_light_now_until: None,
             do_not_disturb: false,
             dnd_schedule: DndScheduleCfg::default(),
+            show_date_in_bar: false, // BL9772: owner default OFF — the bar clock shows the time only
             notification_apps: std::collections::HashMap::new(),
             notification_app_options: std::collections::HashMap::new(),
             default_apps: std::collections::HashMap::new(),
@@ -2644,6 +2654,79 @@ pub fn set_natural_scroll(enabled: bool) -> Result<(), String> {
     save(&cfg)
 }
 
+/// BL9798: the trackpad gestures as desktop.json holds them; all on but three-finger drag, as macOS ships.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TrackpadGestures {
+    pub swipe_between_pages: bool,
+    pub notification_centre: bool,
+    pub swipe_between_spaces: bool,
+    pub mission_control: bool,
+    pub app_expose: bool,
+    pub launchpad: bool,
+    pub show_desktop: bool,
+    pub pinch_zoom: bool,
+    pub smart_zoom: bool,
+    pub rotate: bool,
+    pub secondary_click: bool,
+    pub look_up: bool,
+    pub three_finger_drag: bool,
+}
+
+impl Default for TrackpadGestures {
+    fn default() -> Self {
+        Self {
+            swipe_between_pages: true,
+            notification_centre: true,
+            swipe_between_spaces: true,
+            mission_control: true,
+            app_expose: true,
+            launchpad: true,
+            show_desktop: true,
+            pinch_zoom: true,
+            smart_zoom: true,
+            rotate: true,
+            secondary_click: true,
+            look_up: true,
+            three_finger_drag: false,
+        }
+    }
+}
+
+impl TrackpadGestures {
+    /// The switch of the gesture `key` (a field name; the keys of `crate::panels::GESTURES`).
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut bool> {
+        Some(match key {
+            "swipe_between_pages" => &mut self.swipe_between_pages,
+            "notification_centre" => &mut self.notification_centre,
+            "swipe_between_spaces" => &mut self.swipe_between_spaces,
+            "mission_control" => &mut self.mission_control,
+            "app_expose" => &mut self.app_expose,
+            "launchpad" => &mut self.launchpad,
+            "show_desktop" => &mut self.show_desktop,
+            "pinch_zoom" => &mut self.pinch_zoom,
+            "smart_zoom" => &mut self.smart_zoom,
+            "rotate" => &mut self.rotate,
+            "secondary_click" => &mut self.secondary_click,
+            "look_up" => &mut self.look_up,
+            "three_finger_drag" => &mut self.three_finger_drag,
+            _ => return None,
+        })
+    }
+
+    pub fn get(&self, key: &str) -> bool {
+        self.clone().get_mut(key).is_some_and(|v| *v)
+    }
+}
+
+/// BL9798: switch one trackpad gesture and persist it; the compositor applies it live.
+pub fn set_trackpad_gesture(key: &str, on: bool) -> Result<(), String> {
+    let mut cfg = load();
+    let Some(v) = cfg.trackpad_gestures.get_mut(key) else { return Err(format!("no trackpad gesture {key}")) };
+    *v = on;
+    save(&cfg)
+}
+
 /// BL394: Enable or disable tap-to-click and persist to desktop.json so the
 /// compositor applies it live to touchpad tap gesture recognition.
 pub fn set_tap_to_click(enabled: bool) -> Result<(), String> {
@@ -3001,6 +3084,18 @@ mod sc7_layout_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL9772 (owner/topbar-tray-overlap): the maintainers asked to drop the date from the
+    /// bar clock, so show_date_in_bar defaults to false and a config without the field
+    /// deserialises to false; an explicit true (the Settings toggle) still survives.
+    #[test]
+    fn bl9772_show_date_in_bar_defaults_off() {
+        assert!(!DesktopConfig::default().show_date_in_bar, "owner default: no date in the bar");
+        let absent: DesktopConfig = serde_json::from_str("{}").unwrap();
+        assert!(!absent.show_date_in_bar, "missing field deserialises to off");
+        let on: DesktopConfig = serde_json::from_str(r#"{"show_date_in_bar": true}"#).unwrap();
+        assert!(on.show_date_in_bar, "the Settings toggle's explicit on is preserved");
+    }
 
     /// Logic test: default config has expected values.
     #[test]
@@ -4276,6 +4371,30 @@ mod bl394_mouse_touchpad_tests {
 
             set_natural_scroll(false).unwrap();
             assert!(!load().natural_scroll);
+        });
+    }
+
+    #[test]
+    fn bl9798_g_each_trackpad_gesture_switch_persists_under_the_compositors_key() {
+        with_temp_config(|| {
+            // macOS's defaults: all on but three-finger drag
+            let d = load().trackpad_gestures;
+            for (key, ..) in crate::panels::GESTURES.iter() {
+                assert_eq!(d.get(key), *key != "three_finger_drag", "{key}");
+            }
+            // every row of the pane switches its own key, and only that one, in desktop.json's `trackpad_gestures` block
+            for (key, ..) in crate::panels::GESTURES.iter() {
+                let before = load().trackpad_gestures;
+                set_trackpad_gesture(key, !before.get(key)).unwrap();
+                let after = load().trackpad_gestures;
+                assert_eq!(after.get(key), !before.get(key), "{key}");
+                for (other, ..) in crate::panels::GESTURES.iter().filter(|(o, ..)| o != key) {
+                    assert_eq!(after.get(other), before.get(other), "{key} changed {other}");
+                }
+                let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config_path()).unwrap()).unwrap();
+                assert_eq!(raw["trackpad_gestures"][*key], serde_json::Value::Bool(after.get(key)), "{key} in desktop.json");
+            }
+            assert!(set_trackpad_gesture("no_such_gesture", true).is_err());
         });
     }
 

@@ -48,18 +48,19 @@ fn bl5307_draw_renders_log_out_and_switch_user_labels() {
     );
 }
 
-/// BL5307: the username pill region is 340 px wide (was 280) so leading and
-/// trailing account-name letters never bleed past the frosted surface.
+/// BL5307: the username pill region fits the measured text width — clamped
+/// to [220, 340] px so short names do not crowd neighbours and long names
+/// never bleed past the frosted surface (loop #39 VERIFY FAIL fix).
 #[test]
 fn bl5307_username_pill_is_340_px_wide() {
     let src = include_str!("ui.rs");
     assert!(
-        src.contains("340.0, 44.0"),
-        "BL5307: username pill width must be 340 px for full text coverage"
+        src.contains("pill_w = (un_pw + 80).clamp(220, 340)"),
+        "BL5307: username pill must clamp measured width to [220, 340] px"
     );
     assert!(
-        src.contains("cx - 170"),
-        "BL5307: username pill must be centred at cx - 170 for 340 px width"
+        !src.contains("cx - 170"),
+        "BL5307: old fixed cx - 170 centre must be replaced by measured pill width"
     );
 }
 

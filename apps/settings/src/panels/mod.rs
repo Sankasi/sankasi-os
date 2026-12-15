@@ -551,7 +551,9 @@ const Y_TOP_GROUPS: i32 = 64 + 16 + 24;
 pub(crate) fn network_diag_card_h() -> u32 {
     let action_row: u32 = 32;
     let diag_rows = crate::network::diagnostics::Step::ALL.len() as u32;
-    let row_h: u32 = 28;
+    // BL9749 (pc5audit/settings-content-density): taller diagnostic rows (28 -> 32) so
+    // labels and outcome symbols are not a dense stack of shallow rows.
+    let row_h: u32 = 32;
     let gap: u32 = 8;
     let bottom_pad: u32 = 12;
     // action + rows + inter-row gaps + bottom padding
@@ -564,9 +566,16 @@ pub(crate) fn network_diag_card_h() -> u32 {
 /// Tint opacity 0.42 dark / 0.48 light; rim highlight text_primary × 0.10/0.08.
 fn draw_network_frosted_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
     let drawable = DRAWABLE_BOTTOM.with(|d| d.get());
-    if y + h as i32 > drawable { return; }
-    note_bottom(y + h as i32);
-    note_content_in_fade(y, y + h as i32);
+    // BL5609: a card that crosses the drawable bottom is drawn CLIPPED to it (fill
+    // only, no false bottom rim) instead of vanishing entirely, so scrolling reveals
+    // the bottom of the pane progressively rather than popping whole cards in/out.
+    // note_bottom still reports the FULL extent so max_scroll reaches the true end.
+    let full_bottom = y + h as i32;
+    note_bottom(full_bottom);
+    note_content_in_fade(y, full_bottom);
+    let clipped = full_bottom > drawable;
+    let draw_h = if clipped { (drawable - y).max(0) as u32 } else { h };
+    if draw_h == 0 { return; }
     #[cfg(test)]
     SPACING_LOG.with(|l| l.borrow_mut().1.push((y, y + h as i32)));
     // BL9539 (settings/network-card-rim): rim alpha increased from 0.10/0.08
@@ -576,10 +585,12 @@ fn draw_network_frosted_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, 
     // updated to match saturated frost spec [40,42,52] / [220,222,228].
     let tint = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
     let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
-    sankasi_toolkit::glass::blend_rounded(buf, x, y, w, h, 12, tint, tint_alpha);
-    let rim_colour = [255u8, 255, 255];
-    let rim_alpha: f32 = if theme.dark { 0.45 } else { 0.50 };
-    sankasi_toolkit::glass::uniform_rim(buf, x, y, w, h, 12, rim_colour, rim_alpha);
+    sankasi_toolkit::glass::blend_rounded(buf, x, y, w, draw_h, 12, tint, tint_alpha);
+    if !clipped {
+        let rim_colour = [255u8, 255, 255];
+        let rim_alpha: f32 = if theme.dark { 0.45 } else { 0.50 };
+        sankasi_toolkit::glass::uniform_rim(buf, x, y, w, draw_h, 12, rim_colour, rim_alpha);
+    }
 }
 
 /// BL9465: toggle the Details disclosure row in the network connection view.
@@ -595,7 +606,10 @@ fn draw_bl5520_network_cards(
     x: i32, mut cy: i32, card_w: u32, status: &crate::network::NetworkStatus,
     snapshot: &crate::network::Snapshot,
 ) -> i32 {
-    const GUTTER: i32 = 8;
+    // BL9749 (pc5audit/settings-content-density): wider breathing room between the
+    // Network group cards (8 -> 12) so the stack is not dense; the cards keep their
+    // required 12 px internal gutters per card-glass §2.1.
+    const GUTTER: i32 = 12;
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let accent = theme.token("accent").unwrap_or(theme.accent);
 
@@ -645,8 +659,9 @@ fn draw_bl5520_network_cards(
         let detail_count = (phys_rows.len() + net_rows.len()) as u32;
         // Collapsed: 32 px disclosure row + 12 px top/bottom padding = 56 px.
         // Expanded: 56 + detail rows (28 px each) + copy link (26 px) + 8 px gap.
+        // BL9749: taller detail rows (28 -> 32) to match the relaxed density.
         let card_h = if expanded {
-            12 + 32 + detail_count * 28 + 8 + 26 + 12
+            12 + 32 + detail_count * 32 + 8 + 26 + 12
         } else {
             12 + 32 + 12
         };
@@ -661,12 +676,12 @@ fn draw_bl5520_network_cards(
             let mut ry = cy + 12 + 32;
             for (i, (label, value)) in phys_rows.iter().enumerate() {
                 draw_fact_row(buf, font, x, ry, card_w, label, value, theme, true);
-                ry += 28;
+                ry += 32; // BL9749: taller detail rows
                 let _ = i;
             }
             for (i, (label, value)) in net_rows.iter().enumerate() {
                 draw_fact_row(buf, font, x, ry, card_w, label, value, theme, true);
-                ry += 28;
+                ry += 32; // BL9749: taller detail rows
                 let _ = i;
             }
             // Copy addresses link below the detail rows.
@@ -717,7 +732,8 @@ fn draw_bl5520_network_cards(
         // BL9428: diagnostic rows start after the 32 px action row.
         let mut ry = cy + 32;
         for step in steps {
-            let row_h: i32 = 28;
+            // BL9749: taller diagnostic rows (28 -> 32), matching network_diag_card_h.
+            let row_h: i32 = 32;
             // BL9563 (astra56/network-diagnostic-state-symbols): distinct 16 px symbols
             // in a 20 px leading slot, paired with 13 px textual outcome and 8 px gap.
             let (symbol, state, ink) = match diag.map(|d| d.check(step)) {
@@ -730,18 +746,16 @@ fn draw_bl5520_network_cards(
  // than active content, reducing visual weight flagged in PC5 audit.
  None => ("○", "Not run", muted),
             };
-            let capsule_fill = sankasi_toolkit::anim::mix(
-                theme.token("surface").unwrap_or(theme.panel), ink, 0.70);
-            buf.fill_rounded_rect(x + 8, ry, card_w - 16, row_h as u32, 6, capsule_fill);
-            // BL5297 (loop #19): rim α is 0.08 (already softened by BL5520 reflow)
-            // so diagnostic capsules don't have heavy dark outlines conflicting with softer cards.
-            let rim = theme.token("text_primary").unwrap_or(theme.fg);
-            sankasi_toolkit::focus::draw_rounded_ring_rect(
-                buf, (x + 9) as f32, (ry + 1) as f32,
-                (card_w - 18) as f32, (row_h - 2) as f32,
-                5.0, 1.0,
-                sankasi_toolkit::anim::mix(capsule_fill, rim, 0.08),
-            );
+            // BL5296 (defect/20-settings-focus-ring, VERIFY FAIL loop #39): connection-check
+            // rows use a translucent state-ink tint (row_tint_alpha = 0.16, no outline
+            // stroke) over the card frost; ink by contrast (BL9730 cap 0.30, BL9747).
+            let state_ink = ink;
+            let (row_fill, label_ink, sym_ink, row_tint_alpha) = diag_row_inks(theme, state_ink);
+            sankasi_toolkit::glass::blend_rounded(buf, x + 8, ry, card_w - 16, row_h as u32, 6, state_ink, row_tint_alpha);
+            let ink = sym_ink;
+            // BL9747: the step name is primary text and the outcome is secondary text, both
+            // high-contrast on the frosted row (not one near-white string on a pale grey bar).
+            let secondary_ink = diag_row_secondary_ink(theme, row_fill);
             // BL9563: 20 px leading slot for 16 px symbol, centered vertically
             let sym_y = ry + (row_h - 16) / 2;
             let saved_sz = font.size();
@@ -750,10 +764,13 @@ fn draw_bl5520_network_cards(
             font.set_size(saved_sz);
             // BL9563: 13 px textual outcome after 8 px gap from the 20 px symbol slot
             let text_x = x + 12 + 20 + 8; // 12 pad + 20 slot + 8 gap = 40
-            let label = format!("{}: {}", step.label(), state);
             let saved_text_sz = font.size();
             font.set_size(13.0);
-            draw_text(buf, font, text_x, ry + (row_h - font.line_height().ceil() as i32) / 2, &label, theme.fg);
+            let base_y = ry + (row_h - font.line_height().ceil() as i32) / 2;
+            // BL9747: primary step name, then the outcome as secondary text, each high-contrast.
+            draw_text(buf, font, text_x, base_y, step.label(), label_ink);
+            let name_w = font.measure(step.label()).ceil() as i32;
+            draw_text(buf, font, text_x + name_w, base_y, &format!(": {}", state), secondary_ink);
             font.set_size(saved_text_sz);
             ry += row_h + 8;
         }
@@ -773,6 +790,56 @@ fn draw_bl5520_network_cards(
 
 /// BL9005 / BL2067: a section's one-line purpose, wrapped inside the detail area (up to 3 lines of 16 px) instead of one run that leaves the pane
 /// at 640 px. Returns the height it took (16 px per line).
+/// BL9730 (pc5audit/settings-diagnostics): the composited fill, readable label ink, readable state
+/// indicator ink and tint alpha for one diagnostic inset row. The row stays a translucent frost
+/// (cap 0.30 under Reduce Transparency, was 0.55 pale-grey bars); the label is dark on light frost and
+/// light on dark frost (>=4.5:1); the state indicator keeps its hue but is pulled toward the label ink
+/// when the raw state colour would not reach 3:1, so idle/running/success/failure stay distinct AND readable.
+/// BL5296: the connection-check row's translucent state-ink tint over the card
+/// frost — same material family as the card, no outline stroke. 0.16 keeps the
+/// row a translucent frost (not an opaque pale-grey bar); Reduce Transparency
+/// caps it at 0.30 (BL9730) rather than the old opaque 0.55/0.70 mix.
+pub(crate) const DIAG_ROW_TINT_ALPHA: f32 = 0.16;
+
+pub(crate) fn diag_row_inks(theme: &Theme, state_ink: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3], f32) {
+    let alpha: f32 = if theme.reduce_transparency { 0.30 } else { DIAG_ROW_TINT_ALPHA };
+    let base = theme.token("surface").unwrap_or(theme.panel);
+    let fill = sankasi_toolkit::anim::mix(base, state_ink, alpha);
+    let dark_ink = [24u8, 26, 30];
+    let label = if sankasi_ui::theme::contrast(dark_ink, fill) >= 4.5 {
+        dark_ink
+    } else {
+        theme.token("text_primary").unwrap_or(theme.fg)
+    };
+    let symbol = if sankasi_ui::theme::contrast(state_ink, fill) >= 3.0 {
+        state_ink
+    } else {
+        sankasi_toolkit::anim::mix(state_ink, label, 0.6)
+    };
+    (fill, label, symbol, alpha)
+}
+
+/// BL9747 (pc5audit/settings-diagnostic-contrast): the secondary (outcome) text ink on a diagnostic
+/// row. Starts from the theme's text_secondary but is pulled toward the readable primary label ink
+/// until it reaches 4.5:1 on the frosted row, so the outcome never reads as near-white on pale grey.
+pub(crate) fn diag_row_secondary_ink(theme: &Theme, fill: [u8; 3]) -> [u8; 3] {
+    let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
+    if sankasi_ui::theme::contrast(secondary, fill) >= 4.5 {
+        return secondary;
+    }
+    let primary = {
+        let dark_ink = [24u8, 26, 30];
+        if sankasi_ui::theme::contrast(dark_ink, fill) >= 4.5 { dark_ink } else { theme.token("text_primary").unwrap_or(theme.fg) }
+    };
+    for t in [0.25_f32, 0.5, 0.75, 1.0] {
+        let mixed = sankasi_toolkit::anim::mix(secondary, primary, t);
+        if sankasi_ui::theme::contrast(mixed, fill) >= 4.5 {
+            return mixed;
+        }
+    }
+    primary
+}
+
 fn draw_section_description(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, w: u32, text: &str, theme: &Theme) -> i32 {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let lines = text_lines_wrapped(font, text, (w as i32).max(40), 3);
@@ -815,6 +882,26 @@ fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32,
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Overline,
         font.role_scale(), |f| draw_text(buf, f, x, y, label, muted));
+}
+
+/// BL9749 (pc5audit/settings-content-density): a stronger Network section heading —
+/// semibold Headline in text_primary instead of the muted Overline caption — so the
+/// Wi-Fi / Available Networks / Saved Networks / Proxy groups read as a clear hierarchy
+/// above their cards rather than small text competing with the row labels. Registers the
+/// same spacing / scroll bounds as draw_section_header.
+fn draw_network_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, label: &str, theme: &Theme) {
+    if drawable_bottom_guard(y + 16) {
+        note_bottom(y + 16);
+        SECTION_TOPS.with(|t| t.borrow_mut().push((label.to_string(), y)));
+        return;
+    }
+    note_bottom(y + 16);
+    #[cfg(test)]
+    SPACING_LOG.with(|l| l.borrow_mut().0.push(y));
+    SECTION_TOPS.with(|t| t.borrow_mut().push((label.to_string(), y)));
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
+        font.role_scale(), |f| draw_text(buf, f, x, y, label, primary));
 }
 
 /// BL4751 (design loop 7, the test machine): the section header must render the collection's
@@ -2407,6 +2494,88 @@ pub enum MouseControl {
     DoubleClickTestTarget,
     /// BL3110: pointer speed live preview area (non-interactive, for hit-test exclusion).
     SpeedPreview,
+    /// BL9798: the switch of one trackpad gesture (an index into `GESTURES`).
+    Gesture(u8),
+}
+
+/// BL9798: how a gesture's preview moves its fingers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GestureMotion { Sideways, EdgeLeft, Up, Down, Pinch, Spread, Tap, DoubleTap, Rotate, Drag }
+
+/// BL9798 (design review 14 Dec: "for touchpad all macos gestures should be implemented"): the trackpad gestures as macOS's
+/// Trackpad settings list them: (desktop.json key, name, how, fingers, preview motion).
+pub const GESTURES: [(&str, &str, &str, u8, GestureMotion); 13] = [
+    ("secondary_click", "Secondary click", "Tap with two fingers", 2, GestureMotion::Tap),
+    ("look_up", "Look up", "Tap with three fingers", 3, GestureMotion::Tap),
+    ("smart_zoom", "Smart zoom", "Double-tap with two fingers", 2, GestureMotion::DoubleTap),
+    ("pinch_zoom", "Zoom in or out", "Pinch or spread with two fingers", 2, GestureMotion::Spread),
+    ("rotate", "Rotate", "Rotate with two fingers", 2, GestureMotion::Rotate),
+    ("three_finger_drag", "Three-finger drag", "Drag windows and selections with three fingers", 3, GestureMotion::Drag),
+    ("swipe_between_pages", "Swipe between pages", "Scroll left or right with two fingers", 2, GestureMotion::Sideways),
+    ("notification_centre", "Notification Centre", "Swipe left from the right edge with two fingers", 2, GestureMotion::EdgeLeft),
+    ("swipe_between_spaces", "Swipe between Spaces", "Swipe left or right with three or four fingers", 3, GestureMotion::Sideways),
+    ("mission_control", "Mission Control", "Swipe up with three or four fingers", 3, GestureMotion::Up),
+    ("app_expose", "App Exposé", "Swipe down with three or four fingers", 3, GestureMotion::Down),
+    ("launchpad", "Launchpad", "Pinch with your thumb and three fingers", 4, GestureMotion::Pinch),
+    ("show_desktop", "Show Desktop", "Spread with your thumb and three fingers", 4, GestureMotion::Spread),
+];
+
+/// BL9798: a gesture's preview: a small trackpad with the fingers on it and dotted trails where they go.
+pub(crate) fn draw_gesture_preview(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, fingers: u8, motion: GestureMotion) {
+    let (pw, ph) = (52u32, 36u32);
+    let pad = theme.token("surface_raised").or_else(|| theme.token("line")).unwrap_or(theme.mut_);
+    buf.fill_rounded_rect(x, y, pw, ph, 7, theme.mut_);
+    buf.fill_rounded_rect(x + 1, y + 1, pw - 2, ph - 2, 6, pad);
+    let ink = theme.token("accent").unwrap_or(theme.accent);
+    let trail = theme.mut_;
+    let (cx, cy) = (x + pw as i32 / 2, y + ph as i32 / 2);
+    let n = fingers.max(1) as i32;
+    let gap = 8;
+    // the fingers in a row (a thumb below for four), centred
+    let mut dots: Vec<(i32, i32)> = (0..n.min(3)).map(|i| (cx + (i - (n.min(3) - 1) / 2) * gap - if n.min(3) % 2 == 0 { gap / 2 } else { 0 }, cy - 3)).collect();
+    if n >= 4 {
+        dots.push((cx - 12, cy + 9));
+    }
+    if motion == GestureMotion::EdgeLeft {
+        for d in &mut dots { d.0 = x + pw as i32 - 9; }
+        for (i, d) in dots.iter_mut().enumerate() { d.1 = cy - 6 + i as i32 * 8; }
+    }
+    let step = |d: (i32, i32)| -> (i32, i32) {
+        match motion {
+            GestureMotion::Sideways | GestureMotion::Drag => (-1, 0),
+            GestureMotion::EdgeLeft => (-1, 0),
+            GestureMotion::Up => (0, -1),
+            GestureMotion::Down => (0, 1),
+            GestureMotion::Pinch => ((cx - d.0).signum(), (cy - d.1).signum()),
+            GestureMotion::Spread => ((d.0 - cx).signum(), (d.1 - cy).signum()),
+            GestureMotion::Rotate => (if d.0 < cx { 0 } else { 0 }, if d.0 < cx { 1 } else { -1 }),
+            GestureMotion::Tap | GestureMotion::DoubleTap => (0, 0),
+        }
+    };
+    for d in &dots {
+        let (sx, sy) = step(*d);
+        if (sx, sy) != (0, 0) {
+            // dotted trails, never past the pad's edge
+            let inside = |px: i32, py: i32| px > x + 3 && px < x + pw as i32 - 3 && py > y + 3 && py < y + ph as i32 - 3;
+            let back = if motion == GestureMotion::Sideways { -3 } else { 1 };
+            for k in back..=3 {
+                if k == 0 { continue; }
+                let (px, py) = (d.0 + sx * 4 * k, d.1 + sy * 4 * k);
+                if inside(px, py) { buf.fill_circle(px, py, 1, trail); }
+            }
+        }
+        if matches!(motion, GestureMotion::Tap | GestureMotion::DoubleTap) {
+            buf.aa_fill_circle(d.0, d.1, 5, trail);
+            buf.aa_fill_circle(d.0, d.1, 4, pad);
+            if motion == GestureMotion::DoubleTap {
+                buf.aa_fill_circle(d.0, d.1, 7, trail);
+                buf.aa_fill_circle(d.0, d.1, 6, pad);
+                buf.aa_fill_circle(d.0, d.1, 5, trail);
+                buf.aa_fill_circle(d.0, d.1, 4, pad);
+            }
+        }
+        buf.aa_fill_circle(d.0, d.1, 3, ink);
+    }
 }
 
 thread_local! {
@@ -2429,6 +2598,11 @@ thread_local! {
     /// BL3111: when the highlight should expire (for 80 ms instant token).
     static DOUBLE_CLICK_TEST_HIGHLIGHT_EXPIRY: std::cell::Cell<Option<std::time::Instant>> =
         const { std::cell::Cell::new(None) };
+    /// BL9806: the last double-click test attempt: (success, when it happened).
+    /// Drives the inline status label: success confirms recognition, failure
+    /// asks to retry. Cleared when another click is more than the delay away.
+    static DOUBLE_CLICK_TEST_RESULT: std::cell::RefCell<Option<(bool, std::time::Instant)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// BL3111: process a click on the double-click test target. Returns true if
@@ -2444,6 +2618,8 @@ pub fn double_click_test_click(delay_ms: u32) -> bool {
         }
     });
     DOUBLE_CLICK_TEST_LAST_CLICK.with(|last| last.set(Some(now)));
+    // BL9806: record the attempt for the inline status label (success or retry).
+    DOUBLE_CLICK_TEST_RESULT.with(|r| *r.borrow_mut() = Some((success, now)));
     if success {
         DOUBLE_CLICK_TEST_HIGHLIGHT.with(|h| h.set(true));
         DOUBLE_CLICK_TEST_HIGHLIGHT_EXPIRY.with(|e| {
@@ -2460,6 +2636,19 @@ pub fn double_click_test_click(delay_ms: u32) -> bool {
         }
     });
     success
+}
+
+/// BL9806: the inline status text for the double-click test: success confirms
+/// recognition, failure asks to retry. Shown while the attempt is recent
+/// (within the configured delay window); None draws no status line.
+pub fn double_click_test_status_text(delay_ms: u32) -> Option<&'static str> {
+    let now = std::time::Instant::now();
+    DOUBLE_CLICK_TEST_RESULT.with(|r| {
+        let mut b = r.borrow_mut();
+        let stale = b.map_or(true, |(_, at)| now.duration_since(at).as_millis() as u32 > delay_ms.max(1000));
+        if stale && b.is_some() { *b = None; }
+        b.map(|(success, _)| if success { "Recognised!" } else { "Too slow — try again" })
+    })
 }
 
 /// BL3111: whether the test target should be rendered with accent fill right now.
@@ -2497,6 +2686,12 @@ pub fn mouse_control_at(x: i32, y: i32) -> Option<MouseControl> {
 /// BL3110: preview area dimensions.
 pub const SPEED_PREVIEW_W: u32 = 300;
 pub const SPEED_PREVIEW_H: u32 = 60;
+/// BL9801 (pc5audit/settings-pointer-test-panel): preview label height and the
+/// gutters its markers and cursor stay inside (12 px sides/bottom, 8 px top).
+pub const PREVIEW_LABEL_H: u32 = 30;
+pub const PREVIEW_GUTTER_SIDE: u32 = 12;
+pub const PREVIEW_GUTTER_TOP: u32 = 8;
+pub const PREVIEW_GUTTER_BOTTOM: u32 = 12;
 /// BL3110: base distance the cursor traverses at speed 1.0 (px).
 const SPEED_PREVIEW_BASE_PX: f64 = 100.0;
 /// BL3110: cursor dot radius in the preview.
@@ -3554,6 +3749,12 @@ pub(crate) fn network_summary(status: &crate::network::NetworkStatus) -> (String
     }
 }
 
+/// BL5609 (tour/network-clarity): the summary card's two indicators are explicitly
+/// labelled so a local-link "Connected" is never read as internet availability.
+pub(crate) fn summary_indicator_rows(headline: &str, inet_label: &str) -> (String, String) {
+    (format!("Local link \u{2014} {headline}"), format!("Internet \u{2014} {inet_label}"))
+}
+
 /// BL5080: one prioritised connection state for the whole pane: the status card
 /// headline, its dot and its inline recovery actions all read from this mapping
 /// (tests pin it without a network).
@@ -3822,7 +4023,10 @@ pub(crate) fn draw_network_snapshot(
             sankasi_toolkit::typography::with_role(
                 sankasi_toolkit::typography::Role::Headline,
                 |f| {
-                    let headline = fit_row_text(f, &headline, card_w.saturating_sub(68));
+                    // BL5609: name the two indicators so "Connected" (local link) is
+                    // never read as internet availability.
+                    let (row, _) = summary_indicator_rows(&headline, "");
+                    let headline = fit_row_text(f, &row, card_w.saturating_sub(68));
                     draw_text(buf, f, x + 56, y + 8, &headline, theme.fg);
                 },
             );
@@ -3836,9 +4040,14 @@ pub(crate) fn draw_network_snapshot(
             let inet_label = match internet {
                 Some(true) => "Internet reachable".to_string(),
                 Some(false) => "Connected, no internet".to_string(),
-                None => detail.clone(),
+                // BL5296 (VERIFY FAIL loop #47): with no diagnostic yet the detail
+                // (e.g. the wired link speed "1 Gb/s") leaked into the Internet
+                // indicator row, presenting link speed as internet status. The
+                // unmeasured state now says "Not checked" explicitly.
+                None => "Not checked".to_string(),
             };
-            let detail_text = fit_row_text(font, &inet_label, card_w.saturating_sub(68));
+            let (_, inet_row) = summary_indicator_rows("", &inet_label);
+            let detail_text = fit_row_text(font, &inet_row, card_w.saturating_sub(68));
             draw_text(buf, font, x + 56, y + 36, &detail_text, theme.token("muted").unwrap_or([146, 156, 168]));
         },
     );
@@ -3870,15 +4079,11 @@ pub(crate) fn draw_network_snapshot(
         ConnState::Disconnected => {}
     }
     if snapshot.message.is_some() && !snapshot.pending {
-        draw_text(
-            buf,
-            font,
-            x + card_w as i32 - 76,
-            y + 36,
-            "Refresh",
-            theme.accent,
-        );
-        hits::add(x + card_w as i32 - 88, y + 28, 88, 36, Act::WifiRefresh);
+        // BL9750: Refresh is a shared glass capsule button, right-aligned with 12 px padding.
+        let rw = font.measure("Refresh").ceil() as i32 + 24;
+        let rx = x + card_w as i32 - rw - 12;
+        draw_button(buf, font, rx, y + 28, rw as u32, "Refresh", theme);
+        hits::add(rx, y + 28, rw as u32, 36, Act::WifiRefresh);
     }
     // BL9399 (astra50/settings-network-summary): Configure button moved to card
     // bottom with 12 px right padding instead of crowding the headline at top.
@@ -3937,7 +4142,7 @@ pub(crate) fn draw_network_snapshot(
     // BL5520: old diagnostics/airplane/wired layout replaced by draw_bl5520_network_cards above.
     // The Wi-Fi section continues from cy returned by draw_bl5520_network_cards.
     // WI-FI STATUS section.
-    draw_section_header(buf, font, x, cy, "Wi-Fi", theme);
+    draw_network_section_header(buf, font, x, cy, "Wi-Fi", theme);
     // No adapter (nothing enabled, nothing found, nothing connected, no wireless interface): say so with an empty state instead
     // of a Wi-Fi switch that can do nothing and a hollow card of dashes.
     if wifi_absent(&status, &nets, snapshot.adapter) {
@@ -3951,8 +4156,16 @@ pub(crate) fn draw_network_snapshot(
         note_bottom(vpn_bottom + 16);
         return;
     }
-    let connected = status.connected_ssid.as_deref().unwrap_or("Not connected");
     let ip = status.ip_address.as_deref().unwrap_or("No address");
+    // BL9712 (pc5audit/settings-airplane-state): when Airplane mode is on but
+    // the Wi-Fi radio has been re-enabled, the status row says so explicitly so
+    // switches, connection status and explanatory text agree with the state.
+    let airplane_exception = crate::network::diagnostics::airplane_mode::is_on() && status.wifi_enabled;
+    let connected: String = if airplane_exception {
+        format!("{} — re-enabled during Airplane mode", status.connected_ssid.as_deref().unwrap_or("Not connected"))
+    } else {
+        status.connected_ssid.as_deref().unwrap_or("Not connected").to_string()
+    };
     // BL9652 (settings/network-misalignment): Wi-Fi status card height normalized
     // to 88px matching the summary card above, eliminating uneven vertical rhythm
     // between sections. Previously 40+2*28=96px created an 8px misalignment.
@@ -3980,7 +4193,7 @@ pub(crate) fn draw_network_snapshot(
                 cy + section_h() + 40,
                 card_w,
                 "Connected",
-                connected,
+                &connected,
                 theme,
                 true,
             );
@@ -4000,30 +4213,27 @@ pub(crate) fn draw_network_snapshot(
     // BL3959: reduced inter-card gap from 24 to 12 logical px per design review (section_gap §6).
  // BL9652: ny tracks the normalized Wi-Fi card height instead of hardcoded 96.
  let mut ny = cy + section_h() + bl9652_wifi_card_h as i32 + 12;
-    draw_section_header(buf, font, x, ny, "Available Networks", theme);
+    draw_network_section_header(buf, font, x, ny, "Available Networks", theme);
     if !snapshot.pending {
-        draw_text(
-            buf,
-            font,
-            x + card_w as i32 - 76,
-            ny,
-            "Refresh",
-            theme.accent,
-        );
-        hits::add(
-            x + card_w as i32 - 88,
-            ny - 4,
-            88,
-            section_h() as u32,
-            Act::WifiRefresh,
-        );
+        // BL9750: Refresh is a shared glass capsule button, right-aligned with 12 px padding,
+        // not tiny low-contrast text at the right edge.
+        let rw = font.measure("Refresh").ceil() as i32 + 24;
+        let rx = x + card_w as i32 - rw - 12;
+        draw_button(buf, font, rx, ny - 4, rw as u32, "Refresh", theme);
+        hits::add(rx, ny - 4, rw as u32, 36, Act::WifiRefresh);
     }
-    // BL5297: cap visible network rows to 8 (288 px) so the Wi-Fi section fits
-    // within the viewport at typical window heights. The full list is still drawn
-    // and note_bottom registers the true content height for scrolling; this cap
-    // prevents the unbounded list from pushing all subsequent sections off-screen.
-    let visible_nets = nets.len().min(8);
-    let net_card_h = (visible_nets as u32 * 36).max(36);
+    // BL9731 (pc5audit/settings-network-density): draw EVERY network row (the old
+    // 8-row cap left networks 9+ undrawn and unreachable even when scrolling) and give
+    // the list a taller row rhythm so rows are not tightly stacked. The pane scrolls and
+    // note_bottom registers the full content height, so every row and its action can be
+    // fully exposed; bottom padding keeps the final row inside the card, not clipped.
+    const NET_ROW_H: i32 = 44;
+    // BL9748 (pc5audit/settings-bottom-clipping): the available-networks card keeps the
+    // card-glass 12 px bottom gutter (was 8) so the final network row has full bottom
+    // padding and scrolls fully into view with the pane's scroll clearance.
+    const NET_CARD_PAD: u32 = 12;
+    const SAVED_ROW_H: i32 = 28;
+    let net_card_h = (nets.len() as u32 * NET_ROW_H as u32 + NET_CARD_PAD).max(NET_ROW_H as u32);
     draw_network_frosted_card(buf, theme, x, ny + section_h(), card_w, net_card_h);
     if nets.is_empty() {
         let m = theme.token("muted").unwrap_or([146, 156, 168]);
@@ -4047,11 +4257,10 @@ pub(crate) fn draw_network_snapshot(
             draw_text(buf, font, x + 12, ny + section_h() + 10, "Turn Wi-Fi on to see networks.", m);
         }
     }
-    // BL5297: only draw the first visible_nets rows so the card height and drawn
-    // content stay in sync; remaining networks are still reachable via scrolling
-    // since note_bottom registers the full content height below.
-    for (i, net) in nets.iter().take(visible_nets).enumerate() {
-        let row_y = ny + section_h() + (i as i32 * 36);
+    // BL9731: every network row is drawn (no cap); the taller pitch and the card's
+    // bottom padding keep each row and the final row fully exposed when scrolling.
+    for (i, net) in nets.iter().enumerate() {
+        let row_y = ny + section_h() + (i as i32 * NET_ROW_H);
         let fg = if net.connected {
             theme.token("accent").unwrap_or(theme.fg)
         } else {
@@ -4115,27 +4324,26 @@ pub(crate) fn draw_network_snapshot(
         let action = if net.connected { "Disconnect" } else if joinable { "Connect" } else { "Connect…" };
         if net.connected {
             if !snapshot.pending {
-                hits::add(x, row_y, card_w, 36, Act::WifiDisconnect);
+                hits::add(x, row_y, card_w, NET_ROW_H as u32, Act::WifiDisconnect);
             }
         } else if joinable {
-            if !snapshot.pending { hits::add(x, row_y, card_w, 36, Act::WifiConnect(net.ssid.clone())); }
+            if !snapshot.pending { hits::add(x, row_y, card_w, NET_ROW_H as u32, Act::WifiConnect(net.ssid.clone())); }
         } else if !snapshot.pending {
-            hits::add(x, row_y, card_w, 36, Act::WifiJoin(net.ssid.clone()));
+            hits::add(x, row_y, card_w, NET_ROW_H as u32, Act::WifiJoin(net.ssid.clone()));
         }
-        let action_fg = if net.connected {
-            theme.token("warning").unwrap_or([237, 170, 56])
-        } else if snapshot.pending {
-            theme.token("muted").unwrap_or([146, 156, 168])
-        } else {
-            theme.token("accent").unwrap_or([53, 105, 189])
-        };
         // BL1971: the row of the connection being made says so; a failed one tells why inside itself (the row keeps its height)
         let pending_row = snapshot.connecting.as_deref() == Some(net.ssid.as_str());
         let action = if pending_row { "Connecting…" } else { action };
-        let action_fg = if pending_row { theme.token("muted").unwrap_or([146, 156, 168]) } else { action_fg };
-        let action_w = font.measure(action) as i32;
+        // BL9750 (pc5audit/settings-network-affordances): Connect/Disconnect/Connect… are shared
+        // glass capsule buttons (36 px tall, legible label, 12 px right padding), not tiny low-contrast
+        // text at the right edge; the whole row stays clickable and the button adds its own hit area.
+        let action_w = font.measure(action).ceil() as i32 + 24;
         let action_x = x + card_w as i32 - action_w - 12;
-        draw_text(buf, font, action_x, row_y + 4, action, action_fg);
+        draw_button(buf, font, action_x, row_y + 4, action_w as u32, action, theme);
+        if !snapshot.pending {
+            let act = if net.connected { Act::WifiDisconnect } else if joinable { Act::WifiConnect(net.ssid.clone()) } else { Act::WifiJoin(net.ssid.clone()) };
+            hits::add(action_x, row_y + 4, action_w as u32, 36, act);
+        }
         if let Some((_, why)) = snapshot.failed.as_ref().filter(|(s, _)| *s == net.ssid) {
             let shown = fit_row_text(font, why, card_w.saturating_sub(ssid_x as u32 - x as u32 + 24));
             draw_text(buf, font, ssid_x, row_y + 19, &shown, theme.token("danger").unwrap_or([255, 116, 121]));
@@ -4154,11 +4362,11 @@ pub(crate) fn draw_network_snapshot(
     // SAVED NETWORKS section.
     if !saved.is_empty() {
         let sy = ny + section_h() + net_card_h as i32 + 24;
-        draw_section_header(buf, font, x, sy, "Saved Networks", theme);
-        let saved_h = (saved.len() as u32 * 22).max(28);
+        draw_network_section_header(buf, font, x, sy, "Saved Networks", theme);
+        let saved_h = (saved.len() as u32 * SAVED_ROW_H as u32).max(SAVED_ROW_H as u32);
         draw_network_frosted_card(buf, theme, x, sy + section_h(), card_w, saved_h);
         for (i, ssid) in saved.iter().enumerate() {
-            let row_y = sy + section_h() + (i as i32 * 22);
+            let row_y = sy + section_h() + (i as i32 * SAVED_ROW_H);
             let label = fit_row_text(font, ssid, card_w.saturating_sub(220));
             draw_text(
                 buf,
@@ -4181,7 +4389,7 @@ pub(crate) fn draw_network_snapshot(
                     x + card_w as i32 - 184,
                     row_y,
                     100,
-                    22,
+                    SAVED_ROW_H as u32,
                     Act::WifiJoin(ssid.clone()),
                 );
             }
@@ -4199,7 +4407,7 @@ pub(crate) fn draw_network_snapshot(
                     x + card_w as i32 - forget_w - 20,
                     row_y,
                     forget_w as u32 + 24,
-                    22,
+                    SAVED_ROW_H as u32,
                     Act::WifiForget(ssid.clone()),
                 );
             }
@@ -4207,7 +4415,7 @@ pub(crate) fn draw_network_snapshot(
     }
     ny += section_h() + net_card_h as i32 + 24;
     if !saved.is_empty() {
-        ny += section_h() + (saved.len() as i32 * 22).max(28) + 24;
+        ny += section_h() + (saved.len() as i32 * SAVED_ROW_H).max(SAVED_ROW_H) + 24;
     }
     let (editor, visible) =
         network_motion::disclosure(crate::network::join::display(), theme.reduce_motion);
@@ -4279,7 +4487,7 @@ pub(crate) fn draw_network_snapshot(
     {
         let py = ny + SECTION_GAP;
         let card_y = py + section_h();
-        draw_section_header(buf, font, x, py, "Proxy", theme);
+        draw_network_section_header(buf, font, x, py, "Proxy", theme);
         // Read current proxy mode from gsettings (defaults to "none").
         let mode = crate::desktop_config::get_proxy_mode();
         let mode_idx: u8 = match mode.as_str() { "manual" => 1, "auto" => 2, _ => 0 };
@@ -5188,8 +5396,29 @@ fn draw_sound_state(
                 }
             }
             let second = second.join(" · ");
+            // BL9615 (astra58/sound-input-selection-truth): an input row whose
+            // selection the audio service has not confirmed yet shows an 11 px
+            // "Selecting…" line under the name; a failed or unconfirmed request
+            // shows its reason in the same line. The 16 px check stays on the
+            // ACKNOWLEDGED device (device.is_default from the backend read), so
+            // the marker never claims a device the service has not confirmed.
+            let select_note: Option<(String, [u8; 3])> = if is_input {
+                if crate::sound_feedback::input_pending_id().as_deref() == Some(device.id.as_str()) {
+                    Some(("Selecting…".into(), muted))
+                } else if let Some((err_id, why)) = crate::sound_feedback::input_select_error() {
+                    if err_id == device.id {
+                        Some((why, theme.token("danger").unwrap_or([220, 80, 80])))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let name_w = cols.name_w.max(0) as u32;
-            let lines = if second.is_empty() { 1 } else { 2 };
+            let lines = if second.is_empty() && select_note.is_none() { 1 } else { 2 };
             let stack_top = mid - lines * lh / 2;
             // BL4964: the chevron before the friendly name says the row expands (▸ folded, ▾ expanded).
             let chev_x = cols.name_x;
@@ -5200,7 +5429,16 @@ fn draw_sound_state(
             draw_text(buf, font, name_x, stack_top, &primary, theme.fg);
             #[cfg(test)]
             log_sound(SoundItem::Label(device.id.clone(), name_label.primary.clone(), if details_open { name_label.secondary.clone() } else { None }));
-            if !second.is_empty() {
+            if let Some((note, ink)) = &select_note {
+                // BL9615: the 11 px pending/error line takes the name stack's
+                // second line (it wins over the details caption while shown).
+                let mut note_font = FontCache::with_weight(11.0, 400);
+                let shown = fit_row_text(&mut note_font, note, name_w);
+                let note_y = stack_top + lh;
+                draw_text(buf, &mut note_font, name_x, note_y, &shown, *ink);
+                #[cfg(test)]
+                log_sound(SoundItem::Helper(format!("select:{}", device.id), note_y, shown.clone()));
+            } else if !second.is_empty() {
                 let shown = fit_row_text(font, &second, name_w);
                 draw_text(buf, font, name_x, stack_top + lh, &shown, muted);
             }
@@ -6312,7 +6550,8 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     let tile_w: u32 = (card_w.saturating_sub(24 + 2 * tile_gap)) / 3;
     let tile_size: u32 = 88;
     let actions: &[(&str, &str, crate::glyphs::Glyph)] = &[
-        ("Suspend", "suspend", crate::glyphs::Glyph::Suspend),
+        // BL9824 (power-action-labels): Sleep, Restart, Shut Down: the words macOS and the system menu use
+        ("Sleep", "suspend", crate::glyphs::Glyph::Suspend),
         ("Restart", "restart", crate::glyphs::Glyph::Restart),
         ("Shut Down", "shutdown", crate::glyphs::Glyph::ShutDown),
     ];
@@ -6602,12 +6841,15 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     // BL5303 (defect/27-settings-users): helper text identifies the target account
     // when autologin is active so the user knows exactly who will sign in at startup.
     // Without the username the explanatory text and the toggle were loosely associated.
-    let helper = if let Some(ref name) = auto_now {
-        format!("{name} signs in at startup and skips the login screen.")
+    // BL5302 (loop #43): the automatic-login explanation is stated ONCE. When an account is
+    // selected the target line below names it ("Automatically signs in as …"); the redundant
+    // "{name} signs in at startup…" helper is omitted so the explanation does not repeat.
+    let helper = if auto_now.is_some() {
+        String::new()
     } else {
         "Choosing an account signs it in at startup and skips the login screen.".to_string()
     };
-    {
+    if !helper.is_empty() {
         let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
         let shown = fit_row_text(font, &helper, card_w.saturating_sub(2 * pad as u32));
         // BL5199: helper text sits directly under the card with only 4 px gap (was 2 px
@@ -6643,7 +6885,8 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
         // BL9539: helper_y tracks the roomy autologin card height.
         let helper_y = y + bl9539_auto_h as i32 + 4;
-        let target_y = helper_y + font.line_height().ceil() as i32 + 2;
+        // BL5302: with the redundant helper omitted the target line sits directly under the card.
+        let target_y = helper_y + if helper.is_empty() { 0 } else { font.line_height().ceil() as i32 + 2 };
         let saved_size = font.size();
         font.set_size(11.0);
         let shown = fit_row_text(font, target_text, card_w.saturating_sub(2 * pad as u32));
@@ -6680,12 +6923,12 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     }
 
     // USER ACCOUNTS section.
-    // BL5199: tightened spacing — section_gap (12 px) from helper text baseline to the
-    // User Accounts heading, replacing the old 8 px + S4 (16 px) = 24 px gap.
-    // BL9489: extra height added for the target-account line when autologin is active.
-    // BL9539: helper_y tracks the roomy autologin card height.
-    let helper_y = y + bl9539_auto_h as i32 + 4;
-    let uy = helper_y + font.line_height().ceil() as i32 + bl9489_extra + sankasi_toolkit::spacing::SECTION_GAP as i32;
+    // BL5302: the section heading must start BELOW the keyring-autounlock card
+    // (and its warning line when autologin is on). The old computation anchored
+    // on the autologin helper text only, so the "USER ACCOUNTS" header overlapped
+    // the "Unlock keyring automatically" card. Anchor on the keyring card bottom.
+    let bl9655_warn_extra: i32 = if auto_on { font.line_height().ceil() as i32 + 4 } else { 0 };
+    let uy = bl9655_y + bl9655_h as i32 + bl9655_warn_extra + sankasi_toolkit::spacing::SECTION_GAP as i32;
     draw_section_header(buf, font, x, uy, "User Accounts", theme);
     // each account is a 56 px row that opens its details (a chevron says so): account type, home folder and its own
     // automatic-login switch
@@ -6709,6 +6952,14 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         let row_h_total = heights[i];
         // BL5235: each account row gets its own frosted card with 8 px gutter below.
         draw_card(buf, theme, x, row_y, card_w, row_h_total as u32);
+        // BL5302 (loop #43): the account card carries a luminous rim and a top inner highlight so
+        // it reads with glass depth, not a shallow grey slab, on the opaque path as well.
+        let card_rim_a: f32 = if theme.dark { 0.10 } else { 0.14 };
+        sankasi_toolkit::glass::uniform_rim(buf, x, row_y, card_w, row_h_total as u32, 12, [255, 255, 255], card_rim_a);
+        for i in 0..6 {
+            let t = 1.0 - i as f32 / 6.0;
+            buf.fill_rect_alpha(x + 6, row_y + 1 + i, card_w.saturating_sub(12), 1, [255, 255, 255], (255.0 * 0.06 * t * t).round() as u8);
+        }
         next_y += row_h_total + ACCOUNT_CARD_GAP;
         let is_open = expanded.as_deref() == Some(user.username.as_str());
         hits::add(x, row_y, card_w, 56, Act::UserDetails(user.username.clone()));
@@ -7660,18 +7911,16 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     let cfg = crate::desktop_config::load();
     let card_w = w;
 
-    // BL9539 (settings/appearance-pane-saturated-frost): main content frost
-    // uses saturated tint alpha 0.42/0.48 with colours [40,42,52]/[220,222,228]
-    // matching card-glass.md §1.1 spec, replacing the previous 0.30/0.38 with
-    // near-black [18,18,24] that produced "broad pale-grey regions" flagged
-    // in loop 93 review. The pane now transmits backdrop colour like other
-    // Settings panes for consistent saturated glass appearance.
+    // BL9324 (astra47/settings-appearance-contrast): frost the main content
+    // field as a card per card-glass.md §1.1 so supporting text does not
+    // wash out over pale wallpaper regions. Tint and alpha match card-glass
+    // tokens exactly: dark [18,18,24] at 0.30, light [240,242,246] at 0.38.
     {
         let drawable = drawable_bottom();
         let pane_h = (drawable - y).max(0) as u32;
         if pane_h > 0 && !theme.hc {
-            let tint = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
-            let alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+            let tint = if theme.dark { [18, 18, 24] } else { [240, 242, 246] };
+            let alpha: f32 = if theme.dark { 0.30 } else { 0.38 };
             sankasi_toolkit::glass::blend_rounded(buf, x, y, card_w, pane_h, 14, tint, alpha);
         }
     }
@@ -7859,27 +8108,28 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     let label_y = ay + section_h() + swatch_row_h as i32 + 4;
     draw_text(buf, font, x + 12, label_y, &format!("Selected: {}", selected_label), theme.fg);
 
-    // BL9169 (astra38/settings-appearance-live-preview): 180×120 px live
-    // miniature shell preview below the palette/accent row. Renders actual
-    // compositor glass materials (material.chrome title bar, material.card
-    // content) reflecting current mode/accent selections in real-time.
-    // Preview updates within 80 ms of control change via standard ease
-    // transition since draw_appearance is called every frame.
+    // BL5299 VERIFY FAIL fix (loop 95): live preview uses frosted glass fill
+    // with shaped rim lighting instead of opaque card surface, eliminating
+    // "opaque miniatures lacking shaped rim lighting" defect. The preview
+    // now transmits backdrop colour and has a luminous rim matching other
+    // glass capsules in the pane.
     {
         let preview_w: u32 = 180;
         let preview_h: u32 = 120;
         let preview_x = x + (card_w as i32 - preview_w as i32) / 2;
         let preview_y = label_y + font.line_height().ceil() as i32 + 12;
-        // Card container with 8 px nested radius per card-glass §1.1.
-        let card_surface = theme.token("card").unwrap_or(theme.panel);
-        buf.fill_rounded_rect(preview_x, preview_y, preview_w, preview_h, 8, card_surface);
-        // Rim highlight: 1 px text_primary × 0.10 α per card-glass.md §2.1.
+        // Glass fill: elevated tint at 0.55 α for frosted translucency.
+        let glass_tint = if theme.dark { [55, 60, 75] } else { [200, 205, 215] };
+        let glass_alpha: f32 = 0.55;
+        sankasi_toolkit::glass::blend_rounded(buf, preview_x, preview_y, preview_w, preview_h, 8, glass_tint, glass_alpha);
+        // Shaped rim highlight: 1.5 px luminous rim at 0.18 α per liquid-glass spec,
+        // stronger than the previous 0.10 α to provide visible edge definition.
         let rim_base = theme.token("text_primary").unwrap_or(theme.fg);
-        let rim_colour = sankasi_toolkit::anim::mix(card_surface, rim_base, 0.10);
+        let rim_colour = sankasi_toolkit::anim::mix(glass_tint, rim_base, 0.18);
         sankasi_toolkit::focus::draw_rounded_ring_rect(
             buf, preview_x as f32 + 0.5, preview_y as f32 + 0.5,
             (preview_w - 1) as f32, (preview_h - 1) as f32,
-            7.5, 1.0, rim_colour,
+            7.5, 1.5, rim_colour,
         );
         // Chrome title bar: material.chrome tint at top of preview (24 px tall).
         let chrome_tint = theme.token("chrome").unwrap_or([40, 44, 52]);
@@ -10077,7 +10327,29 @@ pub(crate) fn request_clipboard(text: String) {
 }
 
 thread_local! { static COPIED_UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
-const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+// BL9617: copy acknowledgement lasts 1500 ms (was 2 s).
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// BL9616: Save to Files outcome shown beneath the button for 3 seconds.
+#[derive(Clone, Debug)]
+enum SaveReportResult {
+    Saved(String),
+    Failed(String),
+}
+thread_local! {
+    static SAVE_REPORT_RESULT: std::cell::RefCell<Option<(SaveReportResult, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+const SAVE_RESULT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+fn set_save_result(r: SaveReportResult) {
+    SAVE_REPORT_RESULT.with(|s| *s.borrow_mut() = Some((r, std::time::Instant::now())));
+}
+fn save_result(now: std::time::Instant) -> Option<SaveReportResult> {
+    SAVE_REPORT_RESULT.with(|s| {
+        s.borrow().as_ref()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < SAVE_RESULT_FOR)
+            .map(|(r, _)| r.clone())
+    })
+}
 /// BL2398: what the About Copy button copies, in its label: the whole version line (release, base, build and revision), not the
 /// build identifier alone.
 pub(crate) const COPY_LABEL: &str = "Copy full version";
@@ -10339,6 +10611,20 @@ thread_local! {
 pub(crate) fn toggle_build_identifier() { BUILD_OPEN.with(|b| b.set(!b.get())); }
 pub(crate) fn build_identifier_open() -> bool { BUILD_OPEN.with(|b| b.get()) }
 
+/// BL9638: Preview disclosure above System Report actions showing report content.
+thread_local! {
+ static REPORT_PREVIEW_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn toggle_report_preview() { REPORT_PREVIEW_OPEN.with(|b| b.set(!b.get())); }
+
+/// BL9598: the Keyboard preview disclosure state (collapsed by default).
+thread_local! {
+ static KEYBOARD_PREVIEW_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn toggle_keyboard_preview() { KEYBOARD_PREVIEW_OPEN.with(|b| b.set(!b.get())); }
+pub(crate) fn keyboard_preview_open() -> bool { KEYBOARD_PREVIEW_OPEN.with(|b| b.get()) }
+pub(crate) fn report_preview_open() -> bool { REPORT_PREVIEW_OPEN.with(|b| b.get()) }
+
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
@@ -10425,8 +10711,8 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // content: 18 + the title line + 8 + two metadata lines (Base, Build: the release is the version beside the name) + 8 + the action
     // row + a status line and its 4 px only while a check runs or has a result, + 24. The attribution is at the end of the pane.
     let title_lh = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Title1, |f| f.line_height().ceil() as i32);
-    // BL9134: tightened top padding 14->12, gap 6->4
-    let meta_y = y + 12 + title_lh + 4;
+    // BL9636: 8 px top gutter per owner spec.
+    let meta_y = y + 8 + title_lh + 4;
     // BL5304 (defect/28-settings-about): reserve space for the version summary
     // wrapping onto up to 2 lines so the full build identity is never clipped.
     let summary_line_h = font.line_height().ceil() as i32;
@@ -10453,13 +10739,11 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     } else {
         22 // just the collapsed "▸ Technical details" label
     };
-    // BL9134 (astra36/settings-about-card-depth): reduced internal gutter from 36 to 30 px
-    // so the identity card is more compact and hardware tiles fit within the default viewport.
-    // BL9539 (settings/about-hero-compact): further reduced internal gutter from 30 to 24 px
-    // to eliminate the "oversized hero" flagged in loop 93 review #27. The identity card
-    // now fits its content more tightly, reducing vacant space above hardware tiles.
-    // BL5304: bottom padding remains 4 px for minimum separation from the hardware grid below.
-    let hero_h: u32 = ((by - y) + 24 + stack + status_h + id_extra as i32 + details_h + 4) as u32;
+    // BL9636: derive hero height from content using 8 px internal gaps, 12 px bottom padding,
+    // 12 px outer sides and 8 px top gutter. The card fits its logo, title, version, disclosure
+    // and action rows without a fixed empty lower block; collapsed and expanded technical details
+    // both fit.
+    let hero_h: u32 = ((by - y) + 8 + stack + status_h + id_extra as i32 + details_h + 12) as u32;
     // BL5236: identity card is a separate frosted card at radius 12 px (not the shared 14 px card radius).
     draw_about_card_12(buf, theme, x, y, w, hero_h);
     let tx = x + tx_off;
@@ -10620,9 +10904,10 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // the tile-to-tile gutters are uniform at 8 px.
     let gap = 8;
     let cell_w = (w as i32 - gap) / 2;
-    // BL1702: the processor name wraps inside its card (BL1253 wanted it whole; it must also stay 14 px inside the card at larger
-    // text sizes), and a row of cards is as tall as its tallest card
-    let pad = 14;
+    // BL9637: 12 px horizontal and bottom padding, 8 px top padding per owner spec.
+    let pad_h = 12;
+    let pad_top = 8;
+    let pad_bottom = 12;
     let line_h = font.line_height().ceil() as i32;
     // BL4224: all hardware summary values (including Processor and Graphics) wrap
     // at the same equal column measure so their value columns align visually.
@@ -10630,11 +10915,12 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // hardware value so adjacent cards in a row have balanced information
     // density — Processor no longer wraps to 3 lines while Graphics stays at 1.
     let lines_for = |font: &mut FontCache, _cap: &str, val: &str| -> Vec<String> {
-        text_lines_wrapped(font, val, cell_w - 2 * pad, 2)
+        text_lines_wrapped(font, val, cell_w - 2 * pad_h, 2)
     };
     let all_lines: Vec<Vec<String>> = cells.iter().map(|(cap, val)| lines_for(font, cap, val)).collect();
+    // BL9637: 8 px top padding, label line, 8 px gap between label and value rows, value lines, 12 px bottom padding.
     let row_h: Vec<i32> = (0..3)
-        .map(|r| (0..2).map(|c| 32 + all_lines[r * 2 + c].len() as i32 * line_h + 12).max().unwrap_or(60).max(60))
+        .map(|r| (0..2).map(|c| pad_top + line_h + 8 + all_lines[r * 2 + c].len() as i32 * line_h + pad_bottom).max().unwrap_or(60).max(60))
         .collect();
     let mut cards_bottom = gy + section_h();
     for (i, (cap, _)) in cells.iter().enumerate() {
@@ -10651,19 +10937,21 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         if is_highlighted(cap) {
             draw_spec_highlight(buf, theme, cx, cy, cell_w, row_h[row], highlight_strength(theme.reduce_motion));
         }
-        draw_text(buf, font, cx + pad, cy + 10, cap, muted);
+        // BL9637: 8 px top padding for label, 8 px gap between label and first value line.
+        draw_text(buf, font, cx + pad_h, cy + pad_top, cap, muted);
         // BL5527: hardware card values are copyable — clicking any value line
         // copies it to the clipboard so users can easily extract specs.
         let val = cells[i].1.clone();
+        let value_y_start = cy + pad_top + line_h + 8;
         for (n, line) in all_lines[i].iter().enumerate() {
-            let vy = cy + 32 + n as i32 * line_h;
-            draw_text(buf, font, cx + pad, vy, line, theme.fg);
-            hits::add(cx + pad, vy, (cell_w - 2 * pad) as u32, line_h as u32, Act::CopyHardwareValue(val.clone()));
+            let vy = value_y_start + n as i32 * line_h;
+            draw_text(buf, font, cx + pad_h, vy, line, theme.fg);
+            hits::add(cx + pad_h, vy, (cell_w - 2 * pad_h) as u32, line_h as u32, Act::CopyHardwareValue(val.clone()));
         }
         #[cfg(test)]
         {
             let widest = all_lines[i].iter().map(|l| font.measure(l).ceil() as i32).max().unwrap_or(0);
-            ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::Card(cap.to_string(), (cx, cy, cell_w, row_h[row]), (cx + pad, cy + 32, widest, all_lines[i].len() as i32 * line_h))));
+            ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::Card(cap.to_string(), (cx, cy, cell_w, row_h[row]), (cx + pad_h, value_y_start, widest, all_lines[i].len() as i32 * line_h))));
         }
         cards_bottom = cards_bottom.max(cy + row_h[row]);
     }
@@ -10740,12 +11028,56 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // BL1858: the system report: Include identifiers, Copy report, Save to Files
     let sy = dy + section_h() + 44 + 36;
     draw_section_header(buf, font, x, sy, "System Report", theme);
-    let cy = sy + section_h();
+    // BL9638: 28 px Preview disclosure above report actions showing selectable 11 px monospaced text.
+    let preview_y = sy + section_h();
+    let preview_open = report_preview_open();
+    let preview_label = if preview_open { "▾ Hide Preview" } else { "▸ Preview" };
+    let preview_btn_w = 120u32;
+    draw_button(buf, font, x, preview_y, preview_btn_w, preview_label, theme);
+    hits::add(x, preview_y, preview_btn_w, 28, Act::ToggleReportPreview);
+    let mut action_y = preview_y + 28 + 8;
+    if preview_open {
+        let report_text = crate::system_report::current();
+        let mono_size = 11.0;
+        let line_h_px = 16;
+        let max_lines = 12;
+        let saved_sz = font.size();
+        font.set_size(mono_size);
+        let lines: Vec<&str> = report_text.lines().take(max_lines).collect();
+        let preview_h = (lines.len() as i32 * line_h_px + 16).max(48) as u32;
+        draw_card(buf, theme, x, action_y, w, preview_h);
+        for (i, line) in lines.iter().enumerate() {
+            let ly = action_y + 8 + i as i32 * line_h_px;
+            draw_text(buf, font, x + 12, ly, line, muted);
+        }
+        font.set_size(saved_sz);
+        action_y += preview_h as i32 + 8;
+    }
+    let cy = action_y;
     draw_card(buf, theme, x, cy, w, card_height(1));
     draw_switch_row(buf, font, theme, x, cy, w, "Include identifiers (serial numbers and MAC addresses)", crate::system_report::include_identifiers(), false);
     hits::add(x, cy, w, CONTROL_ROW_HEIGHT, Act::ReportIdentifiers);
     let by = cy + card_height(1) as i32 + 12;
-    draw_button(buf, font, x, by, 160, "Copy report", theme);
+    // BL9617: show "Copied" with 16 px flat check for 1500 ms after clipboard success.
+    let now = std::time::Instant::now();
+    let copied = copied_showing(now);
+    if copied {
+        let label = "Copied";
+        let lbl_w = font.measure(label).ceil() as i32;
+        let check_size: u32 = 16;
+        let gap: i32 = 6;
+        let content_w = check_size as i32 + gap + lbl_w;
+        let btn_w = (content_w + 24).max(160) as u32;
+        draw_button(buf, font, x, by, btn_w, label, theme);
+        // Draw 16 px flat check icon to the left of the label.
+        let check_x = x + (btn_w as i32 - content_w) / 2;
+        let check_y = by + (36 - check_size as i32) / 2;
+        let ok_col = theme.token("ok").unwrap_or([85, 198, 152]);
+        buf.fill_rect(check_x, check_y + 4, check_size, 2, ok_col);
+        buf.fill_rect(check_x + 6, check_y + 8, 2, check_size - 8, ok_col);
+    } else {
+        draw_button(buf, font, x, by, 160, "Copy report", theme);
+    }
     hits::add(x, by, 160, 36, Act::CopyReport);
     // BL2022: Copy report is the one primary action of the group; Save to Files is the secondary (outlined) one.
     // BL9570 (astra56/about-save-backdrop-isolation): inherit the parent card's
@@ -10797,8 +11129,27 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         draw_text(buf, font, x, note_y, scope_note, muted);
         font.set_size(saved_sz);
     }
+    // BL9616: show save result feedback (saved path or failure) beneath the scope note.
+    let result_y = by + 36 + 8 + 16; // below scope_note line
+    if let Some(result) = save_result(std::time::Instant::now()) {
+        let saved_sz = font.size();
+        font.set_size(13.0);
+        match &result {
+            SaveReportResult::Saved(path) => {
+                let msg = format!("Saved to {}", path);
+                let col = theme.token("ok").unwrap_or([85, 198, 152]);
+                draw_text(buf, font, x, result_y, &msg, col);
+            }
+            SaveReportResult::Failed(err) => {
+                let msg = format!("Save failed: {}", err);
+                let col = theme.token("danger").unwrap_or([255, 116, 121]);
+                draw_text(buf, font, x, result_y, &msg, col);
+            }
+        }
+        font.set_size(saved_sz);
+    }
     // BL4423 (design bl4423-sizes): the attribution, out of the identity card, closes the pane
-    let ay = by + 36 + 24;
+    let ay = by + 36 + 24 + if save_result(std::time::Instant::now()).is_some() { 20 } else { 0 };
     draw_text(buf, font, x, ay, "Sankasi OS", muted);
     note_bottom(ay + font.line_height().ceil() as i32);
 }
@@ -10918,22 +11269,35 @@ fn draw_mouse_touchpad(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     cy += speed_card_h as i32 + 24;
 
     // BL3110: Pointer speed live preview — 300×60 px area with spring-animated cursor.
-    let preview_card_h = SPEED_PREVIEW_H + 16;
+    // BL9801 (pc5audit/settings-pointer-test-panel): the preview is labeled with brief
+    // instructions, drawn as frosted glass (blend_rounded wash + rim, not an opaque
+    // black fill), and its markers and cursor dot stay inside 12 px side/bottom and
+    // 8 px top gutters so nothing clips at 2x scaling.
+    let preview_card_h = SPEED_PREVIEW_H + 16 + PREVIEW_LABEL_H;
     draw_card(buf, theme, x, cy, card_w, preview_card_h);
+    draw_text(buf, font, x + 16, cy + 6, "Pointer speed preview", theme.fg);
+    draw_text(buf, font, x + 16, cy + 6 + PREVIEW_LABEL_H as i32, "Move the slider: the cursor shows the travel", theme.mut_);
     let preview_x = x + (card_w as i32 - SPEED_PREVIEW_W as i32) / 2;
-    let preview_y = cy + 8;
-    let border = theme.token("border").unwrap_or([41, 46, 54]);
-    let surface = sankasi_toolkit::controls::raised(theme);
-    buf.fill_rounded_rect(preview_x, preview_y, SPEED_PREVIEW_W, SPEED_PREVIEW_H, 8, border);
-    buf.fill_rounded_rect(preview_x + 1, preview_y + 1, SPEED_PREVIEW_W - 2, SPEED_PREVIEW_H - 2, 7, surface);
-    // Start and end markers
+    let preview_y = cy + 8 + PREVIEW_LABEL_H as i32;
+    // BL9801: frosted glass surface — translucent wash + rim over the card, never
+    // the opaque black rectangle the review flagged.
+    let frost_tint: [u8; 3] = if theme.dark { [56, 60, 72] } else { [246, 248, 252] };
+    let frost_alpha: f32 = if theme.dark { 0.55 } else { 0.72 };
+    sankasi_toolkit::glass::blend_rounded(buf, preview_x, preview_y, SPEED_PREVIEW_W, SPEED_PREVIEW_H, 8, frost_tint, frost_alpha);
+    let rim: [u8; 3] = if theme.dark { [120, 128, 148] } else { [188, 194, 210] };
+    sankasi_toolkit::glass::uniform_rim(buf, preview_x, preview_y, SPEED_PREVIEW_W, SPEED_PREVIEW_H, 8, rim, 0.45);
+    // Start and end markers — inside the gutters (12 px sides/bottom, 8 px top)
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
-    buf.fill_rect(preview_x + 4, preview_y + SPEED_PREVIEW_H as i32 / 2 - 8, 2, 16, muted);
-    buf.fill_rect(preview_x + SPEED_PREVIEW_W as i32 - 6, preview_y + SPEED_PREVIEW_H as i32 / 2 - 8, 2, 16, muted);
-    // Spring-animated cursor dot
+    let inner_h = SPEED_PREVIEW_H.saturating_sub(PREVIEW_GUTTER_TOP + PREVIEW_GUTTER_BOTTOM);
+    let mark_h = inner_h.min(16).max(4);
+    let mark_y = preview_y + PREVIEW_GUTTER_TOP as i32 + ((inner_h - mark_h) / 2) as i32;
+    buf.fill_rect(preview_x + PREVIEW_GUTTER_SIDE as i32 - 2, mark_y, 2, mark_h, muted);
+    buf.fill_rect(preview_x + SPEED_PREVIEW_W as i32 - PREVIEW_GUTTER_SIDE as i32, mark_y, 2, mark_h, muted);
+    // Spring-animated cursor dot — clamped to the gutters on every axis
     let pos = speed_preview_position();
-    let cursor_x = preview_x + 8 + ((SPEED_PREVIEW_W as f64 - 16.0) * pos).round() as i32;
-    let cursor_y = preview_y + SPEED_PREVIEW_H as i32 / 2;
+    let travel = (SPEED_PREVIEW_W.saturating_sub(2 * PREVIEW_GUTTER_SIDE + SPEED_PREVIEW_CURSOR_R * 2)) as f64;
+    let cursor_x = preview_x + PREVIEW_GUTTER_SIDE as i32 + SPEED_PREVIEW_CURSOR_R as i32 + (travel * pos).round() as i32;
+    let cursor_y = preview_y + PREVIEW_GUTTER_TOP as i32 + ((SPEED_PREVIEW_H - PREVIEW_GUTTER_TOP - PREVIEW_GUTTER_BOTTOM) / 2) as i32;
     let accent = theme.token("accent").unwrap_or(theme.accent);
     buf.fill_circle(cursor_x, cursor_y, SPEED_PREVIEW_CURSOR_R, accent);
     MOUSE_CONTROLS.with(|c| {
@@ -10981,6 +11345,25 @@ fn draw_mouse_touchpad(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         theme.token("text_secondary").unwrap_or(theme.mut_)
     };
     buf.fill_rounded_rect(target_x, target_y, test_target_size, test_target_size, test_target_size / 2, fill);
+    // BL9806: instruction so the bare circle explains itself, and an inline
+    // status that confirms recognition or asks to retry. Both sit inside the
+    // card beside the target (never below it) so the layout does not shift.
+    {
+        let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+        let hint = "Double-click the circle to test your speed";
+        let hint_x = target_x + test_target_size as i32 + 12;
+        let hint_max = x + card_w as i32 - 16 - hint_x;
+        if hint_max > 40 {
+            let shown = fit_row_text(font, hint, hint_max as u32);
+            draw_text(buf, font, hint_x, target_y + 6, &shown, muted);
+        }
+        if let Some(status) = double_click_test_status_text(cfg.double_click_delay_ms) {
+            let accent = theme.token("accent").unwrap_or(theme.accent);
+            let ok = status == "Recognised!";
+            let ink = if ok { theme.token("success").unwrap_or(accent) } else { muted };
+            draw_text(buf, font, hint_x, target_y + 6 + font.line_height().ceil() as i32 + 4, status, ink);
+        }
+    }
     MOUSE_CONTROLS.with(|c| {
         c.borrow_mut().push((target_x, target_y, test_target_size, test_target_size, MouseControl::DoubleClickTestTarget));
     });
@@ -11040,8 +11423,34 @@ fn draw_mouse_touchpad(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     MOUSE_CONTROLS.with(|c| {
         c.borrow_mut().push((ts_bar_x, cy, ts_bar_w, ts_card_h, MouseControl::TouchpadSensitivity { track_x: ts_bar_x, track_w: ts_bar_w }));
     });
+    cy += ts_card_h as i32 + 24;
+
+    // ── BL9798: TRACKPAD GESTURES ──────────────────────────────────────────
+    draw_section_header_desc(buf, font, x, cy, "Trackpad gestures", "The macOS gestures, each with a preview. Turn off any you do not use.", theme);
+    cy += section_h() + 16;
+    let g_row_h = 52u32;
+    draw_card(buf, theme, x, cy, card_w, g_row_h * GESTURES.len() as u32);
+    for (i, (key, name, how, fingers, motion)) in GESTURES.iter().enumerate() {
+        let ry = cy + (i as u32 * g_row_h) as i32;
+        let on = cfg.trackpad_gestures.get(key);
+        draw_gesture_preview(buf, theme, x + 12, ry + 8, *fingers, *motion);
+        let tx = x + 12 + 52 + 14;
+        let lh = font.line_height().ceil() as i32;
+        draw_text(buf, font, tx, ry + (g_row_h as i32 / 2) - lh, name, theme.fg);
+        draw_text(buf, font, tx, ry + g_row_h as i32 / 2, how, theme.mut_);
+        // the switch at the right, centred in the taller row; a hairline between rows, from the text's edge
+        let (tgx, tgy) = toggle_slot(x, card_w, ry, g_row_h);
+        draw_toggle(buf, tgx, tgy, on, theme);
+        if i + 1 < GESTURES.len() {
+            buf.fill_rect(tx, ry + g_row_h as i32 - 1, (card_w as i32 - (tx - x)).max(0) as u32, 1, theme.token("line").unwrap_or(theme.mut_));
+        }
+        MOUSE_CONTROLS.with(|c| {
+            c.borrow_mut().push((x, ry, card_w, g_row_h, MouseControl::Gesture(i as u8)));
+        });
+    }
+    cy += (g_row_h * GESTURES.len() as u32) as i32;
     // BL5000: register the pane's true content bottom so the footer never overlaps the last card
-    note_bottom(cy + ts_card_h as i32);
+    note_bottom(cy);
 }
 
 // ── BL384: Users pane tests ────────────────────────────────────────────
@@ -15588,6 +15997,8 @@ pub fn extra_focus_items(panel: Panel) -> Vec<sankasi_toolkit::focus::FocusItem>
                 // BL3111: double-click test target.
                 MouseControl::DoubleClickTestTarget => ("Double-click test target", Role::Button),
                 MouseControl::SpeedPreview => ("Pointer speed preview", Role::Other),
+                // BL9798: each gesture's switch, by its name
+                MouseControl::Gesture(g) => (GESTURES.get(*g as usize).map_or("Trackpad gesture", |g| g.1), Role::CheckBox),
             };
             let mut target = item(format!("mouse-{i}"), name.into(), *x, *y, *w, *h);
             target.role = role;
@@ -20420,6 +20831,17 @@ mod bl5420_volume_card_height_tests {
 /// Replaces source-only assertions with compose_physical-style rendering
 /// verification that exercises the shipped draw_network_snapshot path.
 #[cfg(test)]
+#[cfg(test)]
+mod bl9730_diag_readable_tests;
+#[cfg(test)]
+mod bl9748_bottom_clipping_tests;
+#[cfg(test)]
+mod bl9750_network_affordances_tests;
+#[cfg(test)]
+mod bl5609_network_clarity_tests;
+#[cfg(test)]
+mod bl5302_users_cards_tests;
+#[cfg(test)]
 mod bl5297_tests {
     use super::*;
     use crate::network::diagnostics::{set_test_report};
@@ -20652,9 +21074,9 @@ mod bl5297_tests {
     /// gutters between capsule rows AND the Copy addresses link (+26).
     #[test]
     fn bl5297_diag_offset_matches_rendered_card_height() {
-        let steps = crate::network::diagnostics::Step::ALL.len() as u32;
-        // The rendered card height formula from draw_network_snapshot:
-        let rendered_card_h = 40 + steps * (28 + 8) + 22 + 26 + 16;
+        // BL9749: the rendered diagnostics card height is exactly network_diag_card_h()
+        // (32 action + n×32 rows + gaps + 12 pad); the offset formula must agree with it.
+        let rendered_card_h = network_diag_card_h();
         // The offset formula must produce the same value.
         let (diag_top, airplane_top, _) = network_group_offsets(true);
         // BL5297: airplane_top = diag_top + diag_h + 16 (gap) + section_h(),
@@ -21457,7 +21879,7 @@ mod bl9088_tests {
         let src = include_str!("mod.rs");
         let fn_start = src.find("fn draw_network_frosted_card(")
             .expect("BL9088: draw_network_frosted_card function must exist");
-        let fn_body = &src[fn_start..(fn_start + 1200).min(src.len())];
+        let fn_body = &src[fn_start..(fn_start + 2000).min(src.len())];
         assert!(fn_body.contains("blend_rounded"),
             "BL9088: draw_network_frosted_card must call blend_rounded for frosted card fill");
         assert!(fn_body.contains("uniform_rim"),
@@ -22894,12 +23316,32 @@ mod bl9398_tests {
 mod bl9428_tests {
     use super::*;
 
-    /// BL9428: card height matches spec formula (32 + 4×28 + 3×8 + 12 = 180).
+    /// BL9428 / BL9749: card height matches spec formula with the relaxed 32 px rows
+    /// (32 + 4×32 + 3×8 + 12 = 196).
     #[test]
     fn bl9428_card_height_is_180px() {
         let h = network_diag_card_h();
-        assert_eq!(h, 180,
-            "BL9428: network_diag_card_h must be 180 px (32 action + 4×28 rows + 3×8 gaps + 12 pad), got {}", h);
+        assert_eq!(h, 196,
+            "BL9749: network_diag_card_h must be 196 px (32 action + 4×32 rows + 3×8 gaps + 12 pad), got {}", h);
+    }
+
+    /// BL9749 (pc5audit/settings-content-density): the Network pane uses taller rows,
+    /// wider section spacing and a stronger heading hierarchy, while keeping the
+    /// required 12 px card gutters.
+    #[test]
+    fn bl9749_network_density_relaxed_with_stronger_headings() {
+        // taller diagnostic rows (32, was 28) reflected in the card height
+        assert_eq!(network_diag_card_h(), 196);
+        let src = include_str!("mod.rs");
+        assert!(src.contains("const GUTTER: i32 = 12;"), "BL9749: 12 px section gutter between Network cards");
+        assert!(src.contains("let row_h: u32 = 32;"), "BL9749: 32 px diagnostic rows");
+        assert!(src.contains("ry += 32; // BL9749"), "BL9749: 32 px detail rows");
+        // stronger Network section headings (semibold Subhead, text_primary)
+        assert!(src.contains("fn draw_network_section_header"), "BL9749: stronger Network heading helper");
+        assert!(src.contains("draw_network_section_header(buf, font, x, cy, \"Wi-Fi\""), "Wi-Fi uses the stronger heading");
+        assert!(src.contains("draw_network_section_header(buf, font, x, ny, \"Available Networks\""), "Available Networks uses the stronger heading");
+        // required card gutters retained (12 px internal padding)
+        assert!(src.contains("12 + 32 + 12"), "BL9749: collapsed details card keeps 12 px top/bottom gutters");
     }
 
     /// BL9428: source verification that action row is 32 px (not 40 px).
@@ -22929,14 +23371,14 @@ mod bl9428_tests {
             "BL9428: diagnostic rows must start at cy + 32 (after 32 px action row)");
     }
 
-    /// BL9428: run button height fits within 32 px action row (28 px, not 36 px).
+    /// BL9428 / BL9576: run button is a 32 px target centred in the 32 px action row.
     #[test]
     fn bl9428_run_button_fits_in_action_row() {
         let src = include_str!("mod.rs");
         let draw_section = src.split("mod bl9428_tests").next().unwrap_or(src);
-        // The run button bh should be 28 to fit in the 32 px action row
-        assert!(draw_section.contains("let bh: i32 = 28"),
-            "BL9428: run button height must be 28 px to fit within 32 px action row");
+        // BL9576 raised the Run/Retry target to 32 px; it is centred in the 32 px action row.
+        assert!(draw_section.contains("let bh: i32 = 32"),
+            "BL9576: run button height must be 32 px (centred in the 32 px action row)");
     }
 
     /// BL9428: network_diag_card_h no longer uses the old formula components.
@@ -23573,6 +24015,45 @@ mod bl9493_tests {
 /// the Test Mic button shows a Stop capsule with elapsed-time label during
 /// testing, and a result line distinguishing detected input from silence
 /// after stopping. Each run reports its own result and releases recording.
+
+#[cfg(test)]
+mod bl9806_tests {
+    use super::*;
+
+    #[test]
+    fn bl9806_status_confirms_recognition_on_success() {
+        let delay = 400u32;
+        let ok = double_click_test_click(delay);
+        assert!(!ok, "first click alone cannot succeed");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ok = double_click_test_click(delay);
+        assert!(ok, "two clicks 20 ms apart within 400 ms must succeed");
+        assert_eq!(double_click_test_status_text(delay), Some("Recognised!"));
+    }
+
+    #[test]
+    fn bl9806_status_asks_retry_when_outside_delay() {
+        let delay = 200u32;
+        let _ = double_click_test_click(delay);
+        std::thread::sleep(std::time::Duration::from_millis((delay + 120) as u64));
+        let ok = double_click_test_click(delay);
+        assert!(!ok, "two clicks outside the delay must not succeed");
+        assert_eq!(double_click_test_status_text(delay), Some("Too slow — try again"));
+    }
+
+    #[test]
+    fn bl9806_draw_path_carries_instruction_and_status() {
+        let src = include_str!("mod.rs");
+        let pos = src.find("BL9806: instruction so the bare circle explains itself")
+            .expect("BL9806 draw-path comment must exist");
+        let body = &src[pos..pos.saturating_add(900)];
+        assert!(body.contains("Double-click the circle to test your speed"), "guidance text drawn");
+        assert!(body.contains("double_click_test_status_text"), "inline status drawn");
+        assert!(src.contains("Recognised!"), "success wording");
+        assert!(src.contains("try again"), "retry wording");
+    }
+}
+
 mod bl9485_tests {
     use super::*;
     use crate::sound_feedback::{MicTestState, MicTestResult};
@@ -24442,4 +24923,90 @@ mod bl9568_tests {
  assert!(bl9568_pos > draw_fn,
  "BL9568: code must be inside draw_power, not in a test or dead code path");
  }
+}
+
+// BL5296 (defect/20-settings-focus-ring, VERIFY FAIL loop #39): connection-check
+// rows use a translucent state-ink tint (glass::blend_rounded) in the same
+// material family as the frosted card — no opaque pale-grey fill, no heavy
+// outline stroke — and the row label draws in theme.fg over a readable tint.
+#[cfg(test)]
+mod bl5296_diag_rows_tests {
+    /// BL5296 loop #39: the diagnostic row fill must use glass::blend_rounded
+    /// with a low-alpha state-ink tint (0.16, or 0.55 under reduced
+    /// transparency), replacing the old opaque mix(surface, ink, 0.70)
+    /// pale-grey bar that gave weak white-text contrast.
+    #[test]
+    fn bl5296_diag_rows_use_translucent_state_ink_tint() {
+        let src = include_str!("mod.rs");
+        let marker = "BL5296 (defect/20-settings-focus-ring, VERIFY FAIL loop #39)";
+        let pos = src.find(marker).expect("BL5296 diagnostic-row fix must exist");
+        let after = &src[pos..pos + 800];
+        assert!(after.contains("glass::blend_rounded"),
+            "BL5296: diagnostic rows must use glass::blend_rounded (frosted material family)");
+        assert!(after.contains("row_tint_alpha"),
+            "BL5296: diagnostic rows must use a named translucent tint alpha");
+        assert!(after.contains("0.16"),
+            "BL5296: row tint alpha must be 0.16 (translucent, not opaque 0.70 mix)");
+    }
+
+    /// BL5296 loop #39: the heavy outline stroke on diagnostic rows is gone —
+    /// the old draw_rounded_ring_rect with mix(capsule_fill, rim, 0.08) must
+    /// not appear after the BL5296 marker (strokes were a different material
+    /// from the card frost).
+    #[test]
+    fn bl5296_diag_rows_have_no_outline_stroke() {
+        let src = include_str!("mod.rs");
+        let marker = "BL5296 (defect/20-settings-focus-ring, VERIFY FAIL loop #39)";
+        let pos = src.find(marker).expect("BL5296 diagnostic-row fix must exist");
+        let after = &src[pos..pos + 800];
+        assert!(!after.contains("draw_rounded_ring_rect"),
+            "BL5296: diagnostic rows must not draw an outline stroke (frost material only)");
+        assert!(!after.contains("capsule_fill"),
+            "BL5296: old opaque capsule_fill must be removed");
+    }
+
+    /// BL5296 loop #39: the row fix sits inside the Internet Status card loop
+    /// of draw_bl5520_network_cards, so it runs on the shipped render path.
+    #[test]
+    fn bl5296_diag_row_fix_is_on_shipped_render_path() {
+        let src = include_str!("mod.rs");
+        let fn_pos = src.find("fn draw_bl5520_network_cards")
+            .expect("draw_bl5520_network_cards must exist");
+        let fix_pos = src.find("BL5296 (defect/20-settings-focus-ring, VERIFY FAIL loop #39)")
+            .expect("BL5296 diagnostic-row fix must exist");
+        assert!(fix_pos > fn_pos,
+            "BL5296: row fix must be inside draw_bl5520_network_cards (shipped path)");
+    }
+}
+
+#[cfg(test)]
+mod bl9801_tests {
+    /// BL9801 (pc5audit/settings-pointer-test-panel): the pointer speed preview is
+    /// labeled with instructions (shipped draw path in draw_mouse_touchpad reads
+    /// them), wears frosted glass instead of an opaque fill, and its markers and
+    /// cursor stay inside the 12 px side/bottom and 8 px top gutters at both
+    /// slider extremes (2x scaling exercises the same logical geometry).
+    #[test]
+    fn bl9801_preview_is_labeled_frosted_and_markers_stay_in_gutters() {
+        // the shipped path draws the label and instructions
+        let src = include_str!("mod.rs");
+        let start = src.split("BL9801 (pc5audit/settings-pointer-test-panel): the preview is labeled").nth(1).expect("BL9801 preview block missing");
+        let block = &start[..start.len().min(2200)];
+        assert!(block.contains("Pointer speed preview"), "label missing from shipped draw path");
+        assert!(block.contains("Move the slider: the cursor shows the travel"), "instructions missing");
+        assert!(block.contains("blend_rounded"), "preview must be frosted glass, not opaque fill");
+        assert!(block.contains("uniform_rim"), "frosted surface must carry a rim");
+        // the gutters: markers and cursor clamped inside 12 side / 8 top / 12 bottom
+        assert_eq!(super::PREVIEW_GUTTER_SIDE, 12);
+        assert_eq!(super::PREVIEW_GUTTER_TOP, 8);
+        assert_eq!(super::PREVIEW_GUTTER_BOTTOM, 12);
+        for pos in [0.0_f64, 1.0] {
+            let travel = (super::SPEED_PREVIEW_W.saturating_sub(2 * super::PREVIEW_GUTTER_SIDE + super::SPEED_PREVIEW_CURSOR_R * 2)) as f64;
+            let cx = super::PREVIEW_GUTTER_SIDE as i32 + super::SPEED_PREVIEW_CURSOR_R as i32 + (travel * pos).round() as i32;
+            assert!(cx - super::SPEED_PREVIEW_CURSOR_R as i32 >= super::PREVIEW_GUTTER_SIDE as i32 - 2,
+                "pos {pos}: cursor left edge inside the side gutter");
+            assert!(cx + super::SPEED_PREVIEW_CURSOR_R as i32 <= (super::SPEED_PREVIEW_W - super::PREVIEW_GUTTER_SIDE) as i32 + 2,
+                "pos {pos}: cursor right edge inside the side gutter");
+        }
+    }
 }

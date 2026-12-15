@@ -38,8 +38,12 @@ fn step(f: &[u8], x0: u32, d: u32, y: u32) -> f64 {
 
 #[test]
 fn bl1973_the_seam_between_two_tiled_windows_is_smoothed_under_the_switcher_panel() {
-    let with = capture_without_remote_bar(&scene(40, 200, true)).unwrap();
-    let (panel, _, _) = switcher::layout_sizes(&[(switcher::tile_width(W / 2, 640), 224); 2], 0, W, H);
+    let st = scene(40, 200, true);
+    let with = capture_without_remote_bar(&st).unwrap();
+    // BL5613: the panel comes from the ACTUAL switcher layout (same-app windows group
+    // into one tile, whose single-item padding is tighter), not a hypothetical 2-tile row.
+    let sw = st.switcher.as_ref().expect("switcher open");
+    let (panel, _, _) = switcher::layout_state(&st, sw, W, H);
     let seam = W / 2;
     assert!(panel.x < seam as i32 - 80 && panel.x + panel.width as i32 > seam as i32 + 80, "the panel crosses the seam: {panel:?}");
     // a row in the panel's top band, above the cards, and a row above the panel at the same height in the windows
@@ -58,9 +62,13 @@ fn bl1973_the_seam_between_two_tiled_windows_is_smoothed_under_the_switcher_pane
 
 #[test]
 fn bl1973_the_panels_text_is_the_same_over_a_seam_as_over_a_plain_backdrop() {
-    let seam = capture_without_remote_bar(&scene(40, 200, true)).unwrap();
+    let st = scene(40, 200, true);
+    let seam = capture_without_remote_bar(&st).unwrap();
     let plain = capture_without_remote_bar(&scene(40, 40, true)).unwrap();
-    let (panel, _, _) = switcher::layout_sizes(&[(switcher::tile_width(W / 2, 640), 224); 2], 0, W, H);
+    // BL5613: the panel comes from the ACTUAL switcher layout (same-app windows group
+    // into one tile, whose single-item padding is tighter), not a hypothetical 2-tile row.
+    let sw = st.switcher.as_ref().expect("switcher open");
+    let (panel, _, _) = switcher::layout_state(&st, sw, W, H);
     // the title and captions are light ink on the dark glass: count the pixels near the ink in the panel
     let ink = |f: &[u8]| {
         (panel.y as u32..(panel.y + panel.height as i32) as u32)

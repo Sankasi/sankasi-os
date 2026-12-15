@@ -169,7 +169,18 @@ fn gpu_with(output: &mut DrmOutput, require_atomic: bool) -> Result<crate::gpu::
         let made = (|| -> Result<()> {
             for _ in 0..2 {
                 let buffer = ctx.alloc_gbm_display_buffer(w, h, modifier)?;
-                let fb = ctx.gbm_framebuffer(&buffer)?;
+                // BL79: pass the buffer's actual modifier so NVIDIA's EGL interprets the tiling
+                // correctly. gbm_framebuffer() passes None, which makes NVIDIA treat a tiled
+                // buffer as linear, producing an incomplete framebuffer (0x8cd6) and forcing
+                // CPU fallback. The modifier is already known from alloc_gbm_display_buffer.
+                let fb = ctx.dmabuf_framebuffer_with_modifier(
+                    buffer.fd.as_raw_fd(),
+                    buffer.width,
+                    buffer.height,
+                    buffer.stride,
+                    buffer.fourcc,
+                    buffer.modifier,
+                )?;
                 // A texture view enables the existing direct layered renderer.
                 // Failure is acceptable: its existing final GPU blit still
                 // reaches this BO without a CPU glReadPixels copy.

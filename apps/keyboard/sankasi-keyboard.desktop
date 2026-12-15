@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=On-Screen Keyboard
+Comment=Liquid Glass on-screen keyboard for tablet mode with auto-show on touch focus
+Exec=sankasi-keyboard
+Icon=sankasi-keyboard
+Terminal=false
+Categories=Utility;Accessibility;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+StartupNotify=false

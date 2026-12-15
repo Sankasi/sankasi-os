@@ -515,6 +515,24 @@ impl CallerIdentity {
         Err(Gone)
     }
 
+    /// BL9773: the metadata of the program the caller is running: `stat` of `/proc/<pid>/exe`, which follows the link to the
+    /// executing inode even after a package upgrade replaced (deleted) the file at its path. Checked the same way as `exe`.
+    #[cfg(target_os = "linux")]
+    pub fn exe_metadata(&self) -> Result<std::fs::Metadata, Gone> {
+        let m = std::fs::metadata(format!("/proc/{}/exe", self.pid)).map_err(|_| Gone)?;
+        if self.same_process() {
+            Ok(m)
+        } else {
+            Err(Gone)
+        }
+    }
+
+    /// macOS: no /proc/<pid>/exe; return Gone.
+    #[cfg(target_os = "macos")]
+    pub fn exe_metadata(&self) -> Result<std::fs::Metadata, Gone> {
+        Err(Gone)
+    }
+
     /// A duplicate of the pidfd the kernel gave for this caller: a handle on exactly that process.
     #[cfg(target_os = "linux")]
     pub fn pidfd(&self) -> Option<OwnedFd> {

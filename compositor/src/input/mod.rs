@@ -16,6 +16,12 @@ use anyhow::Result;
 use input::event::keyboard::KeyboardEventTrait;
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
+
+#[cfg(test)]
+thread_local! {
+    /// BL9770: the wpctl commands the volume and mic-mute keys would have run (test builds never touch the real PipeWire).
+    pub(crate) static WPCTL_CALLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 use tracing::{debug, info, trace, warn};
 
 /// Modifier key state for keyboard events (row 819).
@@ -615,6 +621,40 @@ pub(crate) fn right_click_is_over_a_shell_surface(state: &CompositorState, x: f6
         .is_some_and(|ss| !matches!(ss.kind, ShellKind::Wallpaper | ShellKind::DesktopSurface))
 }
 
+
+// BL9796 (PC5, owner): libinput logged "client bug: event processing lagging behind by 20-32ms" while the touchpad
+// scrolled. A pass of the loop reads input at its start, composes, then waits for the page flip on the DRM descriptor
+// alone: the touchpad's events sat in the kernel for a composition plus up to a vblank. The flip wait now also wakes on
+// libinput's descriptor and reads it at once (`read_early`): libinput takes the events on time and queues them, and
+// the next pass (right after the flip, before it composes) hands them out as before.
+thread_local! {
+    static EARLY_READ: std::cell::RefCell<Option<input::Libinput>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The seat's libinput context, for `read_early` (None: no real seat).
+pub fn set_early_read(li: Option<input::Libinput>) {
+    EARLY_READ.with(|e| *e.borrow_mut() = li);
+}
+
+/// The descriptor that becomes readable when libinput has input to read.
+pub fn early_read_fd() -> Option<std::os::fd::RawFd> {
+    use std::os::fd::AsRawFd;
+    EARLY_READ.with(|e| e.borrow().as_ref().map(|l| l.as_raw_fd()))
+}
+
+/// Let libinput read what the kernel has now; its events wait in its queue for the next pass. Counted for tests.
+pub fn read_early() {
+    EARLY_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    EARLY_READ.with(|e| {
+        if let Some(li) = e.borrow_mut().as_mut() {
+            let _ = li.dispatch();
+        }
+    });
+}
+
+/// How many times the flip wait read input early.
+pub static EARLY_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[cfg(test)]
 mod bl5053_tests {
     use super::*;
@@ -650,6 +690,23 @@ mod bl5053_tests {
 /// installed they open it; without it (Sankasi OS) a Super tap is forwarded to the top bar, which opens its app launcher
 /// (search, Return runs the match) and keeps the keyboard while it is open. No `open_app` call is made for an app that is
 /// not there, so nothing logs "FB21: no .desktop file found for app_id org.sankasi.home".
+/// BL9798: Launchpad (thumb and three fingers pinched, the three-finger Look Up): the top bar's launcher, opened as a
+/// Super tap opens it.
+pub(crate) fn launchpad(state: &mut CompositorState) {
+    state.pending_top_bar_keys = true;
+    for (keycode, pressed) in [(125, true), (125, false)] {
+        state.pending_key_events.push(crate::state::PendingKeyEvent { keycode, pressed, focused_window: state.focused_window });
+    }
+}
+
+/// BL9798: keys for the app in front (gesture shortcuts: back, forward, Ctrl+= and Ctrl+-), as real key events so the
+/// seat's modifiers follow them.
+pub(crate) fn send_keys(state: &mut CompositorState, keys: &[(u32, bool)]) {
+    for &(keycode, pressed) in keys {
+        state.pending_key_events.push(crate::state::PendingKeyEvent { keycode, pressed, focused_window: state.focused_window });
+    }
+}
+
 pub(crate) fn open_home_or_launcher(state: &mut CompositorState) -> bool {
     if crate::shell::package_launcher::home_available() {
         return crate::shell::package_launcher::open_app("org.sankasi.home");
@@ -1029,6 +1086,8 @@ pub struct PointerPrefs {
     pub speed: f64,
     pub natural_scroll: bool,
     pub tap_to_click: bool,
+    /// BL9798: libinput's three-finger drag (Settings > Trackpad)
+    pub three_finger_drag: bool,
 }
 
 /// desktop.json -> libinput values (speed clamped to libinput's -1..1; a non-number falls back to the default 0.4).
@@ -1041,6 +1100,30 @@ pub fn pointer_prefs(d: &crate::config::platform_files::DesktopConfig) -> Pointe
         },
         natural_scroll: d.natural_scroll,
         tap_to_click: d.tap_to_click,
+        three_finger_drag: d.trackpad_gestures.three_finger_drag,
+    }
+}
+
+/// BL9798: libinput's three-finger drag (libinput 1.28), looked up when it is asked for, so a libinput without it still
+/// runs (the switch then does nothing).
+fn set_three_finger_drag(dev: &mut input::Device, on: bool) {
+    use input::AsRaw;
+    type Count = unsafe extern "C" fn(*mut std::ffi::c_void) -> std::ffi::c_int;
+    type Set = unsafe extern "C" fn(*mut std::ffi::c_void, std::ffi::c_int) -> std::ffi::c_int;
+    // SAFETY: dlsym of libinput's own functions, called with its device pointer as their C signatures take it
+    unsafe {
+        let count = libc::dlsym(libc::RTLD_DEFAULT, c"libinput_device_config_3fg_drag_get_finger_count".as_ptr());
+        let set = libc::dlsym(libc::RTLD_DEFAULT, c"libinput_device_config_3fg_drag_set_enabled".as_ptr());
+        if count.is_null() || set.is_null() {
+            return;
+        }
+        let count: Count = std::mem::transmute(count);
+        let set: Set = std::mem::transmute(set);
+        let raw = dev.as_raw_mut() as *mut std::ffi::c_void;
+        if count(raw) >= 3 {
+            // LIBINPUT_CONFIG_3FG_DRAG_ENABLED_3FG = 1, DISABLED = 0
+            set(raw, if on { 1 } else { 0 });
+        }
     }
 }
 
@@ -1066,6 +1149,8 @@ pub fn swipe_action(fingers: i32, dx: f64, dy: f64, cancelled: bool) -> Option<S
         || dx.abs().max(dy.abs()) < SWIPE_MIN {
         return None;
     }
+    // BL9700: four-finger up/down = overview toggle/close; three-finger is workspace swipe only (horizontal).
+    // BL9700: four fingers up = the overview; BL9798 (macOS): three or four, up = Mission Control, down = App Exposé
     Some(if dy.abs() >= dx.abs() {
         if dy < 0.0 {
             SwipeAction::ToggleOverview
@@ -1133,6 +1218,21 @@ pub struct InputSeat {
     /// travel, toggles the notification centre on that specific monitor.
     edge_swipe: Option<(usize, f64, f64)>,
     pinch_active: bool,
+    /// BL9798: the touchpad's evdev node beside libinput (where touches came down, taps from clicks)
+    touchpad_raw: Option<crate::touchpad_raw::TouchpadRaw>,
+    /// BL9798: the evdev node `touchpad_raw` reads (to hand it back when that touchpad goes).
+    touchpad_raw_node: String,
+    /// BL9798: the two-finger scroll followed for the page and edge swipes
+    two_finger: crate::trackpad_gestures::TwoFinger,
+    /// BL9798: a thumb-and-three pinch (Launchpad / Show Desktop): its last scale; it is not the app's
+    shell_pinch: Option<f64>,
+    /// BL9798: a two-finger pinch over an X11 app: its zoom steps
+    x11_pinch: Option<crate::trackpad_gestures::PinchSteps>,
+    /// BL9798: two-finger taps for smart zoom, the held tap's events, and the releases of taps that became gestures
+    taps: crate::trackpad_gestures::Taps,
+    held_tap: Vec<CollectedEvent>,
+    swallow_release: Option<u32>,
+    flushing_tap: bool,
     /// the title-bar drag in progress has moved far enough to un-snap the window
     drag_moved: bool,
     /// the title bar control the left button went down on: it acts on release over it, and is drawn pressed meanwhile
@@ -1186,6 +1286,7 @@ impl InputSeat {
             }
             if dev.config_tap_finger_count() > 0 {
                 let _ = dev.config_tap_set_enabled(p.tap_to_click);
+                set_three_finger_drag(dev, p.three_finger_drag);
             }
             if dev.config_scroll_has_natural_scroll() {
                 let _ = dev.config_scroll_set_natural_scroll_enabled(p.natural_scroll);
@@ -1263,6 +1364,15 @@ impl InputSeat {
                 swipe: None,
                 edge_swipe: None,
                 pinch_active: false,
+                touchpad_raw: None,
+                touchpad_raw_node: String::new(),
+                two_finger: Default::default(),
+                shell_pinch: None,
+                x11_pinch: None,
+                taps: Default::default(),
+                held_tap: Vec::new(),
+                swallow_release: None,
+                flushing_tap: false,
                 drag_moved: false,
                 pressed_control: None,
                 last_titlebar_click: None,
@@ -1280,14 +1390,22 @@ impl InputSeat {
         // Enumerate initial devices.
         li.dispatch().ok();
         let mut device_count = 0u32;
+        let mut initial_pointers = Vec::new();
         for event in &mut li {
-            if let input::Event::Device(_) = event {
+            if let input::Event::Device(d) = event {
                 device_count += 1;
+                if let input::event::DeviceEvent::Added(evt) = d {
+                    use input::event::EventTrait;
+                    let dev = evt.device();
+                    if dev.has_capability(input::DeviceCapability::Pointer) {
+                        initial_pointers.push(dev);
+                    }
+                }
             }
         }
         info!(devices = device_count, "libinput udev backend initialized");
 
-        Ok(Self {
+        let mut seat = Self {
             cursor: CursorPosition::new(output_width as f64 / 2.0, output_height as f64 / 2.0),
             keymap,
             accessibility: accessibility::KeyboardFilter::session(),
@@ -1306,7 +1424,11 @@ impl InputSeat {
             pointer_devices: Vec::new(),
             test_mode: false,
             follow_desktop_layouts: false,
-            libinput: Some(li),
+            libinput: {
+                // BL9796: read while the loop waits for a page flip too (see `read_early`)
+                set_early_read(Some(li.clone()));
+                Some(li)
+            },
             drag_window: None,
             drag_divider: None,
             resize: None,
@@ -1315,6 +1437,15 @@ impl InputSeat {
             swipe: None,
             edge_swipe: None,
             pinch_active: false,
+            touchpad_raw: None,
+            touchpad_raw_node: String::new(),
+            two_finger: Default::default(),
+            shell_pinch: None,
+            x11_pinch: None,
+            taps: Default::default(),
+            held_tap: Vec::new(),
+            swallow_release: None,
+            flushing_tap: false,
             drag_moved: false,
             pressed_control: None,
             last_titlebar_click: None,
@@ -1326,7 +1457,11 @@ impl InputSeat {
             pointer_synced: false,
             pointer_placed: false,
             current_tool_kind: None,
-        })
+        };
+        for dev in initial_pointers {
+            seat.configure_pointer_device(dev);
+        }
+        Ok(seat)
     }
 
     /// BL1843: Super+Space cycles the configured layouts, Super+Shift+Space cycles back. The compositor owns the switch: the
@@ -1379,6 +1514,15 @@ impl InputSeat {
             swipe: None,
             edge_swipe: None,
             pinch_active: false,
+            touchpad_raw: None,
+            touchpad_raw_node: String::new(),
+            two_finger: Default::default(),
+            shell_pinch: None,
+            x11_pinch: None,
+            taps: Default::default(),
+            held_tap: Vec::new(),
+            swallow_release: None,
+            flushing_tap: false,
             drag_moved: false,
             pressed_control: None,
             last_titlebar_click: None,
@@ -1463,7 +1607,9 @@ impl InputSeat {
                 *tx = next.0;
                 *ty = next.1;
                 // BL3274: a horizontal three-finger swipe is tracked one to one with the fingers
-                crate::ws_swipe::update(state, next.0, next.1);
+                if crate::trackpad_gestures::prefs().swipe_between_spaces {
+                    crate::ws_swipe::update(state, next.0, next.1);
+                }
                 None
             }
             SwipePhase::End => {
@@ -1495,15 +1641,26 @@ impl InputSeat {
                 }
                 let act = swipe_action(fingers, tx, ty, cancelled)?;
                 let ws = state.pane.active_workspace();
+                if matches!(act, SwipeAction::NextWorkspace | SwipeAction::PreviousWorkspace) && !crate::trackpad_gestures::prefs().swipe_between_spaces {
+                    return None;
+                }
                 match act {
-                    SwipeAction::ToggleOverview => {
-                        // DP9/CG7: the overview is the org.sankasi.overview package (the compositor has none of its own)
-                        crate::shell::overview::toggle(state);
-                    }
-                    // the package closes itself (Escape, or the swipe up again): nothing of the compositor's to close
-                    SwipeAction::CloseOverview => {
-                        if crate::shell::overview::is_open(state) {
-                            crate::shell::overview::close(state, None);
+                    // BL9798: up = Mission Control, down = App Exposé (the overview of the app in front); either closes it
+                    SwipeAction::ToggleOverview | SwipeAction::CloseOverview => {
+                        use crate::trackpad_gestures::{swipe_vertical, Vertical};
+                        let open = crate::shell::overview::is_open(state);
+                        match swipe_vertical(act == SwipeAction::ToggleOverview, open) {
+                            Some(Vertical::MissionControl) => crate::shell::overview::open(state),
+                            Some(Vertical::CloseOverview) => crate::shell::overview::close(state, None),
+                            Some(Vertical::AppExpose) => {
+                                let app = state.focused_window.and_then(|w| state.windows.get(&w)).map(|w| w.app_id.clone());
+                                crate::shell::overview::open(state);
+                                if let (Some(app), Some(ov)) = (app, state.overview.as_mut()) {
+                                    info!(%app, "BL9798: swipe down: App Exposé");
+                                    ov.query = app;
+                                }
+                            }
+                            None => return None,
                         }
                     }
                     SwipeAction::NextWorkspace => crate::windows::switch_workspace(state, ws + 1),
@@ -1527,6 +1684,70 @@ impl InputSeat {
             || !pinch.delta.1.is_finite()
         {
             return;
+        }
+        // BL9798: thumb and three fingers: Launchpad (pinched in) or Show Desktop (spread), the shell's, not the app's
+        {
+            use crate::trackpad_gestures::{pinch_action, prefs, PinchAction};
+            let p = prefs();
+            match pinch.phase {
+                SwipePhase::Begin if pinch.fingers >= 4 && (p.launchpad || p.show_desktop) => {
+                    self.shell_pinch = Some(1.0);
+                    return;
+                }
+                SwipePhase::Update if self.shell_pinch.is_some() => {
+                    self.shell_pinch = Some(pinch.scale);
+                    return;
+                }
+                SwipePhase::End if self.shell_pinch.is_some() => {
+                    let scale = self.shell_pinch.take().unwrap_or(1.0);
+                    match (!pinch.cancelled).then(|| pinch_action(pinch.fingers, scale)).flatten() {
+                        Some(PinchAction::Launchpad) => {
+                            info!(scale, "BL9798: thumb and three fingers pinched: Launchpad");
+                            launchpad(state);
+                        }
+                        Some(PinchAction::ShowDesktop) => {
+                            info!(scale, "BL9798: thumb and three fingers spread: Show Desktop");
+                            crate::windows::show_desktop_toggle(state);
+                        }
+                        None => {}
+                    }
+                    state.wayland_dirty = true;
+                    return;
+                }
+                _ => {}
+            }
+            // two fingers: pinch to zoom and rotate, each with its switch
+            if pinch.fingers <= 3 && !p.pinch_zoom && !p.rotate {
+                return;
+            }
+            if !p.rotate {
+                pinch.rotation = 0.0;
+            }
+            if !p.pinch_zoom {
+                pinch.scale = 1.0;
+            }
+            // an X11 app (Chrome, Slack, Claude Desktop) takes no pinch: Ctrl+= / Ctrl+- zoom it, a step per 1.2x
+            if p.pinch_zoom && pinch.fingers == 2 {
+                match pinch.phase {
+                    SwipePhase::Begin => {
+                        self.x11_pinch = self.pointer_target(state).filter(|w| crate::xwayland::is_x11_window(*w)).map(|_| {
+                            let mut s = crate::trackpad_gestures::PinchSteps::default();
+                            s.begin();
+                            s
+                        });
+                    }
+                    SwipePhase::Update => {
+                        if let Some(steps) = self.x11_pinch.as_mut() {
+                            let n = steps.update(pinch.scale);
+                            for _ in 0..n.unsigned_abs() {
+                                let key = if n > 0 { 13 } else { 12 };
+                                send_keys(state, &[(29, true), (key, true), (key, false), (29, false)]);
+                            }
+                        }
+                    }
+                    SwipePhase::End => self.x11_pinch = None,
+                }
+            }
         }
         match pinch.phase {
             SwipePhase::Begin => {
@@ -1681,6 +1902,41 @@ impl InputSeat {
     }
 
     /// Process pending input events and update compositor state.
+    /// SC7/BL9798: a pointer device's settings from desktop.json (accel, tap, natural scroll, three-finger drag) and, for a
+    /// touchpad, its evdev node for the gestures libinput does not make. For every device: those there at login too (they
+    /// came before the seat and were counted, never configured: "SC7: pointer settings applied live devices=0" on PC5,
+    /// so the ROG touchpad never had desktop.json's tap-to-click or natural scrolling).
+    fn configure_pointer_device(&mut self, mut dev: input::Device) {
+        let dev_name = dev.name().to_string();
+        let p = pointer_prefs(&crate::config::platform_files::load_desktop_settings());
+        // Adaptive acceleration profile: smoother than flat, better for both precision work and fast sweeps.
+        if dev.config_accel_is_available() {
+            let _ = dev.config_accel_set_profile(input::AccelProfile::Adaptive);
+            let _ = dev.config_accel_set_speed(p.speed);
+            info!(device = %dev_name, profile = "adaptive", speed = p.speed, "input: configured pointer accel");
+        }
+        // Tap-to-click on touchpads (a device that can tap has a tap finger count).
+        if dev.config_tap_finger_count() > 0 {
+            let _ = dev.config_tap_set_enabled(p.tap_to_click);
+            set_three_finger_drag(&mut dev, p.three_finger_drag);
+            info!(device = %dev_name, tap = p.tap_to_click, three_finger_drag = p.three_finger_drag, "input: tap-to-click");
+            let node = format!("/dev/input/{}", dev.sysname());
+            match crate::touchpad_raw::TouchpadRaw::open(&node) {
+                Ok(r) => {
+                    info!(device = %dev_name, %node, "BL9798: touchpad touches read for the gestures");
+                    self.touchpad_raw = Some(r);
+                    self.touchpad_raw_node = node.clone();
+                }
+                Err(e) => warn!(device = %dev_name, %node, error = %e, "BL9798: the touchpad's touches cannot be read (edge swipe, smart zoom, Look Up off)"),
+            }
+        }
+        if dev.config_scroll_has_natural_scroll() {
+            let _ = dev.config_scroll_set_natural_scroll_enabled(p.natural_scroll);
+        }
+        self.pointer_devices.retain(|d| d.sysname() != dev.sysname());
+        self.pointer_devices.push(dev);
+    }
+
     pub fn process_events(&mut self, state: &mut CompositorState) -> Result<()> {
         // BL4357: the seat's pause and resume (a VT switch away and back), and a switch asked for by Ctrl+Alt+F<n>
         for ev in crate::vt::poll() {
@@ -1724,8 +1980,14 @@ impl InputSeat {
             None => return Ok(()),
         };
 
+        // BL9798: the touchpad's own touches first, so they are at least as new as libinput's events
+        if let Some(r) = self.touchpad_raw.as_mut() {
+            r.read(std::time::Instant::now());
+        }
         // Collect events first to avoid borrow conflicts with self.
         let mut events = Vec::new();
+        // pointer devices added now: configured once libinput is no longer borrowed
+        let mut added_pointers: Vec<input::Device> = Vec::new();
         let _g_collect = crate::timeline::StretchGuard::new("input:libinput_collect");
         // D09: dispatch and drain until libinput has nothing more: events libinput queued while it handled a device
         // that appeared (or went) are not announced by its descriptor again, so one dispatch per pass may leave some
@@ -1944,35 +2206,7 @@ impl InputSeat {
                             let mut dev = evt.device();
                             let dev_name = dev.name().to_string();
                             if dev.has_capability(input::DeviceCapability::Pointer) {
-                                // the user's pointer settings (desktop.json, Settings > Desktop > Pointer), read when
-                                // a device appears: at login, or when a mouse is plugged in
-                                let p = pointer_prefs(
-                                    &crate::config::platform_files::load_desktop_settings(),
-                                );
-                                // Adaptive acceleration profile: smoother than flat,
-                                // better for both precision work and fast sweeps.
-                                if dev.config_accel_is_available() {
-                                    let _ =
-                                        dev.config_accel_set_profile(input::AccelProfile::Adaptive);
-                                    let _ = dev.config_accel_set_speed(p.speed);
-                                    info!(
-                                        device = %dev_name,
-                                        profile = "adaptive",
-                                        speed = p.speed,
-                                        "input: configured pointer accel"
-                                    );
-                                }
-                                // Tap-to-click on touchpads (a device that can tap has a tap finger count).
-                                if dev.config_tap_finger_count() > 0 {
-                                    let _ = dev.config_tap_set_enabled(p.tap_to_click);
-                                    info!(device = %dev_name, tap = p.tap_to_click, "input: tap-to-click");
-                                }
-                                if dev.config_scroll_has_natural_scroll() {
-                                    let _ = dev
-                                        .config_scroll_set_natural_scroll_enabled(p.natural_scroll);
-                                }
-                                self.pointer_devices.retain(|d| d.sysname() != dev.sysname());
-                                self.pointer_devices.push(dev.clone());
+                                added_pointers.push(dev.clone());
                             }
                             events.push(CollectedEvent::DeviceAdded { name: dev_name });
                         }
@@ -1981,6 +2215,26 @@ impl InputSeat {
                             let dev = evt.device();
                             let dev_name = dev.name().to_string();
                             self.pointer_devices.retain(|d| d.sysname() != dev.sysname());
+                            // BL9798: the touchpad whose touches the gestures read went (a USB pad unplugged, a test pad
+                            // destroyed): read the one that is left, not a dead node until the next restart
+                            let tap_nodes: Vec<String> = self.pointer_devices.iter()
+                                .filter(|d| d.config_tap_finger_count() > 0)
+                                .map(|d| format!("/dev/input/{}", d.sysname()))
+                                .collect();
+                            if let Some(next) = raw_node_after_removal(&self.touchpad_raw_node, &format!("/dev/input/{}", dev.sysname()), &tap_nodes) {
+                                self.touchpad_raw = None;
+                                self.touchpad_raw_node.clear();
+                                if let Some(node) = next {
+                                    match crate::touchpad_raw::TouchpadRaw::open(&node) {
+                                        Ok(r) => {
+                                            info!(%node, "BL9798: touchpad touches read for the gestures (the previous pad went)");
+                                            self.touchpad_raw = Some(r);
+                                            self.touchpad_raw_node = node;
+                                        }
+                                        Err(e) => warn!(%node, error = %e, "BL9798: the remaining touchpad's touches cannot be read"),
+                                    }
+                                }
+                            }
                             if dev.has_capability(input::DeviceCapability::TabletTool) {
                                 events.push(CollectedEvent::TabletRemoved { sysname: dev.sysname().to_owned() });
                             }
@@ -2003,8 +2257,133 @@ impl InputSeat {
         }
 
         drop(_g_collect);
+        for dev in added_pointers {
+            self.configure_pointer_device(dev);
+        }
         self.device_events(events, state);
+        self.coast_step(state, std::time::Instant::now());
         Ok(())
+    }
+
+    /// BL9796: the next step of a coasting scroll, to the window it began over while the pointer is still on it; at rest,
+    /// the finger scroll's axis_stop.
+    pub fn coast_step(&mut self, state: &mut CompositorState, now: std::time::Instant) {
+        // BL9798: a held two-finger tap with no second one: the secondary click it was
+        if self.taps.due(now) && !self.held_tap.is_empty() {
+            let held = std::mem::take(&mut self.held_tap);
+            self.flushing_tap = true;
+            self.act_on(held, state);
+            self.flushing_tap = false;
+        }
+        let Some(c) = state.kinetic.coast else { return };
+        let target = self.pointer_target(state);
+        if target != c.target {
+            // the pointer went to another window: a scroll there would move its focus back; the coast just ends
+            state.kinetic.stop();
+            return;
+        }
+        let Some((sc, done)) = state.kinetic.step(now) else { return };
+        let (x, y) = (self.cursor.x, self.cursor.y);
+        state.pending_pointer_events.push(crate::state::PendingPointerEvent::Axis(sc, x, y, target));
+        if done {
+            state.pending_pointer_events.push(crate::state::PendingPointerEvent::Axis(crate::kinetic_scroll::stop_event(), x, y, target));
+        }
+        state.wayland_dirty = true;
+    }
+
+    /// BL9798: a tap with two or three fingers (libinput's right or middle tap button, with no press of the pad in the touch
+    /// sequence that just ended). True when the button was taken for a gesture.
+    fn tap_gesture(&mut self, button: u32, pressed: bool, state: &mut CompositorState) -> bool {
+        use crate::trackpad_gestures::TapAction;
+        if self.flushing_tap {
+            return false;
+        }
+        if !pressed {
+            if self.swallow_release == Some(button) {
+                self.swallow_release = None;
+                return true;
+            }
+            if button == 273 && !self.held_tap.is_empty() {
+                self.held_tap.push(CollectedEvent::PointerButton { button, pressed });
+                return true;
+            }
+            return false;
+        }
+        let fingers = match button {
+            273 => 2,
+            274 => 3,
+            _ => return false,
+        };
+        let now = std::time::Instant::now();
+        let tapped = self.touchpad_raw.as_ref().is_some_and(|r| {
+            let s = r.sequence();
+            !s.clicked && s.max_fingers == fingers && s.ended.is_some_and(|e| now.duration_since(e) < std::time::Duration::from_millis(500))
+        });
+        if !tapped {
+            return false;
+        }
+        if !crate::trackpad_gestures::prefs().secondary_click && fingers == 2 {
+            self.swallow_release = Some(button);
+            return true;
+        }
+        match self.taps.tap(fingers, now) {
+            TapAction::Secondary => false,
+            TapAction::Hold => {
+                self.held_tap = vec![CollectedEvent::PointerButton { button, pressed }];
+                true
+            }
+            TapAction::SmartZoom => {
+                self.held_tap.clear();
+                self.swallow_release = Some(button);
+                state.zoom_level = if state.zoom_level > crate::zoom::MIN { crate::zoom::MIN } else { 2.0 };
+                state.wayland_dirty = true;
+                info!(zoom = state.zoom_level, "BL9798: two-finger double tap: smart zoom");
+                true
+            }
+            TapAction::LookUp => {
+                self.swallow_release = Some(button);
+                info!("BL9798: three-finger tap: Look Up (the launcher's search)");
+                launchpad(state);
+                true
+            }
+        }
+    }
+
+    /// BL9798: back, forward, Notification Centre.
+    fn two_finger_action(&mut self, a: crate::trackpad_gestures::TwoFingerAction, state: &mut CompositorState) {
+        use crate::trackpad_gestures::TwoFingerAction;
+        match a {
+            TwoFingerAction::Back | TwoFingerAction::Forward => {
+                // XF86Back / XF86Forward (evdev KEY_BACK 158, KEY_FORWARD 159): browsers, Files and Settings go back
+                let key = if a == TwoFingerAction::Back { 158 } else { 159 };
+                info!(?a, "BL9798: two-finger swipe between pages");
+                send_keys(state, &[(key, true), (key, false)]);
+            }
+            TwoFingerAction::NotificationCentre => {
+                info!("BL9798: two-finger swipe from the trackpad's right edge: Notification Centre");
+                let output = state.outputs.iter().position(|o| {
+                    let (ox, oy) = (o.position.0 as f64, o.position.1 as f64);
+                    let (ow, oh) = (o.config.physical_size.0 as f64 / o.config.scale, o.config.physical_size.1 as f64 / o.config.scale);
+                    self.cursor.x >= ox && self.cursor.x < ox + ow && self.cursor.y >= oy && self.cursor.y < oy + oh
+                });
+                crate::shell::package_surfaces::toggle_on_output(crate::shell::package_surfaces::Surface::NotificationCentre, output);
+                state.wayland_dirty = true;
+            }
+        }
+    }
+
+    /// BL9796: a coasting scroll stops now; its window gets the axis_stop it was owed.
+    fn stop_coast(&mut self, state: &mut CompositorState) {
+        if let Some(c) = state.kinetic.stop() {
+            if self.pointer_target(state) == c.target {
+                state.pending_pointer_events.push(crate::state::PendingPointerEvent::Axis(
+                    crate::kinetic_scroll::stop_event(),
+                    self.cursor.x,
+                    self.cursor.y,
+                    c.target,
+                ));
+            }
+        }
     }
 
     /// One event while the session is locked. Only a real device's keys reach the password prompt; hotplug still goes on
@@ -2093,13 +2472,9 @@ impl InputSeat {
                     return;
                 }
                 if pressed && keycode == 247 {
-                    // RFKILL / airplane mode toggle
-                    let _ = std::process::Command::new("rfkill")
-                        .args(["toggle", "all"])
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
-                    tracing::info!("BL9530: rfkill toggle from lock screen");
+                    // BL9785: the airplane key toggles Airplane Mode with its pill on the lock screen too (it ran `rfkill toggle
+                    // all`, which PC5 does not have)
+                    crate::airplane_key::on_key(state);
                     return;
                 }
                 // BL2710: a modifier the keymap thinks is held while no such key is down (its release was lost) types capitals or drops
@@ -2217,6 +2592,18 @@ impl InputSeat {
                 // BL4977: a real device moved the pointer; from now on the arrow is drawn.
                 state.pointer_has_moved = true;
                 Self::lock_pointer_over_switch(state);
+                // BL9700: bar auto-hide reveal — pointer at top edge reveals bar during fullscreen-in-Space.
+                if state.bar_auto_hide {
+                    if self.cursor.y < 4.0 {
+                        state.bar_reveal = true;
+                        state.bar_reveal_at = Some(std::time::Instant::now());
+                        state.wayland_dirty = true;
+                    } else if state.bar_reveal && self.cursor.y > 32.0 {
+                        state.bar_reveal = false;
+                        state.bar_reveal_at = Some(std::time::Instant::now());
+                        state.wayland_dirty = true;
+                    }
+                }
             }
             CollectedEvent::PointerMotionAbsolute { x, y } if device => {
                 self.cursor.x = x.clamp(0.0, self.output_size.0 as f64 - 1.0);
@@ -2225,6 +2612,18 @@ impl InputSeat {
                 // BL4977: absolute motion from a device counts too.
                 state.pointer_has_moved = true;
                 Self::lock_pointer_over_switch(state);
+                // BL9700: bar auto-hide reveal — pointer at top edge reveals bar during fullscreen-in-Space.
+                if state.bar_auto_hide {
+                    if self.cursor.y < 4.0 {
+                        state.bar_reveal = true;
+                        state.bar_reveal_at = Some(std::time::Instant::now());
+                        state.wayland_dirty = true;
+                    } else if state.bar_reveal && self.cursor.y > 32.0 {
+                        state.bar_reveal = false;
+                        state.bar_reveal_at = Some(std::time::Instant::now());
+                        state.wayland_dirty = true;
+                    }
+                }
             }
             // BL3076: a press on a picker tile, released on it, chooses that person; a press outside the picker closes it
             CollectedEvent::PointerButton { button: 0x110, pressed } if device && state.lock_prompt.picker.is_open() => {
@@ -2346,6 +2745,10 @@ impl InputSeat {
             if !matches!(event, CollectedEvent::DeviceAdded { .. } | CollectedEvent::DeviceRemoved { .. }
                 | CollectedEvent::TabletRemoved { .. } | CollectedEvent::TabletIdentity { .. }) {
                 state.physical_input_seq = state.physical_input_seq.wrapping_add(1);
+            }
+            // BL9805: when a person last pressed a key or a button (the menu bar's edit chords are typed only right after one)
+            if matches!(event, CollectedEvent::KeyboardKey { pressed: true, .. } | CollectedEvent::PointerButton { pressed: true, .. }) {
+                state.last_physical_press = Some(now);
             }
             if let CollectedEvent::KeyboardKey { keycode, pressed } = event {
                 // Rejected short/bounced presses are still physical activity.
@@ -2746,15 +3149,33 @@ impl InputSeat {
         }
         // Pointer motion alone must not re-render every shell texture (cursor is a sprite); only
         // clicks, keys and device changes dirty the textures. Motion-triggered re-render caused lag.
+        // BL9779: a touch-drag's motion is the same — the window follows the finger through the scene diff
+        // (old + new rects), so a wl_touch motion event must not re-rasterize every shell texture per event.
+        // A touchscreen reports a burst of motion events between frames; re-rendering the shell for each one
+        // re-composited the whole frame per event and made a finger drag of a window stutter. Touch down/up (a
+        // tap or press) still dirty the textures; only the high-frequency motion (and its frame marker) is exempt.
         let any_event = events.iter().any(|e| {
             !matches!(
                 e,
-                CollectedEvent::PointerMotion { .. } | CollectedEvent::PointerMotionAbsolute { .. }
+                CollectedEvent::PointerMotion { .. }
+                    | CollectedEvent::PointerMotionAbsolute { .. }
+                    | CollectedEvent::TouchMotion { .. }
+                    | CollectedEvent::TouchFrame
             )
         });
 
         // Now process collected events.
         for event in events {
+            // BL9796: a click stops a coasting scroll where it is (its client gets the axis_stop first)
+            if matches!(event, CollectedEvent::PointerButton { pressed: true, .. }) {
+                self.stop_coast(state);
+            }
+            // BL9798: two- and three-finger taps (smart zoom, Look Up)
+            if let CollectedEvent::PointerButton { button, pressed } = event {
+                if self.tap_gesture(button, pressed, state) {
+                    continue;
+                }
+            }
             match event {
                 CollectedEvent::PointerMotion { dx, dy } => {
                     // design review 4 Nov: "mouse is moving very slow". Per-event INFO logging (two lines per motion event,
@@ -3213,6 +3634,11 @@ impl InputSeat {
                         self.handle_media_key(keycode, state);
                         continue;
                     }
+                    // BL9785: the airplane key (evdev 247=KEY_RFKILL) toggles Airplane Mode and shows its pill
+                    if pressed && keycode == 247 {
+                        crate::airplane_key::on_key(state);
+                        continue;
+                    }
                     // BL4376: mic mute (evdev 256=KEY_MICMUTE) is global like the volume keys.
                     if pressed && keycode == 256 {
                         self.handle_mic_mute_key(state);
@@ -3508,6 +3934,14 @@ impl InputSeat {
                         if pressed {
                             state.pending_unfocus_top_bar = true;
                         }
+                    } else if to_client
+                        && keycode == 1
+                        && pressed
+                        && state.fullscreen_space_window.is_some()
+                    {
+                        // BL9700: Escape exits macOS fullscreen-in-Space (bar hidden, own Space).
+                        crate::windows::exit_fullscreen_space(state);
+                        info!("input: Escape exited fullscreen-in-Space (BL9700)");
                     } else if to_client
                         && keycode == 1
                         && pressed
@@ -3913,15 +4347,45 @@ impl InputSeat {
                 }
                 CollectedEvent::Scroll(sc) => {
                     trace!(?sc, "input: scroll");
+                    // the wheel scrolls the window under the pointer, focused or not
+                    let target = self.pointer_target(state);
+                    if sc.source == crate::state::ScrollSource::Finger {
+                        // BL9798: the page swipe and the edge swipe, by the way the fingers went
+                        let natural = state.input_prefs.as_ref().is_some_and(|p| p.2);
+                        let k = if natural { -1.0 } else { 1.0 };
+                        let (fdx, fdy) = (sc.h.unwrap_or(0.0) * k, sc.v.unwrap_or(0.0) * k);
+                        if fdx == 0.0 && fdy == 0.0 {
+                            let edge = self.two_finger.is_edge_swipe();
+                            if let Some(a) = self.two_finger.lifted() {
+                                self.two_finger_action(a, state);
+                                state.kinetic.stop();
+                                state.pending_pointer_events.push(crate::state::PendingPointerEvent::Axis(sc, self.cursor.x, self.cursor.y, target));
+                                continue;
+                            }
+                            if edge {
+                                state.kinetic.stop();
+                                continue;
+                            }
+                        } else {
+                            let from_edge = self.touchpad_raw.as_ref().is_some_and(|r| r.sequence().from_right_edge(crate::trackpad_gestures::EDGE));
+                            if let Some(a) = self.two_finger.moved(fdx, fdy, from_edge) {
+                                self.two_finger_action(a, state);
+                            }
+                            if self.two_finger.is_edge_swipe() {
+                                // the panel's swipe, not the app's scroll
+                                continue;
+                            }
+                        }
+                    }
+                    // BL9796: fingers that lift while moving coast: their axis_stop waits for the coast to end
+                    if state.kinetic.on_scroll(&sc, target, std::time::Instant::now()) == crate::kinetic_scroll::OnScroll::Coasting {
+                        let c = state.kinetic.coast.expect("coasting");
+                        debug!(vx = c.vx, vy = c.vy, "BL9796: fingers lifted at speed: the scroll coasts");
+                        continue;
+                    }
                     state
                         .pending_pointer_events
-                        .push(crate::state::PendingPointerEvent::Axis(
-                            sc,
-                            self.cursor.x,
-                            self.cursor.y,
-                            // the wheel scrolls the window under the pointer, focused or not
-                            self.pointer_target(state),
-                        ));
+                        .push(crate::state::PendingPointerEvent::Axis(sc, self.cursor.x, self.cursor.y, target));
                 }
                 CollectedEvent::Pinch(pinch) => self.pinch_event(pinch, state),
                 CollectedEvent::Swipe {
@@ -3935,6 +4399,10 @@ impl InputSeat {
                 }
                 // BL2649: a hold gesture: the long-press ring
                 CollectedEvent::Hold { begin, cancelled, .. } => {
+                    // BL9796: fingers put back on the touchpad stop a coasting scroll (libinput's hold gesture is for this)
+                    if begin {
+                        self.stop_coast(state);
+                    }
                     if begin {
                         state.gesture_feedback.hold_begin((self.cursor.x, self.cursor.y), std::time::Instant::now());
                     } else {
@@ -4146,7 +4614,10 @@ impl InputSeat {
                 // BL321: Touch events queued for wl_touch forwarding via wayland_socket.
                 CollectedEvent::TouchDown { slot, x, y, time } => {
                     let (x, y) = self.desktop_point(state, x, y);
-                    let target = crate::windows::pointer_window(state, x as i32, y as i32);
+                    // BL9813: a touch on a window's compositor-drawn chrome (title bar, traffic lights) is the compositor's: it is
+                    // emulated as a pointer below and is not also sent to the app as a wl_touch on its title bar
+                    let target = crate::windows::pointer_window(state, x as i32, y as i32)
+                        .filter(|_| slot != 0 || crate::touch_gesture::on_chrome(state, x, y).is_none());
                     // BL3561: a touch on the visible on-screen keyboard shows the key
                     // press preview (the accent menu opens later through the frame loop's
                     // osk_feedback.tick). key_at is the same hit-test the OSK panel uses.
@@ -4678,9 +5149,21 @@ impl InputSeat {
                 info!(focused_id = ?id, "input: window minimised");
             }
             1 => {
-                // Maximise or restore (main.rs configures the client).
-                state.pending_maximize_toggle.push(id);
-                info!(focused_id = ?id, "input: window maximise toggled");
+                // BL9700: green button = macOS fullscreen-in-own-Space by default; Alt+click = zoom (maximize toggle).
+                let alt_held = self.keymap.get_modifiers().alt;
+                if alt_held {
+                    state.pending_maximize_toggle.push(id);
+                    info!(focused_id = ?id, "input: window maximise toggled (Alt+green)");
+                } else if state.fullscreen_space_window == Some(id) {
+                    // Already in fullscreen-in-Space: exit it.
+                    crate::windows::exit_fullscreen_space(state);
+                    info!(focused_id = ?id, "input: exited fullscreen-in-Space (green click)");
+                } else {
+                    crate::windows::enter_fullscreen_space(state, id).unwrap_or_else(|e| {
+                        tracing::warn!("BL9700: enter_fullscreen_space failed: {e}");
+                    });
+                    info!(focused_id = ?id, "input: entered fullscreen-in-Space (green click)");
+                }
             }
             2 => {
                 // design review 15 Nov: the close button closes, no quit confirmation (an app with unsaved work asks itself)
@@ -4834,16 +5317,27 @@ impl InputSeat {
     }
 
     /// Run a wpctl command with the given arguments. Best-effort; errors are logged.
+    /// BL9770: test builds record the arguments and run nothing. Reads were already stubbed, but the writes reached the
+    /// session's real PipeWire: one `cargo test` on PC5 left the owner's speaker at 95 % and MUTED (the mute key test toggles
+    /// once), which is the "speaker comes back muted after every install" the loop saw.
     fn run_wpctl(args: &[&str]) -> Result<(), String> {
-        let output = std::process::Command::new("wpctl")
-            .args(args)
-            .output()
-            .map_err(|e| format!("wpctl not found: {e}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("wpctl {} failed: {}", args[0], stderr.trim()));
+        #[cfg(test)]
+        {
+            WPCTL_CALLS.with(|c| c.borrow_mut().push(args.join(" ")));
+            return Ok(());
         }
-        Ok(())
+        #[cfg(not(test))]
+        {
+            let output = std::process::Command::new("wpctl")
+                .args(args)
+                .output()
+                .map_err(|e| format!("wpctl not found: {e}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("wpctl {} failed: {}", args[0], stderr.trim()));
+            }
+            Ok(())
+        }
     }
 
     /// BL122: handle brightness keys (evdev 224=BRIGHTNESSDOWN, 225=BRIGHTNESSUP).
@@ -6119,9 +6613,9 @@ mod tests {
     fn bl2278_the_panes_pointer_values_become_the_libinput_settings_and_survive_a_restart() {
         let load = |text: &str| crate::config::platform_files::DesktopConfig::from_json_for_test(text);
         let changed = pointer_prefs(&load(include_str!("../../../apps/settings/tests/fixtures/mouse/changed.json")));
-        assert_eq!(changed, PointerPrefs { speed: 0.8, natural_scroll: true, tap_to_click: false });
+        assert_eq!(changed, PointerPrefs { speed: 0.8, natural_scroll: true, tap_to_click: false, three_finger_drag: false });
         let defaults = pointer_prefs(&load(include_str!("../../../apps/settings/tests/fixtures/mouse/defaults.json")));
-        assert_eq!(defaults, PointerPrefs { speed: 0.4, natural_scroll: false, tap_to_click: true });
+        assert_eq!(defaults, PointerPrefs { speed: 0.4, natural_scroll: false, tap_to_click: true, three_finger_drag: false });
         // a speed outside libinput's range is clamped, not passed on
         assert_eq!(pointer_prefs(&load(r#"{"pointer_speed": 5.0}"#)).speed, 1.0);
         // the seat applies them live to the devices it has (none in a headless seat), and a restart reads the same file
@@ -8144,7 +8638,7 @@ app_id: format!("com.test.window-{id}"),
             super::PointerPrefs {
                 speed: 0.4,
                 natural_scroll: false,
-                tap_to_click: true
+                tap_to_click: true, three_finger_drag: false
             },
             "today's behaviour when nothing is set"
         );
@@ -8157,7 +8651,7 @@ app_id: format!("com.test.window-{id}"),
             super::PointerPrefs {
                 speed: -0.6,
                 natural_scroll: true,
-                tap_to_click: false
+                tap_to_click: false, three_finger_drag: false
             }
         );
         let d: DesktopConfig = serde_json::from_str(r#"{"pointer_speed": 9}"#).unwrap();
@@ -8374,6 +8868,62 @@ app_id: format!("com.test.window-{id}"),
         assert!(keymap.xkb_keymap.is_some());
         assert!(keymap.xkb_state.is_some());
         assert_eq!(keymap.layout, "us");
+    }
+
+    /// BL9813 (design review 14 Dec 6:01 PM: "via touch i'm not able use window controls such as close"): a finger tap on a
+    /// compositor-drawn traffic light acts like a click on it, on a focused and on an unfocused window, through the same
+    /// event path a touchscreen uses (handle_events: TouchDown, TouchUp, TouchFrame).
+    #[test]
+    fn bl9813_a_finger_tap_on_a_traffic_light_closes_minimises_and_zooms() {
+        let tap = |seat: &mut InputSeat, state: &mut CompositorState, x: f64, y: f64, t: u32| {
+            seat.handle_events(vec![CollectedEvent::TouchDown { slot: 0, x, y, time: t }, CollectedEvent::TouchFrame], state);
+            seat.handle_events(vec![CollectedEvent::TouchUp { slot: 0, time: t + 60 }, CollectedEvent::TouchFrame], state);
+        };
+        // touch_capable: the window's client takes wl_touch itself (XWayland, Chrome, Slack): the PC5 failure, where the
+        // light (left out of the title-bar drag area) was not compositor chrome to the recognizer and the tap went to the app
+        for (focused_first, touch_capable) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut state = CompositorState::new(test_output());
+            let mut seat = InputSeat::new_test(1920, 1080);
+            add_test_window(&mut state, 1, 200, 200, 300, 200);
+            if touch_capable {
+                state.touch_capable_windows.insert(WindowId(1));
+            }
+            if focused_first {
+                crate::windows::set_focus(&mut state, Some(WindowId(1)));
+            }
+            let btns = crate::ssd::button_rects(&state.windows[&WindowId(1)]);
+            let c = |i: usize| ((btns[i].x + btns[i].width as i32 / 2) as f64, (btns[i].y + btns[i].height as i32 / 2) as f64);
+            let (x, y) = c(2);
+            tap(&mut seat, &mut state, x, y, 1000);
+            assert_eq!(state.pending_close_windows, vec![WindowId(1)], "a tap on close closes (focused first: {focused_first}, touch client: {touch_capable})");
+            // the tap is the compositor's: the app is not also sent a touch on its title bar
+            assert!(
+                !state.pending_touch_events.iter().any(|e| matches!(e, crate::state::PendingTouchEvent::Down { target: Some(_), .. })),
+                "no wl_touch down for the client (touch client: {touch_capable})"
+            );
+            // minimise and full screen too
+            let mut state = CompositorState::new(test_output());
+            let mut seat = InputSeat::new_test(1920, 1080);
+            add_test_window(&mut state, 1, 200, 200, 300, 200);
+            if touch_capable {
+                state.touch_capable_windows.insert(WindowId(1));
+            }
+            let btns = crate::ssd::button_rects(&state.windows[&WindowId(1)]);
+            let c = |i: usize| ((btns[i].x + btns[i].width as i32 / 2) as f64, (btns[i].y + btns[i].height as i32 / 2) as f64);
+            let (x, y) = c(1);
+            tap(&mut seat, &mut state, x, y, 3000);
+            assert!(state.pending_maximize_toggle.contains(&WindowId(1)) || state.windows[&WindowId(1)].maximized || state.windows[&WindowId(1)].fullscreen,
+                "a tap on the green light zooms (touch client: {touch_capable})");
+            let mut state = CompositorState::new(test_output());
+            let mut seat = InputSeat::new_test(1920, 1080);
+            add_test_window(&mut state, 1, 200, 200, 300, 200);
+            if touch_capable {
+                state.touch_capable_windows.insert(WindowId(1));
+            }
+            let (x, y) = c(0);
+            tap(&mut seat, &mut state, x, y, 5000);
+            assert!(state.windows[&WindowId(1)].minimized, "a tap on the yellow light minimises (touch client: {touch_capable})");
+        }
     }
 
     #[test]
@@ -11520,6 +12070,8 @@ app_id: format!("com.test.window-{id}"),
             _ => CollectedEvent::TouchUp { slot: 0, time: t },
         };
         seat.handle_events(vec![ev(0, bx, 100), ev(1, bx + 3.0, 110), ev(1, bx + 14.0, 130), ev(1, bx + 64.0, 160)], &mut state);
+        // BL9779: the drag's motion is coalesced to one update per frame; apply_move is that frame step
+        assert!(crate::touch_gesture::apply_move(&mut state), "the frame applies the coalesced drag move");
         assert_eq!(state.windows[&id].geometry.x, x0 + 50, "the window followed the finger once the pan began");
         seat.handle_events(vec![ev(2, 0.0, 190)], &mut state);
         assert!(state.touch_drag.is_none());
@@ -12092,6 +12644,58 @@ app_id: format!("com.test.window-{id}"),
         assert!(has_finger_scroll, "BL966: two-finger scroll must produce a Finger-source Axis pending event");
     }
 
+    /// BL9796: through the seat: a two-finger flick passes its deltas at once, holds the lift's axis_stop back, coasts in
+    /// the same direction step by step to the window under the pointer, then sends the stop; a click stops a coast at once.
+    #[test]
+    fn bl9796_g_the_seat_coasts_a_flick_and_a_click_stops_it() {
+        use crate::state::{PendingPointerEvent, ScrollEvent, ScrollSource};
+        let finger = |v: f64| CollectedEvent::Scroll(ScrollEvent { source: ScrollSource::Finger, v: Some(v), h: None, v120: None, h120: None });
+        let axes = |state: &mut CompositorState| -> Vec<(f64, Option<WindowId>)> {
+            std::mem::take(&mut state.pending_pointer_events)
+                .into_iter()
+                .filter_map(|e| match e { PendingPointerEvent::Axis(sc, _, _, w) => Some((sc.v.unwrap_or(0.0), w)), _ => None })
+                .collect()
+        };
+        let mut state = CompositorState::new(test_output());
+        let mut seat = InputSeat::new_test(1920, 1080);
+        add_test_window(&mut state, 1, 200, 200, 800, 600);
+        seat.act_on(vec![CollectedEvent::PointerMotionAbsolute { x: 500.0, y: 400.0 }], &mut state);
+        state.pending_pointer_events.clear();
+        for _ in 0..20 {
+            seat.act_on(vec![finger(7.0)], &mut state);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert_eq!(axes(&mut state).len(), 20, "the fingers' deltas go out as they come");
+        seat.act_on(vec![finger(0.0)], &mut state);
+        assert!(axes(&mut state).is_empty(), "the lift's axis_stop is held back");
+        assert!(state.kinetic.active());
+        // the loop steps it, frame by frame, until it rests
+        let mut t = std::time::Instant::now();
+        let mut out = Vec::new();
+        for _ in 0..200 {
+            t += std::time::Duration::from_millis(16);
+            seat.coast_step(&mut state, t);
+            out.extend(axes(&mut state));
+            if !state.kinetic.active() { break; }
+        }
+        assert!(out.len() > 20, "it coasted over many frames: {}", out.len());
+        assert!(out.iter().all(|(_, w)| *w == Some(WindowId(1))), "to the window under the pointer");
+        assert!(out[..out.len() - 1].iter().all(|(v, _)| *v > 0.0), "the way the fingers went");
+        assert_eq!(out.last().unwrap().0, 0.0, "and the axis_stop at rest");
+
+        // a click while coasting: the stop first, then the button
+        for _ in 0..20 {
+            seat.act_on(vec![finger(7.0)], &mut state);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        seat.act_on(vec![finger(0.0)], &mut state);
+        state.pending_pointer_events.clear();
+        seat.act_on(vec![CollectedEvent::PointerButton { button: 272, pressed: true }], &mut state);
+        assert!(!state.kinetic.active());
+        let first = state.pending_pointer_events.first().cloned();
+        assert!(matches!(first, Some(PendingPointerEvent::Axis(sc, _, _, Some(WindowId(1)))) if sc.v == Some(0.0)), "{first:?}");
+    }
+
     /// BL5106: Escape during a title-bar drag cancels the snap preview (the overlay fades out via
     /// `snap_preview_fade`) and ends the move without snapping. The window stays where the pointer
     /// left it; no tile is applied and no maximize toggle is queued.
@@ -12409,6 +13013,9 @@ mod bl3372_bl3376_tests;
 #[cfg(test)]
 #[path = "bl986_tests.rs"]
 mod bl986_tests;
+#[cfg(test)]
+#[path = "bl9770_tests.rs"]
+mod bl9770_tests;
 #[cfg(test)]
 #[path = "bl2084_tests.rs"]
 mod bl2084_tests;
@@ -13131,5 +13738,29 @@ mod bl5564_dispatch_tests {
             Some(0x110),
             "BL5564: press on surviving popover B must set popover_press_swallowed"
         );
+    }
+}
+
+
+/// BL9798: what the raw touchpad reader does when the device `removed` goes: None = nothing (it reads another pad); Some(None)
+/// = stop (no touchpad is left); Some(Some(node)) = read `node`, the last touchpad still there (`remaining`, in the order
+/// they came: the built-in one first).
+pub(crate) fn raw_node_after_removal(current: &str, removed: &str, remaining: &[String]) -> Option<Option<String>> {
+    (current == removed).then(|| remaining.last().cloned())
+}
+
+#[cfg(test)]
+mod bl9798_raw_reader_tests {
+    use super::raw_node_after_removal;
+
+    #[test]
+    fn bl9798_g_the_gestures_read_the_pad_that_is_left_when_theirs_goes() {
+        let builtin = "/dev/input/event12".to_string();
+        // a test (or USB) pad came last and was read; it goes: back to the built-in pad
+        assert_eq!(raw_node_after_removal("/dev/input/event30", "/dev/input/event30", &[builtin.clone()]), Some(Some(builtin.clone())));
+        // another device goes: the reader stays
+        assert_eq!(raw_node_after_removal(&builtin, "/dev/input/event30", &[builtin.clone()]), None);
+        // the last pad goes: the reader stops
+        assert_eq!(raw_node_after_removal(&builtin, &builtin, &[]), Some(None));
     }
 }

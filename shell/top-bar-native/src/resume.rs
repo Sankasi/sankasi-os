@@ -38,17 +38,32 @@ fn clock_ms(id: libc::clockid_t) -> u64 {
 /// Set when the host-status worker should read the network and battery now instead of at its next 2 s turn.
 pub static HOST_REFRESH_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Wait up to `total_ms` for the next turn of a worker, but come back at once when [`HOST_REFRESH_NOW`] is set (true when it was).
+static WAKE: (std::sync::Mutex<()>, std::sync::Condvar) = (std::sync::Mutex::new(()), std::sync::Condvar::new());
+
+/// Ask the host-status worker to read now (sets [`HOST_REFRESH_NOW`] and wakes it).
+pub fn request_refresh() {
+    HOST_REFRESH_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _g = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+    WAKE.1.notify_all();
+}
+
+/// Wait up to `total_ms` for the next turn of a worker, but come back at once when [`request_refresh`] asks (true when it did).
+/// BL9778: it sleeps on a condition variable (it woke every 20 ms before: 50 wake-ups a second in an idle bar); a flag set
+/// without the wake is still seen within a 250 ms slice.
 pub fn wait_or_refresh(total_ms: u64) -> bool {
-    let mut waited = 0;
-    while waited < total_ms {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(total_ms);
+    let mut g = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
         if HOST_REFRESH_NOW.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        waited += 20;
+        let now = std::time::Instant::now();
+        if now >= end {
+            return false;
+        }
+        let slice = (end - now).min(std::time::Duration::from_millis(250));
+        g = WAKE.1.wait_timeout(g, slice).unwrap_or_else(|e| e.into_inner()).0;
     }
-    false
 }
 
 #[cfg(test)]
@@ -96,7 +111,7 @@ mod tests {
             (asked, s.elapsed())
         });
         std::thread::sleep(std::time::Duration::from_millis(60));
-        HOST_REFRESH_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+        request_refresh();
         let (asked, took) = t.join().unwrap();
         assert!(asked && took < std::time::Duration::from_millis(200), "woke after {took:?}");
         let s = std::time::Instant::now();

@@ -135,8 +135,10 @@ fn bl1381_arrows_move_focus_in_visual_order() {
     let mut selected = -1i32;
     let mut visited_x = Vec::new();
 
-    // Tab through all interactive elements; each step must increase x.
-    for _ in 0..10 {
+    // Tab through all interactive elements; each step must increase x (BL9800: fewer of them without the user circle and
+    // the bell: stop before Tab wraps to the first)
+    let n = layout.elements.iter().filter(|(e, ..)| BarLayout::is_interactive(e)).count();
+    for _ in 0..10.min(n.saturating_sub(1)) {
         selected = layout.keyboard_step(selected, 15, false).unwrap();
         let (_, x, _, _) = &layout.elements[selected as usize];
         visited_x.push(*x);
@@ -257,8 +259,8 @@ fn bl1381_escape_returns_focus_to_trigger_element() {
     let trigger_idx = layout
         .elements
         .iter()
-        .position(|(e, ..)| matches!(e, Element::Notifications { .. }))
-        .expect("BL1381: layout must have a Notifications element");
+        .position(|(e, ..)| matches!(e, Element::DateTime(_)))
+        .expect("BL1381: layout must have the clock (BL9800: it opens the notifications)");
     let (_, trigger_x, _, _) = &layout.elements[trigger_idx];
     let trigger_anchor = *trigger_x as u32;
 
@@ -275,7 +277,7 @@ fn bl1381_escape_returns_focus_to_trigger_element() {
     );
     let (opener_kind, opener_x) = opener.unwrap();
     assert_eq!(
-        opener_kind, "notifications",
+        opener_kind, "datetime",
         "BL1381: opener kind must match trigger element"
     );
 

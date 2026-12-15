@@ -234,7 +234,15 @@ fn bl1270_short_pane_has_unclipped_gallery_pager_and_separate_controls() {
                         .iter()
                         .find(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28) // BL9005 (BL5523): a gallery tab, not a collection-column entry
                         .unwrap();
-                    assert!(chip.y >= add.y + add.h as i32 + 12);
+                    // BL5300 (loop #40): two-column panes separate the gallery tabs
+                    // (left column) from Add photo (right controls column) horizontally;
+                    // a stacked narrow pane keeps the gallery below the controls.
+                    if w >= 640 {
+                        assert!(chip.x + chip.w <= add.x || add.x + add.w <= chip.x,
+                            "tabs and Add photo must not share a column at w={w}");
+                    } else {
+                        assert!(chip.y >= add.y + add.h as i32 + 12);
+                    }
                     // BL4392: unpaginated gallery has no pager buttons.
                     assert!(all.iter().all(|h| !matches!(h.act, Act::WpPage(_))));
                     save(

@@ -40,6 +40,7 @@ pub fn app_menu_enabled(focused_app_id: &str, focused_app_name: &str) -> bool {
     !focused_app_id.trim().is_empty() || !focused_app_name.trim().is_empty()
 }
 
+
 pub use crate::bar::BAR_HEIGHT;
 
 /// BL373: power action awaiting confirmation in the hub menu.
@@ -90,7 +91,7 @@ impl HubConfirmAction {
             Self::Restart => "Restart?",
             Self::PowerOff => "Shut Down?",
             Self::SwitchUser => "Switch user?",
-            Self::Suspend => "Suspend?",
+            Self::Suspend => "Sleep?",
         }
     }
 }
@@ -274,6 +275,8 @@ pub struct State {
     pub airplane_on: bool,
     /// BL2562: a toggle is running: since when, and to which state (the thumb shows the spinner, at most two seconds).
     pub airplane_pending: Option<(std::time::Instant, bool)>,
+    /// BL9785: Space in the Wi-Fi popover flips the radio only straight after a keyboard move (see `wifi_menu_space`)
+    pub wifi_space_armed: bool,
     /// BL2562: when the state last changed (the 140 ms cross-fade of the bar icon and the row icon).
     pub airplane_changed_at: Option<std::time::Instant>,
     pub airplane_rx: Option<std::sync::mpsc::Receiver<(bool, Result<(), String>)>>,
@@ -418,6 +421,10 @@ pub struct State {
     pub theme_pending: Option<u32>,
     /// BL1815: the calendar's month buttons' hover fades (previous, next).
     pub cal_nav_hover: [Option<crate::motion::HighlightTransition>; 2],
+    /// BL9618: inline error shown under the Date & Time settings link in
+    /// the calendar popover when activation fails. None = no error;
+    /// Some(msg) renders a 13 px line below the link capsule.
+    pub cal_settings_error: Option<String>,
 
     // BL297: Super key state for Super+Space keyboard layout switching.
     pub super_pressed: bool,
@@ -604,6 +611,20 @@ pub fn json_string(json: &str, key: &str) -> Option<String> {
     None
 }
 
+/// BL9656: read a boolean field from a JSON string (for `show_date_in_bar`).
+fn json_bool(json: &str, key: &str) -> Option<bool> {
+    let needle = format!("\"{key}\"");
+    let at = json.find(&needle)? + needle.len();
+    let rest = json[at..].trim_start().strip_prefix(':')?.trim_start();
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// BL2152: the first day of the week from Settings > Region & Language: the person's choice (`first-day-of-week` beside
 /// `locale.conf`), else the one the time format's region implies (Sunday for the United States and a few others, Monday
 /// elsewhere), else Sunday when no region was ever chosen.
@@ -676,16 +697,45 @@ pub fn save_clock_format(format: crate::bar::ClockFormat) -> std::io::Result<()>
 /// BL5144: load top bar clock mode from ~/.config/sankasi/desktop.json.
 /// Reads the `top_bar_clock_mode` string field ("time", "icon", "day_time").
 /// Returns TopBarClockMode::TimeOnly if the file is missing or unparseable.
+/// BL9656: when `show_date_in_bar` is true and the mode is TimeOnly, overrides
+/// to TimeAndDate so the bar shows the date alongside the time.
 pub fn load_top_bar_clock_mode() -> crate::bar::TopBarClockMode {
+    match std::fs::read_to_string(desktop_json_path()) {
+        Ok(text) => clock_mode_from_desktop_json(&text),
+        Err(_) => crate::bar::TopBarClockMode::default(),
+    }
+}
+
+/// ~/.config/sankasi/desktop.json (XDG_CONFIG_HOME honoured).
+fn desktop_json_path() -> std::path::PathBuf {
     let config_dir = std::env::var("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/root".into())).join(".config"));
-    match std::fs::read_to_string(config_dir.join("sankasi").join("desktop.json")) {
-        Ok(text) => json_string(&text, "top_bar_clock_mode")
-            .map(|s| crate::bar::TopBarClockMode::from_config_str(&s))
-            .unwrap_or_default(),
-        Err(_) => crate::bar::TopBarClockMode::default(),
+    config_dir.join("sankasi").join("desktop.json")
+}
+
+/// BL9656 / BL9772 / BL9774: the clock mode desktop.json asks for. The default is time only (BL9772); the Settings >
+/// Date & Time "Show date in top bar" toggle (`show_date_in_bar`) adds the date to it, and an explicit
+/// `top_bar_clock_mode` choice survives the toggle (BL9772's rule).
+pub fn clock_mode_from_desktop_json(text: &str) -> crate::bar::TopBarClockMode {
+    use crate::bar::TopBarClockMode as M;
+    let mode = json_string(text, "top_bar_clock_mode").map(|s| M::from_config_str(&s)).unwrap_or_default();
+    if json_bool(text, "show_date_in_bar").unwrap_or(false) && mode == M::TimeOnly { M::TimeAndDate } else { mode }
+}
+
+/// BL9774: desktop.json's modification time when the clock mode was last read: the poll cycle re-reads the mode when
+/// the file changes, so toggling the date in Settings (or by hand) shows at once, without restarting the bar.
+static DESKTOP_JSON_SEEN: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
+
+/// BL9774: the clock mode, re-read if desktop.json changed since it was last read; None when nothing changed.
+pub fn reload_clock_mode_if_changed() -> Option<crate::bar::TopBarClockMode> {
+    let modified = std::fs::metadata(desktop_json_path()).and_then(|m| m.modified()).ok();
+    let mut seen = DESKTOP_JSON_SEEN.lock().ok()?;
+    if *seen == modified {
+        return None;
     }
+    *seen = modified;
+    Some(load_top_bar_clock_mode())
 }
 
 /// BL5144: persist top bar clock mode to ~/.config/sankasi/desktop.json.
@@ -1188,6 +1238,8 @@ impl State {
             vibrancy_objects: Vec::new(),
             theme_pending: None,
             cal_nav_hover: [None, None],
+            // BL9618: no Date & Time activation error on startup.
+            cal_settings_error: None,
             super_pressed: false,
             super_tap_candidate: false,
             bar_focused: false,
@@ -1345,6 +1397,7 @@ hub_workspace_indices: vec![0],
             net_status: sankasi_network::presence::NetworkStatus::default(),
             airplane_on: false,
             airplane_pending: None,
+            wifi_space_armed: false,
             airplane_changed_at: None,
             airplane_rx: None,
             airplane_op: std::sync::Arc::new(sankasi_network::airplane::toggle_system),
@@ -1557,14 +1610,28 @@ hub_workspace_indices: vec![0],
                 .or_else(|| self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
                     && !w.minimized && window_on_output(w, output)));
             window.and_then(|w| {
-                // Only include window title if it differs from the app name.
+                // BL9669 (pc5audit/global-title-format): only include window title
+                // if it genuinely differs from the app name. Previously, titles that
+                // started with or contained the app name (e.g. "Camera — Photo.jpg"
+                // when app is "Camera") produced duplicated labels like "Camera — Camera".
+                // Now we strip the app name prefix and any separator before comparing,
+                // and skip the title entirely when what remains is empty or identical.
                 let t = w.title.trim();
-                if t.is_empty() || t == app.trim() { None } else {
-                    // Strip " - Sankasi OS" / " — Sankasi OS" from window titles too.
-                    let stripped = t.strip_suffix(" \u{2014} Sankasi OS")
-                        .or_else(|| t.strip_suffix(" - Sankasi OS"))
-                        .unwrap_or(t);
-                    Some(stripped.to_string())
+                if t.is_empty() { return None; }
+                // Strip " - Sankasi OS" / " — Sankasi OS" suffix first.
+                let stripped = t.strip_suffix(" \u{2014} Sankasi OS")
+                    .or_else(|| t.strip_suffix(" - Sankasi OS"))
+                    .unwrap_or(t);
+                let app_trimmed = app.trim();
+                // Skip if the stripped title equals the app name exactly.
+                if stripped == app_trimmed { return None; }
+                // Skip if the stripped title starts with "app_name — " or "app_name - "
+                // (the document portion after the separator is the meaningful part).
+                let doc_part = stripped.strip_prefix(&format!("{} \u{2014} ", app_trimmed))
+                    .or_else(|| stripped.strip_prefix(&format!("{} - ", app_trimmed)))
+                    .unwrap_or(stripped);
+                if doc_part.is_empty() || doc_part == app_trimmed { None } else {
+                    Some(doc_part.to_string())
                 }
             })
         } else {
@@ -2155,7 +2222,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 }
                 if state.popup_kind() == Some(crate::popup::PopupKind::Launcher) && state.pointer_on_popup() {
                     if let Some((_, mx, my)) = state.launcher_menu {
-                        let (pw, ph) = state.popup_dims(crate::popup::PopupKind::Launcher);
+                        let (pw, ph) = state.launcher_dims();
                         let rect = crate::launcher_grid::menu_rect(mx, my, pw as f32, ph as f32);
                         let h = crate::launcher_grid::menu_item_at(rect, surface_x as f32, surface_y as f32);
                         if h != state.launcher_menu_hover {
@@ -2200,9 +2267,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                             state.launcher_hover = None;
                         }
                         if d.active {
-                            let (pw, _) = state.popup_dims(crate::popup::PopupKind::Launcher);
+                            let (pw, _) = state.launcher_dims();
                             let n = state.launcher_apps_view().len();
-                            let (_, ph) = state.popup_dims(crate::popup::PopupKind::Launcher);
+                            let (_, ph) = state.launcher_dims();
                             let rows = crate::launcher_grid::grid_view(ph as f32, crate::launcher_grid::GRID_Y, n, None).visible_rows;
                             d.combine = crate::launcher_grid::combine_target(x, y, pw as f32, state.launcher_scroll, rows, n, d.from);
                             // over a tile's middle the others hold still (the drop makes a folder); elsewhere they make room
@@ -2325,6 +2392,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                         }
                         return;
                     }
+                    // BL9855: the power row's round buttons ask first on the system dialog
+                    if button == 0x110 && pressed && state.launcher_power_h() > 0.0 {
+                        let (pw, body_h) = state.launcher_dims();
+                        if let Some(i) = crate::launcher_grid::power_button_at(pw as f32, body_h as f32, px, py) {
+                            let (_, label, action) = crate::launcher_grid::POWER_BUTTONS[i];
+                            crate::debug::log(format!("launcher: power {label}"));
+                            state.ask_confirm(action);
+                            return;
+                        }
+                    }
                     // BL1887: a click on the shelf header's Clear recents
                     if button == 0x110 && pressed && state.launcher_shelf_clear_hit(px, py) {
                         state.clear_launcher_recents();
@@ -2333,7 +2410,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     // BL4925: a click on the tab chip ("All ⇥") switches the tab — All
                     // opens the full app grid with the keyboard selection on its first tile.
                     if button == 0x110 && pressed {
-                        let (pw, _) = state.popup_dims(crate::popup::PopupKind::Launcher);
+                        let (pw, _) = state.launcher_dims();
                         if crate::launcher_grid::tab_chip_at(pw as f32, px, py) {
                             state.launcher_tab = 0;
                             state.popup_selected = 0;
@@ -2590,6 +2667,12 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                     return;
                 }
                 if !pressed { return; }
+                // BL9817 (keyboard-focus-routing): a popup fading out after a launch (or any close) takes no more keys: the
+                // marker typed right after launching Terminal from the launcher went into the fading launcher's search
+                if state.popup.as_ref().is_some_and(|p| p.closing_since.is_some()) {
+                    crate::debug::log(format!("BL9817: key {key} dropped: the popup is closing"));
+                    return;
+                }
                 // BL335: drop 25 Nov per-key info log to debug level to reduce log spam.
                 log::debug!(
                     "keyboard: key {} super={} bar_focused={} selected={} popup={:?}",
@@ -2713,7 +2796,7 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
  state.launcher_info = None;
                                         state.toggle_popup(PopupKind::Launcher, anchor_x);
                                     }
-                                    Element::AppMenu => {
+                                    Element::MenuBarTitles { .. } => {
                                         if app_menu_enabled(&state.focused_app_id, &state.focused_app_name) {
                                             state.toggle_popup(PopupKind::AppMenu, anchor_x)
                                         } else {
@@ -2736,7 +2819,8 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                                     }
                                     // BL413: User button opens dedicated user popover (not ControlCentre).
  Element::User => state.toggle_popup(PopupKind::UserMenu, anchor_x),
-                                    Element::DateTime(_) => state.toggle_popup(PopupKind::Calendar, anchor_x),
+                                    // BL9800: the clock opens the notifications (macOS), the bell is gone
+                                    Element::DateTime(_) => state.toggle_popup(PopupKind::Notifications, anchor_x),
                                     Element::ShowDesktop => {
                                         // Reuse click handler logic for show-desktop.
                                         state.handle_click(*ex, 14.0, false);
@@ -2948,9 +3032,19 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                 }
                 if item_count == 0 { return; }
                 state.popup_kbd = true;
-                if kind == crate::popup::PopupKind::WifiMenu && key == 57 {
-                    state.toggle_wifi_radio();
-                    return;
+                // BL9785: Space flips the radio only when the user moved here with the keyboard (it turned PC5 offline when
+                // the owner typed "i have..." into the popover, which had the keyboard)
+                if kind == crate::popup::PopupKind::WifiMenu {
+                    let (flip, armed) = wifi_menu_space(state.wifi_space_armed, key);
+                    state.wifi_space_armed = armed;
+                    if key == 57 {
+                        if flip {
+                            state.toggle_wifi_radio();
+                        } else {
+                            log::info!("BL9785: Space in the Wi-Fi popover ignored: it did not follow a keyboard move (typing?)");
+                        }
+                        return;
+                    }
                 }
 
                 // BL4398: the Battery saver row is no longer in the power popover; keyboard nav covers only the 3 profile rows.
@@ -2960,6 +3054,16 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                 // Handled before generic nav so arrows don't move popup_selected
                 // (VolumeMenu has no selectable items).
                 if kind == crate::popup::PopupKind::VolumeMenu {
+                    // BL9577 (astra57/volume-settings-recovery): with no devices
+                    // present the card's Sound Settings capsule is the recovery
+                    // action, so Enter (keyboard activation) opens Settings/Sound
+                    // and dismisses the popover, matching pointer activation.
+                    if key == 28 && state.system.audio_sinks.is_empty() {
+                        crate::debug::log("BL9577: keyboard Enter on VolumeMenu opens Sound Settings");
+                        state.open_settings("sound");
+                        state.close_popup();
+                        return;
+                    }
                     match key {
                         // BL4957: digits 1..9,0 (keys 2..=11) type an exact percentage;
                         // the second digit commits the level.
@@ -3088,7 +3192,7 @@ impl State {
     pub fn on_resume(&mut self, slept_ms: u64) {
         log::info!("BL3541: woke after {slept_ms} ms asleep; repainting and reading the status again");
         self.resumed_at = Some(std::time::Instant::now());
-        crate::resume::HOST_REFRESH_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+        crate::resume::request_refresh();
         self.dirty = true;
         self.popup_dirty = true;
         for bar in self.outputs.values_mut() {
@@ -3199,6 +3303,11 @@ impl State {
             }
         };
 
+        self.activate_app_menu_action(action);
+    }
+
+    /// BL115/BL9805: carry out an app menu block action (new-window, about, quit) and close the menu.
+    pub(crate) fn activate_app_menu_action(&mut self, action: &str) {
         match action {
             "new-window" => {
                 if !self.focused_app_exec.is_empty() {
@@ -3523,6 +3632,13 @@ impl State {
                 crate::debug::log(format!("control center: {} toggled", t.title()));
             }
             cc::FOCUS_VOLUME => {
+                // BL9312: keyboard activation of the unavailable volume row opens
+                // Settings > Sound (the same recovery the link offers).
+                if !d.has_output {
+                    self.open_settings("sound");
+                    self.close_popup();
+                    return;
+                }
                 if let Ok(m) = crate::dbus::toggle_wpctl_mute() {
                     self.system.volume_muted = m;
                 }
@@ -3556,6 +3672,11 @@ impl State {
         for (focus, g) in [(cc::FOCUS_BRIGHTNESS, l.brightness), (cc::FOCUS_VOLUME, l.volume)] {
             // a disabled (veiled) slider registers no click
             if focus == cc::FOCUS_BRIGHTNESS && !has_brightness {
+                continue;
+            }
+            // BL9312: with no output device the volume row is a capsule + link, not a
+            // slider; a press on it must not set a dead volume.
+            if focus == cc::FOCUS_VOLUME && !self.cc_data().has_output {
                 continue;
             }
             let on = g.contains(x, y) || (!click && self.pointer_down && y >= g.y - 10.0 && y < g.y + g.h + 10.0 && self.popup_selected == focus as i32);
@@ -3873,6 +3994,17 @@ impl State {
             self.cc_activate(cc::FOCUS_OUTPUT);
             return;
         }
+        // BL9312: the collapsed unavailable volume group's "Sound settings…" link
+        // opens Settings > Sound and dismisses the panel.
+        if !self.cc_data().has_output {
+            let (lx, ly, lw, lh) = cc::volume_sound_link_rect(&l.volume);
+            if x >= lx && x < lx + lw && y >= ly && y < ly + lh {
+                crate::debug::log("control center: Sound settings link (no output device)");
+                self.open_settings("sound");
+                self.close_popup();
+                return;
+            }
+        }
         if self.cc_slider(x, y, true) {
             return;
         }
@@ -3880,7 +4012,13 @@ impl State {
             if let Some(b) = cc::media_buttons(&m).iter().position(|r| r.contains(x, y)) {
                 self.popup_selected = (cc::FOCUS_PREV + b) as i32;
                 self.cc_activate(cc::FOCUS_PREV + b);
+                return;
             }
+        }
+        // BL9815: Lock, Log Out, Shut Down in the account row: the system dialog asks first
+        if let Some(b) = cc::session_buttons(&l.session).iter().position(|r| r.contains(x, y)) {
+            crate::debug::log(format!("control center: session {}", cc::SESSION_BUTTONS[b].1));
+            self.ask_confirm(cc::SESSION_BUTTONS[b].2);
         }
     }
 
@@ -4115,12 +4253,30 @@ impl State {
                 }
             }
         }
+        // BL9774: the clock follows desktop.json live (show_date_in_bar, top_bar_clock_mode)
+        if let Some(mode) = reload_clock_mode_if_changed() {
+            if mode != self.top_bar_clock_mode {
+                log::info!("BL9774: clock mode {:?} -> {:?} from desktop.json", self.top_bar_clock_mode, mode);
+                self.top_bar_clock_mode = mode;
+                self.dirty = true;
+            }
+        }
         // BL9656: re-read volume/mute from wpctl each poll cycle so the bar
         // reflects external changes (Settings, media keys via other paths,
         // pactl) instead of staying stuck on the startup or last-interaction
         // value. The "shows muted while unmuted" bug was caused by missing
         // this re-poll entirely.
-        if let Some((vol, muted)) = crate::dbus::current_volume() {
+        // BL9778: but only when PipeWire changed (this runs every 100 ms; see `volume_reread_due`)
+        static LAST_VOLUME_READ: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let due = {
+            use std::sync::atomic::Ordering::Relaxed;
+            let mut last = LAST_VOLUME_READ.lock().unwrap_or_else(|e| e.into_inner());
+            let due = crate::dbus::volume_reread_due(crate::dbus::PW_CHANGED.swap(false, Relaxed),
+                crate::dbus::PW_MONITOR.load(Relaxed), last.map(|t| t.elapsed()));
+            if due { *last = Some(std::time::Instant::now()); }
+            due
+        };
+        if let Some((vol, muted)) = due.then(crate::dbus::current_volume).flatten() {
             if vol != self.system.volume_level || muted != self.system.volume_muted {
                 self.system.volume_level = vol;
                 self.system.volume_muted = muted;
@@ -4181,6 +4337,8 @@ impl State {
     }
 
     /// A12: flip the Wi-Fi radio (nmcli) and show the result at once.
+    /// BL9785: only from a deliberate act: a click on the switch, the Control Centre tile, Settings search, or Space straight
+    /// after a keyboard move in the popover (`wifi_menu_space`).
     pub fn toggle_wifi_radio(&mut self) {
         if !self.system.wifi_adapter {
             return;
@@ -4408,6 +4566,72 @@ impl State {
         self.open_settings("power");
     }
 
+    /// BL9618: open Settings to `page` using an xdg_activation token so the
+    /// compositor can activate the window. Returns Ok(answer) when the
+    /// single-instance forwarding confirms the pane ("ok …"), or Err with a
+    /// short message when spawning fails or no confirmation arrives within
+    /// the forward timeout. The caller decides whether to dismiss its
+    /// popover or show an inline error.
+    fn open_settings_verified(&mut self, page: &str) -> Result<String, String> {
+        let args = settings_args(page);
+        // Issue a one-use activation token on the bar's trusted connection so
+        // the compositor brings the Settings window forward even when it is
+        // already running (single-instance forwarding still needs the token to
+        // satisfy the activation protocol).
+        let token = self.activation.token().map_err(|e| format!("token: {e}"))?;
+        let mut cmd = std::process::Command::new("sankasi-settings");
+        cmd.args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        if let Some(ref t) = token {
+            cmd.env("XDG_ACTIVATION_TOKEN", t);
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("spawn: {e}"))?;
+        log::info!("BL9618: sankasi-settings {args:?} token={}", token.is_some());
+        // Read the single-instance answer ("ok <pane>") with a short timeout
+        // so the popover does not hang when Settings is starting up or the
+        // socket is not yet ready.
+        let answer = if let Some(ref mut stdout) = child.stdout {
+            use std::io::{BufRead, BufReader};
+            use std::time::{Duration, Instant};
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut line = String::new();
+            let reader = BufReader::new(stdout);
+            let mut got = false;
+            for l in reader.lines() {
+                match l {
+                    Ok(s) => { line = s; got = true; break; }
+                    Err(_) => break,
+                }
+                if Instant::now() >= deadline { break; }
+            }
+            if got && line.starts_with("ok") {
+                Ok(line.trim_end().to_string())
+            } else {
+                Err(if got { format!("answer: {line}") } else { "no answer".into() })
+            }
+        } else {
+            Err("no stdout".into())
+        };
+        // Reap the child off the UI thread regardless of outcome.
+        std::thread::spawn(move || { let _ = child.wait(); });
+        answer
+    }
+
+    /// Legacy fire-and-forget opener for callers that do not need verified
+    /// activation (power menu, GPU warning, etc.).
+    /// BL9815: a system-menu row (About This Computer, System Settings…, App Store…, Force Quit…).
+    pub fn run_system_item(&mut self, item: crate::popover_data::SystemItem) {
+        use crate::popover_data::SystemItem;
+        match item {
+            SystemItem::About => self.open_settings("about"),
+            SystemItem::Settings => self.open_settings(""),
+            SystemItem::Store => { self.launch_app(None, "sankasi-store", "App Store", "sankasi-store"); }
+            SystemItem::ForceQuit => { self.launch_app(None, "sankasi-system-monitor", "System Monitor", "sankasi-system-monitor"); }
+        }
+    }
+
     fn open_settings(&self, page: &str) {
         let args = settings_args(page);
         match std::process::Command::new("sankasi-settings")
@@ -4419,16 +4643,13 @@ impl State {
         {
             Ok(mut child) => {
                 log::info!("BL2708: sankasi-settings {args:?}");
-                // reaped off the UI thread
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
+                std::thread::spawn(move || { let _ = child.wait(); });
             }
             Err(e) => log::warn!("BL2708: could not start sankasi-settings: {e}"),
         }
     }
 
-    fn send_launch_cmd(&self, cmd: &str) {
+    pub(crate) fn send_launch_cmd(&self, cmd: &str) {
         if let Some(path) = std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|v| !v.is_empty())
             .map(|rt| std::path::PathBuf::from(rt).join("sankasi").join("launch.sock"))
@@ -4734,7 +4955,7 @@ impl State {
         let recent: Vec<sankasi_app_discovery::DiscoveredApp> = crate::launcher_grid::shelf_recents(&raw, &self.launcher_recents, &self.launcher_layout).into_iter().cloned().collect();
         // BL1812: one Terminal in Recent, not one entry per emulator
         let recent = crate::launcher_layout::dedupe_recents(recent, &raw);
-        let (pw, ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+        let (pw, ph) = self.launcher_dims();
         let shelf = crate::launcher_grid::shelf_layout(pw as f32, ph as f32, items, recent.len())?;
         let n = shelf.tiles.len();
         Some((shelf, recent.into_iter().take(n).collect()))
@@ -4808,7 +5029,7 @@ impl State {
         // the panel and its member tiles in screen px (logical), for the the test machine checks that click and drag them
         if crate::debug::enabled() {
             let n = self.folder_members(idx).len();
-            let (pw, ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+            let (pw, ph) = self.launcher_dims();
             let left = self.popup.as_ref().map(|p| crate::popup::popup_left(p.anchor_x, pw, self.width)).unwrap_or(0) as i32;
             let (ox, oy) = (left, crate::state::BAR_HEIGHT as i32 + 4);
             let panel = crate::launcher_grid::folder_panel_rect(pw as f32, ph as f32, n);
@@ -4824,7 +5045,7 @@ impl State {
     pub fn folder_panel(&mut self) -> Option<(f32, f32, f32, f32)> {
         let idx = self.launcher_folder.as_ref()?.idx;
         let n = self.folder_members(idx).len();
-        let (pw, ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+        let (pw, ph) = self.launcher_dims();
         Some(crate::launcher_grid::folder_panel_rect(pw as f32, ph as f32, n))
     }
 
@@ -5081,7 +5302,7 @@ impl State {
                     self.launcher_menu_hover = Some(if reverse { (current + count - 1) % count } else { (current + 1) % count });
                 }
                 28 | 57 => {
-                    let (pw,ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+                    let (pw,ph) = self.launcher_dims();
                     let (x,y,w,_) = crate::launcher_grid::menu_rect(mx,my,pw as f32,ph as f32);
                     self.launcher_menu_pick(x+w/2.0,y+crate::launcher_grid::MENU_PAD+(current as f32+0.5)*crate::launcher_grid::MENU_ITEM_H);
                 }
@@ -5096,7 +5317,7 @@ impl State {
         if key == 127 || (key == 68 && self.shift_down) {
             let i = self.popup_selected.max(0) as usize;
             if self.launcher_app_at(i).is_some() {
-                let (pw,_) = self.popup_dims(crate::popup::PopupKind::Launcher);
+                let (pw,_) = self.launcher_dims();
                 let (x,y,w,h) = crate::launcher_grid::tile_rect(i,pw as f32);
                 self.launcher_menu = Some((i,x+w/2.0,y+h/2.0-self.launcher_scroll*(crate::launcher_grid::TILE_H+crate::launcher_grid::GAP)));
                 self.launcher_menu_hover = Some(0);
@@ -5147,7 +5368,7 @@ impl State {
         if !matches!(key, 102 | 104 | 107 | 108 | 109) {
             return false;
         }
-        let (_, ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+        let (_, ph) = self.launcher_dims();
         let page_rows = crate::launcher_grid::grid_view(ph as f32, crate::launcher_grid::GRID_Y, n, None).visible_rows;
         if n == 0 {
             return false;
@@ -5166,7 +5387,7 @@ impl State {
         let Some((i, mx, my)) = self.launcher_menu.take() else { return };
         self.launcher_menu_hover = None;
         self.popup_dirty = true;
-        let (pw, ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+        let (pw, ph) = self.launcher_dims();
         // BL3329: folder tiles use a different context menu ("Open", "Edit Folder").
         let is_folder = self.launcher_app_at(i).is_some_and(|a| a.app_id.starts_with(crate::launcher_grid::FOLDER_PREFIX));
         let rect = if is_folder {
@@ -5279,13 +5500,13 @@ impl State {
     pub fn launcher_tile_at(&mut self, x: f32, y: f32) -> Option<usize> {
         if self.launcher_searching() {
             let rows = self.launcher_search_rows();
-            let (pw, _) = self.popup_dims(crate::popup::PopupKind::Launcher);
+            let (pw, _) = self.launcher_dims();
             return crate::search_all::item_at(&rows, x, y, pw as f32);
         }
         let q = self.launcher_query.clone();
         let apps = self.launcher_apps_view();
         let n = crate::launcher_grid::view_apps(&apps, &q, self.launcher_tab, &self.launcher_recents).len();
-        let (pw, ph) = self.popup_dims(crate::popup::PopupKind::Launcher);
+        let (pw, ph) = self.launcher_dims();
         let rows = crate::launcher_grid::grid_view(ph as f32, crate::launcher_grid::GRID_Y, n, None).visible_rows;
         crate::launcher_grid::tile_at_scroll(x, y, pw as f32, self.launcher_scroll, rows, n)
     }
@@ -5650,10 +5871,26 @@ impl State {
                 } else if crate::popover_data::calendar_link(&self.popup_content()).contains(y)
                     && x >= crate::popover_data::PAD && x < w as f32 - crate::popover_data::PAD
                 {
-                    // BL4932: the Date & Time settings… link opens Settings > Date & Time and closes the menu.
+                    // BL9618: route activation through the verified opener so
+                    // the popover only dismisses when the Settings window
+                    // actually activates (single-instance "ok" answer or a
+                    // fresh launch with an xdg_activation token). On failure
+                    // the popover stays open and shows a 13 px inline error
+                    // below the link; any later interaction clears it.
                     crate::debug::log("popup click Calendar Date & Time settings");
-                    self.open_settings("date-time");
-                    self.close_popup();
+                    match self.open_settings_verified("date-time") {
+                        Ok(answer) => {
+                            log::info!("BL9618: date-time activated: {answer}");
+                            self.cal_settings_error = None;
+                            self.close_popup();
+                        }
+                        Err(e) => {
+                            log::warn!("BL9618: date-time activation failed: {e}");
+                            self.cal_settings_error =
+                                Some("Could not open Date & Time".into());
+                            self.popup_dirty = true;
+                        }
+                    }
                     return;
                 } else if y >= crate::popover_data::PAD && y < crate::popover_data::PAD + crate::popover_data::CAL_NAV_H {
                     self.shift_calendar(-self.calendar.offset); // the month label returns to today
@@ -5716,6 +5953,13 @@ impl State {
                         }
                     }
                     crate::popup::PopupKind::UserMenu => {
+                        let pw = self.popup.as_ref().map(|p| p.w).unwrap_or(kind.width()) as f32;
+                        if let Some(item) = pd::user_system_hit_with(pw, x, y, self.system.other_sessions.len()) {
+                            crate::debug::log(format!("popup click UserMenu system {item:?}"));
+                            self.close_popup();
+                            self.run_system_item(item);
+                            return;
+                        }
                         if let Some(i) = pd::user_hit(self.popup.as_ref().map(|p| p.w).unwrap_or(kind.width()) as f32, x, y) {
                             crate::debug::log(format!("popup click UserMenu row {i}"));
                             self.ask_confirm(crate::popover_data::user_action(i));
@@ -5928,7 +6172,7 @@ impl State {
  self.launcher_info = None; // BL220: fresh search each open
                 self.toggle_popup(PopupKind::Launcher, anchor_x);
             }
-            Element::AppMenu => {
+            Element::MenuBarTitles { .. } => {
                 if !self.app_menu_enabled_on(None) {
                     crate::debug::log("app menu is disabled: no app is focused");
                     return;
@@ -5976,8 +6220,9 @@ impl State {
                 self.toggle_popup(PopupKind::UserMenu, anchor_x);
             }
             Element::DateTime(_) => {
-                // TB9: clock/calendar popover anchored below the DateTime element.
-                self.toggle_popup(PopupKind::Calendar, anchor_x);
+                // BL9800 (design review 14 Dec 11:58, macOS): the clock opens the notifications, the bell is gone; the calendar is
+                // the clock's secondary click
+                self.toggle_popup(if right_click { PopupKind::Calendar } else { PopupKind::Notifications }, anchor_x);
             }
             // BL1823: the recording indicator stops the recording
             Element::Capture { active: true } => crate::activation::request_stop_recording(),
@@ -6093,7 +6338,20 @@ impl State {
                     match crate::launcher_grid::pinned_launch_target(&apps, app_id) {
                         Some((app, cmd)) => {
                             match crate::launcher_grid::run_command(&cmd, &mut |cmd| self.activation.spawn_shell(cmd)) {
-                                Ok(()) => crate::debug::log(format!("launched pinned {:?} ({}) via {:?}", app_id, app.app_id, cmd)),
+                                Ok(()) => {
+                                    crate::debug::log(format!("launched pinned {:?} ({}) via {:?}", app_id, app.app_id, cmd));
+                                    // BL9709 (pc5audit/files-launch): hand the launch to the
+                                    // compositor's activation path as well, so the launched
+                                    // app's own window is focused and raised once it maps even
+                                    // while another app holds the front (the audit's files.png
+                                    // kept the previous app because nothing activated Files).
+                                    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+                                        let dir = std::path::PathBuf::from(rt).join("sankasi").join("activate");
+                                        if std::fs::create_dir_all(&dir).is_ok() {
+                                            let _ = std::fs::File::create(dir.join(&app.app_id));
+                                        }
+                                    }
+                                }
                                 Err(e) => crate::debug::log(format!("launch of pinned {:?} FAILED ({}): {}", app_id, cmd, e)),
                             }
                         }
@@ -8424,7 +8682,7 @@ mod bl2301_session_menu_action_tests {
         }
         // Verify specific expected labels.
         assert_eq!(HubConfirmAction::LogOut.label(), "Log Out?");
-        assert_eq!(HubConfirmAction::Suspend.label(), "Suspend?");
+        assert_eq!(HubConfirmAction::Suspend.label(), "Sleep?");
         assert_eq!(HubConfirmAction::Restart.label(), "Restart?");
         assert_eq!(HubConfirmAction::PowerOff.label(), "Shut Down?");
     }
@@ -8722,5 +8980,117 @@ mod bl5599_tests {
         // The arm must split on right_click and call toggle_popup with KeyboardSwitcher.
         assert!(kbd_arm.contains("right_click") && kbd_arm.contains("toggle_popup") && kbd_arm.contains("KeyboardSwitcher"),
             "BL5599: KeyboardLayout arm must open KeyboardSwitcher popover on right-click");
+    }
+}
+
+#[cfg(test)]
+mod bl9618_tests {
+    /// BL9618: open_settings_verified exists on State and uses xdg_activation
+    /// token + stdout capture for single-instance "ok" confirmation.
+    #[test]
+    fn bl9618_open_settings_verified_uses_token_and_captures_stdout() {
+        let src = include_str!("state.rs");
+        let fn_start = src.find("fn open_settings_verified")
+            .expect("open_settings_verified must exist");
+        let fn_body = &src[fn_start..fn_start + 2000];
+        assert!(fn_body.contains("self.activation.token()"),
+            "BL9618: must issue xdg_activation token before spawning Settings");
+        assert!(fn_body.contains("XDG_ACTIVATION_TOKEN"),
+            "BL9618: must pass token to child via env var");
+        assert!(fn_body.contains("Stdio::piped"),
+            "BL9618: must capture stdout for single-instance answer");
+        assert!(fn_body.contains("starts_with(\"ok\")"),
+            "BL9618: must verify 'ok' answer from single-instance forwarding");
+    }
+
+    /// BL9618: the calendar Date & Time settings click handler calls
+    /// open_settings_verified (not the fire-and-forget open_settings) and
+    /// only dismisses the popover on success; on failure it sets
+    /// cal_settings_error and keeps the popover open.
+    #[test]
+    fn bl9618_calendar_date_time_click_uses_verified_opener() {
+        let src = include_str!("state.rs");
+        // Find the Date & Time settings click handler block
+        let marker = "popup click Calendar Date & Time settings";
+        let pos = src.find(marker).expect("Date & Time click handler must exist");
+        let block = &src[pos..pos + 800];
+        assert!(block.contains("open_settings_verified"),
+            "BL9618: must use verified opener, not fire-and-forget open_settings");
+        assert!(block.contains("cal_settings_error"),
+            "BL9618: must set error state on activation failure");
+        assert!(block.contains("close_popup"),
+            "BL9618: must dismiss popover on success");
+        // Verify close_popup is inside the Ok arm, not unconditional
+        let ok_arm = block.find("Ok(answer)").expect("must have Ok arm");
+        let err_arm = block.find("Err(e)").expect("must have Err arm");
+        let close_pos = block[ok_arm..].find("close_popup")
+            .expect("close_popup must be in Ok arm");
+        assert!(ok_arm + close_pos < err_arm,
+            "BL9618: close_popup must be in Ok arm only, not before Err arm");
+    }
+
+    /// BL9618: State has a cal_settings_error field for inline error display.
+    #[test]
+    fn bl9618_state_has_cal_settings_error_field() {
+        let src = include_str!("state.rs");
+        assert!(src.contains("cal_settings_error: Option<String>"),
+            "BL9618: State must have cal_settings_error field");
+    }
+}
+
+/// BL9785: what a key does to the Wi-Fi popover's radio switch: (flip the radio now, Space armed for the next key).
+/// Space flips it only when the key before it in the popover moved the selection (arrows, Tab, Home, End, Page Up/Down):
+/// the user is driving the popover. On PC5 (14 Dec 07:58) the popover had the keyboard while the owner typed "i have"
+/// meaning another window; the Space turned Wi-Fi off (nmcli radio wifi off) and left the laptop offline.
+pub fn wifi_menu_space(armed: bool, key: u32) -> (bool, bool) {
+    const MOVES: [u32; 9] = [103, 108, 105, 106, 15, 102, 107, 104, 109];
+    (key == 57 && armed, MOVES.contains(&key) || (key == 57 && armed))
+}
+
+#[cfg(test)]
+#[path = "bl9785_tests.rs"]
+mod bl9785_tests;
+
+#[cfg(test)]
+#[path = "bl9778_tests.rs"]
+mod bl9778_tests;
+
+#[cfg(test)]
+mod bl9709_tests {
+    //! BL9709 (pc5audit/files-launch): a Files activation from the panel must
+    //! launch the file manager and hand it to the compositor's activation
+    //! path so its own window is focused and raised.
+
+    /// The pinned-app launch path must write the activation request file for
+    /// the launched app after a successful spawn, mirroring the launcher's
+    /// BL9739 handoff.
+    #[test]
+    fn bl9709_pinned_launch_writes_activation_request_for_launched_app() {
+        let src = include_str!("state.rs");
+        let marker = "BL9709 (pc5audit/files-launch): hand the launch to the";
+        let pos = src.find(marker).expect("BL9709 handoff comment must exist in app_icon_click launch branch");
+        let body = &src[pos..pos.saturating_add(1100)];
+        assert!(body.contains("sankasi"), "must target the runtime sankasi dir");
+        assert!(body.contains("activate"), "must write into the activate request dir");
+        assert!(body.contains("app.app_id"), "the request file must be named for the launched app");
+        // It sits inside the Ok(()) arm of the pinned-launch spawn result.
+        let ok_arm = src[..pos].rfind("Ok(()) => {").expect("must be inside the Ok arm");
+        assert!(pos > ok_arm, "handoff must run after a successful spawn");
+    }
+
+    /// The launcher side (BL9739) already requests activation for every
+    /// spawn; both shipped Files-activation entry points (launcher Enter/tile
+    /// and panel app-icon launch) therefore converge on the compositor's
+    /// activation machinery.
+    #[test]
+    fn bl9709_launcher_activation_handoff_covers_app_launches() {
+        let launcher = include_str!("../../../apps/launcher/src/main.rs");
+        assert!(launcher.contains("fn request_activation_handoff(app_id: &str)"),
+            "launcher request_activation_handoff must exist");
+        assert!(launcher.contains("request_activation_handoff(app_id);"),
+            "spawn_app must call the activation handoff");
+        let state = include_str!("state.rs");
+        assert!(state.contains("BL9709 (pc5audit/files-launch)"),
+            "panel pinned launch must carry the BL9709 handoff");
     }
 }

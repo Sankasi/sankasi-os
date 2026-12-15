@@ -14,7 +14,7 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 
 /// BL4410: the hit ids whose painters draw a hover fill of their own (the toolkit's lift leaves them alone).
-pub(crate) const HOVER_OWN: &[&str] = &["view:", "nav:prev", "nav:next", "new", "search"];
+pub(crate) const HOVER_OWN: &[&str] = &["view:", "nav:prev", "nav:next", "nav:today", "new", "search"];
 use sankasi_ui::theme::Theme;
 
 pub const DEFAULT_SIZE: (u32, u32) = (960, 720);
@@ -22,7 +22,23 @@ pub const MIN_SIZE: (u32, u32) = (800, 600);
 pub const TOOLBAR_H: i32 = 44;
 /// BL4445: the shortest month row: the 28 px day number and one 20 px event chip (with their 4 px and 2 px margins).
 pub const MONTH_ROW_MIN: i32 = 56;
-pub const SIDEBAR_W: i32 = 240;
+/// BL9752 (pc5audit/calendar-sidebar-density): 280 px — the mini calendar, week numbers and calendar
+/// list keep 8 px card margins and inner padding instead of crowding the sidebar edges.
+pub const SIDEBAR_W: i32 = 280;
+/// BL9752: mini-calendar geometry (logical px). The weekday headings share the date cells' x and width
+/// (`MINI_GRID_X + i * MINI_PITCH`, `MINI_CELL` wide) so the two rows stay column-aligned.
+pub const MINI_CELL: i32 = 32;
+pub const MINI_PITCH: i32 = 32;
+/// BL4503: the week-number gutter left of the date grid; BL9752 widened 20 → 24 px for body-size labels.
+pub const MINI_GUTTER: i32 = 24;
+/// the gutter's left edge: 8 px card margin + 8 px inner padding.
+pub const MINI_X: i32 = 16;
+pub const MINI_GRID_X: i32 = MINI_X + MINI_GUTTER;
+/// the weekday-heading row's top, and the first date row's top.
+pub const MINI_HEAD_Y: i32 = 48;
+pub const MINI_ROWS_Y: i32 = 72;
+/// BL9752: the calendar list's row height (was 28) — callout-size names with room above and below.
+pub const CAL_ROW_H: i32 = 32;
 const HOUR_H: i32 = 64;
 const GUTTER: i32 = 64;
 pub const CALENDARS: [&str; 3] = ["Personal", "Work", "Family"];
@@ -237,6 +253,16 @@ impl CalendarUi {
             fill(buf, (SIDEBAR_W - 1, 0, 1, h), tok(theme, "divider"));
         }
         self.draw_toolbar(buf, theme, fonts, sx, w);
+        // BL5259: main calendar view as frosted card (radius 12 px) with 8 px gutter from toolbar/sidebar.
+        let card_x = sx + 8;
+        let card_y = TOOLBAR_H + 8;
+        let card_w = (w - card_x - 8).max(1) as u32;
+        let card_h = (h - card_y - 8).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w, card_h, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w, card_h, 12, rim_colour, 0.10);
         match self.view {
             View::Month => self.draw_month(buf, theme, fonts, sx, w, h),
             View::Week => self.draw_week(buf, theme, fonts, sx, w, h, 7),
@@ -339,6 +365,16 @@ impl CalendarUi {
             // BL4904: a screen-reader name for the nav arrows
             self.a11y_labels.insert(id.to_string(), if id == "nav:prev" { "Previous month or week" } else { "Next month or week" }.to_string());
         }
+        // BL9705: Today button beside the nav arrows for quick return to current date.
+        let today_label = "Today";
+        let today_w = text_w(&fonts.body, today_label) + 24;
+        let today_r = (cx + tw / 2 + 8 + 28 + 8, 8, today_w, 28);
+        if self.hover.as_deref() == Some("nav:today") {
+            rrect_a(buf, today_r, 10.0, tok(theme, "hover"), 1.0);
+        }
+        text_center(buf, &mut fonts.body, today_r, today_label, tok(theme, "text_primary"));
+        self.hits.add(today_r, "nav:today");
+        self.a11y_labels.insert("nav:today".into(), "Return to today (Ctrl+T)".into());
         let new = (w - 12 - 100, 6, 100, 32);
         button(buf, theme, fonts, new, "New event", Kind::Primary, 10.0, self.hover.as_deref() == Some("new"));
         self.hits.add(new, "new");
@@ -449,38 +485,49 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
 }
 
     fn draw_sidebar(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, _h: i32) {
-        // the mini calendar: the cursor's month, 28 px cells
+        // BL5259: mini-calendar as nested frosted card (radius 8 px).
+        // BL9752: 8 px margin from the sidebar edges and 8 px inner padding — the grid no longer touches the card edge.
+        let mini_card_x = 8;
+        let mini_card_y = 8;
+        let mini_card_w = (SIDEBAR_W - 16).max(1) as u32;
+        // Mini calendar spans from top to just above the Calendars list (6 rows of MINI_CELL + header + padding).
+        let mini_card_h = ((MINI_ROWS_Y + 6 * MINI_CELL + 8) - mini_card_y).max(1) as u32;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.38 } else { 0.44 };
+        sankasi_toolkit::glass::blend_rounded(buf, mini_card_x, mini_card_y, mini_card_w, mini_card_h, 8, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, mini_card_x, mini_card_y, mini_card_w, mini_card_h, 8, rim_colour, 0.08);
+        // the mini calendar: the cursor's month. BL9752: title3 (18 px) card title and 32 px cells with callout (14 px) dates.
         let month = first_of_month(self.cursor);
-        text(buf, &mut fonts.headline, 16, 14, &month.format("%B %Y").to_string(), tok(theme, "text_primary"));
+        text(buf, &mut fonts.title3, MINI_X, 16, &month.format("%B %Y").to_string(), tok(theme, "text_primary"));
         let g0 = week_start(month);
-        // BL4503: week number gutter (20 px) so week labels have their own column, separate from day cells.
-        let mini_wg: i32 = 20;
-        let mini_sx: i32 = 16 + mini_wg;
+        // BL4503: week number gutter so week labels have their own column, separate from day cells.
+        // BL9752: the weekday headings share the date cells' x and width (MINI_GRID_X + i * MINI_PITCH) — column-aligned.
         for (i, n) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
-            text_center(buf, &mut fonts.caption, (mini_sx + i as i32 * 29, 44, 28, 20), n, tok(theme, "text_muted"));
+            text_center(buf, &mut fonts.callout, (MINI_GRID_X + i as i32 * MINI_PITCH, MINI_HEAD_Y, MINI_CELL, 20), n, tok(theme, "text_muted"));
         }
-        // BL4503: draw ISO week numbers in the left gutter of the mini calendar.
+        // BL4503: draw ISO week numbers in the left gutter of the mini calendar. BL9752: body (13 px), up from caption.
         for r in 0..6 {
             let d = g0 + Duration::days(r as i64 * 7);
             let label = format!("{}", d.iso_week().week());
-            let cell_y = 66 + r as i32 * 28;
-            text_center(buf, &mut fonts.caption, (16, cell_y, mini_wg, 28), &label, tok(theme, "text_muted"));
+            let cell_y = MINI_ROWS_Y + r as i32 * MINI_CELL;
+            text_center(buf, &mut fonts.body, (MINI_X, cell_y, MINI_GUTTER, MINI_CELL), &label, tok(theme, "text_muted"));
         }
         let mut focused_cell = None;
         for k in 0..42 {
             let d = g0 + Duration::days(k);
             let (c, r) = (k % 7, k / 7);
-            let cell = (mini_sx + c as i32 * 29, 66 + r as i32 * 28, 28, 28);
+            let cell = (MINI_GRID_X + c as i32 * MINI_PITCH, MINI_ROWS_Y + r as i32 * MINI_CELL, MINI_CELL, MINI_CELL);
             if d == self.today {
                 aa_circle_rect(buf, cell, tok(theme, "accent"));
             } else if d == self.selected {
                 // BL4720: the mini calendar's selection is the outline-level wash too — restrained so it never fights today's circle.
-                rrect(buf, cell, 14.0, tok(theme, "selected"));
+                rrect(buf, cell, (MINI_CELL / 2) as f32, tok(theme, "selected"));
             }
             // BL4503: adjacent-month dates are muted (text_muted); today uses accent circle + accent_fg;
             // selection uses filled rounded rect + text_primary — all three states are visually distinct.
             let col = if d == self.today { tok(theme, "accent_fg") } else if d.month() == month.month() { tok(theme, "text_primary") } else { tok(theme, "text_muted") };
-            text_center(buf, &mut fonts.caption, cell, &d.day().to_string(), col);
+            text_center(buf, &mut fonts.callout, cell, &d.day().to_string(), col);
             // BL4144, BL4300: the keyboard-focused mini-calendar cell (the selected day, after an arrow key), not all 42 on every frame
             if self.kbd_focus && d == self.selected {
                 focused_cell = Some(cell);
@@ -490,17 +537,18 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
         // BL4446 (design): the keyboard outline round the round cell (2 px gap, 2 px black, 2 px white), drawn after all 42 so a
         // neighbouring cell's fill cannot cover it
         if let Some(cell) = focused_cell {
-            sankasi_toolkit::focus::draw_focus_ring_themed(buf, cell.0 as f32, cell.1 as f32, cell.2 as f32, cell.3 as f32, 14.0, theme);
+            sankasi_toolkit::focus::draw_focus_ring_themed(buf, cell.0 as f32, cell.1 as f32, cell.2 as f32, cell.3 as f32, (MINI_CELL / 2) as f32, theme);
         }
-        // the calendars
-        text(buf, &mut fonts.headline, 16, 66 + 6 * 28 + 24, "Calendars", tok(theme, "text_primary"));
+        // the calendars. BL9752: title3 heading and callout (14 px) names on 32 px rows, clear of the card below.
+        let list_y = MINI_ROWS_Y + 6 * MINI_CELL + 8 + 16;
+        text(buf, &mut fonts.title3, MINI_X, list_y, "Calendars", tok(theme, "text_primary"));
         for (i, name) in CALENDARS.iter().enumerate() {
-            let y = 66 + 6 * 28 + 24 + 28 + i as i32 * 28;
+            let y = list_y + 24 + 8 + i as i32 * CAL_ROW_H;
             let on = !self.hidden.iter().any(|h| h == name);
             let col = calendar_colour(theme, name);
-            sankasi_toolkit::controls::aa_circle(buf, 24.0, (y + 14) as f32, 6.0, if on { col } else { tok(theme, "border") });
-            text_row(buf, &mut fonts.body, 40, y, 28, name, tok(theme, if on { "text_primary" } else { "text_muted" }));
-            self.hits.add((8, y, SIDEBAR_W - 16, 28), format!("cal:{name}"));
+            sankasi_toolkit::controls::aa_circle(buf, 24.0, (y + CAL_ROW_H / 2) as f32, 6.0, if on { col } else { tok(theme, "border") });
+            text_row(buf, &mut fonts.callout, MINI_GRID_X, y, CAL_ROW_H, name, tok(theme, if on { "text_primary" } else { "text_muted" }));
+            self.hits.add((8, y, SIDEBAR_W - 16, CAL_ROW_H), format!("cal:{name}"));
             // BL4904: the calendar row announces its shown/hidden state
             self.a11y_labels.insert(format!("cal:{name}"), if on { format!("{name} calendar, shown; activate to hide") } else { format!("{name} calendar, hidden; activate to show") });
         }
@@ -1288,6 +1336,11 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
         let parts: Vec<&str> = id.split(':').collect();
         match parts.as_slice() {
             ["view", n] => self.view = [View::Month, View::Week, View::Day][n.parse::<usize>().unwrap_or(0).min(2)],
+            ["nav", "today"] => {
+                // BL9705: Today button returns cursor and selection to today's date.
+                self.cursor = self.today;
+                self.selected = self.today;
+            }
             ["nav", dir] => {
                 let k = if *dir == "next" { 1 } else { -1 };
                 self.cursor = match self.view {

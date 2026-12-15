@@ -41,6 +41,8 @@ mod bl9024_sweep;
 mod bl9053;
 mod bl1639;
 mod bl1877;
+mod bl9803;
+mod bl9807;
 mod bl2351;
 mod bl5203;
 mod bl1871;

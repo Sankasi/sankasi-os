@@ -23,6 +23,8 @@ fn test_system_status() -> crate::dbus::SystemStatus {
         battery_available: false,
         battery_charging: false,
         battery_percent: 0,
+        // BL9654: ac_online added to SystemStatus struct.
+        battery_ac_online: false,
         battery_time_remaining: String::new(),
         power_profile: String::new(),
         energy_rate_watts: None,

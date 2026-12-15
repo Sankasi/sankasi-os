@@ -148,10 +148,28 @@ def picker_open(rep):
     return isinstance(sl, dict) and bool(sl.get("picker_open"))
 
 
+def visible_apps(rep):
+    """BL9767: the application windows still on screen — the inspect report's
+    `windows` entries that are neither popups (kind=popup, a transient surface)
+    nor minimized. Show Desktop (Super+D) minimizes every one of them
+    (compositor/src/windows/mod.rs show_desktop_toggle), so the desktop capture
+    is bare only when this is 0. The pc5 audit's 00-desktop was almost entirely
+    covered by an open Teams window because the tour grabbed the desktop without
+    hiding the apps first."""
+    n = 0
+    for w in rep.get("windows", []):
+        if not isinstance(w, dict):
+            continue
+        if w.get("kind") == "popup" or w.get("minimized"):
+            continue
+        n += 1
+    return n
+
+
 def line(rep):
     stage = (rep.get("capture") or {}).get("stage", "idle")
     popups = sorted({b.get("namespace", "") for b in rep.get("bands", []) if b.get("namespace", "").startswith("sankasi-") and b.get("namespace") != "sankasi-top-bar"})
-    return "capture=%s tiles=%d overview=%d switcher=%d soverlay=%d picker=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, 1 if soverlay_open(rep) else 0, 1 if picker_open(rep) else 0, ",".join(popups) if popups else "-")
+    return "capture=%s tiles=%d overview=%d switcher=%d soverlay=%d picker=%d apps=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, 1 if soverlay_open(rep) else 0, 1 if picker_open(rep) else 0, visible_apps(rep), ",".join(popups) if popups else "-")
 
 
 if __name__ == "__main__":

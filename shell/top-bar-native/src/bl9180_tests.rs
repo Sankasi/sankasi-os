@@ -51,15 +51,17 @@ fn bl9180_resting_result_rim_is_0_08() {
 #[test]
 fn bl9180_selected_result_rim_is_0_14() {
     let src = include_str!("draw.rs");
-    let marker = src.find("BL9180: selected rim raised to α 0.14")
-        .expect("BL9180: selected rim comment must exist");
-    let after = &src[marker..];
-    // The next ring_rounded_rect call must use 0.14 alpha.
-    let ring_call = after.find("ring_rounded_rect")
-        .expect("BL9180: selected result must call ring_rounded_rect");
-    let call_text = &after[ring_call..ring_call + 200];
-    assert!(call_text.contains("0.14"),
-        "BL9180: selected result rim must be α 0.14 per card-glass §4.4");
+    // BL5286 (loop #41) supersedes the uniform 0.14 rim: the selected capsule's rim is a faint uniform base plus a top-lit rim
+    // (card-glass §4.4's raised rim, now directional), both brighter at the top than the resting 0.08 rim.
+    let marker = src.find("let spec = search_selection_spec(panel_dark);")
+        .expect("BL5286: the selected branch uses the selection spec");
+    let after = &src[marker..marker + 900];
+    assert!(after.contains("spec.base_rim") && after.contains("ring_rounded_rect_vfade") && after.contains("spec.top_rim"),
+        "BL5286: selected result rim is a base ring plus a top-lit rim");
+    for dark in [true, false] {
+        let spec = crate::draw::search_selection_spec(dark);
+        assert!(spec.top_rim >= 0.14, "BL9180/BL5286: the selected rim at its brightest is at least card-glass §4.4's 0.14: {spec:?}");
+    }
 }
 
 /// BL9180-4: hover result capsules have rim α 0.08.

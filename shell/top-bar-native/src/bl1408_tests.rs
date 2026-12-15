@@ -57,11 +57,11 @@ fn bl1408_show_desktop_icon_is_18px_at_scale1() {
  let icon_w = maxx - minx + 1;
  let icon_h = maxy - miny + 1;
 
- // Spec: 18 × 18 visible artwork. Allow ±1 px for anti-aliasing.
- assert!(icon_w >= 17 && icon_w <= 19,
- "BL1408: icon width must be ~18 px, got {}", icon_w);
- assert!(icon_h >= 17 && icon_h <= 19,
- "BL1408: icon height must be ~18 px, got {}", icon_h);
+ // Spec: 16 × 16 visible artwork (BL9802: the tray's one glyph height; was 18). Allow ±1 px for anti-aliasing.
+ assert!(icon_w >= 15 && icon_w <= 17,
+ "BL1408: icon width must be ~16 px, got {}", icon_w);
+ assert!(icon_h >= 15 && icon_h <= 17,
+ "BL1408: icon height must be ~16 px, got {}", icon_h);
 }
 
 /// BL1408: Show Desktop icon scales correctly at scale 2, producing a
@@ -90,11 +90,11 @@ fn bl1408_show_desktop_icon_scales_to_36px_at_scale2() {
  let icon_w = maxx - minx + 1;
  let icon_h = maxy - miny + 1;
 
- // 18 logical × 2 = 36 physical. Allow ±2 px for anti-aliasing at scale 2.
- assert!(icon_w >= 34 && icon_w <= 38,
- "BL1408: icon width at scale 2 must be ~36 px, got {}", icon_w);
- assert!(icon_h >= 34 && icon_h <= 38,
- "BL1408: icon height at scale 2 must be ~36 px, got {}", icon_h);
+ // 16 logical × 2 = 32 physical (BL9802). Allow ±2 px for anti-aliasing at scale 2.
+ assert!(icon_w >= 30 && icon_w <= 34,
+ "BL1408: icon width at scale 2 must be ~32 px, got {}", icon_w);
+ assert!(icon_h >= 30 && icon_h <= 34,
+ "BL1408: icon height at scale 2 must be ~32 px, got {}", icon_h);
 }
 
 /// BL1408: Show Desktop icon contains both the screen rectangle and the

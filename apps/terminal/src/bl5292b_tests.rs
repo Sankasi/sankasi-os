@@ -57,7 +57,7 @@ fn bl5292_body_card_gutters_are_the_astra_spec_21_values() {
         assert_eq!(w as i32 - (cx + cw as i32), 12, "{w}x{h}: right gutter is 12 px (design §2.1)");
         assert_eq!(h as i32 - (cy + ch as i32), 12, "{w}x{h}: bottom gutter is 12 px (design §2.1)");
         // top: 8 px below the strip's bottom edge
-        assert_eq!(cy, tabs::tab_bar_h() as i32 + 8, "{w}x{h}: top gutter is 8 px below the strip (design §2.1)");
+        assert_eq!(cy, tabs::grid_top() as i32, "{w}x{h}: top gutter follows grid_top (strip + 4 px breathing room, BL9547)");
     }
     assert_eq!(crate::TERMINAL_CARD_GUTTER, 12);
 }
@@ -82,6 +82,10 @@ fn bl5292_split_capsule_source_has_strong_alpha_values() {
         "BL5292 loop #20: split capsule outer ring must use alpha 0.52 (was 0.42)");
     assert!(fn_body.contains("fg, 0.40"),
         "BL5292 loop #20: split capsule inner ring must use alpha 0.40 (was 0.30)");
-    assert!(fn_body.contains("0.50f32"),
-        "BL5292 loop #17: divider hairline must use alpha 0.50");
+    // BL9735 supersedes the joined pill + hairline: each pane-layout control is
+    // its own compact rounded-rect capsule (radius 8), separated by the strip gap.
+    assert!(fn_body.contains("if !is_new_tab"),
+        "BL9735: each split button draws its own capsule");
+    assert!(fn_body.contains("let r = 8.0_f32;"),
+        "BL9735: split capsules use the compact radius 8, not a full circle");
 }

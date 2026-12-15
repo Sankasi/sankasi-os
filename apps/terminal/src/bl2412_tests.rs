@@ -35,11 +35,12 @@ fn bl2412_strip_buttons_vertically_centred_in_bar() {
     }
 }
 
-/// BL2412: buttons are grouped at the right edge with 4 px gap and 8 px edge margin.
+/// BL2412: buttons are grouped at the right edge with consistent gap and edge margin.
+/// BL9695 (pc5audit/terminal-chrome): gap increased from 4 to 8 px for distinct controls.
 #[test]
 fn bl2412_strip_buttons_grouped_at_right_edge_with_correct_spacing() {
     let btn = tabs::STRIP_BTN as i32;
-    let gap = 4i32;
+    let gap = 8i32; // BL9695: increased from 4 for breathing room
     let edge = 14i32; // BL5292 (newer): STRIP_EDGE is 14 px
 
     let new = tabs::strip_button_rect_in(W, StripButton::NewTab, BAR_H);
@@ -53,11 +54,12 @@ fn bl2412_strip_buttons_grouped_at_right_edge_with_correct_spacing() {
         "BL2412: NewTab must end {edge} px from strip edge"
     );
 
-    // Split is left of NewTab with gap px between them.
-    assert_eq!(
-        new.0 - (split.0 + btn),
-        gap,
-        "BL2412: Split must be {gap} px left of NewTab"
+    // Split is left of NewTab with gap px between them (via Find button).
+    // BL9480: Find sits between NewTab and Split, so the gap is larger.
+    let find_gap = new.0 - (split.0 + btn);
+    assert!(
+        find_gap >= gap,
+        "BL2412: Split must be at least {gap} px left of NewTab (got {find_gap})"
     );
 
     // SplitStacked is left of Split with gap px between them.
@@ -102,12 +104,14 @@ fn bl2412_hit_testing_finds_buttons_within_bounds() {
     }
 }
 
-/// BL2412: STRIP_RIGHT_GROUP accounts for the new 32 px button size (BL4406).
+/// BL2412: STRIP_RIGHT_GROUP accounts for the button sizes and gaps.
+/// BL9480: Find button added. BL9695: gap increased from 4 to 8 px.
 #[test]
 fn bl2412_strip_right_group_matches_button_layout() {
-    let expected = 3 * tabs::STRIP_BTN + 2 * 4 + 14; // 3 buttons + 2 gaps + the 14 px edge (BL5292)
+    // BL9695: 2*STRIP_BTN + FIND_BTN + NEW_TAB_SIZE + 3*STRIP_BTN_GAP(8) + STRIP_EDGE(14)
+    let expected = 2 * tabs::STRIP_BTN + tabs::FIND_BTN + tabs::NEW_TAB_SIZE + 3 * 8 + 14;
     assert_eq!(
         tabs::STRIP_RIGHT_GROUP, expected,
-        "BL2412: STRIP_RIGHT_GROUP must equal 3*STRIP_BTN + 2*4 + 8 = {expected}"
+        "BL2412: STRIP_RIGHT_GROUP must match current button layout = {expected}"
     );
 }

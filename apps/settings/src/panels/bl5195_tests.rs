@@ -184,3 +184,14 @@ fn bl5195_fact_row_values_use_fg_colour() {
         theme.fg, iface_entry.1
     );
 }
+/// BL9712 (pc5audit/settings-airplane-state): when Airplane mode is on but the
+/// Wi-Fi radio has been re-enabled, the Wi-Fi connection row says so explicitly
+/// so switches, connection status and explanatory text agree with the state.
+#[test]
+fn bl9712_wifi_row_shows_reenabled_during_airplane_exception() {
+    let src = include_str!("mod.rs");
+    assert!(src.contains("let airplane_exception = crate::network::diagnostics::airplane_mode::is_on() && status.wifi_enabled"),
+        "BL9712: the Wi-Fi status row must compute the airplane exception from actual radio state");
+    assert!(src.contains("re-enabled during Airplane mode"),
+        "BL9712: the connection row must explicitly say Wi-Fi was re-enabled during Airplane mode");
+}

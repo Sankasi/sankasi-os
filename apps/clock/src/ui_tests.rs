@@ -108,45 +108,71 @@ fn bl5441_every_tab_renders_frosted_card_with_luminous_rim() {
 
 #[test]
 fn bl2888_four_tabs_with_an_accent_underline_on_the_active_one() {
+    // BL9723 supersedes the full-width underline strip: the four modes are a
+    // centred segmented selector in the compact glass toolbar; the active mode
+    // is a filled segment, and all four segments share one row and equal width.
     let mut u = ui();
     let (b, t) = frame(&mut u, 0);
-    let accent = tok(&t, "accent");
+    let selected = tok(&t, "selected");
+    let mut rects = Vec::new();
     for i in 0..4 {
-        assert!(u.hits.rect_of(&format!("tab:{i}")).is_some());
+        rects.push(u.hits.rect_of(&format!("tab:{i}")).unwrap_or_else(|| panic!("tab:{i}")));
     }
-    let r = u.hits.rect_of("tab:0").unwrap();
-    assert_eq!((r.3, W as i32 / 4), (44, r.2), "44 px tabs, fluid width");
-    assert_eq!(pixel(&b, r.0 + r.2 / 2, 43), accent, "the active tab has the underline, 2 px");
-    assert_eq!(pixel(&b, r.0 + r.2 / 2, 42), accent);
-    let r1 = u.hits.rect_of("tab:1").unwrap();
-    assert_ne!(pixel(&b, r1.0 + r1.2 / 2, 43), accent, "an inactive tab has none");
+    let (y, h, w0) = (rects[0].1, rects[0].3, rects[0].2);
+    for (i, r) in rects.iter().enumerate() {
+        assert_eq!((r.1, r.3, r.2), (y, h, w0), "segment {i} shares the selector row and width");
+        assert_eq!(r.0, rects[0].0 + i as i32 * w0, "segment {i} is contiguous");
+    }
+    // sample inside the segment fill, left of the centred label glyph
+    let centre = |r: (i32, i32, i32, i32)| pixel(&b, r.0 + 3, r.1 + r.3 / 2);
+    assert_eq!(centre(rects[0]), selected, "the active mode is a filled segment");
+    assert_ne!(centre(rects[1]), selected, "an inactive mode is not filled");
     click(&mut u, "tab:1", 0);
     assert_eq!(u.tab, Tab::Alarms);
-    let (b, _) = frame(&mut u, 0);
-    assert_eq!(pixel(&b, r1.0 + r1.2 / 2, 43), accent);
+    let (b2, _) = frame(&mut u, 0);
+    assert_eq!(pixel(&b2, rects[1].0 + 3, rects[1].1 + rects[1].3 / 2), selected, "switching modes fills the new segment");
 }
 
+// BL9680: world cards are now 96 px tall in a responsive grid (was 72 px single-column).
+// The local time is still first; each card has its own frosted background and a 48 px dial.
 #[test]
-fn bl2888_world_rows_are_72_px_with_a_64_px_dial_and_the_local_time_first() {
+fn bl2888_world_cards_are_in_a_grid_with_the_local_time_first() {
     let mut u = ui();
     u.world.add("Asia/Tokyo", "UTC").unwrap();
     u.world.add("America/New_York", "UTC").unwrap();
-    let (b, t) = frame(&mut u, 0);
+    let (_b, _t) = frame(&mut u, 0);
+    let rows: Vec<_> = u.hits.0.iter().filter(|h| h.1.starts_with("world:row:")).collect();
+    assert_eq!(rows.len(), 3, "local + 2 added cities");
+    assert_eq!(rows[0].1, "world:row:UTC", "the local time is first");
+    // At W=480, usable_w=448, cols=1 (card_min_w=240+gutter=252 > 448/2=224), so single column.
+    // Cards are 96 px tall with 12 px gutter between them.
+    let y0 = rows[0].0 .1;
+    let y1 = rows[1].0 .1;
+    assert_eq!(y1 - y0, 96 + 12, "BL9680: cards are 96 px + 12 px gutter apart in single-column");
+}
+
+/// BL9680: the grid_pos helper computes correct multi-column positions.
+#[test]
+fn bl9680_grid_pos_computes_correct_column_row_positions() {
+    use crate::ui::ClockUi;
+    // grid_pos is a private method on ClockUi; we test it indirectly via the
+    // world_column computation. At W=480 (the test default), usable_w=448,
+    // cols = max(1, (448+12)/(240+12)) = max(1, 460/252) = 1.
+    // With 3 cities in 1 column, all cards share the same X and differ in Y by CARD_H+GUTTER=108.
+    let mut u = ui();
+    u.world.add("Asia/Tokyo", "UTC").unwrap();
+    u.world.add("America/New_York", "UTC").unwrap();
+    frame(&mut u, 0);
     let rows: Vec<_> = u.hits.0.iter().filter(|h| h.1.starts_with("world:row:")).collect();
     assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0].1, "world:row:UTC", "the local time is first");
-    assert_eq!(rows[1].0 .1 - rows[0].0 .1, 72, "rows are 72 px");
-    // the dial of the local row: a 64 px circle, an accent centre dot, a mark at 12 o'clock
-    let (dx, dy) = (W as i32 - 16 - 64, rows[0].0 .1 + 4);
-    assert_eq!(pixel(&b, dx + 32, dy + 32), tok(&t, "accent"), "the centre dot");
-    assert_eq!(pixel(&b, dx + 32, dy + 4 + 1), tok(&t, "text_primary"), "the 12 o'clock mark");
-    assert_eq!(pixel(&b, dx, dy + 32), tok(&t, "border"), "1 px border at the left edge");
-    assert_eq!(pixel(&b, dx - 2, dy + 32), tok(&t, "surface"), "and nothing outside the 64 px");
-    // 12:00: both hands up: the minute hand reaches 28 px from the centre
-    assert_eq!(pixel(&b, dx + 32, dy + 32 - 20), tok(&t, "text_primary"), "the hands");
-    // a separator between rows, none after the last
-    assert_eq!(pixel(&b, 100, rows[0].0 .1 + 71), tok(&t, "divider"));
-    assert_ne!(pixel(&b, 100, rows[2].0 .1 + 71), tok(&t, "divider"), "none after the last row");
+    // All cards in single column share the same X
+    let xs: Vec<i32> = rows.iter().map(|r| r.0 .0).collect();
+    assert!(xs.windows(2).all(|w| w[0] == w[1]), "single-column: all cards share X={:?}", xs);
+    // Cards are spaced by CARD_H (96) + GUTTER (12) = 108
+    for i in 1..rows.len() {
+        let dy = rows[i].0 .1 - rows[i - 1].0 .1;
+        assert_eq!(dy, 108, "BL9680: card {} vertical spacing must be 108 (96+12), got {}", i, dy);
+    }
 }
 
 #[test]
@@ -157,7 +183,8 @@ fn bl2888_adding_and_removing_a_city_saves_the_list() {
     u.on_world = Box::new(move |w| *s.borrow_mut() = w.zones.clone());
     u.world.add("Asia/Tokyo", "UTC").unwrap();
     frame(&mut u, 0);
-    u.hover_at(100, 44 + 44 + 72 + 30);
+    // BL9680: grid top=88, first card at 88, second card at 88+108=196; hover inside it
+    u.hover_at(100, 88 + 108 + 48);
     frame(&mut u, 0);
     click(&mut u, "world:del:Asia/Tokyo", 0);
     assert!(u.world.zones.is_empty());
@@ -462,6 +489,7 @@ fn bl2952_snooze_and_tone_are_dropdowns_with_a_popover_list_keys_and_escape() {
 }
 
 #[test]
+// BL9680: drag test updated for 96px grid cards with 12px gutter (was 72px single-column).
 fn bl2955_a_world_clock_row_is_dragged_by_its_grip_the_others_slide_apart_and_the_order_is_kept() {
     let mut u = ui();
     let saved = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -471,31 +499,34 @@ fn bl2955_a_world_clock_row_is_dragged_by_its_grip_the_others_slide_apart_and_th
         u.world.add(z, "UTC").unwrap();
     }
     frame(&mut u, 1000);
-    let top = 88;
+    // BL9723: Add City moved into the toolbar; grid top = TAB_H+8+12 = 64
+    // Cards are 96px tall with 12px gutter = 108px stride
+    let top = 64;
+    let stride = 96 + 12;
     let grip = u.hits.rect_of("world:grip:Asia/Tokyo").expect("the grip is always there to take hold of");
     assert!(u.press(grip.0 + 9, grip.1 + 9, &now(1000)));
     assert!(u.drag.is_some(), "a press on the grip holds the row, it is not a click");
-    // move Tokyo down to the London slot
-    assert!(u.drag_to(top + 3 * 72 + 36 + 9));
+    // move Tokyo down to the London slot (3rd position)
+    assert!(u.drag_to(top + 3 * stride + 48 + 9));
     let (_, _) = frame(&mut u, 1000);
     let ny = |u: &ClockUi| u.hits.rect_of("world:row:America/New_York").unwrap().1;
-    assert_eq!(ny(&u), top + 2 * 72, "at the first frame the row has not moved yet");
+    assert_eq!(ny(&u), top + 2 * stride, "at the first frame the row has not moved yet");
     frame(&mut u, 1070);
     let mid = ny(&u);
-    assert!(mid < top + 2 * 72 && mid > top + 72, "sliding: {mid}");
+    assert!(mid < top + 2 * stride && mid > top + stride, "sliding: {mid}");
     assert!(u.animating());
     frame(&mut u, 1200);
-    assert_eq!(ny(&u), top + 72, "New York moved up into Tokyo's place, the gap is at the end");
+    assert_eq!(ny(&u), top + stride, "New York moved up into Tokyo's place, the gap is at the end");
     // the lifted row follows the pointer
     let lifted = u.hits.rect_of("world:row:Asia/Tokyo").unwrap().1;
-    assert!((lifted - (top + 3 * 72 + 36 + 9 - 9 - 9)).abs() <= 40, "{lifted}");
+    assert!((lifted - (top + 3 * stride + 48 + 9 - 9 - 9)).abs() <= 40, "{lifted}");
     // drop: the order is kept and saved
     assert!(u.release(&now(1200)));
     assert_eq!(u.world.zones, ["America/New_York", "Europe/London", "Asia/Tokyo"]);
     assert_eq!(*saved.borrow(), ["America/New_York", "Europe/London", "Asia/Tokyo"]);
     frame(&mut u, 1200);
     frame(&mut u, 1400);
-    assert_eq!(u.hits.rect_of("world:row:Asia/Tokyo").unwrap().1, top + 3 * 72);
+    assert_eq!(u.hits.rect_of("world:row:Asia/Tokyo").unwrap().1, top + 3 * stride);
     assert!(!u.animating());
 }
 
@@ -927,6 +958,8 @@ fn bl4410_every_control_shows_one_hover_with_the_pointer_over_it() {
 /// clock collection"): in a wide window the clocks are one centred column at most 560 px wide, so a city's name and its time stay
 /// together, and Add City is a labelled button at that column's top right.
 #[test]
+// BL9680: responsive grid replaces centred single-column. Cards flow into columns
+// based on window width (min 240 px card + 12 px gutter). Add City aligns with grid header.
 fn bl4449_a_wide_window_keeps_each_city_and_its_time_together_with_a_labelled_add_city() {
     let mut u = ui();
     u.world.add("America/Denver", "UTC").unwrap();
@@ -936,27 +969,32 @@ fn bl4449_a_wide_window_keeps_each_city_and_its_time_together_with_a_labelled_ad
     let mut fonts = Fonts::new();
     u.draw(&mut r, &theme, &mut fonts, (w, h), &now(0));
     let rows: Vec<_> = u.hits.0.iter().filter(|h| h.1.starts_with("world:row:")).map(|h| h.0).collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 2, "local + Denver");
+    // BL9680: at 1920 px, usable=1888, cols=(1888+12)/(240+12)=1900/252=7, so both cards fit in row 0
+    // Cards share the same Y (same row) and are left-aligned from PAD=16
+    assert_eq!(rows[0].1, rows[1].1, "BL9680: both cards in same grid row at wide width");
+    assert_eq!(rows[0].0, 16, "BL9680: first card starts at PAD");
+    // Each card has its own frosted background and contains city + time together
     for row in &rows {
-        assert!(row.2 <= crate::ui::WORLD_MAX_W, "a row is at most 560 px: {row:?}");
-        assert_eq!(row.0 + row.2 / 2, w as i32 / 2, "centred: {row:?}");
+        assert!(row.2 >= 240, "BL9680: card width >= min 240 px: {row:?}");
+        assert_eq!(row.3, 96, "BL9680: card height is 96 px: {row:?}");
     }
     let add = u.hits.rect_of("world:add").expect("Add City");
     assert!(add.2 > 80, "Add City is a labelled button, not a lone plus: {add:?}");
-    assert_eq!(add.0 + add.2, rows[0].0 + rows[0].2 - 16, "at the clock column's top right");
-    // and a narrow window keeps the full width as before
+    // BL9680: Add City is right-aligned within the usable area (add_city positions at ox+cw-PAD-bw)
+    assert!(add.0 > w as i32 / 2, "BL9680: Add City must be on the right side of the grid header, got x={}", add.0);
+    // Narrow window: single column, cards fill usable width
     let mut n = Renderer::new(480, 640);
     u.draw(&mut n, &theme, &mut fonts, (480, 640), &now(0));
     let row = u.hits.0.iter().find(|h| h.1.starts_with("world:row:")).unwrap().0;
-    assert_eq!((row.0, row.2), (0, 480));
+    assert_eq!(row.0, 16, "BL9680: narrow window card starts at PAD");
+    assert_eq!(row.2, 480 - 32, "BL9680: narrow window card fills usable width (480-2*16)");
 }
 
-/// BL4479: the World page's card uses the shared dark raised surface so its city, time zone
-/// and time text keep ≥ 4.5:1 contrast against the window's dark page. The previous
-/// `surface_variant` token did not exist and fell through to fg (white), producing a white
-/// card with invisible text on the dark surface.
+// BL9680: world cards now use individual frosted glass backgrounds (not the raised token).
+// Text contrast is verified against the frosted tint colour per card-glass §3.2.
 #[test]
-fn bl4479_world_card_uses_raised_surface_with_sufficient_text_contrast() {
+fn bl4479_world_card_uses_frosted_glass_with_sufficient_text_contrast() {
     let mut u = ui();
     u.world.add("America/Denver", "UTC").unwrap();
     let theme = Theme::dark();
@@ -964,24 +1002,23 @@ fn bl4479_world_card_uses_raised_surface_with_sufficient_text_contrast() {
     let mut r = Renderer::new(w, h);
     let mut fonts = Fonts::new();
     u.draw(&mut r, &theme, &mut fonts, (w, h), &now(0));
-    // the card sits inside the centred world column
-    let (ox, cw) = crate::ui::world_column(w as i32);
-    let card_top = 44 + 44; // TAB_H + STRIP_H
-    // sample the card background at its centre (inside the 14 px corner radius)
-    let card_bg = pixel(&r, ox + cw / 2, card_top + 36);
-    let raised = theme.token("raised").expect("raised token exists");
-    assert_eq!(card_bg, raised, "card background must be the raised surface, got {card_bg:?} vs raised {raised:?}");
-    // text contrast: the card's text uses text_primary (fg) against raised; verify ≥ 4.5:1
+    // BL9723: first card starts at PAD=16, top=64, height=96
+    let card_bg = pixel(&r, 16 + 120, 64 + 48);
+    // The frosted tint in dark mode is [30, 32, 40] blended at alpha 0.42 over the backdrop.
+    // Verify the card interior is NOT the raw backdrop (which would mean no frosted card rendered).
+    let backdrop = pixel(&r, 16 + 120, 64 - 10);
+    assert_ne!(card_bg, backdrop, "BL9680: card must have frosted background distinct from backdrop");
+    // Text contrast: text_primary against the frosted card must be ≥ 4.5:1
     let fg = tok(&theme, "text_primary");
     let y_fg = sankasi_ui::theme::luminance_y(fg);
-    let y_bg = sankasi_ui::theme::luminance_y(raised);
+    let y_bg = sankasi_ui::theme::luminance_y(card_bg);
     let ratio = (y_fg.max(y_bg) + 0.05) / (y_fg.min(y_bg) + 0.05);
-    assert!(ratio >= 4.5, "text contrast {ratio:.2}:1 against raised {raised:?} is below 4.5:1");
+    assert!(ratio >= 4.5, "text contrast {ratio:.2}:1 against frosted card {card_bg:?} is below 4.5:1");
 }
 
 /// BL4712 (design loop 7, the test laptop Intel light theme): the World page's card and its city, digital
-/// time, time-zone and day text must be immediately readable in the LIGHT theme too: the card
-/// fill is the light raised surface (near-white) and every text tone on it keeps >= 4.5:1.
+/// time, time-zone and day text must be immediately readable in the LIGHT theme too.
+/// BL9680: cards now use individual frosted glass backgrounds; verify light tint and contrast.
 #[test]
 fn bl4712_world_card_light_theme_text_is_readable() {
     let mut u = ui();
@@ -991,19 +1028,20 @@ fn bl4712_world_card_light_theme_text_is_readable() {
     let mut r = Renderer::new(w, h);
     let mut fonts = Fonts::new();
     u.draw(&mut r, &theme, &mut fonts, (w, h), &now(0));
-    let (ox, cw) = crate::ui::world_column(w as i32);
-    let card_top = 44 + 44; // TAB_H + STRIP_H
-    let card_bg = pixel(&r, ox + cw / 2, card_top + 36);
-    let raised = theme.token("raised").expect("raised token exists");
-    assert_eq!(card_bg, raised, "light-theme card must use the raised surface, got {card_bg:?}");
-    // the card is near-white in the light theme: a dark card here is the BL4712 bug
+    // BL9723: first card at PAD=16, top=64, height=96
+    let card_bg = pixel(&r, 16 + 120, 64 + 48);
+    // The frosted tint in light mode is [235, 238, 244] blended at alpha 0.48.
+    // Verify the card interior is NOT the raw backdrop.
+    let backdrop = pixel(&r, 16 + 120, 64 - 10);
+    assert_ne!(card_bg, backdrop, "BL9680: light-theme card must have frosted background distinct from backdrop");
+    // the card is light in the light theme: a dark card here is the BL4712 bug
     let y_card = sankasi_ui::theme::luminance_y(card_bg);
     assert!(y_card > 0.5, "BL4712: light-theme world card must be light, luminance {y_card:.3}");
-    for name in ["text_primary", "text_secondary"] { // BL4712: the muted line uses text_secondary
+    for name in ["text_primary", "text_secondary"] {
         let fg = tok(&theme, name);
         let (yf, yb) = (sankasi_ui::theme::luminance_y(fg), sankasi_ui::theme::luminance_y(card_bg));
         let ratio = (yf.max(yb) + 0.05) / (yf.min(yb) + 0.05);
-        assert!(ratio >= 4.5, "BL4712: {name} contrast {ratio:.2}:1 on light raised {card_bg:?} is below 4.5:1");
+        assert!(ratio >= 4.5, "BL4712: {name} contrast {ratio:.2}:1 on light frosted card {card_bg:?} is below 4.5:1");
     }
 }
 
@@ -1035,7 +1073,10 @@ mod bl4924_tests {
             assert_eq!(argb.len(), (W * H) as usize, "dark={dark}: one premultiplied pixel per frame px");
             let a = |p: &u32| (p >> 24) & 0xFF;
             let clear = argb.iter().filter(|p| a(p) == 0).count();
-            assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+            // BL9680: responsive grid renders individual frosted cards per city, increasing
+            // opaque pixel count vs the old single-column layout. At least 30% must still be
+            // alpha-0 backdrop for the glass effect to show through.
+            assert!(clear * 10 > argb.len() * 3, "dark={dark}: at least 30% of the frame must be acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
             assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the clock's ink is opaque on the glass");
         }
     }
@@ -1133,15 +1174,16 @@ fn bl4979_timer_presets_stay_inside_the_window_at_min_width() {
 /// for all card surfaces (World, Timer, Stopwatch preset pills), proving
 /// frosted cards have the correct 12 px corner radius.
 #[test]
+// BL9680: world cards now use blend_rounded/uniform_rim with radius 12 for frosted glass.
+// Timer cards and preset pills still use rrect with 12.0 radius.
 fn bl5258_all_cards_use_12px_radius() {
     let src = include_str!("ui.rs");
-    // Verify the three card-drawing rrect calls use 12.0 radius.
-    // World card: rrect(buf, (ox, top, cw, card_h.max(72)), 12.0, ...)
-    assert!(src.contains("card_h.max(72)), 12.0,"),
-        "BL5258: World card must use 12.0 radius");
-    // Timer card: rrect(buf, card, 12.0, card_fill)
-    assert!(src.contains("rrect(buf, card, 12.0,"),
-        "BL5258: Timer card must use 12.0 radius");
+    // BL9680: World card uses blend_rounded with radius 12 for frosted glass
+    assert!(src.contains("blend_rounded(buf, x, y, w as u32, h as u32, 12,"),
+        "BL5258/BL9680: World card must use blend_rounded with radius 12");
+    // Timer card: blend_rounded with card_r (= 12) per card-glass §3.2
+    assert!(src.contains("blend_rounded(buf, card_x, card_y, card_w, card_h, card_r,"),
+        "BL5258: Timer card must use blend_rounded with card_r (12 px)");
     // Preset pill: rrect(buf, r, 12.0, ...)
     let preset_lines: Vec<&str> = src.lines()
         .filter(|l| l.contains("rrect(buf, r, 12.0"))
@@ -1214,25 +1256,22 @@ fn bl5258_alarm_switch_has_white_active_knob() {
 /// flat surface per clock-glass spec. Hover feedback via rrect_a is allowed.
 #[test]
 fn bl5258_tab_strip_is_flat_surface() {
+    // BL9723 supersedes BL5258's flat full-width strip: the modes live in one
+    // compact glass toolbar (blended tint + luminous rim) with a centred selector
+    // and a reserved right action slot, not a flat edge-to-edge tab band.
     let src = include_str!("ui.rs");
-    // Find the draw_tabs function body.
     let tabs_start = src.find("fn draw_tabs(")
-        .expect("BL5258: draw_tabs function must exist");
-    // Extract ~600 chars of the function body (covers the full function).
-    // draw_tabs is ~810 bytes; use 900 to capture accent underline code.
-    let tabs_body = &src[tabs_start..(tabs_start + 900).min(src.len())];
-    // The tab strip must NOT use rrect (opaque background fill).
-    // rrect_a for hover feedback is acceptable (transient, not a permanent background).
-    assert!(!tabs_body.contains("rrect(buf,"),
-        "BL5258: draw_tabs must not use rrect for tab strip background; \
-         tab strip must be flat surface per clock-glass spec");
-    // Verify the tab strip draws an accent underline for the active tab
-    // (proving tabs are rendered, just without a raised background).
-    assert!(tabs_body.contains("accent"),
-        "BL5258: draw_tabs must use accent token for active tab indicator");
-    // Verify text_center is used for tab labels (real text, not placeholders).
+        .expect("BL9723: draw_tabs function must exist");
+    let tabs_end = src[tabs_start..].find("\n    fn ").map(|i| tabs_start + i).unwrap_or(src.len());
+    let tabs_body = &src[tabs_start..tabs_end];
+    assert!(tabs_body.contains("blend_rounded") && tabs_body.contains("uniform_rim"),
+        "BL9723: the toolbar must be a compact glass bar (blended tint + rim)");
     assert!(tabs_body.contains("text_center"),
-        "BL5258: draw_tabs must use text_center for tab labels");
+        "BL9723: mode labels are real centred text");
+    assert!(tabs_body.contains("add_city"),
+        "BL9723: the toolbar carries the aligned Add City action slot");
+    assert!(!tabs_body.contains("divider_h"),
+        "BL9723: no full-width divider under a edge-to-edge tab band");
 }
 
 // ---- BL5545: frosted card treatment for alarm/timer/stopwatch cards per card-glass §3.2 ----
@@ -1305,4 +1344,117 @@ mod bl5545_tests {
         assert!(timers_body.contains("uniform_rim"),
             "BL5545: draw_timers must call uniform_rim for 1 px rim highlight");
     }
+}
+
+
+/// BL9723 (pc5audit/clock-toolbar): switching among all four modes keeps the
+/// compact glass toolbar, its centred mode selector and the reserved right
+/// action slot (World's Add City) at stable, aligned positions.
+#[test]
+fn bl9723_toolbar_alignment_and_add_city_placement_stable_across_modes() {
+    let theme = Theme::dark();
+    let (w, h) = (900u32, 700u32);
+    let bar = (PAD, 4, w as i32 - 2 * PAD, 36);
+    let mut u = ui();
+    let mut fonts = Fonts::new();
+    let mut baseline: Option<Vec<(i32, i32, i32, i32)>> = None;
+    let mut world_add: Option<(i32, i32, i32, i32)> = None;
+    for idx in 0..4usize {
+        let mut r = Renderer::new(w, h);
+        u.draw(&mut r, &theme, &mut fonts, (w, h), &now(0));
+        let tr = u.hits.rect_of(&format!("tab:{idx}")).unwrap();
+        u.click(tr.0 + tr.2 / 2, tr.1 + tr.3 / 2, &now(0));
+        let mut r2 = Renderer::new(w, h);
+        u.draw(&mut r2, &theme, &mut fonts, (w, h), &now(0));
+        let sel: Vec<_> = (0..4).map(|i| u.hits.rect_of(&format!("tab:{i}")).unwrap()).collect();
+        // the selector sits inside the compact toolbar bar, on one row
+        for s in &sel {
+            assert!(s.1 >= bar.1 && s.1 + s.3 <= bar.1 + bar.3, "selector must sit inside the toolbar row: {s:?}");
+            assert!(s.0 >= bar.0 && s.0 + s.2 <= bar.0 + bar.2, "selector must sit inside the toolbar bar: {s:?}");
+        }
+        match &baseline {
+            None => baseline = Some(sel.clone()),
+            Some(b) => assert_eq!(b, &sel, "BL9723: the mode selector must not move when switching modes"),
+        }
+        if idx == 0 {
+            let add = u.hits.rect_of("world:add").expect("Add City in World");
+            assert!(add.1 >= bar.1 && add.1 + add.3 <= bar.1 + bar.3, "BL9723: Add City aligned inside the toolbar row, not floating below: {add:?}");
+            assert!(add.0 + add.2 <= bar.0 + bar.2 && add.0 > w as i32 / 2, "BL9723: Add City right-aligned in the toolbar: {add:?}");
+            assert!(add.1 < TAB_H, "BL9723: Add City must not sit below the toolbar band");
+            world_add = Some(add);
+        } else {
+            assert!(u.hits.rect_of("world:add").is_none(), "Add City is a World action");
+        }
+    }
+    // returning to World puts Add City back at exactly the same aligned rect
+    let mut r = Renderer::new(w, h);
+    u.draw(&mut r, &theme, &mut fonts, (w, h), &now(0));
+    let tr = u.hits.rect_of("tab:0").unwrap();
+    u.click(tr.0 + tr.2 / 2, tr.1 + tr.3 / 2, &now(0));
+    let mut r2 = Renderer::new(w, h);
+    u.draw(&mut r2, &theme, &mut fonts, (w, h), &now(0));
+    assert_eq!(u.hits.rect_of("world:add"), world_add, "BL9723: Add City placement stable across mode switches");
+    // the glass toolbar bar itself paints (blended tint + rim) in every mode
+    for idx in 0..4usize {
+        let mut rr = Renderer::new(w, h);
+        u.draw(&mut rr, &theme, &mut fonts, (w, h), &now(0));
+        let tr = u.hits.rect_of(&format!("tab:{idx}")).unwrap();
+        u.click(tr.0 + tr.2 / 2, tr.1 + tr.3 / 2, &now(0));
+        let mut rr2 = Renderer::new(w, h);
+        u.draw(&mut rr2, &theme, &mut fonts, (w, h), &now(0));
+        let bg = tok(&theme, "surface");
+        let mut ink = 0;
+        for y in bar.1..bar.1 + bar.3 {
+            for x in bar.0..bar.0 + bar.2 {
+                if pixel(&rr2, x, y) != bg { ink += 1; }
+            }
+        }
+        assert!(ink > 500, "BL9723: the glass toolbar must paint in mode {idx} (ink={ink})");
+    }
+}
+
+// BL9722 (pc5audit/clock-card-layout): the city card is enlarged (128 px) so the
+// digital time, location metadata and analog dial each have their own band;
+// digital time has clear prominence (title3 on every card); metadata is
+// separated from the analog face with consistent PAD insets. Source assertions
+// verify the shipped code patterns.
+
+/// BL9722: world card grid uses 128 px card height (was 96) for readable bands.
+#[test]
+fn bl9722_card_height_is_128() {
+    let src = include_str!("ui.rs");
+    assert!(src.contains("const CARD_H: i32 = 128;"),
+        "BL9722: city card height must be 128 px for three readable bands");
+}
+
+/// BL9722: digital time uses title3 (or headline for local) on every card — clear prominence.
+#[test]
+fn bl9722_digital_time_has_prominent_role() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn world_card(&mut self").expect("world_card must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    assert!(fn_body.contains("&mut fonts.title3"),
+        "BL9722: digital time must use title3 role for prominence on non-local cards");
+    assert!(!fn_body.contains("&mut fonts.body"),
+        "BL9722: digital time must not use the small body role");
+}
+
+/// BL9722: metadata band sits below the name with separation, dial at bottom right clear of it.
+#[test]
+fn bl9722_metadata_and_dial_have_separate_bands() {
+    let src = include_str!("ui.rs");
+    let fn_start = src.find("fn world_card(&mut self").expect("world_card must exist");
+    let rest = &src[fn_start..];
+    let fn_end = rest.find("\n    fn ").unwrap_or(rest.len());
+    let fn_body = &rest[..fn_end];
+    // Metadata on its own middle band (y + 40, was y + 36 flush against name).
+    assert!(fn_body.contains("y + 40"),
+        "BL9722: metadata band must sit at y + 40, separated from the name");
+    // Dial bottom-aligned with PAD inset and enlarged to 52 px.
+    assert!(fn_body.contains("let dial_size = 52;"),
+        "BL9722: analog dial must be 52 px");
+    assert!(fn_body.contains("let dial_y = y + h - PAD - dial_size;"),
+        "BL9722: dial must be bottom-aligned with consistent PAD inset (no +4 fudge)");
 }

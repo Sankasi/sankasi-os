@@ -346,6 +346,23 @@ fn serve(conn: UnixStream) {
                 None => "error unknown output".to_string(),
             }
         }
+        // BL9805: `edit-key ACTION` (undo, redo, cut, copy, paste, select-all): the menu bar's Edit menu for an app that
+        // publishes no menu. Only the installed top bar may ask (`shell_trust::is_the_top_bar`), and the main loop types
+        // the chord into the focused app only right after a real click or key (`EditKey::due`): no app can type into another.
+        Ok(n) if n > 0 && line.starts_with("edit-key ") => {
+            let word = line.trim_end_matches(['\n', '\r']).trim_start_matches("edit-key ").trim();
+            match EditKey::parse(word) {
+                None => format!("error unknown edit action: {word}"),
+                Some(_) if !crate::shell_trust::is_the_top_bar(&conn) => {
+                    tracing::warn!(action = word, "BL9805: edit-key refused: the caller is not the installed top bar");
+                    "error only the top bar may ask".to_string()
+                }
+                Some(k) => {
+                    *PENDING_EDIT_KEY.lock().unwrap() = Some((k, Instant::now()));
+                    "ok".to_string()
+                }
+            }
+        }
         Ok(n) if n > 0 && line.starts_with("window-behavior ") => crate::windows::collection::command(&line),
         Ok(n) if n > 0 && ["workspace-view ", "switch-workspace-output ", "new-workspace-output ", "assign-workspace-output "].iter().any(|prefix| line.starts_with(prefix)) => {
             crate::output_workspaces::command(&line)
@@ -441,6 +458,72 @@ pub static PENDING_NEW_WORKSPACE: std::sync::atomic::AtomicBool = std::sync::ato
 /// (`switch-workspace N` command). The top-bar hub menu writes this;
 /// the compositor main loop consumes it on the next tick and calls
 /// `windows::switch_workspace`.
+/// BL9805: an edit chord the top bar asked for, and when.
+pub static PENDING_EDIT_KEY: std::sync::Mutex<Option<(EditKey, Instant)>> = std::sync::Mutex::new(None);
+
+/// BL9805: the edit actions the menu bar may type into the focused app, and nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKey {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl EditKey {
+    pub fn parse(word: &str) -> Option<EditKey> {
+        Some(match word {
+            "undo" => EditKey::Undo,
+            "redo" => EditKey::Redo,
+            "cut" => EditKey::Cut,
+            "copy" => EditKey::Copy,
+            "paste" => EditKey::Paste,
+            "select-all" => EditKey::SelectAll,
+            _ => return None,
+        })
+    }
+
+    /// The chord as evdev key events, pressed in order and released in reverse.
+    pub fn events(self) -> Vec<(u32, bool)> {
+        const CTRL: u32 = 29;
+        const SHIFT: u32 = 42;
+        let keys: &[u32] = match self {
+            EditKey::Undo => &[CTRL, 44],
+            EditKey::Redo => &[CTRL, SHIFT, 44],
+            EditKey::Cut => &[CTRL, 45],
+            EditKey::Copy => &[CTRL, 46],
+            EditKey::Paste => &[CTRL, 47],
+            EditKey::SelectAll => &[CTRL, 30],
+        };
+        keys.iter().map(|k| (*k, true)).chain(keys.iter().rev().map(|k| (*k, false))).collect()
+    }
+
+    /// Whether a request made at `asked` is typed now: a real press came at most 2 s before it (the person chose the item;
+    /// a request with no person behind it is dropped), the top bar has given the keyboard back (`bar_has_keys` false, and
+    /// at least 100 ms passed) and it is not older than 1 s (then it is dropped, not typed late into whatever has the
+    /// focus by then).
+    pub fn due(asked: Instant, last_press: Option<Instant>, bar_has_keys: bool, now: Instant) -> EditDue {
+        let person = last_press.is_some_and(|p| p <= asked && asked.duration_since(p) <= Duration::from_secs(2));
+        if !person || now.duration_since(asked) > Duration::from_secs(1) {
+            EditDue::Drop
+        } else if bar_has_keys || now.duration_since(asked) < Duration::from_millis(100) {
+            // the bar closes its menu on another connection: give the keyboard 100 ms to come back to the app
+            EditDue::Wait
+        } else {
+            EditDue::Type
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditDue {
+    Type,
+    Wait,
+    Drop,
+}
+
 pub static PENDING_WORKSPACE_SWITCH: std::sync::Mutex<Option<usize>> =
     std::sync::Mutex::new(None);
 
@@ -778,6 +861,25 @@ fn fast_enabled(v: Option<&str>) -> bool {
 }
 
 /// The environment of the directly started app: what is removed and what is set (name, value).
+/// BL9321 (Vulkan WSI): apps whose `.desktop` pins `X-Sankasi-Backend=x11` (egui/wgpu Vulkan
+/// launchers whose native-Wayland surface the adapter rejects with ERROR_SURFACE_LOST_KHR) run
+/// under XWayland: WAYLAND_DISPLAY is removed and the X11 backend is selected, the documented
+/// PC5 workaround, applied automatically at launch instead of by hand.
+pub(crate) fn vulkan_wsi_fallback(backend: Option<&str>) -> (Vec<&'static str>, Vec<(&'static str, String)>) {
+    if backend == Some("x11") {
+        (
+            vec!["WAYLAND_DISPLAY"],
+            vec![
+                ("GDK_BACKEND", "x11".to_string()),
+                ("QT_QPA_PLATFORM", "xcb".to_string()),
+                ("SDL_VIDEODRIVER", "x11".to_string()),
+            ],
+        )
+    } else {
+        (vec![], vec![])
+    }
+}
+
 fn child_env(
     id: &str,
     wayland_fd: i32,
@@ -1114,6 +1216,14 @@ fn launch_helper(id: &str, open: Option<&str>) -> String {
             cmd.env(k, v);
         }
     }
+    // BL9321: honour the per-app backend preference (XWayland fallback for Vulkan-WSI apps).
+    let (removed, set) = vulkan_wsi_fallback(sankasi_app_discovery::backend_preference(id).as_deref());
+    for k in removed {
+        cmd.env_remove(k);
+    }
+    for (k, v) in set {
+        cmd.env(k, v);
+    }
     let broker = crate::shell::package_surfaces::give_broker(&mut cmd);
     let spawned = cmd.spawn();
     drop(broker);
@@ -1152,6 +1262,21 @@ fn launch_helper(id: &str, open: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL9321: the XWayland fallback for Vulkan-WSI apps removes WAYLAND_DISPLAY and selects the
+    /// X11 backend; wayland / unset preferences leave the environment untouched.
+    #[test]
+    fn bl9321_vulkan_wsi_fallback_env() {
+        let (removed, set) = super::vulkan_wsi_fallback(Some("x11"));
+        assert_eq!(removed, vec!["WAYLAND_DISPLAY"]);
+        assert!(set.iter().any(|(k, v)| *k == "GDK_BACKEND" && v == "x11"));
+        assert!(set.iter().any(|(k, v)| *k == "QT_QPA_PLATFORM" && v == "xcb"));
+        assert!(set.iter().any(|(k, v)| *k == "SDL_VIDEODRIVER" && v == "x11"));
+        for pref in [Some("wayland"), None] {
+            let (r, s2) = super::vulkan_wsi_fallback(pref);
+            assert!(r.is_empty() && s2.is_empty(), "non-x11 preference must not alter the env");
+        }
+    }
 
     /// One line to `serve` over a socket pair; the reply.
     fn ask(line: &str) -> String {
@@ -1882,5 +2007,47 @@ impl crate::prewarm_wiring::Warmer for HeldProcesses {
             }
         }
         gone
+    }
+}
+
+#[cfg(test)]
+mod bl9805_edit_key_tests {
+    use super::{EditDue, EditKey};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn bl9805_a_only_the_six_edit_chords_and_each_is_ctrl_based() {
+        for (w, k) in [("undo", EditKey::Undo), ("redo", EditKey::Redo), ("cut", EditKey::Cut), ("copy", EditKey::Copy), ("paste", EditKey::Paste), ("select-all", EditKey::SelectAll)] {
+            assert_eq!(EditKey::parse(w), Some(k));
+            let ev = k.events();
+            assert_eq!(ev.first(), Some(&(29, true)), "{w}: Ctrl first");
+            assert_eq!(ev.last(), Some(&(29, false)), "{w}: Ctrl released last");
+            assert_eq!(ev.iter().filter(|e| e.1).count(), ev.iter().filter(|e| !e.1).count(), "{w}: every key released");
+        }
+        assert_eq!(EditKey::Copy.events(), vec![(29, true), (46, true), (46, false), (29, false)]);
+        assert_eq!(EditKey::Redo.events(), vec![(29, true), (42, true), (44, true), (44, false), (42, false), (29, false)]);
+        for w in ["", "type hello", "ctrl+alt+delete", "COPY", "quit"] {
+            assert_eq!(EditKey::parse(w), None, "{w:?} is not an edit chord");
+        }
+    }
+
+    #[test]
+    fn bl9805_b_a_chord_is_typed_only_right_after_a_real_press_and_once_the_bar_gave_the_keys_back() {
+        let t = Instant::now();
+        let asked = t + Duration::from_millis(300);
+        let press = Some(t);
+        let at = |ms| asked + Duration::from_millis(ms);
+        // no press at all, or one long before: dropped
+        assert_eq!(EditKey::due(asked, None, false, at(150)), EditDue::Drop);
+        assert_eq!(EditKey::due(asked + Duration::from_secs(3), press, false, at(3150)), EditDue::Drop);
+        // a press after the request is not what asked for it
+        assert_eq!(EditKey::due(asked, Some(asked + Duration::from_millis(10)), false, at(150)), EditDue::Drop);
+        // too soon, or the bar still has the keys: wait
+        assert_eq!(EditKey::due(asked, press, false, at(20)), EditDue::Wait);
+        assert_eq!(EditKey::due(asked, press, true, at(300)), EditDue::Wait);
+        // then typed
+        assert_eq!(EditKey::due(asked, press, false, at(150)), EditDue::Type);
+        // the keys never came back within 1 s: dropped, never typed late
+        assert_eq!(EditKey::due(asked, press, true, at(1100)), EditDue::Drop);
     }
 }

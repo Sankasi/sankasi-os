@@ -48,7 +48,7 @@ fn bl5290_the_nav_buttons_draw_chevrons_not_an_x() {
             buf.clear(theme.bg);
             let mut font = FontCache::new(13.0);
             let toolbar = Toolbar::new();
-            toolbar.draw_with(&mut buf, &theme, &mut font, 0, 0, w, "/tmp", "", NavState { back: true, forward: true, up: true }, false, false, "Name");
+            toolbar.draw_with(&mut buf, &theme, &mut font, 0, 0, w, "/tmp", "", NavState { back: true, forward: true, up: true }, false, false, "Name", false);
             let l = toolbar.control_layout(w);
             let d = crate::toolbar::dims();
             let (cy, at) = (d.arrow + 4, |x: i32, y: i32| buf.pixels()[(y as u32 * w + x as u32) as usize]);
@@ -132,9 +132,18 @@ fn bl5290_the_frame_paints_one_sidebar_at_1920_and_1280() {
             let bg = sankasi_toolkit::window_focus::root(theme.token("window").unwrap_or(theme.panel), &theme);
             let mut alone = Renderer::new(w, h);
             alone.clear(bg);
-            let sidebar_bg = theme.token("sidebar").unwrap_or(theme.side);
-            let tint = if theme.hc { sidebar_bg } else { sankasi_toolkit::anim::mix(sidebar_bg, [255, 255, 255], 0.05) };
-            sankasi_toolkit::anim::fill_vertical_gradient(&mut alone, 0, top, sw, h - top as u32 - 28, tint, sidebar_bg);
+            // BL5290 (loop #38): match draw_frame's sidebar background exactly —
+            // blend_rounded with sidebar material tint when glass is inactive,
+            // not the old fill_vertical_gradient that produced different pixels.
+            let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+            if !glass && !theme.hc {
+                let sidebar_tint: [u8; 3] = if theme.dark { [45, 48, 58] } else { [215, 218, 225] };
+                let sidebar_alpha: f32 = if theme.dark { 0.40 } else { 0.403 };
+                let rail_h = h.saturating_sub(top as u32).saturating_sub(28);
+                sankasi_toolkit::glass::blend_rounded(
+                    &mut alone, 0, top, sw, rail_h, 12, sidebar_tint, sidebar_alpha,
+                );
+            }
             sidebar.draw(&mut alone, &theme, &mut font, &mut icons, top, sw, None);
             let bad: Vec<(usize, usize)> = (top as usize..(h - 28) as usize)
                 .flat_map(|y| (0..sw as usize).map(move |x| (x, y)))

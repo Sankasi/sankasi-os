@@ -25,7 +25,7 @@ fn bl3907_app_menu_slot_always_present_in_layout() {
         ClockFormat::TwentyFour,
         (false, false, 0),
     );
-    let has_appmenu = l.elements.iter().any(|(e, ..)| matches!(e, Element::AppMenu));
+    let has_appmenu = l.elements.iter().any(|(e, ..)| matches!(e, Element::MenuBarTitles { .. }));
     assert!(
         has_appmenu,
         "BL3907: AppMenu element must always be present in layout even with no menu model"

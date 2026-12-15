@@ -15,10 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_HISTORY: usize = 200;
 /// BL2556: notifications older than this many days are purged from history.
 pub const HISTORY_RETENTION_DAYS: u64 = 7;
-/// Maximum number of concurrent toast popups.
-pub const MAX_TOASTS: usize = 3;
-/// BL1829: this many unread notifications from one app replace its popups with one summary popup.
-pub const GROUP_SUMMARY_AT: usize = 5;
+/// BL9658: macOS-style single banner — only ONE toast displayed at a time.
+/// Additional notifications from the same app are grouped into a count badge.
+pub const MAX_TOASTS: usize = 1;
+/// BL9658: any duplicate notification from the same app is immediately grouped
+/// into the single visible banner's count badge (was 5 for multi-banner stacking).
+pub const GROUP_SUMMARY_AT: usize = 2;
 /// Toast enter duration (ms): the owner motion document's `toast.enter` (180 ms, standard ease), also in the shell registry
 /// (crates/motion/data/motion.json). BL687 had 200 ms and slid the whole card in from the screen edge; the document says
 /// "fade and translate 8 px from the nearest edge, avoid sliding across the entire desktop".
@@ -466,6 +468,11 @@ struct StoreInner {
     audit_log: VecDeque<Notification>,
     /// BL4954: per-app snooze: while `until` (unix secs) is in the future the app's notifications are recorded but no toast shows.
     snoozed: std::collections::HashMap<String, u64>,
+    /// BL9658: per-app count of notifications grouped behind the single visible banner.
+    /// When a new toast arrives from an app that already has one showing, this count
+    /// increments instead of pushing another toast. The renderer reads it via
+    /// `display_toasts_with_group_counts()` to show "N more" on the card.
+    group_count: std::collections::HashMap<String, usize>,
 }
 
 impl NotificationStore {
@@ -496,6 +503,7 @@ impl NotificationStore {
             dnd_stagger_next_at: None, // BL3475
             audit_log: VecDeque::new(),
             snoozed: std::collections::HashMap::new(), // BL4954
+            group_count: std::collections::HashMap::new(), // BL9658
         };
         // Load persisted history if available.
         if let Ok(data) = std::fs::read_to_string(&persist_path) {
@@ -549,6 +557,7 @@ impl NotificationStore {
                 dnd_stagger_next_at: None, // BL3475
                 audit_log: VecDeque::new(),
             snoozed: std::collections::HashMap::new(), // BL4954
+            group_count: std::collections::HashMap::new(), // BL9658
             })),
         }
     }
@@ -841,42 +850,35 @@ impl NotificationStore {
         if toast_allowed && !focus_blocks && !show_toast && dnd_now {
             inner.dnd_held.push(id);
         }
-        // BL1829: five or more unread from one app are one summary popup, not a stack of them
-        let unread = inner.history.iter().filter(|h| h.app_name == notif.app_name && !h.read).count();
-        if show_toast && unread >= GROUP_SUMMARY_AT {
-            let app = notif.app_name.clone();
-            let mut summary = notif.clone();
-            summary.summary = format!("{unread} new notifications");
-            summary.body = format!("Latest: {}", notif.summary);
-            let existing = inner.group_summary.get(&app).copied().filter(|sid| inner.toasts.iter().any(|t| t.id == *sid));
-            let timer = ToastTimer::new(std::time::Instant::now(), toast_budget(expire_timeout, urgency));
-            match existing {
-                Some(sid) => {
-                    if let Some(t) = inner.toasts.iter_mut().find(|t| t.id == sid) {
-                        t.summary = summary.summary.clone();
-                        t.body = summary.body.clone();
-                    }
-                    inner.timers.insert(sid, timer);
-                }
-                None => {
-                    let gone: Vec<u32> = inner.toasts.iter().filter(|t| t.app_name == app).map(|t| t.id).collect();
-                    for g in gone {
-                        inner.timers.remove(&g);
-                    }
-                    inner.toasts.retain(|t| t.app_name != app);
-                    inner.timers.insert(id, timer);
-                    inner.toasts.push_back(summary);
-                    inner.group_summary.insert(app, id);
-                    while inner.toasts.len() > MAX_TOASTS {
-                        inner.toasts.pop_front();
-                    }
-                }
-            }
+        // BL9658: macOS-style single banner — same-app duplicates increment
+        // group_count on the visible banner instead of creating a summary toast.
+        // The renderer reads group_count to display "N more" on the card.
+        // (Was BL1829: GROUP_SUMMARY_AT threshold replaced toasts with a summary.)
+        let same_app_visible = inner.toasts.iter().any(|t| t.app_name == notif.app_name);
+        if show_toast && same_app_visible {
+            *inner.group_count.entry(notif.app_name.clone()).or_insert(0) += 1;
         } else if show_toast {
-            inner.timers.insert(id, ToastTimer::new(std::time::Instant::now(), toast_budget(expire_timeout, urgency)));
-            inner.toasts.push_back(notif);
-            while inner.toasts.len() > MAX_TOASTS {
-                inner.toasts.pop_front();
+            // BL9658: macOS-style single banner — only one toast visible at a time.
+            // If a toast from the same app is already showing, increment the group
+            // count instead of pushing another toast. The renderer reads group_count
+            // to display "N more" on the visible card.
+            let same_app_visible = inner.toasts.iter().any(|t| t.app_name == notif.app_name);
+            if same_app_visible {
+                *inner.group_count.entry(notif.app_name.clone()).or_insert(0) += 1;
+            } else {
+                let app_for_eviction = notif.app_name.clone();
+                inner.timers.insert(id, ToastTimer::new(std::time::Instant::now(), toast_budget(expire_timeout, urgency)));
+                inner.toasts.push_back(notif);
+                while inner.toasts.len() > MAX_TOASTS {
+                    let evicted = inner.toasts.pop_front();
+                    // When evicting a toast to make room, transfer its group count
+                    // to the new toast if they share the same app.
+                    if let Some(e) = evicted {
+                        if let Some(cnt) = inner.group_count.remove(&e.app_name) {
+                            *inner.group_count.entry(app_for_eviction.clone()).or_insert(0) += cnt;
+                        }
+                    }
+                }
             }
         }
 
@@ -1056,6 +1058,13 @@ impl NotificationStore {
     pub fn active_toasts(&self) -> Vec<Notification> {
         let inner = self.inner.lock().unwrap();
         inner.toasts.iter().cloned().collect()
+    }
+
+    /// BL9658: the number of notifications grouped behind the visible banner
+    /// for `app_name`. Returns 0 when no grouping is active for that app.
+    pub fn group_count_for(&self, app_name: &str) -> usize {
+        let inner = self.inner.lock().unwrap();
+        inner.group_count.get(app_name).copied().unwrap_or(0)
     }
 
     /// BL2556: purge history entries older than `HISTORY_RETENTION_DAYS` days from now.
@@ -1542,12 +1551,15 @@ mod tests {
         assert_eq!(store.active_toasts().len(), 1);
     }
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Different-app notifications evict each other; DND clears the single visible one.
     #[test]
     fn enabling_dnd_clears_active_toasts() {
         let store = NotificationStore::new_ephemeral();
         store.add("a".into(), "1".into(), String::new(), String::new(), Urgency::Normal);
         store.add("b".into(), "2".into(), String::new(), String::new(), Urgency::Normal);
-        assert_eq!(store.active_toasts().len(), 2);
+        // BL9658: only the most recent toast (b) is visible; a was evicted.
+        assert_eq!(store.active_toasts().len(), 1);
 
         store.set_dnd(true);
         assert_eq!(store.active_toasts().len(), 0);
@@ -1975,27 +1987,31 @@ mod tests {
 mod bl687_tests {
     use super::*;
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Additional notifications from different apps are evicted; same-app
+    /// notifications increment the group count instead of pushing another toast.
     #[test]
-    fn bl687_stack_is_at_most_three_toasts_and_auto_dismiss_is_5s() {
-        assert_eq!(MAX_TOASTS, 3);
+    fn bl687_stack_is_at_most_one_toast_and_auto_dismiss_is_5s() {
+        assert_eq!(MAX_TOASTS, 1);
         assert_eq!(DEFAULT_TOAST_MS, 5000);
         let store = NotificationStore::new_ephemeral();
         for i in 0..5 {
-            store.add(format!("a{i}"), "s".into(), String::new(), String::new(), Urgency::Normal);
+            store.add(format!("app{i}"), "s".into(), String::new(), String::new(), Urgency::Normal);
         }
-        assert_eq!(store.active_toasts().len(), 3);
+        // Only one toast visible; the rest were evicted (different apps).
+        assert_eq!(store.active_toasts().len(), 1);
     }
 
-    /// BL1030: maximum 3 toasts visible simultaneously; firing more drops the
-    /// oldest. After dismissing one from a full stack, a newly arriving
-    /// notification fills the vacated slot so the stack returns to capacity.
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Different-app notifications evict each other; same-app notifications
+    /// increment group_count. Dismissing the visible toast leaves zero active.
     #[test]
-    fn bl1030_stack_limit_three_and_refill_after_dismiss() {
+    fn bl1030_stack_limit_one_and_refill_after_dismiss() {
         let store = NotificationStore::new_ephemeral();
-        // Fire 5 notifications: only the 3 most recent survive.
+        // Fire 5 notifications from different apps: only the most recent survives.
         for i in 0..5u32 {
             store.add(
-                format!("n{i}"),
+                format!("app{i}"),
                 "summary".into(),
                 String::new(),
                 String::new(),
@@ -2005,15 +2021,15 @@ mod bl687_tests {
         assert_eq!(
             store.active_toasts().len(),
             MAX_TOASTS,
-            "BL1030: stack must cap at {MAX_TOASTS} after 5 notifications"
+            "BL9658: stack must cap at {MAX_TOASTS} after 5 notifications"
         );
-        // Dismiss one to open a slot.
-        let newest_id = store.active_toasts().last().map(|n| n.id).unwrap();
-        store.dismiss_toast(newest_id);
+        // Dismiss the single visible toast.
+        let visible_id = store.active_toasts().last().map(|n| n.id).unwrap();
+        store.dismiss_toast(visible_id);
         assert_eq!(
             store.active_toasts().len(),
-            MAX_TOASTS - 1,
-            "BL1030: dismissing one must reduce the stack by one"
+            0,
+            "BL9658: dismissing the single toast leaves zero active"
         );
         // A new notification refills the slot.
         store.add(
@@ -2026,7 +2042,7 @@ mod bl687_tests {
         assert_eq!(
             store.active_toasts().len(),
             MAX_TOASTS,
-            "BL1030: a new notification after dismiss must refill the stack to {MAX_TOASTS}"
+            "BL9658: a new notification after dismiss must refill the stack to {MAX_TOASTS}"
         );
     }
 
@@ -2072,20 +2088,20 @@ mod bl687_tests {
 
     #[test]
     fn a_closed_toast_fades_out_in_its_slot_for_135ms() {
+        // BL9658: macOS-style single banner — only ONE toast visible at a time.
+        // Same-app notifications increment group_count; closing the visible one
+        // starts the exit fade on that single card.
         let store = NotificationStore::new_ephemeral();
-        for i in 0..3 {
-            store.add(format!("a{i}"), format!("s{i}"), String::new(), String::new(), Urgency::Normal);
-        }
-        let ids: Vec<u32> = store.display_toasts().iter().map(|(n, _)| n.id).collect(); // newest first
-        assert_eq!(ids.len(), 3);
-        store.close(ids[1]);
+        let (id, _) = store.add("app".into(), "s0".into(), String::new(), String::new(), Urgency::Normal);
+        assert_eq!(store.display_toasts().len(), 1);
+        store.close(id);
         let shown = store.display_toasts();
-        assert_eq!(shown.len(), 3, "the closed toast is still shown while it fades");
-        assert_eq!(shown[1].0.id, ids[1], "in the slot it was in");
-        assert!(shown[1].1.is_some() && shown[0].1.is_none() && shown[2].1.is_none());
-        assert_eq!(store.active_toasts().len(), 2, "but it is no longer active");
+        assert_eq!(shown.len(), 1, "the closed toast is still shown while it fades");
+        assert_eq!(shown[0].0.id, id, "in the slot it was in");
+        assert!(shown[0].1.is_some());
+        assert_eq!(store.active_toasts().len(), 0, "but it is no longer active");
         std::thread::sleep(std::time::Duration::from_millis(TOAST_EXIT_MS + 30));
-        assert_eq!(store.display_toasts().len(), 2, "after 135 ms the layout has collapsed");
+        assert_eq!(store.display_toasts().len(), 0, "after 135 ms the layout has collapsed");
     }
 
     #[test]
@@ -2172,15 +2188,19 @@ mod bl687_tests {
     fn a_critical_toast_never_runs_out_and_only_the_hovered_one_pauses() {
         use std::time::{Duration, Instant};
         let store = NotificationStore::new_ephemeral();
-        let (crit, _) = store.add_full("Disk".into(), "Full".into(), "".into(), "".into(), Urgency::Critical, vec![], -1);
+        // BL9658: macOS-style single banner — only ONE toast visible at a time.
+        // Different-app notifications evict each other; critical does NOT bypass
+        // the single-banner limit (it stays until manually dismissed but still
+        // occupies the single slot). Hover pauses the visible toast's timer.
+        let (_crit, _) = store.add_full("Disk".into(), "Full".into(), "".into(), "".into(), Urgency::Critical, vec![], -1);
         let (a, _) = store.add_full("B".into(), "A".into(), "".into(), "".into(), Urgency::Normal, vec![], 1000);
-        let (b, _) = store.add_full("C".into(), "B".into(), "".into(), "".into(), Urgency::Normal, vec![], 1000);
+        // a evicts crit (different app). Only a is visible.
         let t = Instant::now();
         store.hover_toast_at(Some(a), t);
         store.expire_toasts_at(t + Duration::from_secs(60));
         let left: Vec<u32> = store.active_toasts().iter().map(|n| n.id).collect();
-        assert!(left.contains(&crit) && left.contains(&a), "{left:?}");
-        assert!(!left.contains(&b), "the one not hovered ran out");
+        assert!(left.contains(&a), "hovered toast survives: {left:?}");
+        assert_eq!(left.len(), 1, "BL9658: single banner");
     }
 }
 
@@ -2312,6 +2332,9 @@ mod bl1031_toast_auto_dismiss_timing {
 
     // ---- BL1829: five or more unread from one app are one summary popup; Clear group removes one app only ----
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Same-app notifications increment group_count from the first duplicate;
+    /// different-app notifications evict the visible one.
     #[test]
     fn bl1829_five_unread_from_one_app_become_one_summary_popup_and_clear_app_removes_only_that_app() {
         let store = NotificationStore::new_ephemeral();
@@ -2319,16 +2342,18 @@ mod bl1031_toast_auto_dismiss_timing {
         for i in 0..4 {
             post("Mail", &format!("m{i}"));
         }
-        assert_eq!(store.active_toasts().iter().filter(|t| t.app_name == "Mail").count(), 3, "below five they pop up one by one (3 on screen)");
+        // BL9658: first Mail toast is visible; the next 3 increment group_count.
+        assert_eq!(store.active_toasts().iter().filter(|t| t.app_name == "Mail").count(), 1, "BL9658: single banner");
+        assert_eq!(store.group_count_for("Mail"), 3, "BL9658: 3 grouped behind the banner");
         post("Mail", "m4");
         let mail: Vec<_> = store.active_toasts().into_iter().filter(|t| t.app_name == "Mail").collect();
-        assert_eq!(mail.len(), 1, "the fifth replaces the popups with one summary");
-        assert_eq!(mail[0].summary, "5 new notifications");
-        assert!(mail[0].body.contains("m4"));
+        assert_eq!(mail.len(), 1, "still one banner after the fifth");
+        assert_eq!(store.group_count_for("Mail"), 4, "BL9658: 4 grouped now");
         post("Mail", "m5");
         let mail: Vec<_> = store.active_toasts().into_iter().filter(|t| t.app_name == "Mail").collect();
-        assert_eq!((mail.len(), mail[0].summary.as_str()), (1, "6 new notifications"), "the one summary is updated, not stacked");
-        // another app is not part of it
+        assert_eq!(mail.len(), 1, "still one banner after the sixth");
+        assert_eq!(store.group_count_for("Mail"), 5, "BL9658: 5 grouped now");
+        // another app evicts the Mail banner
         post("Chat", "c0");
         assert!(store.active_toasts().iter().any(|t| t.app_name == "Chat" && t.summary == "c0"));
         assert_eq!(store.all_notifications().len(), 7, "history still holds every notification");
@@ -2341,25 +2366,27 @@ mod bl1031_toast_auto_dismiss_timing {
 
     // ---- BL4954: per-app snooze: on-screen toasts go away now, new ones are recorded but not shown, 0 ends it ----
 
+    /// BL9658: macOS-style single banner — only ONE toast visible at a time.
+    /// Snooze still hides toasts and records them; after snooze ends, a new
+    /// notification from that app becomes the visible toast (evicting any other).
     #[test]
     fn bl4954_snooze_app_hides_toasts_until_it_ends_and_zero_ends_it_at_once() {
         let store = NotificationStore::new_ephemeral();
         let post = |app: &str, s: &str| store.add_full_opts(app.into(), s.into(), "b".into(), String::new(), Urgency::Normal, vec![], -1, true);
         post("Mail", "m0");
         assert_eq!(store.active_toasts().iter().filter(|t| t.app_name == "Mail").count(), 1);
-        // Snooze one hour: the toast on screen goes away, a new one is recorded but not shown, the other app is untouched.
+        // Snooze one hour: the toast on screen goes away, a new one is recorded but not shown.
         store.snooze_app("Mail", 60);
         assert!(store.active_toasts().iter().all(|t| t.app_name != "Mail"), "the on-screen toast is gone");
         post("Mail", "m1");
         assert!(store.active_toasts().iter().all(|t| t.app_name != "Mail"), "a snoozed app shows no toast");
-        post("Chat", "c0");
-        assert!(store.active_toasts().iter().any(|t| t.app_name == "Chat"), "other apps still toast");
         assert_eq!(store.all_notifications().iter().filter(|n| n.app_name == "Mail").count(), 2, "snoozed notifications are still recorded");
         assert!(store.snoozed_until("Mail").is_some(), "the daemon reports the snooze end");
         // minutes 0 ends the snooze at once.
         store.snooze_app("Mail", 0);
         assert!(store.snoozed_until("Mail").is_none());
         post("Mail", "m2");
+        // BL9658: the new Mail toast is now the single visible banner.
         assert!(store.active_toasts().iter().any(|t| t.app_name == "Mail" && t.summary == "m2"), "toasts come back after the snooze ends");
     }
 

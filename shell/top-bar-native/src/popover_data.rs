@@ -1286,7 +1286,8 @@ pub const SESSION_ACTIONS: SessionActions = SessionActions {
         sa("Lock", "lock", false, false, crate::state::HubConfirmAction::Lock),
         sa("Switch User", "users", false, false, crate::state::HubConfirmAction::SwitchUser),
         // BL4398: session actions live only in the user menu; none are flagged for the power menu.
-        sa("Suspend", "moon", false, false, crate::state::HubConfirmAction::Suspend),
+        // BL9824 (power-action-labels): "Sleep", the word macOS and the search row use (was "Suspend")
+        sa("Sleep", "moon", false, false, crate::state::HubConfirmAction::Suspend),
         sa("Log Out", "log-out", false, false, crate::state::HubConfirmAction::LogOut),
         // BL4398: Restart is neutral (not danger); only Shut Down uses the danger colour.
         sa("Restart", "refresh-cw", false, false, crate::state::HubConfirmAction::Restart),
@@ -1358,8 +1359,49 @@ pub const USER_CARD_INSET: f32 = 6.0;
 /// (look-and-feel §6 space.2). With `other` other signed-in accounts listed (BL4956), their rows
 /// and one more section band come between the card and the actions.
 pub fn user_first_row_with(other: usize) -> f32 {
+    user_system_first_row_with(other) + SYSTEM_BLOCK_H
+}
+
+/// BL9815 (design review 14 Dec 6:46 PM, the Apple menu): the system menu's first group, above the session actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemItem {
+    /// Settings > About
+    About,
+    /// Settings, its main page
+    Settings,
+    /// the Store app
+    Store,
+    /// System Monitor's app list, where a stuck app is ended (no Force Quit window of its own yet)
+    ForceQuit,
+}
+
+/// The system group's rows: label, icon, item.
+pub const SYSTEM_ITEMS: [(&str, &str, SystemItem); 4] = [
+    ("About This Computer", "laptop", SystemItem::About),
+    ("System Settings…", "settings", SystemItem::Settings),
+    ("App Store…", "shopping-bag", SystemItem::Store),
+    ("Force Quit…", "x-circle", SystemItem::ForceQuit),
+];
+
+/// The system group's height down to the session rows: its rows on the action pitch plus a group gap.
+pub const SYSTEM_BLOCK_H: f32 = SYSTEM_ITEMS.len() as f32 * USER_ACTION_ROW_PITCH + USER_GROUP_GAP;
+
+/// Y of the system group's first row: under the account card (and the other accounts' rows, when listed).
+pub fn user_system_first_row_with(other: usize) -> f32 {
     PAD + USER_CARD_H + 12.0 // BL9159: 12 px clear gutter per card-glass §2.1
         + if other > 0 { other as f32 * crate::status_menu::LIST_ROW_PITCH + SECTION_GAP } else { 0.0 }
+}
+
+/// The system group's rows.
+pub fn user_system_rows_with(other: usize) -> Vec<Row> {
+    let first = user_system_first_row_with(other);
+    (0..SYSTEM_ITEMS.len()).map(|i| Row { top: first + i as f32 * USER_ACTION_ROW_PITCH, h: USER_ACTION_ROW_H }).collect()
+}
+
+/// The system row under (x, y), popup-local.
+pub fn user_system_hit_with(width: f32, x: f32, y: f32, other: usize) -> Option<SystemItem> {
+    if x < PAD || x >= width - PAD { return None; }
+    row_at(&user_system_rows_with(other), y).map(|i| SYSTEM_ITEMS[i].2)
 }
 
 /// BL4956: Y where the first other-session row starts, under the account card.
@@ -1490,6 +1532,10 @@ pub struct PopupContent {
     pub app_menu_size: Option<(f32, f32)>,
     /// BL4956: the OTHER signed-in accounts listed in the user menu (sizes the popover, draws their rows).
     pub user_other: usize,
+    /// BL9618: inline error shown under the Date & Time settings link when
+    /// activation fails. None means no error; Some(message) renders a 13 px
+    /// line below the link capsule until the next interaction clears it.
+    pub cal_settings_error: Option<String>,
 }
 
 /// The Wi-Fi popover's state, from the hardware and the radio.
@@ -1537,7 +1583,12 @@ pub const WIFI_LINK_H: f32 = 36.0;
 /// draw.rs which starts capsules at PAD + TOGGLE_ROW_H and adds SECTION_GAP after them.
 pub fn wifi_capsule_offset(net_status: &sankasi_network::presence::NetworkStatus) -> f32 {
     use sankasi_network::presence::Presence;
-    let capsule_h = 28.0_f32;
+    // BL5609 (VERIFY FAIL loop #35): the capsules are 36 px since BL5289 and the
+    // diagnostic block below them totals 8 + 28 + 4 = 40 px in the draw path
+    // (draw_wifi_state_capsules' return). The offset used 28 / 20, so with a
+    // failing stage present the layout height came up 12 px short and the
+    // "Network settings" row clipped at the popover bottom.
+    let capsule_h = 36.0_f32;
     let has_diag = !matches!(net_status.presence, Presence::Online);
     PAD + crate::status_menu::TOGGLE_ROW_H + capsule_h + if has_diag { WIFI_DIAG_ROW_H } else { 4.0 } + SECTION_GAP
 }
@@ -1906,7 +1957,11 @@ pub const CAL_DATE_LINE_H: f32 = 0.0; // BL9341: 0 (BL5605 had 8): no date line 
 /// BL5150: height of the analog clock + digital time header (no date line).
 /// The 56px clock diameter + padding fits in 56px; the date line is drawn in
 /// its own row below (CAL_DATE_ROW_H) to prevent overlap with the grid.
-pub const CAL_ANALOG_HEADER_H: f32 = 32.0; // BL5605: tightened from 40 to 32 px so the time header, date row and grid are less crowded near the top
+pub const CAL_ANALOG_HEADER_H: f32 = 26.0; // BL5605: tightened from 32 to 26 px (matches the 26 px line-height of the time text) so the time header, date row and grid share a tighter vertical rhythm near the top
+/// BL5605: gap between the nav row and the analog clock header. Tightened from
+/// 4.0 to 2.0 px so the top zone is less crowded; the header itself already
+/// provides adequate visual separation from the nav controls above.
+pub const CAL_NAV_HEADER_GAP: f32 = 2.0;
 /// BL5150: dedicated row for the full-date line between the analog clock header
 /// and the weekday labels. Previously the date was drawn inside the header,
 /// causing it to bleed across the grid rows.
@@ -2000,7 +2055,7 @@ pub fn cal_cell_rect(w: f32, index: usize) -> (f32, f32, f32, f32) {
     (cal_col_x(w, index % 7),
         // BL5150: CAL_DATE_ROW_H sits between the analog header and weekday labels;
         // day cells start below both, so the grid never overlaps either.
-        PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + (index / 7) as f32 * CAL_ROW_H,
+        PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + (index / 7) as f32 * CAL_ROW_H,
         CAL_ROW_H, CAL_ROW_H)
 }
 
@@ -2084,14 +2139,23 @@ fn calendar_content_end(c: &PopupContent) -> f32 {
     // BL5150: the analog clock header sits between the nav row and weekday labels;
     // the content end must account for it to prevent overlap with the grid.
     // BL5150: CAL_DATE_ROW_H between analog header and weekday labels.
-    let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+    let mut y = PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
     // BL9156: quick-event creation row (8 px gutter + 36 px capsule) always
     // present below the calendar grid so the region is never a dead grey slab.
     y += CAL_QUICK_EVENT_GUTTER + CAL_QUICK_EVENT_ROW_H;
     // BL5431: tighter 8 px gutters between calendar glass groups (clock / events)
     // instead of the generic 12 px SECTION_GAP.
     if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
-    y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+    // BL5605: when there are no events and the Open Calendar action shows, the
+    // painting path draws section_label (20 px) + secondary_text (22 px) = 42 px
+    // for the dated empty-state message, NOT the generic events section height.
+    // Using max(1) here reserved only 22 px, causing the Open Calendar button
+    // to overlap the empty-state text. Match the actual painted height.
+    if c.cal_events == 0 && c.cal_action {
+        y += CALENDAR_SECTION_GAP + 20.0 + 22.0; // section_label + secondary_text
+    } else {
+        y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+    }
     y
 }
 
@@ -2102,11 +2166,14 @@ pub fn calendar_action_rect(c: &PopupContent, w: f32) -> Option<(f32, f32, f32, 
 }
 
 pub fn calendar_height(c: &PopupContent) -> u32 {
+    // BL9618: reserve space for the 13 px inline error line (plus 4 px
+    // gutter) below the Date & Time settings link when activation failed.
+    let err_extra: f32 = if c.cal_settings_error.is_some() { 13.0 + 4.0 } else { 0.0 };
     if c.cal_action && c.cal_events == 0 {
         // BL4932: the Date & Time settings… link sits under the Open Calendar action here too:
         // the popover must not end right after the action or the click misses the link.
         let link = calendar_link(c);
-        return (link.top + link.h + PAD).ceil() as u32;
+        return (link.top + link.h + err_extra + PAD).ceil() as u32;
     }
     let weeks = CAL_GRID_WEEKS;
     // (BL4021: the block below the date line starts CAL_DATE_LINE_H under it, as calendar_rhythm paints it; the popover kept the 32 px ROW_H and was 12 px
@@ -2116,7 +2183,7 @@ pub fn calendar_height(c: &PopupContent) -> u32 {
     let _ = weeks;
     // BL4932: a Date & Time settings… link under every calendar state (after the Open Calendar action when it shows).
     let link = calendar_link(c);
-    (link.top + link.h + PAD).ceil() as u32
+    (link.top + link.h + err_extra + PAD).ceil() as u32
 }
 
 /// BL4932: the Date & Time settings… link of the calendar popover, popup-local: under the content block,
@@ -2127,7 +2194,7 @@ pub fn calendar_link(c: &PopupContent) -> Row {
     } else {
         let weeks = CAL_GRID_WEEKS;
         // BL5150: analog clock header + date row + weekday labels + grid.
-        let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+        let mut y = PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
         // BL9156: quick-event creation row (8 px gutter + 36 px capsule).
         y += CAL_QUICK_EVENT_GUTTER + CAL_QUICK_EVENT_ROW_H;
         // BL5431: tighter 8 px gutters between calendar glass groups.
@@ -2163,7 +2230,8 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
                 crate::search_all::SEARCH_W,
                 (crate::launcher_grid::GRID_Y + list + crate::launcher_grid::PAD).min(kind.height() as f32).ceil() as u32,
             ),
-            None => (kind.width(), crate::launcher_grid::content_height(c.launcher_items, c.launcher_recents, kind.height() as f32) as u32),
+            // BL9855: the power row under the grid
+            None => (kind.width(), (crate::launcher_grid::content_height(c.launcher_items, c.launcher_recents, kind.height() as f32) + crate::launcher_grid::POWER_ROW_H) as u32),
         },
         PopupKind::VolumeMenu => (kind.width(), volume_height(c)),
         PopupKind::UserMenu => (kind.width(), user_height_with(c.user_other)),
@@ -2498,7 +2566,7 @@ mod tests {
     #[test]
     fn a12_user_popover_has_the_full_session_list() {
         let labels: Vec<&str> = USER_ACTIONS.iter().map(|a| a.label).collect();
-        assert_eq!(labels, ["Lock", "Switch User", "Suspend", "Log Out", "Restart", "Shut Down"]);
+        assert_eq!(labels, ["Lock", "Switch User", "Sleep", "Log Out", "Restart", "Shut Down"]);
         let mut words: Vec<&str> = USER_ACTIONS.iter().map(|a| a.action.word()).collect();
         words.sort();
         words.dedup();
@@ -3940,5 +4008,36 @@ mod bl9347_tests {
             src.contains("i == 5") && src.contains("theme.danger"),
             "BL9347: user_menu draw loop must render a danger divider before index 5 (Shut Down)"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl5609_tests {
+    use super::*;
+
+    /// BL5609 (VERIFY FAIL loop #35): the popup height must cover the draw
+    /// path's real capsule geometry — 36 px capsules (BL5289) plus the
+    /// 8 + 28 + 4 px diagnostic module when a stage fails — so the
+    /// "Network settings" row is not clipped at the popover bottom.
+    #[test]
+    fn bl5609_capsule_offset_matches_draw_path_geometry() {
+        use sankasi_network::presence::{NetworkStatus, Presence};
+        // Failing stage: diagnostics render in the draw path.
+        let ns = NetworkStatus { presence: Presence::NoInternet, ..Default::default() };
+        let off = wifi_capsule_offset_for(&ns, true, true);
+        // Draw path: PAD + TOGGLE_ROW_H + the wired heading sub row (28 px
+        // BL9561 details) + 36 px capsule + the diagnostic block + SECTION_GAP.
+        let expected = PAD + crate::status_menu::TOGGLE_ROW_H
+            + wifi_heading_sub_h(true, true)
+            + 36.0 + WIFI_DIAG_ROW_H + SECTION_GAP;
+        assert!((off - expected).abs() < 0.5,
+            "BL5609: capsule offset {off} must match the draw path's {expected}");
+        // The layout must then fit the link row fully inside the height:
+        // at min content (no networks) the settings link plus 12 px
+        // clearance must not exceed the reported height.
+        let lay = wifi_layout_recovery(WifiState::NoAdapterWired, 0, 0, false, false, off);
+        let link_bottom = lay.link.top + lay.link.h;
+        assert!(link_bottom + 12.0 <= lay.height as f32,
+            "BL5609: settings link bottom {link_bottom} + 12 px clearance must fit in height {}", lay.height);
     }
 }

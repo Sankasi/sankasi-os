@@ -42,8 +42,8 @@ fn bl2572_the_warning_sits_immediately_left_of_the_bell_with_a_4_px_gap_and_take
 fn bl2572_a_narrow_bar_keeps_the_icon_alone_and_a_short_statement_ends_with_an_ellipsis_after_reduced() {
     let narrow = layout(520.0, true);
     if let Some((_, w)) = find(&narrow, &|e| matches!(e, Element::GpuWarning(_))) {
-        // BL4395: 32 px hit target replaced the prior 28 px slot.
-        assert_eq!(w, 32.0, "the icon only");
+        // BL9772: the collapsed warning keeps the island's uniform 28 px tray slot.
+        assert_eq!(w, crate::bar::BAR_TRAY_W, "the icon only");
     }
     assert_eq!(gpu_statement_fit(900.0, &measure), GPU_STATEMENT, "room: all of it");
     let cut = gpu_statement_fit(400.0, &measure);

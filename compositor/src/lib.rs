@@ -87,6 +87,9 @@ pub mod hang;
 pub mod icon_theme;
 pub mod ipc_channel;
 pub mod input;
+pub mod trackpad_gestures;
+pub mod touchpad_raw;
+mod kinetic_scroll;
 pub mod vt;
 #[cfg(feature = "wayland")]
 pub mod input_method_protocol;
@@ -104,6 +107,8 @@ pub mod motion_protocol;
 pub mod sheaf_transition;
 pub mod transition_protocol;
 pub mod occlusion;
+pub(crate) mod bar_watchdog;
+pub(crate) mod airplane_key;
 #[cfg(test)]
 mod frame_bench_tests;
 pub mod offscreen_frame;

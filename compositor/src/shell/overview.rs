@@ -1671,10 +1671,20 @@ fn text_width(text: &str, px: f32) -> f32 {
 
 /// BL9308: measure text width with a specific font (e.g. semibold) so caption
 /// centering matches the rendered glyph advances.
+/// BL9791: fallback runs measure their shaped HarfBuzz advances — the same runs
+/// draw_aa_text paints, so a Tamil/CJK/Arabic title's box matches its ink.
 fn text_width_with_font(text: &str, px: f32, font: &impl ab_glyph::Font) -> f32 {
     use ab_glyph::{Font, ScaleFont};
     let sf = font.as_scaled(px);
-    text.chars().map(|c| sf.h_advance(font.glyph_id(c))).sum()
+    let mut w = 0.0;
+    for (run, fb) in crate::shell::text_fallback_runs(font, text) {
+        match fb {
+            None => w += run.chars().map(|c| sf.h_advance(font.glyph_id(c))).sum::<f32>(),
+            Some(fb) => w += sankasi_toolkit::text::fallback::shape_run(fb.data(), &run, px)
+                .iter().map(|g| g.x_advance).sum::<f32>(),
+        }
+    }
+    w
 }
 
 #[cfg(test)]
@@ -4109,5 +4119,49 @@ mod screen_owner_overview_per_window_scale_tests {
             "grid must use per-window scaling function");
         assert!(grid_body.contains("total_area_for"),
             "grid must maximise total preview area, not global minimum scale");
+    }
+
+    /// BL9791 (owner/toolkit-font-fallback): the owner's mixed-script window
+    /// title paints every script through the shared fontconfig fallback in the
+    /// compositor's text path (Alt+Tab titles, dialogs, annotations) — Tamil,
+    /// CJK, Arabic, Devanagari and emoji, not tofu boxes.
+    #[test]
+    fn bl9791_mixed_script_title_paints_every_script() {
+        let title = "Viral ஆகும் 中文 العربية हिन्दी 😀";
+        let font = crate::shell::inter_font_weight(400.0);
+        let (w, h) = (900u32, 48u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        super::draw_aa_text_for_tests(&mut pixels, w, h, 0, 4, title, [255, 255, 255, 255], &font, 16.0);
+        let total = super::text_width(title, 16.0);
+        assert!(total > 200.0, "the whole title measured ({total})");
+        // each script segment inks its laid-out band
+        let segments = ["Viral ", "ஆகும் ", "中文 ", "العربية ", "हिन्दी ", "😀"];
+        let mut bounds = vec![0.0f32];
+        let mut acc = String::new();
+        for s in segments {
+            acc.push_str(s);
+            bounds.push(super::text_width(&acc, 16.0));
+        }
+        for i in 0..segments.len() {
+            let (x0, x1) = (bounds[i].max(0.0) as u32, (bounds[i + 1] as u32).min(w));
+            let ink = (0..h)
+                .flat_map(|y| pixels[((y * w + x0) * 4) as usize..((y * w + x1) * 4) as usize].chunks(4))
+                .filter(|p| p[3] > 0)
+                .count();
+            assert!(ink > 10, "segment {:?} drew no ink ({ink} pixels)", segments[i]);
+        }
+    }
+
+    /// BL9791: a pure Tamil title (the owner's screenshot case) paints ink and
+    /// measures wider than the tofu boxes it replaces.
+    #[test]
+    fn bl9791_tamil_title_paints_and_measures() {
+        let font = crate::shell::inter_font_weight(400.0);
+        let (w, h) = (400u32, 40u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        super::draw_aa_text_for_tests(&mut pixels, w, h, 0, 4, "ஆகும்", [255, 255, 255, 255], &font, 16.0);
+        let ink = pixels.chunks(4).filter(|p| p[3] > 0).count();
+        assert!(ink > 50, "the Tamil title drew ink ({ink})");
+        assert!(super::text_width("ஆகும்", 16.0) > 20.0, "the Tamil title has real advances");
     }
 }

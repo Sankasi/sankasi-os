@@ -516,7 +516,10 @@ void main() {
         }
         float inside = clamp(0.5 - sd, 0.0, 1.0);
         float band = inside * clamp(sd + 1.5, 0.0, 1.0);
-        float ra = band * u_rim * cov;
+        // BL5286 (loop #41: "the faint rectangular perimeter outside the rounded panel should disappear"): a layer surface reaches
+        // this pass with no corner radius (u_corner 0), so the band ran round the buffer's RECTANGLE and was added over the clear
+        // corners outside the client's rounded panel. The rim lives only where the client has coverage (cov_a, as the forced frost).
+        float ra = band * u_rim * cov * cov_a;
         rgb = rgb + vec3(ra) * (1.0 - oa);
         oa = oa + ra * (1.0 - oa);
     }
@@ -882,6 +885,19 @@ struct Tex {
     tex: glow::Texture,
     size: (u32, u32),
 }
+
+/// BL9803: a layer drawn this frame has no texture (evicted while a cache still says it is uploaded). Typed so the backend
+/// can tell it from a GPU failure: the caches are dropped and the frame drawn again on the GPU, never a CPU fallback for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingLayer(pub u64);
+
+impl std::fmt::Display for MissingLayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no texture for layer {:#x}", self.0)
+    }
+}
+
+impl std::error::Error for MissingLayer {}
 
 /// The overlay to blend: where (frame pixels), and whether it frosts over `blur` (frame pixels of the blurred image).
 #[derive(Debug, Clone, Copy)]
@@ -1377,6 +1393,35 @@ impl Scene {
 
     /// BL2106: give layer `id`'s texture its mip chain (the layer must be uploaded): a preview drawn smaller than the window then
     /// samples the averaged level, as the CPU's area filter does. Call after each upload of a snapshot that is drawn reduced.
+    /// BL9807: draw the premultiplied texture `tex` over `place` (pixels of layer `id`'s own texture), replacing what is there
+    /// but only inside `part`, then make the layer's mip chain again: a thumbnail's content refreshed on the GPU, with no
+    /// read back to the CPU and no upload. Leaves no framebuffer bound.
+    pub fn draw_into_layer(&mut self, gl: &glow::Context, id: u64, tex: glow::Texture, place: Rect, part: Rect) -> Result<()> {
+        let (target, (w, h)) = match self.layer_tex.get(&id) {
+            Some(t) => (t.tex, t.size),
+            None => return Err(anyhow::Error::new(MissingLayer(id))),
+        };
+        let complete = unsafe {
+            let fb = gl.create_framebuffer().map_err(|e| anyhow!(e))?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(target), 0);
+            let complete = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            if complete {
+                gl.viewport(0, 0, w as i32, h as i32);
+                gl.disable(glow::SCISSOR_TEST);
+                self.draw_texture_part(gl, tex, place, part, Blend::Opaque, (w, h))?;
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(fb);
+            complete
+        };
+        if !complete {
+            return Err(anyhow!("layer {id:#x} cannot be drawn into"));
+        }
+        self.mipmap_layer(gl, id);
+        Ok(())
+    }
+
     pub fn mipmap_layer(&mut self, gl: &glow::Context, id: u64) {
         let Some(t) = self.layer_tex.get(&id) else { return };
         unsafe {
@@ -1756,7 +1801,7 @@ impl Scene {
 
     /// BL2596: layer `id` (a premultiplied image) at `rect`, at `opacity` of its strength, over the frame.
     pub fn draw_layer_faded(&mut self, gl: &glow::Context, id: u64, rect: Rect, opacity: f32, size: (u32, u32)) -> Result<()> {
-        let tex = self.layer_tex.get(&id).ok_or_else(|| anyhow!("no texture for layer {id:#x}"))?.tex;
+        let tex = self.layer_tex.get(&id).ok_or_else(|| anyhow::Error::new(MissingLayer(id)))?.tex;
         self.draw_faded(gl, tex, rect, rect, opacity, size)
     }
 
@@ -1774,7 +1819,7 @@ impl Scene {
         let tex = self
             .layer_tex
             .get(&id)
-            .ok_or_else(|| anyhow!("no texture for layer {id:#x}"))?
+            .ok_or_else(|| anyhow::Error::new(MissingLayer(id)))?
             .tex;
         self.draw_texture_part(gl, tex, place, part, blend, size)
     }
@@ -1788,7 +1833,7 @@ impl Scene {
         let tex = self
             .layer_tex
             .get(&id)
-            .ok_or_else(|| anyhow!("no texture for layer {id:#x}"))?
+            .ok_or_else(|| anyhow::Error::new(MissingLayer(id)))?
             .tex;
         let (fb, _, _) = self.direct.ok_or_else(|| anyhow!("no frame being built"))?;
         unsafe {
@@ -1838,7 +1883,7 @@ impl Scene {
         let tex = self
             .layer_tex
             .get(&id)
-            .ok_or_else(|| anyhow!("no texture for layer {id:#x}"))?
+            .ok_or_else(|| anyhow::Error::new(MissingLayer(id)))?
             .tex;
         self.draw_texture(gl, tex, rect, blend, size)
     }
@@ -1848,7 +1893,7 @@ impl Scene {
         Ok(self
             .layer_tex
             .get(&id)
-            .ok_or_else(|| anyhow!("no texture for layer {id:#x}"))?
+            .ok_or_else(|| anyhow::Error::new(MissingLayer(id)))?
             .tex)
     }
 
@@ -2418,7 +2463,7 @@ impl Scene {
         let tex = self
             .layer_tex
             .get(&id)
-            .ok_or_else(|| anyhow!("no texture for layer {id:#x}"))?
+            .ok_or_else(|| anyhow::Error::new(MissingLayer(id)))?
             .tex;
         let blur = self
             .blurs

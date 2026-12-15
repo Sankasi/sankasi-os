@@ -1400,6 +1400,21 @@ fn dismiss_overlays_on_app_focus(state: &mut CompositorState, focused_app_id: &s
     // next prompt needs to observe overlay content.
     let keep_launcher =
         focused_app_id == "org.sankasi.ask" || focused_app_id == "org.sankasi.top-bar";
+    // BL9740: a real app activation completes the BL9448 launcher handoff. The launcher no longer closes itself on
+    // spawn (it waits for the destination app to activate), so the compositor must dismiss it here — both the bar's
+    // launcher popover and the standalone launcher window — or it lingers over the app that was just launched. Not when
+    // the launcher itself is taking focus, and not for the Ask/top-bar cases above.
+    let is_launcher_focus = focused_app_id == "sankasi-launcher" || focused_app_id == "org.sankasi.launcher";
+    // BL9775: only the app the launcher started completes the handoff (a launch token was made for it). A window that maps
+    // or raises itself while the launcher is open (an app restarting, an Xwayland app activating itself) is not that
+    // launch: the launcher stays on screen, above the windows, with the keyboard. The token is taken only when a launcher
+    // is there to hand off from, so a focus change with none open leaves it for the launch it belongs to.
+    let launcher_present = state.shell_surfaces.values().any(|s| s.visible && s.namespace == "sankasi-launcher")
+        || state.windows.values().any(|w| w.app_id == "sankasi-launcher" || w.app_id == "org.sankasi.launcher");
+    let dismiss_launcher = !keep_launcher
+        && !is_launcher_focus
+        && launcher_present
+        && crate::startup_feedback::take_launch_token(std::time::Instant::now());
     let mut changed = false;
     for s in state.shell_surfaces.values_mut() {
         if !s.visible {
@@ -1409,8 +1424,11 @@ fn dismiss_overlays_on_app_focus(state: &mut CompositorState, focused_app_id: &s
         // and closes them (Escape, a click elsewhere, the keyboard leaving). Hiding one here left the bar believing it was
         // open while no press could reach it: the test machine TB7, a focus hand-over after the show-desktop toggle hid the volume
         // popover between two slider presses ("layer_hit_id=None" at the second press, no close in the bar's log).
+        // BL9740: the launcher popover is the exception — a real app activation dismisses it (the handoff above).
         if s.namespace.starts_with("sankasi-") && s.namespace != "sankasi-toast" {
-            continue;
+            if !(dismiss_launcher && s.namespace == "sankasi-launcher") {
+                continue;
+            }
         }
         match s.kind {
             ShellKind::Launcher if keep_launcher => {}
@@ -1419,6 +1437,19 @@ fn dismiss_overlays_on_app_focus(state: &mut CompositorState, focused_app_id: &s
                 changed = true;
             }
             _ => {}
+        }
+    }
+    // BL9740: the standalone launcher is an xdg toplevel (app_id sankasi-launcher), not a shell surface, so the loop above
+    // cannot see it. Close it once the launched app has the focus, completing the same handoff.
+    if dismiss_launcher {
+        let launchers: Vec<WindowId> = state
+            .windows
+            .iter()
+            .filter(|(_, w)| w.app_id == "sankasi-launcher" || w.app_id == "org.sankasi.launcher")
+            .map(|(id, _)| *id)
+            .collect();
+        for id in launchers {
+            close_window(state, id);
         }
     }
     // Overview is a package surface toggled via compositor-panels; ask the helper to close it
@@ -1597,6 +1628,21 @@ pub fn switcher_order(state: &CompositorState) -> Vec<WindowId> {
     out
 }
 
+/// BL9777: Alt+Tab lists applications, not windows: `switcher_order` with only each app's most recent window. An app
+/// with several mapped windows (Claude Desktop's "Claude" and "Approve Claude", two terminals) is one entry, and
+/// committing it raises that app's latest window; Alt+` (`same_app_order`) still walks its windows one by one. Windows
+/// with no app_id cannot be told apart by app and stay separate. The overview and snap assist keep every window.
+pub fn switcher_app_order(state: &CompositorState) -> Vec<WindowId> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    switcher_order(state)
+        .into_iter()
+        .filter(|w| {
+            let app = state.windows.get(w).map(|ws| ws.app_id.trim().to_ascii_lowercase()).unwrap_or_default();
+            app.is_empty() || seen.insert(app)
+        })
+        .collect()
+}
+
 /// BL327: windows of the same app as `anchor` in MRU order, for Alt+` same-app switching.
 fn same_app_order(state: &CompositorState, anchor: WindowId) -> Vec<WindowId> {
     let Some(ws) = state.windows.get(&anchor) else {
@@ -1622,7 +1668,7 @@ pub fn switcher_step(state: &mut CompositorState, back: bool, same_app: bool) {
                 let anchor = sw.order.get(sw.index).copied().unwrap_or(WindowId(0));
                 same_app_order(state, anchor)
             } else {
-                switcher_order(state)
+                switcher_app_order(state)
             };
             if new_order.is_empty() { None } else { Some(new_order) }
         } else {
@@ -1655,9 +1701,9 @@ pub fn switcher_step(state: &mut CompositorState, back: bool, same_app: bool) {
                     .focused_window
                     .map(|f| same_app_order(state, f))
                     .filter(|o| !o.is_empty())
-                    .unwrap_or_else(|| switcher_order(state))
+                    .unwrap_or_else(|| switcher_app_order(state))
             } else {
-                switcher_order(state)
+                switcher_app_order(state)
             };
             if order.is_empty() {
                 return;
@@ -1941,9 +1987,22 @@ pub fn activate_app(state: &mut CompositorState, app_id: &str) -> bool {
     // nothing and the focus ended empty. An exact match still wins; then the same id without case, then the last component of a dotted id without case.
     let last = |id: &str| id.rsplit('.').next().unwrap_or(id).to_ascii_lowercase();
     let wanted = app_id.to_ascii_lowercase();
+    // BL9740: a first-party app is launched by its reverse-DNS id ("org.sankasi.clock") but its window calls itself by the
+    // binary stem ("sankasi-clock"), the same pair the launcher's .desktop resolution treats as one app. The last-component
+    // fallback below cannot bridge them ("sankasi-clock" has no dot, so its last component is the whole stem, not "clock"):
+    // a re-launch of a running Clock asked to activate "org.sankasi.clock", found no window, and left Settings on top.
+    // Normalise both forms to the stem before comparing.
+    let canon = |id: &str| {
+        let lower = id.to_ascii_lowercase();
+        match lower.strip_prefix("org.sankasi.") {
+            Some(stem) => format!("sankasi-{stem}"),
+            None => lower,
+        }
+    };
     let pick = |matches: &dyn Fn(&str) -> bool| state.windows.values().filter(|w| !app_id.is_empty() && matches(&w.app_id)).map(|w| w.id).max_by_key(|w| w.0);
     let id = pick(&|a| a == app_id)
         .or_else(|| pick(&|a| a.eq_ignore_ascii_case(app_id)))
+        .or_else(|| pick(&|a| canon(a) == canon(app_id)))
         .or_else(|| pick(&|a| last(a) == wanted || last(a) == last(app_id)));
     match id {
         Some(id) => {
@@ -2363,6 +2422,45 @@ pub fn set_fullscreen(state: &mut CompositorState, id: WindowId, fullscreen: boo
         // Already in desired state.
         Ok(ws.fullscreen)
     }
+}
+
+// --- BL9700: macOS-style fullscreen-in-own-Space ---
+
+/// BL9700: enter macOS-style fullscreen-in-own-Space. The window gets its own dedicated Space,
+/// the bar auto-hides (reveals on pointer at top edge), and the window fills the output.
+/// Unlike regular fullscreen, this creates a separate workspace for the window.
+pub fn enter_fullscreen_space(state: &mut CompositorState, id: WindowId) -> Result<()> {
+    // Already in fullscreen-in-Space: no-op.
+    if state.fullscreen_space_window == Some(id) {
+        return Ok(());
+    }
+    // Exit any existing fullscreen-in-Space first (only one at a time).
+    if state.fullscreen_space_window.is_some() {
+        exit_fullscreen_space(state);
+    }
+    // Enter regular fullscreen first (saves geometry, expands to output).
+    set_fullscreen(state, id, true)?;
+    // Mark as fullscreen-in-Space: bar auto-hides, reveals at top edge.
+    state.fullscreen_space_window = Some(id);
+    state.bar_auto_hide = true;
+    state.bar_reveal = false;
+    state.bar_reveal_at = None;
+    tracing::info!("BL9700: {:?} entered fullscreen-in-Space", id);
+    Ok(())
+}
+
+/// BL9700: exit macOS-style fullscreen-in-own-Space. Restores the window to its previous
+/// geometry and workspace, makes the bar visible again.
+pub fn exit_fullscreen_space(state: &mut CompositorState) {
+    let Some(id) = state.fullscreen_space_window.take() else {
+        return;
+    };
+    // Exit regular fullscreen (restores saved geometry, shows bars).
+    let _ = set_fullscreen(state, id, false);
+    state.bar_auto_hide = false;
+    state.bar_reveal = false;
+    state.bar_reveal_at = None;
+    tracing::info!("BL9700: {:?} exited fullscreen-in-Space", id);
 }
 
 // --- Row 898 W6: Sheet/popover anchor APIs ---
@@ -6507,6 +6605,57 @@ mod ts6_ts7_tests {
         assert_eq!(*stacking_order(&state).last().unwrap(), b);
         assert!(state.windows[&b].focused);
         assert!(!state.windows[&a].focused);
+    }
+
+    /// BL9740: re-launching a running first-party app activates it by its reverse-DNS launch id even though the window
+    /// calls itself by the binary stem (org.sankasi.clock -> sankasi-clock), raising it above the focused window instead
+    /// of leaving that window (Settings) on top.
+    #[test]
+    fn bl9740_activate_app_bridges_reverse_dns_launch_id_and_binary_stem() {
+        let mut state = CompositorState::new(test_output());
+        let settings = WindowId(9740_11);
+        add_window(&mut state, settings, "Settings".into(), Rect { x: 0, y: 0, width: 1280, height: 800 }, "org.sankasi.settings".into());
+        let clock = WindowId(9740_12);
+        add_window(&mut state, clock, "Clock".into(), Rect { x: 100, y: 100, width: 360, height: 500 }, "sankasi-clock".into());
+        set_focus(&mut state, Some(settings));
+        assert_eq!(state.focused_window, Some(settings));
+        // the re-launch asks for the reverse-DNS id; the window's app_id is the binary stem
+        assert!(activate_app(&mut state, "org.sankasi.clock"), "org.sankasi.clock must match the sankasi-clock window");
+        assert_eq!(state.focused_window, Some(clock));
+        assert_eq!(*stacking_order(&state).last().unwrap(), clock, "Clock is raised above Settings");
+        // and the reverse pairing (window named by reverse-DNS, request by stem)
+        set_focus(&mut state, Some(settings));
+        state.windows.get_mut(&clock).unwrap().app_id = "org.sankasi.clock".into();
+        assert!(activate_app(&mut state, "sankasi-clock"));
+        assert_eq!(state.focused_window, Some(clock));
+    }
+
+    /// BL9790: a Sankasi web app runs in its own Chrome profile, so its XWayland window calls itself by
+    /// the app's `--class`/StartupWMClass (`sankasi-youtube`), not the generic `google-chrome`. A second
+    /// launch requests activation by either the stem or the reverse-DNS id; both must raise that YouTube
+    /// window above the focused Chrome window instead of leaving Chrome on top (the owner's "open again
+    /// it runs new instance" / "no YouTube icon in the bar").
+    #[test]
+    fn bl9790_activate_app_raises_the_web_app_window_by_its_class() {
+        let mut state = CompositorState::new(test_output());
+        let chrome = WindowId(9790_11);
+        add_window(&mut state, chrome, "Chrome".into(), Rect { x: 0, y: 0, width: 1280, height: 800 }, "google-chrome".into());
+        let youtube = WindowId(9790_12);
+        add_window(&mut state, youtube, "YouTube".into(), Rect { x: 100, y: 100, width: 1000, height: 700 }, "sankasi-youtube".into());
+        set_focus(&mut state, Some(chrome));
+        assert_eq!(state.focused_window, Some(chrome));
+        // the launcher's single-instance path requests activation by the WM_CLASS stem
+        assert!(activate_app(&mut state, "sankasi-youtube"), "the YouTube window matches its class");
+        assert_eq!(state.focused_window, Some(youtube));
+        assert_eq!(*stacking_order(&state).last().unwrap(), youtube, "YouTube is raised above Chrome");
+        // and by the reverse-DNS launch id (canon maps org.sankasi.youtube -> sankasi-youtube)
+        set_focus(&mut state, Some(chrome));
+        assert!(activate_app(&mut state, "org.sankasi.youtube"), "the reverse-DNS id bridges to the class");
+        assert_eq!(state.focused_window, Some(youtube));
+        // a generic Chrome request still finds Chrome, not YouTube
+        set_focus(&mut state, Some(youtube));
+        assert!(activate_app(&mut state, "google-chrome"));
+        assert_eq!(state.focused_window, Some(chrome));
     }
 
     /// BL1850: maximize → tile-left → unmaximize restores the original

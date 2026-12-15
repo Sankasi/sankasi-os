@@ -49,7 +49,7 @@ Popover perimeter: edge alpha 0.12 dark, inner catch-light 0.035 dark (`look-and
 | Default size | 960 × 720 px | Fits month view with sidebar |
 | Min size | 800 × 600 px | Below this, hide sidebar |
 | Background | `surface` token (opaque pane) | `look-and-feel.md` §8 e0 |
-| Sidebar width | 240 px | Left panel for mini-cal + calendar list |
+| Sidebar width | 280 px (BL9752, was 240) | Left panel for mini-cal + calendar list; 8 px card margins/padding, 32 px mini cells, callout dates/names, body week numbers, title3 headings |
 | Sidebar divider | 1 px `divider` vertical line | `look-and-feel.md` §6 |
 | Toolbar height | 44 px | Below title bar; contains view switcher + nav |
 | View switcher | 3 segmented tabs (Month / Week / Day), each 80 × 32 px, `md` radius, `selected` fill on active | `look-and-feel.md` §4 persistent selection |

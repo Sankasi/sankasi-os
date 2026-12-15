@@ -134,7 +134,9 @@ fn hit(z: &Zone, now: DateTime<Utc>) -> Hit {
     let tz: Tz = z.id.parse().unwrap_or(Tz::UTC);
     let t = now.with_timezone(&tz);
     let off = offset_secs(tz, now);
-    Hit { zone: z.clone(), time: format!("{:02}:{:02}", t.hour(), t.minute()), offset: offset_text(off), offset_secs: off }
+    // BL9679: use shared 12/24-hour formatter so time zone picker results
+    // respect the user's clock_format_24h preference instead of always 24-hour.
+    Hit { zone: z.clone(), time: sankasi_ui::time_format::format_time_from_parts(t.hour(), t.minute()), offset: offset_text(off), offset_secs: off }
 }
 
 /// "+9", "-5", "+05:30", "utc+9", "gmt-3": an offset in seconds, when the query is one.

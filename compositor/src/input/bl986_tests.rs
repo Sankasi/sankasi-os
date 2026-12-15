@@ -23,7 +23,8 @@ fn desk() -> CompositorState {
                 width: 300,
                 height: 220,
             },
-            "bl986".into(),
+            // BL9777: Alt+Tab lists apps; three apps so the switcher has three entries
+            format!("bl986.app{id}"),
         );
     }
     for id in [3, 2, 1] {

@@ -22,6 +22,13 @@ mod bl5222_tests;
 mod bl5292_tests;
 #[cfg(test)]
 mod bl5292b_tests;
+#[cfg(test)]
+mod bl5292_strip_ink_tests;
+#[cfg(test)]
+mod bl9736_text_contrast_tests;
+mod bl9765_text_contrast_tests;
+#[cfg(test)]
+mod bl9735_tests;
 
 mod a11y;
 mod blocks;
@@ -129,9 +136,14 @@ fn main() {
         let store = crate::config::ProfileStore::load();
         store.active().apply_to(&mut config);
     }
-    // Live theme: re-reads ~/.config/sankasi/look each frame so Terminal
-    // switches between light/dark without restart when desktop.json changes.
-    let mut theme = sankasi_ui::theme::current_theme();
+    // Live theme: Terminal switches between light/dark without restart when the look or desktop.json changes.
+    // BL9810: read again only when those files change (ThemeWatch); re-reading them on every redraw (the cursor blink's
+    // fade frames) opened desktop.json dozens of times a second while idle.
+    let mut theme_watch = sankasi_ui::theme::ThemeWatch::new();
+    let mut theme = theme_watch.current().0.clone();
+    // BL9810: the ANSI palette is resolved again only when what it comes from changes (theme, palette name, profiles file)
+    let mut palette_from: Option<(String, Option<std::time::SystemTime>)> = None;
+    let mut palette_colors: [sankasi_ui::theme::Rgb; 16] = [[0, 0, 0]; 16];
 
     // BL4915: a floor on the window's size, advertised before the first commit so a
     // compositor (a VM's, say, or a tiny saved frame) cannot configure the terminal
@@ -983,6 +995,26 @@ fn main() {
                             continue;
                         }
                     }
+                    // BL9613 (astra58/terminal-exited-session-recovery): click
+                    // on the "Session ended · Restart" capsule restarts the
+                    // shell in place, retaining scrollback output.
+                    if *pressed && *button == 0x110 && tabs.active().is_some_and(|t| t.shell_ended) {
+                        let (bw, bh) = renderer.size();
+                        let capsule_h: i32 = 28;
+                        let label = "Session ended \u{00B7} Restart";
+                        let text_w = font.measure(label).ceil() as i32;
+                        let pad_x: i32 = 24;
+                        let capsule_w = text_w + pad_x * 2;
+                        let cx = (bw as i32 - capsule_w) / 2;
+                        let cy = (bh as i32 - capsule_h) / 2;
+                        if pointer_pos.0 >= cx as f64 && pointer_pos.0 < (cx + capsule_w) as f64
+                            && pointer_pos.1 >= cy as f64 && pointer_pos.1 < (cy + capsule_h) as f64
+                        {
+                            tabs.restart_active_shell(&config);
+                            needs_redraw = true;
+                            continue;
+                        }
+                    }
                     // BL2206: a program that asked for the mouse hears the click (Shift keeps the terminal's own selection)
                     if pointer_pos.1 >= crate::tabs::grid_top() as f64 && !prefs.open && !cmd_palette.open
                         && tabs.active().is_some_and(|t| t.state.context_menu_pos.is_none())
@@ -1173,8 +1205,18 @@ fn main() {
                     }
                     let owned = cmd_palette.open || prefs.open || control_focus.fm.focused_id().is_some() || tabs.active_tab_mut().state.search_active
                         || tabs.active().is_some_and(|t| t.state.osc52_prompting());
-                    if !owned && tabs.type_text_to_focused_pane(text) {
+                    if owned {
+                        // BL9810: say who kept the text from the shell (a stale owner here is "cannot type")
+                        let search = tabs.active_tab_mut().state.search_active;
+                        let osc52 = tabs.active().is_some_and(|t| t.state.osc52_prompting());
+                        debug::log(format!(
+                            "text {:?} not typed: palette={} prefs={} control={:?} search={} osc52={}",
+                            text, cmd_palette.open, prefs.open, control_focus.fm.focused_id(), search, osc52
+                        ));
+                    } else if tabs.type_text_to_focused_pane(text) {
                         needs_redraw = true;
+                    } else {
+                        debug::log(format!("text {:?} not typed: no focused pane took it", text));
                     }
                 }
                 // BL325: drag-and-drop files → read URI list via deferred receive, paste quoted paths.
@@ -1283,8 +1325,11 @@ fn main() {
         }
 
         if needs_redraw {
-            // Live theme switch: re-read platform look file on every redraw.
-            theme = sankasi_ui::theme::current_theme();
+            // Live theme switch: the platform look, read again when its files change (BL9810).
+            let (watched, theme_reread) = theme_watch.current();
+            if theme_reread {
+                theme = watched.clone();
+            }
             tab_hover.set_reduce_motion(theme.reduce_motion);
             // BL486 + BL203: apply per-tab zoom then text_scale from accessibility settings.
             let base_eff = tabs.active().map(|t| t.effective_font_size(config.font_size)).unwrap_or(config.font_size);
@@ -1293,14 +1338,22 @@ fn main() {
                 font.set_size(scaled_size);
             }
             // BL48/BL2507: resolve ANSI palette from config with optional custom profile colours (live-switchable).
-            let store = crate::config::ProfileStore::load();
-            let palette = colors::resolve_palette_with_custom(
-                &config.color_palette,
-                &theme,
-                store.active().custom_palette.as_ref(),
+            let from = (
+                config.color_palette.clone(),
+                std::fs::metadata(crate::config::profiles_path()).and_then(|m| m.modified()).ok(),
             );
-            // BL705: SGR colour sequences pick from this palette
-            tabs.set_active_palette(palette.colors);
+            if theme_reread || palette_from.as_ref() != Some(&from) {
+                let store = crate::config::ProfileStore::load();
+                let palette = colors::resolve_palette_with_custom(
+                    &config.color_palette,
+                    &theme,
+                    store.active().custom_palette.as_ref(),
+                );
+                palette_colors = palette.colors;
+                palette_from = Some(from);
+            }
+            // BL705: SGR colour sequences pick from this palette (each redraw: the active tab may have changed)
+            tabs.set_active_palette(palette_colors);
             let frame_time = std::time::Instant::now();
             tabs.set_cursor_opacity(cursor_blink.opacity(frame_time, blink_now(&tabs, &config), theme.reduce_motion));
             // BL4416: the whole window is glass (the acrylic lies under the transparent tab strip and body; the toolkit's one glass helper draws the
@@ -1640,6 +1693,14 @@ const STRIP_GLYPH: u32 = 18;
 // checker through (card lum 0.10-0.26) and the prompt (107,203,154) read 3.2:1. 0.66 plus the text shadow and the minimum-contrast ink of
 // `term::glass_ink` hold 4.5:1 on the capture's brightest card patch (bl9036_tests.rs calibrates from the capture); the frost keeps its chroma and the
 // 12 px clear gutters (BL5164) are untouched.
+// BL9696: reduced glass tint density from 0.66→0.64 so the terminal body
+// is slightly more neutral with controlled transparency while staying
+// within the readable density band (0.62–0.70 per bl9036). Text contrast
+// improves primarily via the larger default font (15 px) and wider inset.
+// BL9765 (pc5audit/terminal-text-contrast): raise the wash (0.64→0.66) for a more
+// opaque, neutral backing so commands, output, selections and the cursor keep
+// contrast over saturated wallpaper; still frosted (not an opaque slab), within
+// bl9036/bl5292's band and above bl9018's 40% wallpaper-chroma floor.
 pub(crate) const BACKING_TERMINAL_CANVAS: f32 = 0.66;
 /// BL5292: the tab strip's frost on the glass pass (alpha of the neutral tint): the chrome band, lighter than the canvas wash.
 const BACKING_STRIP_GLASS: f32 = 0.62;
@@ -1678,20 +1739,9 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     if !tabs::strip_buttons_visible(w) {
         return;
     }
-    // BL9432: resolve glyph ink against each control's actual composited fill,
-    // not the window base. The split capsule composites fg at 0.52α over the
-    // strip glass; we pick white or black ink to guarantee ≥4.5:1 against that fill.
-    let fg = theme.token("fg").unwrap_or(theme.fg);
-    let composited_fill = sankasi_toolkit::anim::mix(
-        theme.token("surface").unwrap_or(theme.panel),
-        fg,
-        0.52,
-    );
-    let ink = if sankasi_toolkit::standard::contrast([255, 255, 255], composited_fill) >= 4.5 {
-        [255, 255, 255]
-    } else {
-        [0, 0, 0]
-    };
+    // BL5292 (defect/11-terminal, loop #42): one resolved glyph ink shared by every strip control
+    // (split, plus, search) so the strip reads as consistent construction, not auto-black split glyphs.
+    let ink = crate::titlerow::strip_glyph_ink(theme);
     let hover_fill = theme.token("hover").unwrap_or(theme.hover);
     // BL1713/BL1800: the design team's split glyphs (design/icons/shell, spec docs/design/shell-micro-visuals.md section 5): split-horizontal
     // is the divider across the middle (panes stacked), split-vertical the divider down it (panes side by side)
@@ -1715,27 +1765,18 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         // capsule with no glyph at the strip's far right — the review's "unexplained blank
         // control". Only its hover/tooltip handling stays in this loop.
         let is_new_tab = button == tabs::StripButton::NewTab;
-        // BL5292 (11-terminal, 2026-12-11-1732): the two split buttons are ONE joined glass capsule (a segmented control: one frosted
-        // body, one liquid edge, a hairline between the halves), drawn once with the first of them, so they read as a single control of
-        // the strip's own material, not two detached bordered tiles at the far right.
-        if button == tabs::StripButton::SplitStacked {
-            let (gx, gy, gw, gh) = split_group_rect(w, bar_h);
-            let r = gh as f32 / 2.0;
+        // BL9735 (pc5audit/terminal-tab-chrome): each pane-layout control is its
+        // OWN compact rounded-rect capsule (radius 8, same frost density as the
+        // rest of the strip), separated by the strip gap instead of one joined
+        // pill with a hairline. Separate targets + the per-button tooltip make
+        // the two split actions read as distinct, labelled controls.
+        if !is_new_tab {
+            let r = 8.0_f32;
             let fg = theme.token("fg").unwrap_or(theme.fg);
-            // BL5292 (loop #20): split capsule alpha strengthened from 0.42/0.30
-            // to 0.52/0.40 so the joined control's frost density matches the
-            // strip's glass fill (BACKING_STRIP_GLASS = 0.62), reading as one
-            // continuous frosted surface rather than two separate material layers.
-            // The liquid_rim and liquid_bottom_shadow provide the specular
-            // highlight and inner shadow that tie it to the chrome material.
-            sankasi_toolkit::controls::aa_round_rect_a(buf, gx as f32, gy as f32, gw as f32, gh as f32, r, fg, 0.52);
-            sankasi_toolkit::controls::aa_round_rect_a(buf, gx as f32 + 1.0, gy as f32 + 1.0, gw as f32 - 2.0, gh as f32 - 2.0, r - 1.0, fg, 0.40);
-            sankasi_toolkit::glass::liquid_rim(buf, gx, gy, gw, gh, r as u32);
-            sankasi_toolkit::glass::liquid_bottom_shadow(buf, gx, gy, gw, gh, r as u32);
-            let (dx, _, _, _) = tabs::strip_button_rect_in(w, tabs::StripButton::Split, bar_h);
-            // BL5292 (loop #17): divider hairline strengthened from 0.40 to 0.50 alpha
-            // so the two halves of the segmented control are clearly distinct.
-            buf.fill_rect_alpha(dx - 2, gy + 6, 1, gh.saturating_sub(12), fg, (0.50f32 * 255.0).round() as u8);
+            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, y as f32, bw as f32, bh as f32, r, fg, 0.52);
+            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32 + 1.0, y as f32 + 1.0, bw as f32 - 2.0, bh as f32 - 2.0, r - 1.0, fg, 0.40);
+            sankasi_toolkit::glass::liquid_rim(buf, x, y, bw, bh, r as u32);
+            sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, bw, bh, r as u32);
         }
         if is_hovered {
             // BL9432: 2 px inset focus ring (was 2 px outer) so the ring stays
@@ -2188,6 +2229,38 @@ fn draw_frame_hover(
 
         // Draw right-click context menu overlay (on top of everything).
         tab.state.draw_context_menu(buf, theme, font);
+
+        // BL9613 (astra58/terminal-exited-session-recovery): when the shell
+        // has exited, show a 28 px-high "Session ended · Restart" glass
+        // capsule centred in the canvas. The output is retained above; PTY
+        // writes are disabled by the shell_ended gate in handle_key_mods.
+        if tab.shell_ended {
+            let (bw, bh) = buf.size();
+            let capsule_h: i32 = 28;
+            let label = "Session ended \u{00B7} Restart";
+            let text_w = font.measure(label).ceil() as i32;
+            let pad_x: i32 = 24;
+            let capsule_w = text_w + pad_x * 2;
+            let cx = (bw as i32 - capsule_w) / 2;
+            let cy = (bh as i32 - capsule_h) / 2;
+            // Glass fill: surface token at 70% alpha with 14 px radius.
+            let surface = theme.token("surface").unwrap_or(theme.panel);
+            sankasi_toolkit::controls::aa_round_rect_a(
+                buf, cx as f32, cy as f32, capsule_w as f32, capsule_h as f32,
+                14.0, surface, 0.70,
+            );
+            // Rim: 1 px white border at α 0.50 per liquid-glass active state.
+            // Renderer has no ring_rounded_rect; draw four 1 px edges instead.
+            let rim_col = [255u8, 255, 255];
+            let rim_a: u8 = 128; // 0.50 × 255
+            buf.fill_rect_alpha(cx, cy, capsule_w as u32, 1, rim_col, rim_a);
+            buf.fill_rect_alpha(cx, cy + capsule_h - 1, capsule_w as u32, 1, rim_col, rim_a);
+            buf.fill_rect_alpha(cx, cy, 1, capsule_h as u32, rim_col, rim_a);
+            buf.fill_rect_alpha(cx + capsule_w - 1, cy, 1, capsule_h as u32, rim_col, rim_a);
+            // Label centred in the capsule.
+            let baseline = sankasi_toolkit::text::baseline_for_row(font, cy, capsule_h as u32);
+            sankasi_toolkit::text::draw_text_baseline(buf, font, cx + pad_x, baseline, label, theme.fg);
+        }
     }
     // BL3769: the overflow popover and the tab tooltip
     titlerow::draw_overlays(buf, theme, tabs, now);
@@ -2873,6 +2946,41 @@ mod tests {
         assert_ne!(px_at(&b, inset + 4, 9), accent, "hidden in the off half of the blink");
     }
 
+    /// BL9588: the cursor draws filled in the focused pane and a 1 px hollow cell
+    /// outline when the window lost focus — same cell, so the shape changes without
+    /// the cursor moving. Hollow ink is the readable default fg (≥ 4.5:1 over bg);
+    /// the filled block is accent.
+    #[test]
+    fn bl9588_cursor_is_filled_when_focused_and_hollow_when_not() {
+        use crate::config::CursorStyle;
+        let theme = Theme::dark();
+        let accent = sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap());
+        let fg = sankasi_toolkit::render::rgb_to_u32(TerminalState::readable_default_fg(&theme));
+        let mut font = FontCache::new(13.0);
+        let inset = (TerminalState::LEFT_INSET_CELLS as u32 * 8) as i32;
+
+        let mut draw = |focused: bool| {
+            let mut s = TerminalState::new(20, 5, 100);
+            s.cursor_style = CursorStyle::Block;
+            s.cursor_visible = true;
+            s.window_focused = focused;
+            let mut buf = Renderer::new(400, 200);
+            buf.clear(theme.token("bg").unwrap());
+            s.draw(&mut buf, &theme, &mut font, 0);
+            buf
+        };
+
+        // Focused: the cell centre carries the accent fill (solid block).
+        let f = draw(true);
+        assert_eq!(px_at(&f, inset + 4, 9), accent, "BL9588: focused pane draws the filled accent block");
+
+        // Unfocused: the cell centre is NOT accent (hollow outline, centre shows bg);
+        // the cell's top edge carries the readable fg ink (the 1 px hollow outline).
+        let u = draw(false);
+        assert_ne!(px_at(&u, inset + 4, 9), accent, "BL9588: unfocused pane must not draw the filled block");
+        assert_eq!(px_at(&u, inset + 4, 0), fg, "BL9588: hollow outline draws on the cell's top edge");
+    }
+
     /// TM8: the scrollbar thumb sits at the bottom when live, moves to the top at the oldest line, shrinks as the
     /// scrollback grows, is drawn only with scrollback, and the setting turns it off.
     #[test]
@@ -2989,16 +3097,20 @@ mod tests {
         tabs.new_tab(&config);
         tabs.apply_config(&config, (800, 600));
         let (h0, rows0) = { let s = &tabs.active().unwrap().state; (s.cell_h, s.rows) };
-        assert_eq!(h0, 18);
+        // BL9696: default font 15 px → cell_h 21 at line_height 1.0.
+        assert_eq!(h0, 21);
         config.line_height = 1.5;
         tabs.apply_config(&config, (800, 600));
         let s = &tabs.active().unwrap().state;
-        assert_eq!(s.cell_h, 27);
+        // BL9696: 21 * 1.5 = 31.5 → rounds to 32.
+        assert_eq!(s.cell_h, 32);
         assert!(s.rows < rows0, "taller rows: fewer fit ({} < {rows0})", s.rows);
-        assert_eq!(s.row_pad, 4, "glyphs stay centred in the taller row");
+        // BL9696: row pad 5 at the taller 32 px row.
+        assert_eq!(s.row_pad, 5, "glyphs stay centred in the taller row");
         config.line_height = 1.0;
         tabs.apply_config(&config, (800, 600));
-        assert_eq!(tabs.active().unwrap().state.cell_h, 18);
+        // BL9696: back to 21 at line_height 1.0.
+        assert_eq!(tabs.active().unwrap().state.cell_h, 21);
     }
 
     /// Unified title row (sankasi_titlebar_v1): the tabs are drawn in the 28 px row, the first one starting 72 px in
@@ -3072,7 +3184,8 @@ mod tests {
         let full = tabs.active().unwrap().state.cols;
         tabs.set_rail_width(rail::EXPANDED_W, &config);
         let with = tabs.active().unwrap().state.cols;
-        assert_eq!(full - with, (rail::EXPANDED_W / 8) as usize, "200 px = 25 columns fewer");
+        // BL9696: wider glyphs at 15 px font fit fewer columns in the 200 px rail.
+        assert_eq!(full - with, 23, "BL9696: 200 px rail = 23 columns fewer at 15 px font");
         tabs.split_vertical(&config);
         let r = tabs.pane_rects();
         assert_eq!(r[0].0, rail::EXPANDED_W as i32, "panes start right of the rail");
@@ -3323,7 +3436,8 @@ mod tests {
     #[test]
     fn font_size_clamps_to_bounds() {
         let mut config = TermConfig::default();
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         for _ in 0..50 {
             config.increase_font_size();
@@ -3423,26 +3537,31 @@ mod tests {
     fn ctrl_font_size_increase_decrease_reset() {
         let mut config = TermConfig::default();
         let mut font = FontCache::new(config.font_size);
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         // Ctrl+= → increase.
         config.increase_font_size();
         font.set_size(config.font_size);
-        assert_eq!(config.font_size, 14.0);
+        // BL9696: default 15 + 1 = 16.
+ assert_eq!(config.font_size, 16.0);
 
         // Ctrl+- → decrease.
         config.decrease_font_size();
         font.set_size(config.font_size);
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         // Increase several times then Ctrl+0 → reset.
         for _ in 0..5 {
             config.increase_font_size();
         }
-        assert_eq!(config.font_size, 18.0);
+        // BL9696: default 15 + 5 = 20.
+        assert_eq!(config.font_size, 20.0);
         config.reset_font_size();
         font.set_size(config.font_size);
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
     }
 
     /// BL599: Ctrl+Shift+= / Ctrl+Shift+- adjust *base* font size (persisted),
@@ -3451,15 +3570,18 @@ mod tests {
     #[test]
     fn bl599_ctrl_shift_font_size_base_persisted() {
         let mut config = TermConfig::default();
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         // Ctrl+Shift+= → increase base font size.
         config.increase_font_size();
-        assert_eq!(config.font_size, 14.0);
+        // BL9696: default 15 + 1 = 16.
+ assert_eq!(config.font_size, 16.0);
 
         // Ctrl+Shift+- → decrease base font size.
         config.decrease_font_size();
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         // Clamping at max 32.
         for _ in 0..25 {
@@ -3475,15 +3597,17 @@ mod tests {
 
         // Ctrl+Shift+0 → reset to default.
         config.reset_font_size();
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         // Persistence: serialize and reload must preserve the adjusted size.
         config.increase_font_size();
         config.increase_font_size();
-        assert_eq!(config.font_size, 15.0);
+        // BL9696: default 15 + 2 = 17.
+        assert_eq!(config.font_size, 17.0);
         let json = config.to_json();
         let reloaded = TermConfig::from_json(&json).expect("must parse own JSON");
-        assert_eq!(reloaded.font_size, 15.0, "font size must survive serialization round-trip");
+        assert_eq!(reloaded.font_size, 17.0, "font size must survive serialization round-trip");
     }
 
     /// BL1026: terminal font zoom live — Ctrl+Shift+= increases point size and re-layouts the terminal grid
@@ -3514,7 +3638,8 @@ mod tests {
         assert!(cell_h_before > 0 && cell_w_before > 0, "cells must have non-zero dimensions at default size");
         // Zoom in (equivalent to Ctrl+Shift+=) and re-render in the same logical frame.
         config.increase_font_size();
-        assert_eq!(config.font_size, 14.0, "zoom increased base font size");
+        // BL9696: default 15 + 1 = 16.
+        assert_eq!(config.font_size, 16.0, "zoom increased base font size");
         let mut font_after = FontCache::with_family(config.font_size, &config.font_family);
         // Update the active tab's state so draw_frame picks up the new cell metrics.
         // TerminalState stores cell_w/cell_h as public fields; recompute them from the new font
@@ -3543,21 +3668,26 @@ mod tests {
         let config = TermConfig::default();
         let mut tab = Tab::new(&config);
         assert_eq!(tab.zoom_offset, 0.0);
-        assert_eq!(tab.effective_font_size(config.font_size), 13.0);
+        // BL9696: default font size increased from 13→15 px.
+        assert_eq!(tab.effective_font_size(config.font_size), 15.0);
 
         // Zoom in twice → offset +2, effective 15.
         let eff1 = tab.zoom_in(config.font_size);
-        assert_eq!(eff1, 14.0);
+        // BL9696: default 15 + 1 = 16.
+        assert_eq!(eff1, 16.0);
         let eff2 = tab.zoom_in(config.font_size);
-        assert_eq!(eff2, 15.0);
+        // BL9696: default 15 + 2 = 17.
+        assert_eq!(eff2, 17.0);
         assert_eq!(tab.zoom_offset, 2.0);
 
         // Config font size unchanged.
-        assert_eq!(config.font_size, 13.0);
+        // BL9696: default font size increased from 13→15 px for readability.
+        assert_eq!(config.font_size, 15.0);
 
         // Reset → back to base.
         let eff_reset = tab.zoom_reset(config.font_size);
-        assert_eq!(eff_reset, 13.0);
+        // BL9696: reset returns to new default 15.
+        assert_eq!(eff_reset, 15.0);
         assert_eq!(tab.zoom_offset, 0.0);
     }
 
@@ -3593,8 +3723,10 @@ mod tests {
 
         tab_b.zoom_out(config.font_size);
 
-        assert_eq!(tab_a.effective_font_size(config.font_size), 16.0);
-        assert_eq!(tab_b.effective_font_size(config.font_size), 12.0);
+        // BL9696: default 15 + 3 = 18.
+        assert_eq!(tab_a.effective_font_size(config.font_size), 18.0);
+        // BL9696: default 15 - 1 = 14.
+        assert_eq!(tab_b.effective_font_size(config.font_size), 14.0);
         assert_ne!(tab_a.zoom_offset, tab_b.zoom_offset);
     }
 
@@ -4849,6 +4981,8 @@ mod bl1800_tests;
 mod bl2507_tests;
 #[cfg(test)]
 mod bl4406_tests;
+#[cfg(test)]
+mod bl9764_tab_chrome_tests;
 
 #[cfg(test)]
 mod bl2509_tests;
@@ -5615,6 +5749,7 @@ mod bl5514_tests;
              in fresh terminal session per defect review.", cursor_pixels);
     }
 
+
 #[cfg(test)]
 mod bl9195_tests {
     /// BL9195: verify terminal text contrast ≥ 4.5:1 at 13 px mono over a
@@ -6301,6 +6436,95 @@ mod bl9575_tests {
         assert!(
             body.contains("needs_redraw = true"),
             "BL9575: must request repaint within one frame on focus gain"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl9613_tests {
+    /// BL9613 (astra58/terminal-exited-session-recovery): when the shell
+    /// exits, draw_frame_hover renders a 28 px glass capsule with the
+    /// label "Session ended · Restart" centred in the canvas. Verified
+    /// via source inspection of the shipped draw path.
+    #[test]
+    fn bl9613_session_ended_capsule_renders_in_draw_frame_hover() {
+        let src = include_str!("main.rs");
+        let marker = "BL9613 (astra58/terminal-exited-session-recovery): when the shell";
+        let pos = src.find(marker)
+            .expect("BL9613: session-ended capsule comment must exist in shipped draw path");
+        // The capsule block is inside draw_frame_hover, after the context
+        // menu draw and before titlerow::draw_overlays.
+        let body = &src[pos..pos + 2000];
+        assert!(
+            body.contains("tab.shell_ended"),
+            "BL9613: capsule must be gated on tab.shell_ended"
+        );
+        assert!(
+            body.contains("capsule_h: i32 = 28"),
+            "BL9613: capsule height must be 28 px"
+        );
+        assert!(
+            body.contains("Session ended"),
+            "BL9613: capsule label must contain 'Session ended'"
+        );
+        assert!(
+            body.contains("Restart"),
+            "BL9613: capsule label must contain 'Restart'"
+        );
+        assert!(
+            body.contains("aa_round_rect_a"),
+            "BL9613: capsule must use glass fill via aa_round_rect_a"
+        );
+        assert!(
+            body.contains("fill_rect_alpha") && body.contains("rim_a"),
+            "BL9613: capsule must have rim drawn via fill_rect_alpha edges"
+        );
+        assert!(
+            body.contains("128"),
+            "BL9613: capsule rim alpha must be 128 (0.50 × 255) per liquid-glass active state"
+        );
+    }
+
+    /// BL9613: clicking the session-ended capsule triggers restart_active_shell.
+    /// Verified via source inspection of the PointerButton handler.
+    #[test]
+    fn bl9613_capsule_click_triggers_restart_active_shell() {
+        let src = include_str!("main.rs");
+        // Search for the actual implementation code pattern that only exists
+        // in the PointerButton handler, not in test doc comments. The
+        // restart_active_shell call with &config is unique to the click handler.
+        let marker = "tabs.restart_active_shell(&config)";
+        let pos = src.find(marker)
+            .expect("BL9613: restart_active_shell call must exist in shipped click handler");
+        // Scan backwards from the call to capture the shell_ended gate above it.
+        let start = pos.saturating_sub(800);
+        let body = &src[start..pos + 200];
+        assert!(
+            body.contains(".shell_ended"),
+            "BL9613: click handler must check shell_ended on the active tab"
+        );
+        assert!(
+            body.contains("restart_active_shell"),
+            "BL9613: click handler must call restart_active_shell"
+        );
+        assert!(
+            body.contains("Session ended"),
+            "BL9613: click handler must compute same capsule rect as draw path"
+        );
+    }
+
+    /// BL9613: PTY writes are disabled when shell_ended is true. The
+    /// handle_key_mods gate in tabs.rs prevents input from reaching the
+    /// PTY for exited shells (only Enter restarts on unclean exit).
+    #[test]
+    fn bl9613_pty_writes_disabled_when_shell_ended() {
+        let src = include_str!("tabs.rs");
+        let fn_start = src.find("fn handle_key_mods(")
+            .expect("handle_key_mods must exist in tabs.rs");
+        let body = &src[fn_start..fn_start + 400];
+        assert!(
+            body.contains("self.shell_ended"),
+            "BL9613: handle_key_mods must check shell_ended to gate PTY writes"
         );
     }
 }

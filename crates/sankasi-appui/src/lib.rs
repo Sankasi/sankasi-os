@@ -29,6 +29,8 @@ pub struct Fonts {
     pub body: FontCache,
     pub headline: FontCache,
     pub caption: FontCache,
+    /// BL9752: secondary body (14 px) — the calendar sidebar's readable compact type.
+    pub callout: FontCache,
     pub mono: FontCache,
     pub figure: FontCache,
     pub display: FontCache,
@@ -42,6 +44,7 @@ impl Fonts {
             body: FontCache::for_role(Role::Body),
             headline: FontCache::for_role(Role::Headline),
             caption: FontCache::for_role(Role::Caption),
+            callout: FontCache::for_role(Role::Callout),
             mono: FontCache::for_role(Role::Mono),
             figure: FontCache::for_role(Role::Figure),
             display: FontCache::for_role(Role::Display),

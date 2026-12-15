@@ -197,6 +197,19 @@ pub fn frost_lift() -> f32 {
     bar_token(&["lift"]).map_or(BAR_FROST_LIFT, |v| v as f32)
 }
 
+/// BL9744 (pc5audit/shared-glass-material): the card's own luminosity lift
+/// (card-glass §1.1 gives the card +0.028 dark) so it reads as a bright frost of
+/// its own instead of borrowing the bar's lift, without changing its pinned
+/// tint/blur/rim. Other materials keep the shared frost lift exactly as before;
+/// extending per-material lifts to them is the glass owner's decision (BL9151).
+pub fn material_lift(name: &str, dark: bool) -> f32 {
+    if name == "card" {
+        material_mode_num(name, "lift", dark).unwrap_or_else(frost_lift)
+    } else {
+        frost_lift()
+    }
+}
+
 /// The adaptation's cap, floor and strength (tokens `material.bar.adapt.*`).
 pub fn adapt_params() -> (f32, f32, f32) {
     (
@@ -585,8 +598,19 @@ pub fn edge_definition(name: &str, dark: bool) -> f32 {
 /// BL5058: the band follows the SAME rounded geometry as the fill, clip and contact shadow (a
 /// rounded-rect SDF), so the rim is one continuous line round the corners instead of straight
 /// segments cut off at every corner arc.
+/// BL5286: the alpha of the rim light the COMPOSITOR lays on material `name` (CPU `liquid_rim_light`, GPU `u_rim`). The launcher's
+/// panel paints its own shaped edge (top-lit rim, lower inner shadow; top-bar `draw_popup_chrome_for`), so it takes none here: the
+/// compositor's band was a second, uniform outline round the client's edge (the review's "uniform outline rather than a shaped glass
+/// edge"), as `liquid_edge_client` already leaves the launcher out.
+pub fn compositor_rim_alpha(name: &str, dark: bool) -> f32 {
+    if name == "launcher" {
+        return 0.0;
+    }
+    material_mode_num(name, "rim_light", dark).unwrap_or(0.0) as f32
+}
+
 pub fn liquid_rim_light(pixels: &mut [u8], w: u32, h: u32, r: (u32, u32, u32, u32), rad: u32, name: &str, dark: bool) {
-    let a = material_mode_num(name, "rim_light", dark).unwrap_or(0.0);
+    let a = compositor_rim_alpha(name, dark);
     if a <= 0.0 {
         return;
     }
@@ -1140,7 +1164,7 @@ pub fn prepare_material_backdrop(pixels: &mut [u8], w: u32, dark: bool, name: &s
     // BL3801: the same rule as the GPU's `adapt` (gpu/mod.rs): the lift and the adaptation for a material that adapts, and for ANY material (the top bar's chrome too) where the tint clamp
     // cannot restore 4.5:1 by itself and pulls the backdrop (the CPU skipped chrome here: 20 levels apart from the GPU under a clamp)
     if (name != "chrome" && adapts_backdrop(name)) || clamp.is_some_and(|c| c.pull) {
-        lift(pixels, frost_lift());
+        lift(pixels, material_lift(name, dark));
         adapt_pixels(pixels, dark);
     }
     if let Some(c) = clamp {
@@ -1215,6 +1239,87 @@ pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: R
  // path too — the test machine falls back to software drawing, so the GPU-only boost
  // never ran there and text behind glass stayed readable.
  let blur = (material_blur(name) * gpu_blur_boost() * scale.max(1)).max(1);
+        // BL9778: the desktop's part (the blurred strip under the rect, its extreme, its prepared pixels) depends only on the
+        // desktop surfaces' pictures and the material: it is kept by those (PC5: each title bar blurred its strip of the
+        // wallpaper again every frame, 15 % of the compositor's CPU)
+        let dkey = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (rect.x, rect.y, rect.width, rect.height, blur, dark, name, frost_lift().to_bits(), material_saturation(name).to_bits()).hash(&mut h);
+            let mut ds: Vec<_> = desktops.iter().map(|d| (d.id.0, d.buffer_seq, d.geometry.x, d.geometry.y,
+                d.client_pixels.as_ref().map(|c| (c.width, c.height, c.pixels.len())))).collect();
+            ds.sort_unstable();
+            ds.hash(&mut h);
+            h.finish()
+        };
+        let desk = clamp_memo::desktop(dkey, || desktop_part(&desktops, rect, blur, dark, name));
+        let (desk_raw, prepared) = desk.as_ref().as_ref()?;
+        let mut raw = *desk_raw;
+        if let Some(w) = windows_extreme(state, id, rect, scale, dark) {
+            raw = if dark { raw.max(w) } else { raw.min(w) };
+        }
+        let fkey = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (dkey, client, max_steps, raw.to_bits()).hash(&mut h);
+            h.finish()
+        };
+        if let Some(c) = clamp_memo::final_get(fkey) {
+            return c;
+        }
+        let scalar = tint_clamp_pulled_max(dark, client, raw, Some(prepared_pull_luma(raw, dark)), max_steps);
+        let pixels = tint_clamp_pixels(dark, client, prepared, max_steps);
+        let c = match (scalar, pixels) {
+            (Some(s), Some(p)) => Some(if s.delta >= p.delta { s } else { p }),
+            (s, p) => s.or(p),
+        };
+        clamp_memo::final_put(fkey, c);
+        c
+    })();
+    note_clamp(id, name, clamp.map_or(0.0, |c| c.delta));
+    clamp
+}
+
+/// BL9778: memos of [`measure_clamp_max`] (the desktop's part by its pictures, the result by its inputs), bounded.
+mod clamp_memo {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    type Desk = Arc<Option<(f64, Vec<u8>)>>;
+    static DESK: Mutex<Option<HashMap<u64, Desk>>> = Mutex::new(None);
+    static FINAL: Mutex<Option<HashMap<u64, Option<super::TintClamp>>>> = Mutex::new(None);
+
+    pub fn desktop(key: u64, make: impl FnOnce() -> Option<(f64, Vec<u8>)>) -> Desk {
+        if let Some(d) = DESK.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
+            return d.clone();
+        }
+        let d = Arc::new(make());
+        let mut g = DESK.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        if m.len() >= 64 {
+            m.clear();
+        }
+        m.insert(key, d.clone());
+        d
+    }
+
+    pub fn final_get(key: u64) -> Option<Option<super::TintClamp>> {
+        FINAL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key).copied())
+    }
+
+    pub fn final_put(key: u64, c: Option<super::TintClamp>) {
+        let mut g = FINAL.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        if m.len() >= 512 {
+            m.clear();
+        }
+        m.insert(key, c);
+    }
+}
+
+/// The desktop's part of [`measure_clamp_max`]: the extreme luma of the blurred wallpaper under `rect` and that strip
+/// prepared as the material prepares it. None when no desktop surface covers the rect.
+fn desktop_part(desktops: &[&crate::state::ShellSurfaceState], rect: Rect, blur: u32, dark: bool, name: &str) -> Option<(f64, Vec<u8>)> {
+    {
         // BL5033: assemble the wallpaper the rect covers from every desktop surface
         // (per-half desktop layers, multi-monitor): each surface's overlapping strip is
         // copied into one rect-sized picture at its frame offset, then blurred once, so
@@ -1224,7 +1329,7 @@ pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: R
         let mut merged = vec![0u8; rect.width as usize * rect.height as usize * 4];
         let mut covered = false;
         UNCOUNTED.with(|c| c.set(true));
-        for d in &desktops {
+        for d in desktops {
             let wp = d.client_pixels.as_ref()?;
             let (sx, sy) = (d.geometry.x, d.geometry.y);
             // the intersection of the surface's picture (at its frame position, 1:1
@@ -1249,38 +1354,20 @@ pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: R
         if !covered {
             return None;
         }
-        let mut raw: Option<f64> = None;
         UNCOUNTED.with(|c| c.set(true));
         let (_, blurred) = blurred_region(&merged, rect.width, rect.height, Rect { x: 0, y: 0, width: rect.width, height: rect.height }, blur);
         UNCOUNTED.with(|c| c.set(false));
-        let mut raw = backdrop_extreme(&blurred, dark)?;
-        // BL4201 lowered the popover and notification tints to 0.54, so a bright WINDOW under them (a white document, a browser page) no longer keeps text at
-        // 4.5:1 by the tint alone (3.46:1 measured): the windows under the glass count in the worst case, as the desktop does
-        if let Some(w) = windows_extreme(state, id, rect, scale, dark) {
-            raw = if dark { raw.max(w) } else { raw.min(w) };
-        }
-        // (the pull, when the clamp cannot do it alone, is judged on the backdrop as the pass would leave it)
-        let scalar = tint_clamp_pulled_max(dark, client, raw, Some(prepared_pull_luma(raw, dark)), max_steps);
-        // BL5033: the scalar model judges a gray worst-case luma, but the Liquid Glass tints leave the wallpaper's
-        // hue under the tint: an orange band reads far less contrasty under the blue link ink than a gray of the
-        // same luma, so the model skipped clamps the render needed (bl2258 Power popover, dark link 4.31:1).
-        // Judge the desktop backdrop on its prepared pixels too and take the larger raise; the windows under the
-        // glass still count through the scalar model (their resident pixels are not sampled here).
-        let mut prepared = blurred.clone();
+        let raw = backdrop_extreme(&blurred, dark)?;
+        // BL5033: the desktop backdrop is judged on its prepared pixels too (the Liquid Glass tints leave the wallpaper's hue)
+        let mut prepared = blurred;
         set_dark(dark);
         saturate_rows(&mut prepared, rect.width, material_saturation(name));
         if name != "chrome" && adapts_backdrop(name) {
-            lift(&mut prepared, frost_lift());
+            lift(&mut prepared, material_lift(name, dark));
             adapt_pixels(&mut prepared, dark);
         }
-        let pixels = tint_clamp_pixels(dark, client, &prepared, max_steps);
-        match (scalar, pixels) {
-            (Some(s), Some(p)) => Some(if s.delta >= p.delta { s } else { p }),
-            (s, p) => s.or(p),
-        }
-    })();
-    note_clamp(id, name, clamp.map_or(0.0, |c| c.delta));
-    clamp
+        Some((raw, prepared))
+    }
 }
 
 /// The luma of the worst-case pixel of the (visible, un-minimised) windows under the glass rectangle `rect` (frame pixels at `scale`): the brightest 2 % of
@@ -1346,7 +1433,7 @@ pub fn prepared_luma(lu: f64, dark: bool, material: &str) -> f64 {
     if !adapts_backdrop(material) {
         return lu;
     }
-    let lu = lu + (255.0 - lu) * frost_lift() as f64;
+    let lu = lu + (255.0 - lu) * material_lift(material, dark) as f64;
     let (cap, floor, strength) = adapt_params();
     let (cap, floor, strength) = (cap as f64, floor as f64, strength as f64);
     if dark {
@@ -5699,6 +5786,28 @@ mod bl5214_tests {
         }
     }
 
+    /// BL5286 (loop #41): the compositor lays no rim on the launcher (its client paints the shaped, top-lit edge; a second uniform band
+    /// was the review's "uniform outline"), on the CPU path (liquid_rim_light leaves the frame untouched) and the GPU path (the u_rim the
+    /// renderer passes comes from compositor_rim_alpha); the other materials keep their rim_light token. The GPU glass shader adds the
+    /// rim only where the client has coverage, so no band runs round the clear corners of a rounded layer (the faint rectangle).
+    #[test]
+    fn bl5286_compositor_leaves_the_launcher_rim_to_its_client_and_never_rims_clear_corners() {
+        for dark in [true, false] {
+            assert_eq!(compositor_rim_alpha("launcher", dark), 0.0, "dark={dark}: launcher takes no compositor rim");
+            let bar = material_mode_num("bar", "rim_light", dark).unwrap_or(0.0) as f32;
+            assert_eq!(compositor_rim_alpha("bar", dark), bar, "dark={dark}: the bar keeps its rim_light token");
+            let (w, h) = (120u32, 80u32);
+            let mut frame = vec![40u8; (w * h * 4) as usize];
+            let before = frame.clone();
+            liquid_rim_light(&mut frame, w, h, (10, 10, 100, 60), 18, "launcher", dark);
+            assert_eq!(frame, before, "dark={dark}: the CPU path must not rim the launcher");
+        }
+        let gpu = include_str!("../gpu/mod.rs");
+        assert!(gpu.contains("compositor_rim_alpha(n, look.dark)"), "the GPU path takes its rim alpha from compositor_rim_alpha");
+        let scene = include_str!("../gpu/scene.rs");
+        assert!(scene.contains("float ra = band * u_rim * cov * cov_a;"), "the GPU rim is gated by the client's coverage");
+    }
+
     /// BL9373: liquid_edge_client adds NOTHING to a launcher buffer — its uniform
     /// rim is client-drawn at full rim_light (the body-alpha-scaled compositor edge
     /// would mute it on the 0.20 frost), and the bottom shadow/shading are gone.
@@ -6136,5 +6245,29 @@ mod bl5409_tests {
             .expect("bar rim_light light token must exist");
         assert!(rim_light >= 0.40 && rim_light <= 0.55,
             "bar rim_light light {rim_light} outside 0.40-0.55 per BL9367 spec");
+    }
+}
+
+/// BL9744 (pc5audit/shared-glass-material): the card wears its own spec lift
+/// (card-glass §1.1, +0.028 dark) so it reads as a bright frost of its own instead
+/// of borrowing the bar's lift; its pinned tint/blur/rim are untouched.
+#[cfg(test)]
+mod bl9744_tests {
+    use super::*;
+
+    #[test]
+    fn bl9744_card_uses_its_own_spec_lift_and_keeps_the_bl9151_tint_cap() {
+        assert!((material_lift("card", true) - 0.028).abs() < 1e-6, "card dark lift is the spec +0.028");
+        assert!(material_lift("card", false).abs() < 1e-6, "card light lift 0");
+        // materials without their own lift keep the shared frost lift
+        assert_eq!(material_lift("popover", true), frost_lift());
+        // the lift brightens the prepared dark backdrop (bright frost)
+        let lu = 40.0;
+        assert!(prepared_luma(lu, true, "card") > lu, "card lift brightens the frost");
+        // base tint stays within the BL9151 bright-glass cap (this row does not raise it)
+        let t = sankasi_ui::theme::tokens();
+        let td = t["material"]["card"]["tint_alpha"]["dark"].as_f64().unwrap();
+        let tl = t["material"]["card"]["tint_alpha"]["light"].as_f64().unwrap();
+        assert!(td <= 0.32 && tl <= 0.40, "BL9151 cap intact: {td}/{tl}");
     }
 }

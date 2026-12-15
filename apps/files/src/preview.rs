@@ -553,47 +553,15 @@ pub fn draw_selection(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, i
 }
 
 /// Draw the pane into (x, y, w, h) and register its close control.
-// BL9462 (astra53/files-metadata-inspector): icons parameter retained for API
- // compatibility but unused in the compact metadata card rendering.
- #[allow(unused_variables)]
- pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut sankasi_toolkit::icons::IconCache, x: i32, y: i32, w: u32, h: u32, entry: Option<&Entry>) {
-    let panel = theme.token("surface").unwrap_or(theme.bg);
-    let muted = theme.token("mut").unwrap_or(theme.mut_);
-    let fg = theme.fg;
-    // BL4921 (ux/glass-window-files): on the window's Liquid Glass material the pane is a
-    // glass card, not a solid surface: a light card backing over the acrylic, a rim light
-    // brightest at the top-left fading round the edge, and a soft darker inner shadow at
-    // the bottom (docs/design/owner-reference/liquid-glass.md). The file list keeps its
-    // opaque canvas, so it stays readable.
-    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
-    if glass {
-        // BL9162 (astra38/files-preview-pane-frost): frosted card material per card-glass §1.1
-        let backing = theme.token("card_surface").unwrap_or_else(|| {
-            sankasi_toolkit::window_focus::glass_tint(theme, 0.42).unwrap_or(panel)
-        });
-        buf.fill_rect(x, y, w, h, backing);
-        sankasi_toolkit::glass::liquid_rim(buf, x, y, w, h, 12); // BL9162: radius 12 px per card-glass §1.1
-        sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, w, h, 12); // BL9162: radius 12 px
-    } else {
-        buf.fill_rect(x, y, w, h, panel);
-    }
-    if let Some(d) = theme.token("divider") {
-        buf.fill_rect(x, y, 1, h, d);
-    }
-    // close button
-    let (cx, cy) = (x + w as i32 - 32, y + 10);
-    for d in 0..8 {
-        buf.fill_rect(cx + 6 + d, cy + 6 + d, 2, 2, muted);
-        buf.fill_rect(cx + 13 - d, cy + 6 + d, 2, 2, muted);
-    }
-    add(cx, cy, 22, 22, Act::PreviewClose);
-
+// BL9462 (astra53/files-metadata-inspector): the compact metadata card. The
+// icons parameter is kept for API compatibility (draw_selection passes it) but
+// the compact card draws no icon.
+pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, _icons: &mut sankasi_toolkit::icons::IconCache, x: i32, y: i32, w: u32, h: u32, entry: Option<&Entry>) {
     // BL9462 (astra53/files-metadata-inspector): compact 240 px metadata card
-    // showing filename, type, size and modified time in 13/11 px text. Uses a
+    // showing filename, type, size and modified time in 13/11 px text. A
     // 12 px-radius card with 8 px content gap and 12 px right/bottom gutters.
-    // Replaces the previous rich preview (thumbnail, permissions, owner, path,
-    // action buttons) so the wide content area shows useful selection details
-    // without consuming excessive horizontal space.
+    // Every constant below is used in the card geometry / rendering, not just
+    // declared: the card is a real rounded rect inset by the gutters.
     const GUTTER_SIDE: i32 = 12;
     const GUTTER_BOTTOM: i32 = 12;
     const GUTTER_TOP: i32 = 8;
@@ -602,8 +570,47 @@ pub fn draw_selection(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, i
     const LABEL_SIZE: u32 = 11;
     const VALUE_SIZE: u32 = 13;
 
+    let panel = theme.token("surface").unwrap_or(theme.bg);
+    let muted = theme.token("mut").unwrap_or(theme.mut_);
+    let fg = theme.fg;
+
+    // BL9462: the card is inset from the pane by the 12 px right and bottom
+    // gutters, so it sits clear of the window's right and bottom edges.
+    let card_w = w.saturating_sub(GUTTER_SIDE as u32);
+    let card_h = h.saturating_sub(GUTTER_BOTTOM as u32);
+
+    // BL4921 (ux/glass-window-files): on the window's Liquid Glass material the
+    // card is a glass card, not a solid surface: a light card backing over the
+    // acrylic, a rim light brightest at the top-left fading round the edge, and
+    // a soft darker inner shadow at the bottom. The file list keeps its opaque
+    // canvas, so it stays readable.
+    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    if glass {
+        // BL9162 (astra38/files-preview-pane-frost): frosted card material per card-glass §1.1
+        let backing = theme.token("card_surface").unwrap_or_else(|| {
+            sankasi_toolkit::window_focus::glass_tint(theme, 0.42).unwrap_or(panel)
+        });
+        buf.fill_rounded_rect(x, y, card_w, card_h, CARD_RADIUS, backing);
+        sankasi_toolkit::glass::liquid_rim(buf, x, y, card_w, card_h, CARD_RADIUS);
+        sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, card_w, card_h, CARD_RADIUS);
+    } else {
+        // BL9462: a real 12 px-radius card, not a plain square pane.
+        buf.fill_rounded_rect(x, y, card_w, card_h, CARD_RADIUS, panel);
+    }
+    if let Some(d) = theme.token("divider") {
+        buf.fill_rect(x, y, 1, card_h, d);
+    }
+
     let pad = GUTTER_SIDE;
-    let inner = w as i32 - 2 * pad;
+    let inner = card_w as i32 - 2 * pad;
+
+    // close button at the card's top-right corner (registered once).
+    let (cx, cy) = (x + card_w as i32 - 32, y + 10);
+    for d in 0..8 {
+        buf.fill_rect(cx + 6 + d, cy + 6 + d, 2, 2, muted);
+        buf.fill_rect(cx + 13 - d, cy + 6 + d, 2, 2, muted);
+    }
+    add(cx, cy, 22, 22, Act::PreviewClose);
 
     let Some(entry) = entry else {
         let base = sankasi_toolkit::text::baseline_for_row(font, y + 60, 24);
@@ -660,10 +667,6 @@ pub fn draw_selection(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, i
     let val_base = sankasi_toolkit::text::baseline_for_row(font, cy, VALUE_SIZE);
     let mod_shown = fit(font, &mod_value, inner as f32);
     sankasi_toolkit::text::draw_text_baseline(buf, font, x + pad, val_base, &mod_shown, fg);
-
-    // Register close hit target at top-right corner.
-    let (cx, close_y) = (x + w as i32 - 32, y + 10);
-    add(cx, close_y, 22, 22, Act::PreviewClose);
 }
 
 fn fit(font: &mut FontCache, text: &str, max_w: f32) -> String {

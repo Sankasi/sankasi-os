@@ -1,0 +1,184 @@
+//! BL5290 (defect/10-files, loop #42 VERIFY FAIL): the owner's maximized-Files capture
+//! scored 2/5 with four blank outlined mode pills, a sharp-rectangular address field,
+//! excessive column spacing, a broad bright wash instead of a calmer glass content
+//! layer, weak supporting columns, and a selection whose boundaries competed with the
+//! row. These tests drive the shipped painters (toolbar::draw, ContentView::draw,
+//! controls::draw_sidebar_selected_capsule, Sidebar::draw) and assert the pixels.
+use sankasi_toolkit::render::Renderer;
+use sankasi_ui::theme::Theme;
+
+fn py_of(_theme: &Theme) -> u32 {
+    ((crate::layout::toolbar_h() - 28).max(0) / 2) as u32
+}
+
+fn lum(c: [u8; 3]) -> f32 {
+    0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
+}
+
+fn at(buf: &Renderer, x: u32, y: u32) -> [u8; 3] {
+    let (w, _) = buf.size_px();
+    sankasi_toolkit::render::unpack(buf.pixels()[(y * w + x) as usize])
+}
+
+/// The four mode segments carry their labels: every segment's interior has text ink,
+/// not a uniform fill (the BL9553 ring + interior re-fill used to paint over the text).
+#[test]
+fn bl5290_mode_segments_show_their_labels() {
+    let theme = Theme::dark();
+    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let width = 1400u32;
+    let mut buf = Renderer::new(width, 40);
+    let tb = crate::toolbar::Toolbar::new();
+    tb.draw(&mut buf, &theme, &mut font, 0, 0, width, "/home", "");
+    let l = crate::toolbar::layout(width);
+    assert!(l.modes.1 > 0, "the modes pill is laid out at this width");
+    let seg_w = l.modes.1 / 4;
+    let surface = theme.token("surface").unwrap_or(theme.bg);
+    for i in 0..4 {
+        let sx = (l.modes.0 + i * seg_w) as u32;
+        let mut ink = 0usize;
+        for y in (py_of(&theme))..(py_of(&theme) + 24) {
+            for x in (sx + 5)..(sx + seg_w as u32 - 5) {
+                let c = at(&buf, x, y);
+                let d_surf = c.iter().zip(surface.iter()).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+                let d_white = c.iter().map(|a| (*a as i32 - 255).abs()).max().unwrap();
+                if d_surf > 40 && d_white > 40 {
+                    ink += 1;
+                }
+            }
+        }
+        assert!(ink > 15, "segment {i} must show label ink, found {ink} pixels (blank pill?)");
+    }
+}
+
+/// The location field is a rounded pill: its top edge midpoint carries the rim but the
+/// sharp corner (1,1) does not — four straight edges used to rim the corner too.
+#[test]
+fn bl5290_location_field_rim_is_rounded() {
+    let theme = Theme::dark();
+    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let width = 1400u32;
+    let mut buf = Renderer::new(width, 40);
+    let tb = crate::toolbar::Toolbar::new();
+    tb.draw(&mut buf, &theme, &mut font, 0, 0, width, "/home", "");
+    let l = crate::toolbar::layout(width);
+    let px = l.path.0 as u32;
+    let pw = l.path.1 as u32;
+    let py = ((crate::layout::toolbar_h() - 28).max(0) / 2) as u32; // dims().top
+    let base = lum(at(&buf, px + pw / 2, py + 12));
+    let edge = lum(at(&buf, px + pw / 2, py));
+    let corner = lum(at(&buf, px + 1, py + 1));
+    assert!(edge > base + 25.0, "the top edge midpoint carries the rim ({edge} vs {base})");
+    assert!(corner < base + 25.0, "the sharp corner must not carry a straight-edge rim ({corner} vs {base})");
+}
+
+/// The dark-theme content card is the calmer glass the ink model assumes: over a bright
+/// wallpaper the painted card pixel matches glass_surface_over, and both filename and
+/// metadata ink hold >= 4.5:1 on the ACTUAL painted backdrop.
+#[test]
+fn bl5290_dark_content_card_is_the_modeled_calm_glass() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("alpha.txt"), "a").unwrap();
+    std::fs::write(d.path().join("beta.txt"), "b").unwrap();
+    let mut w = crate::batch2_harness::Win::new(d.path());
+    let theme = Theme::dark();
+    let (bw, bh) = (400u32, 300u32);
+    let mut buf = Renderer::new(bw, bh);
+    let wall = [235u8, 225, 210];
+    // stand in for the compositor's MATERIAL_CARD frost (wallpaper through the 0.42
+    // dark material tint); the app's calm layer then lands on top of it, as shipped
+    let material: [u8; 3] = [0, 1, 2].map(|k| (wall[k] as f32 * 0.58 + [18u8, 18, 24][k] as f32 * 0.42).round() as u8);
+    for p in buf.pixels_mut().iter_mut() {
+        *p = sankasi_toolkit::render::pack(material);
+    }
+    let entries = w.model.entries().to_vec();
+    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let mut icons = sankasi_toolkit::icons::IconCache::new();
+    // the shipped frosted path: main.rs sets this where the vibrancy regions are declared
+    crate::view::set_view_frosted(true);
+    w.content.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, bw, bh, &entries, "", d.path().to_str().unwrap(), None, None);
+    crate::view::set_view_frosted(false);
+    // a blank spot right of the columns, inside the card
+    let (x, y) = (380u32, 120u32);
+    let actual = at(&buf, x, y);
+    let modeled = crate::view::glass_surface_over(&theme, wall);
+    for k in 0..3 {
+        assert!((actual[k] as i32 - modeled[k] as i32).abs() <= 8,
+            "painted card {actual:?} must match the modeled calm glass {modeled:?}");
+    }
+    let meta = crate::view::secondary_text(&theme);
+    let name = crate::view::primary_text(&theme);
+    assert!(sankasi_ui::theme::contrast(meta, actual) >= 4.5,
+        "metadata ink {meta:?} on actual backdrop {actual:?} = {:.2}", sankasi_ui::theme::contrast(meta, actual));
+    assert!(sankasi_ui::theme::contrast(name, actual) >= 4.5,
+        "filename ink {name:?} on actual backdrop {actual:?} = {:.2}", sankasi_ui::theme::contrast(name, actual));
+}
+
+/// The Name cell follows the folder's widest name, not 40 % of the pane: at 1920 px with
+/// short names the Size column sits immediately after the content, not 480 px away.
+#[test]
+fn bl5290_name_column_follows_content_not_pane_width() {
+    crate::view::set_name_need(140);
+    let (name_x, size_x, _, _, _) = crate::view::list_columns_with(0, 1920, &[true, true, true, true], None);
+    let name_w = size_x - name_x - crate::view::NAME_META_GAP;
+    assert_eq!(name_w, crate::view::name_need(140), "Name cell is the content need");
+    assert!(name_w <= 200, "short names must not leave a 480 px blank band, got {name_w}");
+    // long names still reach the cap, and narrow panes keep the old flex bound
+    crate::view::set_name_need(4000);
+    let (nx2, sx2, _, _, _) = crate::view::list_columns_with(0, 1920, &[true, true, true, true], None);
+    assert_eq!(sx2 - nx2 - crate::view::NAME_META_GAP, crate::view::NAME_CAP);
+    let (nx3, sx3, _, _, _) = crate::view::list_columns_with(0, 300, &[true, true, true, true], None);
+    assert!(sx3 - nx3 - crate::view::NAME_META_GAP <= 120, "narrow pane keeps the flex bound");
+    crate::view::set_name_need(0);
+}
+
+/// The selection is ONE capsule: its rim is a 1 px ring, not a second fill over the
+/// interior (the double fill washed the selected row and competed with its boundaries).
+#[test]
+fn bl5290_selection_capsule_rim_is_a_ring_not_a_second_fill() {
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(140, 60);
+    let grey = [70u8, 70, 74];
+    for p in buf.pixels_mut().iter_mut() {
+        *p = sankasi_toolkit::render::pack(grey);
+    }
+    sankasi_toolkit::controls::draw_sidebar_selected_capsule(&mut buf, &theme, 10, 10, 100, 24);
+    let fill = theme.token("selected").unwrap_or(theme.accent);
+    let alpha = 0.18f32;
+    let expect: [u8; 3] = [0, 1, 2].map(|k| (grey[k] as f32 * (1.0 - alpha) + fill[k] as f32 * alpha).round() as u8);
+    let centre = at(&buf, 60, 22);
+    for k in 0..3 {
+        assert!((centre[k] as i32 - expect[k] as i32).abs() <= 3,
+            "capsule interior {centre:?} must be the single body fill {expect:?}, not rim-washed");
+    }
+    // the ring itself is present at the inset edge
+    let edge = at(&buf, 60, 11);
+    assert!(edge != centre, "the 1 px rim ring draws at the capsule edge");
+}
+
+/// The sidebar card has edge volume: a top inner-shadow gradient (deeper than the old
+/// 0.12 alpha) under a 1 px luminous highlight, not a flat slab.
+#[test]
+fn bl5290_sidebar_card_top_edge_has_depth() {
+    let theme = Theme::dark();
+    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let mut icons = sankasi_toolkit::icons::IconCache::new();
+    let mut buf = Renderer::new(240, 400);
+    let wall = [210u8, 200, 190];
+    for p in buf.pixels_mut().iter_mut() {
+        *p = sankasi_toolkit::render::pack(wall);
+    }
+    let sb = crate::sidebar::Sidebar::new();
+    // the shipped vibrancy path (matte_sidebar_with_focus) draws frosted
+    sb.draw_frosted(&mut buf, &theme, &mut font, &mut icons, 0, 240, None);
+    // inside the card rim: highlight row, then the shadow gradient below it
+    let x = 200u32;
+    let top = 28 + 6; // places_card_y + rim_inset
+    let l0 = lum(at(&buf, x, top as u32));
+    let l1 = lum(at(&buf, x, top as u32 + 1));
+    let l4 = lum(at(&buf, x, top as u32 + 4));
+    let l9 = lum(at(&buf, x, top as u32 + 9));
+    assert!(l0 > l1, "the 1 px top highlight sits above the shadow ({l0} vs {l1})");
+    assert!(l1 < l4 && l4 < l9, "the inner shadow fades with depth ({l1}, {l4}, {l9})");
+    assert!(l9 - l1 > 6.0, "the shadow is deep enough to read as edge volume ({l1} -> {l9})");
+}

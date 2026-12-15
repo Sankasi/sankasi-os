@@ -50,6 +50,11 @@
       "top": "#E11D48",
       "bottom": "#9F1239"
     },
+    "keyboard": {
+      "top": "#5F6F2E",
+      "bottom": "#46531F",
+      "source": "BL9933, 15 Dec 2026: the On-Screen Keyboard tile, an olive no other app uses; white glyph at least 4.5:1 on both stops (not yet reviewed by astra)"
+    },
     "videos": {
       "top": "#DC2626",
       "bottom": "#7F1D1D"

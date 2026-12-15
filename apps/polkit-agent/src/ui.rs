@@ -834,13 +834,15 @@ mod tests {
         let dots = |b: &Renderer| (0..3).filter(|i| px(b, fx + 14 + i * 14 + 4, fy + fh / 2) == fg).count();
         assert_eq!(dots(&empty), 0);
         assert_eq!(dots(&three), 3);
-        // around the field the focus ring is drawn while it has the keyboard, and not once Cancel has it
-        // BL4446 (design): the outline is outside the field (its black and white strokes 2-6 px above it)
-        let ring = |b: &Renderer| (fy - 6..fy - 2).flat_map(|y| (fx..fx + fw).map(move |x| (x, y))).filter(|&(x, y)| px(b, x, y) != rgb(popover)).count();
+        // the field has the focus ring while it has the keyboard, and not once Cancel has it
+        // BL5228, BL9087: one 2 px stroke in the ring colour, 2 px inside the field's edge
+        let colour = rgb(sankasi_toolkit::controls::focus_ring_color(&theme));
+        let ring = |b: &Renderer| (fy + 2..fy + 4).flat_map(|y| (fx..fx + fw).map(move |x| (x, y))).filter(|&(x, y)| px(b, x, y) == colour).count();
         let mut elsewhere = dialog();
         elsewhere.tab_forward();
         let (off, _) = render(&elsewhere);
-        assert!(ring(&empty) > ring(&off) + 100, "the password field has the 2-colour ring: {} vs {}", ring(&empty), ring(&off));
+        assert!(ring(&empty) as i32 > 2 * (fw - 24), "the password field has the ring along its top: {} px", ring(&empty));
+        assert_eq!(ring(&off), 0, "no ring without the keyboard");
     }
 
     /// 2.3.4: the error is caption danger text 4 px under the field, fading in over 140 ms, no shake; it stays while typing and goes at the next

@@ -1,6 +1,8 @@
 //! SQLite store: a `files` table for attributes plus an FTS5 table over name, path, tags and body.
 use crate::Result;
 use rusqlite::{params, Connection};
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -23,7 +25,16 @@ pub struct FileRecord {
 pub struct Store {
     pub(crate) conn: Connection,
     writes: Arc<AtomicU64>,
+    /// BL9865: the number of entries and the newest generation, kept: each was read from the whole table for every file indexed.
+    entries: Cell<Option<usize>>,
+    newest_gen: Cell<Option<i64>>,
+    /// BL9865: while a volume is scanned, the ids met or written since it began (everything else is gone from the disk).
+    seen: RefCell<Option<HashSet<i64>>>,
 }
+
+/// `PRAGMA user_version`: the first scan has been through (1), or has not (2). Stores from before BL9865 have 0.
+const SCANNED: i64 = 1;
+const UNSCANNED: i64 = 2;
 
 /// Turn free text into an FTS5 prefix query over alphanumeric tokens, optionally limited to one column.
 pub fn fts_expr(text: &str, column: Option<&str>) -> Option<String> {
@@ -43,9 +54,13 @@ pub fn fts_expr(text: &str, column: Option<&str>) -> Option<String> {
 }
 
 impl Store {
+    fn over(conn: Connection) -> Self {
+        Store { conn, writes: Arc::default(), entries: Cell::new(None), newest_gen: Cell::new(None), seen: RefCell::new(None) }
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
-        let s = Store { conn: Connection::open(path)?, writes: Arc::default() };
-        s.conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        let s = Self::over(Connection::open(path)?);
+        s.conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;")?;
         s.init()?;
         Ok(s)
     }
@@ -53,11 +68,11 @@ impl Store {
     /// Read-only connection to an existing store (searches; runs beside the writer thanks to WAL).
     pub fn open_readonly(path: &Path) -> Result<Self> {
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        Ok(Store { conn: Connection::open_with_flags(path, flags)?, writes: Arc::default() })
+        Ok(Self::over(Connection::open_with_flags(path, flags)?))
     }
 
     pub fn open_memory() -> Result<Self> {
-        let s = Store { conn: Connection::open_in_memory()?, writes: Arc::default() };
+        let s = Self::over(Connection::open_in_memory()?);
         s.init()?;
         Ok(s)
     }
@@ -78,7 +93,87 @@ impl Store {
         if has == 0 {
             self.conn.execute_batch("ALTER TABLE files ADD COLUMN extract TEXT NOT NULL DEFAULT ''")?;
         }
+        // BL9865: the files that wait for the extractor. Without it every look for one read the whole table, texts and all.
+        self.conn.execute_batch("CREATE INDEX IF NOT EXISTS files_waiting ON files(ext) WHERE extract='' AND is_dir=0")?;
+        if self.scan_state()? == 0 {
+            // an older store was only ever written by a scan that went all the way
+            let state = if self.count()? > 0 { SCANNED } else { UNSCANNED };
+            self.conn.pragma_update(None, "user_version", state)?;
+        }
         Ok(())
+    }
+
+    fn scan_state(&self) -> Result<i64> {
+        Ok(self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    }
+
+    /// Whether a whole scan has been stored, now or at an earlier launch: searches can use the store.
+    pub fn scanned(&self) -> Result<bool> {
+        Ok(self.scan_state()? == SCANNED)
+    }
+
+    pub fn set_scanned(&self) -> Result<()> {
+        if !self.scanned()? {
+            self.conn.pragma_update(None, "user_version", SCANNED)?;
+        }
+        Ok(())
+    }
+
+    /// BL9865: a volume scan begins: remember which entries are met from now on.
+    pub(crate) fn begin_seen(&self) {
+        *self.seen.borrow_mut() = Some(HashSet::new());
+    }
+
+    fn mark_seen(&self, id: i64) {
+        if let Some(s) = self.seen.borrow_mut().as_mut() {
+            s.insert(id);
+        }
+    }
+
+    /// The entries of `root` that were not met since [`begin_seen`](Self::begin_seen), which ends here.
+    pub(crate) fn take_unseen(&self, root: &str) -> Result<Vec<i64>> {
+        let Some(seen) = self.seen.borrow_mut().take() else { return Ok(vec![]) };
+        let mut st = self.conn.prepare("SELECT id FROM files WHERE root=?1")?;
+        let rows = st.query_map([root], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?.into_iter().filter(|id| !seen.contains(id)).collect())
+    }
+
+    /// Whether `path` is stored as `meta` has it on the disk: then neither its contents nor the index need to be touched (BL9865). A file
+    /// written in the last seconds can change again within the same second, so it does not count.
+    pub(crate) fn unchanged(&self, path: &Path, meta: &std::fs::Metadata, root: &str) -> Result<bool> {
+        use rusqlite::OptionalExtension;
+        use std::os::unix::fs::MetadataExt;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        if meta.is_file() && (now - 5..=now).contains(&meta.mtime()) {
+            return Ok(false);
+        }
+        let row = self
+            .conn
+            .prepare_cached("SELECT id,size,mtime,is_dir,root=?2 FROM files WHERE path=?1")?
+            .query_row(params![path.to_string_lossy(), root], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?))
+            })
+            .optional()?;
+        let Some((id, size, mtime, is_dir, same_root)) = row else { return Ok(false) };
+        // a folder's size and time say nothing that the index keeps; its entries are looked at one by one
+        let same = same_root && is_dir == meta.is_dir() && (is_dir || (size == meta.len() as i64 && mtime == meta.mtime()));
+        if same {
+            self.mark_seen(id);
+        }
+        Ok(same)
+    }
+
+    /// Remove one entry by its id.
+    pub(crate) fn remove_id(&self, id: i64) -> Result<()> {
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        self.conn.prepare_cached("DELETE FROM files_fts WHERE rowid=?1")?.execute([id])?;
+        self.removed(self.conn.prepare_cached("DELETE FROM files WHERE id=?1")?.execute([id])?);
+        Ok(())
+    }
+
+    fn removed(&self, n: usize) -> usize {
+        self.entries.set(self.entries.get().map(|c| c.saturating_sub(n)));
+        n
     }
 
     /// Number of write operations (upsert, remove, purge, tag change) since this store was opened.
@@ -107,7 +202,10 @@ impl Store {
     }
 
     pub fn next_gen(&self) -> Result<i64> {
-        Ok(self.conn.query_row("SELECT COALESCE(MAX(gen),0)+1 FROM files", [], |r| r.get(0))?)
+        if self.newest_gen.get().is_none() {
+            self.newest_gen.set(Some(self.conn.query_row("SELECT COALESCE(MAX(gen),0) FROM files", [], |r| r.get(0))?));
+        }
+        Ok(self.newest_gen.get().unwrap_or(0) + 1)
     }
 
     /// Insert or update one entry; tags are kept across updates.
@@ -122,10 +220,11 @@ impl Store {
             |r| r.get::<_, i64>(0),
         )? > 0;
         if !exists {
-            let current_count: i64 = self.conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
-            if current_count as usize >= crate::MAX_INDEX_ENTRIES {
+            let current_count = self.count()?;
+            if current_count >= crate::MAX_INDEX_ENTRIES {
                 return Ok(()); // silently skip: index is at capacity
             }
+            self.entries.set(Some(current_count + 1));
         }
         let path = rec.path.to_string_lossy();
         let id: i64 = self.conn.query_row(
@@ -137,6 +236,8 @@ impl Store {
             params![path, rec.name, rec.size as i64, rec.mtime, rec.is_dir, rec.ext, rec.uid, rec.root, rec.body, gen],
             |r| r.get(0),
         )?;
+        self.newest_gen.set(self.newest_gen.get().map(|g| g.max(gen)));
+        self.mark_seen(id);
         self.refresh_fts(id)
     }
 
@@ -193,7 +294,7 @@ impl Store {
         // "/" + 1 is "0": the range covers exactly the descendants of p.
         let cond = "path = ?1 OR (path >= ?1 || '/' AND path < ?1 || '0')";
         self.conn.execute(&format!("DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE {cond})"), [&*p])?;
-        Ok(self.conn.execute(&format!("DELETE FROM files WHERE {cond}"), [&*p])?)
+        Ok(self.removed(self.conn.execute(&format!("DELETE FROM files WHERE {cond}"), [&*p])?))
     }
 
     /// Delete entries of `root` not touched by generation `gen` (they vanished from disk).
@@ -203,11 +304,14 @@ impl Store {
             "DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE root=?1 AND gen<>?2)",
             params![root, gen],
         )?;
-        Ok(self.conn.execute("DELETE FROM files WHERE root=?1 AND gen<>?2", params![root, gen])?)
+        Ok(self.removed(self.conn.execute("DELETE FROM files WHERE root=?1 AND gen<>?2", params![root, gen])?))
     }
 
     pub fn count(&self) -> Result<usize> {
-        Ok(self.conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0))? as usize)
+        if self.entries.get().is_none() {
+            self.entries.set(Some(self.conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0))? as usize));
+        }
+        Ok(self.entries.get().unwrap_or(0))
     }
 
     pub fn contains(&self, path: &Path) -> Result<bool> {
@@ -252,6 +356,7 @@ impl Store {
             "DELETE FROM files WHERE id IN (SELECT id FROM files ORDER BY mtime ASC LIMIT ?1)",
             params![excess as i64],
         )?;
+        self.removed(evicted);
         // Also remove from FTS index.
         self.conn.execute_batch(
             "DELETE FROM files_fts WHERE rowid NOT IN (SELECT id FROM files);",

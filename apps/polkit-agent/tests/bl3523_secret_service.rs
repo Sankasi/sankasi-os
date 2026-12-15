@@ -14,12 +14,22 @@ struct Bus {
     kids: Vec<Child>,
 }
 
-fn venv_python() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("SANKASI_TEST_DBUSMOCK_VENV").unwrap_or_else(|_| "/data/sk-dbusmock-venv".into())).join("bin/python")
+/// The build hosts' dbusmock venv, or the system's python where that has dbus-python, all the fake service needs (PC5).
+fn python() -> std::path::PathBuf {
+    let named = std::env::var("SANKASI_TEST_DBUSMOCK_VENV").ok();
+    let venv = std::path::PathBuf::from(named.as_deref().unwrap_or("/data/sk-dbusmock-venv")).join("bin/python");
+    let system = std::path::PathBuf::from("/usr/bin/python3");
+    let has_dbus = || Command::new(&system).args(["-c", "import dbus.service, dbus.mainloop.glib; from gi.repository import GLib"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    if named.is_none() && !venv.exists() && has_dbus() {
+        return system;
+    }
+    venv
 }
 
 impl Bus {
     fn start() -> Bus {
+        let py = python();
+        assert!(py.exists(), "no python3 with dbus-python and gi, and no dbusmock venv at {}", py.display());
         let dir = std::env::temp_dir().join(format!("sk3523-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("state")).unwrap();
@@ -29,8 +39,6 @@ impl Bus {
         while !sock.exists() && t0.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let py = venv_python();
-        assert!(py.exists(), "the dbusmock venv is missing at {}", py.display());
         let svc = Command::new(&py)
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_secret_service.py"))
             .arg(format!("unix:path={}", sock.display()))

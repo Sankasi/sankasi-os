@@ -18,6 +18,7 @@ pub mod keyring;
 pub mod keyring_ui;
 pub mod layer;
 pub mod protocol;
+pub mod session_end;
 pub mod ui;
 
 #[cfg(test)]

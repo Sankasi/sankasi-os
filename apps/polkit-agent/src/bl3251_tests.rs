@@ -136,7 +136,7 @@ fn the_error_fades_in_over_140_ms() {
     assert!((d.error_alpha(t0 + Duration::from_millis(70), false) - 0.5).abs() < 0.01);
     assert_eq!(d.error_alpha(t0 + Duration::from_millis(140), false), 1.0);
     assert_eq!(d.error_alpha(t0, true), 1.0);
-    assert_eq!(UnlockError::Corrupted.message(), "Keyring data corrupted \u{2014} create a new keyring");
+    assert_eq!(UnlockError::Corrupted.message(), "Keyring data corrupted - create a new keyring");
 }
 
 const W: u32 = 1280;

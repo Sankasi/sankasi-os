@@ -457,6 +457,14 @@ def g_music():
              '<path d="M54 36l48-12v16L54 52z" fill="#FFFFFF"/>')
     return "", glyph
 
+def g_keyboard():
+    # a keyboard whose keys are holes through it, so they show the tile: three rows of keys with the space bar in the last
+    def key(x, y, w=8):
+        return f"M{x} {y}h{w}v8h-{w}z"
+    keys = "".join(key(x, 49) for x in (30, 45, 60, 75, 90)) + "".join(key(x, 62) for x in (30, 45, 60, 75, 90)) + key(30, 75) + key(45, 75, 38) + key(90, 75)
+    glyph = f'<path fill-rule="evenodd" fill="#FFFFFF" d="M30 38h68a10 10 0 0 1 10 10v36a10 10 0 0 1-10 10H30a10 10 0 0 1-10-10V48a10 10 0 0 1 10-10z{keys}"/>'
+    return "", glyph
+
 APPS = {
     # name: (top, bottom, glyph fn, aliases)
     "sankasi-files":          ("#1E6FF4", "#1D4ED8", g_files, ["system-file-manager", "org.sankasi.Files"]),
@@ -471,6 +479,7 @@ APPS = {
     "sankasi-image-viewer":   (*_tc("image-viewer"), g_image_viewer, ["org.sankasi.ImageViewer"]),
     "sankasi-maps":           (*_tc("maps"), g_maps, ["org.sankasi.Maps"]),
     "sankasi-music":          (*_tc("music"), g_music, ["org.sankasi.Music"]),
+    "sankasi-keyboard":       (*_tc("keyboard"), g_keyboard, ["org.sankasi.Keyboard"]),
     "sankasi-photos":         (*_tc("photos"), g_photos, ["org.sankasi.Photos"]),
     "sankasi-weather":        (*_tc("weather"), g_weather, ["org.sankasi.Weather"]),
     "sankasi-text":           ("#9B4C35", "#7F3D2D", g_text, ["accessories-text-editor", "org.sankasi.Text", "gvim", "vim", "nvim", "nano", "text-editor"]),

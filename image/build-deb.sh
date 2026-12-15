@@ -45,6 +45,9 @@ VERSION="${SANKASI_VERSION:-1:0.1.0+${GIT_TIMESTAMP}.g${GIT_SHA}}"
 COMMIT_EPOCH="$(cd "$REPO_ROOT" && git log -1 --format=%ct 2>/dev/null || date +%s)"
 export SOURCE_DATE_EPOCH="$COMMIT_EPOCH"
 
+# BL9933: a missing icon stops the build here, not after it (the alpha.10 release failed at the keyboard's package)
+bash "$IMAGE_DIR/check-package-icons.sh"
+
 echo "==> Building all Sankasi crates (release)..."
 cd "$REPO_ROOT"
 # Build every binary in the workspace so a newly packaged app can never be copied without being built

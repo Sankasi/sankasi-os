@@ -158,93 +158,166 @@ pub fn record_for(path: &Path, meta: &Metadata, root: &str, cfg: &ScanConfig) ->
     }
 }
 
-/// Scan (or rescan) one volume. A rescan reconciles: entries no longer on disk are purged.
-pub fn scan_volume(store: &Store, vol: &Volume, cfg: &ScanConfig) -> Result<ScanReport> {
-    let mut rep = ScanReport::default();
-    if !vol.allowed() {
-        rep.volume_skipped = true;
-        return Ok(rep);
+/// BL9865: a scan that can stop after any file and go on later. It stores what it has in small transactions, so a scan that the closing app
+/// cuts short is not lost (one transaction for a whole home directory was thrown away and begun again at each launch), and it leaves alone
+/// what has not changed since the last one.
+pub struct Scan {
+    root: String,
+    dev: u64,
+    gen: i64,
+    stack: Vec<PathBuf>,
+    open: Option<(PathBuf, std::fs::ReadDir)>,
+    /// A volume scan ends by removing the entries it did not meet: filled when the walk is over.
+    purge: Option<Vec<i64>>,
+    whole: bool,
+    pub report: ScanReport,
+}
+
+/// Entries written in one transaction at most.
+const BATCH: usize = 200;
+
+impl Scan {
+    /// Scan (or rescan) one volume; None when the volume may not be indexed. A rescan reconciles: entries no longer on disk are removed.
+    pub fn volume(store: &Store, vol: &Volume) -> Result<Option<Scan>> {
+        if !vol.allowed() {
+            return Ok(None);
+        }
+        let dev = std::fs::symlink_metadata(&vol.root)?.dev();
+        store.begin_seen();
+        Ok(Some(Scan {
+            root: vol.root.to_string_lossy().into_owned(),
+            dev,
+            gen: store.next_gen()?,
+            stack: vec![vol.root.clone()],
+            open: None,
+            purge: None,
+            whole: true,
+            report: ScanReport::default(),
+        }))
     }
-    let root_s = vol.root.to_string_lossy().into_owned();
-    let root_meta = std::fs::symlink_metadata(&vol.root)?;
-    let dev = root_meta.dev();
-    let gen = store.next_gen()?;
-    store.begin()?;
-    let res = (|| -> Result<()> {
-        walk(store, &root_s, &vol.root, dev, gen, cfg, &mut rep)?;
-        rep.removed = store.purge_stale(&root_s, gen)?;
-        Ok(())
-    })();
-    match res {
-        Ok(()) => store.commit()?,
-        Err(e) => {
-            let _ = store.conn.execute_batch("ROLLBACK");
-            return Err(e);
+
+    /// Index `start` and everything below it without removing anything.
+    pub fn subtree(store: &Store, root: &str, start: &Path, cfg: &ScanConfig) -> Result<Scan> {
+        let meta = std::fs::symlink_metadata(start)?;
+        let mut scan = Scan {
+            root: root.to_string(),
+            dev: meta.dev(),
+            gen: store.next_gen()?,
+            stack: vec![],
+            open: None,
+            purge: None,
+            whole: false,
+            report: ScanReport::default(),
+        };
+        if meta.is_dir() {
+            store.upsert(&record_for(start, &meta, root, cfg), scan.gen)?;
+            scan.report.indexed += 1;
+            scan.stack.push(start.to_path_buf());
+        }
+        Ok(scan)
+    }
+
+    /// Go on while `more` says so; true when the scan is finished. `on_dir` hears of every directory before it is read.
+    pub fn step(&mut self, store: &Store, cfg: &ScanConfig, more: &mut dyn FnMut() -> bool, on_dir: &mut dyn FnMut(&Path)) -> Result<bool> {
+        loop {
+            store.begin()?;
+            let res = self.batch(store, cfg, more, on_dir);
+            // what was done before an error stays
+            store.commit()?;
+            match res? {
+                Batch::Full => {}
+                Batch::Paused => return Ok(false),
+                Batch::Finished => return Ok(true),
+            }
         }
     }
-    Ok(rep)
+
+    fn batch(&mut self, store: &Store, cfg: &ScanConfig, more: &mut dyn FnMut() -> bool, on_dir: &mut dyn FnMut(&Path)) -> Result<Batch> {
+        let mut written = 0;
+        while written < BATCH {
+            if !more() {
+                return Ok(Batch::Paused);
+            }
+            if let Some(gone) = self.purge.as_mut() {
+                let Some(id) = gone.pop() else { return Ok(Batch::Finished) };
+                store.remove_id(id)?;
+                self.report.removed += 1;
+                written += 1;
+                continue;
+            }
+            let Some((dir, entries)) = self.open.as_mut() else {
+                let Some(dir) = self.stack.pop() else {
+                    self.purge = Some(if self.whole { store.take_unseen(&self.root)? } else { vec![] });
+                    continue;
+                };
+                if is_excluded(&dir, cfg) {
+                    continue; // excluded since it was found
+                }
+                // watched before it is read: what changes in between is told by one or the other
+                on_dir(&dir);
+                match std::fs::read_dir(&dir) {
+                    Ok(rd) => {
+                        self.report.dirs.push(dir.clone());
+                        self.open = Some((dir, rd));
+                    }
+                    Err(_) => self.report.skipped_unreadable += 1,
+                }
+                continue;
+            };
+            let Some(ent) = entries.next() else {
+                self.open = None;
+                continue;
+            };
+            let Ok(ent) = ent else { continue };
+            let name = ent.file_name();
+            let path = dir.join(&name);
+            if is_ignored(&name.to_string_lossy(), cfg) || is_excluded(&path, cfg) {
+                self.report.skipped_ignored += 1;
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if meta.file_type().is_symlink() || !(meta.is_dir() || meta.is_file()) {
+                continue;
+            }
+            if !can_read(&path, &meta) {
+                self.report.skipped_unreadable += 1;
+                continue;
+            }
+            if meta.is_dir() && meta.dev() != self.dev {
+                continue; // another mount: not part of this volume
+            }
+            if !store.unchanged(&path, &meta, &self.root)? {
+                store.upsert(&record_for(&path, &meta, &self.root, cfg), self.gen)?;
+                written += 1;
+            }
+            self.report.indexed += 1;
+            if meta.is_dir() {
+                self.stack.push(path);
+            }
+        }
+        Ok(Batch::Full)
+    }
+}
+
+enum Batch {
+    Full,
+    Paused,
+    Finished,
+}
+
+/// Scan (or rescan) one volume to its end.
+pub fn scan_volume(store: &Store, vol: &Volume, cfg: &ScanConfig) -> Result<ScanReport> {
+    let Some(mut scan) = Scan::volume(store, vol)? else {
+        return Ok(ScanReport { volume_skipped: true, ..ScanReport::default() });
+    };
+    scan.step(store, cfg, &mut || true, &mut |_| ())?;
+    Ok(scan.report)
 }
 
 /// Index `start` and everything below it (same rules as a full scan) without purging anything.
 /// Used by the watcher for directories that appear after the initial scan.
 pub fn index_subtree(store: &Store, root: &str, start: &Path, cfg: &ScanConfig) -> Result<ScanReport> {
-    let mut rep = ScanReport::default();
-    let meta = std::fs::symlink_metadata(start)?;
-    let gen = store.next_gen()?;
-    store.begin()?;
-    let res = (|| -> Result<()> {
-        if meta.is_dir() {
-            store.upsert(&record_for(start, &meta, root, cfg), gen)?;
-            rep.indexed += 1;
-            walk(store, root, start, meta.dev(), gen, cfg, &mut rep)?;
-        }
-        Ok(())
-    })();
-    match res {
-        Ok(()) => store.commit()?,
-        Err(e) => {
-            let _ = store.conn.execute_batch("ROLLBACK");
-            return Err(e);
-        }
-    }
-    Ok(rep)
-}
-
-fn walk(store: &Store, root_s: &str, start: &Path, dev: u64, gen: i64, cfg: &ScanConfig, rep: &mut ScanReport) -> Result<()> {
-    let mut stack = vec![start.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            rep.skipped_unreadable += 1;
-            continue;
-        };
-        rep.dirs.push(dir.clone());
-        for ent in rd.flatten() {
-            let path = ent.path();
-            let name = ent.file_name().to_string_lossy().into_owned();
-            if is_ignored(&name, cfg) || is_excluded(&path, cfg) {
-                rep.skipped_ignored += 1;
-                continue;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if !can_read(&path, &meta) {
-                rep.skipped_unreadable += 1;
-                continue;
-            }
-            if meta.is_dir() {
-                if meta.dev() != dev {
-                    continue; // another mount: not part of this volume
-                }
-                store.upsert(&record_for(&path, &meta, root_s, cfg), gen)?;
-                rep.indexed += 1;
-                stack.push(path);
-            } else if meta.is_file() {
-                store.upsert(&record_for(&path, &meta, root_s, cfg), gen)?;
-                rep.indexed += 1;
-            }
-        }
-    }
-    Ok(())
+    let mut scan = Scan::subtree(store, root, start, cfg)?;
+    scan.step(store, cfg, &mut || true, &mut |_| ())?;
+    Ok(scan.report)
 }

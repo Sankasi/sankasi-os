@@ -1,6 +1,7 @@
 //! Local-first content index for Sankasi Files (docs/design/files-browser-ux.txt p.17).
 //! `store` is the SQLite FTS5 metadata store, `scan` walks allowed volumes, `watch` keeps the
 //! store current (with overflow reconciliation) and `query` plans searches.
+pub mod budget;
 pub mod extract;
 pub mod policy;
 pub mod query;

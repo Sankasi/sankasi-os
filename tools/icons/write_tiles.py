@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_icon_theme as g
 
 NAMES = ("sankasi-settings", "sankasi-files", "sankasi-text", "sankasi-welcome", "sankasi-installer", "sankasi-terminal", "sankasi-store",
-         "sankasi-camera", "sankasi-clock", "sankasi-image-viewer", "sankasi-maps", "sankasi-music", "sankasi-photos", "sankasi-weather")
+         "sankasi-camera", "sankasi-clock", "sankasi-image-viewer", "sankasi-maps", "sankasi-music", "sankasi-photos", "sankasi-weather", "sankasi-keyboard")
 
 def render(src, dst, sz):
     subprocess.run(["rsvg-convert", "-w", str(sz), "-h", str(sz), "-o", dst, src], check=True)

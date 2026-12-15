@@ -2,11 +2,11 @@
 //! limitation"): inotify watches are not recursive, so every directory gets its own watch (new
 //! subdirectories are scanned and watched as they appear), and when the event queue overflows, or the
 //! mount table changes, the watcher falls back to a rescan that reconciles the store with the disk.
-use crate::scan::{can_read, index_subtree, is_excluded, is_ignored, record_for, scan_volume, ScanConfig, Volume};
+use crate::scan::{can_read, is_excluded, is_ignored, record_for, Scan, ScanConfig, Volume};
 use crate::store::Store;
 use crate::Result;
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +35,13 @@ pub struct Watcher {
     mounts: u64,
     #[allow(clippy::type_complexity)]
     on_new: Option<Box<dyn FnMut(&Path) + Send>>,
+    /// BL9865: the files in `queue` that wait to be read again: a log written a hundred times meanwhile is read once.
+    waiting: HashSet<PathBuf>,
+    /// BL9865: the scans still to do, the first one under way, when they are done in steps ([`Watcher::start`]).
+    scans: VecDeque<Scan>,
+    /// Volumes to scan (again) after those.
+    rescans: VecDeque<Volume>,
+    in_steps: bool,
 }
 
 fn mount_signature() -> u64 {
@@ -59,7 +66,27 @@ impl Watcher {
     /// Scan every allowed volume, then watch all of its directories. `queue_cap` bounds the events
     /// held between `drain` and `process`; more than that is treated exactly like IN_Q_OVERFLOW.
     pub fn new(store: &Store, volumes: Vec<Volume>, cfg: ScanConfig, queue_cap: usize) -> Result<Watcher> {
-        let mut w = Watcher {
+        let mut w = Self::unscanned(volumes, cfg, queue_cap)?;
+        w.rescan(store)?;
+        store.set_scanned()?;
+        Ok(w)
+    }
+
+    /// BL9865: as [`Watcher::new`], but nothing is scanned yet: each [`Watcher::pump_while`] does some of it.
+    pub fn start(volumes: Vec<Volume>, cfg: ScanConfig, queue_cap: usize) -> Result<Watcher> {
+        let mut w = Self::unscanned(volumes, cfg, queue_cap)?;
+        w.in_steps = true;
+        w.rescans = w.volumes.iter().cloned().collect();
+        Ok(w)
+    }
+
+    /// Whether a scan is under way or waits.
+    pub fn scanning(&self) -> bool {
+        !self.scans.is_empty() || !self.rescans.is_empty()
+    }
+
+    fn unscanned(volumes: Vec<Volume>, cfg: ScanConfig, queue_cap: usize) -> Result<Watcher> {
+        Ok(Watcher {
             inotify: Inotify::init()?,
             wd_path: HashMap::new(),
             volumes,
@@ -69,9 +96,11 @@ impl Watcher {
             overflow: false,
             mounts: mount_signature(),
             on_new: None,
-        };
-        w.rescan(store)?;
-        Ok(w)
+            waiting: HashSet::new(),
+            scans: VecDeque::new(),
+            rescans: VecDeque::new(),
+            in_steps: false,
+        })
     }
 
     /// Call `hook` for every file that appears after the initial scan (not for changes to known files).
@@ -110,17 +139,63 @@ impl Watcher {
     }
 
     fn rescan(&mut self, store: &Store) -> Result<()> {
-        let vols = self.volumes.clone();
-        for v in &vols {
-            let rep = scan_volume(store, v, &self.cfg)?;
-            for d in &rep.dirs {
-                self.add_watch(d);
+        if self.in_steps {
+            // what changes from here on is told by new events, or found by the scan
+            self.forget_events();
+            for v in &self.volumes {
+                if !self.rescans.iter().any(|r| r.root == v.root) {
+                    self.rescans.push_back(v.clone());
+                }
             }
+            return Ok(());
         }
+        self.rescans = self.volumes.iter().cloned().collect();
+        self.scan_while(store, &mut || true)?;
+        self.forget_events();
+        Ok(())
+    }
+
+    fn forget_events(&mut self) {
         self.queue.clear();
+        self.waiting.clear();
         self.overflow = false;
         self.mounts = mount_signature();
-        Ok(())
+    }
+
+    /// Go on with the scans while `more` says so.
+    fn scan_while(&mut self, store: &Store, more: &mut dyn FnMut() -> bool) -> Result<()> {
+        loop {
+            let Some(mut scan) = self.scans.pop_front() else {
+                let Some(vol) = self.rescans.pop_front() else { return Ok(()) };
+                if let Some(scan) = Scan::volume(store, &vol)? {
+                    self.scans.push_back(scan);
+                }
+                continue;
+            };
+            let cfg = self.cfg.clone();
+            let finished = scan.step(store, &cfg, more, &mut |d| self.add_watch(d))?;
+            if !finished {
+                self.scans.push_front(scan);
+                return Ok(());
+            }
+        }
+    }
+
+    fn enqueue(&mut self, ev: Ev) {
+        match &ev {
+            Ev::Upsert(p) if self.waiting.contains(p) => return,
+            Ev::Upsert(_) => {}
+            // what follows a removal or a new folder is not what waited before it
+            _ => self.waiting.clear(),
+        }
+        if self.overflow || self.queue.len() >= self.queue_cap {
+            self.overflow = true; // dropped: only a rescan can recover it
+            return;
+        }
+        if let Ev::Upsert(p) = &ev {
+            self.waiting.insert(p.clone());
+        }
+        self.queue.push_back(ev);
     }
 
     /// Read every pending kernel event into the bounded queue (non-blocking).
@@ -160,11 +235,7 @@ impl Watcher {
                 } else {
                     continue;
                 };
-                if self.overflow || self.queue.len() >= self.queue_cap {
-                    self.overflow = true; // dropped: only a rescan can recover it
-                } else {
-                    self.queue.push_back(item);
-                }
+                self.enqueue(item);
             }
             if !any {
                 return Ok(());
@@ -174,6 +245,10 @@ impl Watcher {
 
     /// Apply queued events to the store, or reconcile with a rescan after an overflow / mount change.
     pub fn process(&mut self, store: &Store) -> Result<PumpReport> {
+        self.process_while(store, &mut || true)
+    }
+
+    fn process_while(&mut self, store: &Store, more: &mut dyn FnMut() -> bool) -> Result<PumpReport> {
         let mut rep = PumpReport::default();
         if mount_signature() != self.mounts {
             self.overflow = true;
@@ -184,7 +259,11 @@ impl Watcher {
             rep.rescans = 1;
             return Ok(rep);
         }
-        while let Some(ev) = self.queue.pop_front() {
+        while more() {
+            let Some(ev) = self.queue.pop_front() else { break };
+            if let Ev::Upsert(p) = &ev {
+                self.waiting.remove(p);
+            }
             rep.applied += 1;
             match ev {
                 Ev::Remove(p) => {
@@ -213,9 +292,10 @@ impl Watcher {
                         continue;
                     }
                     // Files may have landed before the watch existed: index the whole subtree, then watch it.
-                    let Ok(sub) = index_subtree(store, &root, &p, &self.cfg) else { continue };
-                    for d in &sub.dirs {
-                        self.add_watch(d);
+                    let Ok(sub) = Scan::subtree(store, &root, &p, &self.cfg) else { continue };
+                    self.scans.push_back(sub);
+                    if !self.in_steps {
+                        self.scan_while(store, &mut || true)?;
                     }
                 }
             }
@@ -226,6 +306,19 @@ impl Watcher {
     pub fn pump(&mut self, store: &Store) -> Result<PumpReport> {
         self.drain()?;
         self.process(store)
+    }
+
+    /// BL9865: apply what happened, then go on with the scans, as long as `more` says so; the rest waits for the next call.
+    pub fn pump_while(&mut self, store: &Store, more: &mut dyn FnMut() -> bool) -> Result<PumpReport> {
+        self.drain()?;
+        let rep = self.process_while(store, more)?;
+        if self.scanning() {
+            self.scan_while(store, more)?;
+            if !self.scanning() {
+                store.set_scanned()?;
+            }
+        }
+        Ok(rep)
     }
 
     /// BL3216: pump with a read timeout so inotify events are applied within
@@ -284,11 +377,7 @@ impl Watcher {
                 } else {
                     continue;
                 };
-                if self.overflow || self.queue.len() >= self.queue_cap {
-                    self.overflow = true;
-                } else {
-                    self.queue.push_back(item);
-                }
+                self.enqueue(item);
             }
             if !any {
                 return Ok(());

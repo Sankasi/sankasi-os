@@ -3,6 +3,7 @@
 //! BL1603: the user can pause it, exclude folders, and battery/thermal policy pauses it automatically.
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::index_status::{parse_remote_mounts, IndexStatus, Run, VolumeCoverage};
+use sankasi_files_index::budget::{children_cpu, CpuBudget};
 use sankasi_files_index::extract::{run_pending, ExtractorPool, PoolConfig};
 use sankasi_files_index::policy;
 use sankasi_files_index::query::{search, Page, SearchQuery};
@@ -37,6 +38,12 @@ pub struct IndexService {
     /// BL1765: scoped rescans the worker has finished.
     rescans_done: Arc<AtomicU64>,
 }
+
+/// BL9865: processor time the index may use at the launch, then as a share of one core, and how much of that it can save up. Files with
+/// nobody using it stays under 2 % ten seconds after its launch, whatever the home holds (PC5: 163 000 files, 97 % for minutes).
+const LAUNCH_CPU: Duration = Duration::from_secs(4);
+const CPU_SHARE: f64 = 0.01;
+const CPU_SAVED: Duration = Duration::from_millis(20);
 
 static SERVICE: RwLock<Option<Arc<IndexService>>> = RwLock::new(None);
 
@@ -115,6 +122,9 @@ impl IndexService {
     }
 
     fn run(&self, roots: Vec<PathBuf>, rx: Receiver<Cmd>, sys_class: PathBuf, downloads: Option<PathBuf>) {
+        // SAFETY: this thread's own niceness; the index gives way to everything else
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, libc::syscall(libc::SYS_gettid) as libc::id_t, 19) };
+        let mut budget = CpuBudget::new(LAUNCH_CPU, CPU_SHARE, CPU_SAVED);
         let mut last_policy = Instant::now() - Duration::from_secs(60);
         let mut poll_policy = |this: &Self, force: bool| {
             if force || last_policy.elapsed() >= Duration::from_secs(5) {
@@ -142,7 +152,7 @@ impl IndexService {
             poll_policy(self, false);
         }
         let vols: Vec<Volume> = roots.into_iter().map(Volume::local).collect();
-        let mut watcher = match Watcher::new(&store, vols, cfg, 4096) {
+        let mut watcher = match Watcher::start(vols, cfg, 4096) {
             Ok(w) => w,
             Err(e) => {
                 log::error!("files index: watcher failed to start over {}: {e}", self.db.display());
@@ -151,9 +161,12 @@ impl IndexService {
         };
         // BL1609 adopts new Downloads files; BL1674 learns which folders received files (folder-event rules)
         watcher.set_new_file_hook(new_file_hook(downloads));
-        self.ready.store(true, Ordering::Release);
+        // an index stored by an earlier launch answers searches while it is brought up to date
+        self.ready.store(store.scanned().unwrap_or(false), Ordering::Release);
         let pool = ExtractorPool::new(PoolConfig::default());
         let mut last_extract = Instant::now() - Duration::from_secs(60);
+        // the write counter when nothing waited for the extractor
+        let mut all_extracted = None;
         while !self.stop.load(Ordering::Relaxed) {
             while let Ok(cmd) = rx.try_recv() {
                 match cmd {
@@ -174,15 +187,24 @@ impl IndexService {
             }
             poll_policy(self, false);
             if !self.paused() {
-                if let Err(e) = watcher.pump(&store) {
+                let mut more = || budget.left() && !self.stop.load(Ordering::Relaxed) && !self.user_paused.load(Ordering::Relaxed);
+                if let Err(e) = watcher.pump_while(&store, &mut more) {
                     log::warn!("files index watcher: {e}");
                 }
+                if !self.ready() && store.scanned().unwrap_or(false) {
+                    self.ready.store(true, Ordering::Release);
+                }
                 // BL1662: a few files per round go through the sandboxed extractor pool.
-                if last_extract.elapsed() >= Duration::from_millis(500) {
+                let work = !watcher.scanning() && all_extracted != Some(self.writes());
+                if work && last_extract.elapsed() >= Duration::from_millis(500) && budget.left() {
                     last_extract = Instant::now();
-                    if let Err(e) = run_pending(&store, &pool, 8) {
-                        log::warn!("files index extractor: {e}");
+                    let children = children_cpu();
+                    match run_pending(&store, &pool, 8) {
+                        Ok(r) if r == Default::default() => all_extracted = Some(self.writes()),
+                        Ok(_) => {}
+                        Err(e) => log::warn!("files index extractor: {e}"),
                     }
+                    budget.charge(children_cpu().saturating_sub(children));
                 }
             }
             for _ in 0..3 {

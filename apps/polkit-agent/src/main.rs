@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use sankasi_polkit_agent::agent::{self, AuthAgent, UiRequest};
 use sankasi_polkit_agent::helper::{HelperLauncher, RealHelper};
-use sankasi_polkit_agent::ui;
+use sankasi_polkit_agent::{session_end, ui};
 
 fn main() {
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
@@ -24,6 +24,18 @@ fn main() {
         b.init();
     }
     log::info!("sankasi-polkit-agent starting");
+
+    // BL9931: end with the compositor this session started with
+    let var = |k: &str| std::env::var(k).ok();
+    let compositor = match session_end::socket(var("WAYLAND_DISPLAY").as_deref(), var("XDG_RUNTIME_DIR").as_deref()).map(|s| session_end::watch(&s)) {
+        Some(Ok(fd)) => Some(fd),
+        Some(Err(e)) => {
+            // the session script starts another agent while its compositor lives
+            log::warn!("the compositor does not answer ({e}): ending");
+            return;
+        }
+        None => None,
+    };
 
     let (wake_rx, wake_tx) = UnixStream::pair().expect("wake socketpair");
     wake_rx.set_nonblocking(true).ok();
@@ -85,8 +97,14 @@ fn main() {
     // UI side: one dialog at a time on the main thread.
     let launcher: Arc<dyn HelperLauncher> = Arc::new(RealHelper::default());
     loop {
-        let mut pfd = libc::pollfd { fd: wake_rx.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        unsafe { libc::poll(&mut pfd, 1, -1) };
+        // poll() skips a negative descriptor
+        let gone = compositor.as_ref().map_or(-1, |c| c.as_raw_fd());
+        let mut pfd = [wake_rx.as_raw_fd(), gone].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        unsafe { libc::poll(pfd.as_mut_ptr(), 2, -1) };
+        if pfd[1].revents != 0 {
+            log::info!("the compositor has ended: ending too");
+            return;
+        }
         let mut sink = [0u8; 64];
         use std::io::Read;
         while (&wake_rx).read(&mut sink).map(|n| n > 0).unwrap_or(false) {}

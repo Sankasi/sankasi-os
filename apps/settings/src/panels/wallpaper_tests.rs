@@ -1617,3 +1617,16 @@ fn bl5300_slideshow_and_lock_descriptions_are_not_truncated() {
     let h = draw_group_heading(&mut buf, &theme, &mut font, 8, 8, 60, "PICTURE");
     assert!(h <= 18 + 4 * 18 + 1, "PICTURE keeps the 4-line collapsed clamp, got {h}");
 }
+
+#[test]
+fn bl5300_loop61_preview_hero_height_is_capped_so_controls_start_in_view() {
+    // BL5300 loop 2026-12-15-0147 (24-settings-wallpaper 2/5): the oversized
+    // 720 px hero (405 px tall at 9/16) pushed the selection controls below
+    // the fold. The shipped preview height must be capped at 288 logical px.
+    let src = std::fs::read_to_string("src/panels/wallpaper.rs").unwrap();
+    let site = src.find("let ph = (pw * 9 / 16).min(288);")
+        .expect("BL5300: the shipped preview height cap (288 px) must exist in wallpaper.rs");
+    let tail = &src[site..site + 300];
+    assert!(tail.contains("draw_preview(buf"),
+        "BL5300: the capped height must be the height the shipped draw_preview call uses");
+}

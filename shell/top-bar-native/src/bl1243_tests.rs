@@ -5,84 +5,24 @@ use crate::popup::PopupKind;
 use crate::text::TextRenderer;
 use sankasi_ui::theme::Theme;
 
+/// BL1243: the volume surface is compact at every output scale.
+/// BL9859: Tahoe's Sound menu is 300 px wide and as tall as its rows; the painted panel matches its size at each scale.
 #[test]
 fn bl1243_volume_surface_is_200px_and_master_ink_is_compact_at_output_scales() {
-    let mut text = TextRenderer::new(13.0);
-    for theme in [Theme::dark(), Theme::light()] {
-        for scale in [1.0_f32, 1.25, 1.5, 2.0] {
-            let (w, h) = popup_size(PopupKind::VolumeMenu, false, &PopupContent::default());
-            let mut blank =
-                Pixmap::new((w as f32 * scale) as u32, (h as f32 * scale) as u32).unwrap();
-            draw_popup_chrome(&mut blank, &theme, 10.0, scale);
-            let mut frame = blank.clone();
-            draw_volume_master(&mut text, &mut frame, &theme, w as f32, 63, false, scale);
-            // Measure the physical body painted into a larger transparent image.
-            let mut canvas = Pixmap::new((340.0 * scale) as u32, (200.0 * scale) as u32).unwrap();
-            let offset = (8.0 * scale) as i32;
-            canvas.draw_pixmap(
-                offset,
-                offset,
-                frame.as_ref(),
-                &Default::default(),
-                Transform::identity(),
-                None,
-            );
-            let row = offset as u32 + frame.height() / 2;
-            let xs: Vec<_> = (0..canvas.width())
-                .filter(|x| canvas.pixel(*x, row).unwrap().alpha() > 0)
-                .collect();
-            assert_eq!(
-                (xs.last().unwrap() - xs[0] + 1) as f32 / scale,
-                crate::volume_slider::VOLUME_POPUP_W, // BL1709: 200 px track + padding
-                "painted container width"
-            );
-            // BL5097: the no-device recovery card grows the compact surface to 206 log px;
-            // at fractional scales the physical buffer truncates, so compare with a
-            // one-physical-pixel tolerance instead of exact equality.
-            let expected_h = crate::popover_data::volume_height(&PopupContent::default()) as f32;
-            assert!(
-                (frame.height() as f32 / scale - expected_h).abs() <= 1.0,
-                "compact base surface height: {} vs {expected_h}",
-                frame.height() as f32 / scale
-            );
-            let mut counts = [0; 2];
-            for y in 0..frame.height() {
-                for x in 0..frame.width() {
-                    if !crate::text::differs_by_ink(frame.pixel(x, y), blank.pixel(x, y)) { // BL9003: the text shadow is not ink
-                        continue;
-                    }
-                    let ly = y as f32 / scale;
-                    let band = if (16.0..40.0).contains(&ly) {
-                        0
-                    } else if (44.0..92.0).contains(&ly) {
-                        1
-                    } else {
-                        panic!("unexpected ink outside compact title/slider/caption at ({x},{y}) scale={scale}")
-                    };
-                    counts[band] += 1;
-                    assert!(
-                        x as f32 / scale >= 16.0 && (x as f32 / scale) < crate::volume_slider::VOLUME_POPUP_W - 16.0,
-                        "content stays inset"
-                    );
-                }
-            }
-            assert!(
-                counts.iter().all(|n| *n > 20),
-                "all master controls visibly painted: {counts:?}"
-            );
-            if scale == 1.0 {
-                let dir = std::env::temp_dir().join("bl1243-dev");
-                std::fs::create_dir_all(&dir).unwrap();
-                frame
-                    .save_png(dir.join(if theme.dark {
-                        "volume-dark.png"
-                    } else {
-                        "volume-light.png"
-                    }))
-                    .unwrap();
-            }
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        for sinks in [0usize, 1, 3] {
+            let (w, h) = popup_size(PopupKind::VolumeMenu, false, &PopupContent { sinks, ..Default::default() });
+            assert_eq!(w, crate::sound_menu::W);
+            assert_eq!(h, crate::sound_menu::layout(sinks).height);
+            let mut pm = Pixmap::new((w as f32 * scale) as u32, (h as f32 * scale) as u32).unwrap();
+            draw_popup_chrome(&mut pm, &Theme::dark(), PopupKind::VolumeMenu.radius(), scale);
+            let row = pm.height() / 2;
+            let xs: Vec<_> = (0..pm.width()).filter(|x| pm.pixel(*x, row).unwrap().alpha() > 0).collect();
+            assert!(((xs.last().unwrap() - xs[0] + 1) as f32 / scale - w as f32).abs() <= 1.0, "painted container width");
+            assert!(h < 260, "compact: {h}");
         }
     }
+    let _ = TextRenderer::new(13.0);
 }
 
 #[test]

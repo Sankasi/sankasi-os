@@ -32,7 +32,7 @@ fn bl4716_canvas_paints_the_dense_wash_below_the_tab_row_in_light_and_dark() {
         let mut tabs = TabManager::new_with_size(&config, 900, 508);
         tabs.new_tab(&config);
         sankasi_toolkit::window_focus::set_glass_key(Some([255, 255, 255]));
-        let want = sankasi_toolkit::window_focus::glass_tint(&theme, BACKING_TERMINAL_CANVAS).unwrap();
+        let want = crate::term::TerminalState::body_solid(&theme); // BL9810: the SOLID body, not a wash
         let mut buf = Renderer::new_scaled(900, 508, 2);
         draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now());
         sankasi_toolkit::window_focus::set_glass_key(None);
@@ -41,7 +41,7 @@ fn bl4716_canvas_paints_the_dense_wash_below_the_tab_row_in_light_and_dark() {
         for x in [60 * K, 900, 1700] {
             // BL5292: below the card's top light (56 px) and inside its rounded corners
             for y in [grid_top + 80 * K, 480 * K] {
-                assert_eq!(at(&buf, x, y as i32), want, "{n}: canvas wash at ({x},{y})");
+                assert_eq!(at(&buf, x, y as i32), want, "{n}: solid body at ({x},{y})");
             }
         }
     }
@@ -54,10 +54,10 @@ fn bl4716_palette_hexes_unchanged_by_the_canvas_work() {
     for (n, theme) in themes() {
         let pal = crate::colors::palette_from_theme(&theme);
         if n == "dark" {
-            assert_eq!(pal.colors[0], [0x0E, 0x11, 0x17]);
+            assert_eq!(pal.colors[0], [0x00, 0x00, 0x00], "BL9810 dark BG is solid black");
             assert_eq!(pal.colors[15], [0xF1, 0xF3, 0xF6]);
         } else {
-            assert_eq!(pal.colors[0], [0xFA, 0xFB, 0xFD]);
+            assert_eq!(pal.colors[0], [0xFF, 0xFF, 0xFF], "BL9810 light BG is solid white");
             assert_eq!(pal.colors[15], [0x1A, 0x1E, 0x26]);
         }
     }

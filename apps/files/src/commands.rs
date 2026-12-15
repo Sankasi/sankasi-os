@@ -73,10 +73,14 @@ pub enum Id {
     Upload,
     /// BL9621: refresh the current directory listing, preserving selection by file ID.
     Refresh,
+    /// BL9841: the app menu's Go group: navigate to the utility destinations.
+    GoOverview,
+    GoRules,
+    GoDuplicates,
 }
 
 impl Id {
-    pub const ALL: [Id; 54] = [
+    pub const ALL: [Id; 57] = [
         Id::Open, Id::OpenWith, Id::Copy, Id::Cut, Id::Paste, Id::Rename, Id::MoveToTrash, Id::DeletePermanently, Id::Properties, Id::Preferences,
         Id::NewFolder, Id::SelectAll, Id::Undo, Id::Compress, Id::Extract, Id::ToggleStar, Id::CopyPath, Id::OpenTerminal,
         Id::EmptyTrash, Id::RenameBookmark, Id::RemoveBookmark, Id::Compare, Id::MakeLink, Id::AdvancedInfo, Id::DiskUsage,
@@ -88,6 +92,8 @@ impl Id {
         // BL5290: the overflow menu's Upload command is part of the registry too; leaving it out
         // made Id::ALL miss a variant and its id() unreachable from the context-menu path.
         Id::Upload,
+        // BL9841: the Go group's navigation commands.
+        Id::GoOverview, Id::GoRules, Id::GoDuplicates,
     ];
 
     /// The stable id (the shortcut config file and assistive tech use it).
@@ -117,6 +123,10 @@ impl Id {
             // BL5290: Upload has no chord (overflow menu only), so it needs its own id arm;
             // without it the context-menu path reached unreachable!() and killed the process.
             Id::Upload => "upload",
+            // BL9841: Go group navigation ids.
+            Id::GoOverview => "go-overview",
+            Id::GoRules => "go-rules",
+            Id::GoDuplicates => "go-duplicates",
             // BL2106: workflow command ids.
             Id::CompressEncryptSend => "compress-encrypt-send",
             Id::BackupFolders => "backup-folders",
@@ -163,6 +173,10 @@ impl Id {
             // Id::Refresh had neither a chord nor an id() arm: publishing the app menu at startup
             // (batch4::publish_app_menu -> Id::id()) hit unreachable!() and the window never mapped.
             Id::Refresh => Bound::Refresh,
+            // BL9841: the Go group's navigation commands are bound in the shortcut table.
+            Id::GoOverview => Bound::GoOverview,
+            Id::GoRules => Bound::GoRules,
+            Id::GoDuplicates => Bound::GoDuplicates,
             _ => return None,
         })
     }
@@ -231,6 +245,10 @@ impl Id {
             Id::BackupFolders => "Back up folders\u{2026}",
             Id::OpenEncryptedArchive => "Open encrypted archive\u{2026}",
             Id::Upload => "Upload files",
+            // BL9841: Go group titles.
+            Id::GoOverview => "Overview",
+            Id::GoRules => "Automation",
+            Id::GoDuplicates => "Duplicates",
             // BL9621: refresh the current directory listing.
             Id::Refresh => "Refresh",
         }

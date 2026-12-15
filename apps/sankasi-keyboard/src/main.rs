@@ -771,9 +771,7 @@ fn main() {
                         // For now, use center of window as fallback
                         let (px, py) = (KEYBOARD_WIDTH as f64 / 2.0, KEYBOARD_HEIGHT as f64 / 2.0);
                         if let Some(key) = hit_test_key(px as i32, py as i32, KEYBOARD_WIDTH as i32, KEYBOARD_HEIGHT as i32, app.layer, app.slide_progress) {
-                            info!("BL9701: key '{}' pressed", key.label);
                             if let Some(text) = app.on_key_press(&key) {
-                                info!("BL9701: committing '{}' to focused field", text);
                                 commit_text = Some(text);
                                 needs_redraw = true;
                             }

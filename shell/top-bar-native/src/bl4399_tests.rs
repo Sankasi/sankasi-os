@@ -59,20 +59,18 @@ fn bl4399_bar_date_omits_the_weekday_abbreviation() {
     );
 }
 
-/// BL4399: the volume popover draws a "Sound settings…" footer after the media
-/// controls block, matching the network popover's footer treatment.
+/// BL4399: the volume popover ends with a Sound Settings… footer.
+/// BL9859: Tahoe's Sound menu: the footer row sits after an inset separator, below the Output section.
 #[test]
 fn bl4399_volume_popover_has_a_sound_settings_footer() {
     let src = include_str!("draw.rs");
     let vol = src.find("PopupKind::VolumeMenu =>").expect("VolumeMenu arm");
     let notif = src[vol..].find("PopupKind::Notifications =>").expect("Notifications follows VolumeMenu");
-    let vol_block = &src[vol..vol + notif];
-    assert!(
-        vol_block.contains("Sound settings…"),
-        "BL4399: VolumeMenu must render a 'Sound settings…' footer"
-    );
-    assert!(
-        vol_block.contains("draw_status_section_gap") && vol_block.rfind("draw_status_section_gap").unwrap() > vol_block.find("⏭").unwrap(),
-        "BL4399: the footer must follow a section gap after the media controls"
-    );
+    assert!(src[vol..vol + notif].contains("draw_sound_menu("), "the arm paints the Sound menu");
+    assert_eq!(crate::sound_menu::FOOTER, "Sound Settings\u{2026}");
+    for n in 0..4 {
+        let lay = crate::sound_menu::layout(n);
+        assert_eq!(*lay.seps.last().unwrap() + crate::sound_menu::SEP_H, lay.footer.top, "a separator above the footer");
+        assert!(lay.footer.top > lay.devices.last().unwrap().top, "after the Output section");
+    }
 }

@@ -17,6 +17,8 @@
 
 /// BL3289: `memory_pressure::register(|level| freed_bytes)`: release caches when the system runs short of RAM.
 pub use sankasi_memory_pressure as memory_pressure;
+/// BL9928: whether and how a key may be named in an app's own debug log.
+pub use sankasi_env::keylog;
 pub mod anim;
 pub mod window_focus;
 pub mod icon_tile;
@@ -135,5 +137,51 @@ mod bl9672_tests {
             src.contains("\"card_pad\"") && src.contains("\"card_pad_top\""),
             "BL9672: build.rs must map both card_pad and card_pad_top tokens"
         );
+    }
+}
+
+/// BL9848 (design-gap/typography-spacing-icons): the shared design contract the
+/// owner asked to pin — one 13 pt body / 11 pt secondary caption scale, a 4 pt
+/// spacing grid, and the three standard control heights, all measured in logical
+/// pixels. These constants ARE the shipped path: every app's FontCache, row
+/// geometry and hit tests consume them (BODY_SIZE -> text.rs roles, spacing::* ->
+/// app layouts, controls::spec::control_height -> buttons/fields/segments). A
+/// drift in any of them is what produced the mixed typography and spacing the
+/// captures flagged.
+#[cfg(test)]
+mod bl9848_tests {
+    /// BL9848: body is 13 pt weight 400 and the secondary caption role is pinned
+    /// (top-bar painters draw captions at 11 px, the toolkit's caption token is
+    /// 12 px — both derive from the shared scale, never ad-hoc sizes).
+    #[test]
+    fn bl9848_body_and_secondary_typography_are_pinned() {
+        assert_eq!(crate::BODY_SIZE, 13.0, "BL9848: body must be 13 pt");
+        let body = &sankasi_ui::theme::tokens()["type"]["scale"]["body"];
+        assert_eq!(body["size"].as_f64(), Some(13.0), "BL9848: the body token is 13 pt");
+        assert_eq!(body["weight"].as_u64(), Some(400), "BL9848: the body token is weight 400");
+        let caption = &sankasi_ui::theme::tokens()["type"]["scale"]["caption"];
+        assert_eq!(caption["size"].as_f64(), Some(12.0), "BL9848: the caption token is 12 pt secondary");
+        assert_eq!(crate::text::FontCache::BODY_LINE_HEIGHT, 18.0, "BL9848: body line height is the token's 18 px");
+        // the shared Role machinery resolves body/caption from these tokens
+        let r = crate::typography::Role::matching(13.0, 400).expect("body role");
+        assert_eq!(r, crate::typography::Role::Body, "BL9848: 13/400 resolves to the Body role");
+    }
+
+    /// BL9848: the spacing grid is the token 4 pt unit and standard rows are its
+    /// multiples; the three control heights are the pinned 28/32/40.
+    #[test]
+    fn bl9848_four_point_grid_and_control_heights_are_pinned() {
+        let t = &sankasi_ui::theme::tokens();
+        assert_eq!(t["grid"]["unit"].as_u64(), Some(4), "BL9848: spacing grid unit is 4 pt");
+        for v in ["0", "1", "2", "3", "4", "6", "12", "16", "20"] {
+            let px = t["space"][v].as_u64().expect("space token");
+            assert_eq!(px % 4, 0, "BL9848: space.{v} = {px} must sit on the 4 pt grid");
+        }
+        assert_eq!(crate::ROW_HEIGHT, 28.0, "BL9848: the standard control row is 28 px");
+        assert_eq!(crate::ROW_COMPACT_HEIGHT, 26.0, "BL9848: compact row is 26 px");
+        for (size, want) in [("compact", 28.0), ("default", 32.0), ("large", 40.0)] {
+            let got = crate::controls::spec::control_height(size);
+            assert_eq!(got, want, "BL9848: control_height.{size} must be {want}");
+        }
     }
 }

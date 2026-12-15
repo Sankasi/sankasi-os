@@ -2090,6 +2090,56 @@ fn draw_fact_row(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, w: u3
     draw_card_row_ink(buf, font, x, y, w, label, value, theme, divider, CONTROL_ROW_HEIGHT, false, true);
 }
 
+/// BL9834-free helper kept for callers outside BL9843: unchanged.
+/// BL9843 (design-gap/settings-layout-and-borders, P1, "one separator system"): the
+/// ONE ink every in-card row separator uses. The raw `border`/`line` token at full
+/// strength read as hard segmented outlines; the separator is the card's own fill
+/// mixed toward the border token at 35 % — quiet, uniform, and derived from the
+/// theme instead of per-call-site colours.
+pub(crate) fn divider_ink(theme: &Theme) -> [u8; 3] {
+    let border = theme.token("border").unwrap_or(theme.line);
+    let base = theme.token("panel").unwrap_or(theme.panel);
+    sankasi_toolkit::anim::mix(base, border, 0.35)
+}
+
+/// BL9843 (design-gap/settings-layout-and-borders, P1) tests: Settings uses ONE
+/// separator system — every in-card row divider draws the same quiet ink derived
+/// from the theme, not per-call-site tokens at full strength (the review read the
+/// raw borders as "segmented outlines").
+#[cfg(test)]
+mod bl9843_tests {
+    use super::*;
+
+    #[test]
+    fn bl9843_divider_ink_is_quieter_than_the_border_token() {
+        let theme = Theme::dark();
+        let ink = divider_ink(&theme);
+        let border = theme.token("border").unwrap_or(theme.line);
+        // The mixed ink sits strictly between the card fill and the border: less
+        // contrast against the fill than the raw border, so rows read as grouped
+        // instead of segmented outlines.
+        let base = theme.token("panel").unwrap_or(theme.panel);
+        let dist_border = (0..3).map(|c| (border[c] as i32 - base[c] as i32).abs()).max().unwrap();
+        let dist_ink = (0..3).map(|c| (ink[c] as i32 - base[c] as i32).abs()).max().unwrap();
+        assert!(dist_ink > 0 && dist_ink < dist_border,
+            "BL9843: divider ink {:?} must be quieter than the border {:?} against fill {:?}", ink, border, base);
+    }
+
+    #[test]
+    fn bl9843_shipped_row_dividers_use_the_one_separator_system() {
+        let src = include_str!("mod.rs");
+        let i = src.find("fn draw_card_row_ink").expect("draw_card_row_ink");
+        let body = &src[i..i + 3000];
+        assert!(body.contains("divider_ink(theme)"),
+            "BL9843: draw_card_row_ink's divider must use the one separator ink");
+        // The helper exists and is used by the shipped ad-hoc dividers too.
+        let uses = src.matches("divider_ink(theme)").count();
+        assert!(uses >= 6,
+            "BL9843: all in-card row dividers route through the one separator ink (found {})", uses);
+    }
+
+}
+
 fn draw_card_row_ink(
     buf: &mut Renderer,
     font: &mut FontCache,
@@ -2135,7 +2185,8 @@ fn draw_card_row_ink(
         draw_chevron_icon(buf, chevron_x, y + (height as i32) / 2 - 4, muted);
     }
     if divider {
-        let border = theme.token("border").unwrap_or(theme.line);
+        // BL9834-free comment kept: geometry unchanged. BL9834: the ONE separator ink.
+        let border = divider_ink(theme);
         let dx = x + sankasi_toolkit::spacing::CARD_PAD as i32;
         let dy = y + height as i32 - 1;
         let dw = w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD);
@@ -3911,8 +3962,39 @@ fn draw_vpn_section(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     vy + section_h() + vpn_h as i32
 }
 
+/// BL9834 (design-gap/network-popover-hierarchy) tests: the Network pane's no-Wi-Fi
+/// empty state must not wear Wi-Fi imagery while a WIRED connection is active (the
+/// review read 21-settings-network.png as "Wi-Fi imagery for a wired connection").
+#[cfg(test)]
+mod bl9834_tests {
+    #[test]
+    fn bl9834_no_adapter_empty_state_leads_with_ethernet_when_wired() {
+        let src = include_str!("mod.rs");
+        // Anchor the FULL definition (the for_test wrapper shares the prefix).
+        let i = src.find("fn draw_network_empty_state(buf:").expect("draw_network_empty_state");
+        let body = &src[i..i + 1400];
+        assert!(body.contains("wired_connected"),
+            "BL9834: the empty state must branch on the wired connection");
+        assert!(body.contains("network-wired") || body.contains("ethernet"),
+            "BL9834: the wired branch leads with the ethernet icon, not Wi-Fi imagery");
+        assert!(body.contains("network-wireless-offline"),
+            "BL9834: the offline branch keeps the crisp WifiOffline glyph");
+    }
+
+}
+
 fn draw_network_empty_state(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
-    draw_empty_state_card(buf, theme, font, x, y, w, &["network-wireless-offline", "wifi"], "No Wi-Fi adapter found", &["Plug in a Wi-Fi adapter and networks will appear here.", "Wired connections work without one."]);
+    // BL9834 (design-gap/network-popover-hierarchy): when a WIRED connection is
+    // active the no-adapter empty state must not wear Wi-Fi imagery (the review
+    // read 21-settings-network.png as "Wi-Fi imagery for a wired connection").
+    // The wired case leads with the ethernet icon and says the connection works;
+    // the offline case keeps the crisp WifiOffline glyph.
+    let wired = crate::network::pane_snapshot().status.wired_connected;
+    if wired {
+        draw_empty_state_card(buf, theme, font, x, y, w, &["network-wired", "ethernet"], "Connected by cable", &["No Wi-Fi adapter found; wired networking does not need one.", "Plug in a Wi-Fi adapter to join wireless networks."]);
+    } else {
+        draw_empty_state_card(buf, theme, font, x, y, w, &["network-wireless-offline", "wifi"], "No Wi-Fi adapter found", &["Plug in a Wi-Fi adapter and networks will appear here.", "Wired connections work without one."]);
+    }
 }
 
 /// BL3950: the Configure row under the wired details: 8 px (space.2) above its 18 px line.
@@ -5859,7 +5941,7 @@ fn draw_sound_state(
             hits::add(label_x - 8, row_y, (label_w + 16) as u32, 28, Act::AppOutput { id: app.id.clone() });
         }
         if index + 1 < count {
-            buf.fill_rect(x + 12, row_y + app_row_h - 1, w.saturating_sub(24), 1, theme.line);
+            buf.fill_rect(x + 12, row_y + app_row_h - 1, w.saturating_sub(24), 1, divider_ink(theme));
         }
     }
     let test_y = apps_y + app_card_h + 16;
@@ -6223,7 +6305,9 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
             continue;
         }
         let is_active = active_profile.as_ref() == Some(p);
-        // BL5525: individual frosted card per profile.
+        // BL5525: individual frosted card per profile. BL5302 (loop #59): taller card
+        // (56 + 12) so the active card's hardware-specific line fits under the description.
+        let profile_card_h: u32 = if active_profile.as_ref() == Some(p) { 56 + 12 } else { 44 + 12 };
         draw_card(buf, theme, x, ry, card_w, profile_card_h);
         // BL5525: selected-state rim (α 0.14 dark / 0.18 light per card-glass §4.4).
         if is_active {
@@ -6237,6 +6321,40 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         let desc = fit_row_text(font, p.description(), card_w.saturating_sub((lay.text_x + 16) as u32));
         draw_text(buf, font, x + lay.text_x, row_y + lay.title_y, p.label(), theme.fg);
         draw_text(buf, font, x + lay.text_x, row_y + lay.desc_y, &desc, muted);
+        // BL5302 (loop #59: "meaningful selected states and hardware-specific information"):
+        // the active card shows an explicit "Active" pill so the selected state reads as
+        // more than a faint rim, and a hardware-specific line says what the profile does
+        // on THIS machine (battery vs mains), not a generic caption.
+        if is_active {
+            let pill = "Active";
+            let pill_ink = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+            let accent = theme.token("accent").unwrap_or(theme.accent);
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
+                let pw = cf.measure(pill).ceil() as i32 + 16;
+                let ph2 = (cf.line_height().ceil() as i32 + 6).max(20);
+                let px2 = x + card_w as i32 - pw - 12;
+                let py2 = row_y + 4;
+                buf.fill_rounded_rect(px2, py2, pw as u32, ph2 as u32, 6, accent);
+                let ptop = py2 + (ph2 - cf.line_height().ceil() as i32) / 2;
+                draw_text(buf, cf, px2 + 8, ptop, pill, pill_ink);
+            });
+        }
+        let hw_line = if is_active {
+            if has_battery {
+                let bat_now = crate::power::get_battery_state();
+                if bat_now.charging { format!("Active on this machine ({}% — charging)", bat_now.percent) } else { format!("Active on this machine ({}% on battery)", bat_now.percent) }
+            } else {
+                "Active on this machine (mains-powered desktop)".to_string()
+            }
+        } else {
+            String::new()
+        };
+        if !hw_line.is_empty() {
+            let hw_shown = fit_row_text(font, &hw_line, card_w.saturating_sub((lay.text_x + 90) as u32));
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
+                draw_text(buf, cf, x + lay.text_x, row_y + lay.desc_y + cf.line_height().ceil() as i32, &hw_shown, muted);
+            });
+        }
         // BL5525: selected radio is solid white circle with dark checkmark
         // (liquid-glass active treatment). Unselected: clear ring, glass shows through.
         let (rcx, rcy) = (x + lay.radio_cx, row_y + 22);
@@ -6400,7 +6518,10 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // glass-shelf appearance. Replaces the old plain track with above/below labels.
     let tl_y = idle_card_bottom + 12;
     let tl_card_h: u32 = 64;
-    draw_section_header(buf, font, x, tl_y, "Inactivity timeline", theme);
+    // BL5302 (loop #59: "clarify whether inactivity timings are cumulative"): the
+    // header carries the one-line rule — each stage starts when the previous one
+    // fires, so the times are per step, not a total elapsed time.
+    draw_section_header_desc(buf, font, x, tl_y, "Inactivity timeline", "Stages run in order — each starts after the previous one fires; the times are per step, not a total.", theme);
     let tl_top = tl_y + section_h();
     draw_card(buf, theme, x, tl_top, card_w, tl_card_h);
     let tl_accent = theme.token("accent").unwrap_or([53, 105, 189]);
@@ -7881,7 +8002,7 @@ fn draw_fonts(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
             draw_text(buf, font, x + 16, ry + 10, family, theme.fg);
             if i < user_fonts.len() - 1 {
                 let line = theme.token("border").unwrap_or([41, 46, 54]);
-                buf.fill_rect(x + 12, ry + row_h as i32 - 1, card_w - 24, 1, line);
+                buf.fill_rect(x + 12, ry + row_h as i32 - 1, card_w - 24, 1, divider_ink(theme));
             }
         }
         cy += list_h as i32 + SECTION_GAP;
@@ -8839,7 +8960,7 @@ fn draw_app_permissions_matrix(buf: &mut Renderer, theme: &Theme, font: &mut Fon
         // Divider between rows
         if ri + 1 < app_ids.len() {
             let div_y = row_y + MATRIX_ROW_HEIGHT as i32 - 1;
-            buf.fill_rect(card_x + 12, div_y, w.saturating_sub(24), 1, theme.token("border").unwrap_or(theme.line));
+            buf.fill_rect(card_x + 12, div_y, w.saturating_sub(24), 1, divider_ink(theme));
         }
     }
     cy += body_h as i32 + 24;
@@ -8883,7 +9004,7 @@ fn draw_consent_review(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     draw_text(buf, font, granted_x, cy + 6, "Granted", muted);
     draw_text(buf, font, used_x, cy + 6, "Used in the last 30 days", muted);
     let body_y = cy + CONTROL_ROW_HEIGHT as i32;
-    buf.fill_rect(card_x + 12, body_y - 1, w.saturating_sub(24), 1, theme.token("border").unwrap_or(theme.line));
+    buf.fill_rect(card_x + 12, body_y - 1, w.saturating_sub(24), 1, divider_ink(theme));
     if capability_rows.is_empty() {
         let note = review.unavailable.as_deref().unwrap_or("No app has been granted anything");
         draw_card_row(buf, font, card_x, body_y, w, note, "", theme, false);
@@ -10659,19 +10780,27 @@ thread_local! {
     pub(crate) static LAST_ACTION_BUTTON_BOTTOM: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
-/// BL5304: the About identity line as shown: the build summary with the Debian epoch stripped from its version.
+/// BL5304 (VERIFY FAIL loop #51): the version summary shows the full build
+/// identity — version, base and build id — not the major.minor truncation
+/// the earlier BL9095 pass introduced, which the review flagged as "the
+/// version summary omits the full build identity". The Debian epoch is
+/// still stripped (packaging bookkeeping) and the line wraps to two lines.
 fn about_summary() -> String {
-    // BL9095: truncate version to major.minor only — the full build identity
-    // (base, build hash, revision) is available via the expandable Technical
-    // details disclosure below. This prevents the long build line from
-    // competing with the product name for visual hierarchy.
     let raw_summary = crate::system_info::copy_text();
     if let Some(stripped) = raw_summary.strip_prefix("Sankasi OS ") {
         let ver_part = stripped.split_once(" (").map(|(v, _)| v).unwrap_or(stripped);
         let ver_clean = crate::system_info::strip_epoch(ver_part);
-        // Extract major.minor from version string (e.g. "1.2.3" → "1.2")
-        let truncated = ver_clean.split('.').take(2).collect::<Vec<_>>().join(".");
-        format!("Sankasi OS {}", truncated)
+        // Full identity: version plus the parenthesised base/build detail.
+        let detail = stripped.split_once(" (").map(|(_, d)| d).unwrap_or("");
+        // BL5304: detail still carries the closing paren of the original line ("build 202612131920, a70c9d7)")
+        // — trim it before re-wrapping, or the summary ends with "))" and reads unbalanced.
+        let detail = detail.strip_suffix(')').unwrap_or(detail);
+        let detail_clean = crate::system_info::strip_epoch(detail);
+        if detail_clean.is_empty() {
+            format!("Sankasi OS {}", ver_clean)
+        } else {
+            format!("Sankasi OS {} ({})", ver_clean, detail_clean)
+        }
     } else {
         raw_summary
     }
@@ -11442,7 +11571,7 @@ fn draw_mouse_touchpad(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         let (tgx, tgy) = toggle_slot(x, card_w, ry, g_row_h);
         draw_toggle(buf, tgx, tgy, on, theme);
         if i + 1 < GESTURES.len() {
-            buf.fill_rect(tx, ry + g_row_h as i32 - 1, (card_w as i32 - (tx - x)).max(0) as u32, 1, theme.token("line").unwrap_or(theme.mut_));
+            buf.fill_rect(tx, ry + g_row_h as i32 - 1, (card_w as i32 - (tx - x)).max(0) as u32, 1, divider_ink(theme));
         }
         MOUSE_CONTROLS.with(|c| {
             c.borrow_mut().push((x, ry, card_w, g_row_h, MouseControl::Gesture(i as u8)));
@@ -20840,6 +20969,37 @@ mod bl9750_network_affordances_tests;
 #[cfg(test)]
 mod bl5609_network_clarity_tests;
 #[cfg(test)]
+
+
+/// BL5302 (defect/26-settings-power, loop #59): the pane clarifies that the
+/// inactivity timings are PER STEP (each stage starts after the previous one
+/// fires, not a cumulative total) and the selected power profile reads as an
+/// explicit Active state with hardware-specific information.
+#[cfg(test)]
+mod bl5302_loop59_tests {
+    /// Source-wiring check on the shipped draw_power body: the timeline header
+    /// carries the per-step rule and the active profile card draws the Active
+    /// pill plus the hardware-specific line.
+    #[test]
+    fn bl5302_loop59_timeline_states_per_step_and_profile_card_is_explicit() {
+        let src = include_str!("mod.rs");
+        assert!(src.contains("the times are per step, not a total"),
+            "BL5302 loop #59: the Inactivity timeline header must state the per-step rule");
+        assert!(src.contains("Active on this machine"),
+            "BL5302 loop #59: the active profile card must carry a hardware-specific line");
+        assert!(src.contains("Active on this machine (mains-powered desktop)"),
+            "BL5302 loop #59: the hardware line must name the mains case (no battery)");
+        // the pill + hardware line are drawn inside the profiles loop (after is_active),
+        // on the real shipped path, not in dead code
+        let draw_start = src.find("fn draw_power(").expect("draw_power must exist");
+        let draw_end = src[draw_start..].find("
+fn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        assert!(body.contains("Active on this machine"),
+            "BL5302 loop #59: the Active pill/hardware line must be inside draw_power (shipped path)");
+    }
+}
+
 mod bl5302_users_cards_tests;
 #[cfg(test)]
 mod bl5297_tests {

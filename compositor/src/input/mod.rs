@@ -10,6 +10,7 @@
 pub mod or13;
 pub mod touchpad;
 mod accessibility;
+pub mod fn_row;
 pub mod compose;
 use crate::state::{CompositorState, ShellKind, WindowId};
 use anyhow::Result;
@@ -20,6 +21,8 @@ use std::os::fd::OwnedFd;
 #[cfg(test)]
 thread_local! {
     /// BL9770: the wpctl commands the volume and mic-mute keys would have run (test builds never touch the real PipeWire).
+    /// BL9869: the media codes the function row asked for.
+    static ROW_ACTIONS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static WPCTL_CALLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 use tracing::{debug, info, trace, warn};
@@ -513,6 +516,25 @@ fn owns_tab_keys(state: &CompositorState) -> bool {
 }
 
 /// BL4304: the keys a removed keyboard still held down, sorted (modifiers included), forgotten as it goes: their releases are what the device could not send.
+/// BL9928: whether the keys may be going into a password: the lock screen, the greeter, a question of the compositor's, a password field
+/// (text-input says so), or a layer that has the keyboard (the polkit and keyring dialogs, the launcher).
+pub(crate) fn password_may_be_typed(state: &CompositorState) -> bool {
+    crate::session::idle_lock::is_locked(state) || state.greeter_mode || state.keyboard_layer || state.consent.holds(state.session_lock_state) || state.capture_guard.secure_indicator().is_some()
+}
+
+/// Where a device class is in sysfs. BL9869: nowhere in a test, unless the test names a folder: the tests ran on the owner's laptop and
+/// changed its screen brightness and keyboard light.
+fn sysfs_root(real: &str) -> String {
+    if cfg!(test) { "/nonexistent".into() } else { real.into() }
+}
+
+/// BL9869: switch a touchpad (a device that can tap) off or on.
+fn set_touchpad_off(dev: &mut input::Device, off: bool) {
+    if dev.config_tap_finger_count() > 0 {
+        let _ = dev.config_send_events_set_mode(if off { input::SendEventsMode::DISABLED } else { input::SendEventsMode::ENABLED });
+    }
+}
+
 fn release_keys_of_removed_device(dev_keys: &mut std::collections::HashMap<String, std::collections::HashSet<u32>>, sysname: &str) -> Vec<u32> {
     let mut keys: Vec<u32> = dev_keys.remove(sysname).map(|k| k.into_iter().collect()).unwrap_or_default();
     keys.sort_unstable();
@@ -1184,6 +1206,14 @@ pub struct InputSeat {
     pressed_now: std::collections::HashSet<u32>,
     /// BL4304: the keys each keyboard device (libinput sysname) holds down now, so that removing a device releases them (see `release_keys_of_removed_device`)
     dev_keys: std::collections::HashMap<String, std::collections::HashSet<u32>>,
+    /// BL9869: what the laptop's own F1-F12 do (plain F-keys on a machine that is not known, and in tests)
+    fn_row: fn_row::Row,
+    /// BL9869: the F-keys whose last press came from a keyboard the row is not printed on
+    fn_row_foreign: std::collections::HashSet<u32>,
+    /// BL9869: the F-keys held whose press was a media action; the app must not see their release
+    fn_row_taken: std::collections::HashSet<u32>,
+    /// BL9869: the touchpad key switched the touchpads off
+    touchpad_off: bool,
     /// S14: presses a question took, whose release nothing else should see
     consent_took: std::collections::HashSet<u32>,
     /// BL2710: the keys down as the lock screen saw them (modifiers pressed before the lock are not in it), to notice a modifier the keymap
@@ -1348,6 +1378,10 @@ impl InputSeat {
                 consent_held: false,
                 pressed_now: Default::default(),
                 dev_keys: Default::default(),
+            fn_row: Default::default(),
+            fn_row_foreign: Default::default(),
+            fn_row_taken: Default::default(),
+            touchpad_off: false,
                 consent_took: Default::default(),
                 lock_held: Default::default(),
                 output_size: (output_width, output_height),
@@ -1417,6 +1451,10 @@ impl InputSeat {
             consent_held: false,
             pressed_now: Default::default(),
             dev_keys: Default::default(),
+            fn_row: fn_row::Row::of_machine(),
+            fn_row_foreign: Default::default(),
+            fn_row_taken: Default::default(),
+            touchpad_off: false,
             consent_took: Default::default(),
                 lock_held: Default::default(),
             output_size: (output_width, output_height),
@@ -1498,6 +1536,10 @@ impl InputSeat {
             consent_held: false,
             pressed_now: Default::default(),
             dev_keys: Default::default(),
+            fn_row: Default::default(),
+            fn_row_foreign: Default::default(),
+            fn_row_taken: Default::default(),
+            touchpad_off: false,
             consent_took: Default::default(),
                 lock_held: Default::default(),
             output_size: (output_width, output_height),
@@ -1933,6 +1975,9 @@ impl InputSeat {
         if dev.config_scroll_has_natural_scroll() {
             let _ = dev.config_scroll_set_natural_scroll_enabled(p.natural_scroll);
         }
+        if self.touchpad_off {
+            set_touchpad_off(&mut dev, true);
+        }
         self.pointer_devices.retain(|d| d.sysname() != dev.sysname());
         self.pointer_devices.push(dev);
     }
@@ -2075,16 +2120,17 @@ impl InputSeat {
                             let keycode = key_evt.key();
                             let pressed =
                                 key_evt.key_state() == input::event::keyboard::KeyState::Pressed;
-                            // the test machine diagnostic: confirm libinput actually yields keyboard key events
-                            // before they enter the collected vec. If this line appears in the log
-                            // but "input: route() entered" does not, something between dispatch and
-                            // route (e.g. an early return or panic in device_events) is dropping them.
-                            info!(keycode, pressed, "input: libinput yielded keyboard key event");
                             {
                                 use input::event::EventTrait;
                                 let sys = key_evt.device().sysname().to_owned();
                                 let held = self.dev_keys.entry(sys).or_default();
                                 if pressed { held.insert(keycode); } else { held.remove(&keycode); }
+                                // BL9869: is the laptop's row printed on the keyboard this F-key came from?
+                                if pressed && fn_row::is_f_key(keycode) {
+                                    let dev = key_evt.device();
+                                    let own = dev.keyboard_has_key(fn_row::BRIGHTNESS_UP).unwrap_or(false);
+                                    if self.fn_row.covers(dev.name(), own) { self.fn_row_foreign.remove(&keycode); } else { self.fn_row_foreign.insert(keycode); }
+                                }
                             }
                             events.push(CollectedEvent::KeyboardKey { keycode, pressed });
                         }
@@ -2241,7 +2287,7 @@ impl InputSeat {
                             // BL4304: a keyboard removed with keys down (the the test machine checks' virtual keyboards, killed mid-chord) never sent their releases: the compositor's modifier state and
                             // the seat's, and with it the mask every client's xkb state follows, kept a Ctrl nobody held and no letter typed in any app until a reboot. Release them now.
                             for keycode in release_keys_of_removed_device(&mut self.dev_keys, dev.sysname()) {
-                                info!(keycode, device = %dev_name, "input: releasing a key held by a removed keyboard");
+                                info!(device = %dev_name, "input: releasing a key held by a removed keyboard");
                                 events.push(CollectedEvent::KeyboardKey { keycode, pressed: false });
                             }
                             events.push(CollectedEvent::DeviceRemoved { name: dev_name });
@@ -2455,6 +2501,11 @@ impl InputSeat {
                 // must work on the lock screen. Route them through their handlers before
                 // the password-field dispatch so the owner can adjust brightness/volume
                 // without unlocking first.
+                // BL9869: the laptop's own row too; what sleeps or photographs the machine stays off the lock screen
+                let keycode = match self.fn_row_action(keycode, pressed, state) {
+                    Some(k) if !matches!(k, fn_row::SCREENSHOT | fn_row::DISPLAY | fn_row::SLEEP | fn_row::TOUCHPAD | fn_row::FAN_PROFILE) => k,
+                    _ => keycode,
+                };
                 if pressed && matches!(keycode, 224 | 225) {
                     self.handle_brightness_key(keycode, state);
                     return;
@@ -2463,11 +2514,11 @@ impl InputSeat {
                     self.handle_volume_key(keycode, state);
                     return;
                 }
-                if pressed && keycode == 256 {
+                if pressed && keycode == fn_row::MIC_MUTE {
                     self.handle_mic_mute_key(state);
                     return;
                 }
-                if pressed && matches!(keycode, 229 | 230 | 231) {
+                if pressed && matches!(keycode, 228 | 229 | 230) {
                     self.handle_kbd_backlight_key(keycode, state);
                     return;
                 }
@@ -3443,7 +3494,10 @@ impl InputSeat {
                         ));
                 }
                 CollectedEvent::KeyboardKey { keycode, pressed } => {
-                    info!(keycode, pressed, "input: keyboard key event");
+                    // BL9928: never a key that types, and nothing at all while a password may be typed
+                    if let Some(name) = sankasi_env::keylog::name(keycode).filter(|_| !password_may_be_typed(state)) {
+                        info!(key = name, pressed, "input: key");
+                    }
                     // the window overview takes every key while it is up (typing filters, Esc closes, Super+Tab again closes);
                     // modifiers are tracked so the chords it reads are right, and a Super release here is not a Super tap
                     if state.overview.is_some() {
@@ -3488,7 +3542,7 @@ impl InputSeat {
                     if state.shortcut_overlay.held() && pressed && !is_modifier_key(keycode) {
                         let _ = self.keymap.translate_key(keycode, pressed);
                         // BL4261: the overlay taking a key is in the log (it was silent: the test machine's Super+Tab vanished with no line at all)
-                        info!(keycode, link_focus = state.shortcut_overlay.link_focus, "input: the shortcut overlay is up with Super held: it takes this key");
+                        info!(link_focus = state.shortcut_overlay.link_focus, "input: the shortcut overlay is up with Super held: it takes this key");
                         match keycode {
                             15 => {
                                 state.shortcut_overlay.link_focus = !state.shortcut_overlay.link_focus;
@@ -3639,28 +3693,27 @@ impl InputSeat {
                         crate::airplane_key::on_key(state);
                         continue;
                     }
-                    // BL4376: mic mute (evdev 256=KEY_MICMUTE) is global like the volume keys.
-                    if pressed && keycode == 256 {
+                    // BL4376: mic mute (evdev 248=KEY_MICMUTE) is global like the volume keys.
+                    if pressed && keycode == fn_row::MIC_MUTE {
                         self.handle_mic_mute_key(state);
                         continue;
                     }
                     // BL4376: keyboard backlight (evdev 229=KBDILLUMDOWN, 230=KBDILLUMUP,
-                    // 231=KBDILLUMTOGGLE). A no-op where the machine has no kbd_backlight LED.
-                    if pressed && matches!(keycode, 229 | 230 | 231) {
+                    // 228=KBDILLUMTOGGLE). A no-op where the machine has no kbd_backlight LED.
+                    if pressed && matches!(keycode, 228 | 229 | 230) {
                         self.handle_kbd_backlight_key(keycode, state);
                         continue;
                     }
-                    // BL4376: with the Settings > Keyboard toggle off (the default, media action first),
-                    // a plain top-row F1-F12 (evdev 58-69, no modifiers) does its media action,
-                    // macOS-style. With the toggle on (fn_keys_standard), the plain key passes
-                    // through to the focused app as an ordinary F-key below. Where the firmware
-                    // owns Fn-lock (Dell: Fn+Esc) the hardware already sends the XF86 codes and
-                    // this mapping never fires; the toggle then swaps behaviour in software.
-                    if pressed && !state.desktop_config.fn_keys_standard && !mods_now.shift && !mods_now.ctrl && !mods_now.alt && !mods_now.super_key {
-                        if let Some(media_keycode) = Self::fn_key_media_action(keycode) {
-                            self.dispatch_media_action(media_keycode, state);
-                            continue;
-                        }
+                    // BL4376, BL9869: with the Settings > Keyboard toggle off (the default), a plain F-key of the laptop's own row does what
+                    // is printed on it (input/fn_row.rs). With the toggle on, or a modifier down, it passes through below as an F-key.
+                    if let Some(action) = self.fn_row_action(keycode, pressed, state) {
+                        self.fn_row_taken.insert(keycode);
+                        self.super_alone = false;
+                        self.dispatch_media_action(action, state);
+                        continue;
+                    }
+                    if !pressed && self.fn_row_taken.remove(&keycode) {
+                        continue;
                     }
                     // When a client window is focused, queue the key event for
                     // forwarding to the Wayland client instead of consuming it
@@ -3891,11 +3944,14 @@ impl InputSeat {
                         // than popping off. Consumed — the focused app does not see the key.
                         if pressed {
                             if let Some(drag_id) = self.drag_window.take() {
-                                crate::windows::set_snap_preview(state, drag_id, None);
-                                let _ = crate::windows::end_move(state, drag_id);
+                                // BL9837: Escape cancels the drag cleanly — the
+                                // window's pre-drag geometry is restored (the
+                                // macOS arrangement contract), the preview
+                                // dissolves and no snap is applied.
+                                let _ = crate::windows::cancel_move(state, drag_id);
                                 tracing::info!(
                                     window_id = drag_id.0,
-                                    "BL5106: Escape cancelled snap drag"
+                                    "BL9837: Escape cancelled snap drag, geometry restored"
                                 );
                             }
                         }
@@ -4304,12 +4360,6 @@ impl InputSeat {
                     } else if pressed {
                         let modifiers = self.keymap.get_modifiers();
                         let keysym = self.keymap.translate_key(keycode, pressed);
-                        info!(
-                            keycode,
-                            ?keysym,
-                            ?modifiers,
-                            "input: key press with modifiers"
-                        );
                         // a modifier press always reaches the client keyboard state, focused window or not, so its
                         // release (below) is never the unmatched half
                         if is_modifier_key(keycode) {
@@ -5348,7 +5398,7 @@ impl InputSeat {
 
         // BL436: allow overriding the backlight sysfs root for testing via SANKASI_BACKLIGHT_ROOT.
         let bl_root = std::env::var("SANKASI_BACKLIGHT_ROOT")
-            .unwrap_or_else(|_| "/sys/class/backlight".into());
+            .unwrap_or_else(|_| sysfs_root("/sys/class/backlight"));
         let backlight_dir = match std::fs::read_dir(&bl_root) {
             Ok(entries) => entries
                 .flatten()
@@ -5425,7 +5475,7 @@ impl InputSeat {
             166 => ("stop", crate::session::mpris::Command::Stop),
             _ => return,
         };
-        info!(action, keycode, "input: media key pressed");
+        info!(action, "input: media key pressed");
         #[cfg(not(test))]
         crate::session::mpris::press_key(command);
         #[cfg(test)]
@@ -5445,44 +5495,64 @@ impl InputSeat {
             });
     }
 
-    /// BL4376: the software F-key to media-key mapping, macOS-style. The top row
-    /// of a Latitude 7300 keyboard sends evdev F1-F12 (58-69); each also carries a
-    /// printed media icon. With the Settings toggle off (default) the plain key
-    /// does the media action; with it on the key passes through as an F-key.
-    /// Fn-key to evdev media-code mapping:
-    /// F1..F5 -> brightness down, brightness up, (none), (none), volume mute
-    /// F6..F10 -> volume down, volume up, prev, play-pause, next
-    /// F11/F12 have no media icon on the Latitude row -> None.
-    fn fn_key_media_action(keycode: u32) -> Option<u32> {
-        match keycode {
-            58 => Some(224), // F1 -> MonBrightnessDown
-            59 => Some(225), // F2 -> MonBrightnessUp
-            63 => Some(113), // F6 -> Mute
-            64 => Some(114), // F7 -> VolumeDown
-            65 => Some(115), // F8 -> VolumeUp
-            66 => Some(165), // F9 -> Previous
-            67 => Some(164), // F10 -> Play/Pause
-            // F11 (68) is deliberately absent: the shell keeps it for the
-            // menu-bar focus chord regardless of the function-keys toggle.
-            // F11/F12 beyond play/pause stay ordinary keys too unless a row
-            // prints a control there; the XF86 keys always work.
-            _ => None,
+    /// BL4376, BL9869: the media code a plain press of `keycode` stands for on the laptop's own keyboard; None when it is an ordinary key.
+    fn fn_row_action(&self, keycode: u32, pressed: bool, state: &CompositorState) -> Option<u32> {
+        let m = self.keymap.get_modifiers();
+        if !pressed || state.desktop_config.fn_keys_standard || m.shift || m.ctrl || m.alt || m.super_key || self.fn_row_foreign.contains(&keycode) {
+            return None;
         }
+        self.fn_row.action(keycode)
     }
 
-    /// BL4376: run one media/brightness/volume action by evdev keycode, shared by
-    /// the XF86 key path and the software F-key mapping.
-    fn dispatch_media_action(&self, keycode: u32, state: &mut CompositorState) {
-        match keycode {
-            113 | 114 | 115 => self.handle_volume_key(keycode, state),
-            224 | 225 => self.handle_brightness_key(keycode, state),
-            229 | 230 | 231 => self.handle_kbd_backlight_key(keycode, state),
-            163 | 164 | 165 | 166 => self.handle_media_key(keycode, state),
+    /// BL4376: run one media action by its evdev code, for the laptop's own F-key row.
+    fn dispatch_media_action(&mut self, action: u32, state: &mut CompositorState) {
+        info!(action, "BL9869: function row");
+        #[cfg(test)]
+        ROW_ACTIONS.with(|c| c.borrow_mut().push(action));
+        match action {
+            fn_row::MUTE | fn_row::VOLUME_DOWN | fn_row::VOLUME_UP => self.handle_volume_key(action, state),
+            fn_row::BRIGHTNESS_DOWN | fn_row::BRIGHTNESS_UP => self.handle_brightness_key(action, state),
+            fn_row::MIC_MUTE => self.handle_mic_mute_key(state),
+            fn_row::KBD_LIGHT_TOGGLE | fn_row::KBD_LIGHT_DOWN | fn_row::KBD_LIGHT_UP => self.handle_kbd_backlight_key(action, state),
+            fn_row::AIRPLANE => crate::airplane_key::on_key(state),
+            fn_row::SCREENSHOT => {
+                state.capture.selected_mode = crate::capture::CaptureMode::Full;
+                crate::capture::on_key_with(state, action, true, false, false);
+                crate::capture::on_key_with(state, action, false, false, false);
+            }
+            fn_row::TOUCHPAD => self.toggle_touchpads(state),
+            fn_row::FAN_PROFILE => {
+                let now = std::fs::read_to_string("/sys/firmware/acpi/platform_profile").unwrap_or_default();
+                let (profile, words) = fn_row::next_profile(&now);
+                #[cfg(not(test))]
+                std::thread::spawn(move || crate::session::power_mgr::set_profile(profile));
+                let _ = profile;
+                state.show_hud(crate::state::HudKind::Message(words.to_string()));
+            }
+            fn_row::DISPLAY => {
+                #[cfg(not(test))]
+                if let Err(e) = std::process::Command::new("sankasi-settings").args(["--panel", "display"]).stdin(std::process::Stdio::null()).spawn() {
+                    warn!("BL9869: the display key could not open Settings: {e}");
+                }
+            }
+            fn_row::SLEEP => {
+                #[cfg(not(test))]
+                crate::session::power_mgr::suspend_now();
+            }
             _ => {}
         }
     }
 
-    /// BL4376: mic mute (evdev 256), global like the volume keys. Toggles the
+    /// BL9869: the touchpad key: every touchpad off, or on again, with a pill that says so.
+    fn toggle_touchpads(&mut self, state: &mut CompositorState) {
+        self.touchpad_off = !self.touchpad_off;
+        for dev in &mut self.pointer_devices {
+            set_touchpad_off(dev, self.touchpad_off);
+        }
+        state.show_hud(crate::state::HudKind::Message(if self.touchpad_off { "Touchpad off" } else { "Touchpad on" }.to_string()));
+    }
+
+    /// BL4376: mic mute (evdev 248), global like the volume keys. Toggles the
     /// default audio SOURCE via wpctl and reuses the volume OSD to show it.
     fn handle_mic_mute_key(&self, state: &mut CompositorState) {
         use crate::state::VolumeOsd;
@@ -5527,12 +5597,12 @@ impl InputSeat {
     }
 
     /// BL4376: keyboard backlight keys (evdev 229=KBDILLUMDOWN, 230=KBDILLUMUP,
-    /// 231=KBDILLUMTOGGLE). Steps /sys/class/leds/*::kbd_backlight like the
+    /// 228=KBDILLUMTOGGLE). Steps /sys/class/leds/*::kbd_backlight like the
     /// screen-brightness handler; a graceful no-op where the machine has no LED.
     fn handle_kbd_backlight_key(&self, keycode: u32, state: &mut CompositorState) {
         use crate::state::BrightnessOsd;
         let leds_root = std::env::var("SANKASI_KBD_LEDS_ROOT")
-            .unwrap_or_else(|_| "/sys/class/leds".into());
+            .unwrap_or_else(|_| sysfs_root("/sys/class/leds"));
         let led_dir = match std::fs::read_dir(&leds_root) {
             Ok(entries) => entries
                 .flatten()
@@ -5563,7 +5633,7 @@ impl InputSeat {
         let new_raw = match keycode {
             229 => current.saturating_sub(step),
             230 => (current + step).min(max),
-            231 => {
+            228 => {
                 if current == 0 {
                     max
                 } else {
@@ -5694,7 +5764,8 @@ impl InputSeat {
             });
             state.window_key_mode = floating;
             state.window_key_resize_mode = keycode == 66;
-            info!(window = ?floating.map(|w| w.0), "input: Alt+F{} keyboard move and resize mode", if keycode == 65 { 7 } else { 8 });
+            let f_key = if keycode == 65 { 7 } else { 8 };
+            info!(window = ?floating.map(|w| w.0), "input: Alt+F{} keyboard move and resize mode", f_key);
             return KeyAction::Dispatched(WindowId(0));
         }
 
@@ -5803,7 +5874,7 @@ impl InputSeat {
             let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
             let _ = write_launcher_search_char(std::path::Path::new(&rt), ch);
             let _ = crate::shell::package_launcher::open_app("org.sankasi.launcher");
-            info!(keycode, char = %ch, "input: BL14 Super+typing opened launcher with search char");
+            info!("input: BL14 Super+typing opened launcher");
             return KeyAction::Dispatched(WindowId(0));
         }
 
@@ -6115,7 +6186,7 @@ impl InputSeat {
             for (code, pressed) in [(56, true), (keycode, true), (keycode, false)] {
                 state.pending_key_events.push(crate::state::PendingKeyEvent { keycode: code, pressed, focused_window: state.focused_window });
             }
-            info!(keycode, "input: Alt+letter hands the chord to the top bar (the focused app's menu, BL2978)");
+            info!("input: Alt+letter hands the chord to the top bar (the focused app's menu, BL2978)");
             return KeyAction::Dispatched(WindowId(0));
         }
         // BL2374: Super+N opens the notification centre, the top bar's popover under the bell: the bar gets the keyboard and the
@@ -6229,10 +6300,8 @@ impl InputSeat {
         }
 
         if let Some(focused) = state.focused_window {
-            trace!(keycode, ?focused, "key dispatched to focused window");
             KeyAction::Dispatched(focused)
         } else {
-            trace!(keycode, "key dropped - no focused window");
             KeyAction::NoFocus
         }
     }
@@ -6436,10 +6505,8 @@ impl InputSeat {
     /// Simulate a key press for testing.
     pub fn simulate_key_press(&self, keycode: u32, state: &CompositorState) -> Option<WindowId> {
         if let Some(focused) = state.focused_window {
-            trace!(keycode, ?focused, "simulated key press dispatched");
             Some(focused)
         } else {
-            trace!(keycode, "simulated key press dropped (no focus)");
             None
         }
     }
@@ -11346,62 +11413,160 @@ app_id: format!("com.test.window-{id}"),
         }
     }
 
-    /// BL4376: the software F-key mapping - plain top-row F1-F12 (evdev 58-69) do their
-    /// printed media action by default (fn_keys_standard=false), and are left alone
-    /// (passing through to the focused app) when the Settings toggle is on.
+    fn press(seat: &mut InputSeat, state: &mut CompositorState, keycode: u32) {
+        seat.handle_events(vec![CollectedEvent::KeyboardKey { keycode, pressed: true }, CollectedEvent::KeyboardKey { keycode, pressed: false }], state);
+    }
+    fn fn_seat(row: fn_row::Row) -> (InputSeat, CompositorState) {
+        let mut seat = InputSeat::new_test(1920, 1080);
+        seat.fn_row = row;
+        let mut state = CompositorState::new(test_output());
+        state.focused_window = Some(crate::state::WindowId(0));
+        (seat, state)
+    }
+
+    /// BL9869 (owner): on the Z13, F7 and F8 are the brightness; F7 raised the volume.
     #[test]
-    fn bl4376_plain_f_keys_do_media_action_by_default() {
-        let cases: &[(u32, u32)] = &[
-            (58, 224), // F1 -> brightness down
-            (59, 225), // F2 -> brightness up
-            (63, 113), // F6 -> mute
-            (64, 114), // F7 -> volume down
-            (65, 115), // F8 -> volume up
-            (66, 165), // F9 -> previous
-            (67, 164), // F10 -> play/pause
-        ];
-        for &(fkey, expected_media) in cases {
-            let mut seat = InputSeat::new_test(1920, 1080);
-            let mut state = CompositorState::new(test_output());
-            assert!(!state.desktop_config.fn_keys_standard, "BL4376: media action is the default");
-            state.last_mpris_action = None;
-            seat.handle_events(
-                vec![CollectedEvent::KeyboardKey { keycode: fkey, pressed: true }],
-                &mut state,
-            );
-            // The action must be dispatched (not passed through): either an MPRIS action
-            // was recorded, or the event was consumed (no key queued for a client).
-            let dispatched = state.last_mpris_action.is_some()
-                || state.pending_key_events.iter().all(|e| e.keycode != fkey);
-            assert!(dispatched, "BL4376: F-key {} must take its media action (expected evdev {})", fkey, expected_media);
+    fn bl9869_the_z13_row_changes_brightness_on_f7_f8_and_volume_on_f1_to_f3() {
+        // all twelve keys, F1 to F12
+        for (key, action) in [(59, 113), (60, 114), (61, 115), (62, 248), (63, 203), (64, 99), (65, 224), (66, 225), (67, 227), (68, 530), (87, 142), (88, 247)] {
+            let (mut seat, mut state) = fn_seat(fn_row::Row::Z13);
+            ROW_ACTIONS.with(|c| c.borrow_mut().clear());
+            press(&mut seat, &mut state, key);
+            assert_eq!(ROW_ACTIONS.with(|c| c.borrow().clone()), [action], "evdev {key}");
+            assert!(state.pending_key_events.is_empty(), "evdev {key}: the app sees neither the press nor the release");
         }
+        let (mut seat, mut state) = fn_seat(fn_row::Row::Z13);
+        press(&mut seat, &mut state, 68);
+        assert!(seat.touchpad_off);
+        press(&mut seat, &mut state, 68);
+        assert!(!seat.touchpad_off);
+    }
+
+    #[test]
+    fn bl9869_an_unknown_laptop_or_another_keyboard_keeps_its_f_keys() {
+        let (mut seat, mut state) = fn_seat(fn_row::Row::Plain);
+        press(&mut seat, &mut state, 65);
+        assert_eq!(state.pending_key_events.len(), 2);
+        let (mut seat, mut state) = fn_seat(fn_row::Row::Z13);
+        seat.fn_row_foreign.insert(65);
+        press(&mut seat, &mut state, 65);
+        assert_eq!(state.pending_key_events.len(), 2);
+        assert!(ROW_ACTIONS.with(|c| c.borrow().is_empty()));
+    }
+
+    /// BL9869: the Settings toggle counts at once: desktop.json changed while the session runs.
+    #[test]
+    fn bl9869_the_function_keys_toggle_applies_live() {
+        let (mut seat, mut state) = fn_seat(fn_row::Row::Z13);
+        let cfg = |on: bool| -> crate::config::platform_files::DesktopConfig { serde_json::from_str(&format!(r#"{{"fn_keys_standard": {on}}}"#)).unwrap() };
+        state.apply_live_desktop(&cfg(true));
+        press(&mut seat, &mut state, 65);
+        assert_eq!(state.pending_key_events.len(), 2, "an F-key for the app");
+        assert!(ROW_ACTIONS.with(|c| c.borrow().is_empty()));
+        state.pending_key_events.clear();
+        state.apply_live_desktop(&cfg(false));
+        press(&mut seat, &mut state, 65);
+        assert!(state.pending_key_events.is_empty());
+        assert_eq!(ROW_ACTIONS.with(|c| c.borrow().clone()), [224], "the brightness");
     }
 
     /// BL4376: with fn_keys_standard on, the plain F1-F12 keys are NOT consumed by the
     /// media mapping - they queue for the focused app like ordinary keys.
     #[test]
     fn bl4376_fn_keys_standard_passes_f_keys_through() {
-        let mut seat = InputSeat::new_test(1920, 1080);
-        let mut state = CompositorState::new(test_output());
-        state.desktop_config.fn_keys_standard = true;
-        state.focused_window = Some(crate::state::WindowId(0));
-        for keycode in 58..=69u32 {
-            seat.handle_events(
-                vec![CollectedEvent::KeyboardKey { keycode, pressed: true }],
-                &mut state,
-            );
+        // F10 is the menu bar's key and F11 may be the shell's: they have their own tests
+        for keycode in (59..=67u32).chain([88]) {
+            let (mut seat, mut state) = fn_seat(fn_row::Row::Z13);
+            state.desktop_config.fn_keys_standard = true;
+            press(&mut seat, &mut state, keycode);
+            assert_eq!(state.pending_key_events.len(), 2, "evdev {keycode}");
+            assert!(ROW_ACTIONS.with(|c| c.borrow().is_empty()));
         }
-        assert!(state.last_mpris_action.is_none(), "BL4376: no media action when standard function keys are on");
-        assert_eq!(state.pending_key_events.len(), 12, "BL4376: all twelve F-keys pass through");
     }
 
-    /// BL4376: MicMute (evdev 256) toggles the default source and shows the OSD.
+    /// What the log gets, at every level, while `f` runs.
+    fn logged(f: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let out = buf.clone();
+        let sub = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_ansi(false).with_writer(move || out.clone()).finish();
+        tracing::subscriber::with_default(sub, || {
+            tracing::info!("the capture works");
+            f();
+        });
+        let bytes = buf.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// BL9928: the code of every key typed was in compositor.log and session.log, passwords included.
+    #[test]
+    fn bl9928_typing_leaves_nothing_about_the_keys_in_the_log() {
+        // "hunter2", then Enter
+        const TYPED: [u32; 8] = [35, 22, 49, 20, 18, 19, 3, 28];
+        let of = |keys: &'static [u32], locked: bool, focused: bool| {
+            logged(move || {
+                let (mut seat, mut state) = fn_seat(fn_row::Row::Plain);
+                if !focused {
+                    state.focused_window = None;
+                }
+                if locked {
+                    state.session_lock_state = crate::state::SessionLockState::Locked;
+                }
+                for &k in keys {
+                    seat.device_events_at(vec![CollectedEvent::KeyboardKey { keycode: k, pressed: true }, CollectedEvent::KeyboardKey { keycode: k, pressed: false }], &mut state, std::time::Instant::now());
+                }
+                if focused && !locked {
+                    assert_eq!(state.pending_key_events.len(), keys.len() * 2, "the app got them");
+                }
+            })
+        };
+        for (locked, focused) in [(false, true), (false, false), (true, true)] {
+            let log = of(&TYPED, locked, focused);
+            assert!(log.contains("the capture works"));
+            for line in log.lines() {
+                let l = line.to_lowercase();
+                assert!(!l.contains("keycode") && !l.contains("keysym") && !l.contains("key event") && !l.contains("char=") && !l.contains("key="), "locked {locked}: {line}");
+            }
+            // another text of the same length leaves the same log: nothing in it depends on the keys
+            let plain = |s: &str| s.lines().map(|l| l.split_once("sankasi").map_or("", |(_, m)| m).to_string()).filter(|l| !l.contains("count=0")).collect::<Vec<_>>();
+            assert_eq!(plain(&log), plain(&of(&[30, 48, 46, 32, 33, 34, 4, 28], locked, focused)), "locked {locked} focused {focused}");
+        }
+    }
+
+    #[test]
+    fn bl9928_no_key_is_named_where_a_password_may_be_typed() {
+        let (_, mut state) = fn_seat(fn_row::Row::Plain);
+        assert!(!password_may_be_typed(&state));
+        state.capture_guard.set_secure_focus(Some(0));
+        assert!(password_may_be_typed(&state), "a password field");
+        state.capture_guard.set_secure_focus(None);
+        state.greeter_mode = true;
+        assert!(password_may_be_typed(&state), "the greeter");
+        state.greeter_mode = false;
+        state.keyboard_layer = true;
+        assert!(password_may_be_typed(&state), "the polkit dialog");
+        state.keyboard_layer = false;
+        state.session_lock_state = crate::state::SessionLockState::Locked;
+        assert!(password_may_be_typed(&state), "the lock screen");
+    }
+
+    /// BL4376: MicMute (evdev 248) toggles the default source and shows the OSD.
     #[test]
     fn bl4376_mic_mute_key_shows_osd() {
         let mut seat = InputSeat::new_test(1920, 1080);
         let mut state = CompositorState::new(test_output());
         seat.handle_events(
-            vec![CollectedEvent::KeyboardKey { keycode: 256, pressed: true }],
+            vec![CollectedEvent::KeyboardKey { keycode: 248, pressed: true }],
             &mut state,
         );
         let osd = state.volume_osd.expect("BL4376: mic mute must show the volume OSD");
@@ -12707,6 +12872,7 @@ app_id: format!("com.test.window-{id}"),
         let mut state = CompositorState::new(test_output());
         let mut seat = InputSeat::new_test(1920, 1080);
         add_test_window(&mut state, 1, 200, 200, 400, 300);
+        let original = state.windows[&WindowId(1)].geometry;
         // press on the title bar (y=184 is inside titlebar at y=172..200), then drag into the left snap zone
         seat.act_on(vec![motion(350.0, 184.0), button(true)], &mut state);
         assert_eq!(seat.drag_window, Some(WindowId(1)), "drag began");
@@ -12730,8 +12896,8 @@ app_id: format!("com.test.window-{id}"),
             "BL5106: a fade-out is scheduled so the overlay dissolves"
         );
         assert_eq!(
-            state.windows[&WindowId(1)].geometry, before,
-            "BL5106: the window stays where the pointer left it (no snap applied)"
+            state.windows[&WindowId(1)].geometry, original,
+            "BL9837: Escape restores the window's pre-drag geometry (no snap applied)"
         );
         assert!(
             state.pending_maximize_toggle.is_empty(),

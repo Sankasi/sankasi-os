@@ -287,8 +287,18 @@ pub fn relayout_shell_surfaces(state: &mut CompositorState) {
         };
 
         if let Some(ss) = state.shell_surfaces.get_mut(&id) {
+            // BL9820 (design-gap/wallpaper-transition-corruption): a geometry change (mode or scale change, hotplug)
+            // must also re-render the surface's texture. The old texture was drawn for the previous size; without
+            // this flag it is kept and blit_rgba_scaled stretches it over the new geometry — the stretched
+            // horizontal colour bands mid-transition in 37-motion-mid-transition-settled.png. The wallpaper is
+            // the visible case: its texture is rendered at the output's physical size, so every scale change
+            // invalidates it.
+            let geometry_changed = ss.geometry != new_geom;
             ss.geometry = new_geom;
             ss.exclusive_zone_px = 0;
+            if geometry_changed {
+                ss.texture_dirty = true;
+            }
         }
     }
 

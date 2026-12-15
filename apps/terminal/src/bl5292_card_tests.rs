@@ -28,7 +28,7 @@ fn bl5292_the_body_is_a_rounded_card_with_clear_gutters_and_a_top_light() {
     for theme in [Theme::dark(), Theme::light()] {
         let buf = frame(&theme);
         let (cx, cy, cw, ch) = terminal_card_rect(900, 508);
-        let want = sankasi_toolkit::window_focus::glass_tint(&{ let t = theme.clone(); t }, BACKING_TERMINAL_CANVAS);
+        let want = crate::term::TerminalState::body_solid(&theme); // BL9810: solid body
         let _ = want;
         // the side and bottom gutters are the window's own glass (the key: transparent in the presented frame), not the wash
         // design card-glass spec §2.1 (BL9041): the gutters are 12 px; the probes sit inside them
@@ -38,11 +38,13 @@ fn bl5292_the_body_is_a_rounded_card_with_clear_gutters_and_a_top_light() {
         assert_eq!(at(&buf, (cx + 1) * K, (cy + 1) * K), KEY, "the card's top-left corner is rounded (a rectangular slab would paint it)");
         // the body is the wash inside the card
         let body = at(&buf, 450 * K, (cy + 200) * K);
-        assert_ne!(body, KEY, "the card body is painted");
-        // the soft light from the top: the body just under the top edge is lighter than the body below the light's 56 px
+        assert_eq!(body, want, "BL9810: the card body is the SOLID body colour");
+        // BL5292 loop 2026-12-15-0051: the 56-row top light is GONE — on the solid
+        // card it read as a bright horizontal seam. The body just under the top edge
+        // must equal the body colour (no fading white wash lifts it).
         let lum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
         if theme.dark {
-            assert!(lum(at(&buf, 450 * K, (cy + 6) * K)) > lum(body), "the top of the card catches light");
+            assert_eq!(lum(at(&buf, 450 * K, (cy + 6) * K)), lum(body), "BL5292: no top-light seam under the card's top edge");
         }
         let _ = cw;
     }

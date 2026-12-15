@@ -53,5 +53,8 @@ fn bl2719_a_click_on_an_enterprise_row_of_the_wifi_popover_names_its_network_and
     assert_eq!(pd::enterprise_row_at(&n, &lay.rows, lay.rows[0] - 4.0), None, "between rows nothing");
     // the popover's own click handler asks exactly this function and opens the dialog it names
     let src = include_str!("state.rs");
-    assert!(src.contains("pd::enterprise_row_at(&self.wifi_networks") && src.contains("crate::control_center::open_enterprise_dialog(&ssid)"), "the popup click opens the dialog");
+    // BL9858: the Tahoe menu's row activation checks the row's security the same way and opens the dialog for 802.1X
+    let act = &src[src.find("pub(crate) fn wifi_menu_activate(").expect("the menu's activation")..];
+    let act = &act[..act.find("\n    }\n").unwrap()];
+    assert!(act.contains("crate::control_center::is_enterprise_security(&sec)") && act.contains("crate::control_center::open_enterprise_dialog(&ssid)"), "the popup click opens the dialog");
 }

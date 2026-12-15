@@ -594,12 +594,14 @@ fn main() {
                             }
                             continue;
                         }
-                        // every key press the Store receives is logged (focus diagnosis: no line = the keyboard is elsewhere;
-                        // alt/ctrl/logo held = no text is produced, which is how a stale Alt after Alt+Tab shows up)
-                        storelog::log(format!(
-                            "key code={} tab={:?} query={:?} mods=shift:{} ctrl:{} alt:{} logo:{}",
-                            keycode, state.active_tab, state.search_query, modifiers.shift, modifiers.ctrl, modifiers.alt, modifiers.logo
-                        ));
+                        // focus diagnosis (alt/ctrl/logo held = no text is produced, which is how a stale Alt after Alt+Tab shows up).
+                        // BL9928: never what is typed, and a key's name only with SANKASI_DEBUG_KEYS=1
+                        if let Some(name) = sankasi_toolkit::keylog::name(*keycode) {
+                            storelog::log(format!(
+                                "key {} tab={:?} mods=shift:{} ctrl:{} alt:{} logo:{}",
+                                name, state.active_tab, modifiers.shift, modifiers.ctrl, modifiers.alt, modifiers.logo
+                            ));
+                        }
                         if state.active_tab == state::Tab::AppPage && state.lightbox_index.is_some() {
                             state.handle_key(*keycode);
                             needs_redraw = true;
@@ -645,7 +647,6 @@ fn main() {
                             focusnav::Outcome::Pass => {}
                         }
                         if state.search_key(*keycode) {
-                            storelog::log(format!("search: {:?}", state.search_query));
                         } else if !matches!(*keycode, 2..=11) {
                             // digits are search text (TextInput), not the Alt+number tab keys
                             state.handle_key(*keycode);
@@ -1045,7 +1046,6 @@ fn main() {
                             needs_redraw = true;
                         }
                     } else if state.confirm_remove.is_none() && state.handle_text(text) {
-                        storelog::log(format!("search: {:?}", state.search_query));
                         needs_redraw = true;
                     }
                 }
@@ -1804,6 +1804,13 @@ fn draw_offline_state(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, w
     design::button_themed(buf, theme, font, btn_x, btn_y, btn_w, btn_h, btn_label, accent, btn_fg);
 }
 
+/// BL9812 (owner/core-apps-solid-appearance): the Store content plane colour
+/// for the solid body — the shared toolkit appearance token, so no wallpaper
+/// shows through the content right of the sidebar in either Appearance mode.
+fn bl9812_content_plane(theme: &Theme) -> [u8; 3] {
+    sankasi_toolkit::solid::body_fill(theme)
+}
+
 pub fn draw_frame(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState) {
     draw_frame_at(buf, theme, font, state, std::time::Instant::now())
 }
@@ -1830,6 +1837,16 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     // BL3764 (dark-elevation addendum 3): the root fill follows the window's focus (addendum 4: pages take no lift, +0.000)
     let bg = sankasi_toolkit::window_focus::fill(theme.token("panel").unwrap_or(theme.panel), theme, now);
     buf.clear(bg);
+
+    // BL9812 (owner/core-apps-solid-appearance): the Store body is the solid
+    // Appearance token (Dark #1e1e1e / Light #ffffff), not the panel token —
+    // no wallpaper shows through the content right of the sidebar. The
+    // sidebar rail and title-bar chrome keep their glass (vibrancy regions
+    // and the transparent root under glass still show there).
+    {
+        let sidebar_w = crate::browse_model::SIDEBAR_W as i32;
+        buf.fill_rect(sidebar_w, 0, (w as i32 - sidebar_w).max(0) as u32, h as u32, bl9812_content_plane(theme));
+    }
 
     // BL5225: the header area above the card vibrancy region uses the flat
     // `surface` token (no frost) so it blends seamlessly with the title bar
@@ -2931,5 +2948,58 @@ mod bl9391_store_card_material_tests {
         assert_eq!(blend_count, 1,
             "BL9391: glass path must have exactly 1 blend_rounded (tint fill only), \
              not a dark border stroke; got {} calls", blend_count);
+    }
+}
+
+#[cfg(test)]
+mod bl9812_store_tests {
+    use super::*;
+
+    /// BL9812 (owner/core-apps-solid-appearance): the Store content plane is the
+    /// solid Appearance token — Dark #1e1e1e / Light #ffffff — never the panel
+    /// token, and never a hardcoded black.
+    #[test]
+    fn bl9812_store_content_plane_is_solid_appearance_token() {
+        let dark = Theme::dark();
+        let light = Theme::light();
+        assert_eq!(bl9812_content_plane(&dark), sankasi_toolkit::solid::DARK_CONTENT);
+        assert_eq!(bl9812_content_plane(&light), sankasi_toolkit::solid::LIGHT_CONTENT);
+        assert_ne!(bl9812_content_plane(&dark), [0, 0, 0], "no hardcoded black");
+    }
+
+    /// BL9812: draw_frame_at fills the content right of the sidebar with the
+    /// solid plane in both modes; the sidebar rail (x < SIDEBAR_W) keeps the
+    /// root fill (glass/vibrancy there), so the plane must not cover it.
+    #[test]
+    fn bl9812_store_body_fills_content_not_sidebar() {
+        let src = include_str!("main.rs");
+        let start = src.find("fn draw_frame_at(").expect("draw_frame_at exists");
+        let body = &src[start..];
+        assert!(body.contains("bl9812_content_plane(theme)"),
+            "BL9812: draw_frame_at must fill the solid content plane");
+        assert!(body.contains("SIDEBAR_W"),
+            "BL9812: the fill must start right of the sidebar so the rail keeps its glass");
+    }
+
+    /// BL9812: behavioural pixel check — in the drawn frame the content area
+    /// pixel equals the solid token, not the panel token.
+    #[test]
+    fn bl9812_store_frame_pixel_is_solid_body() {
+        let theme = Theme::dark();
+        let state = crate::state::StoreState::new_for_test();
+        let mut font = FontCache::new(13.0);
+        let mut buf = sankasi_toolkit::render::Renderer::new(1200, 800);
+        draw_frame_at(&mut buf, &theme, &mut font, &state, std::time::Instant::now());
+        let sidebar_w = crate::browse_model::SIDEBAR_W as i32;
+        let px = |x: i32, y: i32| {
+            let p = buf.pixels()[(y as u32 * 1200 + x as u32) as usize];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+        };
+        let solid = sankasi_toolkit::solid::DARK_CONTENT;
+        // A pixel in the content area, clear of painted cards (the header band above the grid).
+        let got = px(sidebar_w + 40, 8);
+        let panel = theme.token("panel").unwrap_or(theme.panel);
+        assert_eq!(got, solid,
+            "BL9812: content pixel must be the solid body token, got {:?} (panel {:?})", got, panel);
     }
 }

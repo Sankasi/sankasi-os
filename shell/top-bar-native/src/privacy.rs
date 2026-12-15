@@ -1,7 +1,7 @@
 //! BL1832: privacy indicators of the top bar (docs/design/shell-micro-visuals.md section 1). A microphone, camera, screen-sharing
 //! and location glyph appears in the right cluster while that resource is in use, with the apps using it. The facts come from
-//! PipeWire's registry (`pw-dump`: running capture streams) and GeoClue (clients of the location service); both are read
-//! through [`Run`] so a test can put a fake registry behind the real poller.
+//! PipeWire's registry (`pw-dump`: running capture streams), read through [`Run`] so a test can put a fake registry behind the real
+//! poller, and from GeoClue's signals ([`crate::geoclue`]).
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::collections::BTreeMap;
 
@@ -204,19 +204,34 @@ fn merge(into: &mut serde_json::Value, from: &serde_json::Value) {
     }
 }
 
+/// BL9862: whether a change of this object can change the default output's volume or mute: an output node, a device (its routes
+/// hold the hardware volume) or a metadata object (which output is the default). Not a client: every `wpctl` the bar runs is one.
+fn sets_volume(object: &serde_json::Value) -> bool {
+    match object["type"].as_str() {
+        Some("PipeWire:Interface:Device" | "PipeWire:Interface:Metadata") => true,
+        Some("PipeWire:Interface:Node") => object["info"]["props"]["media.class"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("Audio/Sink") || c.starts_with("Audio/Duplex")),
+        _ => false,
+    }
+}
+
 impl Registry {
-    /// Take one array of the stream.
-    pub fn apply(&mut self, update: &serde_json::Value) {
+    /// Take one array of the stream. True when it can have changed the default output's volume or mute (BL9862).
+    pub fn apply(&mut self, update: &serde_json::Value) -> bool {
+        let mut volume = false;
         for o in update.as_array().into_iter().flatten() {
             let Some(id) = o["id"].as_u64().map(|i| i as u32) else { continue };
             if o.get("info").is_some_and(|i| i.is_null()) {
-                self.nodes.remove(&id);
-            } else if let Some(have) = self.nodes.get_mut(&id) {
-                merge(have, o);
-            } else {
-                self.nodes.insert(id, o.clone());
+                // a removed object comes as its id alone: what it was is in the registry
+                volume |= self.nodes.remove(&id).is_some_and(|gone| sets_volume(&gone));
+                continue;
             }
+            let have = self.nodes.entry(id).or_insert(serde_json::Value::Null);
+            merge(have, o);
+            volume |= sets_volume(have);
         }
+        volume
     }
 
     pub fn uses(&self) -> Vec<Use> {
@@ -231,9 +246,11 @@ pub fn stream_updates<R: std::io::Read>(r: R, mut on_change: impl FnMut(Vec<Use>
     let mut last: Option<Vec<Use>> = None;
     for update in serde_json::Deserializer::from_reader(std::io::BufReader::new(r)).into_iter::<serde_json::Value>() {
         let Ok(update) = update else { break };
-        // BL9778: any PipeWire change (a volume or mute among them) asks the bar to read the volume again
-        crate::dbus::PW_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
-        reg.apply(&update);
+        // BL9778, BL9862: a change of an output, a device or the default asks the bar to read the volume again. Any change used to:
+        // the bar's own `wpctl get-volume` is a PipeWire client that comes and goes, so each read asked for the next one.
+        if reg.apply(&update) {
+            crate::dbus::PW_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let now = reg.uses();
         if last.as_ref() != Some(&now) {
             last = Some(now.clone());
@@ -261,56 +278,9 @@ pub fn merged(current: &[Use], msg: Msg) -> Vec<Use> {
     all
 }
 
-/// The GeoClue2 client object paths in `busctl tree` output.
-pub fn parse_geoclue_tree(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|l| l.find("/org/freedesktop/GeoClue2/Client/").map(|i| l[i..].trim().to_string()))
-        .filter(|p| p.rsplit('/').next().is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
-        .collect()
-}
-
-/// `s "firefox"` (busctl get-property output) as the string.
-pub fn parse_busctl_string(text: &str) -> Option<String> {
-    let t = text.trim();
-    let rest = t.strip_prefix("s ")?.trim();
-    Some(rest.trim_matches('"').to_string())
-}
-
-/// Apps with a live GeoClue client: each client path's `DesktopId`, when its `Active` property is true.
-pub fn poll_geoclue(run: &mut dyn Run) -> Option<Use> {
-    // Ask the bus whether GeoClue is running at all: naming the service in `tree` would START it (D-Bus activation) on every
-    // desktop that has it installed, just to look for clients.
-    let owned = run.run("busctl", &["--system", "--no-pager", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.GeoClue2"])?;
-    if owned.trim() != "b true" {
-        return None;
-    }
-    let tree = run.run("busctl", &["--system", "--no-pager", "tree", "org.freedesktop.GeoClue2"])?;
-    let mut apps = vec![];
-    for path in parse_geoclue_tree(&tree) {
-        let active = run
-            .run("busctl", &["--system", "get-property", "org.freedesktop.GeoClue2", &path, "org.freedesktop.GeoClue2.Client", "Active"])
-            .is_some_and(|t| t.trim() == "b true");
-        if !active {
-            continue;
-        }
-        let id = run
-            .run("busctl", &["--system", "get-property", "org.freedesktop.GeoClue2", &path, "org.freedesktop.GeoClue2.Client", "DesktopId"])
-            .and_then(|t| parse_busctl_string(&t))
-            .unwrap_or_default();
-        apps.push(if id.is_empty() { "An app".to_string() } else { id });
-    }
-    apps.sort();
-    apps.dedup();
-    let nodes = vec![vec![]; apps.len()];
-    (!apps.is_empty()).then(|| Use { kind: Kind::Location, apps, nodes })
-}
-
-/// Everything in use now, in bar order (mic, camera, screen, location).
-pub fn poll(run: &mut dyn Run, with_location: bool) -> Vec<Use> {
+/// The capture streams in use now, in bar order (mic, camera, screen). The location is followed in [`crate::geoclue`].
+pub fn poll(run: &mut dyn Run) -> Vec<Use> {
     let mut all = run.run("pw-dump", &[]).map(|j| parse_pw_dump(&j)).unwrap_or_default();
-    if with_location {
-        all.extend(poll_geoclue(run));
-    }
     all.sort_by_key(|u| u.kind);
     all
 }
@@ -373,15 +343,6 @@ mod tests {
         let long = Use { kind: Kind::Camera, apps: vec!["A very long application name indeed".into()], nodes: vec![] };
         assert_eq!(long.apps_line().chars().count(), 24);
         assert!(long.apps_line().ends_with('\u{2026}'));
-    }
-
-    #[test]
-    fn geoclue_clients_are_read_from_the_bus_tree_and_only_active_ones_count() {
-        assert_eq!(
-            parse_geoclue_tree("/org/freedesktop/GeoClue2\n  /org/freedesktop/GeoClue2/Client\n  /org/freedesktop/GeoClue2/Client/1\n  ├─/org/freedesktop/GeoClue2/Client/2"),
-            ["/org/freedesktop/GeoClue2/Client/1", "/org/freedesktop/GeoClue2/Client/2"]
-        );
-        assert_eq!(parse_busctl_string("s \"org.gnome.Maps\"\n").as_deref(), Some("org.gnome.Maps"));
     }
 }
 

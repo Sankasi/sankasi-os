@@ -303,3 +303,50 @@ fn bl5292_active_tab_bottom_accent_indicator_rendered_via_shipped_bar() {
         }
     }
 }
+
+#[cfg(test)]
+mod bl5292_loop61_tests {
+    use crate::tabs::TabManager;
+    use crate::config::TermConfig;
+    use crate::draw_frame_hover;
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5292 loop 2026-12-15-0051 (11-terminal 2/5): the 56-row white top-light
+    /// band under the strip read as a bright horizontal seam fragmenting the
+    /// maximized window. The glass pass must draw NO bright full-width band in
+    /// the upper card: rows just under the card top must stay near the solid
+    /// card colour, never lifted by a fading white wash.
+    #[test]
+    fn bl5292_no_bright_top_light_seam_under_the_strip() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        let w: u32 = 900;
+        let h: u32 = 600;
+        let mut buf = Renderer::new(w, h);
+        sankasi_toolkit::window_focus::set_glass_key(Some([8, 8, 10]));
+        draw_frame_hover(&mut buf, &theme, &mut font, &tabs, None, std::time::Instant::now());
+        let pixels = buf.pixels();
+        let (bw, _) = buf.size_px();
+        let strip_bottom = crate::tabs::tab_bar_h() as u32 as usize;
+        // rows 2..56 under the strip were the seam band: sample across their full
+        // width and require the row-average brightness to stay near the solid
+        // black card (dark theme), never lifted by a fading white wash.
+        for row in [2usize, 10, 30, 50] {
+            let y: usize = strip_bottom + row;
+            let bwu = bw as usize;
+            let avg: i32 = (0..bwu).map(|x| {
+                let c = u32_to_rgb(pixels[y * bwu + x]);
+                (c[0] as i32 + c[1] as i32 + c[2] as i32) / 3
+            }).sum::<i32>() / bwu as i32;
+            assert!(avg <= 60, "BL5292: row {} under the strip averages {} brightness — a bright seam band must not remain", row, avg);
+        }
+        // the shipped path must no longer contain the 56-row top light
+        let src = std::fs::read_to_string("src/main.rs").unwrap();
+        assert!(!src.contains("for i in 0..56i32"), "BL5292: the 56-row top-light band must stay removed from the shipped draw path");
+        assert!(src.contains("BL5292 (loop 2026-12-15-0051, 11-terminal"), "BL5292: the seam-fix comment must exist in shipped code");
+    }
+}

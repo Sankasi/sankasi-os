@@ -182,24 +182,17 @@ fn bl9189_rendered_card_tint_matches_status_popover_within_tolerance() {
     }
 }
 
-/// BL9577 (astra57/volume-settings-recovery): the no-device volume card ships
-/// a Sound Settings capsule beside Retry and Enter (keyboard activation) on
-/// the device-less VolumeMenu opens Settings/Sound and dismisses the popover.
+/// BL9577 (astra57/volume-settings-recovery): with no device, Sound Settings is reachable by pointer and keyboard.
+/// BL9859: in Tahoe's Sound menu it is the footer row, there in every state (the clipped capsule beside Retry is gone);
+/// Enter on the device-less menu still opens Settings/Sound and dismisses the popover.
 #[test]
 fn bl9577_sound_settings_capsule_and_keyboard_activation_are_wired() {
-    let draw_src = include_str!("draw.rs");
-    assert!(draw_src.contains("\"Sound Settings\""),
-        "BL9577: the no-device card must draw the Sound Settings capsule beside Retry");
-    assert!(draw_src.contains("let settings_bw = 108.0_f32;") && draw_src.contains("let settings_bh = 32.0_f32;"),
-        "BL9577: the Sound Settings capsule must be 32 px high");
-    assert!(draw_src.contains("let settings_bx = bx + bw + 8.0;"),
-        "BL9577: the Sound Settings capsule sits beside Retry with an 8 px gap");
+    let lay = crate::sound_menu::layout(0);
+    assert_eq!(crate::sound_menu::item_at(&lay, 150.0, lay.footer.top + 10.0), Some(crate::sound_menu::Item::Footer));
     let state_src = include_str!("state.rs");
-    assert!(state_src.contains("BL9577: popup click VolumeMenu Sound Settings capsule"),
-        "BL9577: pointer activation on the capsule opens Settings/Sound and dismisses the popover");
+    assert!(state_src.contains("Some(crate::sound_menu::Item::Footer) => {"), "pointer activation of the footer");
     assert!(state_src.contains("BL9577: keyboard Enter on VolumeMenu opens Sound Settings"),
         "BL9577: keyboard Enter on the device-less VolumeMenu reaches Sound too");
-    // The dismiss follows the settings spawn: open_settings then close_popup.
     assert!(state_src.contains("self.open_settings(\"sound\");\n                        self.close_popup();"),
         "BL9577: activation dismisses the popover after opening Settings/Sound");
 }

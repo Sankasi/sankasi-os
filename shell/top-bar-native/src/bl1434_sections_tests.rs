@@ -80,14 +80,17 @@ fn bl1434_render_paints_accent_toggle_and_section_band() {
     }
 }
 
-/// The production Wi-Fi arm paints both captions, the lists in display order, and signal bars per row.
+/// The production Wi-Fi arm paints both captions, the lists in display order, and a signal glyph per row.
+/// BL9858: the sections are Tahoe's Known Networks and Other Networks (wifi_menu.rs), drawn by draw_wifi_menu.
 #[test]
 fn bl1434_wifi_arm_paints_sections_and_signal_icons() {
     let src = include_str!("draw.rs");
     let start = src.find("crate::popup::PopupKind::WifiMenu => {").expect("WifiMenu arm");
     let end = start + src[start..].find("crate::popup::PopupKind::VolumeMenu").expect("next arm");
-    let body = &src[start..end];
-    for needle in ["draw_network_heading", "\"Connected\"", "\"Available networks\"", "wifi_display_rows", "lit"] {
-        assert!(body.contains(needle), "Wi-Fi popover must contain {needle}");
+    assert!(src[start..end].contains("draw_wifi_menu(state, &mut pixmap, scale)"));
+    let f = src.find("pub(crate) fn paint_wifi_menu(").expect("the painter");
+    let body = &src[f..f + src[f..].find("\n}\n").unwrap()];
+    for needle in ["\"Known Networks\"", "\"Other Networks\"", "wifi_menu_model()", "wm::signal_glyph(row.signal)"] {
+        assert!(body.contains(needle) || (needle == "wifi_menu_model()" && src.contains("state.wifi_menu_model()")), "Wi-Fi popover must contain {needle}");
     }
 }

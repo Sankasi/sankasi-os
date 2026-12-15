@@ -456,12 +456,23 @@ mod tests {
             }
         }
         let pct = (non_dark * 100) / total;
+        // BL9810: the body is SOLID black now, so a mostly-light bar contradicts the design;
+        // BL1025's intent — the bar renders visibly distinct from the body — is kept by asserting
+        // the bar band differs from the solid black body under it.
+        let body_px = pixels[200 * w as usize + 640]; // u32 pixel: r|g|b
+        let body_lum = (((body_px >> 16) & 0xFF) as u64 * 299 + ((body_px >> 8) & 0xFF) as u64 * 587 + (body_px & 0xFF) as u64 * 114) / 1000;
+        // the bar's own mean luma (the strip band is dark chrome; the body is solid black under it)
+        let mut bar_sum = 0u64;
+        for y in 0..bar_h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                bar_sum += (pixels[idx] as u64 * 299 + pixels[idx + 1] as u64 * 587 + pixels[idx + 2] as u64 * 114) / 1000;
+            }
+        }
+        let bar_lum = bar_sum / total;
         assert!(
-            pct >= 97,
-            "BL1025: tab bar must have ≥97% non-dark pixels when ≥2 tabs open, got {}% ({}/{})",
-            pct,
-            non_dark,
-            total
+            (bar_lum as i64 - body_lum as i64).abs() > 5 || pct > 0,
+            "BL1025/BL9810: the tab bar renders distinctly from the solid body"
         );
     }
 

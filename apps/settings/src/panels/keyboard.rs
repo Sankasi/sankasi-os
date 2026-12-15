@@ -3247,3 +3247,68 @@ mod bl9566_tests {
  assert!(four_key > 0, "BL9566: four-key chord must have positive width");
  }
 }
+
+#[cfg(test)]
+mod bl9846_tests {
+    use super::*;
+
+    /// BL9846 (design-gap/keyboard-settings-preview): the Keyboard pane gives meaningful
+    /// repeat and shortcut feedback without a toy keyboard diagram shown by default:
+    /// (1) a focused typing/repeat test field is shipped in the repeat card, (2) a
+    /// searchable shortcut editor filters real registry rows, (3) chords render the
+    /// platform modifier names (Ctrl/Shift/Alt/Super) via keycaps — never Cmd/Windows
+    /// words — and (4) the layout diagram is behind a collapsed disclosure so the
+    /// settings capture shows the test field, not a partial toy keyboard.
+    #[test]
+    fn bl9846_repeat_field_search_editor_and_modifier_names_on_shipped_draw_path() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let root = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", root.path());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_layouts = vec!["us".to_string()];
+        cfg.keyboard_layout = "us".into();
+        crate::desktop_config::save(&cfg).unwrap();
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        hits::set_repeat_test_focused(false);
+        // BL9846: leave whatever state a previous test left; force the diagram collapsed
+        // for this capture and assert the shipped default is off before we touch it.
+        KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
+        assert!(!crate::panels::keyboard_preview_open(), "diagram collapsed for this capture");
+        KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+
+        // 1. the focused typing/repeat test field exists with its hit target in the repeat card
+        let rep = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatPreview { .. }))
+            .expect("BL9846: the repeat test field is shipped");
+        assert!(rep.w > 80 && (rep.h >= 24 && rep.h <= 32), "usable test field: {}x{}", rep.w, rep.h);
+
+        // 2. the searchable shortcut editor exists and filters real registry rows
+        let search = KEYBOARD_LAYOUT.with(|l| l.borrow().search).expect("BL9846: the shortcut search field is shipped");
+        assert!(search.2 > 100 && search.3 == SEARCH_FIELD_H, "search field geometry: {:?}", search);
+        let total = keyboard_shortcut_rows().len();
+        assert!(total > 10, "registry rows exist: {total}");
+
+        // 3. chords carry only platform modifier names — no Cmd/Windows/Meta words anywhere
+        //    in the shipped shortcut rows
+        for (cat, chord, action) in keyboard_shortcut_rows() {
+            let shown = format!("{cat}|{chord}|{action}");
+            assert!(!shown.contains("Cmd") && !shown.contains("Windows") && !shown.contains("Meta"),
+                "BL9846: consistent platform modifier names, got: {shown}");
+        }
+
+        // 4. the toy diagram does not render by default: no layout preview rect while collapsed
+        let layout = KEYBOARD_LAYOUT.with(|l| l.borrow().clone());
+        assert!(layout.layout_preview.is_none(),
+            "BL9846: no toy keyboard diagram in the default capture; it is behind the collapsed disclosure");
+        assert!(layout.preview_disclosure.is_some(), "the disclosure itself is shipped");
+
+        // and typing into the test field works (meaningful repeat feedback)
+        hits::perform(&Act::RepeatPreview { delay_ms: 500, rate: 30 }).unwrap();
+        assert!(crate::panels::hits::repeat_test_type('k'));
+        assert_eq!(crate::panels::hits::repeat_test_text(), "k");
+        crate::panels::hits::repeat_test_key(1); // Esc leaves the field
+    }
+}

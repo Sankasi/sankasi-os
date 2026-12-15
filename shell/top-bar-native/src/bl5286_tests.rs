@@ -95,14 +95,16 @@ fn bl5286_network_active_circle_uses_reduced_alpha_for_glyph_contrast() {
     let fn_start = src.find("fn paint_network_button(")
         .expect("paint_network_button must exist");
     let fn_body = &src[fn_start..fn_start + 2000];
+    // BL9799/BL9800 supersedes the white-disc spec entirely: the arcs alone are
+    // drawn in every state (the strength in how many are lit), text_primary ink
+    // guarantees contrast over the brightest transmitted backdrop.
     assert!(
-        fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0, scale)"),
-        "BL5286/BL9368: network active circle must be solid white disc at full opacity"
+        fn_body.contains("text_primary"),
+        "BL5286/BL9799: the network glyph must use text_primary ink for backdrop contrast"
     );
-    // Dark glyph ink via selected_row_solid_fg ensures contrast on white.
     assert!(
-        fn_body.contains("selected_row_solid_fg"),
-        "BL5286/BL9368: active glyph must use dark ink for contrast on white disc"
+        !fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255]"),
+        "BL5286/BL9799: the washed-out white active disc must stay gone"
     );
 }
 
@@ -136,4 +138,34 @@ fn bl5286_launcher_tile_wash_provides_consistent_visual_weight() {
         !fn_body.contains("0.04 + 0.06 * k"),
         "BL5286: old light wash 0.04+0.06*k must be replaced (too faint)"
     );
+}
+
+#[test]
+fn bl5286_group_capsule_rim_is_sculpted_not_uniform() {
+    // BL5286 loop 2026-12-14-2303: the capsule rim must be a vertical-fade
+    // sculpted rim (light at top, dark gather at bottom), not a uniform ring.
+    let src = std::fs::read_to_string("src/draw.rs").unwrap();
+    let section = src.find("BL5286 (loop 2026-12-14-2303, 01-desktop 2/5)")
+        .expect("BL5286 sculpted rim comment must exist in shipped code");
+    let tail = &src[section..section + 2000];
+    assert!(tail.contains("ring_rounded_rect_vfade"),
+        "BL5286: capsule rim must use ring_rounded_rect_vfade (sculpted light), not a uniform ring");
+    assert!(tail.contains("[0, 0, 0]"),
+        "BL5286: a dark lower gather must accompany the white top light");
+}
+
+#[test]
+fn bl5286_loop61_capsule_tint_is_deepened_and_rim_is_curved() {
+    // BL5286 loop 2026-12-15-0051: the pale silver capsule bodies read as
+    // metallic and the rim was broad. The shipped path must deepen the tint
+    // (1.35x, capped at 0.92) and concentrate the white rim in the top curve
+    // (fading to 0 by mid-height) with the dark gather only in the lower part.
+    let src = std::fs::read_to_string("src/draw.rs").unwrap();
+    let section = src.find("BL5286 loop 2026-12-15-0051")
+        .expect("BL5286 loop61 comment must exist in shipped code");
+    let tail = &src[section..section + 4000];
+    assert!(tail.contains("tint_a * 1.35"), "BL5286: capsule tint must be deepened 1.35x");
+    assert!(tail.contains(".min(0.92)"), "BL5286: the deepened tint must stay capped");
+    assert!(tail.contains("capsule_h * 0.45, 0.0"), "BL5286: white rim must be gone by mid-height (curved, not broad)");
+    assert!(tail.contains("capsule_h * 0.55, 0.0"), "BL5286: dark gather must start below mid-height");
 }

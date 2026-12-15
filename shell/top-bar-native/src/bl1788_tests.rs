@@ -151,9 +151,11 @@ fn power_section_headings_use_the_overline_role() {
             assert!(b.2 - b.0 > plain, "tracked wider than untracked glyph advances ({} vs {plain})", b.2 - b.0);
         }
     }
-    // BL4398: the power popover paints only the Power Mode heading; session actions moved to the user menu.
+    // BL9860: the Tahoe battery menu's section captions ("Energy Mode", "Apps Using Significant Energy") are 11 pt semibold
+    // grey text, not draw_overline
     let src = include_str!("draw.rs");
-    let body = &src[src.find("let profile_header = if has_battery").unwrap()..src.find("crate::popup::PopupKind::TrayMenu =>").unwrap()];
-    // BL5607: Power heading must NOT use draw_overline (detached small caption); uses SEMIBOLD text instead.
-    assert_eq!(body.matches("draw_overline(").count(), 0, "BL5607: Power Mode heading no longer uses draw_overline");
+    let f = src.find("pub(crate) fn paint_battery_menu(").expect("the painter");
+    let body = &src[f..f + src[f..].find("\n}\n").unwrap()];
+    assert_eq!(body.matches("draw_overline(").count(), 0, "BL5607: the headings do not use draw_overline");
+    assert!(body.contains("\"Energy Mode\"") && body.contains("cosmic_text::Weight::SEMIBOLD"));
 }

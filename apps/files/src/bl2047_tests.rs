@@ -126,9 +126,10 @@ fn the_context_menu_follows_the_object_the_place_and_the_selection() {
 // ---- BL2072 ---------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn the_application_menu_has_four_groups_and_every_shortcut_is_the_registered_one() {
+fn the_application_menu_has_five_groups_and_every_shortcut_is_the_registered_one() {
     let menu = app_menu();
-    assert_eq!(menu.iter().map(|g| g.title).collect::<Vec<_>>(), ["File", "Edit", "View", "Tools"]);
+    // BL9841: the Go group (Overview, Automation, Duplicates) joins the menu.
+    assert_eq!(menu.iter().map(|g| g.title).collect::<Vec<_>>(), ["File", "Edit", "View", "Tools", "Go"]);
     let mut without = 0;
     for g in &menu {
         assert!(!g.items.is_empty());
@@ -147,7 +148,8 @@ fn the_application_menu_has_four_groups_and_every_shortcut_is_the_registered_one
     let rt = tempfile::tempdir().unwrap();
     let f = publish_app_menu(rt.path()).unwrap();
     let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(f).unwrap()).unwrap();
-    assert_eq!(v["menu"].as_array().unwrap().len(), 4);
+    // BL9841: the menu carries the Go group too.
+    assert_eq!(v["menu"].as_array().unwrap().len(), 5);
     assert_eq!(v["menu"][0]["items"][0]["shortcut"], "Ctrl+Shift+N");
 }
 

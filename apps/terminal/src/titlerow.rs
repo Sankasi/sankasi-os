@@ -121,10 +121,12 @@ struct Ink {
 /// the strip read as inconsistent construction.
 pub(crate) fn strip_glyph_ink(theme: &Theme) -> [u8; 3] {
     let fg = theme.token("fg").unwrap_or(theme.fg);
+    // BL5292 (loop #62): the capsule fill is the 0.22 glass family, matching the
+    // shipped control fill so the ink is resolved against what is really on screen.
     let composited_fill = sankasi_toolkit::anim::mix(
         theme.token("surface").unwrap_or(theme.panel),
         fg,
-        0.52,
+        0.22,
     );
     let shared = sankasi_toolkit::anim::mix(
         theme.token("text_secondary").unwrap_or(theme.mut_),
@@ -214,8 +216,11 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
         let (fx, fy, fw, fh) = tabs.find_rect(w);
         let f_r = 8.0_f32; // BL9735: compact rounded-rect, same family as new-tab/split
         let fg = theme.token("fg").unwrap_or(theme.fg);
-        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32, fy as f32, fw as f32, fh as f32, f_r, fg, 0.52);
-        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32 + 1.0, fy as f32 + 1.0, fw as f32 - 2.0, fh as f32 - 2.0, f_r - 1.0, fg, 0.40);
+        // BL5292 (loop #62): the 0.52 silver frost read as bevelled buttons, a
+        // separate visual system from the strip; the control fill comes down to
+        // the 0.22/0.14 glass family so the buttons integrate with the strip.
+        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32, fy as f32, fw as f32, fh as f32, f_r, fg, 0.22);
+        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32 + 1.0, fy as f32 + 1.0, fw as f32 - 2.0, fh as f32 - 2.0, f_r - 1.0, fg, 0.14);
         sankasi_toolkit::glass::liquid_rim(buf, fx, fy, fw, fh, f_r as u32);
         sankasi_toolkit::glass::liquid_bottom_shadow(buf, fx, fy, fw, fh, f_r as u32);
         if tabs.hover_find {
@@ -238,8 +243,9 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
     // split/find capsules so every strip action shares one compact geometry.
     let cap_r = 8.0_f32;
     let fg = theme.token("fg").unwrap_or(theme.fg);
-    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32, ny as f32, nw as f32, nh as f32, cap_r, fg, 0.52);
-    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32 + 1.0, ny as f32 + 1.0, nw as f32 - 2.0, nh as f32 - 2.0, cap_r - 1.0, fg, 0.40);
+    // BL5292 (loop #62): same 0.22/0.14 glass family as the split/find controls.
+    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32, ny as f32, nw as f32, nh as f32, cap_r, fg, 0.22);
+    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32 + 1.0, ny as f32 + 1.0, nw as f32 - 2.0, nh as f32 - 2.0, cap_r - 1.0, fg, 0.14);
     sankasi_toolkit::glass::liquid_rim(buf, nx, ny, nw, nh, cap_r as u32);
     sankasi_toolkit::glass::liquid_bottom_shadow(buf, nx, ny, nw, nh, cap_r as u32);
     if tabs.hover_new {
@@ -381,7 +387,9 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     // producing fill_a = 0.0 when neither active nor hovered.
     // the hairline between tabs (15 %), clear of the active tab
     if shift == 0 && i + 1 < layout.len() && i != active && i + 1 != active {
-        buf.fill_rect_alpha(x + tab_w as i32 - 1, TAB_TOP + 6, 1, tabs::TAB_H - 12, ink.divider, (0.15f32 * 255.0).round() as u8);
+        // BL5292 (loop #62): the divider hairline strengthens from 0.15 to 0.28 so
+        // the separation between tabs reads as one integrated element, not faint.
+        buf.fill_rect_alpha(x + tab_w as i32 - 1, TAB_TOP + 6, 1, tabs::TAB_H - 12, ink.divider, (0.28f32 * 255.0).round() as u8);
     }
     // BL9225 (fixes VERIFY FAIL): inactive tabs use text_secondary_on_glass
     // token for readable contrast on chrome glass backdrop. Active tabs

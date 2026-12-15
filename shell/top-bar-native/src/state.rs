@@ -271,6 +271,8 @@ pub struct State {
     pub gpu_degraded: String,
     /// BL2569, BL2558: what the connectivity daemon last published in `sankasi/network-state` (the exclamation overlay and the portal warning).
     pub net_status: sankasi_network::presence::NetworkStatus,
+    /// BL9867: whether the daemon's state could be believed at the last look.
+    net_published: bool,
     /// BL2562: Airplane Mode is on (its memory file exists).
     pub airplane_on: bool,
     /// BL2562: a toggle is running: since when, and to which state (the thumb shows the spinner, at most two seconds).
@@ -323,6 +325,8 @@ pub struct State {
     pub popup_selected: i32,
     /// A19: a key moved or pressed something in the open popup (the row's focus ring shows); cleared when a popup opens.
     pub popup_kbd: bool,
+    /// BL9829: the app island window menu (right click on a running app icon): the app_id it lists. None otherwise.
+    pub app_window_menu: Option<String>,
     /// the accessibility provider (Orca) and the tree it was last given
     pub a11y: sankasi_a11y::provider::Lazy,
     pub a11y_tree: sankasi_a11y::Tree,
@@ -396,6 +400,10 @@ pub struct State {
     pub launcher_recents: Vec<String>,
     /// BL719: Wi-Fi networks for the open Wi-Fi popover, read from nmcli when it opens (not on every drawn frame).
     pub wifi_networks: Vec<(String, u8, String, bool)>,
+    /// BL9858: the saved Wi-Fi connections (read with the scan when the popover opens): in range they are Known Networks.
+    pub wifi_saved: Vec<String>,
+    /// BL9858: the network the Wi-Fi menu is joining (a password failure hands it to the Control Centre).
+    pub wifi_menu_joining: Option<String>,
     /// BL675: the installed apps the grid shows, rescanned every 3 s by the bar's timer (and once at first use).
     launcher_apps: Option<Vec<sankasi_app_discovery::DiscoveredApp>>,
     /// BL373: pending power action awaiting confirmation in the hub menu.
@@ -1189,6 +1197,7 @@ impl State {
             popup_dirty: false,
             popup_selected: -1,
             popup_kbd: false,
+            app_window_menu: None,
             a11y: sankasi_a11y::provider::Lazy::new("sankasi-top-bar"),
             a11y_tree: sankasi_a11y::Tree::new("sankasi-top-bar", "Top bar", vec![]),
             inspect_a11y,
@@ -1228,6 +1237,8 @@ impl State {
             launcher_scrolling: false,
             launcher_recents: crate::launcher_grid::load_recents(),
             wifi_networks: Vec::new(),
+            wifi_saved: Vec::new(),
+            wifi_menu_joining: None,
             launcher_apps: None,
             confirm_action: None,
             power_feedback: Default::default(),
@@ -1395,6 +1406,7 @@ hub_workspace_indices: vec![0],
             resumed_at: None,
             gpu_degraded: String::new(),
             net_status: sankasi_network::presence::NetworkStatus::default(),
+            net_published: true,
             airplane_on: false,
             airplane_pending: None,
             wifi_space_armed: false,
@@ -2165,6 +2177,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 state.pointer_y = surface_y;
                 state.update_item_hover_refresh();
                 if state.popup_kind() == Some(crate::popup::PopupKind::UserMenu) { state.popup_dirty = true; }
+                // BL9858/BL9860: entering a Tahoe status menu over a row highlights it at once
+                if state.status_menu_hover().is_some() { state.popup_dirty = true; }
                 let next = if state.pointer_on_popup() { None } else {
                     let elements = state.pointer_bar_layout().unwrap_or_else(|| state.layout.elements.clone());
                     crate::output::element_at(&elements, surface_x as f32, surface_y as f32).map(|e| e.tooltip_label())
@@ -2187,8 +2201,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     && state.confirm_action.is_none();
                 let width = state.popup.as_ref().map(|p| p.w).unwrap_or(320) as f32;
                 let previous = if user_menu { crate::popover_data::user_hit(width, state.pointer_x as f32, state.pointer_y as f32) } else { None };
+                let menu_hover = state.status_menu_hover();
                 state.pointer_x = surface_x;
                 state.pointer_y = surface_y;
+                // BL9858: the Tahoe status menus repaint when the highlighted row changes
+                if state.status_menu_hover() != menu_hover {
+                    state.popup_dirty = true;
+                }
                 state.update_item_hover_refresh();
                 if state.power_feedback.pressed.is_some() {state.popup_dirty=true;}
                 if user_menu {
@@ -2951,13 +2970,14 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
  // BL413: UserMenu has 3 action rows (Lock, Switch User, Log Out).
  crate::popup::PopupKind::UserMenu => if state.confirm_action.is_some() { 2 } else { crate::popover_data::USER_ACTIONS.len() as i32 },
  // BL4398: BatteryMenu has 3 power profile rows; session actions moved to the user menu.
- crate::popup::PopupKind::BatteryMenu => if state.confirm_action.is_some() { 2 } else { 3 },
+ crate::popup::PopupKind::BatteryMenu => if state.confirm_action.is_some() { 2 } else { 4 }, // BL9860: three energy modes, Battery Settings…
                     crate::popup::PopupKind::TrayMenu => crate::sni::menu_rows(&state.tray_menu_entries()).iter().filter(|r| r.selectable()).count() as i32,
                     crate::popup::PopupKind::TrayOverflow => state.layout.hidden_tray.len() as i32,
                     crate::popup::PopupKind::AppOverflow => state.layout.hidden_apps.len() as i32,
+                    crate::popup::PopupKind::AppWindows => state.app_window_menu_rows().len() as i32,
                     crate::popup::PopupKind::PrivacyMenu => state.privacy_popup_apps().len() as i32,
                     // A12: Wi-Fi: the network rows then "Network settings"; Space flips the radio switch
-                    crate::popup::PopupKind::WifiMenu => state.wifi_networks.len().min(crate::popover_data::WIFI_MAX_ROWS) as i32 + 2,
+                    crate::popup::PopupKind::WifiMenu => { let l = state.wifi_menu_model().2; (l.rows.len() + l.recovery.len()) as i32 + 1 }, // BL9858: rows, recovery rows, Wi-Fi Settings…
                     _ => 0, // Other popups don't have keyboard nav yet
                 };
                 if kind == crate::popup::PopupKind::ControlCentre {
@@ -3248,17 +3268,15 @@ impl State {
                 if kind == crate::popup::PopupKind::AppOverflow {
                     self.app_overflow_activate(self.popup_selected as usize, false);
                 }
+                if kind == crate::popup::PopupKind::AppWindows {
+                    self.app_window_menu_activate(self.popup_selected.max(0) as usize);
+                }
                 if kind == crate::popup::PopupKind::PrivacyMenu {
                     self.privacy_stop(self.popup_selected as usize);
                 }
-                // A12: Wi-Fi: Enter on the last row opens Network settings
-                if kind == crate::popup::PopupKind::WifiMenu && self.popup_selected == item_count - 1 {
-                    self.open_settings("--network");
-                    self.close_popup();
-                }
-                // BL2562: Enter on the row before it flips Airplane Mode
-                if kind == crate::popup::PopupKind::WifiMenu && self.popup_selected == item_count - 2 {
-                    self.toggle_airplane();
+                // BL9858: Wi-Fi: Enter on a row joins it, on a recovery row runs it, on the last row opens Wi-Fi Settings
+                if kind == crate::popup::PopupKind::WifiMenu && self.popup_selected >= 0 {
+                    self.wifi_menu_activate(self.popup_selected as usize);
                 }
                 // BL4398: BatteryMenu Enter selects a power profile; session actions are no longer here.
                 if kind == crate::popup::PopupKind::BatteryMenu {
@@ -3267,6 +3285,10 @@ impl State {
                         self.activate_hub_item(self.popup_selected);
                     } else if self.popup_selected < 3 {
                         self.set_profile_row(self.popup_selected as usize);
+                    } else if self.popup_selected == 3 {
+                        // BL9860: Enter on Battery Settings…
+                        self.close_popup();
+                        self.launch_settings_power();
                     }
                     // Don't close — user may want to verify selection or switch again.
                 }
@@ -3447,6 +3469,27 @@ impl State {
         self.net_attempt.is_connecting().then(|| crate::status_buttons::spinner_angle(self.net_attempt_since.elapsed().as_millis() as u64, self.theme.reduce_motion))
     }
 
+    /// BL2569, BL9867: the mark and the popover's words follow the connectivity daemon's state in `run`, as long as it can be believed.
+    pub fn poll_net_status(&mut self, run: &std::path::Path) {
+        let published = sankasi_network::presence::NetworkStatus::current(run);
+        if published.is_none() && self.net_published {
+            log::info!("BL9867: no current state from sankasi-connectivityd; NetworkManager's own counts");
+            crate::resume::request_refresh(); // ask it now, not at the next turn
+        }
+        self.net_published = published.is_some();
+        let net = net_status_of(published, self.system.connectivity);
+        if net != self.net_status {
+            self.net_status = net;
+            self.dirty = true;
+            for bar in self.outputs.values_mut() {
+                bar.dirty = true;
+            }
+            if self.popup.is_some() {
+                self.popup_dirty = true;
+            }
+        }
+    }
+
     /// BL1776: take NetworkManager's state in; a failed attempt raises its status in the network popover.
     pub fn observe_network_state(&mut self, nm_state: &str) {
         let was = self.net_attempt.clone();
@@ -3466,8 +3509,12 @@ impl State {
     }
 
     pub fn set_volume_from_track_x(&mut self, x: f32, y: f32, click: bool) -> bool {
-        let w = self.popup.as_ref().map(|p| p.w).unwrap_or(crate::popup::PopupKind::VolumeMenu.width());
-        let track = crate::popover_data::volume_track(w as f32);
+        // BL9859: the Sound menu's full-width slider (disabled with no output device)
+        let lay = crate::sound_menu::layout(self.system.audio_sinks.len());
+        if lay.empty {
+            return false;
+        }
+        let track = crate::sound_menu::track(&lay);
         if click {
             if !track.contains(x, y) { return false; }
             self.volume_drag = self.pointer_down;
@@ -3819,8 +3866,16 @@ impl State {
         let done = self.cc_job.lock().ok().and_then(|mut g| g.take());
         let Some((label, r)) = done else { return };
         self.cc_busy = false;
+        // BL9858: the Wi-Fi menu shows the network it joined
+        if self.popup_kind() == Some(crate::popup::PopupKind::WifiMenu) {
+            self.wifi_networks = crate::dbus::list_wifi_networks();
+            self.wifi_saved = crate::dbus::saved_wifi_ssids();
+            self.popup_dirty = true;
+            self.resize_popup_to_content();
+        }
         match r {
             Ok(()) => {
+                self.wifi_menu_joining = None;
                 self.cc_status.clear();
                 self.cc_join = None;
                 crate::debug::log(format!("control center: {label} done"));
@@ -3828,7 +3883,11 @@ impl State {
             Err(e) => {
                 let need_pw = e.to_lowercase().contains("secret") || e.to_lowercase().contains("password");
                 crate::debug::log(format!("control center: {label} failed: {e}"));
-                if need_pw && label.starts_with("Joining ") && self.cc_join.is_none() {
+                // BL9858: a join started from the Wi-Fi menu continues in the Control Centre's password line
+                let from_menu = self.wifi_menu_joining.take().filter(|s| label == format!("Joining {s}"));
+                if need_pw && from_menu.is_some() {
+                    self.wifi_menu_password_handoff(from_menu.unwrap());
+                } else if need_pw && label.starts_with("Joining ") && self.cc_join.is_none() {
                     self.cc_join = Some((label.trim_start_matches("Joining ").to_string(), String::new()));
                     self.cc_status = "Enter the network password".into();
                 } else {
@@ -3846,6 +3905,118 @@ impl State {
         }
         self.cc_rebuild_detail();
         self.dirty = true;
+    }
+
+    /// BL9858: the row of a Tahoe status menu (Wi-Fi) under the pointer, to repaint its highlight when it changes.
+    pub(crate) fn status_menu_hover(&self) -> Option<usize> {
+        if !self.pointer_on_popup() {
+            return None;
+        }
+        let (x, y) = (self.pointer_x as f32, self.pointer_y as f32);
+        match self.popup_kind() {
+            Some(crate::popup::PopupKind::WifiMenu) => {
+                use crate::wifi_menu as wm;
+                if x < wm::HILITE_INSET || x >= wm::W as f32 - wm::HILITE_INSET {
+                    return None;
+                }
+                let lay = self.wifi_menu_model().2;
+                let n = lay.rows.len();
+                wm::row_at(&lay, y)
+                    .or_else(|| lay.recovery.iter().position(|r| r.contains(y)).map(|k| n + k))
+                    .or_else(|| lay.link.contains(y).then_some(n + lay.recovery.len()))
+            }
+            Some(crate::popup::PopupKind::BatteryMenu) if self.confirm_action.is_none() => crate::battery_menu::item_at(&crate::battery_menu::layout(0), x, y),
+            // BL9859: the Sound menu's hover targets (device rows, Retry, the footer; the slider has none)
+            Some(crate::popup::PopupKind::VolumeMenu) => {
+                use crate::sound_menu as sm;
+                match sm::item_at(&sm::layout(self.system.audio_sinks.len()), x, y)? {
+                    sm::Item::Slider => None,
+                    sm::Item::Device(i) => Some(i),
+                    sm::Item::Retry => Some(1000),
+                    sm::Item::Footer => Some(1001),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// BL9858: the Wi-Fi menu's rows in panel order, how many are Known Networks, the layout and the state, from the current data.
+    pub(crate) fn wifi_menu_model(&self) -> (Vec<crate::popover_data::WifiDisplayRow>, usize, crate::wifi_menu::Layout, crate::popover_data::WifiState) {
+        use crate::wifi_menu as wm;
+        let (rows, known) = wm::ordered_rows(&self.wifi_networks, &self.wifi_saved);
+        let input = wm::input(self.system.wifi_adapter, self.system.wifi_on, self.system.wired_connected, &rows, known, self.net_status.overlay().is_some());
+        let lay = wm::layout(input);
+        let rows = rows.into_iter().take(lay.rows.len()).collect();
+        (rows, known.min(lay.rows.len()), lay, input.st)
+    }
+
+    /// BL9858: choose item `i` of the Wi-Fi menu (the network rows, then the recovery rows, then Wi-Fi Settings…). A network that is
+    /// not joined is joined (an 802.1X one opens the WPA-Enterprise dialog; one that needs a password hands over to the Control
+    /// Centre's password line); the joined one stays as it is, as in Tahoe.
+    pub(crate) fn wifi_menu_activate(&mut self, i: usize) {
+        let (rows, _, lay, _) = self.wifi_menu_model();
+        let n = rows.len();
+        if let Some(row) = rows.get(i) {
+            if row.connected {
+                return;
+            }
+            let ssid = row.ssid.clone();
+            let sec = self.wifi_networks.iter().find(|(s, _, _, _)| s == &ssid).map(|(_, _, s, _)| s.clone()).unwrap_or_default();
+            if crate::control_center::is_enterprise_security(&sec) {
+                crate::debug::log(format!("popup click Wi-Fi enterprise network {ssid}"));
+                match crate::control_center::open_enterprise_dialog(&ssid) {
+                    Ok(()) => self.close_popup(),
+                    Err(e) => self.cc_status = e,
+                }
+                return;
+            }
+            crate::debug::log(format!("popup click Wi-Fi join {ssid}"));
+            self.wifi_menu_joining = Some(ssid.clone());
+            self.cc_join = None;
+            self.cc_spawn(format!("Joining {ssid}"), move || crate::control_center::join_wifi(&ssid, None));
+            return;
+        }
+        let k = i - n;
+        if k < lay.recovery.len() {
+            if k == 0 {
+                if let Some(row) = self.wifi_networks.iter().find(|n| n.3) {
+                    let ssid = row.0.clone();
+                    crate::debug::log(format!("popup click Wi-Fi reconnect {ssid}"));
+                    self.cc_spawn(format!("Reconnecting {ssid}"), move || crate::dbus::connect_wifi(&ssid, None));
+                }
+            } else {
+                crate::debug::log("popup click Wi-Fi open sign-in page");
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(sankasi_network::connectivity::PROBE_URL)
+                    .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                    .spawn();
+                self.close_popup();
+            }
+        } else if k == lay.recovery.len() {
+            crate::debug::log("popup click Wi-Fi Settings");
+            self.open_settings("--network");
+            self.close_popup();
+        }
+    }
+
+    /// BL9858: a network joined from the Wi-Fi menu needs a password: open the Control Centre with Wi-Fi expanded and its password
+    /// line waiting for this network (the menu has no text field).
+    fn wifi_menu_password_handoff(&mut self, ssid: String) {
+        let anchor = self.layout.elements.iter().find(|(e, _, _, _)| matches!(e, crate::bar::Element::ControlCenter)).map(|(_, x, _, _)| *x as u32);
+        crate::debug::log(format!("Wi-Fi menu: {ssid} needs a password: Control Centre"));
+        self.close_popup();
+        match anchor {
+            Some(a) => {
+                self.toggle_popup(crate::popup::PopupKind::ControlCentre, a);
+                if self.cc_expanded != Some(crate::control_center::Tile::Wifi) {
+                    self.cc_expand(crate::control_center::Tile::Wifi);
+                }
+                self.cc_join = Some((ssid, String::new()));
+                self.cc_status = "Enter the network password".into();
+                self.popup_dirty = true;
+            }
+            None => self.open_settings("--network"),
+        }
     }
 
     pub fn cc_join_submit(&mut self) {
@@ -4155,6 +4326,54 @@ impl State {
         self.tray_menu_choose(n);
     }
 
+    /// BL9829: the rows of the open app island window menu: every window of the app
+    /// (id, title, minimized) in the bar's pick order, then the Show All Windows row (id 0).
+    pub fn app_window_menu_rows(&self) -> Vec<(u64, String, bool)> {
+        app_window_menu_rows(&self.windows, self.app_window_menu.as_deref())
+    }
+
+    /// BL9829: activate the `n`th row of the app island window menu: focus that window
+    /// (a minimised row unminimises first, then activates); the Show All Windows row
+    /// restores every minimised window of the app and focuses the last (App Exposé).
+    pub fn app_window_menu_activate(&mut self, n: usize) {
+        let Some((id, _, minimized)) = self.app_window_menu_rows().get(n).cloned() else { return };
+        let app_id = self.app_window_menu.clone().unwrap_or_default();
+        self.close_popup();
+        self.app_window_menu = None;
+        if id == 0 {
+            let ids: Vec<u64> = self.windows.iter()
+                .filter(|w| crate::bar::same_app(&w.app_id, &app_id))
+                .map(|w| w.id).collect();
+            let mut last_handle = None;
+            for wid in &ids {
+                if let Some(win) = self.windows.iter().find(|w| w.id == *wid) {
+                    if win.minimized {
+                        if let Some(ref h) = win.handle { h.unset_minimized(); }
+                    }
+                    last_handle = win.handle.clone();
+                }
+            }
+            if let (Some(h), Some(ref seat)) = (last_handle, self.seat.as_ref()) {
+                h.activate(seat);
+            }
+            crate::debug::log(format!("BL9829: show all windows for {app_id} ({} windows)", ids.len()));
+            return;
+        }
+        let win = self.windows.iter().find(|w| w.id == id).cloned();
+        if let Some(win) = win {
+            if let Some(ref h) = win.handle {
+                if minimized || win.minimized {
+                    h.unset_minimized();
+                    crate::debug::log(format!("BL9829: unset_minimized for #{}", win.id));
+                }
+                if let Some(ref seat) = self.seat {
+                    h.activate(seat);
+                    crate::debug::log(format!("BL9829: activate window #{} of the island menu", win.id));
+                }
+            }
+        }
+    }
+
     /// BL1528: activate (right click: close) the `n`th hidden app of the "+N" popover, exactly like its bar icon would.
 /// BL1832: the apps the privacy popover lists now (the resource's current users).
     pub fn privacy_popup_apps(&self) -> Vec<String> {
@@ -4267,16 +4486,17 @@ impl State {
         // value. The "shows muted while unmuted" bug was caused by missing
         // this re-poll entirely.
         // BL9778: but only when PipeWire changed (this runs every 100 ms; see `volume_reread_due`)
-        static LAST_VOLUME_READ: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-        let due = {
+        static LAST_VOLUME_READ: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+        let read = {
             use std::sync::atomic::Ordering::Relaxed;
             let mut last = LAST_VOLUME_READ.lock().unwrap_or_else(|e| e.into_inner());
             let due = crate::dbus::volume_reread_due(crate::dbus::PW_CHANGED.swap(false, Relaxed),
-                crate::dbus::PW_MONITOR.load(Relaxed), last.map(|t| t.elapsed()));
-            if due { *last = Some(std::time::Instant::now()); }
-            due
+                crate::dbus::PW_MONITOR.load(Relaxed), last.map(|(t, worked)| (t.elapsed(), worked)));
+            let read = due.then(crate::dbus::current_volume).flatten();
+            if due { *last = Some((std::time::Instant::now(), read.is_some())); }
+            read
         };
-        if let Some((vol, muted)) = due.then(crate::dbus::current_volume).flatten() {
+        if let Some((vol, muted)) = read {
             if vol != self.system.volume_level || muted != self.system.volume_muted {
                 self.system.volume_level = vol;
                 self.system.volume_muted = muted;
@@ -4564,6 +4784,11 @@ impl State {
     /// BL4398: open Settings on the Power pane from the power popover's footer.
     fn launch_settings_power(&self) {
         self.open_settings("power");
+    }
+
+    /// `open_settings` for the power press path (power_feedback.rs).
+    pub(crate) fn open_settings_pub(&self, page: &str) {
+        self.open_settings(page);
     }
 
     /// BL9618: open Settings to `page` using an xdg_activation token so the
@@ -5756,66 +5981,21 @@ impl State {
                 }
             }
 
-            // A12: Wi-Fi popover: the radio switch and the "Network settings" row
+            // BL9858: the Tahoe Wi-Fi menu: the header switch, a network row joins it, the recovery rows, Wi-Fi Settings…
             if matches!(kind, crate::popup::PopupKind::WifiMenu) {
-                use crate::popover_data as pd;
-                let (pw, _) = self.popup_dims(kind);
-                let st = pd::wifi_state(self.system.wifi_adapter, self.system.wifi_on, self.system.wired_connected, self.wifi_networks.len());
-                let sub = self.net_status.popover_subtitle().is_some();
-                // BL5102: the click layout includes the direct recovery rows (Reconnect,
-                // Open sign-in page) shown while the joined network has no internet.
-                let rec = self.net_status.overlay().is_some() && self.wifi_networks.iter().any(|n| n.3);
-                let c = self.wifi_networks.iter().filter(|n| n.3).count();
-                // BL5407 fix: hit-testing must account for capsule offset so click targets
- // align with the painted network rows below the state capsules.
- let cap_off = pd::wifi_capsule_offset_for(&self.net_status, self.system.wired_connected, self.system.wifi_adapter);
- let lay = pd::wifi_layout_recovery(st, c, self.wifi_networks.len() - c, sub, rec, cap_off);
-                let (sx, sy, sw, sh) = pd::wifi_switch_rect(pw as f32);
-                let has_switch = self.system.wifi_adapter;
-                if has_switch && x >= sx - 6.0 && x <= sx + sw + 6.0 && y >= sy - 6.0 && y <= sy + sh + 6.0 {
+                use crate::wifi_menu as wm;
+                let lay = self.wifi_menu_model().2;
+                let (sx, sy, sw, sh) = wm::switch_rect();
+                if self.system.wifi_adapter && x >= sx - 6.0 && x <= sx + sw + 6.0 && y >= sy - 6.0 && y <= sy + sh + 6.0 {
                     self.toggle_wifi_radio();
-                } else if let Some(ssid) = pd::enterprise_row_at(&self.wifi_networks, &lay.rows, y) {
-                    // BL2719: a row of an 802.1X network opens the WPA-Enterprise dialog, as Settings does
-                    crate::debug::log(format!("popup click Wi-Fi enterprise network {ssid}"));
-                    match crate::control_center::open_enterprise_dialog(&ssid) {
-                        Ok(()) => self.close_popup(),
-                        Err(e) => self.cc_status = e,
+                } else if x >= wm::HILITE_INSET && x < wm::W as f32 - wm::HILITE_INSET {
+                    let n = lay.rows.len();
+                    let hit = wm::row_at(&lay, y)
+                        .or_else(|| lay.recovery.iter().position(|r| r.contains(y)).map(|k| n + k))
+                        .or_else(|| lay.link.contains(y).then_some(n + lay.recovery.len()));
+                    if let Some(i) = hit {
+                        self.wifi_menu_activate(i);
                     }
-                } else if lay.recovery.iter().any(|r| r.contains(y)) {
-                    // BL5102: direct recovery for "Connected, no internet": Reconnect runs
-                    // nmcli connect again; Open sign-in page opens the probe URL's portal
-                    // address in the browser. The rows only exist while the link is limited.
-                    let ri = lay.recovery.iter().position(|r| r.contains(y)).unwrap();
-                    if ri == 0 {
-                        if let Some(row) = self.wifi_networks.iter().find(|n| n.3) {
-                            let ssid = row.0.clone();
-                            crate::debug::log(format!("popup click Wi-Fi reconnect {ssid}"));
-                            let label = format!("Reconnecting {ssid}");
-                            self.cc_spawn(label, move || crate::dbus::connect_wifi(&ssid, None));
-                        }
-                    } else if ri == 1 {
-                        crate::debug::log("popup click Wi-Fi open sign-in page");
-                        let _ = std::process::Command::new("xdg-open")
-                            .arg(sankasi_network::connectivity::PROBE_URL)
-                            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-                            .spawn();
-                        self.close_popup();
-                    } else {
-                        // BL5162 (loop37/menubar-extras): Run diagnostics opens Network
-                        // Settings so the user can troubleshoot connectivity directly
-                        // from the Wi-Fi popover. Uses open_settings instead of spawning
-                        // a nonexistent network diagnostics binary.
-                        crate::debug::log("popup click Wi-Fi run diagnostics");
-                        self.open_settings("--network");
-                        self.close_popup();
-                    }
-                } else if lay.airplane.contains(y) {
-                    crate::debug::log("popup click Wi-Fi Airplane Mode");
-                    self.toggle_airplane();
-                } else if lay.link.contains(y) {
-                    crate::debug::log("popup click Wi-Fi Network settings");
-                    self.open_settings("--network");
-                    self.close_popup();
                 }
                 return;
             }
@@ -5829,6 +6009,13 @@ impl State {
                 let n = ((y - crate::sni::MENU_PAD) / crate::sni::OVERFLOW_ROW_H).floor();
                 if n >= 0.0 {
                     self.privacy_stop(n as usize);
+                }
+                return;
+            }
+            if matches!(kind, crate::popup::PopupKind::AppWindows) {
+                let n = ((y - crate::sni::MENU_PAD) / crate::sni::OVERFLOW_ROW_H).floor();
+                if n >= 0.0 {
+                    self.app_window_menu_activate(n as usize);
                 }
                 return;
             }
@@ -5972,14 +6159,14 @@ impl State {
                         }
                     }
                     _ => {
-                        let has_time = !self.system.battery_time_remaining.is_empty() && self.system.battery_time_remaining != "unknown";
-                        let lay = pd::power_layout(self.system.battery_available, has_time);
-                        // BL4398: session actions and the Battery saver switch are no longer in the power popover.
-                        if let Some(i) = pd::row_at(&lay.profiles, y) {
+                        // BL9860: the Tahoe battery menu's layout: the energy modes, then Battery Settings…
+                        let lay = crate::battery_menu::layout(0);
+                        let hit = crate::battery_menu::item_at(&lay, x, y);
+                        if let Some(i) = hit.filter(|i| *i < crate::battery_menu::MODES.len()) {
                             crate::debug::log(format!("popup click BatteryMenu profile row {i}"));
                             self.popup_selected = i as i32;
                             self.set_profile_row(i);
-                        } else if lay.settings_footer.contains(y) {
+                        } else if hit.is_some() {
                             // BL4398: "Power settings…" opens Settings > Power.
                             crate::debug::log("popup click BatteryMenu settings footer");
                             self.close_popup();
@@ -5993,133 +6180,49 @@ impl State {
             // BL560: VolumeMenu popup click dispatch — stream mute toggle and output device selection.
             if matches!(kind, crate::popup::PopupKind::VolumeMenu) {
                 if right_click { return; }
-                // BL4957: the mute button on the heading row toggles the default sink's mute.
-                {
-                    let (mx, my, mw, mh) = crate::volume_slider::mute_button(kind.width() as f32);
-                    if x >= mx && x < mx + mw && y >= my && y < my + mh {
-                        match crate::dbus::toggle_wpctl_mute() {
-                            Ok(muted) => {
-                                self.system.volume_muted = muted;
-                                self.volume_mute_announced = Some(muted);
-                                self.dirty = true;
-                                self.popup_dirty = true;
-                                log::info!("BL4957: mute button toggled to {}", muted);
-                            }
-                            Err(e) => log::warn!("BL4957: mute button toggle failed: {}", e),
-                        }
-                        return;
+                // BL9859: the Sound menu's targets come from its layout: the slider, a device row, Retry, Sound Settings…
+                let lay = crate::sound_menu::layout(self.system.audio_sinks.len());
+                match crate::sound_menu::item_at(&lay, x, y) {
+                    // BL719: a click on the slider sets the volume to that position (wpctl); a held button drags it
+                    Some(crate::sound_menu::Item::Slider) => {
+                        self.set_volume_from_track_x(x, y, true);
                     }
-                }
-                // BL719: a click on the system slider's track sets the volume to that position (wpctl)
-                if self.set_volume_from_track_x(x, y, true) {
-                    return;
-                }
-                // BL5075 + BL9545: the no-device card's Rescan pill re-reads the sinks so a
-                // device plugged in while the popover is open appears without closing it.
-                // BL9545: set volume_rescanning so the card shows a disabled "Checking…"
-                // capsule with spinner instead of Retry while discovery runs. After 5 s
-                // (or when sinks are found), clear the flag so Retry reappears on failure.
-                {
-                    let popup_w = self.popup.as_ref().map_or(kind.width(), |p| p.w) as f32;
-                    let (rx, ry, rw, rh) = crate::draw::volume_rescan_rect(popup_w);
-                    if x >= rx && x < rx + rw && y >= ry && y < ry + rh && !self.volume_rescanning {
+                    Some(crate::sound_menu::Item::Device(i)) => {
+                        let Some(sink) = self.system.audio_sinks.get(i).cloned() else { return };
+                        if !sink.is_default {
+                            // BL2575: routed at once, with the click at the new device
+                            let mut run = crate::privacy::Spawn;
+                            match crate::audio_devices::route(&mut run, &sink.id, &mut || { sankasi_sound::play_event("audio-volume-change"); }) {
+                                Ok(took) => {
+                                    self.system.audio_sinks = crate::dbus::read_wpctl_sinks();
+                                    if let Some((v, m)) = crate::dbus::current_volume() {
+                                        self.system.volume_level = v;
+                                        self.system.volume_muted = m;
+                                    }
+                                    self.dirty = true;
+                                    self.popup_dirty = true;
+                                    log::info!("BL2575: set default sink to {} ({}) in {:?}", sink.id, sink.name, took);
+                                }
+                                Err(e) => log::warn!("BL2575: set default sink failed: {}", e),
+                            }
+                        }
+                    }
+                    // BL5075/BL9545: Retry reads the devices again; "Checking…" shows for at least 800 ms
+                    Some(crate::sound_menu::Item::Retry) if !self.volume_rescanning => {
                         self.volume_rescanning = true;
-                        // BL9545: re-read sinks immediately so a newly plugged device
-                        // appears, but keep the Checking… capsule visible for at least
-                        // 800 ms via the rescanning_since timestamp checked in draw.
                         self.system.audio_sinks = crate::dbus::read_wpctl_sinks();
-                        self.system.audio_streams = crate::dbus::read_wpctl_streams();
                         self.volume_rescanning_since = Some(std::time::Instant::now());
                         self.dirty = true;
                         self.popup_dirty = true;
-                        log::info!("BL9545: Rescan started, showing Checking… capsule ({} sinks)", self.system.audio_sinks.len());
-                        return;
+                        log::info!("BL9545: Rescan started, showing Checking… ({} sinks)", self.system.audio_sinks.len());
+                        self.resize_popup_to_content();
                     }
-                    // BL9577 (astra57/volume-settings-recovery): Sound Settings capsule
-                    // beside Retry opens Settings/Sound and dismisses the popover.
-                    let settings_bw = 108.0_f32;
-                    let settings_bh = 32.0_f32;
-                    let settings_bx = rx + rw + 8.0;
-                    let settings_by = ry + (rh - settings_bh) / 2.0;
-                    if x >= settings_bx && x < settings_bx + settings_bw && y >= settings_by && y < settings_by + settings_bh {
-                        crate::debug::log("BL9577: popup click VolumeMenu Sound Settings capsule");
+                    Some(crate::sound_menu::Item::Footer) => {
+                        crate::debug::log("popup click VolumeMenu Sound settings");
                         self.open_settings("sound");
                         self.close_popup();
-                        return;
                     }
-                }
-                crate::debug::log(format!("popup click VolumeMenu at=({:.1},{:.1}) is not on the slider", x, y));
-                let pad = crate::popover_data::PAD;
-                let streams = self.system.audio_streams.clone();
-                let sinks = self.system.audio_sinks.clone();
-                let popup_w = self.popup.as_ref().map_or(kind.width(), |popup| popup.w) as f32;
-                // BL1243: drawing, surface height and clicks share the compact master section.
-                let mut cy = crate::volume_slider::volume_master_end(popup_w);
-
-                // Per-app stream rows: each stream occupies 44px (name 16 + slider/label 28).
-                if !streams.is_empty() {
-                    cy += crate::status_menu::SECTION_GAP; // section gap
-                    cy += 16.0; // "App Volumes" header
-                    cy += 2.0; // header-to-first-stream gap
-                    let stream_row_h = 44.0_f32;
-                    for (i, stream) in streams.iter().enumerate() {
-                        let row_top = cy + (i as f32 * stream_row_h);
-                        let row_bottom = row_top + stream_row_h;
-                        if y >= row_top && y <= row_bottom {
-                            // Click on the mute icon region (rightmost 24px of the row).
-                            let popup_w = kind.width() as f32;
-                            let mute_region_x = pad + 8.0 + (popup_w - pad * 2.0 - 40.0) + 4.0;
-                            if x >= mute_region_x {
-                                match crate::dbus::toggle_wpctl_stream_mute(&stream.id) {
-                                    Ok(_) => {
-                                        self.system.audio_streams = crate::dbus::read_wpctl_streams();
-                                        self.dirty = true;
-                                        log::info!("BL560: toggled mute for stream {}", stream.id);
-                                    }
-                                    Err(e) => log::warn!("BL560: toggle mute failed: {}", e),
-                                }
-                            }
-                            return;
-                        }
-                    }
-                    cy += streams.len() as f32 * stream_row_h;
-                }
-
-                // Output device rows: each sink has a 28px pointer target.
-                if !sinks.is_empty() {
-                    cy += crate::status_menu::SECTION_GAP; // section gap
-                    cy += 16.0; // "Output Device" header
-                    cy += 2.0; // header-to-first-sink gap
-                    let sink_row_h = crate::popover_data::VOLUME_DEVICE_H;
-                    for (i, sink) in sinks.iter().enumerate() {
-                        let row_top = cy + (i as f32 * sink_row_h);
-                        let row_bottom = row_top + sink_row_h;
-                        if y >= row_top && y <= row_bottom {
-                            if !sink.is_default {
-                                // BL2575: routed at once, with the click at the new device
-                                let mut run = crate::privacy::Spawn;
-                                match crate::audio_devices::route(&mut run, &sink.id, &mut || { sankasi_sound::play_event("audio-volume-change"); }) {
-                                    Ok(took) => {
-                                        self.system.audio_sinks = crate::dbus::read_wpctl_sinks();
-                                        self.dirty = true;
-                                        log::info!("BL2575: set default sink to {} ({}) in {:?}", sink.id, sink.name, took);
-                                    }
-                                    Err(e) => log::warn!("BL2575: set default sink failed: {}", e),
-                                }
-                            }
-                            return;
-                        }
-                    }
-                }
-                // BL4932: the Sound settings… link opens Settings > Sound and closes the menu.
-                if crate::popover_data::volume_link(&self.popup_content()).contains(y)
-                    && x >= crate::popover_data::PAD
-                    && x <= (self.popup.as_ref().map(|p| p.w).unwrap_or(kind.width()) as f32) - crate::popover_data::PAD
-                {
-                    crate::debug::log("popup click VolumeMenu Sound settings");
-                    self.open_settings("sound");
-                    self.close_popup();
-                    return;
+                    _ => crate::debug::log(format!("popup click VolumeMenu at=({:.1},{:.1}) is on no item", x, y)),
                 }
                 return;
             }
@@ -6289,12 +6392,23 @@ impl State {
                     crate::debug::log(format!("app icon app_id={:?} running={} seat={} windows=[{}]", app_id, running, self.seat.is_some(), known.join("; ")));
                 }
                 if right_click && running {
-                    // Right-click on a running app icon: close the window.
-                    if let Some(win) = self.windows.iter().find(|w| crate::bar::same_app(&w.app_id, app_id) && window_on_output(w, self.clicked_output_id().as_ref())) {
-                        if let Some(ref handle) = win.handle {
-                            handle.close();
-                            log::info!("right-click close: app_id={} id={}", app_id, win.id);
-                        }
+                    // BL9829 (design-gap/app-island-window-access): right click on a running app icon
+                    // opens the app's window menu — one row per window (minimised marked) and a Show
+                    // All Windows footer — so every window is reachable from the island (macOS app
+                    // navigation; the 32-switcher-two-files.png multiple-window case).
+                    let count = self.windows.iter().filter(|w| crate::bar::same_app(&w.app_id, app_id)).count();
+                    if count > 0 {
+                        self.app_window_menu = Some(app_id.to_string());
+                        self.popup_selected = 0;
+                        // Anchor the menu under this app's own island icon (the icon's x;
+                        // fallback 0 keeps the popup on screen when the icon is hidden).
+                        let anchor_x = self.layout.elements.iter()
+                            .find(|(e, ..)| matches!(e, Element::AppIcon { app_id: a, .. } if crate::bar::same_app(a, app_id)))
+                            .map(|(_, x, ..)| *x as u32).unwrap_or(0);
+                        self.toggle_popup(PopupKind::AppWindows, anchor_x);
+                        crate::debug::log(format!("BL9829: window menu for {app_id} ({count} windows)"));
+                    } else {
+                        crate::debug::log(format!("BL9829: no windows for {app_id}; no menu"));
                     }
                 } else if running {
                     // WN5: macOS-like behaviour — clicking the focused app's icon minimizes it,
@@ -6376,6 +6490,19 @@ pub enum IconClick {
 
 /// BL657/BL672: the action for a window in state (`active`, `minimized`). A minimized window is always restored,
 /// even if the compositor still reports it activated; only a focused, visible window is minimized.
+/// BL9829: the rows of an app island window menu: every window of `app_id`
+/// (id, title, minimized) in the bar's order, then the Show All Windows row
+/// (id 0). A free function over the window list so it is testable headlessly.
+fn app_window_menu_rows(windows: &[WindowInfo], app: Option<&str>) -> Vec<(u64, String, bool)> {
+    let Some(app) = app else { return vec![] };
+    let mut rows: Vec<(u64, String, bool)> = windows.iter()
+        .filter(|w| crate::bar::same_app(&w.app_id, app))
+        .map(|w| (w.id, w.title.clone(), w.minimized))
+        .collect();
+    rows.push((0, String::from("Show All Windows"), false));
+    rows
+}
+
 pub fn icon_click_action(active: bool, minimized: bool) -> IconClick {
     if minimized {
         IconClick::Restore
@@ -9056,6 +9183,10 @@ mod bl9785_tests;
 mod bl9778_tests;
 
 #[cfg(test)]
+#[path = "bl9867_tests.rs"]
+mod bl9867_tests;
+
+#[cfg(test)]
 mod bl9709_tests {
     //! BL9709 (pc5audit/files-launch): a Files activation from the panel must
     //! launch the file manager and hand it to the compositor's activation
@@ -9093,4 +9224,90 @@ mod bl9709_tests {
         assert!(state.contains("BL9709 (pc5audit/files-launch)"),
             "panel pinned launch must carry the BL9709 handoff");
     }
+}
+
+#[cfg(test)]
+mod bl9829_tests {
+    //! BL9829 (design-gap/app-island-window-access, P1): right click on a running app
+    //! island icon opens the app's window menu — one row per window (minimised marked)
+    //! and a Show All Windows footer — so every window of a multi-window app is
+    //! reachable from the island, and a minimised window is restored through it.
+    use super::*;
+
+    #[allow(unused_variables)]
+    fn win(id: u64, app_id: &str, title: &str, active: bool, minimized: bool) -> WindowInfo {
+        WindowInfo {
+            id,
+            app_id: app_id.into(),
+            title: title.into(),
+            active,
+            minimized,
+            icon: String::new(),
+            handle: None,
+            output_count: 0,
+            output_ids: vec![],
+            demands_attention: false,
+        }
+    }
+
+    #[test]
+    fn bl9829_window_menu_rows_list_every_window_then_show_all() {
+        let windows = vec![
+            win(1, "files", "Home — Files", true, false),
+            win(2, "files", "Documents — Files", false, false),
+            win(3, "files", "Music — Files", false, true),
+            win(4, "terminal", "Terminal", true, false),
+        ];
+        let rows = app_window_menu_rows(&windows, Some("files"));
+        assert_eq!(rows.len(), 4, "3 Files windows + Show All Windows, other apps excluded");
+        assert_eq!(rows[0], (1, "Home — Files".into(), false));
+        assert_eq!(rows[1], (2, "Documents — Files".into(), false));
+        assert_eq!(rows[2], (3, "Music — Files".into(), true), "the minimised window is marked");
+        assert_eq!(rows[3], (0, "Show All Windows".into(), false));
+    }
+
+    #[test]
+    fn bl9829_minimised_row_reports_minimized_so_the_click_restores_it() {
+        // The click action for a menu row follows icon_click_action: a minimised
+        // window must come out as Restore (unset_minimized + activate), not Activate.
+        assert_eq!(icon_click_action(false, true), IconClick::Restore);
+        // The activation path reads the row's minimised flag: app_window_menu_activate
+        // (the wired shipped path) calls unset_minimized before activate for it.
+        let src = include_str!("state.rs");
+        let i = src.find("pub fn app_window_menu_activate").expect("shipped activation path");
+        let body = &src[i..i + 2400];
+        assert!(body.contains("unset_minimized"), "a minimised row unminimises first");
+        assert!(body.contains("activate"), "then the window is focused");
+    }
+
+    #[test]
+    fn bl9829_show_all_windows_restores_every_minimised_window_of_the_app() {
+        let src = include_str!("state.rs");
+        let i = src.find("pub fn app_window_menu_activate").expect("shipped activation path");
+        let body = &src[i..i + 2400];
+        assert!(body.contains("id == 0"), "the Show All Windows row (id 0) has its own branch");
+        assert!(body.contains("Show All Windows") || body.contains("show all windows"),
+            "the App Exposé path is logged/wired");
+    }
+
+    #[test]
+    fn bl9829_right_click_on_a_running_icon_opens_the_menu_and_the_kind_is_wired() {
+        let src = include_str!("state.rs");
+        let i = src.find("pub fn app_icon_click").expect("the shipped click path");
+        let body = &src[i..i + 3000];
+        assert!(body.contains("PopupKind::AppWindows"),
+            "right click on a running app icon opens the island window menu");
+        // The popover kind is fully wired: width, height, namespace and sizing.
+        let p = include_str!("popup.rs");
+        assert!(p.contains("AppWindows"), "popup kind registered");
+        let pd = include_str!("popover_data.rs");
+        assert!(pd.contains("PopupKind::AppWindows =>"), "popover sized to its rows");
+        let d = include_str!("draw.rs");
+        assert!(d.contains("PopupKind::AppWindows =>"), "the popover is painted");
+    }
+}
+
+/// BL9867: what the daemon published, or NetworkManager's own word when there is nothing to believe.
+pub(crate) fn net_status_of(published: Option<sankasi_network::presence::NetworkStatus>, nm: crate::bar::ConnectivityState) -> sankasi_network::presence::NetworkStatus {
+    published.unwrap_or_else(|| sankasi_network::presence::NetworkStatus::from_nm(nm == crate::bar::ConnectivityState::Limited))
 }

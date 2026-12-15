@@ -101,7 +101,7 @@ fn matches_are_the_accent_at_30_percent_and_the_current_one_solid() {
     let accent = theme.token("accent_fill").or_else(|| theme.token("accent")).unwrap_or(theme.accent);
     let solid = count_px(&b, |p| p == accent);
     assert!(solid > 20, "the current match is the solid accent ({solid})");
-    let bg = theme.token("bg").unwrap_or(theme.bg);
+    let bg = crate::term::TerminalState::body_solid(&theme); // BL9810: matches tint over the solid body
     let want = sankasi_toolkit::anim::mix(bg, accent, 0.30);
     let tint = count_px(&b, |p| p == want);
     assert!(tint > 150, "the other 9 are the accent at 30 % over the background ({tint})");

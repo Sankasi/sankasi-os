@@ -419,7 +419,10 @@ pub(super) fn block(
             let (ww, wh) = shown.map(|m| (m.width, m.height)).unwrap_or_else(|| {
                 ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32)
             });
-            let workspace = format!("Workspace {} \u{d7} {}", ww, wh);
+            // BL9845 (design-gap/display-settings-clarity): one clear line names both
+            // the effective workspace the chosen scale gives AND the physical panel
+            // pixels, so the two are distinguished, not repeated in competing cards.
+            let workspace = format!("Workspace {} \u{d7} {} (physical {} \u{d7} {})", ww, wh, native.0, native.1);
 draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
             WORKSPACE.with(|w| w.borrow_mut().push((name.to_string(), workspace)));
         }
@@ -695,5 +698,25 @@ mod bl9429_tests {
             window_block.contains("win_fill"),
             "BL9429: miniature window fill_rounded_rect must use win_fill, not opaque panel"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl9845_tests {
+    /// BL9845 (design-gap/display-settings-clarity): the folded row must name BOTH
+    /// the effective workspace and the physical panel pixels in one clear line,
+    /// so physical resolution is distinguished from workspace size, not repeated
+    /// in competing cards.
+    #[test]
+    fn bl9845_workspace_line_names_physical_and_effective() {
+        let src = std::fs::read_to_string("src/panels/looks_like.rs").unwrap();
+        let site = src.find("// BL9845 (design-gap/display-settings-clarity)")
+            .expect("BL9845: the shipped fix marker must exist");
+        let tail = &src[site..site + 800];
+        assert!(tail.contains("(physical {} "),
+            "BL9845: the workspace line must name the physical resolution alongside the workspace");
+        assert!(tail.contains("native.0, native.1"),
+            "BL9845: the physical dimensions must come from the native panel mode");
+        assert!(tail.contains("BL9845"), "BL9845: the shipped site must carry the fix marker");
     }
 }

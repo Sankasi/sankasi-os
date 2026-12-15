@@ -650,6 +650,45 @@ async fn execute_power_action(conn: &zbus::Connection, action: PowerAction) -> R
     Ok(())
 }
 
+/// BL9930: the backlight device under `root` and the hardware value `pct` percent is on it. logind's SetBrightness takes that value, not a
+/// percentage: sent as 5, 5 % was 5 of 65535 on PC5, a black screen the next key press read as 0 %.
+pub fn backlight_target(root: &std::path::Path, pct: u8) -> Option<(String, u32)> {
+    let dir = std::fs::read_dir(root).ok()?.flatten().map(|e| e.path()).find(|p| p.join("brightness").exists())?;
+    let max: u32 = std::fs::read_to_string(dir.join("max_brightness")).ok()?.trim().parse().ok().filter(|m| *m > 0)?;
+    let raw = (f64::from(pct.min(100)) / 100.0 * f64::from(max)).round() as u32;
+    Some((dir.file_name()?.to_string_lossy().into_owned(), raw))
+}
+
+#[cfg(test)]
+mod bl9930_tests {
+    use super::backlight_target;
+
+    #[test]
+    fn bl9930_logind_is_sent_the_hardware_value_of_a_percentage() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(backlight_target(root.path(), 50), None, "no backlight");
+        let dev = root.path().join("amdgpu_bl0");
+        std::fs::create_dir(&dev).unwrap();
+        std::fs::write(dev.join("brightness"), "6554\n").unwrap();
+        assert_eq!(backlight_target(root.path(), 50), None, "its range is not known");
+        for (max, pct, raw) in [(65535, 5, 3277), (65535, 10, 6554), (65535, 100, 65535), (65535, 1, 655), (100, 5, 5), (937, 50, 469)] {
+            std::fs::write(dev.join("max_brightness"), format!("{max}\n")).unwrap();
+            assert_eq!(backlight_target(root.path(), pct), Some(("amdgpu_bl0".into(), raw)), "{pct} % of {max}");
+        }
+    }
+
+    /// Both callers of logind's SetBrightness send the converted value.
+    #[test]
+    fn bl9930_no_caller_sends_logind_a_percentage() {
+        let call = concat!("call_method(\"Set", "Brightness\", &(");
+        for (name, src) in [("logind.rs", include_str!("logind.rs")), ("main.rs", include_str!("../main.rs"))] {
+            let calls: Vec<&str> = src.lines().filter(|l| l.contains(call)).collect();
+            assert_eq!(calls.len(), 1, "{name}: {calls:?}");
+            assert!(calls[0].contains("raw)"), "{name}: {}", calls[0]);
+        }
+    }
+}
+
 /// BL436: set backlight brightness via logind Session.SetBrightness D-Bus method.
 /// The method takes a brightness percentage (0–100) and applies it to all backlight
 /// devices associated with this session. Returns Err when logind is unavailable,
@@ -696,18 +735,10 @@ async fn set_brightness_via_logind(conn: &zbus::Connection, pct: u8) -> Result<(
     .await
     .map_err(|e| format!("session proxy: {e}"))?;
 
-    // BL9642: logind SetBrightness requires signature ssu (subsystem, device,
-    // brightness). The previous (su) tuple was rejected silently, leaving
-    // brightness keys non-functional on PC5. Read the actual backlight
-    // device name from sysfs so the call targets the right hardware.
-    let device = std::fs::read_dir("/sys/class/backlight")
-        .ok()
-        .and_then(|mut d| d.next())
-        .and_then(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .unwrap_or_else(|| "amdgpu_bl0".into());
+    // BL9642: the signature is ssu (subsystem, device, brightness)
+    let (device, raw) = backlight_target(std::path::Path::new("/sys/class/backlight"), pct).ok_or("no backlight device")?;
     session_proxy
-        .call_method("SetBrightness", &("backlight", device.as_str(), pct as u32))
+        .call_method("SetBrightness", &("backlight", device.as_str(), raw))
         .await
         .map_err(|e| format!("SetBrightness failed: {e}"))?;
 

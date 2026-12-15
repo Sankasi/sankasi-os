@@ -427,13 +427,16 @@ pub fn list_card_tint_dark(theme: &Theme) -> [u8; 3] {
     theme.token("card_tint_dark").unwrap_or([10, 10, 14])
 }
 
-/// BL5602: the composited card surface over `wallpaper` (what the ink is read against): dark = compositor card material (0.42 of
-/// [18,18,24]) then the list's darker tint; light = the single 0.48 card tint (unchanged, BL5562).
+/// BL5602: the composited card surface over `wallpaper` (what the ink is read against).
+/// BL5315/BL9812 (newer): the list body is the SOLID Appearance token at full opacity, so
+/// the surface the ink reads against no longer depends on the wallpaper — Dark returns
+/// the #1e1e1e solid token, Light the opaque card surface (0.48 tint kept for its card
+/// system, no wallpaper dependency of its own branch's drawn body in the frosted path).
 pub fn glass_surface_over(theme: &Theme, wallpaper: [u8; 3]) -> [u8; 3] {
     let mix = |base: [u8; 3], c: [u8; 3], a: f32| -> [u8; 3] { [0, 1, 2].map(|k| (base[k] as f32 * (1.0 - a) + c[k] as f32 * a).round() as u8) };
+    let _ = wallpaper;
     if theme.dark {
-        let material = mix(wallpaper, [18, 18, 24], 0.42);
-        mix(material, list_card_tint_dark(theme), LIST_CARD_TINT_ALPHA_DARK)
+        sankasi_toolkit::solid::DARK_CONTENT
     } else {
         let card_surface = sankasi_ui::theme::card_over(theme.bg, false);
         [0, 1, 2].map(|k| ((wallpaper[k] as f32 * 0.48 + card_surface[k] as f32 * 0.52).round() as u8).min(255))
@@ -1359,10 +1362,16 @@ impl ContentView {
         // rect list_card_for_view returns, same 12 px radius — so it is one coincident
         // layer, not the nested frame BL9122 removed. Light theme already matches its
         // model (0.48 tint) and stays untouched.
+        // BL5315 (defect/40-motion-window-open-settled, loop #55: "the black list …"),
+        // superseded by BL9812 (owner/core-apps-solid-appearance): the list body is the
+        // SOLID Appearance surface (Dark #1e1e1e) at full opacity — no wallpaper mix, no
+        // near-black card_tint_dark blend. The card now matches every other core app's
+        // body token instead of reading as a detached black slab, and glass_surface_over
+        // models the same token so the ink system stays calibrated to it.
         if theme.dark && view_frosted() {
             let (cx, cy, cw, ch) = list_card_for_view(x_off, y_off, width, height);
             if cw > 0 && ch > 0 {
-                sankasi_toolkit::glass::blend_rounded(buf, cx, cy, cw as u32, ch as u32, 12, list_card_tint_dark(theme), LIST_CARD_TINT_ALPHA_DARK);
+                buf.fill_rounded_rect(cx, cy, cw as u32, ch as u32, 12, sankasi_toolkit::solid::content(theme));
             }
         }
         // BL9663: clear stale truncation info; the list draw loop repopulates it.
@@ -8223,27 +8232,34 @@ mod bl5508_tests {
             "BL5508 VERIFY FAIL: 8 px gutter must show unmodified backdrop              ({:.1}% matched wallpaper, expected >90%)", ratio * 100.0);
     }
 
-    /// BL5508: card-glass §1.1 tint alpha constants are correct.
+    /// BL9812 (newer than BL5508/BL5602, defect/40-motion-window-open-settled "the
+    /// black list"): the dark list body is the SOLID Appearance token at full
+    /// opacity — the shipped draw path lays sankasi_toolkit::solid::content with no
+    /// wallpaper mix, and the ink model (glass_surface_over) returns the same token.
     #[test]
     fn bl5508_tint_alpha_constants_match_card_glass_spec() {
         let src = include_str!("view.rs");
-        let bl5508_start = src.find("// BL5508").expect("BL5508 comment must exist");
-        let bl5508_block = &src[bl5508_start..bl5508_start + 2600];
-        // BL5602 (newer than BL5508): the dark list card has its own darker tint (LIST_CARD_TINT_ALPHA_DARK 0.50 of card_tint_dark) so
-        // light filenames read at 4.5:1 over a bright wallpaper; the compositor's card material stays 0.42; the light card is 0.48.
-        assert!(bl5508_block.contains("LIST_CARD_TINT_ALPHA_DARK") && bl5508_block.contains("0.48"),
-            "BL5508/BL5602: dark tint is the darker token, light stays 0.48");
-        assert!(super::LIST_CARD_TINT_ALPHA_DARK > 0.42, "BL5602: the dark list card tint is darker than BL5508's 0.42");
+        let bl5315_start = src.find("BL5315 (defect/40-motion-window-open-settled").expect("BL5315/BL9812 list-body comment must exist");
+        let block = &src[bl5315_start..bl5315_start + 1400];
+        assert!(block.contains("fill_rounded_rect") && block.contains("solid::content"),
+            "BL5315/BL9812: the dark list body must be the opaque solid Appearance token fill");
+        assert!(!block.contains("blend_rounded"),
+            "BL5315/BL9812: no translucent wallpaper blend may remain on the list body");
+        let dark = Theme::dark();
+        assert_eq!(super::glass_surface_over(&dark, [200, 180, 160]), sankasi_toolkit::solid::DARK_CONTENT,
+            "BL9812: the ink model reads against the solid #1e1e1e token regardless of wallpaper");
+        assert_eq!(super::glass_surface_over(&dark, [20, 20, 20]), sankasi_toolkit::solid::DARK_CONTENT,
+            "BL9812: the ink model is wallpaper-independent in dark");
     }
 
-    /// BL5508: rim highlight uses text_primary × 0.08 α dark / 0.10 α light.
+    /// BL5508: the card keeps its 12 px rounded corner on the solid body.
     #[test]
     fn bl5508_rim_highlight_matches_card_glass_spec() {
         let src = include_str!("view.rs");
-        let bl5508_start = src.find("// BL5508").expect("BL5508 comment must exist");
-        let bl5508_block = &src[bl5508_start..bl5508_start + 2600];
-        assert!(bl5508_block.contains("0.08") && bl5508_block.contains("0.10"),
-            "BL5508: rim alpha must be 0.08 dark / 0.10 light per card-glass §1.1");
+        let bl5315_start = src.find("BL5315 (defect/40-motion-window-open-settled").expect("BL5315/BL9812 list-body comment must exist");
+        let block = &src[bl5315_start..bl5315_start + 1400];
+        assert!(block.contains(", 12,"),
+            "BL5508: the solid list body keeps the 12 px card radius per card-glass §1.1");
     }
 }
 

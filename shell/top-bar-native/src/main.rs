@@ -141,10 +141,14 @@ mod update_item;
 mod output;
 mod status_menu;
 mod popover_data;
+mod wifi_menu;
+mod battery_menu;
+mod sound_menu;
 mod app_menu;
 mod menu_bar;
 mod popup;
 mod privacy;
+mod geoclue;
 mod audio_devices;
 mod sni;
 mod sni_host;
@@ -459,13 +463,8 @@ fn main() -> Result<()> {
             state.dirty = true;
             for bar in state.outputs.values_mut() { bar.dirty = true; }
         }
-        // BL2569, BL2558: the network state the connectivity daemon publishes (no file: nothing to mark)
-        let net = sankasi_network::presence::NetworkStatus::read(&run).unwrap_or_default();
-        if net != state.net_status {
-            state.net_status = net;
-            state.dirty = true;
-            for bar in state.outputs.values_mut() { bar.dirty = true; }
-        }
+        // BL2569, BL2558: the network state the connectivity daemon publishes; BL9867: NetworkManager's own while there is none to believe
+        state.poll_net_status(&run);
         state.poll_airplane();
         let path = run.join("sankasi").join("capture-state");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -499,6 +498,7 @@ fn main() -> Result<()> {
                 state.system.audio_sinks = new_sinks;
                 state.popup_dirty = true;
                 state.dirty = true;
+                state.resize_popup_to_content(); // BL9859: one row per device
             }
         }
         calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(200))
@@ -586,7 +586,7 @@ fn main() -> Result<()> {
 
     // BL1832, BL2576: privacy indicators. PipeWire's registry is followed with `pw-dump -m` (its changes arrive as they happen, so the
     // indicator follows a stream's close in one frame); where that cannot run the registry is read every 250 ms as before. GeoClue's
-    // clients are read every 750 ms. Each reader wakes the event loop through a channel, which applies the change at once.
+    // signals are followed on the system bus (BL9864). Each reader wakes the event loop through a channel, which applies the change at once.
     let (privacy_tx, privacy_rx) = calloop::channel::channel::<privacy::Msg>();
     {
         let tx = privacy_tx.clone();
@@ -608,7 +608,7 @@ fn main() -> Result<()> {
                         std::thread::sleep(Duration::from_secs(1));
                     }
                     Err(_) => {
-                        let now = privacy::poll(&mut run, false);
+                        let now = privacy::poll(&mut run);
                         if last.as_ref() != Some(&now) {
                             last = Some(now.clone());
                             let _ = tx.send(privacy::Msg::Streams(now));
@@ -619,21 +619,8 @@ fn main() -> Result<()> {
             }
         }).ok();
     }
-    std::thread::Builder::new().name("privacy-location".into()).spawn(move || {
-        let mut run = privacy::Spawn;
-        let mut last: Option<Option<privacy::Use>> = None;
-        loop {
-            let now = privacy::poll_geoclue(&mut run);
-            if now.is_none() && last.is_none() && privacy::Run::run(&mut run, "busctl", &["--version"]).is_none() {
-                break; // no busctl: nothing to ask, ever
-            }
-            if last.as_ref() != Some(&now) {
-                last = Some(now.clone());
-                let _ = privacy_tx.send(privacy::Msg::Location(now));
-            }
-            std::thread::sleep(Duration::from_millis(750));
-        }
-    }).ok();
+    // BL9864: GeoClue's signals on the system bus, not a `busctl` every 750 ms
+    geoclue::spawn(move |u| { let _ = privacy_tx.send(privacy::Msg::Location(u)); });
     event_loop.handle().insert_source(privacy_rx, |event, _, state| {
         if let calloop::channel::Event::Msg(msg) = event {
             state.apply_privacy(msg);
@@ -974,6 +961,9 @@ mod bl9787_tests;
 #[cfg(test)]
 #[path = "bl9792_tests.rs"]
 mod bl9792_tests;
+#[cfg(test)]
+#[path = "bl9818_tests.rs"]
+mod bl9818_tests;
 #[cfg(test)]
 #[path = "bl5163_tests.rs"]
 mod bl5163_tests;

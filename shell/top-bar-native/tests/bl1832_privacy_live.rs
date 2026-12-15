@@ -1,5 +1,5 @@
 //! BL1832: the real native bar against a fake PipeWire registry (a `pw-dump` that prints a file the test edits), a fake
-//! `pw-cli` (Stop) and a fake GeoClue (`busctl`). Opening and closing a microphone stream makes its indicator appear within
+//! `pw-cli` (Stop) and a fake GeoClue on a private system bus (BL9864: `fake_geoclue.py`). Opening and closing a microphone stream makes its indicator appear within
 //! 500 ms, name the app, draw in the identity colour, list the app with Stop on click, and clear after the stream closes.
 use sankasi_compositor::{
     backend::Presented,
@@ -7,6 +7,7 @@ use sankasi_compositor::{
     state::{CompositorState, OutputConfig, ShellKind, ShellSurfaceId},
     wayland_socket::WaylandSocket,
 };
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::{
     process::{Child, Command, Stdio},
@@ -55,6 +56,11 @@ fn script(path: &std::path::Path, body: &str) {
 
 impl Live {
     fn new(scale: u32) -> Self {
+        Self::on_bus(scale, "unix:path=/nonexistent")
+    }
+
+    /// The bar with `system_bus` as its system bus.
+    fn on_bus(scale: u32, system_bus: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let runtime = root.path().join("run");
         std::fs::create_dir(&runtime).unwrap();
@@ -70,11 +76,6 @@ impl Live {
         // the fake registry: whatever the test wrote to `registry.json`; Stop (pw-cli destroy) closes every stream
         script(&bin.join("pw-dump"), "#!/bin/sh\nif [ \"$1\" = \"-m\" ]; then\n  # BL2576: `pw-dump -m` prints the registry, then every change: what went away as `info: null`, then the new objects\n  prev=\"\"; ids=\"\"\n  while :; do\n    cur=$(cat \"$FAKE_REGISTRY\" 2>/dev/null || echo '[]')\n    if [ \"$cur\" != \"$prev\" ]; then\n      for i in $ids; do echo \"[{\\\"id\\\": $i, \\\"info\\\": null}]\"; done\n      echo \"$cur\"\n      ids=$(echo \"$cur\" | grep -o '\"id\": *[0-9]*' | grep -o '[0-9]*')\n      prev=\"$cur\"\n    fi\n    sleep 0.02\n  done\nfi\ncat \"$FAKE_REGISTRY\" 2>/dev/null || echo '[]'\n");
         script(&bin.join("pw-cli"), "#!/bin/sh\necho \"$@\" >> \"$FAKE_PW_CALLS\"\necho '[]' > \"$FAKE_REGISTRY\"\n");
-        // the fake GeoClue: one active client when `geoclue.tree` exists
-        script(
-            &bin.join("busctl"),
-            "#!/bin/sh\n[ \"$1\" = \"--version\" ] && exit 0\n[ -f \"$FAKE_GEO\" ] || exit 1\ncase \"$*\" in\n  *NameHasOwner*) echo 'b true';;\n  *tree*) cat \"$FAKE_GEO\";;\n  *Active*) echo 'b true';;\n  *DesktopId*) echo 's \"org.gnome.Maps\"';;\n  *) exit 1;;\nesac\n",
-        );
         let output = OutputConfig { name: "BL1832".into(), physical_size: (1280 * scale, 720 * scale), scale: scale as f64, ..Default::default() };
         let state = CompositorState::new(output.clone());
         let mut socket = WaylandSocket::bind_with_output(&output).unwrap();
@@ -86,7 +87,7 @@ impl Live {
             .env("PATH", path)
             .env("FAKE_REGISTRY", root.path().join("registry.json"))
             .env("FAKE_PW_CALLS", root.path().join("pw-calls"))
-            .env("FAKE_GEO", root.path().join("geoclue.tree"))
+            .env("DBUS_SYSTEM_BUS_ADDRESS", system_bus)
             .env("SANKASI_PERMISSIONS_SOCKET", root.path().join("no-broker.sock"))
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(root.path().join("bar.log")).unwrap())
@@ -210,10 +211,21 @@ fn bl1832_a_microphone_stream_shows_its_indicator_within_500ms_names_the_app_lis
 
 #[test]
 fn bl1832_camera_and_location_get_their_own_indicators_in_order() {
-    let mut live = Live::new(1);
+    let mut daemon = Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address=1"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("dbus-daemon");
+    let mut addr = String::new();
+    BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut addr).unwrap();
+    let _daemon = Process(daemon);
+    let mut geo = Command::new("python3").args([concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_geoclue.py"), addr.trim()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut geo_in = geo.stdin.take().unwrap();
+    let mut geo_out = BufReader::new(geo.stdout.take().unwrap());
+    let _geo = Process(geo);
+    let mut ready = String::new();
+    geo_out.read_line(&mut ready).unwrap();
+    assert_eq!(ready.trim(), "ready", "the fake GeoClue is on the private bus (needs python3-dbus and python3-gi)");
+    let mut live = Live::on_bus(1, addr.trim());
     live.wait(|l| l.bar().is_some());
     live.registry(CAMERA);
-    std::fs::write(live.root.path().join("geoclue.tree"), "/org/freedesktop/GeoClue2\n  /org/freedesktop/GeoClue2/Client/1\n").unwrap();
+    writeln!(geo_in, "start 1 org.gnome.Maps").unwrap();
     live.wait(|l| l.privacy("Camera").is_some() && l.privacy("Location").is_some());
     let (cam, cx, _) = live.privacy("Camera").unwrap();
     let (loc, lx, _) = live.privacy("Location").unwrap();
@@ -223,6 +235,6 @@ fn bl1832_camera_and_location_get_their_own_indicators_in_order() {
     live.registry("[]");
     live.wait(|l| l.privacy("Camera").is_none());
     assert!(live.privacy("Location").is_some(), "location is a separate resource");
-    std::fs::remove_file(live.root.path().join("geoclue.tree")).unwrap();
+    writeln!(geo_in, "stop 1").unwrap();
     live.wait(|l| l.privacy("Location").is_none());
 }

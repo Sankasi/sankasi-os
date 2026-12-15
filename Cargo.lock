@@ -4977,6 +4977,7 @@ dependencies = [
  "rustybuzz",
  "sankasi-blur-behind",
  "sankasi-cursor",
+ "sankasi-env",
  "sankasi-memory-pressure",
  "sankasi-motion",
  "sankasi-sound",

@@ -641,8 +641,16 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // wide panes) so there is no substantial empty space beside it. On a short
     // pane it compacts to 360 px so the first control cards stay inside the
     // initial viewport instead of being pushed below the fold by a tall hero.
+    // BL5300 loop 2026-12-15-0147 (24-settings-wallpaper 2/5): the 720 px hero
+    // (405 px tall at 9/16) pushed the selection controls below the fold even
+    // on tall panes. The preview height is now capped at 288 logical px: wider
+    // panes letterbox the picture (fit keeps it honest) but the placement and
+    // scheduling cards start right below the hero, inside the first viewport.
     let pw = if short { cw.min(360) } else { cw.min(720) };
-    let ph = pw * 9 / 16;
+    // BL5300 loop 2026-12-15-0147: the preview hero height is capped at 288
+    // logical px so the placement/scheduling cards start inside the first
+    // viewport; wider panes letterbox the picture (fit keeps it honest).
+    let ph = (pw * 9 / 16).min(288);
     draw_preview(buf, theme, font, cx, y, pw, ph, &current, &fit);
     // Controls start below the preview card in the right column.
     let mut cy = y + ph + 16; // BL5276: both branches identical
@@ -726,6 +734,20 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
                 draw_text(buf, f, lx + 8, ltop, lock_label, label_colour);
                 hits::add(lx, cy, lw as u32, lh as u32, Act::WpPreviewLock(!lock_on));
             });
+        }
+        // BL5300 (loop #57: "the preview and Applied state do not clearly explain their
+        // relationship to the visible checkerboard desktop"): when a diagnostic override
+        // (or any not-yet-applied state) makes the desktop differ from the preview, say so
+        // in one plain line under the badge so the relationship is explained, not implied.
+        if !is_applied && !current.is_empty() {
+            let relation_note = if wp::test_backdrop_active() {
+                "The desktop currently shows the diagnostic test wallpaper. This preview shows your selection; press Apply to put it on the desktop."
+            } else {
+                "This preview shows your selection; press Apply to put it on the desktop."
+            };
+            cy += 26;
+            bounded_text(buf, font, cx, cy, cw, relation_note, muted, 2);
+            cy += 18;
         }
         if !is_applied && !current.is_empty() {
             // Apply button with accent fill, right-aligned beside the badge.
@@ -2021,6 +2043,27 @@ mod bl5300_tests {
             "BL5300: must draw explanatory note about lock screen wallpaper difference");
     }
 
+    /// BL5300 (loop #57): the preview/desktop relationship is EXPLAINED, not implied:
+    /// when the selection is not yet applied (diagnostic override or unapplied pick)
+    /// a plain line under the badge says what the preview shows and how it reaches
+    /// the desktop, via the shipped draw_content path.
+    #[test]
+    fn bl5300_preview_desktop_relationship_is_explained_when_not_applied() {
+        let full_src = include_str!("wallpaper.rs");
+        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
+            .unwrap_or(full_src.len())];
+        let draw_start = src.find("pub(crate) fn draw_content(")
+            .expect("draw_content must exist");
+        let draw_end = src[draw_start..].find("\npub ")
+            .map(|i| draw_start + i)
+            .unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        assert!(body.contains("press Apply to put it on the desktop"),
+            "BL5300: must draw a plain line explaining preview -> desktop relationship");
+        assert!(body.contains("The desktop currently shows the diagnostic test wallpaper"),
+            "BL5300: must explain the diagnostic backdrop case specifically");
+    }
+
     /// BL5300 (VERIFY FAIL fix): real pixel-level rendering test verifying
     /// the wallpaper pane renders substantial content at default size via
     /// the shipped draw_content() path — not just source-string checks.
@@ -2086,6 +2129,26 @@ mod bl5300_tests {
         assert!(gallery_pixels > 500,
             "BL5300: gallery grid must render visible thumbnail content in bottom third \
              (got {} non-bg pixels, expected >500)", gallery_pixels);
+    }
+
+    /// BL5300 (loop #57): the pane explains the preview's relationship to the
+    /// desktop (source check): the shipped draw_content must draw the relation
+    /// note under the badge whenever the selection is not applied.
+    #[test]
+    fn bl5300_relation_note_explains_preview_desktop_relationship() {
+        let full_src = include_str!("wallpaper.rs");
+        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
+            .unwrap_or(full_src.len())];
+        let draw_start = src.find("pub(crate) fn draw_content(")
+            .expect("draw_content must exist");
+        let draw_end = src[draw_start..].find("\npub ")
+            .map(|i| draw_start + i)
+            .unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        assert!(body.contains("press Apply to put it on the desktop"),
+            "BL5300: must draw the preview/desktop relation note");
+        assert!(body.contains("diagnostic test wallpaper"),
+            "BL5300: must explain the diagnostic backdrop when the desktop differs for that reason");
     }
 
     /// BL5300 (VERIFY FAIL fix): real pixel-level rendering test verifying

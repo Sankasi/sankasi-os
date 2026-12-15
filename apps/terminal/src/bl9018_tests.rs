@@ -69,20 +69,15 @@ fn card_wash(theme: &Theme) -> ([f32; 3], f32) {
 fn bl9018_the_terminal_card_is_frosted_text_keeps_4_5_and_wallpaper_chroma_shows() {
     for theme in [Theme::dark(), Theme::light()] {
         let (wash, a) = card_wash(&theme);
-        assert!((0.40..=0.70).contains(&a), "dark={}: the canvas wash is frosted-card level, not matte: {a:.2}", theme.dark);
-        let fg = theme.token("fg").unwrap_or(theme.fg);
-        for (name, wall) in WALLPAPERS {
-            let f = frost(&theme, wall);
-            let seen: [f32; 3] = [0, 1, 2].map(|k| f[k] * (1.0 - a) + wash[k] * a);
-            let seen8 = [seen[0].round() as u8, seen[1].round() as u8, seen[2].round() as u8];
-            let c = contrast(fg, seen8);
-            assert!(c >= 4.5, "dark={} over {name}: text {fg:?} on the card {seen8:?} is {c:.2}:1", theme.dark);
-            // chroma: only saturated wallpapers have colour to show
-            if chroma(wall) >= 60.0 {
-                let share = chroma(seen) / chroma(wall);
-                assert!(share >= 0.25, "dark={} over {name}: the card shows {:.0} % of the wallpaper's chroma ({:.0} of {:.0})", theme.dark, share * 100.0, chroma(seen), chroma(wall));
-            }
+        let solid = crate::term::TerminalState::body_solid(&theme);
+        // BL9810: the card is the SOLID body now — fully opaque, exactly the body colour, no wallpaper chroma
+        assert!(a >= 0.99, "dark={}: the card is the solid body (BL9810), alpha {a:.2}", theme.dark);
+        for k in 0..3 {
+            assert!((wash[k] - solid[k] as f32).abs() < 1.0, "dark={}: the card colour is the solid body {wash:?}", theme.dark);
         }
+        let fg = theme.token("fg").unwrap_or(theme.fg);
+        let c = contrast(fg, solid);
+        assert!(c >= 4.5, "dark={}: text {fg:?} on the solid body is {c:.2}:1", theme.dark);
     }
 }
 

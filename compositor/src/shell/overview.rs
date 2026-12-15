@@ -1023,9 +1023,17 @@ pub fn pieces(state: &CompositorState, w: u32, h: u32, s: u32) -> Vec<Piece> {
 pub fn scrim(state: &CompositorState) -> Option<[u8; 4]> {
     let ov = state.overview.as_ref()?;
     let pz = pose(state, ov);
-    let surface = hex(&state.active_theme.colours.surface, [24, 26, 32]);
-    let a = 0.62 * pz.alpha;
-    Some([(surface[0] as f32 * a) as u8, (surface[1] as f32 * a) as u8, (surface[2] as f32 * a) as u8, (a * 255.0) as u8])
+    // BL9836 (design-gap/mission-control-composition): the flat scrim must retain
+    // desktop context, not replace it with a dark field. The old fill used the
+    // theme's surface token [24,26,32] at 0.62 alpha — near-black over any
+    // wallpaper. It now uses the same neutral tint family as the glass scrim
+    // (scrim_glass's [128,128,136] dark / [180,180,188] light) at a lighter
+    // alpha, so the desktop picture stays readable behind the overview in
+    // whichever mode draws the flat path.
+    let dark = state.active_theme.variant == "dark";
+    let tint = if dark { [128u8, 128, 136] } else { [180, 180, 188] };
+    let a = 0.38 * pz.alpha;
+    Some([(tint[0] as f32 * a) as u8, (tint[1] as f32 * a) as u8, (tint[2] as f32 * a) as u8, (a * 255.0) as u8])
 }
 
 thread_local! {
@@ -1359,39 +1367,11 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
                     blit_scaled_clipped(pixels, w, h, &cp, content, 2.0 * sf, opacity, clip);
                 }
             }
-            // BL9372 (astra49/overview-workspace-labels): workspace name rendered
-            // on glass capsule using material.popover tint 0.25/0.30, radius =
-            // height/2 (pill shape), 1 px rim white × 0.45 dark / 0.50 light,
-            // text_primary semibold 11 px. Replaces BL4080 numbered label band.
-            {
-                let (ws_name, _muted) = strip_caption(state, i);
-                let label_text = if ws_name.is_empty() { format!("{}", i + 1) } else { ws_name };
-                let label_px = 11.0 * sf;
-                let label_ascent = { use ab_glyph::{Font, ScaleFont}; font.as_scaled(label_px).ascent() };
-                let label_descent = { use ab_glyph::{Font, ScaleFont}; font.as_scaled(label_px).descent() };
-                let capsule_h = ((label_ascent + label_descent + 6.0 * sf) as u32).max(1);
-                let capsule_w = ((label_text.len() as f32 * label_px * 0.65 + 12.0 * sf) as u32).max(capsule_h);
-                let capsule_r = capsule_h as f32 / 2.0; // pill: radius = height/2
-                let capsule = Rect {
-                    x: r.x + 4 * s as i32,
-                    y: r.y + 4 * s as i32,
-                    width: capsule_w.min(r.width.saturating_sub(8 * s)),
-                    height: capsule_h.min(r.height.saturating_sub(8 * s)),
-                };
-                // Glass fill: material.popover tint 0.25 dark / 0.30 light
-                let pop_tint = super::glass::material_mode_num("popover", "tint_alpha", dark)
-                    .unwrap_or(if dark { 0.25 } else { 0.30 });
-                let tint_colour = hex(&colours.surface, if dark { [30, 35, 45] } else { [220, 225, 235] });
-                fill_rr(pixels, w, h, capsule, capsule_r, tint_colour, a8(pop_tint * 255.0 * pose.alpha));
-                // 1 px rim: white × 0.45 dark / 0.50 light per BL9372 spec
-                let rim_alpha = if dark { 0.45 } else { 0.50 };
-                stroke_rr(pixels, w, h, capsule, capsule_r, 1.0 * sf, [255, 255, 255], a8(rim_alpha * 255.0 * pose.alpha));
-                // Label: text_primary semibold 11 px, centred vertically in capsule
-                let text_w = text_width(&label_text, label_px);
-                let tx = (capsule.x as f32 + (capsule.width as f32 - text_w) / 2.0).max(0.0) as u32;
-                let ty = (capsule.y as f32 + (capsule.height as f32 - label_ascent - label_descent) / 2.0 + label_ascent).max(0.0) as u32;
-                draw_aa_text(pixels, w, h, tx, ty, &label_text, [on[0], on[1], on[2], a8(255.0 * pose.alpha)], &font, label_px);
-            }
+            // BL9372 (astra49/overview-workspace-labels): workspace name capsule.
+            // BL9836 (design-gap/mission-control-composition): the tile already
+            // carries its caption at the bottom edge (BL2493), so the old
+            // top-left glass capsule repeated the label twice per Space. One
+            // clear label per Space: only the bottom caption is drawn.
             // BL9470 (astra54/overview-workspace-circle-artifact): selected workspace
             // uses a 2 px inset white perimeter ring instead of the BL9069 solid
             // white disc that obscured thumbnail content. Ring follows the 6 px
@@ -4054,15 +4034,19 @@ mod screen_owner_overview_capsule_tests {
 
 mod screen_owner_overview_flat_scrim_tests {
     #[test]
-    fn overview_flat_scrim_alpha_is_045_not_062() {
+    fn overview_flat_scrim_alpha_is_038_not_062() {
         let src = include_str!("overview.rs");
-        let flat_section = src.split("Screen-owner fix: reduce flat scrim alpha")
-            .nth(1).expect("flat scrim fix must exist");
-        let flat_body = flat_section.split("} else {").next().unwrap_or(flat_section);
-        assert!(flat_body.contains("let a = 0.45 * pose.alpha;"),
-            "Flat scrim alpha must be 0.45 to avoid opaque charcoal matte");
-        assert!(!flat_body.contains("let a = 0.62 * pose.alpha;"),
-            "Old 0.62 alpha must be replaced with 0.45");
+        // BL9836: anchor on the shipped scrim() body, not a fragile text split —
+        // the comment string also appears in this test module's own source.
+        let spos = src.find("pub fn scrim(state").expect("scrim() must exist");
+        let flat_body = &src[spos..spos + 900];
+        // BL9836: the flat scrim keeps desktop context — neutral tint, light alpha.
+        assert!(flat_body.contains("let a = 0.38 * pz.alpha;"),
+            "Flat scrim alpha must be 0.38 to retain desktop context, not a dark field");
+        assert!(!flat_body.contains("0.62 *"),
+            "Old 0.62 alpha must be replaced with 0.38");
+        assert!(flat_body.contains("[128u8, 128, 136]"),
+            "Dark flat scrim must use the neutral tint family, not the near-black surface token");
     }
 }
 

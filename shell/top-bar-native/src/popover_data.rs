@@ -1528,6 +1528,8 @@ pub struct PopupContent {
     pub app_hidden: usize,
     /// BL1832: apps listed by the privacy popover.
     pub privacy_rows: usize,
+    /// BL9829: rows of the open app island window menu (windows + Show All Windows), 0 when closed.
+    pub app_windows: usize,
     /// BL2965: the app menu's surface size when the focused app published a model (None: the fixed three-row popup).
     pub app_menu_size: Option<(f32, f32)>,
     /// BL4956: the OTHER signed-in accounts listed in the user menu (sizes the popover, draws their rows).
@@ -1707,6 +1709,9 @@ pub fn wifi_display_rows(networks: &[(String, u8, String, bool)]) -> Vec<WifiDis
     let mut rows: Vec<WifiDisplayRow> = Vec::new();
     for (ssid, signal, security, in_use) in networks {
         if let Some(row) = rows.iter_mut().find(|r| r.ssid == *ssid) {
+            // BL9858: the group is joined when any of its access points is (PC5 listed the joined BSSID second, so the joined
+            // network lost its checkmark and the layout lost its no-internet row while the surface size kept it)
+            row.connected |= *in_use;
             if *signal > row.signal {
                 row.signal = *signal;
             }
@@ -2209,18 +2214,17 @@ pub fn calendar_link(c: &PopupContent) -> Row {
 pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) {
     match kind {
         PopupKind::WifiMenu => {
+            // BL9858: the Tahoe Wi-Fi menu's own layout (wifi_menu.rs), the one the painter and the clicks use
             let st = wifi_state(c.wifi_adapter, c.wifi_on, wired, c.wifi_networks);
-            // BL5407 fix: popup sizing must use wifi_capsule_offset() so the
-            // computed height matches the painting path exactly (PAD + TOGGLE_ROW_H
-            // + capsule_h + diag_gap + SECTION_GAP). Construct a synthetic
-            // NetworkStatus reflecting whether any stage is failing.
-            use sankasi_network::presence::{NetworkStatus, Presence};
-            let net_status = NetworkStatus {
-                presence: if c.wifi_recovery || c.wifi_subtitle { Presence::NoInternet } else { Presence::Online },
-                ..Default::default()
+            let list = st == WifiState::List;
+            let input = crate::wifi_menu::Input {
+                st,
+                known: if list { c.wifi_connected } else { 0 },
+                other: if list { c.wifi_networks - c.wifi_connected } else { 0 },
+                no_internet: c.wifi_recovery && list,
+                ethernet: wired || !c.wifi_adapter,
             };
-            let cap_off = wifi_capsule_offset_for(&net_status, wired, c.wifi_adapter);
-            (wifi_width(st), wifi_layout_recovery(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle, c.wifi_recovery, cap_off).height)
+            (crate::wifi_menu::W, crate::wifi_menu::layout(input).height)
         }
         PopupKind::Launcher => match c.launcher_search_list_h {
             // BL4950: searching is the compact capsule — narrower than the 584 px grid panel, it grows
@@ -2233,7 +2237,7 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
             // BL9855: the power row under the grid
             None => (kind.width(), (crate::launcher_grid::content_height(c.launcher_items, c.launcher_recents, kind.height() as f32) + crate::launcher_grid::POWER_ROW_H) as u32),
         },
-        PopupKind::VolumeMenu => (kind.width(), volume_height(c)),
+        PopupKind::VolumeMenu => (crate::sound_menu::W, crate::sound_menu::layout(c.sinks).height), // BL9859
         PopupKind::UserMenu => (kind.width(), user_height_with(c.user_other)),
         PopupKind::Notifications => (kind.width(), c.today_height.unwrap_or_else(|| notif_scroll_layout_x(&c.notif_apps, c.notif_cap.unwrap_or(NOTIF_MAX_H), 0.0, Some(&c.notif_expanded)).height.ceil() as u32)),
         PopupKind::Calendar => (kind.width(), calendar_height(c)),
@@ -2241,16 +2245,14 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
         PopupKind::TrayOverflow => (kind.width(), crate::sni::overflow_height(c.tray_hidden).ceil() as u32),
         PopupKind::AppOverflow => (kind.width(), crate::sni::overflow_height(c.app_hidden.min(crate::sni::APP_OVERFLOW_VISIBLE_ROWS)).ceil() as u32),
         PopupKind::PrivacyMenu => (kind.width(), crate::sni::overflow_height(c.privacy_rows).ceil() as u32),
+        PopupKind::AppWindows => (kind.width(), crate::sni::overflow_height(c.app_windows).ceil() as u32),
         PopupKind::AppMenu => match c.app_menu_size {
             Some((w, h)) => (w.ceil() as u32, h.ceil() as u32),
             None => (kind.width(), kind.height()),
         },
         PopupKind::ControlCentre => (kind.width(), crate::control_center::layout_with(c.mpris, c.cc_detail_rows).height as u32),
-        PopupKind::BatteryMenu => {
-            let l = power_layout(c.battery, c.battery_time);
-            // BL4398: height ends at the settings footer, not session actions.
-            (kind.width(), (l.settings_footer.top + l.settings_footer.h + PAD).ceil() as u32)
-        }
+        // BL9860: the Tahoe battery menu's own layout (battery_menu.rs), the one the painter and the presses use
+        PopupKind::BatteryMenu => (crate::battery_menu::W, crate::battery_menu::layout(0).height),
         _ => (kind.width(), kind.height()),
     }
 }
@@ -2719,10 +2721,12 @@ mod tests {
     #[test]
     fn a12_power_popover_is_sized_to_its_rows() {
         let h = |b, t| popup_size(PopupKind::BatteryMenu, false, &PopupContent { battery: b, battery_time: t, ..Default::default() }).1;
-        assert!(h(false, false) < h(true, false) && h(true, false) < h(true, true));
+        // BL9860: the Tahoe battery menu keeps its rows with or without a battery (the top line says "Power adapter · No
+        // battery"; the energy modes stay), so it is one height: its layout's
+        let lay = crate::battery_menu::layout(0);
+        assert!(h(false, false) == lay.height && h(true, false) == lay.height && h(true, true) == lay.height);
         assert!(h(true, true) <= PopupKind::BatteryMenu.height(), "never above the fixed height");
-        let l = power_layout(true, true);
-        assert!(l.settings_footer.top + l.settings_footer.h + PAD <= h(true, true) as f32 + 0.5);
+        assert!(lay.footer.top + lay.footer.h <= h(true, true) as f32);
     }
 
     /// BL4398: session actions live only in the user menu; the power menu holds power profiles and a settings footer.
@@ -3634,13 +3638,14 @@ mod bl4384_tests {
             !src.contains("sankasi-network-diagnostics"),
             "BL5162: state.rs must NOT spawn nonexistent sankasi-network-diagnostics"
         );
-        // The diagnostics handler must use open_settings with --network.
-        let diag_section = src.find("popup click Wi-Fi run diagnostics")
-            .expect("BL5162: diagnostics log message must exist in state.rs");
-        let after = &src[diag_section..diag_section + 200];
+        // BL9858: Tahoe's menu has no Run diagnostics row; its Wi-Fi Settings… footer opens Network settings (where Check
+        // connection runs the diagnostics) with open_settings("--network").
+        let diag_section = src.find("popup click Wi-Fi Settings")
+            .expect("BL9858: the footer's log message must exist in state.rs");
+        let after = &src[diag_section..diag_section + 120];
         assert!(
             after.contains("open_settings") && after.contains("--network"),
-            "BL5162: diagnostics handler must call open_settings(\"--network\")"
+            "BL5162: the footer must call open_settings(\"--network\")"
         );
     }
 

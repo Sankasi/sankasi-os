@@ -713,16 +713,23 @@ fn parse_wpctl_volume(text: &str) -> Option<(u8, bool)> {
     Some((volume, muted))
 }
 
-/// BL9778: set by the `pw-dump -m` reader on every PipeWire change; `PW_MONITOR` while that reader runs.
+/// BL9778: set by the `pw-dump -m` reader on a PipeWire change that can change the volume (BL9862); `PW_MONITOR` while that reader runs.
 pub static PW_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 pub static PW_MONITOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// BL9778: whether the bar reads the volume again now. On a PipeWire change at once; otherwise a fallback every 30 s
-/// while the monitor runs, every 2 s without it. (PC5: the 100 ms tray timer ran `wpctl get-volume` 10 times a second,
-/// each one a new PipeWire and D-Bus client.)
-pub fn volume_reread_due(changed: bool, monitor: bool, since_last: Option<std::time::Duration>) -> bool {
-    let every = std::time::Duration::from_secs(if monitor { 30 } else { 2 });
-    changed || since_last.is_none_or(|d| d >= every)
+/// BL9778: whether the bar reads the volume again now (`last`: how long ago it was read, and whether that worked). On a PipeWire
+/// change at once. While the monitor runs nothing else reads it (BL9862: events, no polling), except that a read that failed is
+/// tried again after 30 s. Without the monitor, every 2 s. (PC5: the 100 ms tray timer ran `wpctl get-volume` 10 times a
+/// second, each one a new PipeWire and D-Bus client.)
+pub fn volume_reread_due(changed: bool, monitor: bool, last: Option<(std::time::Duration, bool)>) -> bool {
+    use std::time::Duration;
+    let Some((since, worked)) = last else { return true };
+    changed
+        || match (monitor, worked) {
+            (true, true) => false,
+            (true, false) => since >= Duration::from_secs(30),
+            (false, _) => since >= Duration::from_secs(2),
+        }
 }
 
 /// The default sink's volume and mute as the bar shows them, read now (None without wpctl / PipeWire).
@@ -1008,6 +1015,10 @@ pub struct AudioSink {
 
 /// BL560: Parse available audio output sinks from `wpctl status`.
 /// Returns a Vec of AudioSink for each entry under "Audio > Sinks".
+/// BL9833: the parsing is `sankasi_audio_state::parse_wpctl_sinks`, the one
+/// device-state read shared with Settings > Sound, so the shell and Settings
+/// cannot disagree about which outputs exist (the tree-format parser here
+/// previously missed flat-format output and diverged from Settings' parse).
 pub fn read_wpctl_sinks() -> Vec<AudioSink> {
     #[cfg(test)]
     {
@@ -1020,48 +1031,10 @@ pub fn read_wpctl_sinks() -> Vec<AudioSink> {
             _ => return Vec::new(),
         };
         let text = String::from_utf8_lossy(&output.stdout);
-        let mut sinks = Vec::new();
-        let mut in_audio_sinks = false;
-        for line in text.lines() {
-            let trimmed = line.trim();
-            // Enter the Audio > Sinks section (first occurrence only).
-            if trimmed == "├─ Sinks:" && !in_audio_sinks {
-                in_audio_sinks = true;
-                continue;
-            }
-            // Exit on next sibling section (Streams, Sources, etc.).
-            if in_audio_sinks
-                && (trimmed.starts_with("├─") || trimmed.starts_with("└─"))
-                && !trimmed.contains("Sinks:")
-            {
-                break;
-            }
-            if in_audio_sinks {
-                // Sink lines: "* 42. Built-in Audio Analog Stereo [vol: 0.75]" or "  43. HDMI Output"
-                // Leading "*" marks the default sink.
-                let is_default = trimmed.starts_with('*');
-                let clean = trimmed.trim_start_matches('*').trim();
-                if let Some((id_part, rest)) = clean.split_once('.') {
-                    let id = id_part.trim().to_string();
-                    if id.parse::<u32>().is_err() {
-                        continue;
-                    }
-                    let name = if let Some(bracket) = rest.find('[') {
-                        rest[..bracket].trim().to_string()
-                    } else {
-                        rest.trim().to_string()
-                    };
-                    if !id.is_empty() && !name.is_empty() {
-                        sinks.push(AudioSink {
-                            id,
-                            name,
-                            is_default,
-                            ..Default::default()
-                        });
-                    }
-                }
-            }
-        }
+        let mut sinks = sankasi_audio_state::parse_wpctl_sinks(&text)
+            .into_iter()
+            .map(|s| AudioSink { id: s.id, name: s.name, is_default: s.is_default, ..Default::default() })
+            .collect::<Vec<_>>();
         if !sinks.is_empty() {
             if let Some(dump) = crate::privacy::Run::run(&mut crate::privacy::Spawn, "pw-dump", &[]) {
                 crate::audio_devices::enrich(&mut sinks, &dump);
@@ -1597,6 +1570,39 @@ pub fn spawn_host_status_worker(slot: std::sync::Arc<std::sync::Mutex<Option<Hos
     });
 }
 
+/// BL9868: whether a NetworkManager or UPower signal can change what the bar shows. A Wi-Fi scan tells of every access point of the
+/// neighbourhood that came, went or changed its strength (PC5: 124 signals in 15 idle seconds), and each reading is six `nmcli`. The
+/// strength of the network in use is read every 30 s; a connection, a radio, a device or the power source still reads at once.
+pub(crate) fn host_signal_matters(msg: &zbus::Message) -> bool {
+    use std::collections::HashMap;
+    use zbus::zvariant::{ObjectPath, Value};
+    const AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
+    const AP_PATHS: &str = "/org/freedesktop/NetworkManager/AccessPoint/";
+    let header = msg.header();
+    let body = msg.body();
+    match (header.interface().map(|i| i.as_str()), header.member().map(|m| m.as_str())) {
+        (Some("org.freedesktop.NetworkManager.Device.Wireless"), Some("AccessPointAdded" | "AccessPointRemoved")) => false,
+        (Some("org.freedesktop.DBus.ObjectManager"), Some("InterfacesAdded")) => {
+            !body.deserialize::<(ObjectPath, HashMap<&str, HashMap<&str, Value>>)>().is_ok_and(|(p, _)| p.starts_with(AP_PATHS))
+        }
+        (Some("org.freedesktop.DBus.ObjectManager"), Some("InterfacesRemoved")) => {
+            !body.deserialize::<(ObjectPath, Vec<&str>)>().is_ok_and(|(p, _)| p.starts_with(AP_PATHS))
+        }
+        (Some("org.freedesktop.DBus.Properties"), Some("PropertiesChanged")) => {
+            let Ok((of, changed, gone)) = body.deserialize::<(&str, HashMap<&str, Value>, Vec<&str>)>() else { return true };
+            // what the bar never shows; a change of nothing else is no news
+            let quiet: &[&str] = match of {
+                AP => return false,
+                "org.freedesktop.NetworkManager.Device.Wireless" => &["AccessPoints", "LastScan", "Bitrate"],
+                "org.freedesktop.UPower.Device" => &["UpdateTime", "Voltage"],
+                _ => return true,
+            };
+            !changed.keys().chain(gone.iter()).all(|k| quiet.contains(k))
+        }
+        _ => true,
+    }
+}
+
 /// BL9778: listen on the system bus for NetworkManager's and UPower's signals and ask the worker to read when one comes.
 fn spawn_host_watch() {
     #[cfg(test)]
@@ -1620,8 +1626,10 @@ fn spawn_host_watch() {
             let mut all = futures_util::stream::select_all(streams);
             HOST_WATCH_LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
             log::info!("BL9778: host status follows NetworkManager and UPower signals (30 s fallback poll)");
-            while all.next().await.is_some() {
-                crate::resume::request_refresh();
+            while let Some(msg) = all.next().await {
+                if msg.is_ok_and(|m| host_signal_matters(&m)) {
+                    crate::resume::request_refresh();
+                }
             }
             HOST_WATCH_LIVE.store(false, std::sync::atomic::Ordering::Relaxed);
         });
@@ -1700,7 +1708,8 @@ fn read_nmcli_status_with(nmcli: &std::path::Path) -> Option<(bool, String, bool
     let mut wifi_signal: u8 = 0;
     if !ssid.is_empty() {
         if let Ok(wifi_output) = Command::new(nmcli).env("LC_ALL", "C")
-            .args(["-t", "-f", "SSID,SIGNAL,IN-USE", "device", "wifi", "list"])
+            // BL9868: without a scan of its own: nmcli starts one when the last is 30 s old, as long as the bar's fallback wait
+            .args(["-t", "-f", "SSID,SIGNAL,IN-USE", "device", "wifi", "list", "--rescan", "no"])
             .output()
         {
             if wifi_output.status.success() {
@@ -1824,6 +1833,25 @@ fn read_wifi_adapter_with(nmcli: &std::path::Path) -> bool {
 
 /// List available Wi-Fi networks via nmcli.
 /// Returns Vec of (ssid, signal_strength, security, is_connected).
+/// BL9858: the names of the saved Wi-Fi connections (NetworkManager's 802-11-wireless profiles): in range, the Wi-Fi menu lists
+/// them under Known Networks.
+pub fn saved_wifi_ssids() -> Vec<String> {
+    #[cfg(test)] { Vec::new() }
+    #[cfg(not(test))] {
+        let Ok(o) = Command::new("nmcli").env("LC_ALL", "C").args(["-t", "-f", "NAME,TYPE", "connection", "show"]).output() else { return Vec::new() };
+        parse_saved_wifi(&String::from_utf8_lossy(&o.stdout))
+    }
+}
+
+pub(crate) fn parse_saved_wifi(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let f = nmcli_fields(l);
+            (f.len() >= 2 && f[1] == "802-11-wireless" && !f[0].is_empty()).then(|| f[0].to_string())
+        })
+        .collect()
+}
+
 pub fn list_wifi_networks() -> Vec<(String, u8, String, bool)> {
     #[cfg(test)] { Vec::new() }
     #[cfg(not(test))] { list_wifi_networks_with(std::path::Path::new("nmcli")) }

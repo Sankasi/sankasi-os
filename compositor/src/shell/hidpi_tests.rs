@@ -1519,3 +1519,34 @@ fn bl3508_a_press_on_a_secondary_monitor_in_greeter_mode_is_consumed_and_the_foc
     assert_eq!(r, Some(WindowId(1)), "the press goes nowhere and the focus is returned as it was");
     assert_eq!(state.focused_window, Some(WindowId(1)));
 }
+
+/// BL9820 (design-gap/wallpaper-transition-corruption): a relayout that changes a surface's
+/// geometry must also mark its texture dirty. The old texture was rendered for the previous
+/// size; without the flag it is kept and blit_rgba_scaled stretches it over the new geometry —
+/// the stretched horizontal colour bands mid-transition in 37-motion-mid-transition-settled.png.
+#[test]
+fn bl9820_relayout_marks_changed_geometry_texture_dirty() {
+    let mut state = CompositorState::new(output((1920, 1080), 1.0));
+    add_shell_surface(
+        &mut state,
+        ShellSurfaceId(1),
+        ShellKind::Wallpaper,
+        Rect { x: 0, y: 0, width: 1920, height: 1080 },
+        0,
+    );
+    // a rendered texture exists (not dirty) for the old size
+    state.shell_surfaces.get_mut(&ShellSurfaceId(1)).unwrap().texture_dirty = false;
+
+    // the mode/scale changes: the logical output shrinks, the wallpaper's geometry follows
+    state.output.scale = 2.0;
+    relayout_shell_surfaces(&mut state);
+
+    let ss = state.shell_surfaces.get_mut(&ShellSurfaceId(1)).unwrap();
+    assert_eq!((ss.geometry.width, ss.geometry.height), (960, 540), "relayout followed the new logical size");
+    assert!(ss.texture_dirty, "BL9820: the changed geometry must re-render the texture; the old one would be stretched over the new rect");
+
+    // an unchanged surface is not re-rendered: the flag only follows a real change
+    ss.texture_dirty = false;
+    relayout_shell_surfaces(&mut state);
+    assert!(!state.shell_surfaces[&ShellSurfaceId(1)].texture_dirty, "BL9820: geometry unchanged, no re-render");
+}

@@ -1157,10 +1157,16 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     /// The shadow's alpha under a glyph (compositor glass.rs TEXT_SHADOW_ALPHA).
     pub const TEXT_SHADOW_ALPHA: f32 = 0.38;
 
-    /// BL9036: the ink a cell is drawn in on the glass card: `fg` itself when it holds 4.5:1 (shadow included) over the worst card behind it, else
-    /// `fg` moved toward white (dark look) or black (light look) just far enough; so no ANSI colour (the green prompt was 3.2:1) is faint on the glass.
+    /// BL9810 (owner/terminal-black-typing): the body is now SOLID — black in dark, white in light — so the worst backdrop behind any
+    /// glyph is exactly that solid colour (plus the text shadow's own tone).
+    pub(crate) fn body_solid(theme: &Theme) -> [u8; 3] {
+        if theme.dark { [0u8, 0, 0] } else { [255u8, 255, 255] }
+    }
+
+    /// BL9036/BL9810: the ink a cell is drawn in on the solid body: `fg` itself when it holds 4.5:1 (shadow included) over the body, else
+    /// `fg` moved toward white (dark look) or black (light look) just far enough; so no ANSI colour (the green prompt was 3.2:1) is faint.
     pub fn glass_ink(theme: &Theme, fg: [u8; 3]) -> [u8; 3] {
-        let bg = Self::glass_card_worst(theme, crate::BACKING_TERMINAL_CANVAS, 0.07);
+        let bg = Self::body_solid(theme);
         // BL9765 (pc5audit/terminal-text-contrast): lift toward whichever extreme
         // (white or black) actually contrasts with the worst card behind the cell,
         // not always white in the dark look — over a bright saturated wallpaper patch
@@ -1752,8 +1758,8 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     /// and the prompt keep contrast across the window on any wallpaper/theme.
     pub(crate) fn readable_default_fg(theme: &Theme) -> Rgb {
         let fg = theme.token("fg").unwrap_or(theme.fg);
-        let wash = sankasi_toolkit::window_focus::glass_tint(theme, crate::BACKING_TERMINAL_CANVAS)
-            .unwrap_or_else(|| theme.token("bg").unwrap_or(theme.bg));
+        // BL9810: the body is solid now, so contrast is judged on the solid body colour.
+        let wash = Self::body_solid(theme);
         if sankasi_ui::theme::contrast(fg, wash) >= 4.5 {
             return fg;
         }
@@ -2097,7 +2103,8 @@ impl Perform for TerminalState {
         }
         // TM4/TM10: OSC 133 — shell integration: command start and exit status.
         if params.first().copied() == Some(&b"133"[..]) {
-            crate::debug::log(format!("osc133 {:?}", params.iter().skip(1).map(|p| String::from_utf8_lossy(p).into_owned()).collect::<Vec<_>>()));
+            // the mark only (A, B, C, D): what follows it may be the command line
+            crate::debug::log(format!("osc133 {:?}", params.get(1).and_then(|p| p.first()).map(|c| *c as char)));
         }
         // BL2320: OSC 133 A — prompt mark. Record the current absolute line
         // (scrollback length + cursor row) so scroll-to-prompt can find it.

@@ -3072,6 +3072,23 @@ pub fn end_move(state: &mut CompositorState, id: WindowId) -> Result<()> {
     Ok(())
 }
 
+/// BL9837 (design-gap/snap-preview-contract): Escape during a title-bar drag
+/// cancels the move cleanly — the window's pre-drag geometry is restored from
+/// `drag_window_origin`, the snap preview is cleared (with its fade, so the
+/// overlay dissolves rather than popping off) and no snap is applied. The
+/// shipped Escape path in input/mod.rs calls this; tests exercise it directly.
+pub fn cancel_move(state: &mut CompositorState, id: WindowId) -> Result<()> {
+    let origin = state.windows.get(&id).and_then(|w| w.drag_window_origin);
+    if let Some(ws) = state.windows.get_mut(&id) {
+        if let Some((ox, oy)) = origin {
+            ws.geometry.x = ox;
+            ws.geometry.y = oy;
+        }
+    }
+    set_snap_preview(state, id, None);
+    end_move(state, id)
+}
+
 /// Begin an interactive resize operation for the given window.
 /// Backend calls this on pointer-down in an SSD resize edge.
 pub fn begin_resize(state: &mut CompositorState, id: WindowId, edge: ResizeEdge) -> Result<()> {

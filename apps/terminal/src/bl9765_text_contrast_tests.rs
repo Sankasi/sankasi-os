@@ -24,8 +24,7 @@ mod tests {
     fn bl9765_commands_output_selection_and_cursor_readable_on_the_body() {
         for dark in [true, false] {
             let theme = if dark { Theme::dark() } else { Theme::light() };
-            let wash = sankasi_toolkit::window_focus::glass_tint(&theme, crate::BACKING_TERMINAL_CANVAS)
-                .unwrap_or_else(|| theme.token("bg").unwrap_or(theme.bg));
+            let wash = Term::body_solid(&theme); // BL9810: the body is solid now
             // commands / normal output: the default foreground holds 4.5:1 on the body
             let fg = Term::readable_default_fg(&theme);
             assert!(contrast(fg, wash) >= 4.5, "dark={dark}: default text on the body");

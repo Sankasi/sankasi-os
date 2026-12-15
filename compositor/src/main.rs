@@ -945,14 +945,11 @@ fn run_compositor() -> Result<()> {
                                 continue;
                             }
                         };
-                        // BL9642: logind SetBrightness requires ssu (subsystem, device, brightness).
-                        let bl_device = std::fs::read_dir("/sys/class/backlight")
-                            .ok()
-                            .and_then(|mut d| d.next())
-                            .and_then(|e| e.ok())
-                            .map(|e| e.file_name().to_string_lossy().to_string())
-                            .unwrap_or_else(|| "amdgpu_bl0".into());
-                        match sp.call_method("SetBrightness", &("backlight", bl_device.as_str(), pct as u32)).await {
+                        // BL9642: the signature is ssu (subsystem, device, brightness)
+                        let Some((bl_device, raw)) = crate::session::logind::backlight_target(std::path::Path::new("/sys/class/backlight"), pct) else {
+                            continue;
+                        };
+                        match sp.call_method("SetBrightness", &("backlight", bl_device.as_str(), raw)).await {
                             Ok(_) => tracing::info!(brightness = pct, "BL9642: brightness set via logind (ssu)"),
                             Err(e) => tracing::warn!(error = %e, brightness = pct, "BL9642: SetBrightness failed"),
                         }
@@ -1266,6 +1263,7 @@ fn run_compositor() -> Result<()> {
             config::platform_files::apply_live(&cfg, &mut state.display_modes, |flag, v| {
                 safe_sync.set_own(flag, v)
             });
+            state.apply_live_desktop(&cfg); // BL9869: the function keys switch
             // BL1826: the clipboard history switch applies live
             state.clip_history.set_enabled(cfg.clipboard_history);
             // BL1121: propagate per-output glass blur radius overrides to state for paint-time resolution.

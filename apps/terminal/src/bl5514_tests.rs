@@ -53,17 +53,18 @@ fn bl5514_backdrop_suppression_via_vibrancy_regions() {
 
  // Verify main.rs declares MATERIAL_BODY for the text area (window_canvas).
  let main_src = include_str!("main.rs");
+ // BL9810: glass ONLY on the title bar — one vibrancy region for the strip; the body card is painted solid.
  assert!(
- // BL9018 (newer, owner: frosted cards): the card declares the chrome frost like the strip above it
- main_src.contains("card_h, sankasi_toolkit::vibrancy::MATERIAL_CHROME") && main_src.contains("set_vibrancy"),
- "BL5514: terminal must declare the card vibrancy region for the text area"
+ main_src.contains("set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)])"),
+ "BL5514/BL9810: terminal must declare exactly the strip vibrancy region"
+ );
+ assert!(
+ main_src.contains("body card is SOLID"),
+ "BL9810: the body card must be painted solid (no wallpaper behind text)"
  );
 
  // Verify the vibrancy region geometry uses card dimensions with 12 px margins.
- assert!(
- main_src.contains("card_x") && main_src.contains("card_y") && main_src.contains("card_w"),
- "BL5514: MATERIAL_BODY region must use card geometry variables"
- );
+
 
  // Verify MATERIAL_BODY constant value matches window_canvas (material 3).
  assert_eq!(

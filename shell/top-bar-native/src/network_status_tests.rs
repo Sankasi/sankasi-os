@@ -458,9 +458,10 @@ fn bl5289_popup_size_returns_menu_dimensions_not_tooltip() {
     // WIDTH is 320 px (status_menu::WIDTH); height must exceed a single-row
     // tooltip (~40 px) to accommodate heading + capsules + empty message +
     // airplane toggle + settings link. Minimum expected: ~200 px.
-    assert_eq!(w, crate::status_menu::WIDTH,
-        "BL5289: WifiMenu width must be status_menu::WIDTH ({})", crate::status_menu::WIDTH);
-    assert!(h >= 200,
+    // BL9858: Tahoe's 312 px menu: header, the "No Wi-Fi adapter" line, the Ethernet row and Network Settings… (~141 px)
+    assert_eq!(w, crate::wifi_menu::W,
+        "BL5289/BL9858: WifiMenu width must be wifi_menu::W ({})", crate::wifi_menu::W);
+    assert!(h >= 120,
         "BL5289: WifiMenu height {} px is too small for a full menu (expected >= 200 px); \
          popup may open as a tooltip instead of an interactive menu", h);
 }
@@ -485,11 +486,10 @@ fn bl5289_popup_size_with_networks_returns_full_menu_dimensions() {
         ..Default::default()
     };
     let (w, h) = popup_size(PopupKind::WifiMenu, false, &content);
-    assert_eq!(w, crate::status_menu::WIDTH,
-        "BL5289: WifiMenu width must be status_menu::WIDTH");
-    // With 5 network rows (~36 px each) plus heading, capsules, labels,
-    // airplane toggle and settings link, height should be well over 300 px.
-    assert!(h >= 300,
+    assert_eq!(w, crate::wifi_menu::W,
+        "BL5289/BL9858: WifiMenu width must be wifi_menu::W");
+    // BL9858: 5 network rows (26 px) under the header and two captions, then Wi-Fi Settings… (~256 px)
+    assert!(h >= 240,
         "BL5289: WifiMenu with 5 networks height {} px is too small for full menu \
          (expected >= 300 px); connection list may be clipped or popup may open as tooltip", h);
 }

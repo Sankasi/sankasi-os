@@ -24,12 +24,13 @@ fn bl5217_wifi_popover_anchors_8px_below_the_bar() {
     );
 }
 
-/// BL5217: the Wi-Fi popover draw arm produces connection rows, signal bars,
-/// and the airplane toggle — not an empty or tooltip-only surface.
+/// BL5217: the Wi-Fi popover draw arm produces connection rows, signal glyphs,
+/// the radio switch and the settings footer — not an empty or tooltip-only surface.
+/// BL9858: the painter is draw_wifi_menu (Tahoe's menu has no Airplane Mode row: it lives in the Control Centre).
 #[test]
 fn bl5217_wifi_popover_draws_connection_list_and_toggles() {
     let src = include_str!("draw.rs");
-    let wifi_arm = src.find("PopupKind::WifiMenu =>").expect("WifiMenu arm must exist");
+    let wifi_arm = src.find("pub(crate) fn draw_wifi_menu(").expect("WifiMenu painter must exist");
     // The WifiMenu arm is large (~5000+ chars); search a generous window.
     let body = &src[wifi_arm..wifi_arm.min(src.len()).saturating_add(12000).min(src.len())];
     // Connection list: SSID text is drawn per row.
@@ -37,15 +38,10 @@ fn bl5217_wifi_popover_draws_connection_list_and_toggles() {
         body.contains("ssid"),
         "BL5217: the WifiMenu arm must draw SSID labels for each network row"
     );
-    // Signal bars: four bars per row.
+    // Signal glyph per row, the radio switch in the header.
     assert!(
-        body.contains("signal") && body.contains("lit"),
-        "BL5217: the WifiMenu arm must draw signal strength bars"
-    );
-    // Airplane mode toggle row: the arm calls draw_airplane_row.
-    assert!(
-        body.contains("draw_airplane_row"),
-        "BL5217: the WifiMenu arm must call draw_airplane_row for the airplane toggle"
+        body.contains("signal_glyph") && body.contains("wm::switch_rect()"),
+        "BL5217: the WifiMenu arm must draw signal glyphs and the radio switch"
     );
     // Network settings link at the bottom.
     assert!(

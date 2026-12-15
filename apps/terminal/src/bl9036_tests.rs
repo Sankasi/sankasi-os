@@ -73,12 +73,9 @@ fn bl9036_the_model_reproduces_the_capture_and_the_old_wash_fails_the_prompt() {
 /// under the glyph: the default text, the prompt's green and every ANSI colour of the palette, both looks.
 #[test]
 fn bl9036_terminal_ink_holds_4_5_on_the_real_composited_card() {
-    let material_dark = material_from_capture();
     for theme in [Theme::dark(), Theme::light()] {
-        let (wash, a) = card_wash(&theme);
-        assert!((0.62..=0.70).contains(&a), "dark={}: the card wash is the readable density (0.62 to 0.70): {a:.2}", theme.dark);
-        let material = if theme.dark { material_dark } else { [0.0, 0.0, 0.0] };
-        let behind = card_behind(wash, a, material, 0.07);
+        // BL9810: the backdrop behind any glyph is now the SOLID body colour
+        let behind = crate::term::TerminalState::body_solid(&theme);
         let pal = resolve_palette("system", &theme);
         let mut inks: Vec<[u8; 3]> = pal.colors.to_vec();
         inks.push(theme.token("fg").unwrap_or(theme.fg));
@@ -93,11 +90,7 @@ fn bl9036_terminal_ink_holds_4_5_on_the_real_composited_card() {
         if theme.dark {
             assert_eq!(TerminalState::glass_ink(&theme, fg), fg, "the default text keeps its own ink");
         }
-        // the painter's own model agrees with this one (the lift is computed on the same numbers)
-        let worst = TerminalState::glass_card_worst(&theme, a, 0.07);
-        for k in 0..3 {
-            assert!((worst[k] as i32 - behind[k] as i32).abs() <= if theme.dark { 2 } else { 3 }, "dark={}: glass_card_worst {worst:?} vs {behind:?}", theme.dark);
-        }
+
     }
 }
 

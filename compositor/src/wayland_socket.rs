@@ -12757,7 +12757,6 @@ impl WaylandSocket {
                         // in compositor.log instead of silently losing all keyboard input.
                         warn!(
                             focused_window = ?focused_window.map(|w| w.0),
-                            keycode,
                             "BL5204: keyboard key dropped — no surface for focused window"
                         );
                     }

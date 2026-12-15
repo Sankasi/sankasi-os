@@ -9,6 +9,10 @@ mod bl1300_tests;
 #[path = "bl1442_tests.rs"]
 mod bl1442_tests;
 
+#[cfg(test)]
+#[path = "bl9927_tests.rs"]
+mod bl9927_tests;
+
 use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
 use sankasi_ui::theme::Rgb;
 use tiny_skia::{Pixmap, PremultipliedColorU8};
@@ -44,8 +48,13 @@ pub struct TextRenderer {
     pub glass_shadow: bool,
 }
 
-impl TextRenderer {
-    pub fn new(body_size: f32) -> Self {
+/// BL9927: the fonts every renderer starts from, read once. BL9791 reads the host's fonts too, which parses every font file there is: each
+/// `TextRenderer::new` did it again (two in every draw of the bar, about 90 % of its time).
+fn font_database() -> &'static cosmic_text::fontdb::Database {
+    static FONTS: std::sync::OnceLock<cosmic_text::fontdb::Database> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        #[cfg(test)]
+        FONT_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Use a private font database with bundled static Inter faces. The
         // explicit family request below does not depend on host fontconfig or
         // the database's generic sans-serif preference.
@@ -67,6 +76,24 @@ impl TextRenderer {
         // centre title and window chips. Inter stays the primary and sans-serif
         // family, so Latin UI text is unchanged (BL1444).
         db.load_system_fonts();
+        db
+    })
+}
+
+#[cfg(test)]
+static FONT_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// BL9927: measure text at `size` px with a renderer this thread keeps, for the layout code that has no renderer at hand. Not to be nested.
+pub fn measuring<R>(size: f32, measure: impl FnOnce(&mut TextRenderer) -> R) -> R {
+    thread_local! {
+        static KEPT: std::cell::RefCell<std::collections::HashMap<u32, TextRenderer>> = Default::default();
+    }
+    KEPT.with(|kept| measure(kept.borrow_mut().entry(size.to_bits()).or_insert_with(|| TextRenderer::new(size))))
+}
+
+impl TextRenderer {
+    pub fn new(body_size: f32) -> Self {
+        let db = font_database().clone();
         let font_system = FontSystem::new_with_locale_and_db(
             String::from("en"),
             db,

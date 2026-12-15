@@ -290,9 +290,7 @@ impl State {
             self.net_link_hover = None;
             return;
         }
-        let networks = self.wifi_networks.len();
-        let st = crate::popover_data::wifi_state(self.system.wifi_adapter, self.system.wifi_on, self.system.wired_connected, networks);
-        let link = crate::popover_data::wifi_layout(st, 0, networks).link;
+        let link = self.wifi_menu_model().2.link; // BL9858
         let pad = crate::popover_data::PAD;
         let (pw, _) = self.popup_dims(crate::popup::PopupKind::WifiMenu);
         let (x, y) = (self.pointer_x as f32, self.pointer_y as f32);
@@ -393,12 +391,17 @@ impl State {
             } else if self.confirm_action.is_some() {
                 crate::popover_data::row_at(&crate::popover_data::confirm_rows(), y).map(|i| i + 7)
             } else {
-                let has_time = !self.system.battery_time_remaining.is_empty()
-                    && self.system.battery_time_remaining != "unknown";
-                let layout =
-                    crate::popover_data::power_layout(self.system.battery_available, has_time);
-                // BL4398: session actions no longer in the power popover; only profiles are tracked here.
-                crate::popover_data::row_at(&layout.profiles, y)
+                // BL9860: the Tahoe battery menu: the energy-mode rows are the pressable rows; a release over the footer
+                // opens Settings > Power (the press path swallowed every click, so "Power settings…" never opened)
+                let lay = crate::battery_menu::layout(0);
+                if !pressed && crate::battery_menu::item_at(&lay, x, y) == Some(crate::battery_menu::MODES.len()) {
+                    crate::debug::log("popup click BatteryMenu Battery Settings");
+                    self.power_feedback.pointer(false, None);
+                    self.close_popup();
+                    self.open_settings_pub("power");
+                    return;
+                }
+                crate::battery_menu::item_at(&lay, x, y).filter(|i| *i < crate::battery_menu::MODES.len())
             }
         } else {
             None

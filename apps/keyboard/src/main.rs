@@ -835,9 +835,7 @@ fn main() {
                         if app.visible {
                             let (px, py) = (app.last_pointer_x, app.last_pointer_y);
                             if let Some(key) = hit_test_key(px as i32, py as i32, KEYBOARD_WIDTH as i32, KEYBOARD_HEIGHT as i32, app.layer, app.slide_progress, app.tablet_mode) {
-                                info!("BL9701: key '{}' pressed", key.label);
                                 if let Some(text) = app.on_key_press(&key) {
-                                    info!("BL9701: committing '{}' to focused field", text);
                                     commit_text = Some(text);
                                     needs_redraw = true;
                                 }

@@ -388,7 +388,7 @@ impl BarLayout {
         // BL1438: the date/time slot is always sized by real shaped-text
         // measurement (TextRenderer::measure_line), never by the caller title
         // estimate, so every entry point reserves the width that is painted.
-        let measure_clock = |text: &str| crate::text::TextRenderer::new(13.0).measure_line(text);  // §1.3: the clock keeps its own 13 px
+        let measure_clock = |text: &str| crate::text::measuring(13.0, |t| t.measure_line(text));  // §1.3: the clock keeps its own 13 px
         self.compute_with_clock_measure(width, height, app_row, centre_title, measure_text,
             &measure_clock,
             notification_unread, keyboard_layout, keyboard_layouts, clock_format);

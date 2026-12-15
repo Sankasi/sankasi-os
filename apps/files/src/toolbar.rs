@@ -160,7 +160,7 @@ impl Toolbar {
             let st = buf.press.state(rect);
             // Flat button body: surface token at rest, no glass/frost
             let surface = theme.token("surface").unwrap_or(theme.bg);
-            fill_rounded_rect(buf, rect.0, rect.1, rect.2.max(0) as u32, rect.3.max(0) as u32, sankasi_toolkit::anim::RADIUS_MD, surface);
+            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, rect.0 as f32, rect.1 as f32, rect.2.max(0) as f32, rect.3.max(0) as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
             // Hover and press states via transparent overlay (only when enabled)
             if enabled {
                 sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32,
@@ -326,7 +326,7 @@ impl Toolbar {
         // Toolbar attached to title bar → flat `surface` token, no frost.
         { let (cx0, cw) = if l.cycle.1 > 0 { (l.cycle.0, l.cycle.1 + l.sort.1) } else { (l.sort.0, l.sort.1) };
             let surface = theme.token("surface").unwrap_or(theme.bg);
-            fill_rounded_rect(buf, x_off + cx0, y_off + d.top, cw as u32, d.h as u32, d.h as u32 / 2, surface);
+            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + cx0) as f32, y_off as f32 + d.top as f32, cw as f32, d.h as f32, d.h as f32 / 2.0, wc, wa); }
             // Hover and press states via transparent overlay per segment
             let st_sort = buf.press.state((x_off+l.sort.0,y_off+d.top,l.sort.1,d.h as i32));
             let st_cycle = if l.cycle.1 > 0 { buf.press.state((x_off+l.cycle.0,y_off+d.top,l.cycle.1,d.h as i32)) } else { st_sort };
@@ -380,7 +380,7 @@ impl Toolbar {
             let sel_bg = theme.token("selected").unwrap_or(input);
             // Trough background: flat surface, no glass
             let surface = theme.token("surface").unwrap_or(theme.bg);
-            fill_rounded_rect(buf, pill_x, pill_y, l.modes.1 as u32, pill_h, pill_r, surface);
+            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, pill_x as f32, pill_y as f32, l.modes.1 as f32, pill_h as f32, pill_r as f32, wc, wa); }
             // Determine which segment is active: 0=List, 1=Grid, 2=Details(Column), 3=Compact
             let active_seg: i32 = if crate::view::compact() { 3 }
                 else if columns_on { 2 }
@@ -439,7 +439,7 @@ impl Toolbar {
         // BL9681: new folder button uses surface token (matching nav buttons)
         // so it reads as a visible control, not an empty outlined pill.
         let surface = theme.token("surface").unwrap_or(theme.bg);
-        fill_rounded_rect(buf, x_off + l.new_folder.0, y_off + d.top, l.new_folder.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, surface);
+        { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.new_folder.0) as f32, y_off as f32 + d.top as f32, l.new_folder.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
         { let rect = (x_off+l.new_folder.0,y_off+d.top,l.new_folder.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -454,7 +454,7 @@ impl Toolbar {
         // shown (its Details segment is this button)
         if l.columns.1 > 0 {
         // BL9681: columns button uses surface token at rest (matching nav buttons).
-        fill_rounded_rect(buf, x_off + l.columns.0, y_off + d.top, l.columns.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, if columns_on { theme.token("selected").unwrap_or(surface) } else { surface });
+        { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.columns.0) as f32, y_off as f32 + d.top as f32, l.columns.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
         { let rect = (x_off+l.columns.0,y_off+d.top,l.columns.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -469,7 +469,7 @@ impl Toolbar {
         // not shown (its List and Grid segments are this switch)
         if l.view.1 > 0 {
         // BL9681: view toggle uses surface token (matching nav buttons).
-        fill_rounded_rect(buf, x_off + l.view.0, y_off + d.top, l.view.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, surface);
+        { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.view.0) as f32, y_off as f32 + d.top as f32, l.view.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
         { let rect = (x_off+l.view.0,y_off+d.top,l.view.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -491,7 +491,7 @@ impl Toolbar {
         // offering the hidden actions. Essential controls stay visible.
         if l.overflow.1 > 0 {
             // BL9681: overflow button uses surface token (matching nav buttons).
-            fill_rounded_rect(buf, x_off + l.overflow.0, y_off + d.top, l.overflow.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, surface);
+            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.overflow.0) as f32, y_off as f32 + d.top as f32, l.overflow.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
             { let rect = (x_off+l.overflow.0,y_off+d.top,l.overflow.1,d.h as i32);
                 let st = buf.press.state(rect);
                 sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -510,7 +510,7 @@ impl Toolbar {
         // BL5185 overflow for visual consistency.
         if l.view_sort_overflow.1 > 0 {
             // BL9681: view/sort overflow uses surface token (matching nav buttons).
-            fill_rounded_rect(buf, x_off + l.view_sort_overflow.0, y_off + d.top, l.view_sort_overflow.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, surface);
+            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.view_sort_overflow.0) as f32, y_off as f32 + d.top as f32, l.view_sort_overflow.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
             { let rect = (x_off+l.view_sort_overflow.0,y_off+d.top,l.view_sort_overflow.1,d.h as i32);
                 let st = buf.press.state(rect);
                 sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -937,6 +937,15 @@ pub fn fit_breadcrumbs(
 fn current_total(widths: &[f32], separator_w: f32) -> f32 {
     let sum: f32 = widths.iter().sum();
     sum + separator_w * (widths.len().saturating_sub(1)) as f32
+}
+
+/// BL5290 (loop #54, review 2026-12-14-2115 10-files 2/5: "black toolbar pills"): the
+/// toolbar's control pills are a translucent glass wash over the bar's own chrome glass
+/// instead of the opaque `surface` token, which in the dark look reads as a black pill
+/// sitting on the dark bar. Dark: white 10 %; light: black 5 % — the hover/press layering
+/// (control_fill) still draws on top unchanged.
+fn toolbar_wash(theme: &Theme) -> ([u8; 3], f32) {
+    if theme.dark { ([255u8, 255, 255], 0.10) } else { ([0u8, 0, 0], 0.05) }
 }
 
 fn draw_text(buf: &mut Renderer, font: &mut FontCache, text: &str, x: i32, y: i32, colour: [u8; 3], _bold: bool) {

@@ -208,6 +208,8 @@ mod bl1998_tests;
 #[cfg(test)]
 mod bl2047_tests;
 #[cfg(test)]
+mod bl9841_tests;
+#[cfg(test)]
 mod bl2391_tests;
 #[cfg(test)]
 #[path = "bl2085_tests.rs"]
@@ -896,13 +898,14 @@ fn main() {
                 }
                 WindowEvent::Key { keycode, pressed, modifiers, .. } => {
                     held_mods = (modifiers.ctrl, modifiers.shift);
-                    if debug::enabled() {
+                    // BL9928: never what is typed, and a key's name only with SANKASI_DEBUG_KEYS=1
+                    if let Some(name) = sankasi_toolkit::keylog::name(*keycode) {
                         debug::log(format!(
-                            "key code={} pressed={} {} dir={} sel={:?} search={} path_edit={:?} dialog={}",
-                            keycode, pressed,
+                            "key {} pressed={} {} dir={} sel={:?} search={} path_edit={} dialog={}",
+                            name, pressed,
                             debug::mods(modifiers.shift, modifiers.ctrl, modifiers.alt),
                             model.current_path_str(), model.selected_name(),
-                            toolbar.search_active, model.path_edit, model.active_dialog.is_some()
+                            toolbar.search_active, model.path_edit.is_some(), model.active_dialog.is_some()
                         ));
                     }
                     if *pressed {
@@ -980,8 +983,8 @@ fn main() {
                 }
                 WindowEvent::TextInput { text } => {
                     debug::log(format!(
-                        "text {:?} search={} path_edit={:?} dir={} sel={:?}",
-                        text, toolbar.search_active, model.path_edit, model.current_path_str(), model.selected_name()
+                        "text search={} path_edit={} dir={} sel={:?}",
+                        toolbar.search_active, model.path_edit.is_some(), model.current_path_str(), model.selected_name()
                     ));
                     // Feed printable characters into the search query when search is active.
                     if matches!(model.active_dialog, Some(dialogs::ActiveDialog::Network(_)) | Some(dialogs::ActiveDialog::Unlock(_)) | Some(dialogs::ActiveDialog::AskPrompt(_)) | Some(dialogs::ActiveDialog::MountEditor(_))) || matches!(&model.active_dialog, Some(dialogs::ActiveDialog::Properties(p)) if p.name_focus) || matches!(model.active_dialog, Some(dialogs::ActiveDialog::ExtractPassword(_))) {
@@ -1635,15 +1638,15 @@ fn main() {
                         regions.push((ox, oy, ow, oh, 1));
                     }
                 }
-                // BL5317 (defect/42-motion-window-reduced): under reduced motion the
-                // glass ARGB frame leaves its root alpha 0, so the compositor's acrylic
-                // composites rear content through it and toolbar controls and filenames
-                // compete with the card text (loop #46 still 2/5). Suppress the vibrancy
-                // regions and present the opaque frame instead, the same rule the
-                // launcher applies under reduce_motion.
-                if theme.reduce_motion {
-                    window.set_vibrancy(&[]);
-                } else if window.set_vibrancy(&regions) {
+                // BL5317 (defect/42-motion-window-reduced): the glass ARGB frame's
+                // alpha-0 root once let the compositor's acrylic composite rear
+                // content through the card.
+                // BL9826 (design-gap/motion-material-coupling): the settled material
+                // must not depend on the motion preference — vibrancy is a
+                // transparency state, so the regions are declared regardless of
+                // reduce_motion; the content plane is the BL9812 solid body, which
+                // guarantees no rear bleed in either mode.
+                if window.set_vibrancy(&regions) {
                     debug::log(format!("vibrancy regions {}", regions.len()));
                 }
                 // BL4411: the whole window is glass (no sidebar region; the compositor's acrylic lies under every transparent pixel) unless an
@@ -1677,11 +1680,12 @@ fn main() {
                     window.set_title(&title);
                 }
                 // BL5317 (defect/42-motion-window-reduced): under reduced motion the
-                // glass ARGB frame's alpha-0 root lets the compositor's acrylic show
-                // rear content through the card, so present the opaque frame instead
-                // (glass_wanted already refuses reduce_motion for present_glass; this
-                // is Files' own glass_frame call site, which must follow the same rule).
-                if model.quick_look.is_none() && !help_pane.state.is_visible() && !theme.reduce_motion {
+                // glass ARGB frame once showed rear content through the card.
+                // BL9826 (design-gap/motion-material-coupling): the settled material
+                // must not depend on the motion preference — the frame choice is a
+                // transparency/appearance state, so glass_frame presents in both
+                // modes; the BL9812 solid content plane guarantees no rear bleed.
+                if model.quick_look.is_none() && !help_pane.state.is_visible() {
                     let argb = glass_frame(&mut renderer, &mut glass_white, &theme, &mut font, &mut icons, &model, &sidebar, &toolbar, &content, &ffocus);
                     window.present_argb(&argb);
                 } else {
@@ -3554,30 +3558,19 @@ fn draw_frame(
     const FOOTER_GUTTER: u32 = 8; // retained from BL9224 for vertical spacing
     let footer_h = statusbar_h; // BL9298: 28 px native height (card-glass §3.1 excludes < 32 px strips)
     let status_y = (h - footer_h - FOOTER_GUTTER) as i32;
-    // BL9298: clear glass — no frosted fill. The status bar is a metadata
-    // strip under card-glass §3.1 (< 32 px), so it renders directly on the
-    // window background without its own glass card treatment.
-    // BL5290: top-edge rim highlight connecting the footer to the content
-    // card above. The rim uses a subtle alpha so the footer reads as
-    // visually attached to the list card rather than floating detached.
-    let rim_alpha: f32 = 0.18;
-    let rim_col = theme.token("border").unwrap_or(theme.line);
-    // BL5290: constrain rim to content area (right of sidebar) so it does
-    // not paint over the sidebar region tested by bl5290_layout_tests.
-    let rim_x = layout::sidebar_w() as i32;
-    let rim_w = (w as i32).saturating_sub(rim_x);
-    if rim_w > 0 {
-        buf.fill_rect(rim_x, status_y, rim_w as u32, 1, [
-            (rim_col[0] as f32 * rim_alpha).round() as u8,
-            (rim_col[1] as f32 * rim_alpha).round() as u8,
-            (rim_col[2] as f32 * rim_alpha).round() as u8,
-        ]);
-    }
-    // BL5290: status bar text must achieve ≥4.5:1 contrast against worst-case
-    // bright wallpaper. status_ink resolves text_secondary_on_glass which is
-    // tuned for this purpose in both themes.
+    // BL9298: clear glass — no frosted fill; the strip renders directly on the
+    // window background.
+    // BL9842 (design-gap/files-table-status-layout): the strip is an explicit content-only
+    // region starting past the sidebar's 8 px gutter; the BL5290 rim line is removed —
+    // the content card above draws its own border, so this 1 px line was a duplicate
+    // stray rule crossing the sidebar/content boundary.
+    // BL9842: the strip's layout region: content x = sidebar_w + gutter (8 px, the
+    // same clear gutter the toolbar and band divider use), width to the right margin.
+    let strip_gutter: i32 = 8;
+    let strip_x = layout::sidebar_w() as i32 + strip_gutter;
+    let strip_w = (w as i32).saturating_sub(strip_x + 16);
     let status_fg = status_ink(theme);
-    let tx = 16i32;
+    let tx = strip_x;
     let baseline_y = sankasi_toolkit::text::baseline_for_row(font, status_y, footer_h);
     // BL3948: footer storage indicator removed — the sidebar already shows
     // per-drive capacity bars with used/free labels. The status text now uses
@@ -6311,8 +6304,10 @@ mod bl5290_reopen_tests {
         );
     }
 
-    /// BL5290 (VERIFY FAIL fix): footer band has a top-edge rim highlight
-    /// connecting it to the content card above.
+    /// BL5290 (VERIFY FAIL fix) superseded by BL9842: the footer's top-edge rim
+    /// rule is REMOVED — it drew a duplicate 1 px stray rule spanning the
+    /// sidebar/content boundary (the content card above already has its own
+    /// border). BL9842 pins the removal and the content-only strip region.
     #[test]
     fn bl5290_footer_has_top_edge_rim_connection() {
         let src = include_str!("main.rs");
@@ -6321,8 +6316,15 @@ mod bl5290_reopen_tests {
         let section_end = after_status.find("// Modal dialog").unwrap_or(after_status.len());
         let footer_section = &after_status[..section_end];
         assert!(
-            footer_section.contains("BL5290") && footer_section.contains("rim_alpha"),
-            "BL5290: footer must have top-edge rim highlight for visual connection"
+            footer_section.contains("BL9842"),
+            "BL9842 supersedes BL5290: the strip region comment must exist"
+        );
+        let code_only: String = footer_section.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>().join("\n");
+        assert!(
+            !code_only.contains("fill_rect(rim_x"),
+            "BL9842: the duplicate 1 px top-edge rim rule stays removed"
         );
     }
 }
@@ -6414,6 +6416,53 @@ mod bl9123_tests {
 
 #[cfg(test)]
 mod bl9462_tests;
+
+#[cfg(test)]
+mod bl9842_tests {
+    /// BL9842 (design-gap/files-table-status-layout): the status strip is an explicit
+    /// content-only layout region. The BL5290 1 px rim rule at the strip's top edge is
+    /// removed (the content card above draws its own border, so the rim was a duplicate
+    /// stray rule) and the strip's text and capsule start past the sidebar's 8 px
+    /// clear gutter, never crossing the sidebar/content boundary.
+    #[test]
+    fn bl9842_status_strip_is_a_content_only_region() {
+        let src = include_str!("main.rs");
+        let start = src.find("// BL9842 (design-gap/files-table-status-layout)").expect("BL9842: status strip region comment must exist");
+        let body = &src[start..(start + 2500).min(src.len())];
+        // The strip region is derived from sidebar_w + the 8 px gutter, same as the
+        // toolbar band divider (BL5313), so the boundary stays clear.
+        assert!(body.contains("layout::sidebar_w() as i32 + strip_gutter"),
+            "BL9842: status strip x must start past the sidebar's 8 px gutter");
+        assert!(body.contains("let strip_gutter: i32 = 8"),
+            "BL9842: the gutter must be the shared 8 px clear channel");
+        // The old full-width 1 px rim rule (fill_rect of rim_x..rim_w at status_y) is
+        // gone — the content card's own border is the single enclosure.
+        let code_only: String = body.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>().join("\n");
+        assert!(!code_only.contains("fill_rect(rim_x"),
+            "BL9842: the duplicate 1 px rim rule at the status strip top must be removed");
+        // The status text uses the strip's region as its origin.
+        assert!(body.contains("let tx = strip_x"),
+            "BL9842: status text must originate at the strip region x");
+    }
+
+    /// BL9842: the list's sortable headers already draw through ONE path
+    /// (view.rs: one header loop registering Act::Sort per cell at the same
+    /// cell boundaries as the rows) — pinned so it stays that way.
+    #[test]
+    fn bl9842_sortable_headers_come_from_one_aligned_loop() {
+        let src = include_str!("view.rs");
+        let start = src.find("for (label, x, key, end) in [").expect("BL9842: single header loop must exist");
+        let body = &src[start..(start + 800).min(src.len())];
+        for label in ["Name", "Size", "Type", "Modified"] {
+            assert!(body.contains(label),
+                "BL9842: header {} must come from the single aligned loop", label);
+        }
+        assert!(src.contains("Act::Sort(key)"),
+            "BL9842: the same loop registers every header's sort hit target");
+    }
+}
 
 #[cfg(test)]
 mod bl9473_tests {
@@ -6594,24 +6643,28 @@ mod bl9663_tests;
 
 #[cfg(test)]
 mod bl5317_files_tests {
-    /// BL5317 (defect/42-motion-window-reduced): under reduced motion Files must
-    /// NOT present the glass ARGB frame (alpha-0 root composites rear content
-    /// through the card) and must clear its vibrancy regions — the shipped frame
-    /// path checks theme.reduce_motion at both the vibrancy declaration and the
-    /// glass_frame call site, the same rule the launcher applies.
+    /// BL5317 (defect/42-motion-window-reduced): Files must never let the
+    /// compositor's acrylic composite rear content through the card.
+    /// BL9826 (design-gap/motion-material-coupling): the settled material must not
+    /// depend on the motion preference — the shipped frame path declares vibrancy
+    /// and presents the glass frame regardless of theme.reduce_motion (the BL9812
+    /// solid content plane is what guarantees no rear bleed in either mode), so
+    /// toggling reduced motion changes movement only, never the body material.
     #[test]
-    fn bl5317_files_suppresses_glass_and_vibrancy_under_reduce_motion() {
+    fn bl5317_files_material_is_independent_of_reduce_motion() {
         let src = include_str!("main.rs");
-        // the vibrancy declaration honours reduce_motion (clears regions instead)
-        let vpos = src.find("BL5317 (defect/42-motion-window-reduced): under reduced motion the\n                // glass ARGB frame leaves").expect("BL5317 vibrancy suppression missing");
+        // the vibrancy declaration no longer branches on reduce_motion
+        let vpos = src.find("BL9826 (design-gap/motion-material-coupling): the settled material\n                // must not depend on the motion preference — vibrancy is a").expect("BL9826 vibrancy comment missing");
         let vblock = &src[vpos..vpos + 600];
-        assert!(vblock.contains("if theme.reduce_motion {"), "vibrancy must be cleared under reduce_motion");
-        assert!(vblock.contains("set_vibrancy(&[])"), "regions must be cleared, not declared");
-        // the glass_frame call site honours reduce_motion (opaque frame instead)
-        let gpos = src.find("glass_frame call site").expect("BL5317 glass_frame gate comment missing");
+        assert!(!vblock.contains("if theme.reduce_motion {"), "BL9826: vibrancy regions must not depend on the motion preference");
+        assert!(vblock.contains("set_vibrancy(&regions)"), "BL9826: regions declared unconditionally");
+        // the glass_frame call site no longer gates on reduce_motion
+        let gpos = src.find("transparency/appearance state, so glass_frame presents in both").expect("BL9826 glass_frame comment missing");
         let gblock = &src[gpos..gpos + 600];
-        assert!(gblock.contains("!theme.reduce_motion"), "glass_frame must be skipped under reduce_motion");
-        assert!(gblock.contains("glass_frame"), "the gate must sit on the glass_frame call site");
+        assert!(!gblock.contains("!theme.reduce_motion"), "BL9826: the frame choice must not depend on the motion preference");
+        assert!(gblock.contains("glass_frame"), "BL9826: glass_frame presents in both motion modes");
+        // the solid content plane is the no-bleed guarantee
+        assert!(src.contains("solid::body_fill"), "BL9812 solid body must back the no-bleed guarantee");
     }
 }
 

@@ -186,9 +186,11 @@ fn bl1412_app_menu_and_status_popovers_use_md_10px_radius() {
                     (0.0, 0.0, pm.width() as f32 / scale, pm.height() as f32 / scale),
                     scale,
                 ) {
+                    // BL9858/BL9860: Tahoe's Wi-Fi and battery menus have a 12–14 px outer radius (the lg step, 14 px)
+                    let want = if matches!(kind, PopupKind::WifiMenu | PopupKind::BatteryMenu) { 14.0 } else { 10.0 };
                     assert!(
-                        (measured - 10.0).abs() < 0.5,
-                        "BL1412: {kind:?} corner r={measured:.2} at scale={scale}, expected 10 px"
+                        (measured - want).abs() < 0.5,
+                        "BL1412: {kind:?} corner r={measured:.2} at scale={scale}, expected {want} px"
                     );
                 }
             }

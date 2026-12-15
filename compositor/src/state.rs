@@ -2892,6 +2892,10 @@ pub struct CompositorState {
     pub touch_capable_windows: std::collections::HashSet<WindowId>,
     /// BL9107: this single-finger touch emulates the pointer, and whether its emulated left button is held (a pan in progress).
     pub touch_emulating: bool,
+    /// BL9813: the traffic light this touch went down on or within its 44 px touch target: (window, button index as
+    /// `ssd::button_rects`, the light's centre). A tap clicks that light's centre; a long-press on the green one opens the
+    /// tile picker.
+    pub touch_light: Option<(crate::state::WindowId, usize, f64, f64)>,
     pub touch_emulated_press: bool,
     /// BL9107: the pointer events the touch gestures asked for, drained by the input seat through its pointer path.
     pub touch_pointer_intents: Vec<TouchPointerIntent>,
@@ -4158,6 +4162,7 @@ impl CompositorState {
             touch_start: (0.0, 0.0),
             touch_capable_windows: Default::default(),
             touch_emulating: false,
+            touch_light: None,
             touch_emulated_press: false,
             touch_pointer_intents: Vec::new(),
             pinch_arena: sankasi_motion::recognizer::Arena::standard(),
@@ -4481,6 +4486,11 @@ window_menu: None,
         self.desktop_config = crate::config::platform_files::load_desktop_settings();
         self.glass_blur_radius_per_output = self.desktop_config.glass_blur_radius_per_output.clone();
         self.bar_outputs = self.desktop_config.bar_outputs.clone();
+    }
+
+    /// BL9869: the settings read from `desktop_config` at the time of use that a running session must follow.
+    pub fn apply_live_desktop(&mut self, cfg: &crate::config::platform_files::DesktopConfig) {
+        self.desktop_config.fn_keys_standard = cfg.fn_keys_standard;
     }
 
     /// BL2469: whether the top bar is shown on the output called `name`. An output not in `bar_outputs` shows it; but at least one

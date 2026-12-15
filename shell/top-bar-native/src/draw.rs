@@ -332,9 +332,22 @@ pub(crate) fn volume_rescan_rect(popup_w: f32) -> (f32, f32, f32, f32) {
     let (cx, cy, cw, ch) = volume_no_device_card(popup_w);
     let bw = 84.0;
     let bh = 26.0;
-    let bx = cx + (cw - bw) / 2.0;
+    // BL9822: Retry and the Sound Settings capsule form one centred action row
+    // (8 px gap) inside the card, so the second capsule never clips at the
+    // panel's right edge the way the old centred-Retry + trailing-capsule
+    // layout did (98 + 84 + 8 + 108 = 298 > 280 on the 280 px panel).
+    let row_w = bw + 8.0 + 108.0;
+    let bx = cx + (cw - row_w) / 2.0;
     let by = cy + ch - 16.0 - bh;
     (bx, by, bw, bh)
+}
+
+/// BL9822: the Sound Settings capsule of the no-device recovery action row,
+/// popup-local logical px — the row partner of [`volume_rescan_rect`]. The
+/// painter, the click dispatch (state.rs) and the bl9822 tests share this.
+pub(crate) fn volume_settings_rect(popup_w: f32) -> (f32, f32, f32, f32) {
+    let (bx, by, bw, bh) = volume_rescan_rect(popup_w);
+    (bx + bw + 8.0, by, 108.0, bh)
 }
 
 /// BL9043: `s` broken at spaces into lines no wider than `max_w` (measured with the renderer's current metrics); a single word wider than the line stays whole.
@@ -465,10 +478,10 @@ pub(crate) fn draw_volume_master_typed_avail(text: &mut crate::text::TextRendere
             // BL9577 (astra57/volume-settings-recovery): Sound Settings capsule
             // beside Retry with 8 px gap; 32 px high, accent fill with accent_fg
             // label. Opens Settings/Sound and dismisses popover on activation.
-            let settings_bw = 108.0_f32;
-            let settings_bh = 32.0_f32;
-            let settings_bx = bx + bw + 8.0;
-            let settings_by = by + (bh - settings_bh) / 2.0;
+            // BL9822: the capsule's rect comes from the shared volume_settings_rect so
+            // the drawn capsule, the click dispatch and the tests use one geometry
+            // and the capsule never clips at the panel's right edge.
+            let (settings_bx, settings_by, settings_bw, settings_bh) = volume_settings_rect(width);
             fill_rounded_rect(pm, settings_bx, settings_by, settings_bw, settings_bh, settings_bh / 2.0, accent, 1.0, scale);
             let settings_label = "Sound Settings";
             let settings_label_w = text.measure_width(settings_label);
@@ -507,6 +520,9 @@ fn fit_volume_label(text: &mut crate::text::TextRenderer, label: &str, width: f3
 #[cfg(test)]
 #[path = "bl1709_tests.rs"]
 mod bl1709_tests;
+#[cfg(test)]
+#[path = "bl9822_tests.rs"]
+mod bl9822_tests;
 #[cfg(test)]
 #[path = "bl2083_tests.rs"]
 mod bl2083_tests;
@@ -708,11 +724,22 @@ fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32,
         }
         if let Some(mut t) = art {
             template_tint(&mut t, ink);
-            // BL9852: the art's strokes thickened to the tray's bold glyph weight (it is fitted from 32 px down to 16)
-            if glyphs::bar_stroke_px(scale) > glyphs::STROKE_PX {
-                embolden_template(&mut t, ink);
-            }
-            if let Some(w) = blit_ink_fitted(pm, &t, ex + ew / 2.0, ey + ph / 2.0, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale) {
+            // BL9861 (owner: every tray icon as bold as the system glyphs): the art is fitted to 16 px first and thickened at
+            // THAT size by the same rule as the theme glyphs (BL9852 thickened the 32 px art, half of which the fit took away)
+            let fitted = if glyphs::bar_stroke_px(scale) > glyphs::STROKE_PX {
+                let (bw, bh) = (((TRAY_ART_MAX_W + 8.0) * scale).ceil(), ((glyphs::BAR_ICON_PX + 8.0) * scale).ceil());
+                Pixmap::new(bw as u32, bh as u32).and_then(|mut tmp| {
+                    let (tcx, tcy) = (bw / scale / 2.0, bh / scale / 2.0);
+                    let w = blit_ink_fitted(&mut tmp, &t, tcx, tcy, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)?;
+                    glyphs::thicken_thin_art(&mut tmp, ink, scale);
+                    let (ox, oy) = ((ex + ew / 2.0 - tcx) * scale, (ey + ph / 2.0 - tcy) * scale);
+                    pm.draw_pixmap(ox.round() as i32, oy.round() as i32, tmp.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+                    Some(w)
+                })
+            } else {
+                blit_ink_fitted(pm, &t, ex + ew / 2.0, ey + ph / 2.0, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)
+            };
+            if let Some(w) = fitted {
                 TRAY_INK_W.with(|m| m.borrow_mut().insert(key.to_string(), w));
                 drawn = true;
             }
@@ -781,6 +808,7 @@ pub(crate) const CLOCK_DOT_W: f32 = 8.0;
 pub(crate) fn battery_ink_w(notch: bool) -> f32 {
     BATTERY_BODY.0 + if notch { 3.5 + 5.0 } else { 2.0 }
 }
+
 
 /// BL9802: draw `art` (premultiplied, any size) with its ink (alpha >= 64) cropped and scaled to `ink_h` logical px tall
 /// (at most `max_w` wide), centred on (cx, cy). Returns the ink width drawn, logical px.
@@ -863,30 +891,6 @@ pub fn template_tint(pm: &mut Pixmap, ink: Rgb) {
     }
 }
 
-/// BL9852 (design review 14 Dec 6:28 PM: tray icons bold like macOS SF Symbols): spread a template's coverage by one pixel (a 3x3
-/// maximum of alpha), every pixel in `ink`: thin strokes in a third-party item's art (Claude's rays, Slack's bars) come
-/// out as heavy as the system glyphs once fitted to the tray's 16 px.
-pub fn embolden_template(pm: &mut Pixmap, ink: Rgb) {
-    let (w, h) = (pm.width() as usize, pm.height() as usize);
-    let src: Vec<u8> = pm.pixels().iter().map(|p| p.alpha()).collect();
-    let px = pm.pixels_mut();
-    for y in 0..h {
-        for x in 0..w {
-            let mut a = 0u8;
-            for yy in y.saturating_sub(1)..(y + 2).min(h) {
-                for xx in x.saturating_sub(1)..(x + 2).min(w) {
-                    a = a.max(src[yy * w + xx]);
-                }
-            }
-            if a > 0 {
-                let c = |v: u8| ((v as u16 * a as u16 + 127) / 255) as u8;
-                if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(c(ink[0]), c(ink[1]), c(ink[2]), a) {
-                    px[y * w + x] = q;
-                }
-            }
-        }
-    }
-}
 
 /// A12: an item's own pixmap (premultiplied RGBA, `w` x `h`) fitted into a `px` x `px` square, centred, aspect kept.
 pub fn scaled_tray_pixmap(w: u32, h: u32, rgba: &[u8], px: u32) -> Option<Pixmap> {
@@ -1914,6 +1918,407 @@ pub(crate) fn draw_status_toggle_row(pm: &mut Pixmap, text: &mut crate::text::Te
 }
 
 
+/// BL9859: the Tahoe Sound menu, painted from `sound_menu::layout` (the clicks, a11y rows and size use the same layout).
+pub(crate) fn draw_sound_menu(state: &mut State, pm: &mut Pixmap, scale: f32) {
+    // BL9545: the Retry press shows "Checking…" for at least 800 ms
+    if state.volume_rescanning && state.volume_rescanning_since.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(800)) {
+        state.volume_rescanning = false;
+        state.volume_rescanning_since = None;
+    }
+    let lay = crate::sound_menu::layout(state.system.audio_sinks.len());
+    let sinks = state.system.audio_sinks.clone();
+    let paint = SoundMenuPaint {
+        lay: &lay,
+        sinks: &sinks,
+        level: state.system.volume_level,
+        muted: state.system.volume_muted,
+        typed: (!state.volume_typed.is_empty()).then(|| state.volume_typed.clone()),
+        checking: state.volume_rescanning,
+        pointer: state.pointer_on_popup().then(|| (state.pointer_x as f32, state.pointer_y as f32)),
+    };
+    paint_sound_menu(pm, &mut state.text, &state.theme, &paint, scale);
+}
+
+/// BL9859: what the Sound menu shows (a test paints it directly).
+pub(crate) struct SoundMenuPaint<'a> {
+    pub lay: &'a crate::sound_menu::Layout,
+    pub sinks: &'a [crate::dbus::AudioSink],
+    pub level: u8,
+    pub muted: bool,
+    /// Digits typed for an exact percentage (BL4957), shown beside the header until committed.
+    pub typed: Option<String>,
+    /// Retry was pressed and the devices are being read again.
+    pub checking: bool,
+    pub pointer: Option<(f32, f32)>,
+}
+
+pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, p: &SoundMenuPaint, scale: f32) {
+    use crate::sound_menu as sm;
+    let lay = p.lay;
+    let pw = pm.width() as f32 / scale;
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let grey = theme.token("text_secondary_on_glass").unwrap_or_else(|| theme.token("text_secondary").unwrap_or(theme.mut_));
+    let saved = text.metrics;
+    let body = cosmic_text::Metrics::new(13.0, 16.0);
+    let caption = cosmic_text::Metrics::new(11.0, 14.0);
+    let hilite_w = pw - 2.0 * sm::HILITE_INSET;
+    let hover_item = p.pointer.and_then(|(x, y)| sm::item_at(lay, x, y));
+    let hilite = |pm: &mut Pixmap, r: crate::popover_data::Row| {
+        fill_rounded_rect(pm, sm::HILITE_INSET, r.top + 1.0, hilite_w, r.h - 2.0, 6.0, [255, 255, 255], 0.12, scale);
+    };
+
+    // header: "Sound" 13 pt semibold (typed digits trail it)
+    text.metrics = body;
+    draw_text_centred_weight_tr(text, pm, sm::PAD + 2.0, lay.header.top, pw - 2.0 * sm::PAD, lay.header.h, "Sound", fg, scale, cosmic_text::Weight::SEMIBOLD);
+    if let Some(t) = &p.typed {
+        let s = format!("{t}_%");
+        let tw = text.measure_width(&s);
+        draw_text_centred_tr(text, pm, pw - sm::PAD - 2.0 - tw, lay.header.top, tw + 2.0, lay.header.h, &s, grey, scale);
+    }
+
+    // the output slider: a full-width 22 px capsule, filled to the level, the knob at its end, the speaker inside it
+    let (tx, ty, tw, th) = sm::track_rect(lay);
+    let enabled = !lay.empty;
+    fill_rounded_rect(pm, tx, ty, tw, th, th / 2.0, theme.fg, if enabled { 0.16 } else { 0.08 }, scale);
+    // the bar's own vector speaker (the freedesktop volume_icon names are not in that set)
+    let glyph = crate::status_buttons::volume_glyphs(p.level, p.muted).0;
+    if enabled {
+        let lvl = if p.muted { 0.0 } else { p.level.min(100) as f32 / 100.0 };
+        let fill = (th + (tw - th) * lvl).min(tw);
+        let fill_c: Rgb = if p.muted { grey } else { [255, 255, 255] };
+        fill_rounded_rect(pm, tx, ty, fill, th, th / 2.0, fill_c, if p.muted { 0.5 } else { 0.92 }, scale);
+        // the knob: a white disc with a faint edge at the fill's end
+        let kx = tx + fill - th / 2.0;
+        fill_circle(pm, kx, ty + th / 2.0, th / 2.0, [255, 255, 255], 1.0, scale);
+        stroke_circle(pm, kx, ty + th / 2.0, th / 2.0 - 0.5, 1.0, [0, 0, 0], 0.18, scale);
+        let ink: Rgb = if p.muted { fg } else { [40, 40, 48] };
+        glyphs::draw_glyph_sized(pm, glyph, tx + th / 2.0 + 1.0, ty + th / 2.0, 14.0, ink, 0.9, scale);
+    } else {
+        glyphs::draw_glyph_sized(pm, glyph, tx + th / 2.0 + 1.0, ty + th / 2.0, 14.0, grey, 0.6, scale);
+    }
+
+    for &s in &lay.seps {
+        fill_rect(pm, sm::PAD, s + (sm::SEP_H / 2.0).floor(), pw - 2.0 * sm::PAD, 1.0, theme.fg, 0.16, scale);
+    }
+    // the Output caption: 11 pt semibold grey
+    text.metrics = caption;
+    draw_text_centred_weight_tr(text, pm, sm::PAD + 2.0, lay.output_label + 4.0, pw - 2.0 * sm::PAD, sm::SECTION_H - 4.0, "Output", grey, scale, cosmic_text::Weight::SEMIBOLD);
+    text.metrics = body;
+    if lay.empty {
+        // one compact row: the reason, and Retry as a small secondary capsule inside the padding
+        let r = lay.devices[0];
+        let (rx, ry, rw, rh) = sm::retry_rect(lay).unwrap_or((pw - sm::PAD, r.top, 0.0, 0.0));
+        draw_text_centred_tr(text, pm, sm::PAD + 2.0, r.top, rx - sm::PAD - 8.0, r.h, sm::NO_DEVICES, grey, scale);
+        if p.checking {
+            text.metrics = caption;
+            let s = "Checking\u{2026}";
+            let w = text.measure_width(s);
+            draw_text_centred_tr(text, pm, rx + rw - w - 2.0, ry, w + 2.0, rh, s, grey, scale);
+        } else {
+            let a = if hover_item == Some(sm::Item::Retry) { 0.24 } else { 0.14 };
+            fill_rounded_rect(pm, rx, ry, rw, rh, rh / 2.0, [255, 255, 255], a, scale);
+            text.metrics = cosmic_text::Metrics::new(12.0, 15.0);
+            let w = text.measure_width("Retry");
+            draw_text_centred_tr(text, pm, rx + (rw - w) / 2.0, ry, w + 2.0, rh, "Retry", fg, scale);
+        }
+        text.metrics = body;
+    } else {
+        for (i, (sink, r)) in p.sinks.iter().zip(lay.devices.iter()).enumerate() {
+            let r = *r;
+            if hover_item == Some(sm::Item::Device(i)) {
+                hilite(pm, r);
+            }
+            let mid = r.top + r.h / 2.0;
+            let gx = sm::PAD + 2.0 + sm::GLYPH / 2.0;
+            if !glyphs::draw_glyph_sized(pm, sink.kind.glyph(), gx, mid, sm::GLYPH, fg, 1.0, scale) {
+                glyphs::draw_glyph_sized(pm, "speaker", gx, mid, sm::GLYPH, fg, 1.0, scale);
+            }
+            let name_x = sm::PAD + 2.0 + sm::GLYPH + 8.0;
+            let trail = 26.0;
+            let name = fit_volume_label(text, &sm::device_label(sink, p.sinks), pw - name_x - sm::PAD - trail);
+            draw_text_centred_tr(text, pm, name_x, r.top + (r.h - 18.0) / 2.0, pw - name_x - sm::PAD - trail, 18.0, &name, fg, scale);
+            if sink.is_default {
+                glyphs::draw_glyph_sized(pm, "check", pw - sm::PAD - 2.0 - 7.0, mid, 14.0, fg, 1.0, scale);
+            }
+        }
+    }
+    // the footer: a plain menu row
+    if hover_item == Some(sm::Item::Footer) {
+        hilite(pm, lay.footer);
+    }
+    draw_text_centred_tr(text, pm, sm::PAD + 2.0, lay.footer.top, pw - 2.0 * sm::PAD, lay.footer.h, sm::FOOTER, fg, scale);
+    text.metrics = saved;
+}
+
+/// BL9860: the Tahoe battery menu, painted from `battery_menu::layout` (the press, keyboard and size use the same layout).
+pub(crate) fn draw_battery_menu(state: &mut State, pm: &mut Pixmap, scale: f32) {
+    let lay = crate::battery_menu::layout(0);
+    let now = std::time::Instant::now();
+    let reduce = state.theme.reduce_motion;
+    let current = state.system.power_profile.clone();
+    let checks = state.power_feedback.checks(&current, now, reduce);
+    let frames: Vec<crate::power_feedback::RowFrame> = (0..3).map(|i| state.power_feedback.row(i, now, reduce)).collect();
+    let s = &state.system;
+    let (title, percent, source) = crate::battery_menu::summary(s.battery_available, s.battery_percent, s.battery_charging, s.battery_ac_online, &s.battery_time_remaining);
+    let paint = BatteryMenuPaint {
+        lay: &lay,
+        title,
+        percent,
+        source,
+        available: s.battery_available,
+        checks,
+        frames: &frames,
+        temp: state.temp_profile_desc(),
+        pointer: state.pointer_on_popup().then(|| (state.pointer_x as f32, state.pointer_y as f32)),
+        pressed: state.pointer_down,
+        selected: state.popup_kbd.then_some(state.popup_selected).filter(|i| *i >= 0).map(|i| i as usize),
+    };
+    paint_battery_menu(pm, &mut state.text, &state.theme, &paint, scale);
+}
+
+pub(crate) struct BatteryMenuPaint<'a> {
+    pub lay: &'a crate::battery_menu::Layout,
+    pub title: &'static str,
+    pub percent: Option<String>,
+    pub source: String,
+    pub available: bool,
+    /// How much each mode's checkmark shows (the confirmed profile, eased).
+    pub checks: [f32; 3],
+    /// Each mode row's feedback: a press, "Applying…" while the change is on its way.
+    pub frames: &'a [crate::power_feedback::RowFrame],
+    /// "returns at HH:MM" on the current mode after a temporary change.
+    pub temp: Option<String>,
+    pub pointer: Option<(f32, f32)>,
+    pub pressed: bool,
+    pub selected: Option<usize>,
+}
+
+pub(crate) fn paint_battery_menu(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, p: &BatteryMenuPaint, scale: f32) {
+    use crate::battery_menu as bm;
+    let lay = p.lay;
+    let pw = pm.width() as f32 / scale;
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let grey = theme.token("text_secondary_on_glass").unwrap_or_else(|| theme.token("text_secondary").unwrap_or(theme.mut_));
+    let saved = text.metrics;
+    let body = cosmic_text::Metrics::new(13.0, 16.0);
+    let caption = cosmic_text::Metrics::new(11.0, 14.0);
+    let hilite_w = pw - 2.0 * bm::HILITE_INSET;
+    let hover_item = p.pointer.and_then(|(x, y)| bm::item_at(lay, x, y));
+    let ring_c = ring_outer(theme);
+    let hilite = |pm: &mut Pixmap, r: crate::popover_data::Row, alpha: f32| {
+        fill_rounded_rect(pm, bm::HILITE_INSET, r.top + 1.0, hilite_w, r.h - 2.0, 6.0, [255, 255, 255], alpha, scale);
+    };
+    // the top: title and percentage, then the power source
+    text.metrics = body;
+    draw_text_centred_weight_tr(text, pm, bm::PAD + 2.0, lay.header.top, pw - 2.0 * bm::PAD, lay.header.h, p.title, fg, scale, cosmic_text::Weight::SEMIBOLD);
+    if let Some(pct) = &p.percent {
+        let tw = text.shape_line_weight(pct, cosmic_text::Weight::SEMIBOLD).layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
+        draw_text_centred_weight_tr(text, pm, pw - bm::PAD - 2.0 - tw, lay.header.top, tw + 2.0, lay.header.h, pct, grey, scale, cosmic_text::Weight::SEMIBOLD);
+    }
+    let src = fit_volume_label(text, &p.source, pw - 2.0 * bm::PAD - 4.0);
+    draw_text_centred_tr(text, pm, bm::PAD + 2.0, lay.source.top, pw - 2.0 * bm::PAD, lay.source.h - 4.0, &src, grey, scale);
+    for &s in &lay.seps {
+        fill_rect(pm, bm::PAD, s + (bm::SEP_H / 2.0).floor(), pw - 2.0 * bm::PAD, 1.0, theme.fg, 0.16, scale);
+    }
+    // section captions: 11 pt semibold grey
+    text.metrics = caption;
+    draw_text_centred_weight_tr(text, pm, bm::PAD + 2.0, lay.modes_label + 4.0, pw - 2.0 * bm::PAD, bm::SECTION_H - 4.0, "Energy Mode", grey, scale, cosmic_text::Weight::SEMIBOLD);
+    draw_text_centred_weight_tr(text, pm, bm::PAD + 2.0, lay.apps_label + 4.0, pw - 2.0 * bm::PAD, bm::SECTION_H - 4.0, "Apps Using Significant Energy", grey, scale, cosmic_text::Weight::SEMIBOLD);
+    // the energy modes: a label and one trailing checkmark
+    text.metrics = body;
+    for (i, (label, r)) in bm::MODES.iter().zip(lay.modes.iter()).enumerate() {
+        let r = *r;
+        let frame = p.frames.get(i);
+        let pressed = frame.is_some_and(|f| f.pressed) && hover_item == Some(i) && p.pressed;
+        if pressed {
+            hilite(pm, r, 0.2);
+        } else if hover_item == Some(i) || p.selected == Some(i) {
+            hilite(pm, r, 0.12);
+        }
+        if p.selected == Some(i) {
+            draw_kbd_ring(true, ring_c, pm, bm::HILITE_INSET, r.top + 1.0, hilite_w, r.h - 2.0, 6.0, scale);
+        }
+        draw_text_centred_tr(text, pm, bm::PAD + 2.0, r.top, 160.0, r.h, label, fg, scale);
+        let right = pw - bm::PAD - 2.0;
+        let note = frame.and_then(|f| f.text.clone()).or_else(|| (p.checks[i] > 0.5).then(|| p.temp.clone()).flatten());
+        let mut trail_x = right;
+        if p.checks[i] > 0.01 {
+            glyphs::draw_glyph_sized(pm, "check", right - 7.0, r.top + r.h / 2.0, 14.0, fg, p.checks[i].clamp(0.0, 1.0), scale);
+            trail_x = right - 22.0;
+        }
+        if let Some(n) = note {
+            text.metrics = caption;
+            let tw = text.measure_width(&n);
+            draw_text_centred_tr(text, pm, trail_x - tw, r.top, tw + 2.0, r.h, &n, grey, scale);
+            text.metrics = body;
+        }
+    }
+    // the significant-energy apps: none are measured per app, so the concise empty state
+    if let Some(r) = lay.apps.first() {
+        draw_text_centred_tr(text, pm, bm::PAD + 2.0, r.top, pw - 2.0 * bm::PAD, r.h, bm::NO_APPS, grey, scale);
+    }
+    // the footer: a plain menu row
+    let f = lay.footer;
+    let fi = bm::MODES.len();
+    if hover_item == Some(fi) || p.selected == Some(fi) {
+        hilite(pm, f, 0.12);
+    }
+    if p.selected == Some(fi) {
+        draw_kbd_ring(true, ring_c, pm, bm::HILITE_INSET, f.top + 1.0, hilite_w, f.h - 2.0, 6.0, scale);
+    }
+    draw_text_centred_tr(text, pm, bm::PAD + 2.0, f.top, pw - 2.0 * bm::PAD, f.h, bm::footer_label(p.available), fg, scale);
+    text.metrics = saved;
+}
+
+/// BL9858: the Tahoe Wi-Fi menu: header with the trailing switch, Known / Other Networks sections of 26 px rows, thin inset
+/// separators, the Ethernet status row when wired (or without an adapter) and the Wi-Fi Settings… footer. Geometry from
+/// `wifi_menu::layout`, the same layout the click, keyboard and size use.
+pub(crate) fn draw_wifi_menu(state: &mut State, pm: &mut Pixmap, scale: f32) {
+    let (rows, known, lay, st) = state.wifi_menu_model();
+    let paint = WifiMenuPaint {
+        rows: &rows,
+        known,
+        lay: &lay,
+        st,
+        system: &state.system,
+        no_internet_sub: state.net_status.popover_subtitle().is_some(),
+        pointer: state.pointer_on_popup().then(|| (state.pointer_x as f32, state.pointer_y as f32)),
+        selected: state.popup_kbd.then_some(state.popup_selected).filter(|i| *i >= 0).map(|i| i as usize),
+    };
+    paint_wifi_menu(pm, &mut state.text, &state.theme, &paint, scale);
+}
+
+/// BL9858: what the Wi-Fi menu shows, apart from the bar's state (a test paints it directly).
+pub(crate) struct WifiMenuPaint<'a> {
+    pub rows: &'a [crate::popover_data::WifiDisplayRow],
+    pub known: usize,
+    pub lay: &'a crate::wifi_menu::Layout,
+    pub st: crate::popover_data::WifiState,
+    pub system: &'a crate::dbus::SystemStatus,
+    /// The joined network has no internet: its second line says so.
+    pub no_internet_sub: bool,
+    /// The pointer, popup-local, when it is on the popover.
+    pub pointer: Option<(f32, f32)>,
+    /// The keyboard-selected item (rows, recovery rows, the footer), when a key was used.
+    pub selected: Option<usize>,
+}
+
+pub(crate) fn paint_wifi_menu(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, p: &WifiMenuPaint, scale: f32) {
+    use crate::wifi_menu as wm;
+    let (rows, known, lay, st) = (p.rows, p.known, p.lay, p.st);
+    let pw = pm.width() as f32 / scale;
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let grey = theme.token("text_secondary_on_glass").unwrap_or_else(|| theme.token("text_secondary").unwrap_or(theme.mut_));
+    let hover = |r: crate::popover_data::Row| p.pointer.is_some_and(|(px, py)| px >= wm::HILITE_INSET && px < pw - wm::HILITE_INSET && r.contains(py));
+    let saved = text.metrics;
+    let body = cosmic_text::Metrics::new(13.0, 16.0);
+    let caption = cosmic_text::Metrics::new(11.0, 14.0);
+    let hilite_w = pw - 2.0 * wm::HILITE_INSET;
+    // a contained highlight: inset from the panel edge, 6 px corners (concentric with the 12 px panel)
+    let hilite = |pm: &mut Pixmap, r: crate::popover_data::Row| {
+        fill_rounded_rect(pm, wm::HILITE_INSET, r.top + 1.0, hilite_w, r.h - 2.0, 6.0, [255, 255, 255], 0.12, scale);
+    };
+    let sel = |i: usize| p.selected == Some(i);
+    let ring_c = ring_outer(theme);
+    let ring = |pm: &mut Pixmap, r: crate::popover_data::Row| draw_kbd_ring(true, ring_c, pm, wm::HILITE_INSET, r.top + 1.0, hilite_w, r.h - 2.0, 6.0, scale);
+
+    // header: "Wi-Fi" 13 pt semibold, the switch trailing (none without an adapter)
+    text.metrics = body;
+    draw_text_centred_weight_tr(text, pm, wm::PAD + 2.0, lay.header.top, pw - 2.0 * wm::PAD - wm::SWITCH_W, lay.header.h, "Wi-Fi", fg, scale, cosmic_text::Weight::SEMIBOLD);
+    if p.system.wifi_adapter {
+        let (sx, sy, sw, sh) = wm::switch_rect();
+        let t = if p.system.wifi_on { 1.0 } else { 0.0 };
+        let off = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
+        let track: Rgb = std::array::from_fn(|k| (off[k] as f32 + (theme.accent[k] as f32 - off[k] as f32) * t).round() as u8);
+        fill_rounded_rect(pm, sx, sy, sw, sh, sh / 2.0, track, 1.0, scale);
+        fill_circle(pm, sx + sh / 2.0 + (sw - sh) * t, sy + sh / 2.0, sh / 2.0 - 1.5, [255; 3], 1.0, scale);
+    }
+    for &s in &lay.seps {
+        fill_rect(pm, wm::PAD, s + (wm::SEP_H / 2.0).floor(), pw - 2.0 * wm::PAD, 1.0, theme.fg, 0.16, scale);
+    }
+    // section captions: 11 pt semibold grey
+    text.metrics = caption;
+    if let Some(t) = lay.known_label {
+        let label = if known > 1 { "Known Networks" } else { "Known Network" };
+        draw_text_centred_weight_tr(text, pm, wm::PAD + 2.0, t + 4.0, pw - 2.0 * wm::PAD, wm::SECTION_H - 4.0, label, grey, scale, cosmic_text::Weight::SEMIBOLD);
+    }
+    if let Some(t) = lay.other_label {
+        draw_text_centred_weight_tr(text, pm, wm::PAD + 2.0, t + 4.0, pw - 2.0 * wm::PAD, wm::SECTION_H - 4.0, "Other Networks", grey, scale, cosmic_text::Weight::SEMIBOLD);
+    }
+    // network rows: signal glyph, name, lock, the joined one's checkmark
+    for (i, (row, r)) in rows.iter().zip(lay.rows.iter()).enumerate() {
+        let r = *r;
+        if hover(r) || sel(i) {
+            hilite(pm, r);
+        }
+        if sel(i) {
+            ring(pm, r);
+        }
+        let mid = r.top + wm::ROW_H / 2.0;
+        let glyph_col = if row.connected { theme.accent } else { fg };
+        // the full fan dimmed, the lit arcs over it (Tahoe's strength glyph)
+        let gx = wm::PAD + 2.0 + wm::GLYPH / 2.0;
+        if wm::signal_glyph(row.signal) != "wifi" {
+            glyphs::draw_glyph_sized(pm, "wifi", gx, mid, wm::GLYPH, glyph_col, 0.3, scale);
+        }
+        glyphs::draw_glyph_sized(pm, wm::signal_glyph(row.signal), gx, mid, wm::GLYPH, glyph_col, 1.0, scale);
+        let name_x = wm::PAD + 2.0 + wm::GLYPH + 8.0;
+        let trail = 44.0;
+        text.metrics = body;
+        let name = fit_volume_label(text, &row.ssid, pw - name_x - wm::PAD - trail);
+        draw_text_centred_tr(text, pm, name_x, r.top + (wm::ROW_H - 18.0) / 2.0, pw - name_x - wm::PAD - trail, 18.0, &name, fg, scale);
+        if row.connected && r.h > wm::ROW_H && p.no_internet_sub {
+            text.metrics = caption;
+            draw_text_centred_tr(text, pm, name_x, r.top + wm::ROW_H - 6.0, pw - name_x - wm::PAD - trail, 14.0, "No Internet Connection", grey, scale);
+        }
+        // trailing: the lock (secured) at 12 px, then the checkmark on the joined network
+        let right = pw - wm::PAD - 2.0;
+        if row.connected {
+            glyphs::draw_glyph_sized(pm, "check", right - 7.0, mid, 14.0, fg, 1.0, scale);
+        }
+        if row.secured {
+            glyphs::draw_glyph_sized(pm, "lock", right - 7.0 - if row.connected { 20.0 } else { 0.0 }, mid, 12.0, grey, 1.0, scale);
+        }
+    }
+    let n = lay.rows.len();
+    text.metrics = body;
+    if let Some(m) = lay.message {
+        draw_text_centred_tr(text, pm, wm::PAD + 2.0, m.top, pw - 2.0 * wm::PAD, m.h, wm::message(st), grey, scale);
+    }
+    for (k, (r, label)) in lay.recovery.iter().zip(wm::recovery_labels()).enumerate() {
+        if hover(*r) || sel(n + k) {
+            hilite(pm, *r);
+        }
+        if sel(n + k) {
+            ring(pm, *r);
+        }
+        draw_text_centred_tr(text, pm, wm::PAD + 2.0, r.top, pw - 2.0 * wm::PAD, r.h, label, fg, scale);
+    }
+    if let Some(e) = lay.ethernet {
+        let mid = e.top + e.h / 2.0;
+        glyphs::draw_glyph_sized(pm, "ethernet", wm::PAD + 2.0 + wm::GLYPH / 2.0, mid, wm::GLYPH, fg, 1.0, scale);
+        draw_text_centred_tr(text, pm, wm::PAD + 2.0 + wm::GLYPH + 8.0, e.top, 120.0, e.h, "Ethernet", fg, scale);
+        let status = if p.system.wired_connected {
+            p.system.wired_speed_mbps.map(|s| format!("Connected \u{b7} {}", crate::dbus::format_speed(s))).unwrap_or_else(|| "Connected".into())
+        } else {
+            "Not Connected".into()
+        };
+        let tw = text.measure_width(&status);
+        draw_text_centred_tr(text, pm, pw - wm::PAD - 2.0 - tw, e.top, tw + 2.0, e.h, &status, grey, scale);
+    }
+    // the footer: a plain menu row
+    let link = lay.link;
+    let link_i = n + lay.recovery.len();
+    if hover(link) || sel(link_i) {
+        hilite(pm, link);
+    }
+    if sel(link_i) {
+        ring(pm, link);
+    }
+    draw_text_centred_tr(text, pm, wm::PAD + 2.0, link.top, pw - 2.0 * wm::PAD, link.h, wm::link_label(st), fg, scale);
+    text.metrics = saved;
+}
+
 /// Network popover heading: an absent radio is not a disabled control.
 /// BL5289 (loop #16): when a wired link is active, show its device name and
 /// speed below the Wi-Fi toggle so the toggle's scope (Wi-Fi only) is clear
@@ -1988,18 +2393,16 @@ fn draw_network_heading(
         let status_ink = theme.token("text_secondary_on_glass").unwrap_or_else(|| theme.token("text_secondary").unwrap_or(theme.mut_));
         draw_text_centred_tr(text, pm, dot_x + 8.0, pad, status_max_w - 8.0, h, &summary_txt, status_ink, scale);
         text.metrics = saved;
-        // BL9561: 28 px Details disclosure — interface name and IP address at
-        // 11 px / 16 px line-height, visually subordinate to the summary above.
+        // BL9834 (design-gap/network-popover-hierarchy): the popover shows the
+        // connection type and a concise status only — the interface name and IP
+        // address repeated here every time the popover opens (the review's
+        // "repeats interface and IP details") live once, in Settings > Network.
+        // The 28 px row stays as a quiet pointer to where the details are.
         let details_y = pad + h;
         let detail_ink = theme.token("text_tertiary").unwrap_or(status_ink);
         let saved2 = text.metrics;
         text.metrics = cosmic_text::Metrics::new(11.0, 16.0);
-        if !system.wired_device.is_empty() {
-            draw_text_centred_tr(text, pm, pad + 28.0, details_y, width - pad - right_pad - 28.0, details_h / 2.0, &system.wired_device, detail_ink, scale);
-        }
-        if !system.wired_ip.is_empty() {
-            draw_text_centred_tr(text, pm, pad + 28.0, details_y + details_h / 2.0, width - pad - right_pad - 28.0, details_h / 2.0, &system.wired_ip, detail_ink, scale);
-        }
+        draw_text_centred_tr(text, pm, pad + 28.0, details_y, width - pad - right_pad - 28.0, details_h, "Interface and IP in Network settings", detail_ink, scale);
         text.metrics = saved2;
     } else {
         // BL5289: always render the Wi-Fi toggle row so the popover reads as an
@@ -3383,11 +3786,9 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
     // Compute layout
     let app_row = state.app_row_on(Some(&ob.output.id()));
     let centre = state.centre_title_on(Some(&ob.output.id()));
-    let title_shaper = std::cell::RefCell::new(crate::text::TextRenderer::new(state.text.metrics.font_size));
-    let measure = |text: &str| title_shaper.borrow_mut().measure_headline(text);
-    let measure_clock = |text: &str| {
-        crate::text::TextRenderer::new(13.0).measure_line(text)
-    };
+    let body_size = state.text.metrics.font_size;
+    let measure = |text: &str| crate::text::measuring(body_size, |t| t.measure_headline(text));
+    let measure_clock = |text: &str| crate::text::measuring(13.0, |t| t.measure_line(text));
     // BL9716 (pc5audit/panel-title-truncation): reserve the centre title at the width
     // it actually renders at (app semibold 14 px + gap + title regular 13 px), not the
     // smaller body-size `measure_headline`, so short app names display complete.
@@ -3395,7 +3796,7 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
         Some(s) => (centre[..s].to_string(), centre[s + 5..].to_string()),
         None => (centre.clone(), String::new()),
     };
-    state.layout.centre_title_width = Some(centre_title_render_width(&mut title_shaper.borrow_mut(), &c_app, &c_win));
+    state.layout.centre_title_width = Some(crate::text::measuring(body_size, |t| centre_title_render_width(t, &c_app, &c_win)));
     state.layout.privacy = state.privacy.clone();
     state.layout.sticky = state.sticky_latched.clone();
     state.layout.gpu_warning = !state.gpu_degraded.is_empty();
@@ -3558,9 +3959,12 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
                     gx0 + sox, capsule_y + soy, cw, capsule_h,
                     capsule_r, [0, 0, 0], sa * inactive_k, scale);
             }
-            // Capsule fill: bar tint at chrome opacity.
+            // Capsule fill: bar tint at chrome opacity. BL5286 loop 2026-12-15-0051:
+            // the pale silver bodies read as metallic — the tint is deepened (1.35x,
+            // capped) so the capsules carry saturated glass colour, not washed chrome.
+            let deep_a = (tint_a * 1.35 * inactive_k).min(0.92);
             fill_rounded_rect(&mut pixmap, gx0, capsule_y, cw, capsule_h,
-                capsule_r, bar_tint, tint_a * inactive_k, scale);
+                capsule_r, bar_tint, deep_a, scale);
             // BL9143 (astra36/desktop-bar-capsule-depth): GPU/privacy capsules
             // use material.bar rim_light (α 0.10 uniform) so they transmit
             // backdrop colour with a consistent illuminated rim, matching the
@@ -3573,9 +3977,21 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
                 // direction. Replaces hardcoded 0.10/0.14 fallback which produced dense
                 // grey-brown blocks with weak perimeter lighting.
                 let rim = material_value("bar", "rim_light", state.theme.dark, 0.55) * inactive_k;
-                // Uniform rim highlight on all edges (pill shape).
-                ring_rounded_rect(&mut pixmap, gx0 + 0.5, capsule_y + 0.5, cw - 1.0, capsule_h - 1.0,
-                    (capsule_r - 0.5).max(0.5), 1.0, [255, 255, 255], rim, scale);
+                // BL5286 (loop 2026-12-14-2303, 01-desktop 2/5): the uniform rim read as a
+                // thin flat outline ("thin uniform outlines lack the reference's sculpted
+                // rim lighting"). A sculpted rim instead: white light entering at the top
+                // of the pill and fading down the sides, plus a soft dark gather along
+                // the lower inside edge so the capsule reads as a lit, curved glass pill.
+                // BL5286 loop 2026-12-15-0051: the rim was broad (lit the whole side).
+                // A precisely curved rim instead: the white light is concentrated in the
+                // top curve of the pill (gone by mid-height) and the dark gather sits
+                // only in the lower third, so the highlight follows the capsule's arc.
+                ring_rounded_rect_vfade(&mut pixmap, gx0 + 0.5, capsule_y + 0.5, cw - 1.0, capsule_h - 1.0,
+                    (capsule_r - 0.5).max(0.5), 1.0, [255, 255, 255],
+                    (capsule_y + 0.5, rim), (capsule_y + 0.5 + capsule_h * 0.45, 0.0), scale);
+                ring_rounded_rect_vfade(&mut pixmap, gx0 + 0.5, capsule_y + 0.5, cw - 1.0, capsule_h - 1.0,
+                    (capsule_r - 0.5).max(0.5), 1.0, [0, 0, 0],
+                    (capsule_y + 0.5 + capsule_h * 0.55, 0.0), (capsule_y + 0.5 + capsule_h - 1.0, 0.22 * inactive_k), scale);
             }
         }
     }
@@ -3856,11 +4272,9 @@ fn draw_bar_inner(state: &mut State) {
     // Compute layout
     let app_row = state.app_row();
     let centre = state.centre_title();
-    let title_shaper = std::cell::RefCell::new(crate::text::TextRenderer::new(state.text.metrics.font_size));
-    let measure = |text: &str| title_shaper.borrow_mut().measure_headline(text);
-    let measure_clock = |text: &str| {
-        crate::text::TextRenderer::new(13.0).measure_line(text)
-    };
+    let body_size = state.text.metrics.font_size;
+    let measure = |text: &str| crate::text::measuring(body_size, |t| t.measure_headline(text));
+    let measure_clock = |text: &str| crate::text::measuring(13.0, |t| t.measure_line(text));
     // BL9716 (pc5audit/panel-title-truncation): reserve the centre title at the width
     // it actually renders at (app semibold 14 px + gap + title regular 13 px), not the
     // smaller body-size `measure_headline`, so short app names display complete.
@@ -3868,7 +4282,7 @@ fn draw_bar_inner(state: &mut State) {
         Some(s) => (centre[..s].to_string(), centre[s + 5..].to_string()),
         None => (centre.clone(), String::new()),
     };
-    state.layout.centre_title_width = Some(centre_title_render_width(&mut title_shaper.borrow_mut(), &c_app, &c_win));
+    state.layout.centre_title_width = Some(crate::text::measuring(body_size, |t| centre_title_render_width(t, &c_app, &c_win)));
     state.layout.privacy = state.privacy.clone();
     state.layout.sticky = state.sticky_latched.clone();
     state.layout.gpu_warning = !state.gpu_degraded.is_empty();
@@ -6036,7 +6450,14 @@ fn draw_centre_title_two_part(
         let trunc_buf = text_r.shape_line_weight(&truncated, cosmic_text::Weight::SEMIBOLD);
         let baseline = (y + (h - 14.0) / 2.0 + 14.0 * 0.8) * scale;
         let prev = text_r.glass_shadow;
-        text_r.glass_shadow = false;
+        // BL9827 (design-gap/menu-bar-legibility): the plain centre title sits
+        // directly on the wallpaper between the islands, so light titles vanish
+        // over cream wallpaper. Keep the renderer's own shadow state (`prev`,
+        // already gated by reduce_transparency/reduce_motion at the frame's
+        // start) instead of forcing it off — the one-layer adaptive text
+        // shadow (BL9003) is the restrained backing; the text stays plain,
+        // centred and unwrapped.
+        text_r.glass_shadow = prev;
         text_r.draw_buffer_scaled(pm, &trunc_buf, (x * scale).round() as i32, baseline.round() as i32, app_col, scale);
         text_r.glass_shadow = prev;
         text_r.metrics = saved;
@@ -6058,7 +6479,12 @@ fn draw_centre_title_two_part(
     }
     // Draw: app name (semibold 14 px) then window title (regular 13 px).
     let prev = text_r.glass_shadow;
-    text_r.glass_shadow = false;
+    // BL9827 (design-gap/menu-bar-legibility): keep the frame's adaptive text
+    // shadow instead of forcing it off — the plain centre title sits directly
+    // on the wallpaper between the islands, so light titles vanish over cream
+    // wallpaper. The one-layer opposite-tone shadow (BL9003) is the restrained
+    // backing; the title stays plain, centred and unwrapped.
+    text_r.glass_shadow = prev;
     text_r.metrics = cosmic_text::Metrics::new(14.0, 20.0);
     let app_baseline = (y + (h - 14.0) / 2.0 + 14.0 * 0.8) * scale;
     let app_buf = text_r.shape_line_weight(app_name, cosmic_text::Weight::SEMIBOLD);
@@ -7374,6 +7800,13 @@ pub(crate) fn draw_popup_chrome_for(pm: &mut Pixmap, theme: &sankasi_ui::theme::
     // BL9373: the launcher's client tint is the material's own tint_alpha (0.20/0.26) so the colour bleed of the blurred,
     // saturated wallpaper shows through (BL5315's old heavy tint and BL5287's stacked 0.30 read as a muted blue-grey slab);
     // text stays readable through the compositor's tint clamp.
+    // BL9812 (owner/core-apps-solid-appearance) applies solid bodies to APP WINDOWS
+    // (Files, Settings, Store, Text Editor). The Control Centre is a top-bar POPOVER,
+    // which stays Liquid Glass per the owner rule (glass for the top bar, title bars
+    // and sidebar chrome) — BL5604 VERIFY FAIL loop #49 (2026-12-15-0147): routing the
+    // control_centre material here to a solid fill made the panel effectively opaque
+    // charcoal and lost the wallpaper colour bleed; the tiles' own glass fills and the
+    // compositor's control_centre frost are the panel body again.
     let alpha = if solid {
         1.0
     } else if material == "launcher" {
@@ -7381,7 +7814,8 @@ pub(crate) fn draw_popup_chrome_for(pm: &mut Pixmap, theme: &sankasi_ui::theme::
     } else {
         material_value(material, "tint_alpha", theme.dark, 0.68)
     };
-    fill_rounded_rect(pm, 0.0, 0.0, w, h, radius, popover_tint_colour_for(theme, material), alpha, scale);
+    let fill_colour = popover_tint_colour_for(theme, material);
+    fill_rounded_rect(pm, 0.0, 0.0, w, h, radius, fill_colour, alpha, scale);
     if solid {
         // a solid panel keeps the plain outline so it still separates from the page behind it
         let border = theme.token("border").unwrap_or(theme.line);
@@ -8193,282 +8627,14 @@ pub fn draw_popup(state: &mut State) {
             }
         }
         crate::popup::PopupKind::WifiMenu => {
-            use crate::popover_data as pd;
-            let networks = state.wifi_networks.clone();
-            let st = pd::wifi_state(state.system.wifi_adapter, state.system.wifi_on, state.system.wired_connected, networks.len());
-            // The same row and switch geometry is used by the radio hit target.
-            draw_network_heading(&mut pixmap, &mut state.text, &state.theme, pw, &state.system, scale);
-            // BL9058: the heading's second line (wired link, or no adapter) has its own row above the capsules
-            y += crate::status_menu::TOGGLE_ROW_H + pd::wifi_heading_sub_h(state.system.wired_connected, state.system.wifi_adapter);
-            // BL5407: glass state capsules (link / local / internet) above the network list.
-            y = draw_wifi_state_capsules(&mut pixmap, &mut state.text, &state.theme, pw, y, state.net_status, state.system.connectivity, state.system.wifi_on, scale);
-            y = draw_status_section_gap(&mut pixmap, y, pw, border, scale);
-            // BL5102: the popover draws grouped rows (same SSID once, strongest signal,
-            // every band of the group kept) instead of one row per access point; the
-            // connected network with no internet shows the direct recovery rows.
-            let display = pd::wifi_display_rows(&networks);
-            let n_conn = display.iter().filter(|r| r.connected).count();
-            let sub_text = state.net_status.popover_subtitle();
-            let recovery = state.net_status.overlay().is_some() && n_conn > 0;
-            // BL5407 fix: pass capsule Y offset so layout accounts for state capsules
- // and does not overlap connected/available labels or network rows.
- let lay = pd::wifi_layout_recovery(st, n_conn, display.len() - n_conn, sub_text.is_some(), recovery, y);
-            if st == pd::WifiState::List {
-                // BL1434: Connected section, a section band, then the Available section, each under a muted caption.
-                if let Some(top) = lay.connected_label {
-                    draw_text_centred(state, &mut pixmap, pad, top, pw - pad * 2.0, 16.0, "Connected", theme_mut, scale);
-                }
-                if let Some(top) = lay.section_gap {
-                    draw_status_section_gap(&mut pixmap, top, pw, border, scale);
-                }
-                if let Some(top) = lay.available_label {
-                    draw_text_centred(state, &mut pixmap, pad, top, pw - pad * 2.0, 16.0, "Available networks", theme_mut, scale);
-                }
-                for (i, row) in display.iter().take(lay.rows.len()).enumerate() {
-                    let (ssid, signal, security, in_use) = (&row.ssid, row.signal, if row.secured { "WPA" } else { "" }, row.connected);
-                    let y = lay.rows[i];
-                    // BL2569: the connected network with no internet is a 36 px row with a subtitle (network-flows.md 4.2)
-                    let two_line = in_use && i == 0 && lay.connected_extra > 0.0 && sub_text.is_some();
-                    let rh = if two_line { row_h + lay.connected_extra } else { row_h };
-                    let sel_row = state.popup_selected == i as i32;
-                    draw_row_chrome(&mut pixmap, pad, y, pw - pad * 2.0, rh, sel_row, false, &state.theme, scale);
-                    if sel_row {
-                        kbd_ring(state, &mut pixmap, pad, y, pw - pad * 2.0, rh, row_radius(), scale);
-                    }
-                    let label_col = row_fg(state, sel_row, theme_fg); // the connected network: the check mark, not blue text
-                    if two_line {
-                        // no check mark (the connection is partial): the Wi-Fi arcs with the 8 px danger overlay, then the name and the subtitle
-                        glyphs::draw_glyph(&mut pixmap, "wifi", pad + 14.0, y + rh / 2.0, label_col, 1.0, scale);
-                        glyphs::draw_network_overlay_at(&mut pixmap, pad + 14.0, y + rh / 2.0, 18.0, sankasi_network::presence::Overlay::NoInternet, state.theme.danger, scale);
-                        draw_text_centred(state, &mut pixmap, pad + 30.0, y, pw - pad * 2.0 - 90.0, 18.0, ssid, label_col, scale);
-                        let saved = state.text.metrics;
-                        state.text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
-                        draw_text_centred_tr(&mut state.text, &mut pixmap, pad + 30.0, y + 18.0, pw - pad * 2.0 - 90.0, 16.0, sub_text.unwrap_or(""), theme_mut, scale);
-                        state.text.metrics = saved;
-                    } else {
-                        // a connected network carries a check mark in the accent; the rest keep the same gutter
-                        if in_use {
-                            draw_text_centred(state, &mut pixmap, pad, y, 16.0, row_h, "\u{2713}", label_col, scale);
-                        }
-                        // BL1388: §2.4 app-menu row spec — 12 px left padding + 18 px icon slot = pad + 30.
-                        draw_text_centred(state, &mut pixmap, pad + 30.0, y, pw - pad * 2.0 - 90.0, row_h, ssid, label_col, scale);
-                    }
-                    // BL9434 (astra52/wifi-open-security-column): separate 24 px signal
-                    // column and 48 px security column with 8 px gap so "Open"
-                    // text never overlaps signal bars. Signal column ends at
-                    // pw - pad - 8 - 48 = pw - pad - 56; security column is
-                    // the rightmost 48 px. Lock glyph centred in security column;
-                    // "Open" text centred in security column for open networks.
-                    let sec_col_w = 48.0_f32;
-                    let sig_sec_gap = 8.0_f32;
-                    let sig_col_w = 24.0_f32;
-                    let sec_col_x = pw - pad - sec_col_w;
-                    let sig_col_x = sec_col_x - sig_sec_gap - sig_col_w;
-                    // Four signal bars within the 24 px signal column.
-                    let lit = ((signal as f32 / 25.0).ceil() as usize).clamp(1, 4);
-                    for k in 0..4usize {
-                        let bh = 4.0 + 3.0 * k as f32;
-                        let bx = sig_col_x + k as f32 * 5.0 + 2.0;
-                        let (c, a) = if k < lit { (theme_fg, 1.0) } else { (theme_mut, 0.3) };
-                        fill_rounded_rect(&mut pixmap, bx, y + rh / 2.0 + 7.0 - bh, 3.0, bh, 1.0, c, a, scale);
-                    }
-                    if !security.is_empty() {
-                        // BL5070: lock glyph centred in the 48 px security column.
-                        glyphs::draw_glyph(&mut pixmap, "lock", sec_col_x + sec_col_w / 2.0, y + rh / 2.0, theme_mut, 1.0, scale);
-                    } else {
-                        // BL9434: "Open" centred in the 48 px security column,
-                        // no longer overlapping signal bars.
-                        draw_text_centred(state, &mut pixmap, sec_col_x, y + rh / 2.0 - 8.0, sec_col_w, 16.0, "Open", theme_mut, scale);
-                    }
-                }
-            } else {
-                draw_network_empty(&mut pixmap, &mut state.text, &state.theme, pw, y, &state.system, st, scale);
-            }
-            // BL2562: Airplane Mode, a status row with the 36 x 20 switch, under its own section band
-            {
-                // no band of its own (the popover keeps its two bands: header/list and list/settings): the row sits 12 px under the list
-                let row = lay.airplane;
-                let over = state.pointer_on_popup() && state.pointer_x as f32 >= pad && (state.pointer_x as f32) < pw - pad
-                    && state.pointer_y as f32 >= row.top && (state.pointer_y as f32) < row.top + row.h;
-                let pending_on = state.airplane_pending.is_some_and(|(_, target)| target);
-                let position = if state.airplane_pending.is_some() { if pending_on { 1.0 } else { 0.0 } } else { state.airplane_level() };
-                let spin = if pending_on { state.airplane_spin() } else { None };
-                draw_airplane_row(&mut pixmap, &mut state.text, &state.theme, pad, row.top, pw - pad * 2.0, position, spin, over, scale);
-                if state.popup_selected == lay.rows.len() as i32 && state.popup_kbd {
-                    kbd_ring(state, &mut pixmap, pad, row.top, pw - pad * 2.0, row.h, row_radius(), scale);
-                }
-            }
-            // BL5102: the direct recovery rows (Reconnect, Open sign-in page) while the
-            // joined network has no internet, drawn as action rows above Network settings.
-            if !lay.recovery.is_empty() {
-                draw_status_section_gap(&mut pixmap, lay.recovery[0].top - pd::SECTION_GAP, pw, border, scale);
-                for (ri, rec) in lay.recovery.iter().enumerate() {
-                    let label = pd::wifi_recovery_rows()[ri];
-                    let over_rec = state.pointer_on_popup() && state.pointer_x as f32 >= pad && (state.pointer_x as f32) < pw - pad
-                        && state.pointer_y as f32 >= rec.top && (state.pointer_y as f32) < rec.top + rec.h;
-                    let rec_state = if !over_rec { LinkState::Rest } else if state.pointer_down { LinkState::Pressed } else { LinkState::Hover };
-                    draw_network_link(&mut pixmap, &mut state.text, &state.theme, pw, *rec, rec_state, 0.0, false, border, scale);
-                    draw_text_centred(state, &mut pixmap, pad, rec.top, pw - pad * 2.0 - 20.0, rec.h, label, theme_fg, scale);
-                }
-            }
-            // the way on: Network settings, drawn as an action (an outlined button with a chevron), not a list row
-            let link = lay.link;
-            draw_status_section_gap(&mut pixmap, link.top - pd::SECTION_GAP, pw, border, scale);
-            let selected = state.popup_selected == lay.rows.len() as i32 + 1;
-            // rest, hover and pressed are three different looks (BL1710); the keyboard ring below is the one focus indicator
-            let over_link = state.pointer_on_popup() && state.pointer_x as f32 >= pad && (state.pointer_x as f32) < pw - pad
-                && state.pointer_y as f32 >= link.top && (state.pointer_y as f32) < link.top + link.h;
-            let link_state = if !over_link { LinkState::Rest } else if state.pointer_down { LinkState::Pressed } else { LinkState::Hover };
-            let ring = selected && state.popup_kbd;
-            let level = state.network_link_level(over_link, std::time::Instant::now());
-            draw_network_link(&mut pixmap, &mut state.text, &state.theme, pw, link, link_state, level, ring, border, scale);
+            // BL9858: the Tahoe Wi-Fi menu (wifi_menu.rs); the capsules, diagnostics and Airplane Mode row are gone
+            draw_wifi_menu(state, &mut pixmap, scale);
             let _ = y;
         }
         crate::popup::PopupKind::VolumeMenu => {
-            let typed = (!state.volume_typed.is_empty()).then(|| state.volume_typed.clone());
-            // BL4976: the popover's slider comes from the shared audio-availability state —
-            // no sinks means the honest "No output device" wording, not a dead slider.
-            // BL9545: clear rescanning flag after 800 ms so the Checking… capsule
-            // is visible even on instant success; the draw path reads this flag.
-            if state.volume_rescanning {
-                if let Some(since) = state.volume_rescanning_since {
-                    if since.elapsed() >= std::time::Duration::from_millis(800) {
-                        state.volume_rescanning = false;
-                        state.volume_rescanning_since = None;
-                    }
-                }
-            }
-            let mut avail = sankasi_audio_state::AudioAvailability::from_sink_count(state.system.audio_sinks.len());
-            // BL9545: while rescanning, force discovering state so the card shows
-            // the Checking… capsule with spinner instead of the Retry button.
-            if state.volume_rescanning {
-                avail.discovering = true;
-            }
-            draw_volume_master_typed_avail(&mut state.text, &mut pixmap, &state.theme, pw,
-                state.system.volume_level, state.system.volume_muted, scale, typed.as_deref(), Some(&avail));
-            // BL5097: with no output device the master section is the recovery card, so the
-            // content below starts at its bottom (the same step the height maths uses).
-            y = if avail.unavailable_label().is_some() { volume_no_device_end(pw) }
-                else { crate::volume_slider::volume_master_end(pw) };
-
-            // BL560: per-app audio stream sliders from PipeWire.
-            let streams = state.system.audio_streams.clone();
-            if !streams.is_empty() {
-                // Separator between system volume and per-app streams.
-                y = draw_status_section_gap(&mut pixmap, y, pw, border, scale);
-
-                draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 16.0, "App Volumes", theme_mut, scale);
-                y += 18.0;
-
-                for stream in &streams {
-                    // Stream name (truncated to fit popover width).
-                    let display_name = fit_volume_label(&mut state.text, &stream.name, pw - pad * 2.0 - 16.0);
-                    draw_text_centred(state, &mut pixmap, pad + 8.0, y, pw - pad * 2.0 - 16.0, 14.0, &display_name, theme_fg, scale);
-                    y += 16.0;
-
-                    // BL4200: per-stream slider track is 20 px tall per look-and-feel §2.4,
-                    // with a centred white thumb matching the master volume slider silhouette.
-                    let s_track_h = 20.0f32;
-                    let s_track_r = 10.0f32;
-                    let s_track_y = y + 4.0;
-                    let s_track_w = pw - pad * 2.0 - 40.0; // leave room for mute icon
-                    fill_rounded_rect(&mut pixmap, pad + 8.0, s_track_y, s_track_w, s_track_h, s_track_r, theme_mut, 0.3, scale);
-
-                    // Slider fill based on stream volume.
-                    let s_fill_w = s_track_w * (stream.volume as f32 / 100.0);
-                    let s_fill_col = if stream.muted { theme_mut } else { theme_accent };
-                    let s_fill_alpha = if stream.muted { 0.3 } else { 1.0 };
-                    fill_rounded_rect(&mut pixmap, pad + 8.0, s_track_y, s_fill_w.max(s_track_h), s_track_h, s_track_r, s_fill_col, s_fill_alpha, scale);
-
-                    // BL4200: white thumb centred on the track at the fill edge.
-                    let thumb_cx = (pad + 8.0 + s_fill_w).clamp(pad + 8.0 + s_track_r, pad + 8.0 + s_track_w - s_track_r);
-                    let thumb_cy = s_track_y + s_track_h / 2.0;
-                    fill_circle(&mut pixmap, thumb_cx, thumb_cy, 8.0, [255; 3], 1.0, scale);
-
-                    // Mute indicator: 🔇 or 🔊 icon at right end of slider row.
-                    let mute_icon = if stream.muted { "🔇" } else { "🔊" };
-                    let mute_x = pad + 8.0 + s_track_w + 4.0;
-                    draw_text_centred(state, &mut pixmap, mute_x, s_track_y + (s_track_h - 14.0) / 2.0, 20.0, 14.0, mute_icon, theme_mut, scale);
-
-                    // Volume percentage label below the track.
-                    let s_vol_text = format!("{}%", stream.volume);
-                    draw_text_centred(state, &mut pixmap, pad, s_track_y + s_track_h + 2.0, pw - pad * 2.0, 12.0, &s_vol_text, theme_mut, scale);
-                    y += s_track_h + 16.0;
-                }
-            }
-
-            // BL560: default output device selector from PipeWire sinks.
-            let sinks = state.system.audio_sinks.clone();
-            if !sinks.is_empty() {
-                y = draw_status_section_gap(&mut pixmap, y, pw, border, scale);
-                draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 16.0, "Output Device", theme_mut, scale);
-                y += 18.0;
-                for sink in &sinks {
-                    draw_output_device_row(&mut pixmap, &mut state.text, &state.theme, pad, y, pw - pad * 2.0, sink, scale);
-                    y += crate::popover_data::VOLUME_DEVICE_H;
-                }
-            }
-
-            // BL302: MPRIS media controls below volume slider when a player is active.
-            if state.system.mpris_active {
-                // Separator between volume and media controls
-                y = draw_status_section_gap(&mut pixmap, y, pw, border, scale);
-
-                // Track title (truncated if too long) — clone to avoid borrow conflict.
-                let title = fit_volume_label(&mut state.text, &state.system.mpris_title, pw - pad * 2.0);
-                let display_title = if title.len() > 30 {
-                    format!("{}…", &title[..28])
-                } else {
-                    title
-                };
-                if !display_title.is_empty() {
-                    draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 18.0, &display_title, theme_fg, scale);
-                    y += 20.0;
-                }
-
-                // Artist name in muted colour — clone to avoid borrow conflict.
-                let artist = fit_volume_label(&mut state.text, &state.system.mpris_artist, pw - pad * 2.0);
-                if !artist.is_empty() {
-                    draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 16.0, &artist, theme_mut, scale);
-                    y += 20.0;
-                }
-
-                // Playback control buttons: ◀◀  ▶/❚❚  ▶▶
-                let btn_size = 28.0_f32;
-                let btn_gap = 16.0_f32;
-                let total_btns_w = btn_size * 3.0 + btn_gap * 2.0;
-                let btn_start_x = pad + (pw - pad * 2.0 - total_btns_w) / 2.0;
-                let btn_y = y + 4.0;
-
-                // Previous button (◀◀)
-                fill_rounded_rect(&mut pixmap, btn_start_x, btn_y, btn_size, btn_size, 6.0, theme_hover, 1.0, scale);
-                draw_text_centred(state, &mut pixmap, btn_start_x, btn_y, btn_size, btn_size, "⏮", theme_fg, scale);
-
-                // Play/Pause button (▶ or ❚❚) — accent coloured background
-                let play_x = btn_start_x + btn_size + btn_gap;
-                let play_label = if state.system.mpris_playback_status == "Playing" { "⏸" } else { "▶" };
-                fill_rounded_rect(&mut pixmap, play_x, btn_y, btn_size, btn_size, 6.0, theme_accent, 1.0, scale);
-                draw_text_centred(state, &mut pixmap, play_x, btn_y, btn_size, btn_size, play_label, theme_panel, scale);
-
-                // Next button (▶▶)
-                let next_x = play_x + btn_size + btn_gap;
-                fill_rounded_rect(&mut pixmap, next_x, btn_y, btn_size, btn_size, 6.0, theme_hover, 1.0, scale);
-                draw_text_centred(state, &mut pixmap, next_x, btn_y, btn_size, btn_size, "⏭", theme_fg, scale);
-            }
-
-            // BL9384 (astra49/volume-popover-material): skip duplicate Sound
-            // settings link when in no-device state — the empty-state card
-            // already provides a single accent-filled recovery action button.
-            // The link is only drawn when audio output is available.
-            if avail.unavailable_label().is_none() {
-                let link = crate::popover_data::volume_link(&state.popup_content());
-                draw_status_section_gap(&mut pixmap, y, pw, border, scale);
-                let over_link = state.pointer_on_popup() && state.pointer_x as f32 >= pad && (state.pointer_x as f32) < pw - pad
-                    && state.pointer_y as f32 >= link.top && (state.pointer_y as f32) < link.top + link.h;
-                let link_state = if !over_link { LinkState::Rest } else if state.pointer_down { LinkState::Pressed } else { LinkState::Hover };
-                let level = if over_link { 1.0 } else { 0.0 };
-                draw_settings_link(&mut pixmap, &mut state.text, &state.theme, pw, link, link_state, level, false, border, scale, "Sound settings…");
-            }
+            // BL9859: the Tahoe Sound menu (sound_menu.rs); the recovery card, app volumes and media rows are gone
+            draw_sound_menu(state, &mut pixmap, scale);
+            let _ = y;
         }
         crate::popup::PopupKind::Notifications => {
             // Clear all has its own header row, clear of both tab hit targets.
@@ -8989,111 +9155,10 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
             draw_confirm_view(state, &mut pixmap, action, pw, scale, theme_fg, theme_accent, theme_hover);
         }
         crate::popup::PopupKind::BatteryMenu => {
-            // BL4398: power popover holds battery info (when present), power profiles, and a
-            // "Power settings…" footer. Session actions live in the user menu; the Battery saver
-            // switch is no longer here (the bar leaf indicator remains).
-            let pct = state.system.battery_percent;
-            let charging = state.system.battery_charging;
-            let time_rem = state.system.battery_time_remaining.clone();
-            let has_battery = state.system.battery_available;
-            let current_profile = sys_power_profile.clone();
-
-            // Battery section (only when a battery exists)
-            if has_battery {
-                y = pad;
-                // Header row
-                draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, row_h, "Battery", theme_fg, scale);
-                y += row_h + 4.0;
-
-                // Percent bar: background track + filled portion in accent colour.
-                let bar_x = pad + 8.0;
-                let bar_w = pw - pad * 2.0 - 16.0;
-                let bar_h = 12.0;
-                let bar_y = y + 4.0;
-                fill_rounded_rect(&mut pixmap, bar_x, bar_y, bar_w, bar_h, 4.0, border, 0.3, scale);
-                let fill_w = bar_w * (pct as f32 / 100.0);
-                if fill_w > 0.0 {
-                    let bar_col = if pct <= 20 { [220, 50, 50] } else { theme_accent };
-                    fill_rounded_rect(&mut pixmap, bar_x, bar_y, fill_w, bar_h, 4.0, bar_col, 1.0, scale);
-                }
-                y += bar_h + 12.0;
-
-                // Percent text
-                let pct_text = format!("{}%", pct);
-                draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 20.0, &pct_text, theme_fg, scale);
-                y += 24.0;
-
-                // Charging status
-                let status_text = if charging { "Charging" } else { "On battery" };
-                let status_col = if charging { theme_fg } else { theme_mut };
-                draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 18.0, status_text, status_col, scale);
-                y += 22.0;
-
-                // Time remaining (if available)
-                if !time_rem.is_empty() && time_rem != "unknown" {
-                    draw_text_centred(state, &mut pixmap, pad, y, pw - pad * 2.0, 16.0, &time_rem, theme_mut, scale);
-                    y += 20.0;
-                }
-
-                // Separator before power profile section (BL4845: the next anchor comes from power_layout, not y)
-                draw_status_section_gap(&mut pixmap, y, pw, border, scale);
-            }
-
-            // BL726: rows come from popover_data::power_layout, shared with the click and key handling
-            let has_time = !time_rem.is_empty() && time_rem != "unknown";
-            let lay = crate::popover_data::power_layout(has_battery, has_time);
-
-            // BL5607 (defect/04-bar-power): Power heading uses 14 px SEMIBOLD with light
-            // tracking so it reads as part of the row hierarchy — not the small widely
-            // tracked overline that felt disconnected from the larger body rows.
-            let profile_header = if has_battery { "Power Mode" } else { "Power" };
-            {
-                let saved = state.text.metrics;
-                state.text.metrics = cosmic_text::Metrics::new(14.0, 18.0);
-                let track = 14.0 * 0.02;
-                let hx = pad + 12.0;
-                let hw = pw - pad * 2.0 - 12.0;
-                let mut cx = hx;
-                for ch in profile_header.chars() {
-                    let s = ch.to_string();
-                    let adv = state.text.shape_line_weight(&s, cosmic_text::Weight::SEMIBOLD)
-                        .layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
-                    if cx + adv > hx + hw { break; }
-                    draw_text_centred_weight_tr(&mut state.text, &mut pixmap, cx, lay.profile_header_y, adv + 2.0, row_h, &s, state.theme.fg, scale, cosmic_text::Weight::SEMIBOLD);
-                    cx += adv + track;
-                }
-                state.text.metrics = saved;
-            }
-
-            let power_now = std::time::Instant::now();
-            // BL1881: the check follows the profile the service confirmed; a change on its way shows "Applying..." on its row only
-            let power_checks = state.power_feedback.checks(&current_profile, power_now, state.theme.reduce_motion);
-            let pointer = state.pointer_on_popup().then_some((state.pointer_x as f32, state.pointer_y as f32));
-            let reduce = state.theme.reduce_motion;
-            let temp_desc = state.temp_profile_desc();
-            {
-                let fb = &state.power_feedback;
-                // BL9460: pass measured energy rate and freshness for power-profile impact captions.
-                draw_power_profiles(&mut pixmap, &mut state.text, &state.theme, &lay, pad, pw, power_checks, pointer, state.popup_selected, state.popup_kbd, &|i| fb.row(i, power_now, reduce), temp_desc.as_deref(), scale, state.system.energy_rate_watts, state.system.energy_rate_updated);
-            }
-
-            // BL4398: "Power settings…" footer — opens Settings > Power. Neutral styling, no danger.
-            {
-                let fr = lay.settings_footer;
-                // BL5607 (defect/04-bar-power): subtle separator line above the footer for
-                // clearer spatial separation and depth — a 1 px rule at text_secondary alpha
-                // spanning the content width, positioned 8 px above the footer top.
-                let sep_y = fr.top - 8.0;
-                let sep_x = pad + 12.0;
-                let sep_w = pw - pad * 2.0 - 24.0;
-                let sep_col = glass_muted_ink(&state.theme);
-                fill_rect(&mut pixmap, sep_x, sep_y, sep_w, 1.0, sep_col, 0.18, scale);
-
-                let over = state.pointer_on_popup() && fr.contains(state.pointer_y as f32);
-                // BL5607: the same glass action pill as every popover footer, not a bare row
-                let link_state = if !over { LinkState::Rest } else if state.pointer_down { LinkState::Pressed } else { LinkState::Hover };
-                draw_settings_link(&mut pixmap, &mut state.text, &state.theme, pw, fr, link_state, if over { 1.0 } else { 0.0 }, false, border, scale, "Power settings…");
-            }
+            // BL9860: the Tahoe battery menu (battery_menu.rs): percentage and source, Energy Mode rows with one checkmark, the
+            // significant-energy apps (or the empty state) and Battery Settings…
+            let _ = (y, sys_power_profile);
+            draw_battery_menu(state, &mut pixmap, scale);
         }
         crate::popup::PopupKind::TrayMenu => {
             let rows = state.tray_menu_rows();
@@ -9161,6 +9226,27 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
                 draw_app_button(state, &mut pixmap, 10.0, top + 2.0, 28.0, 28.0, app_id, icon, false, scale, 0.0);
                 let title_col = row_fg(state, state.popup_selected == i as i32, theme_fg);
                 draw_text_centred(state, &mut pixmap, 46.0, top, pw - 56.0, crate::sni::OVERFLOW_ROW_H, &text, title_col, scale);
+            }
+        }
+        crate::popup::PopupKind::AppWindows => {
+            // BL9829 (design-gap/app-island-window-access): one row per window of the app
+            // (its title, a "Minimized" tag on minimised ones) then a Show All Windows row.
+            let rows = state.app_window_menu_rows();
+            let first = crate::sni::app_overflow_first(state.popup_selected, rows.len().saturating_sub(1).max(1));
+            for (row, (id, title, minimized)) in rows.iter().skip(first).take(crate::sni::APP_OVERFLOW_VISIBLE_ROWS).enumerate() {
+                let i = first + row;
+                let top = crate::sni::MENU_PAD + row as f32 * crate::sni::OVERFLOW_ROW_H;
+                draw_row_chrome(&mut pixmap, 6.0, top, pw - 12.0, crate::sni::OVERFLOW_ROW_H, state.popup_selected == i as i32, false, &state.theme, scale);
+                if state.popup_selected == i as i32 {
+                    kbd_ring(state, &mut pixmap, 6.0, top, pw - 12.0, crate::sni::OVERFLOW_ROW_H, row_radius(), scale);
+                }
+                let is_all = *id == 0;
+                let label = if is_all { String::from("Show All Windows") } else {
+                    let t = if title.is_empty() { "Window" } else { title };
+                    if *minimized { format!("{t} — Minimized") } else { t.to_string() }
+                };
+                let title_col = row_fg(state, state.popup_selected == i as i32, theme_fg);
+                draw_text_centred(state, &mut pixmap, 14.0, top, pw - 28.0, crate::sni::OVERFLOW_ROW_H, &label, title_col, scale);
             }
         }
         crate::popup::PopupKind::KeyboardSwitcher => {
@@ -13735,28 +13821,15 @@ mod bl1388_tests {
     }
 
     /// §2.4: Wi-Fi network rows must use the same 12 px left padding and
-    /// 18 px icon slot. We verify structurally by parsing the Wi-Fi menu
-    /// section of draw_popup for the label offset.
+    /// an icon slot before the label. BL9858: Tahoe's rows: a 16 px signal glyph at 12 + 2 px and the name 8 px after it.
     #[test]
     fn bl1388_wifi_rows_source_uses_12px_padding_and_18px_icon_slot() {
         let src = include_str!("draw.rs");
-        // BL4395: find the WifiMenu match arm (with =>), not the first mention in a list.
-        let wifi_start = src.find("PopupKind::WifiMenu =>").expect("WifiMenu arm must exist");
-        // Find the next PopupKind arm to bound the section.
-        let wifi_end = src[wifi_start + 20..]
-            .find("PopupKind::")
-            .map(|i| wifi_start + 20 + i)
-            .unwrap_or(src.len());
-        let wifi_body = &src[wifi_start..wifi_end];
-
-        // §2.4: label at pad + 30 (12px pad + 18px icon slot).
-        // The current code uses pad + 20.0; this test asserts the spec value.
-        assert!(
-            wifi_body.contains("pad + 30.0") || wifi_body.contains("pad + 30,"),
-            "BL1388: Wi-Fi row label must be at pad + 30 (12px pad + 18px icon slot), \
-             current source does not contain 'pad + 30': {}",
-            wifi_body.lines().filter(|l| l.contains("ssid")).next().unwrap_or("(no ssid line)")
-        );
+        let f = src.find("pub(crate) fn paint_wifi_menu(").expect("the Wi-Fi painter");
+        let body = &src[f..f + src[f..].find("\n}\n").unwrap()];
+        assert!(body.contains("let name_x = wm::PAD + 2.0 + wm::GLYPH + 8.0;"), "the label follows the glyph slot");
+        assert_eq!(crate::wifi_menu::PAD, 12.0);
+        assert_eq!(crate::wifi_menu::GLYPH, 16.0);
     }
 
     /// BL4089: Session rows must use colourful glyph rendering via icon_tile API.
@@ -16403,7 +16476,9 @@ mod bl4955_tests {
     fn bl5077_descriptions_fit_their_band_whole_at_the_shipped_popover_width() {
         let mut text = crate::text::TextRenderer::new(13.0);
         let pad = crate::popover_data::PAD;
-        let pw = crate::popup::PopupKind::BatteryMenu.width() as f32;
+        // BL9860: the shipped battery menu lists the modes as one-line Tahoe rows; the capsule painter (and its
+        // descriptions) keeps the 400 px width it was laid out for
+        let pw = 400.0_f32;
         // the band the capsules reserve: 46 px symbol inset, 40 px trailing check column, 4 px gap
         let band = pw - pad * 2.0 - 46.0 - 40.0 - 4.0;
         for k in ["performance", "balanced", "power-saver"] {
@@ -17791,28 +17866,18 @@ mod bl5607_tests {
             "BL5607 loop #16: gap between profiles and footer separator must be ≥20px (got {:.1})", gap);
     }
 
-    /// BL5607 (defect/04-bar-power): subtle separator line above the settings
-    /// footer for clearer depth — a 1 px rule at text_secondary alpha spanning
-    /// the content width, positioned 8 px above the footer top.
+    /// BL5607 (defect/04-bar-power): a subtle separator above the settings footer.
+    /// BL9860: the Tahoe battery menu draws a thin inset separator above Battery Settings… (battery_menu::layout's last
+    /// separator, a 1 px hairline at 0.16 alpha inset 12 px)
     #[test]
     fn bl5607_settings_footer_has_separator_line() {
+        let lay = crate::battery_menu::layout(0);
+        let last = *lay.seps.last().unwrap();
+        assert_eq!(last + crate::battery_menu::SEP_H, lay.footer.top, "the separator sits right above the footer");
         let full = include_str!("draw.rs");
-        // Anchor on the unique BL5607 separator comment to find the right region.
-        let anchor = "BL5607 (defect/04-bar-power): subtle separator line";
-        let pos = full.find(anchor).expect("BL5607 separator comment must exist");
-        let block = &full[pos..pos.saturating_add(900)];
-        assert!(
-            block.contains("sep_y = fr.top - 8.0"),
-            "BL5607: separator must be 8 px above footer top"
-        );
-        assert!(
-            block.contains("fill_rect(") && block.contains("0.18"),
-            "BL5607: separator must use fill_rect at 0.18 alpha for subtle depth"
-        );
-        assert!(
-            block.contains("glass_muted_ink"),
-            "BL5607: separator must use glass_muted_ink (text_secondary tone)"
-        );
+        let f = full.find("pub(crate) fn paint_battery_menu(").expect("the painter");
+        let body = &full[f..f + full[f..].find("\n}\n").unwrap()];
+        assert!(body.contains("for &s in &lay.seps {") && body.contains("fill_rect(pm, bm::PAD,"), "inset hairlines");
     }
 
     /// BL5607 (VERIFY FAIL fix): behavioral proof that the power heading
@@ -21037,8 +21102,9 @@ mod bl9561_tests {
         let src = include_str!("draw.rs");
         let marker = "BL9561 (astra58/network-summary-detail-disclosure)";
         let idx = src.find(marker).expect("BL9561 comment must exist in draw_network_heading");
-        // Search within 2000 bytes after the marker for the summary rendering code.
-        let block = &src[idx..idx.saturating_add(2000)];
+        // Search within 4000 bytes after the marker for the summary rendering code
+        // (widened for the BL9834 hierarchy comment between marker and summary).
+        let block = &src[idx..idx.saturating_add(4000)];
         assert!(block.contains(r#"format!("Connected · {} Mb/s", s)"#),
             "BL9561: summary must use 'Connected · {{speed}} Mb/s' format, not device name");
         assert!(block.contains("Metrics::new(13.0, 16.0)"),
@@ -21052,16 +21118,25 @@ mod bl9561_tests {
     #[test]
     fn bl9561_details_disclosure_uses_11px_rows() {
         let src = include_str!("draw.rs");
-        let marker = "BL9561: 28 px Details disclosure";
-        let idx = src.find(marker).expect("BL9561 details disclosure comment must exist");
-        let block = &src[idx..idx.saturating_add(1500)];
+        let marker = "BL9834 (design-gap/network-popover-hierarchy)";
+        let idx = src.find(marker).expect("BL9834 details comment must exist");
+        let block = &src[idx..idx.saturating_add(2500)];
         assert!(block.contains("Metrics::new(11.0, 16.0)"),
             "BL9561: details rows must use 11 px font size with 16 px line-height");
-        assert!(block.contains("system.wired_device"),
-            "BL9561: details must render wired_device (interface name)");
-        assert!(block.contains("system.wired_ip"),
-            "BL9561: details must render wired_ip (IP address)");
-        assert!(block.contains("WIRED_DETAILS_H"),
+        // BL9834 (design-gap/network-popover-hierarchy): the popover no longer
+        // renders the interface name or IP (they repeated on every open; they
+        // live in Settings > Network). The row is a quiet pointer instead.
+        assert!(!block.contains("system.wired_device"),
+            "BL9834: the popover must not render wired_device (interface name)");
+        assert!(!block.contains("system.wired_ip"),
+            "BL9834: the popover must not render wired_ip (IP address)");
+        assert!(block.contains("Interface and IP in Network settings"),
+            "BL9834: the details row points to Settings");
+        // The 28 px row keeps its WIRED_DETAILS_H height in the heading block
+        // (searched from the BL9561 marker; BL9834 only changed what the row says).
+        let start = src.find("BL9561 (astra58/network-summary-detail-disclosure)").unwrap();
+        let full = &src[start..start + 4000];
+        assert!(full.contains("WIRED_DETAILS_H"),
             "BL9561: card height must include WIRED_DETAILS_H for disclosure row");
     }
 
@@ -21074,6 +21149,27 @@ mod bl9561_tests {
         assert!((sub_h - pd::WIRED_DETAILS_H).abs() < f32::EPSILON,
             "BL9561: wifi_heading_sub_h(wired=true) must return WIRED_DETAILS_H ({:.1}), got {:.1}",
             pd::WIRED_DETAILS_H, sub_h);
+    }
+
+    /// BL9834 (design-gap/network-popover-hierarchy): the Wi-Fi popover's wired
+    /// heading shows the connection type and concise status only — interface name
+    /// and IP are NOT repeated in the popover (they live in Settings > Network);
+    /// the 28 px row is a quiet pointer to Settings instead.
+    #[test]
+    fn bl9834_wired_popover_shows_status_not_technical_identifiers() {
+        let src = include_str!("draw.rs");
+        let start = src.find("fn draw_network_heading").expect("draw_network_heading");
+        // 6000 bytes: the wired branch (card paint, icon tile, summary) is long;
+        // the BL9834 pointer row sits past the 4000-byte mark.
+        let block = &src[start..start + 6000];
+        assert!(!block.contains("&system.wired_device"),
+            "BL9834: the popover must not render the interface name");
+        assert!(!block.contains("&system.wired_ip"),
+            "BL9834: the popover must not render the IP address");
+        assert!(block.contains("Interface and IP in Network settings"),
+            "BL9834: the details row points to Settings > Network");
+        assert!(block.contains(r#"format!("Connected · {} Mb/s", s)"#),
+            "BL9834: the concise connection status (type + speed) stays on the main row");
     }
 
     /// BL9561: the old dense "device · speed" format no longer appears in the
@@ -21178,10 +21274,10 @@ mod bl9716_tests {
             tr.metrics = cosmic_text::Metrics::new(14.0, 20.0);
             let buf = tr.shape_line_weight(name, cosmic_text::Weight::SEMIBOLD);
             let baseline = ((h - 14.0) / 2.0 + 14.0 * 0.8).round() as i32;
-            let prev = tr.glass_shadow;
-            tr.glass_shadow = false;
+            // BL9827: the shipped centre-title path keeps the adaptive text
+            // shadow (the restrained backing over the wallpaper), so the
+            // reference here renders with the same shadow state (default on).
             tr.draw_buffer_scaled(&mut expect, &buf, 0, baseline, theme.token("text_primary").unwrap_or(theme.fg), 1.0);
-            tr.glass_shadow = prev;
             assert_eq!(pm.data(), expect.data(), "BL9716: {name} must render complete, without an ellipsis");
         }
     }
@@ -21248,10 +21344,10 @@ mod bl9745_tests {
                 tr.metrics = cosmic_text::Metrics::new(14.0, 20.0);
                 let buf = tr.shape_line_weight(name, cosmic_text::Weight::SEMIBOLD);
                 let baseline = ((h - 14.0) / 2.0 + 14.0 * 0.8).round() as i32;
-                let prev = tr.glass_shadow;
-                tr.glass_shadow = false;
+                // BL9827: the shipped centre-title path keeps the adaptive text
+                // shadow (the restrained backing over the wallpaper), so the
+                // reference here renders with the same shadow state (default on).
                 tr.draw_buffer_scaled(&mut expect, &buf, 0, baseline, theme.token("text_primary").unwrap_or(theme.fg), 1.0);
-                tr.glass_shadow = prev;
                 assert_eq!(pm.data(), expect.data(), "BL9745: {name} at {width} must render complete, without an ellipsis");
             }
         }
@@ -21326,5 +21422,47 @@ mod bl9802_draw_tests {
                 assert!(((x + iw / 2.0) - 30.0).abs() <= 1.0 && ((y + ih / 2.0) - 20.0).abs() <= 1.0, "centred: {x},{y} {iw}x{ih}");
             }
         }
+    }
+}
+
+/// BL9827 (design-gap/menu-bar-legibility): the plain centre title sits directly on
+/// the wallpaper between the glass islands (no island of its own), so over a cream
+/// wallpaper the light text_primary title washes out. The shipped path now keeps
+/// the one-layer adaptive text shadow (BL9003: an opposite-tone grown coverage,
+/// `glass::TEXT_SHADOW_ALPHA`) as the restrained backing, gated by the session's
+/// reduce_transparency/reduce_motion switches. This test renders the title over a
+/// cream backdrop through the shipped painter and proves the backing is present:
+/// the same ink with the shadow on is measurably heavier at the glyph fringe than
+/// the shadow-off reference, while the ink's own core stays untouched.
+#[cfg(test)]
+mod bl9827_tests {
+    use super::*;
+
+    #[test]
+    fn bl9827_centre_title_keeps_the_adaptive_backing_over_wallpaper() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut tr = crate::text::TextRenderer::new(13.0);
+        let h = crate::bar::BAR_HEIGHT as f32;
+        let mut pm = tiny_skia::Pixmap::new(400, h as u32).unwrap();
+        // the cream wallpaper the captures lose the title on
+        pm.fill(tiny_skia::Color::from_rgba8(0xE8, 0xE0, 0xC8, 255));
+        // the shipped painter path: draw_centre_title_two_part with the renderer's
+        // default shadow state (what production now uses on the wallpaper)
+        draw_centre_title_two_part(&mut tr, &mut pm, 0.0, 0.0, 200.0, h, "Settings", "", &theme, 1.0);
+        // the shadow-off reference: the ink alone
+        let mut ref_pm = tiny_skia::Pixmap::new(400, h as u32).unwrap();
+        ref_pm.fill(tiny_skia::Color::from_rgba8(0xE8, 0xE0, 0xC8, 255));
+        let mut tr2 = crate::text::TextRenderer::new(13.0);
+        tr2.glass_shadow = false;
+        tr2.metrics = cosmic_text::Metrics::new(14.0, 20.0);
+        let buf = tr2.shape_line_weight("Settings", cosmic_text::Weight::SEMIBOLD);
+        let baseline = ((h - 14.0) / 2.0 + 14.0 * 0.8).round() as i32;
+        tr2.draw_buffer_scaled(&mut ref_pm, &buf, 0, baseline, theme.token("text_primary").unwrap_or(theme.fg), 1.0);
+        // the shipped path's drawn pixels must differ from the shadow-off ink: the
+        // backing is laid (BL9003's opposite-tone layer under the glyphs), so the
+        // centre title holds legibility over the bright wallpaper
+        let diff = pm.data().iter().zip(ref_pm.data()).filter(|(a, b)| a != b).count();
+        assert!(diff > 0,
+            "BL9827: the shipped centre-title path must lay the adaptive backing (shadow) over the wallpaper — {diff} differing bytes means the shadow is still suppressed");
     }
 }

@@ -358,6 +358,37 @@ mod bl9815_tests {
 }
 
 #[cfg(test)]
+mod bl9861_tray_tests {
+    /// BL9861 (owner: all tray icons bold): an app's thin template art (Claude, Slack) is thickened at its final size to the
+    /// system glyphs' weight; solid art is left alone.
+    #[test]
+    fn bl9861_thin_tray_art_is_thickened_to_the_bar_weight_and_solid_art_is_not() {
+        use crate::glyphs::{bar_stroke_px, mean_stroke_px, thicken_to_bar_weight};
+        let scale = 2.0;
+        let mut thin = tiny_skia::Pixmap::new(48, 48).unwrap();
+        for i in 8..40 {
+            for (x, y) in [(i, 23), (i, 24), (23, i), (24, i)] {
+                thin.pixels_mut()[y * 48 + x] = tiny_skia::PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
+            }
+        }
+        let before = mean_stroke_px(&thin).unwrap();
+        assert!(thicken_to_bar_weight(&mut thin, [255, 255, 255], scale) >= 1, "a 2 px cross is thickened");
+        let after = mean_stroke_px(&thin).unwrap();
+        let want = bar_stroke_px(scale) * scale;
+        assert!(after > before && (after - want).abs() <= 1.5, "{before:.1} -> {after:.1} device px, the bar weight is {want:.1}");
+        let mut solid = tiny_skia::Pixmap::new(48, 48).unwrap();
+        solid.fill(tiny_skia::Color::WHITE);
+        assert_eq!(thicken_to_bar_weight(&mut solid, [255, 255, 255], scale), 0, "solid art is left alone");
+        // the app-art rule (median run): thin rays meeting at a solid hub are thickened, the hub does not stop it
+        let mut star = tiny_skia::Pixmap::new(48, 48).unwrap();
+        let px = tiny_skia::PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
+        for i in 6..42 { for d in 0..2 { star.pixels_mut()[(23 + d) * 48 + i] = px; star.pixels_mut()[i * 48 + 23 + d] = px; } }
+        for y in 18..30 { for x in 18..30 { star.pixels_mut()[y * 48 + x] = px; } }
+        assert!(crate::glyphs::thicken_thin_art(&mut star, [255, 255, 255], scale) >= 1, "rays at a hub are thickened");
+    }
+}
+
+#[cfg(test)]
 mod bl9856_tests {
     /// BL9856 (design review 14 Dec 10:01 PM: "why app menu starts with 2 columns and weird bg"): the app menu's surface keeps room
     /// for a submenu; nothing may be painted there until one opens (a full-surface shadow was frosted into a dark second

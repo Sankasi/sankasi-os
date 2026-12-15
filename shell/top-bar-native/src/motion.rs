@@ -617,7 +617,23 @@ pub fn popover_frame_kind(_control_center: bool, opening: bool, elapsed_ms: f64,
 
 /// Retarget from the picture currently displayed, including a half-open or half-closed popup.
 pub fn popover_frame_from(from: PopoverFrame, opening: bool, elapsed_ms: f64, reduce_motion: bool) -> PopoverFrame {
-    let frame = popover_frame(opening, elapsed_ms, reduce_motion);
+    popover_frame_from_kind(false, from, opening, elapsed_ms, reduce_motion)
+}
+
+/// BL9818: as [`popover_frame_from`], with the popover kind's own tokens — the
+/// notification centre opens on the slow 360 ms token (BL3029), everything else
+/// keeps the shell's 140 ms. The shipped open path must retarget on the same
+/// clock the close and the frame-clock tick use, or the panel's motion bookkeeping
+/// (`endpoint_painted`) settles on the wrong duration and the panel can be
+/// torn down before its settled frame is ever painted.
+pub fn popover_frame_from_kind(control_center: bool, from: PopoverFrame, opening: bool, elapsed_ms: f64, reduce_motion: bool) -> PopoverFrame {
+    // BL9818: the underlying frame evaluator only knows the generic 140 ms open
+    // token, so rescale the elapsed time onto the kind's own duration — the
+    // same curve, run over the slow 360 ms token when the kind asks for it.
+    let kind_ms = popover_duration_kind(control_center, opening, reduce_motion);
+    let generic_ms = popover_duration_ms(opening, reduce_motion);
+    let elapsed_ms = if generic_ms > 0.0 && kind_ms > 0.0 { elapsed_ms * generic_ms / kind_ms } else { elapsed_ms };
+    let frame = popover_frame_kind(control_center, opening, elapsed_ms, reduce_motion);
     if frame.done { return frame; }
     let (alpha, dy) = if opening { (1.0, 0.0) } else { (0.0, -4.0) };
     if (from.opacity - alpha).abs() < 1e-7 && (from.dy_px - dy).abs() < 1e-7 {

@@ -1675,3 +1675,64 @@ mod bl9422_tests {
             "BL9422: draw_search_list must skip rows entirely outside the visible viewport");
     }
 }
+
+#[cfg(test)]
+mod bl9831_tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> DiscoveredApp {
+        DiscoveredApp { app_id: id.into(), name: name.into(), generic_name: None, icon: String::new(), exec: format!("{id} %U"), actions: vec![], categories: vec![] }
+    }
+
+    const XBEL: &str = r#"<?xml version=\"1.0\"?><xbel version=\"1.0\">
+  <bookmark href=\"file:///home/me/report.pdf\" added=\"x\" modified=\"x\" visited=\"2026-02-02T00:00:00Z\"><info/></bookmark>
+</xbel>"#;
+
+    /// BL9831 (design-gap/spotlight-search-scope): one query returns clearly separated
+    /// application, file and action sections (each under its own header, each row
+    /// selectable with its own runnable command), with keyboard navigation over the
+    /// whole list and an explicit empty state when nothing matches.
+    #[test]
+    fn bl9831_app_file_and_action_results_are_separated_navigable_and_ranked() {
+        let apps = vec![app("rep", "Report Writer"), app("report-viewer", "Report Viewer")];
+        let panes = builtin_panes();
+        let files = vec![RecentFile { path: "/home/me/report.pdf".into(), name: "report.pdf".into(), visited: "2026-02-02".into() }];
+        // "rep" matches the two apps, the report.pdf recent file and (via keywords) settings/actions
+        let rows = build_rows(&apps, "rep", &panes, &files, &[], 0);
+
+        // Applications is its own section, first (exact/prefix match outranks files)
+        assert_eq!(rows[0].kind, RowKind::Header);
+        assert_eq!(rows[0].title, "Applications");
+        let app_rows: Vec<&Row> = rows.iter().filter(|r| r.kind == RowKind::App).collect();
+        assert!(!app_rows.is_empty(), "app results present: {rows:?}");
+        assert_eq!(app_rows[0].title, "Report Writer", "exact/prefix match ranks first");
+        assert!(app_rows[0].item.is_some() && app_rows[0].cmd == "rep", "app row is selectable and runnable");
+
+        // Files is its own section, after Applications, with an xdg-open command
+        let fi = rows.iter().position(|r| r.kind == RowKind::Header && r.title == "Recent files").unwrap_or_else(|| panic!("a Files section; rows={rows:?}"));
+        assert!(rows[fi + 1].kind == RowKind::File && rows[fi + 1].cmd.starts_with("xdg-open "), "file row opens the document");
+        assert!(rows[fi + 1].item.is_some(), "file row is selectable");
+        assert!(fi > rows.iter().position(|r| r.title == "Applications").unwrap(), "Applications before Files");
+
+        // Actions, when they match, are their own section with a runnable command
+        let rows = build_rows(&apps, "wifi", &panes, &files, &[], 0);
+        let ai = rows.iter().position(|r| r.kind == RowKind::Header && r.title == "Actions").expect("an Actions section");
+        assert!(rows[ai + 1].kind == RowKind::Action && rows[ai + 1].cmd.starts_with("sankasi-action:"), "action row runs");
+
+        // keyboard navigation spans every section's rows: down walks all selectable items
+        let all = build_rows(&apps, "rep", &panes, &files, &[], 0);
+        let n = item_count(&all);
+        assert!(n >= 3, "at least app(s) + file are selectable: {n}");
+        assert_eq!(move_selection(0, 108, n), 1, "Down steps into the next row, across section boundaries when needed");
+        assert_eq!(move_selection(1, 103, n), 0, "Up steps back across section boundaries");
+        assert_eq!(move_selection(n as i32 - 1, 103, n), n as i32 - 2, "Up moves back across section boundaries");
+
+        // explicit empty state: a no-match query says so and offers a recovery action
+        let none = build_rows(&apps, "zzzzqqq", &panes, &files, &[], 0);
+        assert!(none[0].title.contains("No results"), "explicit empty state: {:?}", none[0].title);
+        assert_eq!(item_count(&none), 1, "exactly one recovery action");
+        assert_eq!(none.iter().find(|r| r.item.is_some()).map(|r| r.cmd.as_str()), Some(STORE_SEARCH_ACTION));
+        // and the truly empty query draws nothing
+        assert!(build_rows(&apps, "", &panes, &files, &[], 0).is_empty());
+    }
+}

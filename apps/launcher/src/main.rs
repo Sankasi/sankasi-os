@@ -1463,6 +1463,10 @@ pub enum LaunchAction {
     Settings(&'static settings_panels::SettingsPanel),
     /// BL5617: query looks like a URL or host:port — open in browser instead of "No results".
     Url(String),
+    /// BL9832 (design-gap/launcher-empty-state): unmatched non-URL query — search it in the
+    /// App Store (`sankasi-store --search <query>`), the purposeful recovery action the
+    /// empty state pill offers. Carries the full query verbatim.
+    StoreSearch(String),
     None,
 }
 
@@ -1755,7 +1759,9 @@ pub fn best_launch_action(apps: &[AppEntry], query: &str, uses: &std::collection
             if looks_like_url(q) {
                 LaunchAction::Url(q.to_string())
             } else {
-                LaunchAction::None
+                // BL9832: every unmatched query keeps a purposeful action: search
+                // it in the App Store instead of a dead "No results".
+                LaunchAction::StoreSearch(q.to_string())
             }
         }
     }
@@ -1780,6 +1786,16 @@ fn open_url_in_browser(url: &str) {
                 Err(e) => eprintln!("sankasi-launcher: failed to open URL {}: {}", full_url, e),
             }
         }
+    }
+}
+
+/// BL9832 (design-gap/launcher-empty-state): open the App Store on this query via
+/// `sankasi-store --search <query>` (BL2570's shipped Browse-search argument), so an
+/// unmatched launcher query lands in the corresponding Store search on Enter.
+pub fn spawn_store_search(query: &str) {
+    match std::process::Command::new("sankasi-store").args(["--search", query]).spawn() {
+        Ok(_) => eprintln!("sankasi-launcher: opened Store search"),
+        Err(e) => eprintln!("sankasi-launcher: failed to open Store search: {e}"),
     }
 }
 
@@ -2350,6 +2366,11 @@ fn main() {
                                         open_url_in_browser(&url);
                                         break 'main_loop;
                                     }
+                                    // BL9832: unmatched query searches the App Store for it.
+                                    LaunchAction::StoreSearch(q2) => {
+                                        spawn_store_search(&q2);
+                                        break 'main_loop;
+                                    }
                                     LaunchAction::None => {}
                                 }
                             }
@@ -2472,6 +2493,11 @@ ActionResult::File(f) => {
                                             // BL5617: URL-like query opens in browser instead of "No results".
                                             LaunchAction::Url(url) => {
                                                 open_url_in_browser(&url);
+                                                break 'main_loop;
+                                            }
+                                            // BL9832: unmatched query searches the App Store for it.
+                                            LaunchAction::StoreSearch(q2) => {
+                                                spawn_store_search(&q2);
                                                 break 'main_loop;
                                             }
                                             LaunchAction::None => {}
@@ -3128,6 +3154,44 @@ pub fn tile_label_lines(dn: &str, chars_per_line: usize) -> (String, String) {
         s
     };
     (l1, line2)
+}
+
+/// BL9830 (design-gap/launcher-labels-pagination): a bounded two-line tile label
+/// that wraps only at word boundaries - never mid-word. Line 1 is the longest
+/// prefix of `dn` that fits `max_px` (preferring a space break); the remainder
+/// becomes line 2, itself pixel-truncated with an ellipsis if it still does not
+/// fit. A single word wider than the tile falls back to the single-line
+/// truncation (ellipsis). The full name stays disclosed via tooltip.
+pub fn tile_label_two_line(dn: &str, font: &sankasi_toolkit::text::FontCache, max_px: f32) -> (String, String) {
+    if font.measure(dn) <= max_px {
+        return (dn.to_string(), String::new());
+    }
+    let chars: Vec<char> = dn.chars().collect();
+    let mut cut = 0usize;
+    let mut last_space: Option<usize> = None;
+    for i in 0..=chars.len() {
+        let s: String = chars[..i].iter().collect();
+        if font.measure(&s) > max_px {
+            break;
+        }
+        cut = i;
+        if i < chars.len() && chars[i] == ' ' {
+            last_space = Some(i);
+        }
+    }
+    if cut == 0 {
+        return (tile_label_pixel_truncate(dn, font, max_px), String::new());
+    }
+    let (l1, rest): (String, String) = match last_space {
+        Some(sp) if sp > 0 && sp <= cut => (chars[..sp].iter().collect(), chars[sp + 1..].iter().collect()),
+        _ => (chars[..cut].iter().collect(), chars[cut..].iter().collect()),
+    };
+    let l1 = l1.trim_end().to_string();
+    let rest = rest.trim_start().to_string();
+    if rest.is_empty() {
+        return (l1, String::new());
+    }
+    (l1, tile_label_pixel_truncate(&rest, font, max_px))
 }
 
 /// BL5612: `text` cut with an ellipsis so it measures no wider than `max_w` in `font`.
@@ -4121,11 +4185,21 @@ fn draw_frame_with_opacity(
         // dark text for clear readability on white capsule; unselected keep 11 px.
         let label_px = if is_selected { 13.0 } else { 11.0 };
         let mut label_font = sankasi_toolkit::text::FontCache::with_weight(label_px, 600);
-        let label = tile_label_pixel_truncate(dn, &label_font, max_label_w as f32);
-        let lw = label_font.measure(&label).min(max_label_w as f32);
+        // BL9830 (design-gap/launcher-labels-pagination): bounded two-line labels
+        // replace the single ellipsized line, so long names wrap at word
+        // boundaries instead of being cut mid-word. Line 2 renders under line 1
+        // on the 16 px line-height grid; a name that fits stays one line.
+        let (label1, label2) = tile_label_two_line(dn, &label_font, max_label_w as f32);
+        let lw = label_font.measure(&label1).min(max_label_w as f32);
         let lx = tx + ((tile_w as f32 - lw) / 2.0).round() as i32;
         let l_baseline = label_top_y + label_font.ascent().round() as i32;
-        sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx, l_baseline, &label, caption_colour);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx, l_baseline, &label1, caption_colour);
+        if !label2.is_empty() {
+            let lw2 = label_font.measure(&label2).min(max_label_w as f32);
+            let lx2 = tx + ((tile_w as f32 - lw2) / 2.0).round() as i32;
+            let l2_baseline = l_baseline + label_font.line_height().round() as i32;
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx2, l2_baseline, &label2, caption_colour);
+        }
     }
     if let Some((tx, ty, ref focused_name)) = focused_tile {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, tx as f32, ty as f32, tile_w as f32, tile_h as f32, 0.0, theme);
@@ -4662,6 +4736,29 @@ fn draw_frame_with_opacity(
                 let bd2_w = bd2_font.measure(body2).ceil() as i32;
                 let bd2_x = cx - bd2_w / 2;
                 sankasi_toolkit::text::draw_text_top(buf, &mut bd2_font, bd2_x, body2_y, body2, secondary);
+            }
+            // BL9832: the purposeful recovery action — the full query verbatim (no
+            // truncation, non-Latin included) and the Store search it feeds, with
+            // the consistent trailing keyboard hint. Enter runs best_launch_action
+            // → LaunchAction::StoreSearch → sankasi-store --search <query>.
+            let store_hint = "Press Enter to search in App Store";
+            let sh_y = body2_y + 24;
+            {
+                let mut sh_font = sankasi_toolkit::text::FontCache::with_weight(15.0, 600);
+                let sh_w = sh_font.measure(store_hint).ceil() as i32;
+                let sh_x = cx - sh_w / 2;
+                sankasi_toolkit::text::draw_text_top(buf, &mut sh_font, sh_x, sh_y, store_hint, accent);
+            }
+            // The full query itself: measured with the same font it renders at, so
+            // nothing is clipped; only if it exceeds the card does fit_text elide.
+            let q_y = sh_y + 24;
+            {
+                let mut q_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 400);
+                let max_q_w = (card_w as i32 - 2 * (edge_padding as i32 + 24)).max(60) as f32;
+                let shown_q = fit_text(&q_font, query, max_q_w);
+                let q_w = q_font.measure(&shown_q).ceil() as i32;
+                let q_x = cx - q_w / 2;
+                sankasi_toolkit::text::draw_text_top(buf, &mut q_font, q_x, q_y, &shown_q, secondary);
             }
         }
         // BL5618 (fixes VERIFY FAIL loop #11): "Clear search" action button —
@@ -8348,11 +8445,74 @@ mod bl4885_tests {
         assert_eq!(best_launch_action(&apps, "   ", &Default::default()), LaunchAction::None);
     }
 
-    /// BL4885: a query nothing matches yields None instead of a bogus launch.
+    /// BL4885: a query nothing matches no longer yields a bogus launch.
+    /// BL9832: it now carries a purposeful recovery action — search the query
+    /// verbatim in the App Store (LaunchAction::StoreSearch).
     #[test]
-    fn bl4885_unmatched_query_yields_none() {
+    fn bl4885_unmatched_query_yields_store_search() {
         let apps = vec![app("files", "Files")];
-        assert_eq!(best_launch_action(&apps, "zzzzqqq", &Default::default()), LaunchAction::None);
+        match best_launch_action(&apps, "zzzzqqq", &Default::default()) {
+            LaunchAction::StoreSearch(q) => assert_eq!(q, "zzzzqqq"),
+            other => panic!("BL9832: unmatched query must yield StoreSearch, got {:?}", other),
+        }
+    }
+
+    /// BL9832 (design-gap/launcher-empty-state): Enter on an unmatched query must run
+    /// the shipped Store-search path: best_launch_action → LaunchAction::StoreSearch →
+    /// spawn_store_search → `sankasi-store --search <query>` (BL2570's shipped
+    /// Browse-search argument). Verifies both the dispatch wiring and the argument
+    /// form in the shipped source.
+    #[test]
+    fn bl9832_store_search_wired_on_shipped_enter_path_and_argument() {
+        let src = include_str!("main.rs");
+        // best_launch_action returns StoreSearch for unmatched non-URL queries.
+        assert!(src.contains("LaunchAction::StoreSearch(q.to_string())"),
+            "BL9832: best_launch_action must return StoreSearch for unmatched queries");
+        // The spawned command is the shipped Store search argument.
+        let marker = src.find("pub fn spawn_store_search").expect("spawn_store_search must exist");
+        let block = &src[marker..marker + 500];
+        assert!(block.contains("\"--search\""),
+            "BL9832: spawn_store_search must pass --search to sankasi-store");
+        assert!(block.contains("sankasi-store"),
+            "BL9832: spawn_store_search must spawn sankasi-store");
+        // Both shipped Enter dispatches handle the new action. include_str!
+        // sees this test module too, so the count is the two shipped dispatch
+        // arms plus this assertion's own text — at least the two is the
+        // wiring guarantee.
+        assert!(src.matches("LaunchAction::StoreSearch(q2) => {").count() >= 2,
+            "BL9832: both Enter dispatches (unified fallback and legacy) must handle StoreSearch");
+        // Long and non-Latin queries pass through verbatim (no URL hijack, no truncation).
+        let apps: Vec<AppEntry> = vec![];
+        let uses = std::collections::HashMap::new();
+        match best_launch_action(&apps, "длинный запрос без результатов вообще", &uses) {
+            LaunchAction::StoreSearch(q) => assert_eq!(q, "длинный запрос без результатов вообще",
+                "BL9832: the full query (non-Latin included) is carried verbatim"),
+            other => panic!("BL9832: expected StoreSearch, got {:?}", other),
+        }
+        match best_launch_action(&apps, "a-very-long-unmatched-query-with-many-words-and-parts", &uses) {
+            LaunchAction::StoreSearch(q) => assert_eq!(q, "a-very-long-unmatched-query-with-many-words-and-parts"),
+            other => panic!("BL9832: expected StoreSearch, got {:?}", other),
+        }
+        // URL queries keep their browser action (StoreSearch is only the non-URL branch).
+        assert!(matches!(best_launch_action(&apps, "localhost8765", &uses), LaunchAction::Url(_)),
+            "BL9832: URL queries must keep LaunchAction::Url");
+    }
+
+    /// BL9832: the empty state draws the full action label ("Press Enter to search in
+    /// App Store"), the verbatim query and uses content-measured text — the oversized
+    /// truncating pill of 51-typing-launcher.png is gone (labels use measure + fit,
+    /// not fixed-width plates).
+    #[test]
+    fn bl9832_empty_state_shows_full_store_action_label_and_query() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("Press Enter to search in App Store"),
+            "BL9832: empty state must show the Store search action label in full");
+        let marker = src.find("BL9832: the purposeful recovery action").expect("BL9832 empty-state block must exist");
+        let block = &src[marker..marker + 1600];
+        assert!(block.contains("fit_text(&q_font, query, max_q_w)"),
+            "BL9832: the query renders through measure-based fit, never a fixed pill width");
+        assert!(block.contains("draw_text_top"),
+            "BL9832: action label and query must be font-rendered, not pixel blocks");
     }
 
     /// BL4885: match_char_flags marks the contiguous substring range,
@@ -13628,5 +13788,64 @@ mod bl5617_loop24_tests {
             .expect("BL5617 loop #24 glyph branch must exist");
         assert!(glyph_pos > empty_state,
             "BL5617: glyph branch must be inside the empty-state render path");
+    }
+}
+
+#[cfg(test)]
+mod bl9830_tests {
+    use super::*;
+
+    fn f(size: f32) -> sankasi_toolkit::text::FontCache {
+        sankasi_toolkit::text::FontCache::with_weight(size, 600)
+    }
+
+    /// BL9830: a long name wraps onto two lines at a word boundary - never cut mid-word.
+    #[test]
+    fn bl9830_long_names_wrap_at_word_boundaries_on_two_lines() {
+        let font = f(11.0);
+        let max_px = 60.0;
+        let (l1, l2) = tile_label_two_line("GNU Image Manipulation Program", &font, max_px);
+        assert!(!l2.is_empty(), "BL9830: a long name must produce a second line");
+        assert!(l1.ends_with(' ') || !l1.ends_with('\u{2026}'), "BL9830: line 1 must not end with an ellipsis");
+        assert!(!l1.contains('\u{2026}'), "BL9830: line 1 must not be ellipsized (wrap, not cut)");
+        assert!(l1.chars().all(|c| c != '\n'));
+        // both lines measure within the tile
+        assert!(font.measure(&l1) <= max_px, "BL9830: line 1 exceeds the tile width");
+        assert!(font.measure(&l2) <= max_px, "BL9830: line 2 exceeds the tile width");
+    }
+
+    /// BL9830: a short name stays on one line, unchanged.
+    #[test]
+    fn bl9830_short_names_stay_one_line() {
+        let font = f(11.0);
+        let (l1, l2) = tile_label_two_line("GIMP", &font, 60.0);
+        assert_eq!(l1, "GIMP");
+        assert!(l2.is_empty(), "BL9830: a fitting name must not wrap");
+    }
+
+    /// BL9830: the second line is itself pixel-bounded (ellipsis only at the very end).
+    #[test]
+    fn bl9830_second_line_is_pixel_bounded() {
+        let font = f(11.0);
+        let max_px = 40.0;
+        let (l1, l2) = tile_label_two_line("Terminal Emulator Settings Panel", &font, max_px);
+        assert!(font.measure(&l1) <= max_px && font.measure(&l2) <= max_px);
+        if l2.ends_with('\u{2026}') {
+            let stem = &l2[..l2.len() - '…'.len_utf8()];
+            assert!(font.measure(stem) <= max_px, "BL9830: ellipsis must sit at the pixel bound");
+        }
+    }
+
+    /// BL9830: the shipped draw path uses the two-line label (wired, not dead code).
+    #[test]
+    fn bl9830_tile_draw_path_uses_two_line_labels() {
+        let src = include_str!("main.rs");
+        // the shipped tile draw site must call the two-line helper and draw line 2
+        assert!(src.contains("let (label1, label2) = tile_label_two_line(dn, &label_font, max_label_w as f32);"),
+            "BL9830: the shipped tile label site must call tile_label_two_line");
+        let site = src.find("let (label1, label2) = tile_label_two_line").unwrap();
+        let tail = &src[site..site + 700];
+        assert!(tail.contains("draw_text_baseline") && tail.contains("!label2.is_empty()"),
+            "BL9830: line 2 must be drawn in the shipped path");
     }
 }

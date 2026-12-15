@@ -19,6 +19,9 @@ fn since(state: &CompositorState, time: u32) -> Duration {
 /// leaves the controls out (it is the drag area), so a tap on a light of a window whose client takes wl_touch itself
 /// (XWayland, Chrome, Slack) was sent to the app instead of clicking the light.
 pub fn on_chrome(state: &CompositorState, x: f64, y: f64) -> Option<crate::state::WindowId> {
+    if let Some((id, ..)) = light_near(state, x, y) {
+        return Some(id);
+    }
     let (xi, yi) = (x as i32, y as i32);
     let id = crate::windows::pointer_window(state, xi, yi)?;
     let ws = state.windows.get(&id)?;
@@ -27,6 +30,39 @@ pub fn on_chrome(state: &CompositorState, x: f64, y: f64) -> Option<crate::state
         || inside(crate::ssd::tile_button_rect(ws))
         || inside(crate::ssd::pin_button_rect(ws));
     (control || crate::ssd::hit_test_titlebar(ws, xi, yi)).then_some(id)
+}
+
+/// BL9813: the touch target of a traffic light is 44 x 44 px (Apple HIG) centred on the light, larger than the 22 px light and
+/// reaching past the window's edge. The light of the topmost window whose target holds (x, y), the nearest when targets of
+/// neighbouring lights overlap: (window, button index, the light's centre). The light itself must be visible there (no other
+/// window over it).
+pub const LIGHT_TARGET: f64 = 44.0;
+pub fn light_near(state: &CompositorState, x: f64, y: f64) -> Option<(crate::state::WindowId, usize, f64, f64)> {
+    let half = LIGHT_TARGET / 2.0;
+    let mut seen = Vec::new();
+    for (dx, dy) in [(0.0, 0.0), (0.0, half), (0.0, -half), (half, 0.0), (-half, 0.0), (half, half), (-half, half), (half, -half), (-half, -half)] {
+        let Some(id) = crate::windows::pointer_window(state, (x + dx) as i32, (y + dy) as i32) else { continue };
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let Some(ws) = state.windows.get(&id) else { continue };
+        if !(ws.chrome || crate::ssd::unified(ws)) || ws.fullscreen || ws.minimized {
+            continue;
+        }
+        let best = crate::ssd::button_rects(ws)
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.width > 0 && r.height > 0)
+            .map(|(i, r)| (i, r.x as f64 + r.width as f64 / 2.0, r.y as f64 + r.height as f64 / 2.0))
+            .filter(|&(_, cx, cy)| (x - cx).abs() <= half && (y - cy).abs() <= half)
+            .filter(|&(_, cx, cy)| crate::windows::pointer_window(state, cx as i32, cy as i32) == Some(id))
+            .min_by(|a, b| ((x - a.1).powi(2) + (y - a.2).powi(2)).total_cmp(&((x - b.1).powi(2) + (y - b.2).powi(2))));
+        if let Some((i, cx, cy)) = best {
+            return Some((id, i, cx, cy));
+        }
+    }
+    None
 }
 
 pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
@@ -42,6 +78,7 @@ pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
         state.touch_down_at = Some(std::time::Instant::now());
         state.touch_start = (x, y);
         state.touch_emulated_press = false;
+        state.touch_light = light_near(state, x, y);
         state.touch_arena.feed(Event::Down { t: Duration::ZERO, x, y });
         // a touch on a title bar may become a drag of its window
         let target = crate::windows::pointer_window(state, x as i32, y as i32);
@@ -120,6 +157,17 @@ pub fn motion(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32)
     let t = since(state, time);
     state.touch_arena.feed(Event::Move { t, x, y });
     // BL9107: long-press on desktop or shell surface opens context menu.
+    // BL9813: a long-press on (or within the touch target of) the green light opens the tile picker, as the pointer's dwell
+    // on it does; it stays open until the next tap picks a zone or closes it
+    if state.touch_arena.state(Kind::Press) == State::Began && state.tile_picker.is_none() {
+        if let Some((id, 1, ..)) = state.touch_light {
+            crate::windows::open_tile_picker(state, id, false);
+            state.touch_light = None;
+            state.touch_emulating = false;
+            tracing::info!(window = ?id, "touch: long-press on the green light opened the tile picker");
+            return;
+        }
+    }
     if state.touch_arena.state(Kind::Press) == State::Began && state.desktop_menu.is_none() {
         let over_shell = crate::input::right_click_is_over_a_shell_surface(state, x, y);
         let over_window = crate::windows::pointer_window(state, x as i32, y as i32);
@@ -238,8 +286,11 @@ pub fn up(state: &mut CompositorState, slot: u32, time: u32) {
     if state.touch_emulated_press {
         state.touch_pointer_intents.extend([Move(x, y), Left(false)]);
     } else if state.touch_emulating && clicked {
+        // BL9813: a tap within a light's 44 px target clicks the light itself
+        let (x, y) = state.touch_light.map_or((x, y), |(_, _, cx, cy)| (cx, cy));
         state.touch_pointer_intents.extend([Move(x, y), Left(true), Left(false)]);
     }
+    state.touch_light = None;
     state.touch_emulated_press = false;
     state.touch_emulating = false;
 }
@@ -260,6 +311,7 @@ pub fn cancel(state: &mut CompositorState) {
     }
     state.touch_emulated_press = false;
     state.touch_emulating = false;
+    state.touch_light = None;
     state.touch_arena = Arena::standard();
 }
 
@@ -501,6 +553,51 @@ mod tests {
 
     /// BL9107: a finger held perfectly still on the desktop (no motion events at all) opens the context menu once the press
     /// hold passes, through the frame loop's tick; a still finger on a window does not, and a quick tap never does.
+    #[test]
+    fn bl9813_traffic_lights_have_44_px_touch_targets_and_a_long_press_on_green_opens_the_tile_picker() {
+        let (mut s, id) = state_with_window();
+        let lights = crate::ssd::button_rects(&s.windows[&id]);
+        let c = |i: usize| (lights[i].x as f64 + lights[i].width as f64 / 2.0, lights[i].y as f64 + lights[i].height as f64 / 2.0);
+        // every light answers anywhere in its 44 px box, nearest first where boxes overlap
+        for i in 0..3 {
+            let (cx, cy) = c(i);
+            assert_eq!(light_near(&s, cx, cy).map(|l| l.1), Some(i), "the light's centre");
+        }
+        let left = (0..3).min_by(|&a, &b| c(a).0.total_cmp(&c(b).0)).unwrap();
+        let (lx, ly) = c(left);
+        let off = (lx - 20.0, ly - 20.0);
+        assert!(crate::windows::pointer_window(&s, off.0 as i32, off.1 as i32).is_none_or(|w| w != id) || off.1 < 200.0,
+            "the probe is outside the window's corner");
+        assert_eq!(light_near(&s, off.0, off.1).map(|l| (l.0, l.1)), Some((id, left)), "20 px up-left of the outer light, past the window's edge");
+        assert!(on_chrome(&s, off.0, off.1).is_some(), "so the touch is the compositor's, not the app's");
+        assert_eq!(light_near(&s, lx - 30.0, ly), None, "30 px away is not a light");
+        // a tap there clicks the light's centre
+        down(&mut s, 0, off.0, off.1, 1000);
+        up(&mut s, 0, 1060);
+        use crate::state::TouchPointerIntent::{Left, Move};
+        let i = s.touch_pointer_intents.iter().position(|t| matches!(t, Left(true))).expect("the tap is a click");
+        assert!(matches!(s.touch_pointer_intents[i - 1], Move(x, y) if (x, y) == (lx, ly)), "{:?}", s.touch_pointer_intents);
+        // a long-press within the green light's target opens the tile picker (and is not a right-click)
+        let (mut s, id) = state_with_window();
+        s.touch_capable_windows.insert(id);
+        let (gx, gy) = { let r = crate::ssd::button_rects(&s.windows[&id])[1]; (r.x as f64 + r.width as f64 / 2.0, r.y as f64 + r.height as f64 / 2.0) };
+        down(&mut s, 0, gx + 4.0, gy - 14.0, 1000);
+        let at = s.touch_down_at.unwrap();
+        assert!(tick(&mut s, at + Duration::from_millis(600)));
+        assert_eq!(s.tile_picker, Some(id), "a long-press on green opens the tile picker, also for a touch-taking client");
+        assert!(!s.tile_picker_hover, "it stays open until a tap");
+        assert!(!s.touch_pointer_intents.iter().any(|t| matches!(t, crate::state::TouchPointerIntent::Right(_))), "not a right-click");
+        up(&mut s, 0, 1700);
+        assert_eq!(s.tile_picker, Some(id), "lifting the finger keeps it open");
+        // a long-press on the red light is not the tile picker
+        let (mut s, id) = state_with_window();
+        let r = crate::ssd::button_rects(&s.windows[&id])[2];
+        down(&mut s, 0, r.x as f64 + 11.0, r.y as f64 + 11.0, 1000);
+        let at = s.touch_down_at.unwrap();
+        tick(&mut s, at + Duration::from_millis(600));
+        assert_eq!(s.tile_picker, None);
+    }
+
     #[test]
     fn bl9107_still_finger_long_press_on_the_desktop_opens_the_menu_through_the_tick() {
         let (mut s, _id) = state_with_window();

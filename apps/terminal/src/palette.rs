@@ -169,7 +169,7 @@ impl Palette {
                 Some(c) => {
                     self.query.push(c);
                     self.selected = 0;
-                    crate::debug::log(format!("palette query {:?} matches={}", self.query, self.filtered().len()));
+                    crate::debug::log(format!("palette matches={}", self.filtered().len()));
                     PaletteKey::Changed
                 }
                 None => PaletteKey::Nothing,

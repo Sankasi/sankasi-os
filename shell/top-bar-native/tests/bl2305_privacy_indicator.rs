@@ -88,7 +88,7 @@ impl Live {
             &bin.join("pw-cli"),
             "#!/bin/sh\necho \"$@\" >> \"$FAKE_PW_CALLS\"\necho '[]' > \"$FAKE_REGISTRY\"\n",
         );
-        // Fake busctl: no GeoClue clients.
+        // Fake busctl: nothing it asks for is there.
         script(
             &bin.join("busctl"),
             "#!/bin/sh\n[ \"$1\" = \"--version\" ] && exit 0\nexit 1\n",

@@ -1025,11 +1025,16 @@ pub fn start(state: &mut CompositorState, id: WindowId, kind: Kind) {
                 v.outline.h,
                 v.opacity,
             ));
+            // BL5316 (loop #46): a close interrupted by an open is also a
+            // reversal — the open must take as long as the close it undoes
+            // had run, like every other inverse pair, or the retarget jumps
+            // from the intermediate pose onto a full-duration restart.
             let inverse = matches!(
                 (old.kind, kind),
                 (Kind::Minimize, Kind::Restore)
                     | (Kind::Restore, Kind::Minimize)
                     | (Kind::Open, Kind::Close)
+                    | (Kind::Close, Kind::Open)
             );
             if inverse && old.plan.duration_ms > 0.0 {
                 let ran = now.saturating_duration_since(old.start).as_secs_f64() * 1000.0;
@@ -1166,11 +1171,16 @@ pub fn start_at(state: &mut CompositorState, id: WindowId, kind: Kind, now: Inst
                 v.outline.h,
                 v.opacity,
             ));
+            // BL5316 (loop #46): a close interrupted by an open is also a
+            // reversal — the open must take as long as the close it undoes
+            // had run, like every other inverse pair, or the retarget jumps
+            // from the intermediate pose onto a full-duration restart.
             let inverse = matches!(
                 (old.kind, kind),
                 (Kind::Minimize, Kind::Restore)
                     | (Kind::Restore, Kind::Minimize)
                     | (Kind::Open, Kind::Close)
+                    | (Kind::Close, Kind::Open)
             );
             if inverse && old.plan.duration_ms > 0.0 {
                 let ran = now.saturating_duration_since(old.start).as_secs_f64() * 1000.0;
@@ -6156,6 +6166,41 @@ mod bl5316_tests {
         assert!(close_ms >= open_full_ms * 0.25,
             "BL5316: interrupted close duration ({close_ms}ms) must reflect \
              open progress (≥25% of {open_full_ms}ms)");
+    }
+
+    /// BL5316 fixes VERIFY FAIL (loop #46, review 2026-12-15-0334 41-motion-
+    /// window-interrupted 2/5): a close interrupted by an open is a reversal
+    /// too — the open must take as long as the close had run (clamped ≥30 %),
+    /// so the retarget is proportional rather than a full-duration restart.
+    #[test]
+    fn bl5316_open_interrupting_close_duration_scaled_by_close_progress() {
+        let mut st = test_state();
+        let clock = freeze_clock();
+        let id = WindowId(5318);
+        let frame = Rect { x: 100, y: 100, width: 400, height: 300 };
+        crate::windows::add_window(
+            &mut st, id, "bl5318-test".into(), frame,
+            "org.test.bl5318".into(),
+        );
+
+        // Start Close and advance 50% through it.
+        start(&mut st, id, Kind::Close);
+        let close_full_ms = st.motion.active.get(&id).unwrap().plan.duration_ms;
+        let _clock = freeze_clock();
+        _clock.advance(Duration::from_secs_f64(close_full_ms as f64 * 0.5 / 1000.0));
+        tick_at(&mut st, now());
+
+        // Interrupt with Open.
+        start(&mut st, id, Kind::Open);
+        let open_ms = st.motion.active.get(&id).unwrap().plan.duration_ms;
+
+        // The interrupted open must run at the proportional reversal length,
+        // not the full open duration.
+        assert!(open_ms <= close_full_ms,
+            "BL5316: open interrupting a close ({open_ms}ms) must be scaled by \
+             the close's progress, not the full {close_full_ms}ms");
+        assert!(open_ms >= close_full_ms * 0.3,
+            "BL5316: the reversal keeps the 30% floor ({open_ms}ms vs {}ms)", close_full_ms * 0.3);
     }
 
     /// BL5316 (loop #25): composited-frame behavioral test proving that an

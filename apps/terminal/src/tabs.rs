@@ -2343,7 +2343,6 @@ impl TabManager {
         if !crate::pty::is_modifier_key(keycode) { self.cancel_pending_paste(); }
         if let Some(p) = self.focused_extra_pane_mut() {
             p.key(keycode, shift, ctrl);
-            if crate::debug::enabled() { crate::debug::log(format!("key {keycode} -> extra pane")); }
             return;
         }
         self.active_tab_mut().handle_key_mods(keycode, shift, ctrl, config);

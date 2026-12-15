@@ -375,9 +375,36 @@ fn ink_box_at(pm: &Pixmap, threshold: u8) -> Option<(u32, u32, u32, u32)> {
 /// the same size. Kept after the first render.
 /// `bar`: a tray glyph (BL4209 stroke normalisation and the raster search), not a popover's: BL9802 made both 16 px, so
 /// the size can no longer tell them apart.
+/// BL9861: thicken `pm`'s ink (drawn at its final size, in `color`) by whole device pixels until its solid-ink mean stroke
+/// is near the bar's glyph weight at `scale`, at most 2 passes; a pass that would fill the art in (small counters, like the
+/// charging bolt inside the battery) is not kept. Returns the passes kept.
+pub(crate) fn thicken_to_bar_weight(pm: &mut Pixmap, color: Rgb, scale: f32) -> u32 {
+    let want = bar_stroke_px(scale) * scale;
+    let mut kept = 0;
+    for _ in 0..2 {
+        let have = mean_stroke_px(pm).unwrap_or(want);
+        if have + 1.0 > want { break; }
+        let mut grown = pm.clone();
+        dilate_alpha(&mut grown, color);
+        if mean_stroke_px(&grown).is_none_or(|g| g > want * 1.5) { break; }
+        *pm = grown;
+        kept += 1;
+    }
+    kept
+}
+
+/// BL9861: an app's tray art (Claude's asterisk, Slack's mark) at bold scales: one pass of 1 device px on every side at its
+/// final size. Stroke measures misjudge this art (tapered rays meeting at a solid hub; runs across diagonal rays are 1.4x
+/// their width), so it is not measured: one pass brings Claude's 3-4 px rays to the system glyphs' 4.5-5 px.
+pub(crate) fn thicken_thin_art(pm: &mut Pixmap, color: Rgb, scale: f32) -> u32 {
+    if bar_stroke_px(scale) <= STROKE_PX { return 0; }
+    dilate_alpha(pm, color);
+    1
+}
+
 /// The mean stroke width of `pm`'s solid ink (alpha >= 128) in device px: 2 x its area over its edge length (a stroke of width t and length L has
 /// area t L and two edges of length L).
-fn mean_stroke_px(pm: &Pixmap) -> Option<f32> {
+pub(crate) fn mean_stroke_px(pm: &Pixmap) -> Option<f32> {
     let (w, h) = (pm.width() as i64, pm.height() as i64);
     let ink = |x: i64, y: i64| x >= 0 && y >= 0 && x < w && y < h && pm.pixel(x as u32, y as u32).is_some_and(|p| p.alpha() >= 128);
     let (mut mass, mut edge) = (0.0f32, 0u32);
@@ -518,16 +545,7 @@ fn draw_theme_glyph_at(pm: &mut Pixmap, name: &str, cx: f32, cy: f32, color: Rgb
         let (w, h) = ((icon.width() as f32 * k).ceil() + 2.0 * M, (icon.height() as f32 * k).ceil() + 2.0 * M);
         if let Some(mut tmp) = Pixmap::new(w as u32, h as u32) {
             tmp.draw_pixmap(0, 0, icon.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::from_row(k, 0.0, 0.0, k, M, M), None);
-            for _ in 0..2 {
-                let have = mean_stroke_px(&tmp).unwrap_or(want);
-                if have + 1.0 > want { break; }
-                // art with small counters (the charging bolt inside the battery) fills in: keep a pass only if the result
-                // is still near the bar weight
-                let mut grown = tmp.clone();
-                dilate_alpha(&mut grown, color);
-                if mean_stroke_px(&grown).is_none_or(|g| g > want * 1.5) { break; }
-                tmp = grown;
-            }
+            thicken_to_bar_weight(&mut tmp, color, scale);
             pm.draw_pixmap(0, 0, tmp.as_ref(), &pp, Transform::from_translate(ox - M, oy - M), None);
             return true;
         }

@@ -267,7 +267,7 @@ impl InputMethodBridge {
         let surface = self.active_surface?;
         self.preedit_text.clear();
         self.preedit_cursor = 0;
-        debug!(surface, text = %text, "input-method commit");
+        debug!(surface, "input-method commit");
         Some((surface, text))
     }
 

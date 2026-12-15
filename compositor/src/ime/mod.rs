@@ -206,7 +206,6 @@ impl ImeManager {
     /// preedit state. The caller forwards this to the focused client via
     /// text-input-v3 commit_string.
     pub fn commit(&mut self, text: String) -> String {
-        debug!(committed = %text, "IME commit (row 873)");
         self.preedit.clear();
         text
     }
@@ -243,7 +242,6 @@ impl ImeManager {
 fn trace_preedit(preedit: &PreeditState) {
     if preedit.active {
         debug!(
-            text = %preedit.text,
             cursor = preedit.cursor_pos,
             anchor = ?preedit.anchor_pos,
             "preedit updated"

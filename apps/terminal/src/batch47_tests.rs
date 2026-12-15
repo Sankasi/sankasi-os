@@ -68,9 +68,12 @@ fn bl4113_the_bottom_rows_of_the_frame_are_the_canvas() {
     draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now() + Duration::from_secs(1));
     let (w, h) = buf.size_px();
     let canvas = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), &theme);
-    for y in [h as i32 - 1, h as i32 - 12, h as i32 - 30] {
-        assert_eq!(at(&buf, w as i32 / 2, y), canvas, "row {y} from the top is the canvas, no footer strip");
+    let body = crate::term::TerminalState::body_solid(&theme);
+    // BL9810: the bottom 12 px gutter is the canvas; above it sits the SOLID body card
+    for y in [h as i32 - 1, h as i32 - 12] {
+        assert_eq!(at(&buf, w as i32 / 2, y), canvas, "row {y} from the top is the canvas gutter");
     }
+    assert_eq!(at(&buf, w as i32 / 2, h as i32 - 30), body, "row -30 is the solid body card");
 }
 
 /// BL4117 vs addendum 4: the grid's default background (ANSI slot 0) and the canvas around it are one colour: no visible rectangle where the grid stops (the left padding is the canvas fill, the
@@ -81,8 +84,8 @@ fn bl4117_the_palette_background_is_the_canvas_colour() {
         let tabs = fixture(2);
         let mut buf = Renderer::new_scaled(900, 508, 2);
         draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now() + Duration::from_secs(1));
-        let pad = at(&buf, 2, 300);
         let cell = at(&buf, 600, 600);
-        assert_eq!(pad, cell, "dark={}: the padding is {pad:?} and an empty cell {cell:?}", theme.dark);
+        // BL9810: an empty cell is the SOLID body colour; the gutter beside it stays the canvas
+        assert_eq!(cell, crate::term::TerminalState::body_solid(&theme), "dark={}: an empty cell is the solid body", theme.dark);
     }
 }

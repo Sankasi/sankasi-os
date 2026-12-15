@@ -246,9 +246,14 @@ impl CalendarUi {
         let (w, h) = (size.0 as i32, size.1 as i32);
         self.hits.clear();
         self.a11y_labels.clear();
-        buf.clear(sankasi_toolkit::window_focus::root(tok(theme, "surface"), theme)); // BL3765: the root fill follows the window's focus
+        // BL9812 (owner/core-apps-solid-appearance, coordinator override): the Calendar window is a
+        // SOLID body from the shared Appearance tokens - Dark #1e1e1e content / Light #ffffff, no
+        // wallpaper through the content; the window's own title-bar glass (compositor chrome) stays.
+        buf.clear(sankasi_toolkit::solid::body_fill(theme));
         let sx = if self.sidebar(w) { SIDEBAR_W } else { 0 };
         if sx > 0 {
+            // BL9812: the sidebar is the solid Appearance token (Dark #252525 / Light #f5f5f7).
+            buf.fill_rect(0, 0, (SIDEBAR_W - 1) as u32, h as u32, sankasi_toolkit::solid::sidebar(theme));
             self.draw_sidebar(buf, theme, fonts, h);
             fill(buf, (SIDEBAR_W - 1, 0, 1, h), tok(theme, "divider"));
         }

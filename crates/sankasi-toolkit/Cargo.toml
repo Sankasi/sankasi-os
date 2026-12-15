@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Shared lightweight Wayland UI toolkit for Sankasi OS native apps (render, text, widgets, tokens)"
 
 [dependencies]
+sankasi-env = { path = "../sankasi-env" }
 # Theme tokens from sankasi-ui
 sankasi-ui = { path = "../sankasi-ui" }
 sankasi-blur-behind = { path = "../sankasi-blur-behind" }

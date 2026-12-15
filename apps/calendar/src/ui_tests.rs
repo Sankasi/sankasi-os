@@ -880,3 +880,35 @@ fn bl5259_today_highlighted_by_accent_fill_circle() {
     assert!(mini_today_rect.is_some(), "BL5259: today's date cell must exist in mini calendar");
 }
 }
+
+/// BL9812 (owner/core-apps-solid-appearance): the Calendar window is a SOLID body
+/// from the shared Appearance tokens - Dark #1e1e1e content / Light #ffffff, the
+/// sidebar Dark #252525 / Light #f5f5f7 - and no wallpaper (glass) shows through
+/// the content plane. Verified on real frames, both modes.
+#[test]
+fn bl9812_calendar_body_is_solid_appearance_tokens_in_both_modes() {
+    use sankasi_toolkit::solid;
+    let mut u = ui();
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut buf = Renderer::new(W, H);
+        u.draw(&mut buf, &theme, &mut Fonts::new(), (W, H));
+        let px = |x: i32, y: i32| {
+            let p = buf.pixels()[(y as u32 * W + x as u32) as usize];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+        };
+        let content = if dark { solid::DARK_CONTENT } else { solid::LIGHT_CONTENT };
+        let sidebar = if dark { solid::DARK_SIDEBAR } else { solid::LIGHT_SIDEBAR };
+        // the content plane right of the sidebar, at points no widget reliably covers
+        let corners = [(W as i32 - 2, H as i32 - 2), (W as i32 - 2, TOOLBAR_H + 2), (SIDEBAR_W + 40, H as i32 - 2)];
+        for (x, y) in corners {
+            let got = px(x, y);
+            assert_eq!(got, content,
+                "BL9812: dark={dark} content plane at {x},{y} is {got:?}, must be the solid {content:?}");
+        }
+        // the sidebar body, clear of the mini-calendar card and text (its bottom margin)
+        let got = px(SIDEBAR_W - 20, H as i32 - 2);
+        assert_eq!(got, sidebar,
+            "BL9812: dark={dark} sidebar body is {got:?}, must be the solid {sidebar:?}");
+    }
+}

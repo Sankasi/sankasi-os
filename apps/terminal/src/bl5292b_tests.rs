@@ -77,11 +77,14 @@ fn bl5292_split_capsule_source_has_strong_alpha_values() {
     }
     assert!(fn_end > 0, "draw_strip_buttons_in function body must have matching braces");
     let fn_body = &after[..fn_end];
-    // BL5292 loop #20: capsule alpha strengthened to match strip glass density
-    assert!(fn_body.contains("fg, 0.52"),
-        "BL5292 loop #20: split capsule outer ring must use alpha 0.52 (was 0.42)");
-    assert!(fn_body.contains("fg, 0.40"),
-        "BL5292 loop #20: split capsule inner ring must use alpha 0.40 (was 0.30)");
+    // BL5292 loop #62: the capsule fill is the 0.22/0.14 glass family so the
+    // controls integrate with the strip instead of reading as bevelled silver.
+    assert!(fn_body.contains("fg, 0.22"),
+        "BL5292 loop #62: split capsule outer ring must use the 0.22 glass alpha");
+    assert!(fn_body.contains("fg, 0.14"),
+        "BL5292 loop #62: split capsule inner ring must use the 0.14 glass alpha");
+    assert!(!fn_body.contains("fg, 0.52"),
+        "BL5292 loop #62: the bevelled 0.52 silver frost must be gone");
     // BL9735 supersedes the joined pill + hairline: each pane-layout control is
     // its own compact rounded-rect capsule (radius 8), separated by the strip gap.
     assert!(fn_body.contains("if !is_new_tab"),

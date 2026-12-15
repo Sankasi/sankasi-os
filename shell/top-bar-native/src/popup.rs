@@ -60,6 +60,9 @@ pub enum PopupKind {
     AppOverflow,
     /// BL1832: the apps using the microphone, camera, screen or location, each with Stop (opened by a privacy indicator).
     PrivacyMenu,
+    /// BL9829 (design-gap/app-island-window-access): a running app icon's right click opens
+    /// this app's window menu — one row per window (minimised marked) + Show All Windows.
+    AppWindows,
 }
 
 impl PopupKind {
@@ -69,17 +72,17 @@ impl PopupKind {
             PopupKind::HubMenu => 320,       // §2.1: 320px
             PopupKind::AppMenu => 240,       // §2.3: min 200, max 320; 240 default
             PopupKind::Launcher => 584,      // §2.2: 7 x 72 + 6 x 8 + 2 x 16 = 584 px (the spec's 560 was an arithmetic slip)
-            PopupKind::WifiMenu => crate::status_menu::WIDTH,
+            PopupKind::WifiMenu => crate::wifi_menu::W, // BL9858: Tahoe's 300–320 px menu
             // BL3967 (BL3930's intent, design): the popover is 200 px wide with the 160 px track centred in it (20 px each side); the
             // width was left at 232, which made the shipped popover take the wide layout and a 36 px margin
-            PopupKind::VolumeMenu => crate::volume_slider::VOLUME_POPUP_W as u32,
+            PopupKind::VolumeMenu => crate::sound_menu::W, // BL9859: Tahoe's 300 px Sound menu
             // BL3935: notification centre uses its own wider panel (≥400 log px)
             // to fit group name + preview + count + disclosure + actions hierarchy.
             PopupKind::Notifications => crate::status_menu::NOTIF_PANEL_W,
             PopupKind::ControlCentre => 340, // A12: Control Center (control_center::WIDTH)
             PopupKind::Calendar => crate::status_menu::WIDTH,
             // BL5077: 400 px so the BL4955 capsules' one-line explanations never ellipsize (the longest, Balanced, measured 256.4 px against the 198 px band the 320 px width left)
-            PopupKind::BatteryMenu => 400,
+            PopupKind::BatteryMenu => crate::battery_menu::W, // BL9860: Tahoe's 300–320 px menu
             PopupKind::KeyboardSwitcher => 200, // BL297: layout list
             // BL9285 (astra46/session-menu-compaction): compact width — content + 24 px
             // padding per side. The longest action label ("Switch User") plus its icon
@@ -90,6 +93,7 @@ impl PopupKind {
             PopupKind::TrayOverflow => 240,
             PopupKind::AppOverflow => 240,
             PopupKind::PrivacyMenu => 260,
+            PopupKind::AppWindows => 280,
         }
     }
 
@@ -118,6 +122,7 @@ impl PopupKind {
             PopupKind::TrayOverflow => 120,
             PopupKind::AppOverflow => 120, // sized to the hidden-app count (popover_data::popup_size)
             PopupKind::PrivacyMenu => 120, // sized to the app count (popover_data::popup_size)
+            PopupKind::AppWindows => 120, // sized to the window count (popover_data::popup_size)
         }
     }
 
@@ -130,6 +135,8 @@ impl PopupKind {
             // corner radius per §4.5 for luminous glass enclosure matching the
             // reference's rounded shapes, not the generic 10 px popover radius.
             PopupKind::Calendar => sankasi_toolkit::controls::spec::radius("calendar"),
+            // BL9858/BL9860/BL9859: Tahoe's status menus (Wi-Fi, battery, sound) have a 12–14 px outer radius: the lg step (14 px)
+            PopupKind::WifiMenu | PopupKind::BatteryMenu | PopupKind::VolumeMenu => sankasi_ui::theme::tokens()["radius"]["lg"].as_f64().unwrap_or(14.0) as f32,
             _ => sankasi_toolkit::controls::spec::radius("popover"),
         }
     }
@@ -153,6 +160,7 @@ impl PopupKind {
             PopupKind::TrayOverflow => "sankasi-tray-overflow",
             PopupKind::AppOverflow => "sankasi-app-overflow",
             PopupKind::PrivacyMenu => "sankasi-privacy-menu",
+            PopupKind::AppWindows => "sankasi-app-windows",
         }
     }
 }
@@ -283,6 +291,7 @@ impl State {
         if kind == PopupKind::WifiMenu {
             // the networks come from NetworkManager once per opening, not on every frame of the open motion
             self.wifi_networks = crate::dbus::list_wifi_networks();
+            self.wifi_saved = crate::dbus::saved_wifi_ssids();
         }
         let (w, h) = self.popup_dims(kind);
 
@@ -376,6 +385,8 @@ let output = self.clicked_output_slot();
                 self.system.volume_level = v;
                 self.system.volume_muted = m;
             }
+            // BL9859: the devices as they are now (the list sizes the menu; the hotplug poll follows changes while open)
+            self.system.audio_sinks = crate::dbus::read_wpctl_sinks();
         }
         if crate::debug::enabled() {
             let mut summary = crate::popover_data::data_summary(
@@ -437,7 +448,8 @@ let output = self.clicked_output_slot();
             if kind == PopupKind::VolumeMenu {
                 // the slider track in screen px (logical), from the same geometry the drawing and the click use: a the test machine check
                 // clicks this rect instead of constants that can drift (TB7, the test machine 26 Nov: a click at a guessed x left wpctl at 25 %)
-                let t = crate::popover_data::volume_track(w as f32);
+                let t = crate::sound_menu::track(&crate::sound_menu::layout(self.system.audio_sinks.len()));
+                let _ = w;
                 crate::debug::log(format!(
                     "control volume-track {},{},{},{}",
                     left as i32 + t.x as i32,
@@ -461,8 +473,9 @@ let output = self.clicked_output_slot();
             launcher_search_list_h: if self.launcher_searching() { self.launcher_search_list_h } else { None },
             wifi_adapter: self.system.wifi_adapter,
             wifi_on: self.system.wifi_on,
-            wifi_networks: self.wifi_networks.len(),
-            wifi_connected: self.wifi_networks.iter().filter(|n| n.3).count(),
+            // BL9858: the Wi-Fi menu's grouped rows (one per SSID), how many are Known Networks, and the no-internet state
+            wifi_networks: crate::wifi_menu::ordered_rows(&self.wifi_networks, &self.wifi_saved).0.len(),
+            wifi_connected: crate::wifi_menu::ordered_rows(&self.wifi_networks, &self.wifi_saved).1,
             wifi_subtitle: self.net_status.popover_subtitle().is_some(),
             wifi_recovery: self.net_status.overlay().is_some() && self.wifi_networks.iter().any(|n| n.3),
             streams: self.system.audio_streams.len(),
@@ -485,6 +498,8 @@ let output = self.clicked_output_slot();
             tray_hidden: self.layout.hidden_tray.len(),
             app_hidden: self.layout.hidden_apps.len(),
             privacy_rows: self.privacy_popup_apps().len(),
+            // BL9829: the open island window menu's rows (its windows + Show All Windows).
+            app_windows: self.app_window_menu_rows().len(),
             app_menu_size: self.app_menu_size(),
             battery: self.system.battery_available,
             battery_time: !self.system.battery_time_remaining.is_empty() && self.system.battery_time_remaining != "unknown",
@@ -737,7 +752,9 @@ let output = self.clicked_output_slot();
             h.max(self.notif_cap().unwrap_or(crate::popover_data::NOTIF_MAX_H) as u32)
         } else { h };
         // BL5572: the Control Centre never grows past the work area; its module stack scrolls.
-        let h = if kind == PopupKind::ControlCentre {
+        // BL9822: the volume panel is likewise constrained to the work area so its
+        // recovery actions (Retry, Sound Settings) are never clipped on a small screen.
+        let h = if matches!(kind, PopupKind::ControlCentre | PopupKind::VolumeMenu) {
             self.popup_output_logical_height().map_or(h, |o| h.min(crate::control_center::max_panel_height(o as f32) as u32))
         } else { h };
         (w.min(max_width),h)
@@ -1157,9 +1174,15 @@ let output = self.clicked_output_slot();
                 p.opened_at = std::time::Instant::now();
                 p.opening_started = true;
             }
+            // BL9818: the open motion must run on the popover kind's own clock —
+            // the notification centre opens on the slow 360 ms token (BL3029),
+            // everything else on the shell's 140 ms. On the generic plan the
+            // panel's endpoint bookkeeping settled on the wrong duration and an
+            // open could be reported settled before the settled frame painted.
+            let slow_open = matches!(p.kind, PopupKind::ControlCentre | PopupKind::Notifications);
             let frame = match p.closing_since {
                 Some(t) => crate::motion::popover_frame_from(p.motion_from, false, t.elapsed().as_secs_f64() * 1000.0, reduce),
-                None => crate::motion::popover_frame_from(p.motion_from, true, p.opened_at.elapsed().as_secs_f64() * 1000.0, reduce),
+                None => crate::motion::popover_frame_from_kind(slow_open, p.motion_from, true, p.opened_at.elapsed().as_secs_f64() * 1000.0, reduce),
             };
             if frame.done { p.endpoint_painted = true; }
             frame
@@ -1244,7 +1267,7 @@ mod bl228_calendar_popover_tests {
         let w = PopupKind::Notifications.width();
         assert!(w >= 400, "BL3935: Notifications width {} must be >= 400", w);
         // Other popups keep the shared WIDTH (320) — only Notifications is wider.
-        assert_eq!(PopupKind::WifiMenu.width(), crate::status_menu::WIDTH);
+        assert_eq!(PopupKind::WifiMenu.width(), crate::wifi_menu::W);
         assert_eq!(PopupKind::Calendar.width(), crate::status_menu::WIDTH);
     }
 

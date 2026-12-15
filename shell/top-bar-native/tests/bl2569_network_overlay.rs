@@ -72,7 +72,7 @@ impl Live {
         let mut bar = None;
         live.wait(|l| {
             bar = l.state.shell_surfaces.values().find(|s| s.kind == ShellKind::TopBar && s.client_pixels.is_some()).map(|s| s.id);
-            bar.is_some() && l.target("user").is_some()
+            bar.is_some() && l.target("wifi").is_some()
         });
         live.bar = bar.unwrap();
         live.settle(1500);
@@ -198,4 +198,19 @@ fn bl2558_the_portal_warning_is_a_10_px_triangle_only_once_the_window_was_closed
     assert!(n8 >= 12 && n8 < n10, "the no-internet triangle ({n8}) is smaller than the portal warning ({n10})");
     live.publish(status(Presence::Online, false));
     live.wait(|l| l.danger().0 == 0);
+}
+
+/// BL9867 (owner, 15 Dec): PC5 was online and the bar said "no internet", from a state the daemon had written 14 hours before.
+#[test]
+fn bl9867_a_stale_dns_failure_is_not_believed() {
+    use sankasi_network::presence::{write_state_at, Presence};
+    let mut live = Live::new();
+    let dns = status(Presence::DnsFailure, false);
+    live.publish(dns);
+    live.wait(|l| l.danger().0 > 0);
+    write_state_at(&live.root.path().join("run"), dns, std::time::SystemTime::now() - Duration::from_secs(14 * 3600)).unwrap();
+    live.wait(|l| l.danger().0 == 0);
+    // the daemon speaks again
+    live.publish(dns);
+    live.wait(|l| l.danger().0 > 0);
 }

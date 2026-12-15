@@ -2,8 +2,8 @@
 //! read and tuned (D09, owner PC 8 Nov).
 //!
 //! - `start()` copies everything the compositor writes to stdout (the tracing lines) and stderr (the `eprintln!` lines) into
-//!   `$XDG_RUNTIME_DIR/sankasi/compositor.log` (else `/run/user/$UID/sankasi/`), mode 0600, rotated at 5 MB with one
-//!   older file kept (`compositor.log.1`). Both still go where stderr went (the session sends them to one place).
+//!   `$XDG_RUNTIME_DIR/sankasi/compositor.log` (else `/run/user/$UID/sankasi/`), mode 0600, rotated at 5 MB with three
+//!   older files kept (`compositor.log.1` to `.3`). Both still go where stderr went (the session sends them to one place).
 //! - `apply_env_file()` reads `~/.config/sankasi/compositor.env` (or under `$XDG_CONFIG_HOME`), lines `KEY=VALUE`, `#`
 //!   for comments, at startup, before anything else. Only the keys in `ALLOWED` are taken: the file lives in the
 //!   person's home, where their own apps may be able to write, so it cannot switch on the compositor's test inputs or
@@ -16,11 +16,8 @@ use std::path::{Path, PathBuf};
 
 /// The settings the file may set.
 pub const ALLOWED: &[&str] = &["SANKASI_IDLE_WAIT_MS", "RUST_LOG", "SANKASI_LIBINPUT_LOG"];
-/// BL359: rotated at 20 MB with up to 3 older files kept (compositor.log.1 .. .3).
-/// The previous 5 MB × 1 limit let session.log grow to 385 MB in one day on the test machine
-/// because per-second INFO lines were not demoted yet; now that they are debug,
-/// 20 MB × 3 provides ample headroom while still capping total disk usage at ~80 MB.
-pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// BL9928: rotated at 5 MB, with up to 3 older files kept (compositor.log.1 .. .3): 20 MB at most.
+pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// BL359: number of rotated backup files to keep (compositor.log.1 .. .N).
 pub const KEEP_BACKUPS: usize = 3;
 
@@ -205,6 +202,12 @@ mod tests {
     }
 
     #[test]
+    fn bl9928_the_log_is_cut_at_5_mb() {
+        assert_eq!(MAX_BYTES, 5_242_880);
+        assert!(!ALLOWED.contains(&"SANKASI_DEBUG_KEYS"), "an app that can write the settings file must not switch key names on");
+    }
+
+    #[test]
     fn the_log_rotates_at_its_limit_and_keeps_configured_backups() {
         let dir = std::env::temp_dir().join(format!("sankasi-logfile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -264,10 +267,10 @@ mod tests {
         );
     }
 
-    /// BL359: verify MAX_BYTES and KEEP_BACKUPS constants match the spec.
+    /// BL359: verify MAX_BYTES (5 MB since BL9928) and KEEP_BACKUPS constants match the spec.
     #[test]
     fn bl359_rotation_constants_match_spec() {
-        assert_eq!(MAX_BYTES, 20 * 1024 * 1024, "BL359: rotation cap must be 20 MB");
+        assert_eq!(MAX_BYTES, 5 * 1024 * 1024, "BL9928: rotation cap must be 5 MB");
         assert_eq!(KEEP_BACKUPS, 3, "BL359: must keep 3 backup files");
     }
 }

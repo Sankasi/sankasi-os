@@ -86,12 +86,12 @@ fn bl9292_status_circle_uses_clear_glass_with_fine_rim() {
         if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
     }
     let fn_body = &after[..fn_end];
-    // BL9368: solid white disc at full opacity replaces glass-tint fill.
-    assert!(fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0"),
-        "BL9292/BL9368: active circle must be solid white disc at full opacity");
-    // Dark glyph ink via selected_row_solid_fg ensures contrast on white.
-    assert!(fn_body.contains("selected_row_solid_fg"),
-        "BL9292/BL9368: active glyph must use dark ink for contrast on white disc");
+    // BL9799/BL9800: the arcs alone in every state, text_primary ink (the white
+    // disc of BL9368 washed the arcs out; it stays gone).
+    assert!(fn_body.contains("text_primary"),
+        "BL9292/BL9799: active glyph must use text_primary ink for backdrop contrast");
+    assert!(!fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255]"),
+        "BL9292/BL9799: the washed-out white active disc must stay gone");
     // Must not use the old thick-outline bar_capsule_edge path.
     assert!(!fn_body.contains("bar_capsule_edge(pm, theme.dark, cx - r"),
         "BL9292: active circle must not use bar_capsule_edge (thick outline)");

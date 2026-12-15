@@ -115,7 +115,16 @@ pub fn draw(
     // area (handled by draw_shelf_section_error in the shelf loop below).
     // This replaces the previous dark spinner overlay and the floating
     // "Loading apps…" label that sat on top of rendered content.
-    if state.is_loading() {
+    // BL9847 (design-gap/store-loading-recovery): loading must RESOLVE — the
+    // bounded request timeouts (2 s connect / 5 s total in catalog_cache)
+    // guarantee the worker returns, and after 10 s the skeletons give way to
+    // the per-section error + Retry so the page is never an endless skeleton
+    // (12-store.png). Layout stays stable: the skeletons occupy exactly the
+    // story/shelf/category rects the loaded content draws into.
+    let loading_timed_out = state.refreshing_since
+        .map(|s| now.saturating_duration_since(s).as_secs() >= 10)
+        .unwrap_or(false);
+    if state.is_loading() && !loading_timed_out {
         let ms = (now.elapsed().as_secs_f64() * 1000.0).fract() * 1200.0;
         // Editorial story skeletons at their actual positions.
         for i in 0..4 {
@@ -3174,6 +3183,28 @@ mod bl9447_tests {
     /// BL9447: skeleton cards are placed at story and shelf positions within
     /// the vibrancy region, not outside card bounds where they would alter
     /// gutter/channel pixels.
+    /// BL9847 (design-gap/store-loading-recovery): loading must RESOLVE — the
+    /// skeletons stop after 10 s so the per-section error + Retry (BL9661)
+    /// renders instead of an endless skeleton, with the request timeouts
+    /// (2 s connect / 5 s total) bounding the worker and the Retry capsule
+    /// (BL9412) restarting the refresh. Layout is stable: skeletons sit at
+    /// the exact rects the loaded content draws into.
+    #[test]
+    fn bl9847_loading_resolves_into_error_after_timeout() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("pub fn draw(").expect("draw function exists");
+        let fn_end = src[fn_start..].find("\n/// ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // the skeleton block is gated by the timeout, not by is_loading() alone
+        assert!(body.contains("let loading_timed_out = state.refreshing_since"),
+            "BL9847: draw must compute the loading timeout from refreshing_since");
+        assert!(body.contains("if state.is_loading() && !loading_timed_out"),
+            "BL9847: skeletons must stop once the 10 s timeout passes, so the error + Retry render");
+        // the timeout threshold matches the recovery click path (state.rs, 10 s)
+        assert!(body.contains(">= 10"),
+            "BL9847: the 10 s threshold must match the Retry click window in v3_home_click");
+    }
+
     #[test]
     fn bl9447_skeleton_positions_within_vibrancy_region() {
         use crate::browse_model as bm;

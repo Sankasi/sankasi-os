@@ -402,8 +402,10 @@ mod tests {
                 "{name} section has no label ink"
             );
         }
+        // BL9525-cc-voids (and BL9821's constrained layout): sections are separated by V_GAP (10 px),
+        // the shipped uniform vertical rhythm — the old GAP (12 px) assertion predates it.
         for pair in [layout.brightness, layout.volume, layout.output, layout.battery].windows(2) {
-            assert!(pair[0].y + pair[0].h + cc::GAP <= pair[1].y, "sections overlap");
+            assert!(pair[0].y + pair[0].h + cc::V_GAP <= pair[1].y, "sections overlap");
         }
         // Only Volume and Brightness are sliders: pill track + thick white glass fill (BL5038) + white thumb.
         for (g, fraction) in [(layout.volume, 0.7f32), (layout.brightness, 0.4f32)] {

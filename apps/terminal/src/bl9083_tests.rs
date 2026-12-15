@@ -96,8 +96,8 @@ fn bl9083_prompt_protected_by_glass_ink() {
 fn bl9083_card_declares_chrome_vibrancy() {
     let src = include_str!("main.rs");
     assert!(
-        src.contains("card_h, sankasi_toolkit::vibrancy::MATERIAL_CHROME"),
-        "BL9083: terminal card must declare MATERIAL_CHROME vibrancy region"
+        src.contains("set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)])"),
+        "BL9083/BL9810: only the title bar declares MATERIAL_CHROME; the body card is solid"
     );
 }
 // ── BL9225 (astra41/terminal-tab-material) ──────────────────────────────

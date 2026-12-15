@@ -4,6 +4,7 @@
 
 use std::ffi::OsString;
 
+pub mod keylog;
 pub mod legacy;
 pub mod migrate;
 pub use migrate::migrate_user_dirs;

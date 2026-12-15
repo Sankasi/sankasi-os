@@ -74,7 +74,7 @@ impl HistorySearch {
                 self.open = false;
                 match picked {
                     Some(cmd) => {
-                        crate::debug::log(format!("hist pick {cmd:?}"));
+                        crate::debug::log("hist pick");
                         HistKey::Pick(cmd)
                     }
                     None => HistKey::Closed,
@@ -91,7 +91,7 @@ impl HistorySearch {
                     self.query.push(c);
                     self.selected = 0;
                     self.refresh(history);
-                    crate::debug::log(format!("hist query {:?} matches={}", self.query, self.results.len()));
+                    crate::debug::log(format!("hist matches={}", self.results.len()));
                     HistKey::Changed
                 }
                 None => HistKey::Nothing,

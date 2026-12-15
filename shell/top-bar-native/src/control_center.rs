@@ -9,7 +9,7 @@
 use crate::popover_data::Row;
 
 pub const WIDTH: f32 = 340.0;
-pub const PAD: f32 = 12.0;
+pub const PAD: f32 = 16.0;
 // BL5250: tile spacing raised from 8 to 12 px per liquid-glass.md for
 // generous gutters between frosted card tiles.
 pub const GAP: f32 = 12.0;
@@ -17,7 +17,7 @@ pub const GAP: f32 = 12.0;
 /// tiles is 10 px (horizontal stays at GAP = 12 px). Tighter vertical spacing
 /// keeps the panel compact while the suspension shadow provides visual
 /// separation between stacked tiles.
-pub const V_GAP: f32 = 10.0;
+pub const V_GAP: f32 = 12.0;
 pub const TILE_H: f32 = 60.0;
 pub const TILE_W: f32 = (WIDTH - PAD * 2.0 - GAP) / 2.0;
 // BL9377 (astra49/controlcenter-volume-collision): volume tile minimum height
@@ -388,17 +388,23 @@ pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery:
     // tiles use V_GAP (10 px) while horizontal gaps keep GAP (12 px). The
     // suspension shadow provides visual separation so tighter vertical
     // spacing keeps the panel compact without tiles looking crowded.
+    // BL9821 (design-gap/control-centre-clipping): BL9376 routes Night Light and
+    // Display to the circle painter (draw_cc_circle_tile), which needs the full
+    // CIRCLE_H (84 px) — its 52 px disc plus the 16 px caption at
+    // CIRCLE_LABEL_TOP (56) ends at 72 px, 12 px past a TILE_H (60) row and
+    // into the next section. Both tiles now get CIRCLE_H rows so every painted
+    // control stays contained in its tile.
     let night_y = PAD + 3.0 * (row_h + V_GAP);
-    let circle_y = night_y + TILE_H + V_GAP;
+    let circle_y = night_y + CIRCLE_H + V_GAP;
     let display_y = circle_y + CIRCLE_H + V_GAP;
     let tiles: Vec<Row2> = (0..TILES.len()).map(|i| match i {
         0..=2 => Row2 { x: PAD, y: PAD + i as f32 * (row_h + V_GAP), w: WIDTH - 2.0 * PAD, h: row_h },
-        3 => Row2 { x: PAD, y: night_y, w: WIDTH - 2.0 * PAD, h: TILE_H },
+        3 => Row2 { x: PAD, y: night_y, w: WIDTH - 2.0 * PAD, h: CIRCLE_H },
         4 => Row2 { x: PAD, y: circle_y, w: TILE_W, h: CIRCLE_H },
         5 => Row2 { x: PAD + TILE_W + GAP, y: circle_y, w: TILE_W, h: CIRCLE_H },
-        _ => Row2 { x: PAD, y: display_y, w: WIDTH - 2.0 * PAD, h: TILE_H },
+        _ => Row2 { x: PAD, y: display_y, w: WIDTH - 2.0 * PAD, h: CIRCLE_H },
     }).collect();
-    let mut y = display_y + TILE_H + V_GAP;
+    let mut y = display_y + CIRCLE_H + V_GAP;
     let full = WIDTH - PAD * 2.0;
     // BL9525-cc-voids: detail section also uses V_GAP for uniform spacing.
     let detail = if detail_rows > 0 {
@@ -1315,7 +1321,10 @@ mod tests {
         assert_eq!(l.tiles[5].h, CIRCLE_H);
         assert!(l.tiles[6].y >= l.tiles[4].y + CIRCLE_H, "Display sits under the circles");
         assert!(l.tiles[1].x + l.tiles[1].w <= WIDTH - PAD + 0.01);
-        assert!(l.brightness.y >= l.tiles[6].y + TILE_H && l.volume.y >= l.brightness.y + GROUP_H);
+        // BL9821: Night Light and Display are circle-painted tiles, so they need the full CIRCLE_H row.
+        assert_eq!(l.tiles[3].h, CIRCLE_H, "BL9821: Night Light gets a CIRCLE_H row (circle painter)");
+        assert_eq!(l.tiles[6].h, CIRCLE_H, "BL9821: Display gets a CIRCLE_H row (circle painter)");
+        assert!(l.brightness.y >= l.tiles[6].y + CIRCLE_H && l.volume.y >= l.brightness.y + GROUP_H);
         assert!(l.media.is_none());
         let m = layout(true);
         // BL9525-cc-voids: section spacing uses V_GAP (10 px) not GAP (12 px).
@@ -1427,7 +1436,7 @@ mod tests {
         let d = b.detail.unwrap();
         assert!(a.detail.is_none());
         // BL9525-cc-voids: section spacing uses V_GAP (10 px) not GAP (12 px).
-        assert_eq!(d.y, a.tiles[6].y + TILE_H + V_GAP, "BL4898: detail opens under the last full-width tile");
+        assert_eq!(d.y, a.tiles[6].y + CIRCLE_H + V_GAP, "BL4898: detail opens under the last full-width tile (BL9821: CIRCLE_H row)");
         assert_eq!(b.brightness.y - a.brightness.y, d.h + V_GAP);
         assert_eq!(b.height - a.height, d.h + V_GAP);
         let r3 = detail_row(&d, 3);
@@ -1845,7 +1854,7 @@ mod bl3084_tests {
         assert_eq!(dm.w, TILE_W, "BL5084: Dark Mode is a utility circle");
         assert_eq!(dp.w, WIDTH - 2.0 * PAD, "BL5084: Display stays the full-width card");
         assert!(dp.y >= dm.y + CIRCLE_H, "BL4898: Display sits below Dark Mode");
-        assert!(l.brightness.y >= dp.y + TILE_H, "BL4898: sliders come after the tiles");
+        assert!(l.brightness.y >= dp.y + CIRCLE_H, "BL4898: sliders come after the tiles (BL9821: CIRCLE_H row)");
         assert!(!has_detail(Tile::DarkMode), "BL4898: Dark Mode has no detail chevron");
         assert_eq!(move_focus(6, 108, false), FOCUS_BRIGHTNESS, "BL4898: down from Display reaches brightness");
         assert_eq!(move_focus(FOCUS_BRIGHTNESS, 103, false), 6, "BL4898: up from brightness lands on Display");
@@ -2324,17 +2333,19 @@ mod bl5250_tests {
         let ph = 600u32;
         let mut pm = Pixmap::new(pw, ph).expect("pixmap");
         crate::draw::draw_popup_chrome_for(&mut pm, &theme, RADIUS, 1.0, "control_centre");
-        // Sample the panel interior (away from edges/rim) to verify the tint
-        // colour matches control_centre material tokens. The dark tint is
-        // [16, 16, 22] per tokens.json material.control_centre.tint_rgb.dark.
+        // Sample the panel interior (away from edges/rim). BL5604 VERIFY FAIL
+        // loop #49 (2026-12-15-0147, supersedes the BL9812 interior assertion):
+        // the Control Centre is a top-bar POPOVER and stays Liquid Glass — the
+        // interior is the control_centre material's translucent tint over the
+        // backdrop, not the solid Appearance token. BL9812's solid body belongs
+        // to app windows (Files, Settings, Store), not the popover chrome.
         let interior_px = pm.pixel(pw / 2, ph / 2).expect("interior pixel");
-        // The tint alpha for control_centre dark is 0.40 per tokens.json.
-        // At alpha ~102 (0.40 × 255), the pixel should be translucent, not
-        // opaque (255) or transparent (0).
-        assert!(interior_px.alpha() > 50 && interior_px.alpha() < 200,
-            "BL5250: CC panel interior must be translucent glass (alpha={}), \
-             proving control_centre material tint is applied, not opaque fallback",
-            interior_px.alpha());
+        // The tint is drawn at α 0.20 dark over a transparent pixmap, so the
+        // premultiplied result is tint_rgb × 0.20 ([44,46,56] → [9,9,11]) —
+        // this proves the fill is translucent glass, not the solid token.
+        assert_eq!([interior_px.red(), interior_px.green(), interior_px.blue()],
+            [9, 9, 11],
+            "BL5604: CC panel body in Dark must be the control_centre tint premultiplied at α 0.20 (translucent glass), not a solid fill");
         // Verify RADIUS matches BL5579 Liquid Glass capsule panel spec (16 px).
         assert_eq!(RADIUS, 16.0,
             "BL5250: CC panel RADIUS must be 16 px per BL5579 Liquid Glass capsule panels");
@@ -3095,5 +3106,131 @@ mod bl9375_tests {
             "BL9375: tile centre pixel brightness {} should differ from background 128 (glass tint applied)",
             centre_brightness
         );
+    }
+}
+
+#[cfg(test)]
+mod bl9821_tests {
+    use super::*;
+
+    /// BL9821 (design-gap/control-centre-clipping, P0): every control stays contained and operable —
+    /// no clipped tiles, no content crossing card boundaries. The shipped layout is constrained:
+    /// every rect sits inside the panel's padded frame, tile sizes come from the shared constants
+    /// (no ad-hoc offsets), and a bounded expansion (detail rows) grows the panel height by exactly
+    /// the rows' height and never past the fitted cap. Asserted for every hardware variant, every
+    /// expansion size and the small-output fitted path (the scales/resolutions case: the fit is
+    /// height-driven, so any output height is covered by the cap maths).
+    #[test]
+    fn bl9821_every_control_stays_contained_at_every_expansion_and_fit() {
+        let w = WIDTH;
+        for media in [true, false] {
+            for has_output in [true, false] {
+                for has_battery in [true, false] {
+                    for detail_rows in 0..=6usize {
+                        let lay = layout_hw(media, detail_rows, has_output, has_battery);
+                        // the panel is exactly its content: bounded expansion, no dead space
+                        assert_eq!(lay.height, expected_height(media, detail_rows, has_output, has_battery),
+                            "media={media} out={has_output} bat={has_battery} rows={detail_rows}: height is the content, not a fixed offset");
+                        // every region inside the padded frame and non-overlapping vertically in draw order
+                        let mut regions: Vec<(String, Row2)> = lay.tiles.iter().enumerate()
+                            .map(|(i, r)| (format!("tile {i}"), *r)).collect();
+                        if let Some(d) = lay.detail.as_ref() { regions.push(("detail".into(), *d)); }
+                        regions.push(("brightness".into(), lay.brightness));
+                        regions.push(("volume".into(), lay.volume));
+                        regions.push(("output".into(), lay.output));
+                        regions.push(("battery".into(), lay.battery));
+                        if let Some(m) = lay.media.as_ref() { regions.push(("media".into(), *m)); }
+                        regions.push(("session".into(), lay.session));
+                        for (name, r) in &regions {
+                            assert!(r.x >= PAD - 0.01 && r.x + r.w <= w - PAD + 0.01,
+                                "{name} crosses the card's left/right boundary (x={} w={})", r.x, r.w);
+                            assert!(r.y >= PAD - 0.01 && r.y + r.h <= lay.height - PAD + 0.01,
+                                "{name} is clipped by the panel (y={} h={} height={})", r.y, r.h, lay.height);
+                            assert!(r.w > 0.0 && r.h > 0.0, "{name} has no hit target");
+                        }
+                        // consistent tile sizing: connectivity rows share one height, the circle pair share one rect size
+                        let row_h = crate::status_menu::TOGGLE_ROW_H;
+                        for i in 0..3 { assert_eq!(lay.tiles[i].h, row_h, "connectivity row {i} size"); }
+                        assert_eq!((lay.tiles[4].w, lay.tiles[4].h), (TILE_W, CIRCLE_H), "circle tile size");
+                        assert_eq!((lay.tiles[5].w, lay.tiles[5].h), (TILE_W, CIRCLE_H), "circle tile size");
+                        // no two regions overlap (contained controls cannot cross each other)
+                        for a in 0..regions.len() {
+                            for b in a + 1..regions.len() {
+                                let (ra, rb) = (regions[a].1, regions[b].1);
+                                let overlap = ra.x < rb.x + rb.w && rb.x < ra.x + ra.w
+                                    && ra.y < rb.y + rb.h && rb.y < ra.y + ra.h;
+                                assert!(!overlap, "{} and {} overlap", regions[a].0, regions[b].0);
+                            }
+                        }
+                        // the expanded detail list's rows sit inside the detail card (complete hit targets)
+                        if let Some(d) = lay.detail.as_ref() {
+                            for i in 0..detail_rows {
+                                let r = detail_row(d, i);
+                                assert!(r.y >= d.y && r.y + r.h <= d.y + d.h + 0.01,
+                                    "detail row {i} escapes its card");
+                            }
+                        }
+                        // the small-output fit: every region stays inside the capped panel and the
+                        // scroll bound keeps the stack reachable (bounded, not clipped)
+                        let cap = max_panel_height(720.0);
+                        let mut fit = lay.clone();
+                        let scroll = fit.max_scroll(cap);
+                        let fit = fit.fitted(cap, scroll);
+                        for (name, r) in &regions {
+                            let mut fr = *r;
+                            fr.y += -scroll.clamp(0.0, cap);
+                            if scroll > 0.0 { continue; } // scrolled regions legitimately move above the top
+                            assert!(fr.y + fr.h <= cap + 0.01, "{name} clipped at the fitted cap");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// BL9821: the hit targets of the expanded tile — the chevron zone, the slider track and the
+    /// detail rows — are complete (non-zero, inside their host card), so every expanded control is operable.
+    #[test]
+    fn bl9821_expanded_hit_targets_are_complete() {
+        let lay = layout_with(true, 3);
+        let d = lay.detail.as_ref().expect("an expanded tile has a detail card");
+        for i in 0..3 {
+            let r = detail_row(d, i);
+            assert!(r.w > 20.0 && r.h == DETAIL_ROW_H, "detail row {i} hit target");
+        }
+        let (tx, tw, ty) = slider_track(&lay.brightness);
+        assert!(tw > 100.0, "brightness slider track has real width");
+        assert!(ty > lay.brightness.y && ty < lay.brightness.y + lay.brightness.h,
+            "brightness track inside its card");
+        let (vx, vw, vy) = slider_track(&lay.volume);
+        assert!(vx > lay.volume.x && vx + vw < lay.volume.x + lay.volume.w,
+            "volume track inside its card, not crossing the boundary");
+        assert!(vy > lay.volume.y && vy < lay.volume.y + lay.volume.h);
+        for t in &lay.tiles {
+            let ch = chevron_rect(t);
+            assert!(ch.x >= t.x && ch.x + ch.w <= t.x + t.w && ch.y >= t.y && ch.y + ch.h <= t.y + t.h,
+                "chevron zone escapes its tile");
+        }
+    }
+
+    /// The height the shipped layout advances to, recomputed independently of the code under test
+    /// (the containment test's oracle).
+    fn expected_height(media: bool, detail_rows: usize, has_output: bool, has_battery: bool) -> f32 {
+        // BL9376 (upstream): Night Light and Display rows are CIRCLE_H tall, not TILE_H.
+        let row_h = crate::status_menu::TOGGLE_ROW_H;
+        let night_y = PAD + 3.0 * (row_h + V_GAP);
+        let circle_y = night_y + CIRCLE_H + V_GAP;
+        let display_y = circle_y + CIRCLE_H + V_GAP;
+        let mut y = display_y + CIRCLE_H + V_GAP;
+        if detail_rows > 0 { y += detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 + V_GAP; }
+        y += GROUP_H + V_GAP;
+        y += GROUP_H + V_GAP;
+        y += if has_output { GROUP_H } else { STATUS_ROW_H };
+        y += V_GAP;
+        y += if has_battery { BATTERY_H } else { STATUS_ROW_H };
+        y += V_GAP;
+        if media { y += MEDIA_H + V_GAP; }
+        y += STATUS_ROW_H + V_GAP;
+        (y - V_GAP + PAD).ceil()
     }
 }

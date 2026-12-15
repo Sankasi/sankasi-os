@@ -5362,6 +5362,13 @@ context_submenu: None,
     /// Replaces entries with bookmark entries sorted newest-first.
     pub fn show_recent(&mut self) { self.navigate_virtual("sankasi://recent"); }
 
+    /// BL9841: the app menu's Go group navigates to the utility destinations so the
+    /// sidebar keeps everyday places only. Each is the real shipped path the sidebar
+    /// rows already use.
+    pub fn go_overview(&mut self) { self.show_home(); }
+    pub fn go_automation(&mut self) { self.show_rules(); }
+    pub fn go_duplicates(&mut self) { self.open_duplicates(); }
+
     fn navigate_virtual(&mut self, path: &str) {
         self.remember_folder_selection();
         self.current = PathBuf::from(path);

@@ -1817,12 +1817,6 @@ pub(crate) fn key_text(x: &xkbcommon::xkb::State, key: u32, held: Modifiers) -> 
     neutral.key_get_utf8(code)
 }
 
-/// BL4304: whether SANKASI_KEY_DEBUG=1 asks for the key trace (read once).
-fn key_debug() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("SANKASI_KEY_DEBUG").map(|v| v == "1").unwrap_or(false))
-}
-
 /// Convert a Linux keycode to a printable character.
 /// Returns None for non-printable keys (modifiers, function keys, etc.).
 /// The modifiers to act on: Shift as the compositor says or as seen; Ctrl, Alt and Logo only when the compositor says so AND
@@ -1944,7 +1938,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WindowState {
                 if let Some(x) = state.xkb_state.as_mut() {
                     x.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
                 }
-                if key_debug() {
+                if sankasi_env::keylog::enabled() {
                     eprintln!("toolkit-modifiers depressed={mods_depressed:#x} latched={mods_latched:#x} locked={mods_locked:#x} group={group}");
                 }
                 // Wayland modifier bits: bit 0 = Shift, bit 1 = CapsLock, bit 2 = Ctrl,
@@ -1998,11 +1992,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WindowState {
                     pressed,
                     modifiers: state.modifiers,
                 });
-                // BL4304: opt-in key trace (SANKASI_KEY_DEBUG=1, stderr): what the toolkit made of a key. the test machine (pc3-diag-files2): Files got the keys (its own log shows
-                // key code=22 ...) and never a TextInput, so type-to-find never selected; this says whether the modifiers, the xkb layout or the filter ate the text.
-                if pressed && key_debug() {
-                    let xkb = state.xkb_state.as_ref().map(|x| x.key_get_utf8(xkbcommon::xkb::Keycode::new(key + 8)));
-                    eprintln!("toolkit-key code={key} mods={:?} held={:?} event={:?} xkb_present={} xkb_utf8={:?} fallback={:?}", state.modifiers, state.mods_held, state.mods_event, state.xkb_state.is_some(), xkb, keycode_to_char(key, state.modifiers.shift));
+                // BL4304, BL9928: opt-in key trace (SANKASI_DEBUG_KEYS=1, stderr): the modifiers a window has, with the names of keys that type nothing
+                if let Some(name) = sankasi_env::keylog::name(key).filter(|_| pressed) {
+                    eprintln!("toolkit-key {name} mods={:?} held={:?} event={:?} xkb_present={}", state.modifiers, state.mods_held, state.mods_event, state.xkb_state.is_some());
                 }
                 // Emit TextInput for printable characters when key is pressed.
                 // Linux keycodes: 2-11 = 1-9,0; 16-25 = q-w-e-r-t-y-u-i-o-p;

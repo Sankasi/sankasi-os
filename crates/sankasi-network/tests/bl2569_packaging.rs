@@ -35,3 +35,45 @@ fn bl2558_the_session_unit_runs_the_daemon_and_is_enabled_by_the_package_scripts
         }
     }
 }
+
+/// BL9867: the postinst of both packages restarts the running daemon of every logged-in user. The function is run as it is in the script,
+/// with stand-ins for `systemctl`, `runuser` and `getent` that write down what they are asked.
+#[test]
+fn bl9867_an_upgrade_restarts_the_daemon_of_every_logged_in_user() {
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    for script in ["build-deb.sh", "build-unified-deb.sh"] {
+        let s = image(script);
+        let from = s.find("restart_user_daemons() {").unwrap_or_else(|| panic!("{script} has no restart_user_daemons"));
+        let function = &s[from..from + s[from..].find("\n}\n").unwrap() + 3];
+        let rest = &s[from + function.len()..];
+        let (dry, call, session) = (rest.find("nothing else was touched").unwrap(), rest.find("        restart_user_daemons\n").unwrap(), rest.find("if has_active_user_session").unwrap());
+        assert!(dry < call && call < session, "{script}: called on configure, whether someone is logged in or not, but not in a dry run");
+
+        let t = tempfile::tempdir().unwrap();
+        let (bin, run, log) = (t.path().join("bin"), t.path().join("user"), t.path().join("log"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let put = |name: &str, body: &str| {
+            std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        put("systemctl", r#"echo "${XDG_RUNTIME_DIR##*/} $*" >> "$LOG"; exit 1"#);
+        put("runuser", r#"echo "as $2" >> "$LOG"; shift 3; exec "$@""#);
+        put("getent", r#"[ "$2" = 1000 ] && echo "ann:x:1000:" || { [ "$2" = 1001 ] && echo "bob:x:1001:"; }"#);
+        let sockets: Vec<_> = ["1000", "1001"].iter().map(|u| {
+            std::fs::create_dir_all(run.join(u).join("systemd")).unwrap();
+            UnixListener::bind(run.join(u).join("systemd/private")).unwrap()
+        }).collect();
+        std::fs::create_dir_all(run.join("1002")).unwrap(); // no manager there
+        let out = std::process::Command::new("sh")
+            .args(["-ec", &format!("{function}\nrestart_user_daemons\necho went on")])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .env("SANKASI_RUN_USER_DIR", &run)
+            .env("LOG", &log)
+            .output()
+            .unwrap();
+        drop(sockets);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "went on\n", "{script}: a failing systemctl must not fail the upgrade");
+        let want = [("1000", "ann"), ("1001", "bob")].map(|(uid, user)| format!("as {user}\n{uid} --user daemon-reload\nas {user}\n{uid} --user try-restart sankasi-connectivityd.service\n")).concat();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), want, "{script}");
+    }
+}

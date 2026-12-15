@@ -33,7 +33,7 @@ pub fn palette_from_theme(theme: &Theme) -> AnsiPalette {
         AnsiPalette {
             name: "dark",
             colors: [
-                [0x0E, 0x11, 0x17], // 0: BG        window_bg.focused base
+                [0x00, 0x00, 0x00], // 0: BG        BL9810: solid black body (macOS Pro style)
                 [0xFF, 0x74, 0x79], // 1: Red       danger
                 [0x6B, 0xCB, 0x9A], // 2: Green     ok
                 [0xE8, 0xC4, 0x68], // 3: Yellow    warn
@@ -55,7 +55,7 @@ pub fn palette_from_theme(theme: &Theme) -> AnsiPalette {
         AnsiPalette {
             name: "light",
             colors: [
-                [0xFA, 0xFB, 0xFD], // 0: BG        window_bg.focused base
+                [0xFF, 0xFF, 0xFF], // 0: BG        BL9810: solid white body (light look)
                 [0xD4, 0x2B, 0x2B], // 1: Red       danger (darkened for light)
                 [0x1A, 0x8A, 0x52], // 2: Green     ok (BL2913 compliant)
                 [0x9A, 0x72, 0x00], // 3: Yellow    warn (BL2913 compliant)
@@ -402,14 +402,14 @@ mod tests {
     #[test]
     fn bl4117_palettes_match_spec_hex_values_exactly() {
         let dark = palette_from_theme(&Theme::dark());
-        assert_eq!(dark.colors[0], [0x0E, 0x11, 0x17], "dark BG");
+        assert_eq!(dark.colors[0], [0x00, 0x00, 0x00], "dark BG (BL9810: solid black)");
         assert_eq!(dark.colors[15], [0xF1, 0xF3, 0xF6], "dark FG");
         assert_eq!(dark.colors[1], [0xFF, 0x74, 0x79], "dark red");
         assert_eq!(dark.colors[4], [0x5B, 0x9B, 0xF5], "dark blue/accent");
         assert_eq!(dark.colors[8], [0x3A, 0x3F, 0x4B], "dark br black/line");
 
         let light = palette_from_theme(&Theme::light());
-        assert_eq!(light.colors[0], [0xFA, 0xFB, 0xFD], "light BG");
+        assert_eq!(light.colors[0], [0xFF, 0xFF, 0xFF], "light BG (BL9810: solid white)");
         assert_eq!(light.colors[15], [0x1A, 0x1E, 0x26], "light FG");
         assert_eq!(light.colors[1], [0xD4, 0x2B, 0x2B], "light red");
         assert_eq!(light.colors[2], [0x1A, 0x8A, 0x52], "light green (BL2913)");
@@ -453,13 +453,8 @@ mod tests {
     fn bl392_dark_palette_bg_matches_obsidian_token() {
         let theme = Theme::named("dark");
         let pal = palette_from_theme(&theme);
-        // BL584: ANSI 0 = background → Obsidian Black desktop #090B0F
-        assert!(
-            // BL3785: terminal-redesign.md 3: BG #0E1117 (Y <= 0.012: Obsidian)
-            colour_close(pal.colors[0], [0x0E, 0x11, 0x17], 4),
-            "BL584 dark: ANSI 0 {:?} must be near #0E1117",
-            pal.colors[0]
-        );
+        // BL9810: ANSI 0 = background → the SOLID black body (macOS Pro style)
+        assert_eq!(pal.colors[0], [0x00, 0x00, 0x00], "BL9810 dark: ANSI 0 is solid black");
     }
 
     #[test]

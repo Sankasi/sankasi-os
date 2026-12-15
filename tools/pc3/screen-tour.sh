@@ -1061,13 +1061,18 @@ try:
 except Exception: print(960, 80)
 " 2>/dev/null || echo "960 80")
       set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
-      # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 4000 ms DWELL holds
+      # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 5000 ms DWELL holds
       # the button there before release: with a uniform 20-step move the pointer is in the zone only
       # for the last step (~130 ms), so any fixed grab time missed the preview. Timeline from the drag
-      # command: press ~0.3 s, move 0.45→3.05 s, dwell (pointer in zone) 3.05→7.05 s, release ~7.2 s.
-      ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 4000 >/dev/null 2>&1 & )
-      sleep 3.4; shot "$id" 0 nopark   # grab ~4 s (+ shot overhead): inside the dwell, preview up, pointer not parked
-      sleep 4; shot "$id-settled" 0    # ~8.5 s: after the release, the window is snapped to the left half
+      # command: press ~0.3 s, move 0.45→3.05 s, dwell (pointer in zone) 3.05→8.05 s, release ~8.2 s.
+      # BL5321 (loop #46, 2026-12-15-0334: "no destination preview is visible"): the shot sat 0.35 s
+      # into the dwell — inside the preview's 140 ms fade-in but with no margin for capture
+      # overhead, so several loops caught the overlay half-faded or not yet up. The shot now sits
+      # 1.4 s into the dwell, well past the settle of the window.snap_preview fade, still 3.6 s
+      # before the release.
+      ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 5000 >/dev/null 2>&1 & )
+      sleep 4.5; shot "$id" 0 nopark   # grab ~4.9 s: 1.4 s into the dwell, preview fully faded in, pointer not parked
+      sleep 4; shot "$id-settled" 0    # ~9.5 s: after the release, the window is snapped to the left half
       kill "$(cat /tmp/t1)" 2>/dev/null
       sleep 1 ;;
     browse-url)

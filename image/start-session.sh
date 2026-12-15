@@ -36,6 +36,20 @@ export __GLX_VENDOR_LIBRARY_NAME=nvidia
 # Session logging — capture stdout/stderr for diagnostics.
 LOG_DIR="${HOME:-/root}/.local/state/sankasi"
 mkdir -p "$LOG_DIR"
+# BL9928: older builds wrote the code of every key typed, passwords included, into these logs. Take those lines out once, and let nobody else
+# read the logs. (The debug logs of Terminal, Files and the Store, the on-screen keyboard's, and the compositor's own in the runtime folder.)
+remove_logged_keys() {
+    chmod 700 "$1" 2>/dev/null || true
+    [ -e "$1/.keys-removed-2" ] && return 0
+    for f in "$1"/*.log "$1"/*.log.[0-9]; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        chmod 600 "$f" 2>/dev/null || true
+        LC_ALL=C sed -i -E "/keyboard key event|keycode|key code=|[ ]key [0-9]+(:| ->)|toolkit-key|shortcut code=|pid=[0-9]+ (text |hist (query|pick) |palette query |prefs key [0-9]|osc133 )|query=|search: \"|BL9701: (key|committing) '|password was submitted|PIN was submitted/d" "$f" 2>/dev/null || return 0
+    done
+    : > "$1/.keys-removed-2"
+}
+remove_logged_keys "$LOG_DIR"
+[ -d "${XDG_RUNTIME_DIR:-}/sankasi" ] && remove_logged_keys "$XDG_RUNTIME_DIR/sankasi"
 SESSION_LOG="$LOG_DIR/session.log"
 # The log is capped (the test machine 26 Nov: 658 MB): at start a log over SESSION_LOG_MAX_MB (default 64) becomes session.log.1 (one old file kept),
 # and while the session runs a watcher moves a log over the cap to session.log.1 and truncates it in place (the session holds it open

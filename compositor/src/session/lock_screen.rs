@@ -195,8 +195,7 @@ impl LockScreenController {
             state.lock_prompt.rev += 1;
         }
         if let Some(pin) = state.lock_prompt.card.take_submitted() {
-            // how many digits, never which
-            info!(digits = pin.chars().count(), "lock: a smart card PIN was submitted");
+            info!("lock: a smart card PIN was submitted");
             backend.submit_pin(pin);
         }
         if state.lock_prompt.card.take_retry() {
@@ -415,8 +414,8 @@ pub fn lifecycle_step(state: &mut CompositorState, lock_controller: &mut Option<
             }
             if let Some(ref mut ctrl) = lock_controller {
                 if let Some(pw) = state.lock_prompt.take_submitted() {
-                    // BL2710: how much was typed, never what: a password the person says is right and PAM refuses is a short or long one here
-                    tracing::info!(characters = pw.chars().count(), bytes = pw.len(), keys_ignored = state.lock_prompt.keys_ignored, "lock: a password was submitted");
+                    // BL9928: not how long it is either
+                    tracing::info!(keys_ignored = state.lock_prompt.keys_ignored > 0, "lock: a password was submitted");
                     state.lock_prompt.keys_ignored = 0;
                     ctrl.submit_password(pw, state);
                 }

@@ -18,6 +18,42 @@ mod bl5304 {
 
     // -- Defect 1 & 2: tighter spacing and flat logo size ----------------------
 
+    /// BL5304 (VERIFY FAIL loop #51): the summary the shipped draw path renders
+    /// keeps the full build identity (base, build, revision) instead of the
+    /// major.minor-only truncation. Read from ABOUT_LOG's VersionLink — the
+    /// same string `draw_about` paints.
+    #[test]
+    fn bl5304_summary_includes_full_build_identity() {
+        use super::super::{ABOUT_LOG, AboutItem};
+        let theme = Theme::dark();
+        let mut font = FontCache::new(16.0);
+        let mut buf = Renderer::new(960, 800);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        ABOUT_LOG.with(|l| l.borrow_mut().clear());
+        draw_about(&mut buf, &theme, &mut font, 48, 48, 640);
+        let items = ABOUT_LOG.with(|l| l.borrow().clone());
+        let shown = items.iter().find_map(|i| match i {
+            AboutItem::VersionLink(text) => Some(text.clone()),
+            _ => None,
+        });
+        let Some(shown) = shown else {
+            panic!("BL5304: the draw path must render a version summary line");
+        };
+        let s = crate::system_info::copy_text();
+        if let Some(stripped) = s.strip_prefix("Sankasi OS ") {
+            // The parenthesised identity detail (base/build) is preserved.
+            if stripped.contains(" (") {
+                assert!(shown.contains('('), "BL5304: summary must include the build identity detail, got: {shown}");
+                // Not truncated to major.minor: the full version text survives.
+                let ver = stripped.split_once(" (").map(|(v, _)| v).unwrap_or(stripped);
+                let ver_clean = crate::system_info::strip_epoch(ver);
+                assert!(shown.contains(ver_clean),
+                    "BL5304: summary must keep the full version '{ver_clean}', got: {shown}");
+            }
+        }
+    }
+
     #[test]
     fn bl5304_logo_is_48px_flat_not_80px_dimensional() {
         // BL5304: ABOUT_MARK_PX must be 48 so the mark matches surrounding
@@ -276,15 +312,19 @@ mod bl5304 {
         });
         assert!(!version_entries.is_empty(),
             "BL5304 (loop #10): version summary must be logged via ABOUT_LOG");
-        // BL9095 (newer): the summary line is truncated to major.minor for visual
-        // hierarchy; the full build identity (base, build, hash) lives in the
-        // expandable Technical details disclosure. Assert the shipped shape:
-        // product name + short version, no parens on this line.
+        // BL5304 (VERIFY FAIL loop #51, newer than BL9095): the summary shows the
+        // FULL build identity — version, base and build id — because the review
+        // flagged the major.minor truncation as omitting it. Assert the shipped
+        // shape: product name, one parenthesised detail group, balanced brackets.
         let summary = &version_entries[0];
         assert!(summary.starts_with("Sankasi OS "),
-            "BL5304/BL9095: version summary must lead with the product name, got: {}", summary);
-        assert!(!summary.contains('('),
-            "BL5304/BL9095: version summary must be the short major.minor line (build identity moved to Technical details), got: {}", summary);
+            "BL5304: version summary must lead with the product name, got: {}", summary);
+        assert!(summary.contains('(') && summary.ends_with(')'),
+            "BL5304: version summary must carry the (base, build) identity and end balanced, got: {}", summary);
+        assert_eq!(summary.matches('(').count(), summary.matches(')').count(),
+            "BL5304: brackets in the summary must be balanced, got: {}", summary);
+        assert!(!summary.contains(") )") && !summary.contains("))"),
+            "BL5304: no doubled closing paren, got: {}", summary);
     }
 
     /// BL5304 (loop #10): the identity card uses 12 px corner radius (not a

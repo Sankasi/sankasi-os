@@ -970,3 +970,67 @@ fn bl5604_output_battery_cards_have_no_rim_strokes() {
         }
     }
 }
+
+/// BL5604 VERIFY FAIL loop #49 (2026-12-15-0147): routing the control_centre
+/// material to BL9812's solid body made the Control Centre panel effectively
+/// opaque charcoal and lost the wallpaper colour bleed (both reviews: "the
+/// panel is now effectively opaque charcoal" / "opaque panel", 1/5). The
+/// Control Centre is a top-bar POPOVER and stays Liquid Glass: its panel body
+/// uses the control_centre material's translucent tint (0.20 dark / 0.26 light),
+/// never the solid Appearance token. BL9812's solid body belongs to app windows.
+#[test]
+fn bl5604_control_centre_panel_body_is_glass_not_solid() {
+    let src = include_str!("draw.rs");
+    let start = src.find("pub(crate) fn draw_popup_chrome_for(")
+        .expect("draw_popup_chrome_for exists");
+    let body = &src[start..];
+    assert!(!body.contains("solid_body"),
+        "BL5604: the popover chrome must not route any material (including control_centre) to the solid Appearance body");
+    assert!(!body.contains("solid::content"),
+        "BL5604: the popover chrome fill must never be the solid Appearance token");
+    // The translucent tint path is the only fill: the control_centre material's tint_alpha.
+    assert!(body.contains("material_value(material, \"tint_alpha\""),
+        "BL5604: the panel body fill must come from the material's translucent tint_alpha");
+}
+
+/// BL5604 loop #51 (2026-12-15-0423) acceptance: "Night Light, Airplane Mode and
+/// Display circles intersect the left boundary" — every circle tile's disc and
+/// caption must sit fully inside the panel for any screen width and the shipped
+/// popup placement rule (min_left = control_center::PAD so the PAD=12 tile
+/// gutter is never cut by the screen edge), in both themes and at every scale.
+#[test]
+fn bl5604_circle_tiles_are_fully_contained_at_every_panel_placement() {
+    use crate::control_center as cc;
+    use crate::popup::popup_left_with_min;
+    let bar_w = 1920u32;
+    for width in [1366u32, 1920, 2560, 3840] {
+        let bar = width.min(bar_w);
+        for anchor in [0u32, 40, 200, bar.saturating_sub(400), bar.saturating_sub(1)] {
+            // the shipped placement rule for the ControlCentre popup
+            let w = crate::popup::PopupKind::ControlCentre.width();
+            let min_left = cc::PAD.ceil() as u32;
+            let left = popup_left_with_min(anchor, w, bar, min_left);
+            assert!(left >= min_left,
+                "BL5604: the panel's left edge ({left}) must never be inside the PAD gutter ({min_left})");
+            assert!(left as i64 + w as i64 <= bar as i64,
+                "BL5604: the panel must stay on screen (left={left} w={w} bar={bar})");
+            // every circle tile's disc and label box stay inside the panel body
+            let lay = cc::layout_with(false, 0);
+            for (i, t) in lay.tiles.iter().enumerate() {
+                assert!(t.x >= cc::PAD && t.x + t.w <= cc::WIDTH - cc::PAD,
+                    "BL5604: tile {i} x-range {:.1}..{:.1} must sit inside the PAD gutter", t.x, t.x + t.w);
+                let is_circle = cc::TILES[i] == cc::Tile::NightLight || cc::TILES[i] == cc::Tile::Airplane
+                    || cc::TILES[i] == cc::Tile::DarkMode || cc::TILES[i] == cc::Tile::Display;
+                if is_circle {
+                    let disc_l = t.x + t.w / 2.0 - cc::CIRCLE_D / 2.0;
+                    let disc_r = t.x + t.w / 2.0 + cc::CIRCLE_D / 2.0;
+                    assert!(disc_l >= t.x && disc_r <= t.x + t.w,
+                        "BL5604: {:#?} disc {:.1}..{:.1} must be inside its tile {:.1}..{:.1}",
+                        cc::TILES[i], disc_l, disc_r, t.x, t.x + t.w);
+                    assert!(t.h >= cc::CIRCLE_LABEL_TOP + 16.0,
+                        "BL5604: {:#?} tile height {} must contain the caption", cc::TILES[i], t.h);
+                }
+            }
+        }
+    }
+}

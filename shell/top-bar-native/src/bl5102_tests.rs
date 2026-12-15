@@ -70,13 +70,16 @@ fn bl5102_recovery_rows_appear_only_while_the_link_has_no_internet() {
 /// page with xdg-open, and draw.rs draws the grouped rows.
 #[test]
 fn bl5102_shipped_paths_use_grouping_and_recovery() {
+    // BL9858: one model (State::wifi_menu_model: wifi_menu::ordered_rows over the grouped rows, wifi_menu::layout with the
+    // recovery rows) feeds the painter, the click, the keyboard and the screen reader
+    let menu = include_str!("wifi_menu.rs");
+    assert!(menu.contains("crate::popover_data::wifi_display_rows(networks)"), "the menu builds the grouped rows");
     let draw = include_str!("draw.rs");
-    assert!(draw.contains("pd::wifi_display_rows(&networks)"), "draw builds the grouped rows");
-    assert!(draw.contains("wifi_layout_recovery"), "draw reserves the recovery rows");
+    assert!(draw.contains("state.wifi_menu_model()") && draw.contains("lay.recovery"), "draw paints the recovery rows");
     let state = include_str!("state.rs");
-    assert!(state.contains("pd::wifi_layout_recovery"), "the click layout includes the recovery rows");
+    assert!(state.contains("let lay = self.wifi_menu_model().2;"), "the click layout includes the recovery rows");
     assert!(state.contains("crate::dbus::connect_wifi(&ssid, None)"), "Reconnect runs the connect path");
     assert!(state.contains("sankasi_network::connectivity::PROBE_URL"), "Open sign-in page opens the portal probe URL");
     let a11y = include_str!("a11y.rs");
-    assert!(a11y.contains("pd::wifi_display_rows"), "screen readers walk the grouped rows");
+    assert!(a11y.contains("state.wifi_menu_model()"), "screen readers walk the grouped rows");
 }

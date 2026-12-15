@@ -70,6 +70,11 @@ pub fn app_menu() -> Vec<MenuGroup> {
         MenuGroup { title: "View", items: vec![item("Toggle View", Id::ViewToggle), item("Change View", Id::ViewCycle), item("Sort", Id::SortCycle), item("Show Hidden Files", Id::ShowHidden), item("Inspector", Id::Inspector), item("Quick Preview", Id::QuickPreview), item("Split View", Id::SplitView), item("Back", Id::Back), item("Forward", Id::Forward), item("Up", Id::Up), item("Refresh", Id::Refresh)] },
         // BL2106: Workflows group appended to the Tools menu.
         MenuGroup { title: "Tools", items: vec![item("Search", Id::Search), item("Location Bar", Id::LocationBar), item("Find Large Files", Id::LargeFiles), item("Find Duplicates", Id::FindDuplicates), item("Disk Usage", Id::DiskUsage), item("Compare", Id::Compare), item("Make Link", Id::MakeLink), item("Ask Sankasi", Id::AskSankasi), item("Compress, encrypt and send", Id::CompressEncryptSend), item("Back up folders", Id::BackupFolders), item("Open encrypted archive", Id::OpenEncryptedArchive)] },
+        // BL9841 (design-gap/files-finder-hierarchy): the utility destinations leave the
+        // sidebar's everyday places and live in the app menu's Go group, as Finder keeps
+        // utilities out of the location sidebar. Each row is a real navigation command
+        // (GoOverview, GoRules, GoDuplicates) wired through shortcuts::run.
+        MenuGroup { title: "Go", items: vec![item("Overview", Id::GoOverview), item("Automation", Id::GoRules), item("Duplicates", Id::GoDuplicates)] },
     ]
 }
 

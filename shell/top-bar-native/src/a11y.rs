@@ -100,59 +100,38 @@ pub fn popup_rows(state: &mut State, kind: PopupKind) -> Vec<(String, (f32, f32,
                 .collect()
         }
         PopupKind::WifiMenu => {
-            let n_conn = state.wifi_networks.iter().filter(|n| n.3).count();
-            let st = pd::wifi_state(state.system.wifi_adapter, state.system.wifi_on, state.system.wired_connected, state.wifi_networks.len());
-            let lay = pd::wifi_layout_with(st, n_conn, state.wifi_networks.len() - n_conn, state.net_status.popover_subtitle().is_some());
-            // BL5102: grouped rows (same SSID once, strongest signal), so duplicate
-            // access points of one network no longer appear as separate rows.
-            let nets: Vec<_> = pd::wifi_display_rows(&state.wifi_networks).into_iter().take(lay.rows.len()).collect();
-            // BL3321: each network announces "<SSID>, <signal strength>, <security type>";
-            // connected network is marked selected (aria-current="true"); disconnect button
-            // added for connected networks with aria-label "Disconnect from <SSID>".
-            let mut items: Vec<Node> = nets
+            // BL9858: the Tahoe Wi-Fi menu: each network row, the recovery rows, then Wi-Fi Settings… (Enter on each, as on the
+            // keyboard); the rectangles are the painted ones (wifi_menu::layout)
+            use crate::wifi_menu as wm;
+            let (nets, _, lay, st) = state.wifi_menu_model();
+            let x = wm::HILITE_INSET;
+            let w = pw - 2.0 * wm::HILITE_INSET;
+            let mut items: Vec<(String, (f32, f32, f32, f32))> = nets
                 .iter()
-                .enumerate()
-                .map(|(i, row)| {
-                    // BL5102: the security is said in words ("Secured"/"Open"), not only
-                    // by the tiny lock glyph the review called out.
+                .zip(lay.rows.iter())
+                .map(|(row, r)| {
+                    // BL3321/BL5102: "<SSID>, <signal> percent, Secured|Open[, connected]"
                     let sec_label = if row.secured { "Secured" } else { "Open" };
-                    let name = format!("{}, {} percent, {}{}", row.ssid, row.signal, sec_label, if row.connected { ", connected" } else { "" });
-                    let mut n = node(format!("wifi-net-{i}"), Role::ListItem, name, (pd::PAD, lay.rows[i], pw - pd::PAD * 2.0, pd::ROW_H), false);
-                    n.selected = row.connected;
-                    n
+                    (format!("{}, {} percent, {}{}", row.ssid, row.signal, sec_label, if row.connected { ", connected" } else { "" }), (x, r.top, w, r.h))
                 })
                 .collect();
-            // BL3321: disconnect button for the connected network.
-            if let Some((i, row)) = nets.iter().enumerate().find(|(_, n)| n.connected) {
-                let ssid = &row.ssid;
-                let disc_name = format!("Disconnect from {ssid}");
-                let disc_rect = (pw - pd::PAD - 80.0, lay.rows[i] + 4.0, 72.0, pd::ROW_H - 8.0);
-                items.push(node(format!("wifi-disconnect-{i}"), Role::Button, disc_name, disc_rect, false));
+            for (r, label) in lay.recovery.iter().zip(wm::recovery_labels()) {
+                items.push((label.to_string(), (x, r.top, w, r.h)));
             }
-            // BL5102: direct recovery for the "Connected, no internet" state — the
-            // connected row carries a Reconnect button, and a sign-in page button sits
-            // above Network settings while the connectivity state is not online.
-            if state.net_status.overlay().is_some() {
-                if let Some(row) = nets.iter().find(|r| r.connected) {
-                    items.push(node("wifi-reconnect".into(), Role::Button, format!("Reconnect to {}", row.ssid), (pw - pd::PAD - 80.0, lay.rows[0] + 4.0, 72.0, pd::ROW_H - 8.0), false));
-                    items.push(node("wifi-signin".into(), Role::Button, "Open sign-in page".into(), (pd::PAD, lay.link.top, pw - pd::PAD * 2.0, lay.link.h), false));
-                }
-            }
-            // BL2562: Airplane Mode, then the last row opens Network settings (Enter on each, as on the keyboard)
-            items.push(node("wifi-airplane".into(), Role::Switch, format!("Airplane Mode, {}", if state.airplane_on { "on" } else { "off" }), (pd::PAD, lay.airplane.top, pw - pd::PAD * 2.0, lay.airplane.h), false));
-            items.push(node("wifi-settings".into(), Role::Button, "Network settings".into(), (pd::PAD, lay.link.top, pw - pd::PAD * 2.0, lay.link.h), false));
-            return items.into_iter().map(|n| (n.name, (n.bounds.x, n.bounds.y, n.bounds.w, n.bounds.h))).collect();
+            items.push((wm::link_label(st).to_string(), (x, lay.link.top, w, lay.link.h)));
+            return items;
         }
         PopupKind::BatteryMenu => {
-            let has_time = !state.system.battery_time_remaining.is_empty() && state.system.battery_time_remaining != "unknown";
-            let lay = pd::power_layout(state.system.battery_available, has_time);
-            // BL4398: power popover holds only profiles and a settings footer; session actions moved to the user menu.
-            let mut rows: Vec<(String, (f32, f32, f32, f32))> = ["Performance", "Balanced", "Power Saver"]
+            // BL9860: the Tahoe battery menu: the energy modes, then Battery Settings… (the painted rectangles)
+            use crate::battery_menu as bm;
+            let lay = bm::layout(0);
+            let (x, w) = (bm::HILITE_INSET, pw - 2.0 * bm::HILITE_INSET);
+            let mut rows: Vec<(String, (f32, f32, f32, f32))> = bm::MODES
                 .iter()
-                .zip(lay.profiles.iter())
-                .map(|(l, r)| (format!("Power mode {l}"), (pd::PAD, r.top, pw - pd::PAD * 2.0, r.h)))
+                .zip(lay.modes.iter())
+                .map(|(l, r)| (format!("Energy mode {l}"), (x, r.top, w, r.h)))
                 .collect();
-            rows.push(("Power settings…".to_string(), (pd::PAD, lay.settings_footer.top, pw - pd::PAD * 2.0, lay.settings_footer.h)));
+            rows.push((bm::footer_label(state.system.battery_available).to_string(), (x, lay.footer.top, w, lay.footer.h)));
             rows
         }
         PopupKind::KeyboardSwitcher => state
@@ -463,35 +442,37 @@ pub fn tree(state: &mut State) -> Tree {
         // BL2225: the Volume popover's slider: role slider, its name, the value (0 to 100, steps of 5) and its words ("50 percent",
         // or "Muted"), and the Mute switch with its state
         if kind == PopupKind::VolumeMenu {
-            let (pw, _) = state.popup_dims(kind);
-            let t = crate::volume_slider::volume_track(pw as f32);
+            // BL9859: the Sound menu's rows, from its layout
+            let lay = crate::sound_menu::layout(state.system.audio_sinks.len());
+            let t = crate::sound_menu::track(&lay);
             let level = state.system.volume_level.min(100);
             let muted = state.system.volume_muted;
             let mut slider = node("volume-slider".into(), Role::Slider, "Volume".into(), (t.x, t.row_top, t.w, t.row_h), kbd);
             slider.value = Some(sankasi_a11y::ValueRange { current: level as f64, min: 0.0, max: 100.0, step: 5.0 });
             slider.text = Some(sankasi_a11y::TextContent { text: if muted { "Muted".to_string() } else { format!("{level} percent") }, caret: 0, selection: None });
             nodes.push(slider);
-            let mut mute = node("volume-mute".into(), Role::Switch, "Mute".into(), (t.x, t.row_top + t.row_h, t.w, 24.0), false);
-            mute.selected = muted;
-            nodes.push(mute);
-
-            // BL3322: output device list as radiogroup with aria-checked per device.
+            let w = crate::sound_menu::W as f32 - 2.0 * crate::sound_menu::PAD;
+            let x = crate::sound_menu::PAD;
             let sinks = &state.system.audio_sinks;
-            if !sinks.is_empty() {
-                // Group node for the device list.
-                let group_y = t.row_top + t.row_h + 24.0 + 18.0; // after mute switch + section gap + label
-                #[allow(unused_mut)] // BL4845 warnings sweep
-                let mut group = node("volume-devices".into(), Role::Group, "Output Device".into(), (t.x, group_y, t.w, crate::popover_data::VOLUME_DEVICE_H * sinks.len() as f32), false);
-                nodes.push(group);
-                for (i, sink) in sinks.iter().enumerate() {
-                    let row_y = group_y + 18.0 + crate::popover_data::VOLUME_DEVICE_H * i as f32;
-                    let name = format!("{}, {}", sink.name, if sink.is_default { "selected" } else { "not selected" });
-                    let mut radio = node(format!("volume-device-{}", sink.id), Role::RadioButton, name, (t.x, row_y, t.w, crate::popover_data::VOLUME_DEVICE_H), kbd);
-                    radio.parent = Some("volume-devices".into());
-                    radio.selected = sink.is_default;
-                    nodes.push(radio);
+            // BL3322: output device list as radiogroup with aria-checked per device.
+            let group_h = lay.devices.iter().map(|r| r.h).sum::<f32>();
+            nodes.push(node("volume-devices".into(), Role::Group, "Output".into(), (x, lay.devices[0].top, w, group_h), false));
+            if sinks.is_empty() {
+                let mut none = node("volume-no-devices".into(), Role::Label, crate::sound_menu::NO_DEVICES.into(), (x, lay.devices[0].top, w, lay.devices[0].h), false);
+                none.parent = Some("volume-devices".into());
+                nodes.push(none);
+                if let Some(r) = crate::sound_menu::retry_rect(&lay) {
+                    nodes.push(node("volume-retry".into(), Role::Button, "Retry".into(), r, false));
                 }
             }
+            for (sink, r) in sinks.iter().zip(lay.devices.iter()) {
+                let name = format!("{}, {}", crate::sound_menu::device_label(sink, sinks), if sink.is_default { "selected" } else { "not selected" });
+                let mut radio = node(format!("volume-device-{}", sink.id), Role::RadioButton, name, (x, r.top, w, r.h), kbd);
+                radio.parent = Some("volume-devices".into());
+                radio.selected = sink.is_default;
+                nodes.push(radio);
+            }
+            nodes.push(node("volume-settings".into(), Role::Button, crate::sound_menu::FOOTER.into(), (x, lay.footer.top, w, lay.footer.h), false));
 
             // BL3322: mute toggle aria-live="polite" announcement via Status node.
             if let Some(muted_state) = state.volume_mute_announced {

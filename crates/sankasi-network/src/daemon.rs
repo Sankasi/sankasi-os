@@ -53,6 +53,29 @@ fn net_fingerprint(resolv: &std::path::Path, route: &std::path::Path) -> (Vec<u8
     (std::fs::read(resolv).unwrap_or_default(), std::fs::read(route).unwrap_or_default())
 }
 
+/// BL9867: say so when NetworkManager's connectivity, state or main connection changes. Without a system bus the checks by time remain.
+async fn nm_changes(tx: tokio::sync::mpsc::UnboundedSender<()>) -> zbus::Result<()> {
+    use futures_util::StreamExt;
+    let conn = zbus::Connection::system().await?;
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.NetworkManager")?
+        .path("/org/freedesktop/NetworkManager")?
+        .interface("org.freedesktop.DBus.Properties")?
+        .member("PropertiesChanged")?
+        .build();
+    let mut signals = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
+    while let Some(msg) = signals.next().await {
+        let msg = msg?;
+        let body = msg.body();
+        let Ok((_, changed, _)) = body.deserialize::<(&str, std::collections::HashMap<&str, zbus::zvariant::Value>, Vec<&str>)>() else { continue };
+        if ["Connectivity", "State", "PrimaryConnection"].iter().any(|k| changed.contains_key(k)) && tx.send(()).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 pub async fn run(cfg: Config, notifier: Option<Notifier>) {
     let notifier = notifier.map(std::sync::Arc::new);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -72,6 +95,9 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
     let mut nm: Option<connectivity::NmConnectivity> = None;
     let mut last_nm = Instant::now() - Duration::from_secs(60);
     let mut fingerprint = net_fingerprint(&cfg.resolv_conf, &cfg.proc_route);
+    let (nm_tx, mut nm_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(nm_changes(nm_tx));
+    let mut nm_changed = false;
     let mut ticker = tokio::time::interval(cfg.tick);
     loop {
         tokio::select! {
@@ -108,6 +134,7 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
                 let nm_due = now.duration_since(last_nm) >= Duration::from_secs(if warning_up { 5 } else { 60 })
                     || fp != fingerprint
                     || link_changed
+                    || std::mem::take(&mut nm_changed)
                     || probe_changed
                     || (matches!(last_probe, Some(Probe::Unreachable) | Some(Probe::DnsFailure)) && nm == Some(connectivity::NmConnectivity::Full));
                 if nm_due {
@@ -140,6 +167,8 @@ pub async fn run(cfg: Config, notifier: Option<Notifier>) {
                 let derived = presence::derive_gated(up, nm, last_probe.as_ref());
                 let _ = presence::write_state(&cfg.runtime_dir, presence::NetworkStatus::new(derived, watcher.warning()));
             }
+            // read at the next tick: several come together
+            Some(()) = nm_rx.recv() => nm_changed = true,
             Some(event) = rx.recv() => match event {
                 Event::Action { id, key } if key == portal::ACTION_KEY && shown.as_ref().is_some_and(|(s, _)| *s == id) => {
                     if let Some((_, url)) = &shown {

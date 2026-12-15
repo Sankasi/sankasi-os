@@ -470,10 +470,11 @@ fn main() {
                         continue;
                     }
                     pointer_ctrl = modifiers.ctrl();
-                    if debug::enabled() {
+                    // BL9928: passwords are typed here: only a key that types nothing, and only with SANKASI_DEBUG_KEYS=1
+                    if let Some(name) = sankasi_toolkit::keylog::name(*keycode) {
                         debug::log(format!(
-                            "key code={} pressed={} {} logo={} prefs_open={} tabs={}",
-                            keycode, pressed, debug::mods(modifiers.shift(), modifiers.ctrl(), modifiers.alt()),
+                            "key {} pressed={} {} logo={} prefs_open={} tabs={}",
+                            name, pressed, debug::mods(modifiers.shift(), modifiers.ctrl(), modifiers.alt()),
                             modifiers.logo() as u8, prefs.open, tabs.len()
                         ));
                     }
@@ -630,8 +631,8 @@ fn main() {
                                     (s.cell_w, s.cell_h, s.cols, s.rows)
                                 };
                                 debug::log(format!(
-                                    "shortcut code={} shift={} -> {:?} tabs={} active={} cell={}x{} grid={}x{} font_px={} clipboard_len={}",
-                                    keycode, shift, handled, tabs.len(), tabs.active_index(), cw, ch, cols, rows,
+                                    "shortcut shift={} -> {:?} tabs={} active={} cell={}x{} grid={}x{} font_px={} clipboard_len={}",
+                                    shift, handled, tabs.len(), tabs.active_index(), cw, ch, cols, rows,
                                     font.size_px(), tabs.clipboard.len()
                                 ));
                             }
@@ -794,7 +795,6 @@ fn main() {
                                         // a character key: the layout in force (xkb) types it, and that text arrives as the
                                         // TextInput of this same press. Sending the US keycode table here typed US characters
                                         // after Super+Space switched to DE.
-                                        debug::log(format!("key {keycode}: its text comes as TextInput"));
                                     } else {
                                         tabs.key_to_focused_pane(*keycode, shift, false, &config);
                                         needs_redraw = true;
@@ -1191,7 +1191,6 @@ fn main() {
                     }
                 }
                 WindowEvent::TextInput { text } => {
-                    debug::log(format!("text {:?}", text));
                     // the characters of the layout in force go to the shell, unless a dialog or the search owns the keyboard
                     if tabs.renaming.is_some() {
                         tabs.rename_input(text);
@@ -1210,13 +1209,13 @@ fn main() {
                         let search = tabs.active_tab_mut().state.search_active;
                         let osc52 = tabs.active().is_some_and(|t| t.state.osc52_prompting());
                         debug::log(format!(
-                            "text {:?} not typed: palette={} prefs={} control={:?} search={} osc52={}",
-                            text, cmd_palette.open, prefs.open, control_focus.fm.focused_id(), search, osc52
+                            "text not typed: palette={} prefs={} control={:?} search={} osc52={}",
+                            cmd_palette.open, prefs.open, control_focus.fm.focused_id(), search, osc52
                         ));
                     } else if tabs.type_text_to_focused_pane(text) {
                         needs_redraw = true;
                     } else {
-                        debug::log(format!("text {:?} not typed: no focused pane took it", text));
+                        debug::log("text not typed: no focused pane took it");
                     }
                 }
                 // BL325: drag-and-drop files → read URI list via deferred receive, paste quoted paths.
@@ -1381,17 +1380,10 @@ fn main() {
                 // BL9271 (loop 80, Terminal 1/5): the window body stays clear glass but the TEXT CARD is frosted again: BL9135 had
                 // dropped its region, so sharp wallpaper sat directly behind the text and its contrast changed over every wallpaper
                 // block. The card keeps the card-glass gutters: 12 px left/right/bottom, 8 px under the strip (terminal_card_rect).
-                let (rw, rh) = renderer.size();
-                let (card_x, card_y, card_w, card_h) = terminal_card_rect(rw, rh);
-                if card_w > 0 && card_h > 0 {
-                    // BL5292: the tab strip is declared chrome glass too, so header and body are both frosted by the compositor
-                    window.set_vibrancy(&[
-                        (0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME),
-                        (card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CHROME), // BL9018: the chrome frost (blur 48 / 48, tint 0.32), not the body's 0.83 light tint
-                    ]);
-                } else {
-                    window.set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
-                }
+                let (rw, _) = renderer.size();
+                // BL9810 (owner/terminal-black-typing): glass only on the title bar — the body card is painted SOLID (black in dark, white in
+                // light) so no wallpaper or frost shows behind the text any more; only the strip keeps the chrome vibrancy region.
+                window.set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
                 let argb = sankasi_toolkit::vibrancy::glass_argb(&mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font));
                 window.present_argb(&argb);
             } else {
@@ -1773,8 +1765,12 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         if !is_new_tab {
             let r = 8.0_f32;
             let fg = theme.token("fg").unwrap_or(theme.fg);
-            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, y as f32, bw as f32, bh as f32, r, fg, 0.52);
-            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32 + 1.0, y as f32 + 1.0, bw as f32 - 2.0, bh as f32 - 2.0, r - 1.0, fg, 0.40);
+            // BL5292 (loop #62): the 0.52/0.40 silver frost read as bevelled
+            // buttons, a separate visual system from the strip (11-terminal 1/5);
+            // the capsule fill comes down to the 0.22/0.14 glass family so the
+            // controls read as integrated with the strip, not bevelled on top of it.
+            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, y as f32, bw as f32, bh as f32, r, fg, 0.22);
+            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32 + 1.0, y as f32 + 1.0, bw as f32 - 2.0, bh as f32 - 2.0, r - 1.0, fg, 0.14);
             sankasi_toolkit::glass::liquid_rim(buf, x, y, bw, bh, r as u32);
             sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, bw, bh, r as u32);
         }
@@ -2064,24 +2060,24 @@ fn draw_frame_hover(
     // than the clear gutters so terminal text keeps >= 4.5:1 over any wallpaper; the cells' own backgrounds are drawn over it as before.
     // The card is inset by the card-glass gutters (12 px at the sides and the bottom, 8 px under the strip) and carries the BL9151 bright
     // 1 px rim; the gutters show the window's own clear glass.
-    if let Some(wash) = sankasi_toolkit::window_focus::glass_tint(theme, BACKING_TERMINAL_CANVAS) {
+    // BL9810 (owner/terminal-black-typing): the body card is SOLID, not glass — black in dark, white in light —
+    // so no wallpaper or frost shows behind the text; glass stays only on the title bar (see set_vibrancy above).
+    {
+        let wash = if theme.dark { [0u8, 0, 0] } else { [255u8, 255, 255] };
         let (bw, bh) = buf.size();
         let (cx, cy, cw, ch) = terminal_card_rect(bw, bh);
         if cw > 0 && ch > 0 {
             buf.fill_rounded_rect(cx, cy, cw, ch, TERMINAL_CARD_R, wash);
-            for i in 0..56i32 {
-                let t = 1.0 - i as f32 / 56.0;
-                buf.fill_rect_alpha(cx + 6, cy + 1 + i, cw.saturating_sub(12), 1, [255, 255, 255], (255.0 * 0.07 * t * t).round() as u8);
+            // BL5292 (loop 2026-12-15-0051, 11-terminal 2/5): the 56-row white top-light
+            // band under the strip read as a bright horizontal seam fragmenting the
+            // maximized window — on the SOLID card (BL9810) a glass-enclosure top light
+            // has no glass to light. The band is gone; the uniform rim and bottom shadow
+            // stay as the card's enclosure (they follow the card edges, not a stripe).
+            if sankasi_toolkit::window_focus::glass_tint(theme, 1.0).is_some() {
+                let full_h = bh as i32;
+                sankasi_toolkit::glass::uniform_rim(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R, [255, 255, 255], if theme.dark { 0.10 } else { 0.14 });
+                sankasi_toolkit::glass::liquid_bottom_shadow(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R);
             }
-            // BL9299 (astra46/terminal-enclosure-unify): the rim and bottom
-            // shadow span the FULL window height (toolbar + body) so the
-            // toolbar zone and body read as one continuous glass enclosure.
-            // The frosted text card keeps its 12 px side/bottom and 8 px top
-            // gutters (TERMINAL_CARD_GUTTER = 12) per card-glass §2.1; only
-            // the outer rim is unified.
-            let full_h = bh as i32;
-            sankasi_toolkit::glass::uniform_rim(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R, [255, 255, 255], if theme.dark { 0.10 } else { 0.14 });
-            sankasi_toolkit::glass::liquid_bottom_shadow(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R);
         }
     }
 
@@ -5164,15 +5160,14 @@ mod bl4416_glass_tests {
         let tabs = TabManager::new(&config);
         let (mut black, mut white) = (Renderer::new(1280, 800), Renderer::new(1, 1));
         let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| draw_frame_hover(b, t, &mut font, &tabs, None, std::time::Instant::now()));
-        // the whole frame is glass: nothing is fully opaque
-        let see = frame.iter().filter(|p| **p >> 24 < 255).count();
-        assert!(see > frame.len() / 2, "{see} of {} are not opaque", frame.len());
-        // BL9271: the text card is a frosted wash (translucent, not clear and not opaque) ...
+        // BL9810: the window is glass only on the TITLE BAR now — the body card is painted SOLID (fully opaque),
+        // so most of the frame is opaque; the gutters beside the card stay clear glass.
         let mid = frame[400 * 1280 + 640] >> 24;
-        assert!(mid > 100 && mid < 255, "BL9271: the text card is a frosted wash, alpha {mid}");
-        // ... and the 12 px side gutter beside it stays clear glass
+        assert_eq!(mid, 255, "BL9810: the body card is solid, alpha {mid}");
         let gutter = frame[400 * 1280 + 4] >> 24;
-        assert!(gutter < mid / 2, "BL9271: the gutter stays clear ({gutter}) beside the card ({mid})");
+        assert!(gutter < 255, "the gutter stays clear glass ({gutter})");
+        let strip = frame[10 * 1280 + 640] >> 24;
+        assert!(strip < 255, "the title bar stays glass ({strip})");
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }

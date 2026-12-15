@@ -57,3 +57,26 @@ fn bl5290_loop48_frame_test_matches_updated_rail() {
         "layout frame test must paint the rounded rail like production"
     );
 }
+
+// BL5290 (loop #54, review 2026-12-14-2115 10-files 2/5: "black toolbar pills"): the
+// toolbar's control pills are a translucent glass wash over the bar's chrome glass
+// (dark: white 10%, light: black 5%) instead of the opaque `surface` token fill that
+// read as black pills on the dark bar.
+#[test]
+fn bl5290_loop54_toolbar_pills_are_a_translucent_glass_wash() {
+    let src = include_str!("toolbar.rs");
+    let i = src.find("fn toolbar_wash").expect("toolbar_wash helper must exist");
+    let body = &src[i..i + 400];
+    assert!(body.contains("0.10") && body.contains("255"),
+        "BL5290 loop #54: dark wash must be white 10% (translucent, not opaque black)");
+    // The opaque surface pills are gone: no fill_rounded_rect with the surface token
+    // remains on the toolbar control paths (the search field's input token and the
+    // selected-segment white capsule are separate treatments).
+    let d0 = src.find("pub fn draw_in_row").expect("draw_in_row");
+    let d1 = src.find("fn draw_text(buf").expect("draw_text");
+    let draw = &src[d0..d1];
+    assert!(!draw.contains("RADIUS_MD, surface"),
+        "BL5290 loop #54: no opaque surface-token pill fills may remain in draw_in_row");
+    assert!(draw.matches("toolbar_wash(theme)").count() >= 6,
+        "BL5290 loop #54: nav, modes, sort and the other control pills must use the wash");
+}

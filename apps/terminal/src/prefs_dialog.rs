@@ -313,7 +313,7 @@ impl PrefsDialog {
             },
             _ => DialogKey::Nothing,
         };
-        crate::debug::log(format!("prefs key {keycode} -> {r:?} row={:?} value={}", self.field(), self.value_text(self.field())));
+        crate::debug::log(format!("prefs key -> {r:?} row={:?}", self.field()));
         r
     }
 

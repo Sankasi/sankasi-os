@@ -57,13 +57,9 @@ fn the_capsule_looks_different_at_rest_hovered_and_pressed() {
 
 #[test]
 fn a_divider_separates_the_status_block_from_the_action() {
-    // the popover paints its divider (the shared section band) one SECTION_GAP above the capsule, before the capsule itself
-    let src = include_str!("draw.rs");
-    let body = &src[src.find("crate::popup::PopupKind::WifiMenu =>").unwrap()..src.find("crate::popup::PopupKind::VolumeMenu =>").unwrap()];
-    // BL5137: the WifiMenu block now has recovery network links before the main link; search for the main link's pair specifically.
-    let gap = body.find("draw_status_section_gap(&mut pixmap, link.top - pd::SECTION_GAP").expect("divider above the action");
-    let link = body.find("draw_network_link(&mut pixmap, &mut state.text, &state.theme, pw, link,").expect("the main link action");
-    assert!(gap < link, "the divider is painted before the action");
+    // the shared section band paints a visible hairline one SECTION_GAP above the capsule, clear of the capsule
+    // BL9858: the Wi-Fi popover no longer uses this capsule (its footer is Tahoe's plain Wi-Fi Settings… row under an inset
+    // separator: wifi_menu.rs); the band itself is still the shared one
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         for scale in [1.0_f32, 2.0] {
             let row = link_row();

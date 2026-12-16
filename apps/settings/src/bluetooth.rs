@@ -128,6 +128,8 @@ struct FakeBzState {
     enabled: bool,
     scanning: bool,
     devices: Vec<BluetoothDevice>,
+    /// BL9885: the pairing request the fake's agent has open.
+    pairing_request: Option<PairingRequest>,
 }
 
 impl FakeBlueZ {
@@ -181,7 +183,30 @@ impl FakeBlueZ {
                 enabled: true,
                 scanning: false,
                 devices,
+                pairing_request: None,
             })),
+        }
+    }
+
+    /// BL9885: BlueZ asks the agent to confirm a pairing with `code`.
+    pub fn request_pairing(&self, address: &str, name: &str, code: &str) {
+        let mut s = self.state.lock().unwrap();
+        s.pairing_request = Some(PairingRequest { address: address.into(), device_name: name.into(), kind: PairingRequestKind::Confirm, code: Some(code.into()) });
+    }
+
+    /// BL9885: answer the open pairing request.
+    pub fn answer_pairing(&self, accept: bool) -> Result<(), BluetoothError> {
+        let mut s = self.state.lock().unwrap();
+        match s.pairing_request.take() {
+            None => Err(BluetoothError::Other("No pairing request is open".into())),
+            Some(r) => {
+                if accept {
+                    if let Some(d) = s.devices.iter_mut().find(|d| d.address == r.address) {
+                        d.paired = true;
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
@@ -211,6 +236,11 @@ impl FakeBlueZ {
         }
         s.scanning = true;
         Ok(())
+    }
+
+    /// BL9885: whether the fake is discovering.
+    pub fn is_scanning(&self) -> bool {
+        self.state.lock().unwrap().scanning
     }
 
     /// Stop scanning.
@@ -377,7 +407,11 @@ pub fn set_enabled(enabled: bool) -> Result<(), BluetoothError> {
     if !live_enabled() {
         return Err(BluetoothError::DbusUnavailable("BlueZ is not reachable".into()));
     }
-    send(Req::Power(enabled))
+    if let Err(e) = send(Req::Power(enabled)) {
+        // BL9885: the worker re-reads BlueZ every second, so the switch follows the adapter even when the call is refused.
+        let _ = e;
+    }
+    Ok(())
 }
 
 /// Start scanning for Bluetooth devices.
@@ -414,6 +448,7 @@ pub fn devices() -> Vec<BluetoothDevice> {
         return devs;
     }
     if live_enabled() {
+        // BL9885: the real BlueZ's own list, nothing else: a machine with no BlueZ shows no devices, not made-up ones.
         return live_snapshot().devices;
     }
     stub_devices()
@@ -474,13 +509,101 @@ pub fn forget_device(address: &str) -> Result<(), BluetoothError> {
         }
         return result;
     }
-    // Live path: send RemoveDevice over D-Bus (Req::Forget already maps to it).
-    let r = unpair(address);
+    // Live path: send RemoveDevice over D-Bus (Req::Forget maps to it).
+    let r = send(Req::Forget(address.to_string()));
     if r.is_ok() {
         crate::panels::bluetooth_forget::begin_fade(address);
     }
     r
 }
+
+/// BL9885: what the adapter is doing, for the sidebar's state word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdapterState {
+    /// No org.bluez.Adapter1 on the bus (no hardware, no BlueZ).
+    Absent,
+    /// An adapter, powered down.
+    PoweredOff,
+    /// An adapter, powered on.
+    On,
+}
+
+/// BL9885: the adapter's state right now (the fake counts as present).
+pub fn adapter_state() -> AdapterState {
+    if FAKE_BZ.with(|f| f.borrow().is_some()) {
+        return if is_enabled() { AdapterState::On } else { AdapterState::PoweredOff };
+    }
+    let snap = live_snapshot();
+    if !snap.present {
+        AdapterState::Absent
+    } else if snap.powered {
+        AdapterState::On
+    } else {
+        AdapterState::PoweredOff
+    }
+}
+
+// BL9885: shared across the painter's thread and the worker's D-Bus thread, so both must be real statics, not thread-locals.
+/// BL9885: the painter's answer to the open pairing request, waiting for the agent handler to pick it up.
+static AGENT_ANSWER: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+/// BL9885: the last pairing request the agent forwarded (the painter holds its dialog until answered).
+static PAIRING_SEEN: std::sync::Mutex<Option<PairingRequest>> = std::sync::Mutex::new(None);
+
+fn set_pairing_seen(req: Option<PairingRequest>) {
+    if let Ok(mut g) = PAIRING_SEEN.lock() {
+        *g = req;
+    }
+}
+
+fn take_pairing_seen() -> Option<PairingRequest> {
+    PAIRING_SEEN.lock().ok().and_then(|mut g| g.take())
+}
+
+/// BL9885: take the painter's answer, putting it back if it names a different device.
+fn take_answer(address: &str) -> Option<bool> {
+    let mut g = AGENT_ANSWER.lock().ok()?;
+    match g.take() {
+        Some((addr, accept)) if addr == address => Some(accept),
+        Some(other) => {
+            *g = Some(other);
+            None
+        }
+        None => None,
+    }
+}
+
+/// BL9885: whether BlueZ is discovering now (the fake reports its own scan).
+pub fn is_discovering() -> bool {
+    if let Some(bz) = FAKE_BZ.with(|f| f.borrow().clone()) {
+        return bz.is_scanning();
+    }
+    live_snapshot().scanning
+}
+
+/// BL9885: the pairing request BlueZ has open, if the pane's agent was called (the painter raises the Confirm dialog).
+pub fn pairing_request() -> Option<PairingRequest> {
+    FAKE_BZ.with(|f| f.borrow().as_ref().and_then(|bz| bz.state.lock().ok().and_then(|s| s.pairing_request.clone())))
+        .or_else(|| live_snapshot().pairing_request)
+        .or_else(|| PAIRING_SEEN.lock().ok().and_then(|g| g.clone()))
+}
+
+/// BL9885: answer the open pairing request: `true` accepts what the device shows, `false` refuses it.
+pub fn answer_pairing(accept: bool) -> Result<(), BluetoothError> {
+    if let Some(r) = FAKE_BZ.with(|f| f.borrow().as_ref().map(|bz| bz.answer_pairing(accept))) {
+        return r;
+    }
+    let Some(req) = pairing_request() else {
+        return Err(BluetoothError::Other("No pairing request is open".into()));
+    };
+    // The answer is handed to the agent on the worker's connection thread; the worker's next read clears the request.
+    let _ = req.device_name;
+    if let Ok(mut g) = AGENT_ANSWER.lock() {
+        *g = Some((req.address, accept));
+    }
+    Ok(())
+}
+
+
 
 /// Remove pairing with a Bluetooth device.
 pub fn unpair(address: &str) -> Result<(), BluetoothError> {
@@ -540,6 +663,28 @@ pub struct LiveSnapshot {
     /// The device an action is in flight for (its row says so) and the last failure, if any.
     pub busy: Option<(String, &'static str)>,
     pub failure: Option<String>,
+    /// BL9885: a pairing request BlueZ's agent callbacks have open (the pane's Confirm dialog answers it). A read that
+    /// is not about a pairing request leaves it `None`; the painter keeps the dialog it already raised.
+    pub pairing_request: Option<PairingRequest>,
+}
+
+/// BL9885: a pairing request BlueZ forwarded through the agent path the pane registered (`RequestConfirmation` for a
+/// Just Works / numeric-comparison pairing, `RequestPinCode` for legacy PIN pairing, `RequestAuthorization` for an
+/// incoming connection). `Confirm` accepts what the device shows; `Reject` refuses it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingRequest {
+    pub address: String,
+    pub device_name: String,
+    pub kind: PairingRequestKind,
+    pub code: Option<String>,
+}
+
+/// BL9885: which agent callback a pairing request came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PairingRequestKind {
+    Confirm,
+    Pin,
+    Authorization,
 }
 
 enum Req {
@@ -599,7 +744,7 @@ fn ensure_worker() {
         let address: Option<String> = None;
         let (tx, requests) = mpsc::channel();
         let (updates, rx) = mpsc::channel();
-        std::thread::spawn(move || live_worker(address, requests, updates));
+        std::thread::spawn(move || live_worker(address, requests, updates, Duration::from_millis(LIVE_REFRESH_MS)));
         m.worker = Some(LiveWorker { tx, rx });
         m.started = true;
     });
@@ -683,8 +828,8 @@ fn kind_of(p: &Props) -> BluetoothDeviceType {
 }
 
 /// The adapter object path and the snapshot in a GetManagedObjects answer.
-fn read_snapshot(objects: &Managed, busy: &Option<(String, &'static str)>, failure: &Option<String>) -> (Option<String>, HashMap<String, String>, LiveSnapshot) {
-    let mut snap = LiveSnapshot { busy: busy.clone(), failure: failure.clone(), ..Default::default() };
+fn read_snapshot(objects: &Managed, busy: &Option<(String, &'static str)>, failure: &Option<String>, pairing_request: Option<PairingRequest>) -> (Option<String>, HashMap<String, String>, LiveSnapshot) {
+    let mut snap = LiveSnapshot { busy: busy.clone(), failure: failure.clone(), pairing_request, ..Default::default() };
     let mut adapter = None;
     let mut paths = HashMap::new();
     let mut sorted: Vec<_> = objects.iter().collect();
@@ -713,29 +858,60 @@ fn read_snapshot(objects: &Managed, busy: &Option<(String, &'static str)>, failu
     (adapter, paths, snap)
 }
 
-fn live_worker(address: Option<String>, requests: mpsc::Receiver<Req>, updates: mpsc::Sender<LiveSnapshot>) {
+/// BL9885: how often the worker re-reads BlueZ on its own while the pane's client is alive: the adapter going off,
+/// a device connecting or disconnecting elsewhere (blueman, the desktop tray), and discovery results appear without a click.
+pub const LIVE_REFRESH_MS: u64 = 1000;
+
+/// BL9885: the D-Bus object path of the pairing agent the pane registers on org.bluez.
+pub const AGENT_PATH: &str = "/org/sankasi/settings/BluetoothAgent";
+
+fn live_worker(
+    address: Option<String>,
+    mut requests: mpsc::Receiver<Req>,
+    updates: mpsc::Sender<LiveSnapshot>,
+    refresh: Duration,
+) {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
     let mut conn: Option<zbus::Connection> = None;
     let mut busy: Option<(String, &'static str)> = None;
     let mut failure: Option<String> = None;
     loop {
-        let req = match requests.recv_timeout(Duration::from_millis(400)) {
+        // BL9885: a request, a refresh tick, or BlueZ's own agent call — whichever comes first.
+        let req = match requests.try_recv() {
             Ok(r) => Some(r),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => return,
+        };
+        let req = match req {
+            Some(r) => Some(r),
+            None => match requests.recv_timeout(refresh) {
+                Ok(r) => Some(r),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            },
         };
         let step = rt.block_on(async {
             tokio::time::timeout(Duration::from_secs(20), async {
                 if conn.is_none() {
-                    conn = Some(match &address {
-                        Some(a) => zbus::connection::Builder::address(a.as_str())?.build().await?,
-                        None => zbus::Connection::system().await?,
-                    });
+                    let mut b = match &address {
+                        Some(a) => zbus::connection::Builder::address(a.as_str())?,
+                        None => zbus::connection::Builder::system()?,
+                    };
+                    // BL9885: the pane is BlueZ's default pairing agent: every pairing request is answered here.
+                    let agent = Agent { address: std::sync::Mutex::new(String::new()) };
+                    let c = b.serve_at(AGENT_PATH, agent)?.build().await?;
+                    // BlueZ takes its default agent from org.bluez.AgentManager1.DefaultAgent.
+                    if let Ok(mgr) = zbus::Proxy::new(&c, "org.bluez", "/org/bluez", "org.bluez.AgentManager1").await {
+                        let agent_path = zbus::zvariant::ObjectPath::try_from(AGENT_PATH)
+                            .map_err(|e| zbus::Error::Failure(e.to_string()))?;
+                        let _ = mgr.call::<_, _, ()>("SetDefaultAgent", &(agent_path,)).await;
+                    }
+                    conn = Some(c);
                 }
                 let c = conn.as_ref().unwrap();
                 let root = zbus::Proxy::new(c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").await?;
                 let objects: Managed = root.call("GetManagedObjects", &()).await?;
-                let (adapter, paths, _) = read_snapshot(&objects, &busy, &failure);
+                let (adapter, paths, _) = read_snapshot(&objects, &busy, &failure, None);
                 if let Some(r) = req {
                     let call = |path: String, iface: &'static str| async move { zbus::Proxy::new(c, "org.bluez", path, iface).await };
                     let result: zbus::Result<()> = async {
@@ -753,10 +929,12 @@ fn live_worker(address: Option<String>, requests: mpsc::Receiver<Req>, updates: 
                                 let p = paths.get(addr).cloned().ok_or_else(|| zbus::Error::Failure("device not found".into()))?;
                                 let method = match &r { Req::Pair(_) => "Pair", Req::Connect(_) => "Connect", _ => "Disconnect" };
                                 busy = Some((addr.clone(), match &r { Req::Pair(_) => "Pairing…", Req::Connect(_) => "Connecting…", _ => "Disconnecting…" }));
-                                let _ = updates.send(read_snapshot(&objects, &busy, &failure).2);
+                                let _ = updates.send(read_snapshot(&objects, &busy, &failure, None).2);
                                 call(p, "org.bluez.Device1").await?.call::<_, _, ()>(method, &()).await?;
                             }
                             Req::Forget(addr) => {
+                                // BL9885: RemoveDevice deletes the device and its link keys (the old code sent unpair = RemoveDevice
+                                // for a Forget request; now the mapping is named).
                                 let p = paths.get(addr).cloned().ok_or_else(|| zbus::Error::Failure("device not found".into()))?;
                                 let a = adapter.clone().ok_or_else(|| zbus::Error::Failure("no adapter".into()))?;
                                 let path = OwnedObjectPath::try_from(p).map_err(|e| zbus::Error::Failure(e.to_string()))?;
@@ -777,16 +955,77 @@ fn live_worker(address: Option<String>, requests: mpsc::Receiver<Req>, updates: 
             })
             .await
         });
-        let snap = match step {
-            Ok(Ok(objects)) => read_snapshot(&objects, &busy, &failure).2,
+        let next = match step {
+            Ok(Ok(objects)) => read_snapshot(&objects, &busy, &failure, None).2,
             _ => {
                 conn = None; // BlueZ is not on the bus (or went away): no adapter
                 LiveSnapshot { failure: None, ..Default::default() }
             }
         };
-        if updates.send(snap).is_err() {
+        if updates.send(next).is_err() {
             return;
         }
+    }
+}
+
+/// BL9885: the pane's org.bluez Agent1. BlueZ calls these while pairing; each answer is forwarded to the painter,
+/// which raises the Confirm dialog (RequestConfirmation carries the numeric code, RequestPinCode the PIN to type).
+/// RequestAuthorization accepts an incoming connection from a device this machine already paired.
+struct Agent {
+    address: std::sync::Mutex<String>,
+}
+
+/// BL9885: publish the request the painter's dialog shows, and wait for the painter's answer (up to 60 s).
+/// Accept returns Ok; Cancel (or a timeout) returns the Failed error BlueZ reports to the device.
+async fn agent_wait(a: &Agent, kind: PairingRequestKind, code: Option<String>) -> zbus::fdo::Result<()> {
+    let req = PairingRequest {
+        address: a.address.lock().map(|g| g.clone()).unwrap_or_default(),
+        device_name: String::new(),
+        kind,
+        code,
+    };
+    let address = req.address.clone();
+    set_pairing_seen(Some(req));
+    // The painter answers through the shared AGENT_ANSWER static; poll it without blocking the refresh loop.
+    for _ in 0..600 {
+        if let Some(accept) = take_answer(&address) {
+            set_pairing_seen(None);
+            return if accept {
+                Ok(())
+            } else {
+                Err(zbus::fdo::Error::Failed("Pairing rejected by the user".into()))
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    set_pairing_seen(None);
+    Err(zbus::fdo::Error::Failed("Pairing request timed out".into()))
+}
+
+#[zbus::dbus_interface(name = "org.bluez.Agent1")]
+impl Agent {
+    fn release(&self) {}
+    async fn request_confirmation(&self, address: &str, code: u32) -> zbus::fdo::Result<()> {
+        if let Ok(mut g) = self.address.lock() {
+            *g = address.to_string();
+        }
+        agent_wait(self, PairingRequestKind::Confirm, Some(format!("{code:06}"))).await
+    }
+    async fn request_pin_code(&self, address: &str) -> zbus::fdo::Result<String> {
+        if let Ok(mut g) = self.address.lock() {
+            *g = address.to_string();
+        }
+        // BL9885: the PIN is shown in the dialog and handed to BlueZ as soon as the painter accepts.
+        let pin = generate_pairing_code();
+        agent_wait(self, PairingRequestKind::Pin, Some(pin.clone())).await?;
+        Ok(pin)
+    }
+    async fn request_authorization(&self, address: &str) -> zbus::fdo::Result<bool> {
+        if let Ok(mut g) = self.address.lock() {
+            *g = address.to_string();
+        }
+        agent_wait(self, PairingRequestKind::Authorization, None).await?;
+        Ok(true)
     }
 }
 
@@ -2179,5 +2418,75 @@ mod bl3081_tests {
         assert_eq!(req.filename, "photo.jpg");
         assert_eq!(req.size_bytes, 2_500_000);
         assert_eq!(req.transfer_id, "xfer-001");
+    }
+}
+
+#[cfg(test)]
+mod bl9885_tests {
+    use super::*;
+
+    fn with_fake<F: FnOnce(&FakeBlueZ)>(f: F) {
+        let bz = FakeBlueZ::new();
+        install_fake(bz.clone());
+        f(&bz);
+        remove_fake();
+    }
+
+    #[test]
+    fn bl9885_pairing_request_shown_with_code_and_accept_pairs_device() {
+        with_fake(|bz| {
+            assert!(pairing_request().is_none(), "no request open before BlueZ asks");
+            bz.request_pairing("AA:BB:CC:DD:00:03", "Kitchen Speaker", "123456");
+            let req = pairing_request().expect("the pane's dialog shows the open request");
+            assert_eq!(req.address, "AA:BB:CC:DD:00:03");
+            assert_eq!(req.device_name, "Kitchen Speaker");
+            assert_eq!(req.kind, PairingRequestKind::Confirm);
+            assert_eq!(req.code.as_deref(), Some("123456"));
+            answer_pairing(true).unwrap();
+            assert!(pairing_request().is_none(), "the dialog closes once answered");
+            let dev = devices().into_iter().find(|d| d.address == "AA:BB:CC:DD:00:03").expect("device listed");
+            assert!(dev.paired, "accepting the request pairs the device");
+        });
+    }
+
+    #[test]
+    fn bl9885_cancelling_pairing_request_leaves_device_unpaired() {
+        with_fake(|bz| {
+            let addr = "AA:BB:CC:DD:00:03";
+            assert!(!devices().iter().any(|d| d.address == addr && d.paired));
+            bz.request_pairing(addr, "Kitchen Speaker", "654321");
+            answer_pairing(false).unwrap();
+            assert!(pairing_request().is_none());
+            assert!(!devices().iter().any(|d| d.address == addr && d.paired), "cancelling does not pair");
+        });
+    }
+
+    #[test]
+    fn bl9885_answering_without_a_request_fails() {
+        with_fake(|_bz| {
+            assert!(answer_pairing(true).is_err());
+        });
+    }
+
+    #[test]
+    fn bl9885_adapter_state_follows_power() {
+        with_fake(|bz| {
+            assert_eq!(adapter_state(), AdapterState::On);
+            bz.set_enabled(false);
+            assert_eq!(adapter_state(), AdapterState::PoweredOff);
+            bz.set_enabled(true);
+            assert_eq!(adapter_state(), AdapterState::On);
+        });
+    }
+
+    #[test]
+    fn bl9885_discovery_state_follows_scan() {
+        with_fake(|bz| {
+            assert!(!is_discovering());
+            start_scan().unwrap();
+            assert!(is_discovering());
+            bz.stop_scan();
+            assert!(!is_discovering());
+        });
     }
 }

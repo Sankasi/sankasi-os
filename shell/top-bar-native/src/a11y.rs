@@ -134,6 +134,15 @@ pub fn popup_rows(state: &mut State, kind: PopupKind) -> Vec<(String, (f32, f32,
             rows.push((bm::footer_label(state.system.battery_available).to_string(), (x, lay.footer.top, w, lay.footer.h)));
             rows
         }
+        // BL9940: the app icon's menu: its choosable rows, a checked one said so
+        PopupKind::AppWindows => {
+            let rows: Vec<crate::sni::MenuRow> = state.dock_menu_rows().into_iter().map(|r| r.0).collect();
+            rows.iter()
+                .zip(crate::sni::menu_layout(&rows).rows)
+                .filter(|(r, _)| r.selectable())
+                .map(|(r, (top, h))| (format!("{}{}", r.entry.label, if r.entry.checked { ", checked" } else { "" }), (6.0, top, pw - 12.0, h)))
+                .collect()
+        }
         PopupKind::KeyboardSwitcher => state
             .system
             .keyboard_layouts
@@ -160,10 +169,12 @@ pub fn popup_rows(state: &mut State, kind: PopupKind) -> Vec<(String, (f32, f32,
             items.into_iter().map(|(_, n, r)| (n, r)).collect()
         }
         PopupKind::Launcher => {
+            // BL9939: every tile of the grid as it is drawn (groups included), where the scroll has it
             let q = state.launcher_query.clone();
-            let apps = state.launcher_apps().to_vec();
+            let apps = state.launcher_apps_view();
             let shown = crate::launcher_grid::view_apps(&apps, &q, state.launcher_tab, &state.launcher_recents);
-            shown.iter().take(64).enumerate().map(|(i, a)| (a.name.clone(), crate::launcher_grid::tile_rect(i, pw))).collect()
+            let dy = state.launcher_scroll * crate::launcher_scroll::PITCH;
+            shown.iter().enumerate().map(|(i, a)| { let r = crate::launcher_grid::tile_rect(i, pw); (a.name.clone(), (r.0, r.1 - dy, r.2, r.3)) }).collect()
         }
         _ => vec![],
     }

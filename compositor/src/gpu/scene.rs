@@ -279,7 +279,8 @@ void main() {
         vec2 d = vec2(u_rad) - q - 0.5;
         float cov = 1.0;
         if (d.x > 0.0 && d.y > 0.0) {
-            cov = clamp(u_rad - corner_norm(d, u_rad) + 0.5, 0.0, 1.0);
+            // BL9946: a pill's ends are half circles, as in the CPU's build_shadow_mask
+            cov = clamp(u_rad - (u_rad * 2.0 >= min(u_frame.z, u_frame.w) ? length(d) : corner_norm(d, u_rad)) + 0.5, 0.0, 1.0);
         }
         if (cov >= 0.5) {
             discard;
@@ -389,7 +390,8 @@ void main() {
         vec2 d = vec2(u_rad) - q - 0.5;
         float cov = 1.0;
         if (d.x > 0.0 && d.y > 0.0) {
-            cov = clamp(u_rad - corner_norm(d, u_rad) + 0.5, 0.0, 1.0);
+            // BL9946: a pill's ends are half circles, as in the CPU's build_shadow_mask
+            cov = clamp(u_rad - (u_rad * 2.0 >= min(u_frame.z, u_frame.w) ? length(d) : corner_norm(d, u_rad)) + 0.5, 0.0, 1.0);
         }
         if (cov >= 0.5) {
             discard;

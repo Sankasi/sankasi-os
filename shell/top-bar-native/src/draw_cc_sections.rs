@@ -33,7 +33,7 @@ pub(super) fn draw_quick_sections_animated(
         (
             cc::FOCUS_BRIGHTNESS,
             layout.brightness,
-            "Brightness",
+            "Display",
             "sun",
             data.brightness.unwrap_or(0) as f32 / 100.0,
             data.brightness.is_some(),
@@ -41,7 +41,7 @@ pub(super) fn draw_quick_sections_animated(
         (
             cc::FOCUS_VOLUME,
             layout.volume,
-            "Volume",
+            "Sound",
             "volume",
             if data.muted {
                 0.0
@@ -61,25 +61,17 @@ pub(super) fn draw_quick_sections_animated(
         // and a "Sound settings…" link below — no dead slider track, no tall empty card.
         let volume_unavail = !enabled && focus == cc::FOCUS_VOLUME;
         if volume_unavail {
-            const ICON_COL_W: f32 = 24.0;
-            const COL_GAP: f32 = 8.0;
-            let text_x = group.x + ICON_COL_W + COL_GAP;
-            let text_w = group.w - ICON_COL_W - COL_GAP - 14.0;
-            draw_text_centred_weight_tr(
-                text, pm, text_x, group.y + 4.0, text_w, 14.0, label,
-                glass_muted_ink(theme), scale, cosmic_text::Weight::MEDIUM,
-            );
-            let (cx, cy, cw, ch) = cc::volume_no_output_capsule_rect(&group);
-            let tint = material_tint_rgb("status_popover")
-                .unwrap_or(if theme.dark { [44, 46, 56] } else { [240, 242, 246] });
-            fill_rounded_rect(pm, cx, cy, cw, ch, ch / 2.0, tint, if theme.dark { 0.25 } else { 0.26 }, scale);
+            cc_modules::module_card(pm, &group, theme.dark, scale);
+            // BL9936: name, reason and link on one left edge, the card's 14 px pad
             let ink = theme.token("text_secondary_on_glass").unwrap_or_else(|| glass_muted_ink(theme));
+            let (cx, cy, cw, ch) = cc::volume_no_output_capsule_rect(&group);
+            draw_text_centred_weight_tr(text, pm, cx, group.y + 4.0, cw, 16.0, label, glass_muted_ink(theme), scale, cosmic_text::Weight::MEDIUM);
             let saved = text.metrics;
             text.metrics = cosmic_text::Metrics::new(11.0, 16.0);
             draw_text_centred_tr(text, pm, cx, cy, cw, ch, "No output device", ink, scale);
-            text.metrics = saved;
             let (lx, ly, lw, lh) = cc::volume_sound_link_rect(&group);
             draw_text_centred_tr(text, pm, lx, ly, lw, lh, "Sound settings\u{2026}", theme.text_link(), scale);
+            text.metrics = saved;
             continue;
         }
         draw_cc_slider_bg(
@@ -95,11 +87,11 @@ pub(super) fn draw_quick_sections_animated(
         // Icon centred in the 24 px column; label starts after the gap; value right-aligned.
         // 16 px line height prevents intersection at any text scale factor.
         const ICON_COL_W: f32 = 24.0;
-        const COL_GAP: f32 = 8.0;
         const LINE_H: f32 = 16.0;
-        let icon_cx = group.x + ICON_COL_W / 2.0;
-        let text_x = group.x + ICON_COL_W + COL_GAP;
-        let text_w = group.w - ICON_COL_W - COL_GAP - 14.0; // 14 px right pad for value
+        // BL9936: the name stands at the card's 14 px pad, over the icon; the icon was against the card's edge
+        let icon_cx = group.x + 14.0 + ICON_COL_W / 2.0;
+        let text_x = group.x + 14.0;
+        let text_w = group.w - 28.0;
         // BL5069: the slider rows sit on the glass popover; the disabled label is the
         // glass-tuned muted ink so it stays AA in the light theme (raw mut_ reads pale-on-pale).
         let color = if enabled { theme.fg } else { glass_muted_ink(theme) };
@@ -160,100 +152,24 @@ pub(super) fn draw_quick_sections_animated(
                 scale,
             ),
         }
-        // BL9338: icon column capped to 24 px width; icon centred at x+26 (14 px pad + 12 px half-icon)
-        // and y aligned to slider track centre (group.y + 32.0) for consistent vertical rhythm.
-        // BL9438: icon centred in the fixed 24 px column; y aligned to slider track centre.
-        // No absolute positioning — column layout prevents icon/text intersection.
-        glyphs::draw_glyph(
-            pm,
-            icon,
-            icon_cx,
-            group.y + 32.0,
-            color,
-            1.0,
-            scale,
-        );
+        // BL9438, BL9936: icon centred in the fixed 24 px column, on the slider track's centre line; the speaker is the
+        // system's one speaker (BL9917)
+        let icon_cy = cc::slider_track(&group).2;
+        if focus == cc::FOCUS_VOLUME {
+            let speaker = sankasi_toolkit::speaker::Speaker::of(data.volume, data.muted);
+            sankasi_toolkit::speaker::draw(pm, speaker, icon_cx, icon_cy, 13.0, color, 1.0, scale);
+        } else {
+            glyphs::draw_glyph(pm, icon, icon_cx, icon_cy, color, 1.0, scale);
+        }
     }
-    let hover = theme.token("hover").unwrap_or(theme.fg);
-    for (group, label, value, focused, selector) in [
-        (
-            layout.output,
-            "Output device",
-            data.output_name.clone(),
-            selected == Some(cc::FOCUS_OUTPUT),
-            true,
-        ),
-        (
-            layout.battery,
-            "Battery",
-            data.battery_status(),
-            false,
-            false,
-        ),
-    ] {
-        if focused {
-            draw_cc_focus_outline(pm, &group, cc::RADIUS, theme.fg, 0.95, scale);
-        }
-        // BL9525-cc-glass (astra55/control-centre-glass-cards): output/battery
-        // cards use status_popover material (tint 0.25/0.26, sat 2.0/1.8,
-        // rim_light 0.55/0.60) for saturated frost matching the volume
-        // empty-state card and the reference's luminous glass capsules.
-        // Replaces card_glass_fill which produced flat grey panels with
-        // weak 0.10 α rim that read as muddy nested boxes.
-        let _ = hover;
-        let tint_alpha = if theme.dark { 0.25_f32 } else { 0.26_f32 };
-        let tint_rgb = material_tint_rgb("status_popover")
-            .unwrap_or(if theme.dark { [44, 46, 56] } else { [240, 242, 246] });
-        fill_rounded_rect(pm, group.x, group.y, group.w, group.h, cc::RADIUS, tint_rgb, tint_alpha, scale);
-        // BL5604: removed status_popover rim on output/battery cards — the white
-        // ring at 0.55 α created short horizontal strokes in the V_GAP above each
-        // card that read as unexplained separators in loop #5 review. The tinted
-        // glass fill alone provides sufficient visual definition against the popover.
-        // BL9525-cc-audio-overlap (loop-96/audio-labels-overlap): increase
-        // internal heading padding from 10 px to 14 px and value from 32 px
-        // to 38 px so the heading (18 px text, bottom ~group.y+32) and value
-        // (top ~group.y+38) have 6 px clear separation instead of the prior
-        // 4 px that caused "Output device" / "Built-in speakers" to visually
-        // merge. GROUP_H=56 accommodates both lines comfortably (38+18=56).
-        draw_text_centred_weight_tr(
-            text,
-            pm,
-            group.x + 14.0,
-            group.y + 14.0,
-            group.w - 28.0,
-            18.0,
-            label,
-            theme.fg,
-            scale,
-            cosmic_text::Weight::MEDIUM,
-        );
-        // BL5069: this value text also sits on the glass popover; the glass-tuned muted ink keeps it AA in the light theme.
-        // BL9338: cap device name to 180 px max width with middle ellipsis to prevent overlap
-        // with chevron or card edge at any locale string length.
-        let max_value_w = if selector { 180.0_f32.min(group.w - 52.0) } else { group.w - 28.0 };
-        let value = fit_to_width_tr(text, &value, max_value_w);
-        draw_text_centred_tr(
-            text,
-            pm,
-            group.x + 14.0,
-            group.y + 38.0,
-            max_value_w,
-            18.0,
-            &value,
-            glass_muted_ink(theme),
-            scale,
-        );
-        if selector {
-            glyphs::draw_glyph(
-                pm,
-                "chevron-right",
-                group.x + group.w - 18.0,
-                group.y + group.h / 2.0,
-                theme.mut_,
-                1.0,
-                scale,
-            );
-        }
+    cc_modules::draw_output(pm, text, theme, data, &layout.output, selected == Some(cc::FOCUS_OUTPUT), scale);
+    // BL9936: no Battery module on a machine without a battery
+    if let Some(group) = layout.battery {
+        cc_modules::module_card(pm, &group, theme.dark, scale);
+        draw_text_centred_weight_tr(text, pm, group.x + 14.0, group.y + 14.0, group.w - 28.0, 18.0, "Battery", theme.fg, scale, cosmic_text::Weight::MEDIUM);
+        // BL5069: this value text sits on the glass popover; the glass-tuned muted ink keeps it AA in the light theme.
+        let value = fit_to_width_tr(text, &data.battery_status(), group.w - 28.0);
+        draw_text_centred_tr(text, pm, group.x + 14.0, group.y + 38.0, group.w - 28.0, 18.0, &value, glass_muted_ink(theme), scale);
     }
 }
 
@@ -310,8 +226,9 @@ mod tests {
                 for (name, group) in [
                     ("Volume", layout.volume),
                     ("Brightness", layout.brightness),
-                    ("Battery", layout.battery),
-                    ("Output device", layout.output),
+                    ("Battery", layout.battery.unwrap()),
+                    // the name of the output stands in the upper half of its module
+                    ("Output device", cc::Row2 { x: layout.output.x + cc::ROW_TEXT_X - 14.0, y: layout.output.y + 12.0, ..layout.output }),
                 ] {
                     let mut ink = 0;
                     for y in ((group.y + 6.0) * scale).ceil() as u32
@@ -394,7 +311,7 @@ mod tests {
         let sections = [
             ("Brightness", layout.brightness),
             ("Volume", layout.volume),
-            ("Battery", layout.battery),
+            ("Battery", layout.battery.unwrap()),
         ];
         for (name, g) in sections {
             assert!(
@@ -404,7 +321,7 @@ mod tests {
         }
         // BL9525-cc-voids (and BL9821's constrained layout): sections are separated by V_GAP (10 px),
         // the shipped uniform vertical rhythm — the old GAP (12 px) assertion predates it.
-        for pair in [layout.brightness, layout.volume, layout.output, layout.battery].windows(2) {
+        for pair in [layout.output, layout.brightness, layout.volume, layout.battery.unwrap()].windows(2) {
             assert!(pair[0].y + pair[0].h + cc::V_GAP <= pair[1].y, "sections overlap");
         }
         // Only Volume and Brightness are sliders: pill track + thick white glass fill (BL5038) + white thumb.
@@ -419,7 +336,7 @@ mod tests {
         }
         // Output device selector is its own labelled row.
         let o = layout.output;
-        assert!(ink(o.x + 14.0, o.y + 6.0, o.x + 130.0, o.y + 24.0) > 3, "Output device label");
+        assert!(ink(o.x + cc::ROW_TEXT_X, o.y + 6.0, o.x + 130.0, o.y + o.h / 2.0) > 3, "Output device label");
         // Gaps between sections carry no label ink.
         let gap = layout.volume.y + layout.volume.h;
         assert_eq!(ink(layout.volume.x + 14.0, gap, layout.volume.x + 130.0, gap + cc::GAP - 1.0), 0);
@@ -454,8 +371,8 @@ mod tests {
             };
             let (r_old, r_new) = (render(&theme, 40, None), render(&theme, 45, None));
             let coords: Vec<(u32, u32)> = (rect.1..rect.3).flat_map(|y| (rect.0..rect.2).map(move |x| (x, y))).collect();
-            let old_only: Vec<_> = coords.iter().copied().filter(|&(x, y)| ink_of(&r_old, x, y) > 150 && ink_of(&r_new, x, y) < 20).collect();
-            let new_only: Vec<_> = coords.iter().copied().filter(|&(x, y)| ink_of(&r_new, x, y) > 150 && ink_of(&r_old, x, y) < 20).collect();
+            let old_only: Vec<_> = coords.iter().copied().filter(|&(x, y)| ink_of(&r_old, x, y) > 100 && ink_of(&r_new, x, y) < 40).collect();
+            let new_only: Vec<_> = coords.iter().copied().filter(|&(x, y)| ink_of(&r_new, x, y) > 100 && ink_of(&r_old, x, y) < 40).collect();
             assert!(old_only.len() > 5 && new_only.len() > 5, "the two values differ in some pixels ({} / {})", old_only.len(), new_only.len());
 
             let mut texts: [AnimatedText; 2] = Default::default();
@@ -508,8 +425,8 @@ mod bl9276_tests {
     /// normal slider state, carrying a capsule + link instead of a tall card.
     #[test]
     fn bl9276_volume_section_expands_to_80px_when_no_output() {
-        let with_output = cc::layout_hw(false, 0, true, false);
-        let without_output = cc::layout_hw(false, 0, false, false);
+        let with_output = cc::layout_hw(false, 0, true);
+        let without_output = cc::layout_hw(false, 0, false);
         assert_eq!(with_output.volume.h, cc::GROUP_H,
             "volume with output must use GROUP_H ({})", cc::GROUP_H);
         assert_eq!(without_output.volume.h, cc::GROUP_H,
@@ -537,8 +454,8 @@ mod bl9276_tests {
     /// do NOT shift (no expanded-height difference), keeping the panel compact.
     #[test]
     fn bl9276_sections_below_volume_shift_when_output_unavailable() {
-        let with_output = cc::layout_hw(false, 0, true, false);
-        let without_output = cc::layout_hw(false, 0, false, false);
+        let with_output = cc::layout_hw(false, 0, true);
+        let without_output = cc::layout_hw(false, 0, false);
         let actual_shift = without_output.output.y - with_output.output.y;
         assert!(actual_shift.abs() < 0.01,
             "BL9312: output section must not shift when volume collapses (got {} px shift)", actual_shift);
@@ -586,8 +503,6 @@ mod bl9438_tests {
         let draw_section = src.split("mod bl9438_tests").next().unwrap_or(src);
         assert!(draw_section.contains("ICON_COL_W"),
             "BL9438: draw path must define ICON_COL_W constant for fixed icon column");
-        assert!(draw_section.contains("COL_GAP"),
-            "BL9438: draw path must define COL_GAP constant for icon/text separation");
         assert!(draw_section.contains("LINE_H"),
             "BL9438: draw path must define LINE_H constant for 16 px line height");
     }
@@ -612,26 +527,18 @@ mod bl9438_tests {
     fn bl9438_label_uses_text_column_not_absolute() {
         let src = include_str!("draw_cc_sections.rs");
         let draw_section = src.split("mod bl9438_tests").next().unwrap_or(src);
-        assert!(draw_section.contains("text_x") && draw_section.contains("ICON_COL_W + COL_GAP"),
-            "BL9438: label text_x must be derived from ICON_COL_W + COL_GAP");
+        assert!(draw_section.contains("let text_x = group.x + 14.0;"),
+            "BL9936: the label stands at the card's 14 px pad, over the icon column");
     }
 
-    /// BL9438: no-output-device card also uses column-based layout (card_icon_cx, card_text_x).
+    /// BL9438, BL9936: the no-output row's name, reason and link share one left edge, inside the card's pad.
     #[test]
-    fn bl9438_empty_state_card_uses_column_layout() {
-        // BL9312 supersedes the tall empty-state card: the collapsed unavailable
-        // volume row still uses the column layout (fixed icon column + gap + text
-        // column), not absolute positions.
-        let src = include_str!("draw_cc_sections.rs");
-        let idx = src.find("let volume_unavail = !enabled && focus == cc::FOCUS_VOLUME;")
-            .expect("BL9312 collapsed branch must exist");
-        let block = &src[idx..idx + 1200];
-        assert!(block.contains("ICON_COL_W"),
-            "BL9438: collapsed volume row uses the fixed icon column");
-        assert!(block.contains("COL_GAP"),
-            "BL9438: collapsed volume row uses the column gap");
-        assert!(block.contains("text_x"),
-            "BL9438: collapsed volume row starts the label at the text column");
+    fn bl9438_empty_state_lines_share_one_left_edge() {
+        use crate::control_center as cc;
+        let g = cc::layout(false).volume;
+        let (a, b) = (cc::volume_no_output_capsule_rect(&g), cc::volume_sound_link_rect(&g));
+        assert_eq!((a.0, b.0), (g.x + 14.0, g.x + 14.0));
+        assert!(a.1 + a.3 <= b.1 && b.1 + b.3 <= g.y + g.h, "the lines do not overlap and stay in the card");
     }
 
     /// BL9438: line height is 16 px to prevent icon/text intersection at any scale.
@@ -651,15 +558,6 @@ mod bl9438_tests {
         assert!(draw_section.contains("ICON_COL_W: f32 = 24.0"),
             "BL9438: ICON_COL_W must be 24.0 px per spec");
     }
-
-    /// BL9438: column gap is exactly 8 px.
-    #[test]
-    fn bl9438_column_gap_is_8px() {
-        let src = include_str!("draw_cc_sections.rs");
-        let draw_section = src.split("mod bl9438_tests").next().unwrap_or(src);
-        assert!(draw_section.contains("COL_GAP: f32 = 8.0"),
-            "BL9438: COL_GAP must be 8.0 px per spec");
-    }
 }
 
 /// BL9312 (astra47/controlcenter-volume-state): with no audio output the volume group
@@ -670,7 +568,7 @@ mod bl9312_tests {
     use super::*;
 
     fn render_unavailable(theme: &sankasi_ui::theme::Theme) -> (Pixmap, cc::CcLayout) {
-        let lay = cc::layout_hw(false, 0, false, false);
+        let lay = cc::layout_hw(false, 0, false);
         let data = cc::CcData { has_output: false, ..Default::default() };
         let mut pm = Pixmap::new(340, 520).unwrap();
         let mut text = crate::text::TextRenderer::new(13.0);

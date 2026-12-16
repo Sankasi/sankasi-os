@@ -10,6 +10,8 @@
 pub mod hits;
 pub mod lid_dropdown;
 pub mod location_dropdown;
+/// BL9889: the Displays pane's Refresh rate list (macOS: a popup of the display's own rates, not a cycle).
+pub mod refresh_dropdown;
 mod diagnostics;
 pub(crate) mod bluetooth_forget;
 pub(crate) mod printer_remove;
@@ -26,6 +28,7 @@ pub(crate) mod network_motion;
 pub(crate) mod keyboard;
 pub(crate) mod keyboard_motion;
 pub(crate) mod startup;
+pub(crate) mod desktop_dock;
 #[cfg(test)]
 mod bl1221_action_regressions;
 #[cfg(test)]
@@ -50,6 +53,8 @@ pub(crate) mod focus_pane;
 pub(crate) mod looks_like;
 /// BL2686: Backup & Restore settings pane with destinations, schedule and retention.
 pub(crate) mod backup;
+/// BL9886: the macOS-style Battery page at the top of the Power pane.
+pub(crate) mod battery;
 
 use hits::Act;
 use sankasi_toolkit::render::Renderer;
@@ -78,6 +83,8 @@ pub enum Panel {
     Apps,
     /// Programs that start with the session (autostart entries).
     Startup,
+    /// BL9940: the apps kept in the top bar.
+    DesktopDock,
     Printers,
     // BL2475: Scanner settings pane via SANE.
     Scanners,
@@ -150,6 +157,7 @@ impl Panel {
             Panel::DefaultApps => "Default Apps",
             Panel::Apps => "Apps",
             Panel::Startup => "Startup",
+            Panel::DesktopDock => "Desktop & Dock",
             Panel::Printers => "Printers",
             // BL2475: Scanner settings pane.
             Panel::Scanners => "Scanners",
@@ -193,6 +201,7 @@ impl Panel {
             Panel::DefaultApps => "settings",
             Panel::Apps => "shopping-bag",
             Panel::Startup => "play",
+            Panel::DesktopDock => "desktop",
             Panel::Printers => "printer",
             // BL2475: Scanner settings pane.
             // BL4268: no dedicated scanner tile; use printer (same device family).
@@ -223,7 +232,12 @@ impl Panel {
         match self {
             // Network and Bluetooth have live connection state summaries.
             // Network's state word is live: see summary_live
-            Panel::Bluetooth => Some("On"),
+            // BL9885: the sidebar says what the adapter is doing now: Off without an adapter, Off when powered down.
+            Panel::Bluetooth => match crate::bluetooth::adapter_state() {
+                crate::bluetooth::AdapterState::Absent => Some("Off"),
+                crate::bluetooth::AdapterState::PoweredOff => Some("Off"),
+                crate::bluetooth::AdapterState::On => Some("On"),
+            },
             // Most panes have no short state word — the row shows only the title.
             _ => None,
         }
@@ -232,6 +246,8 @@ impl Panel {
     /// The sidebar row's state word, live where the pane's state changes (BL1785: Network uses the pane's own words).
     pub fn summary_live(&self) -> Option<String> {
         match self {
+            // BL9885: the Bluetooth sidebar word follows the adapter, not a constant "On".
+            Panel::Bluetooth => Some(self.summary().unwrap_or("Off").to_string()),
             // BL9399 (astra50/settings-network-summary): sidebar distinguishes
             // "Connected (no internet)" from "Connected" using the last diagnostic's
             // Internet step result, matching the pane's own connection state.
@@ -301,6 +317,7 @@ impl Panel {
                 let l = crate::autostart::list();
                 format!("entries={} enabled={} boot_menu={}", l.len(), l.iter().filter(|i| i.enabled).count(), crate::boot_menu::is_shown())
             }
+            Panel::DesktopDock => format!("bar_apps={}", desktop_dock::list().len()),
             Panel::DefaultApps => format!(
                 "browser={} mail={} files={}",
                 nz(crate::default_apps::get_default_app("x-scheme-handler/http").unwrap_or_else(|| "none".into())),
@@ -425,6 +442,7 @@ impl Panel {
             Panel::DefaultApps => draw_default_apps(buf, theme, font, x, content_y, w),
             Panel::Apps => draw_apps(buf, theme, font, x, content_y, w),
             Panel::Startup => draw_startup(buf, theme, font, x, content_y, w),
+            Panel::DesktopDock => desktop_dock::draw(buf, theme, font, x, content_y, w),
             Panel::Printers => draw_printers(buf, theme, font, x, content_y, w),
             // BL2475: Scanner settings pane.
             Panel::Scanners => draw_scanner(buf, theme, font, x, content_y, w),
@@ -1549,6 +1567,27 @@ pub(crate) fn draw_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u3
     }
 }
 
+/// BL5302 (defect/26-settings-power, loop #73): the review found the Power pane's
+/// "pale cards over an opaque foundation" lacking "the reference's consistent glass
+/// depth". Every card in the pane is drawn through this helper: `draw_card` plus the
+/// Users-pane depth recipe (BL5302 loop #43) — a uniform luminous rim plus a soft
+/// top inner highlight — so the cards read as glass volumes on the opaque path too.
+/// When `draw_card` skipped the card (below the footer clearance band) the depth
+/// pass is skipped with it.
+pub(crate) fn draw_card_with_depth(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
+    let drawable = DRAWABLE_BOTTOM.with(|d| d.get());
+    draw_card(buf, theme, x, y, w, h);
+    if y + h as i32 > drawable {
+        return; // draw_card skipped it; no depth on an invisible card
+    }
+    let card_rim_a: f32 = if theme.dark { 0.10 } else { 0.14 };
+    sankasi_toolkit::glass::uniform_rim(buf, x, y, w, h, 12, [255, 255, 255], card_rim_a);
+    for i in 0..6 {
+        let t = 1.0 - i as f32 / 6.0;
+        buf.fill_rect_alpha(x + 6, y + 1 + i, w.saturating_sub(12), 1, [255, 255, 255], (255.0 * 0.06 * t * t).round() as u8);
+    }
+}
+
 /// BL5229 (astra27/settings-network-layout): same as `draw_card` but with an
 /// explicit corner radius instead of the token `card` value. Used by the
 /// Network pane's diagnostics and airplane-mode cards which need 12 px per
@@ -1677,6 +1716,11 @@ pub(crate) fn draw_card_e1(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w:
 /// Draw a dropdown chevron as a rasterized V-shape icon (12×12) instead of
 /// a font glyph, avoiding .notdef tofu boxes when the font lacks ▾.
 fn draw_chevron_icon(buf: &mut Renderer, x: i32, y: i32, colour: [u8; 3]) {
+    draw_chevron(buf, x, y, colour, false);
+}
+
+/// `draw_chevron_icon`, pointing up or down.
+fn draw_chevron(buf: &mut Renderer, x: i32, y: i32, colour: [u8; 3], up: bool) {
     let size: i32 = 12;
     // rasterised per physical pixel (k per logical px) so the strokes stay crisp
     let kf = buf.scale_f();
@@ -1688,6 +1732,7 @@ fn draw_chevron_icon(buf: &mut Renderer, x: i32, y: i32, colour: [u8; 3]) {
         for px in 0..n {
             let fx = (px as f32 + 0.5) / kf - 6.0_f32;
             let fy = (py as f32 + 0.5) / kf - 6.0_f32;
+            let fy = if up { -fy } else { fy };
             let left_dist = point_line_dist(fx, fy, -4.0_f32, -2.0_f32, 0.0_f32, 3.0_f32);
             let right_dist = point_line_dist(fx, fy, 0.0_f32, 3.0_f32, 4.0_f32, -2.0_f32);
             let min_dist = left_dist.min(right_dist);
@@ -2009,7 +2054,7 @@ fn row_text_y(font: &FontCache, y: i32, height: u32) -> i32 {
     y + ((height as i32 - font.line_height().ceil() as i32) / 2).max(0)
 }
 
-fn fit_row_text(font: &mut FontCache, text: &str, width: u32) -> String {
+pub(crate) fn fit_row_text(font: &mut FontCache, text: &str, width: u32) -> String {
     if font.measure(text) <= width as f32 {
         return text.to_string();
     }
@@ -3350,6 +3395,13 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     let mut cy = y;
     let outputs = crate::desktop_config::list_outputs();
     let infos = with_staged(monitor_infos());
+    // BL9889 (owner/settings-mac-displays): the name of the display the settings below apply to, taken once
+    // from the arrangement's selection: "Built-in display" for a built-in panel (eDP/LVDS/DSI), otherwise the
+    // monitor's real (EDID) name, else the connector's pretty name.
+    let sel_idx_all = ARRANGE.with(|a| a.borrow().sel).min(infos.len().saturating_sub(1));
+    let sel_friendly = infos.get(sel_idx_all)
+        .map(|i| crate::desktop_config::friendly_output_name(&i.mon.name))
+        .unwrap_or_else(|| "Display".to_string());
 
     // ── MONITOR ARRANGEMENT DIAGRAM ──────────────────────────────────────
     // BL9125 (astra36/settings-display-content-frost): section heading sits
@@ -3377,10 +3429,14 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     let card_total_h = diagram_h + section_hdr_h as u32;
     ARRANGE.with(|a| { let mut a = a.borrow_mut(); a.card_h = card_total_h as i32; a.card_y = cy; });
     if infos.len() < 2 {
+        // BL9889: the selected display's name sits above its illustration, in the card's header line
+        // (the card is 88 px, BL4466, so the name takes the heading's place, not a new row).
         draw_card(buf, theme, x, cy, card_w, card_total_h);
-        // BL9125: heading inside card with text_primary contrast.
+        let hdr_y = cy + 8;
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Overline,
-            font.role_scale(), |f| draw_text(buf, f, x + 12, cy + 8, "Monitor Arrangement", tp));
+            font.role_scale(), |f| draw_text(buf, f, x + 12, hdr_y, &sel_friendly, tp));
+        #[cfg(test)]
+        TEXT_LOG.with(|l| l.borrow_mut().push((sel_friendly.clone(), tp, hdr_y)));
     } else {
         // BL9125: multi-monitor card also includes heading inside frosted region.
         draw_card(buf, theme, x, cy, card_w, card_total_h);
@@ -3708,9 +3764,29 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     let pct_label = format!("{}%", brightness_pct);
     let pct_w = font.measure(&pct_label).ceil() as i32;
     value_motion::draw_right(buf, theme, font, x + card_w as i32 - 12, label_y(ry), "display.brightness", &pct_label, theme.mut_, users_motion::now());
+    // BL9889 (owner/settings-mac-displays): the slider carries a dim icon at its low end and a bright one at its high
+    // end (macOS Displays), 8 px clear of the track, the same treatment as the Sound pane's volume slider (BL5521).
+    // The 24 px the icons need come out of the gap before the percent value, so the value never moves.
+    const BRIGHT_ICON: u32 = 16;
+    const BRIGHT_ICON_GAP: i32 = 8;
     let track_w: u32 = 240;
-    let track_x = x + card_w as i32 - 12 - pct_w - 16 - track_w as i32;
+    let track_x = x + card_w as i32 - 12 - pct_w - 16 - BRIGHT_ICON as i32 - BRIGHT_ICON_GAP - track_w as i32;
     let track_y = ry + (row_h - 6) / 2;
+    {
+        let mut icon_cache = sankasi_toolkit::icons::IconCache::new();
+        let dim = theme.token("text_secondary").unwrap_or(theme.mut_);
+        let icon_y = track_y + (6 - BRIGHT_ICON as i32) / 2;
+        if let Some(bmp) = icon_cache.get("brightness-high-symbolic", BRIGHT_ICON, dim) {
+            sankasi_toolkit::icons::blit_icon(buf, &bmp, track_x - BRIGHT_ICON as i32 - BRIGHT_ICON_GAP, icon_y);
+            #[cfg(test)]
+            DISPLAY_LOG.with(|l| l.borrow_mut().push(DisplayItem::HelperLine(track_x - BRIGHT_ICON as i32 - BRIGHT_ICON_GAP, icon_y, BRIGHT_ICON as i32, BRIGHT_ICON as i32, "dim".into())));
+        }
+        if let Some(bmp) = icon_cache.get("sun-symbolic", BRIGHT_ICON, dim) {
+            sankasi_toolkit::icons::blit_icon(buf, &bmp, track_x + track_w as i32 + BRIGHT_ICON_GAP, icon_y);
+            #[cfg(test)]
+            DISPLAY_LOG.with(|l| l.borrow_mut().push(DisplayItem::HelperLine(track_x + track_w as i32 + BRIGHT_ICON_GAP, icon_y, BRIGHT_ICON as i32, BRIGHT_ICON as i32, "bright".into())));
+        }
+    }
     draw_slider(buf, track_x, track_y, track_w, 6, brightness_pct, theme);
     hits::add(track_x, track_y - 9, track_w, 24, Act::Brightness { track_x, track_w: track_w as i32 });
     hits::add_value(&Act::Brightness { track_x, track_w: track_w as i32 }, brightness_pct as f64);
@@ -4707,8 +4783,11 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     // SCAN button (only when adapter is on). BL4995: its width follows the label so the
     // text never clips at 1x/2x or in a narrow window, with a 44 px minimum.
     let scan_y = y + section_h() + 28 + 12;
+    // BL9885: discovery state from BlueZ itself: while Discovering is true the button says "Searching…" and pressing it
+    // stops discovery; a pane opened while another tool is discovering shows the same.
+    let scanning = enabled && crate::bluetooth::is_discovering();
     if enabled {
-        let scan_label = "Scan for devices";
+        let scan_label = if scanning { "Searching…" } else { "Scan for devices" };
         let scan_w = (font.measure(scan_label).ceil() as u32 + 24).clamp(44, card_w.saturating_sub(8));
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
         sankasi_toolkit::controls::aa_round_rect(buf, x as f32, scan_y as f32, scan_w as f32, 28.0, sankasi_toolkit::controls::spec::radius("control"), accent);
@@ -4724,6 +4803,18 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     draw_section_header(buf, font, x, dy, "Devices", theme);
     // BL2577: device list rows are 44 px with device-type icon and battery level.
     let row_h: u32 = 44;
+    // BL9885: while discovery runs and nothing has turned up yet, the card says the search is on, not "nothing found".
+    if enabled && scanning && devs.is_empty() {
+        let card_y = dy + section_h();
+        draw_card(buf, theme, x, card_y, card_w, row_h);
+        let searching = "Searching for nearby devices…";
+        let shown_searching = fit_row_text(font, searching, card_w.saturating_sub(24));
+        let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+        draw_text(buf, font, x + 12, card_y + (row_h as i32 - font.line_height().ceil() as i32) / 2, &shown_searching, muted);
+        bluetooth_forget::tick_fades();
+        draw_pairing_request(buf, theme, font, x, y, card_w);
+        return;
+    }
     // BL4995: an honest empty state — the adapter is on but nothing has been found yet,
     // so the card says so and names the next action instead of drawing a blank 44 px card.
     if enabled && devs.is_empty() {
@@ -4937,6 +5028,9 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     // BL2722: tick fade animations so completed fades are pruned each frame.
     bluetooth_forget::tick_fades();
 
+    // BL9885: the pairing confirmation dialog while BlueZ's agent has a request open.
+    draw_pairing_request(buf, theme, font, x, y, card_w);
+
     // BL2722: confirmation dialog overlay when a forget is pending.
     if let Some(pending) = bluetooth_forget::pending() {
         let dw = bluetooth_forget::DIALOG_W;
@@ -4984,6 +5078,47 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
         draw_text(buf, font, clx, cancel_by + 8, cancel_label, muted);
         hits::add_keyed(cancel_bx, cancel_by, btn_w, btn_h, Act::BluetoothForgetCancel, "BluetoothForgetCancel".into());
     }
+}
+
+/// BL9885: the pairing confirmation dialog. While BlueZ's agent has a pairing request open (RequestConfirmation carries
+/// the six-digit code the device shows, RequestPinCode the PIN BlueZ asks to type), the pane shows it here with
+/// Pair / Cancel: Pair answers the agent with accept, Cancel with refuse.
+fn draw_pairing_request(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, card_w: u32) {
+    let Some(req) = crate::bluetooth::pairing_request() else { return };
+    let dw = bluetooth_forget::DIALOG_W.min(card_w);
+    let dh = bluetooth_forget::DIALOG_H;
+    let dx = x + card_w.saturating_sub(dw) as i32 / 2;
+    let dy = y + 60;
+    let surface = theme.token("surface").unwrap_or([30, 33, 40]);
+    let border = theme.token("border").unwrap_or([41, 46, 54]);
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    buf.fill_rounded_rect(dx, dy, dw, dh, bluetooth_forget::DIALOG_RADIUS, border);
+    buf.fill_rounded_rect(dx + 1, dy + 1, dw.saturating_sub(2), dh.saturating_sub(2), bluetooth_forget::DIALOG_RADIUS.saturating_sub(1), surface);
+    let name = if req.device_name.is_empty() { req.address.clone() } else { req.device_name.clone() };
+    let heading = format!("Pair with {name}?");
+    let heading_fit = fit_row_text(font, &heading, dw.saturating_sub(40));
+    draw_text(buf, font, dx + 20, dy + 28, &heading_fit, theme.fg);
+    let line = match req.kind {
+        crate::bluetooth::PairingRequestKind::Confirm => format!("Confirm that this code matches the one on the device: {}", req.code.as_deref().unwrap_or("")),
+        crate::bluetooth::PairingRequestKind::Pin => format!("Enter this PIN on the device: {}", req.code.as_deref().unwrap_or("")),
+        crate::bluetooth::PairingRequestKind::Authorization => "A device wants to connect. Allow it?".into(),
+    };
+    let line_fit = fit_row_text(font, &line, dw.saturating_sub(40));
+    draw_text(buf, font, dx + 20, dy + 60, &line_fit, muted);
+    let btn_w: u32 = 90;
+    let btn_h: u32 = 32;
+    let by = dy + dh as i32 - btn_h as i32 - 16;
+    let pair_bx = dx + dw as i32 - btn_w as i32 - 16;
+    let cancel_bx = pair_bx - btn_w as i32 - 12;
+    buf.fill_rounded_rect(pair_bx, by, btn_w, btn_h, 6, accent);
+    let pw = font.measure("Pair").ceil() as i32;
+    draw_text(buf, font, pair_bx + (btn_w as i32 - pw) / 2, by + 8, "Pair", theme.accent_fg);
+    hits::add_keyed(pair_bx, by, btn_w, btn_h, Act::BluetoothPairAccept, "BluetoothPairAccept".into());
+    buf.fill_rounded_rect(cancel_bx, by, btn_w, btn_h, 6, border);
+    let cw = font.measure("Cancel").ceil() as i32;
+    draw_text(buf, font, cancel_bx + (btn_w as i32 - cw) / 2, by + 8, "Cancel", muted);
+    hits::add_keyed(cancel_bx, by, btn_w, btn_h, Act::BluetoothPairCancel, "BluetoothPairCancel".into());
 }
 
 /// BL649: extract user-friendly device name from raw PipeWire/wpctl output.
@@ -6189,16 +6324,20 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     } else {
         0
     };
+    // BL9886 (owner/settings-mac-battery): the macOS-style Battery page opens the pane — title with the
+    // charging status, Low Power Mode, Battery Health + Charging, the usage graphs, Options… and help.
+    // The legacy power controls continue on the same pane below it (the Options… pop-up says so).
+    let mut ry = battery::draw(buf, theme, font, x, y, w);
+    ry += 12; // 12 px gap between cards
     // BL4081: replace long dividers with card-based grouping. Each group is an e1 card
     // with 12 px card padding (sankasi_toolkit::spacing::CARD_PAD).
     // Card 1: Battery info.
-    let mut ry = y + section_h();
     if has_battery {
-        draw_card(buf, theme, x, ry, card_w, ROOMY_ROW_HEIGHT);
+        draw_card_with_depth(buf, theme, x, ry, card_w, ROOMY_ROW_HEIGHT);
         draw_card_row_height(buf, font, x, ry, card_w, "Battery", &bat_label, theme, false, ROOMY_ROW_HEIGHT);
         ry += ROOMY_ROW_HEIGHT as i32 + 12; // 12 px gap between cards
         // BL9873: the percentage beside the battery in the top bar (owner default: off)
-        draw_card(buf, theme, x, ry, card_w, card_height(1));
+        draw_card_with_depth(buf, theme, x, ry, card_w, card_height(1));
         draw_switch_row(buf, font, theme, x, ry, card_w, "Show percentage", crate::desktop_config::load().show_battery_percentage, false);
         hits::add(x, ry, card_w, CONTROL_ROW_HEIGHT, Act::ToggleBatteryPercentage);
         ry += card_height(1) as i32 + 12;
@@ -6207,7 +6346,7 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     if health.present {
         // BL5072: the card now also holds the Measured/Reported charge lines (13 px + 4 px gap each).
         let health_card_h = section_h() as u32 + 2 * (13 + 4) + 16 + 8 + ROOMY_ROW_HEIGHT * 2 + 8;
-        draw_card(buf, theme, x, ry, card_w, health_card_h);
+        draw_card_with_depth(buf, theme, x, ry, card_w, health_card_h);
         draw_section_header(buf, font, x, ry, "Battery Health", theme);
         ry += section_h();
         // BL5072: the bar is the measured health (full-charge capacity against the firmware's
@@ -6272,7 +6411,7 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     let has_history = has_history && history_span > 0;
     let graph_h = if has_history { live_graph_h } else if has_battery { ROOMY_ROW_HEIGHT } else { 0 };
     if graph_h > 0 {
-        draw_card(buf, theme, x, ry, card_w, graph_h);
+        draw_card_with_depth(buf, theme, x, ry, card_w, graph_h);
         if has_history {
             draw_battery_graph(buf, theme, font, x, ry, card_w);
         } else {
@@ -6313,13 +6452,14 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         // BL5525: individual frosted card per profile. BL5302 (loop #59): taller card
         // (56 + 12) so the active card's hardware-specific line fits under the description.
         let profile_card_h: u32 = if active_profile.as_ref() == Some(p) { 56 + 12 } else { 44 + 12 };
-        draw_card(buf, theme, x, ry, card_w, profile_card_h);
-        // BL5525: selected-state rim (α 0.14 dark / 0.18 light per card-glass §4.4).
-        if is_active {
-            let rim_alpha = if theme.dark { 0.14_f32 } else { 0.18_f32 };
-            let rim_color = theme.token("card_rim").unwrap_or_else(|| theme.token("text_primary").unwrap_or(theme.fg));
-            sankasi_toolkit::focus::draw_rounded_ring_rect_a(buf, x as f32 + 0.5, ry as f32 + 0.5, card_w as f32 - 1.0, profile_card_h as f32 - 1.0, 9.5, 1.0, rim_color, rim_alpha);
-        }
+        draw_card_with_depth(buf, theme, x, ry, card_w, profile_card_h);
+        // BL5302 (defect/26-settings-power, loop #73): the review found the selected
+        // profile "accumulates a radio indicator, selected treatment and Active badge".
+        // The extra selected-state rim (BL5525's draw_rounded_ring_rect_a pass) is
+        // REMOVED — every card now carries the same depth rim (draw_card_with_depth),
+        // so a second rim on the selected card was a third signal of one state. The
+        // selected state is exactly two marks: the group's radio (below) and the
+        // "Active" pill.
         let row_y = ry;
         let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
         let lay = power_profile_row_layout(font.line_height().ceil() as i32);
@@ -6360,16 +6500,22 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
                 draw_text(buf, cf, x + lay.text_x, row_y + lay.desc_y + cf.line_height().ceil() as i32, &hw_shown, muted);
             });
         }
-        // BL5525: selected radio is solid white circle with dark checkmark
-        // (liquid-glass active treatment). Unselected: clear ring, glass shows through.
+        // BL5302 (defect/26-settings-power, loop #73): the selected radio no longer
+        // shouts (BL5525's bright white disk + dark check sat beside the pill and the
+        // rim as a third "selected" signal). The radio is the group's ordinary
+        // indicator: BL4831/BL4707 geometry — accent outer ring, card-coloured gap,
+        // accent inner dot — unselected keeps the resting text_secondary ring with a
+        // clear centre (BL9022).
         let (rcx, rcy) = (x + lay.radio_cx, row_y + 22);
         let r = lay.radio_r as f32;
         if is_active {
-            // Solid white filled disk.
-            sankasi_toolkit::controls::aa_circle(buf, rcx as f32, rcy as f32, r, [255, 255, 255]);
-            // Dark checkmark inside the white disk.
-            let check_c = if theme.dark { [30, 30, 35] } else { [40, 40, 45] };
-            sankasi_toolkit::controls::aa_circle(buf, rcx as f32, rcy as f32, 3.5, check_c);
+            // BL4707 (design loop 6, the test laptop): the selected ring uses the accent, not the
+            // border tone — one clear stroke, glass shows through the ring's centre.
+            let accent = theme.token("accent").unwrap_or(theme.accent);
+            let ring_c = accent;
+            sankasi_toolkit::focus::draw_rounded_ring_rect(buf, rcx as f32 - r, rcy as f32 - r, r * 2.0, r * 2.0, r, 1.5, ring_c);
+            // BL4831: inner accent dot completes the ring + dot selection geometry.
+            buf.fill_circle(rcx, rcy, 4, accent);
         } else {
             let ring_c = theme.token("text_secondary").unwrap_or([160, 165, 175]);
             sankasi_toolkit::focus::draw_rounded_ring_rect(buf, rcx as f32 - r, rcy as f32 - r, r * 2.0, r * 2.0, r, 1.5, ring_c);
@@ -6398,7 +6544,7 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // review flagged as uneven density.
     let subtitle_extra_per_row: u32 = (font.line_height().ceil() as u32).saturating_sub(4);
     let idle_card_h = idle_rows_n * (ROOMY_ROW_HEIGHT + subtitle_extra_per_row) + idle_bottom_pad + note_h;
-    draw_card(buf, theme, x, ry, card_w, idle_card_h);
+    draw_card_with_depth(buf, theme, x, ry, card_w, idle_card_h);
     let idle_card_bottom = ry + idle_card_h as i32;
 
     let cfg = crate::desktop_config::load();
@@ -6522,48 +6668,40 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // and stage labels render centred vertically inside the bar for a cohesive
     // glass-shelf appearance. Replaces the old plain track with above/below labels.
     let tl_y = idle_card_bottom + 12;
-    let tl_card_h: u32 = 64;
+    // BL5302 (defect/26-settings-power, loop #73): "the timeline is visually heavy".
+    // The old render stacked a 20 px double-filled glass bar (frosted base + rim
+    // overlay), 5 px markers and staggered background pills above/below the track —
+    // the pills even crossed the section header. The lighter layout: one flat
+    // 10 px track, 4 px markers, and the stage labels on a single line under the
+    // track in the on-glass secondary ink (≥ 4.5:1 per card-glass.md §4.1) with no
+    // background pill.
+    let tl_card_h: u32 = 58;
     // BL5302 (loop #59: "clarify whether inactivity timings are cumulative"): the
     // header carries the one-line rule — each stage starts when the previous one
     // fires, so the times are per step, not a total elapsed time.
     draw_section_header_desc(buf, font, x, tl_y, "Inactivity timeline", "Stages run in order — each starts after the previous one fires; the times are per step, not a total.", theme);
     let tl_top = tl_y + section_h();
-    draw_card(buf, theme, x, tl_top, card_w, tl_card_h);
+    draw_card_with_depth(buf, theme, x, tl_top, card_w, tl_card_h);
     let tl_accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    // BL5424: glass progress bar — frosted tint base instead of plain border colour.
-    let tl_glass_tint = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+    let tl_track = theme.token("border").unwrap_or([41, 46, 54]);
     let tl_bar_x = x + 12;
     let tl_bar_w = card_w.saturating_sub(24).max(1);
-    let tl_bar_y = tl_top + 22;
-    let tl_bar_h: u32 = 20; // taller bar to contain labels inside
-    // Glass bar base: frosted tint at 0.55 alpha over card surface.
-    buf.fill_rounded_rect(tl_bar_x, tl_bar_y, tl_bar_w, tl_bar_h, 10, tl_glass_tint, );
-    // Rim light: 1 px inner highlight at text_primary × 0.08 α for glass depth.
-    let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
-    buf.fill_rounded_rect(tl_bar_x + 1, tl_bar_y + 1, tl_bar_w.saturating_sub(2), tl_bar_h.saturating_sub(2), 9, rim_c);
+    let tl_bar_y = tl_top + 14;
+    let tl_bar_h: u32 = 10; // one flat track — no rim overlay, no labels inside
+    // Single flat track: the border token reads as a quiet groove on the card.
+    buf.fill_rounded_rect(tl_bar_x, tl_bar_y, tl_bar_w, tl_bar_h, 5, tl_track);
     let tl_stages: [(&str, u64); 4] = [("Dim", ladder[0]), ("Blank", ladder[1]), ("Lock", ladder[2]), ("Suspend", ladder[3])];
     // BL9567 (astra56/power-never-timeline-semantics): compute max only
     // from finite (non-zero) durations so Never stages don't fabricate
     // time positions. Stages with secs == 0 are omitted from the
     // timeline markers and listed in a "Not scheduled" line beneath.
     let tl_max = ladder.iter().copied().filter(|&s| s > 0).max().unwrap_or(0);
-    // BL9362 (astra48/settings-power-timeline): annotation labels staggered
-    // above/below timeline with 8 px vertical offset; use text_secondary_on_glass
-    // token for ≥ 4.5:1 contrast per card-glass.md §4.1; label background pill
-    // uses card tint + 0.04 α boost so text remains legible over bright areas.
-    let card_tint_a: f32 = if theme.dark { 0.30 } else { 0.38 };
-    let card_tint_rgb: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
-    let base = theme.token("bg").unwrap_or(theme.bg);
-    let pill_alpha = (card_tint_a + 0.04).min(1.0);
-    let pill_colour = [
-        ((base[0] as f32 * (1.0 - pill_alpha)) + (card_tint_rgb[0] as f32 * pill_alpha)).round() as u8,
-        ((base[1] as f32 * (1.0 - pill_alpha)) + (card_tint_rgb[1] as f32 * pill_alpha)).round() as u8,
-        ((base[2] as f32 * (1.0 - pill_alpha)) + (card_tint_rgb[2] as f32 * pill_alpha)).round() as u8,
-    ];
+    // BL9362 (astra48/settings-power-timeline): the label ink stays the on-glass
+    // secondary token for ≥ 4.5:1 contrast; BL5302 loop #73 removed the staggered
+    // background pills — labels sit on one line beneath the track instead.
     let label_ink = theme.token("text_secondary_on_glass")
         .or_else(|| theme.token("text_secondary"))
         .unwrap_or(if theme.dark { [200, 204, 212] } else { [50, 54, 62] });
-    let stagger_offset: i32 = 8;
     // BL9567: track which stages are disabled (Never) for the summary line.
     let mut not_scheduled: Vec<&str> = Vec::new();
     let mut finite_idx: usize = 0;
@@ -6576,26 +6714,15 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         }
         let frac = if tl_max > 0 { *secs as f32 / tl_max as f32 } else { 0.0 };
         let mx = tl_bar_x + (frac * tl_bar_w as f32).round() as i32;
-        // Stage marker: accent-filled circle on the glass bar.
-        buf.fill_circle(mx, tl_bar_y + tl_bar_h as i32 / 2, 5, tl_accent);
-        // BL9362: label rendered outside the bar, staggered above (even) or
-        // below (odd) with 8 px offset. Background pill provides contrast.
-        // BL9567: use finite_idx for stagger so only drawn markers alternate.
+        // Stage marker: a small accent dot on the track.
+        buf.fill_circle(mx, tl_bar_y + tl_bar_h as i32 / 2, 4, tl_accent);
+        // BL5302 loop #73: one label line under the track; finite_idx keeps the
+        // drawn (finite) stages ordered so only markers get a label.
         let lbl = hits::rounded_idle_label(*secs).to_string();
         let lw = font.measure(&lbl) as i32;
-        let lh = font.line_height().ceil() as i32;
-        let lx = (mx - lw / 2 - 4).clamp(tl_bar_x, tl_bar_x + tl_bar_w as i32 - lw - 8);
-        let pill_w = (lw + 8) as u32;
-        let pill_h = (lh + 4) as u32;
-        let above = finite_idx % 2 == 0;
-        let pill_y = if above {
-            tl_bar_y - pill_h as i32 - stagger_offset + 2
-        } else {
-            tl_bar_y + tl_bar_h as i32 + stagger_offset - 2
-        };
-        buf.fill_rounded_rect(lx, pill_y, pill_w, pill_h, 4, pill_colour);
-        let ly = pill_y + (pill_h as i32 - lh) / 2;
-        draw_text(buf, font, lx + 4, ly, &lbl, label_ink);
+        let lx = (mx - lw / 2).clamp(tl_bar_x, tl_bar_x + tl_bar_w as i32 - lw);
+        let ly = tl_bar_y + tl_bar_h as i32 + 6;
+        draw_text(buf, font, lx, ly, &lbl, label_ink);
         finite_idx += 1;
     }
     // BL9567: "Not scheduled" summary line beneath the timeline for any
@@ -6605,7 +6732,7 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     if !not_scheduled.is_empty() {
         let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
         let ns_text = format!("Not scheduled: {}", not_scheduled.join(", "));
-        let ns_y = tl_bar_y + tl_bar_h as i32 + stagger_offset + 14;
+        let ns_y = tl_bar_y + tl_bar_h as i32 + 6 + 18 + 2;
         draw_text(buf, font, tl_bar_x, ns_y, &ns_text, muted);
     }
     let timeline_h = section_h() + tl_card_h as i32 + ns_line_h;
@@ -6618,7 +6745,7 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         let chart_y = power_card_bottom + 12;
         draw_section_header(buf, font, x, chart_y, "Charge History", theme);
         let chart_top = chart_y + section_h();
-        draw_card(buf, theme, x, chart_top, card_w, chart_h as u32);
+        draw_card_with_depth(buf, theme, x, chart_top, card_w, chart_h as u32);
         // Axes: bottom = 0%, top = 100%. Plot area inset 8 px each side.
         let plot_x = x + 8;
         let plot_w = card_w.saturating_sub(16).max(1) as i32;
@@ -6660,7 +6787,7 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     let sr_y = power_card_bottom + 12 + if has_battery && !samples.is_empty() { section_h() + 80 + 12 } else { 0 };
     // BL1700: with a one-line description of what it does
     let sr_h = ROOMY_ROW_HEIGHT + 20;
-    draw_card(buf, theme, x, sr_y, card_w, sr_h);
+    draw_card_with_depth(buf, theme, x, sr_y, card_w, sr_h);
     draw_text(buf, font, x + 12, sr_y + 8, "Restore session", theme.fg);
     let describe = fit_row_text(font, "Reopen the apps you had open when you last signed out", card_w.saturating_sub(96));
     draw_text(buf, font, x + 12, sr_y + 8 + 18, &describe, theme.token("muted").unwrap_or([146, 156, 168]));
@@ -6682,7 +6809,12 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         ("Shut Down", "shutdown", crate::glyphs::Glyph::ShutDown),
     ];
     let card_h = tile_size + 16;
-    draw_card(buf, theme, x, ay + section_h(), card_w, card_h);
+    // BL5302 loop #73/#74: content extents reported to the host at the end of
+    // draw_power so the pane scrolls (the actions tiles clear the footer).
+    let actions_card_bottom = ay + section_h() + card_h as i32;
+    let mut low_bat_bottom = 0i32;
+    let mut bg_activity_bottom = 0i32;
+    draw_card_with_depth(buf, theme, x, ay + section_h(), card_w, card_h);
     for (i, (label, _icon_name, glyph)) in actions.iter().enumerate() {
         let tx = x + 12 + (i as u32 * (tile_w + tile_gap)) as i32;
         // the last tile takes the rounding, so the row ends exactly at the card's inner right edge
@@ -6752,7 +6884,8 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         let hy = ay + section_h() + card_h as i32 + SECTION_GAP;
         draw_section_header(buf, font, x, hy, "Low battery", theme);
         let sy = hy + section_h();
-        draw_card(buf, theme, x, sy, card_w, 2 * ROOMY_ROW_HEIGHT);
+        low_bat_bottom = sy + 2 * ROOMY_ROW_HEIGHT as i32;
+        draw_card_with_depth(buf, theme, x, sy, card_w, 2 * ROOMY_ROW_HEIGHT);
         let mut ry = sy;
         draw_card_row_height(buf, font, x, ry, card_w, "Use Power Saver when the battery is low", "", theme, true, ROOMY_ROW_HEIGHT);
         if active_profile.is_some() { // BL2564
@@ -6799,7 +6932,8 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
             };
             draw_section_header(buf, font, x, by, "Background Activity", theme);
             let sy = by + section_h();
-            draw_card(buf, theme, x, sy, card_w, n_rows * ROOMY_ROW_HEIGHT);
+            bg_activity_bottom = sy + n_rows as i32 * ROOMY_ROW_HEIGHT as i32;
+            draw_card_with_depth(buf, theme, x, sy, card_w, n_rows * ROOMY_ROW_HEIGHT);
             let mut ry = sy;
             for app in &shown {
                 let is_whitelisted = wl.contains(&app.filename);
@@ -6827,6 +6961,22 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         let (_, wh) = buf.size();
         let sep_y = wh as i32 - crate::panels::links_ui::FOOTER_H - 1;
         buf.fill_rect(x, sep_y, card_w, 1, blended);
+    }
+    // BL5302 (defect/26-settings-power, loops #73/#74): "Lower action tiles
+    // crowd the fixed footer, leaving their labels insufficiently exposed".
+    // draw_power never reported its content bottom, so the host had nothing
+    // to scroll and the last sections (Actions tiles, Low battery, Background
+    // Activity) were clipped by the footer clearance with no way to reach
+    // them. The pane's full extent is now reported (raw_content_bottom feeds
+    // max_scroll), so the content scrolls and every card keeps its labels.
+    if actions_card_bottom > 0 {
+        note_bottom(actions_card_bottom);
+    }
+    if low_bat_bottom > 0 {
+        note_bottom(low_bat_bottom);
+    }
+    if bg_activity_bottom > 0 {
+        note_bottom(bg_activity_bottom);
     }
 }
 
@@ -12449,14 +12599,20 @@ mod card_tests {
     // BL159: Mouse & Touchpad pane render tests
     // ---------------------------------------------------------------------------
 
-    /// Navigate state to the Mouse & Touchpad panel by simulating KEY_DOWN presses.
-    fn navigate_to_mouse_touchpad(state: &mut crate::state::SettingsState) {
-        // Panel order: Display(0), Network(1), Bluetooth(2), Sound(3), Power(4),
-        // Users(5), Wallpaper(6), Keyboard(7), Appearance(8), MouseTouchpad(9).
-        for _ in 0..9 {
+    /// Press Down until the pane called `label` is the active one.
+    fn walk_to(state: &mut crate::state::SettingsState, label: &str) {
+        for _ in 0..state.panel_labels().len() {
+            if state.panel_labels()[state.active_panel_index()] == label {
+                return;
+            }
             state.handle_key(0x50); // KEY_DOWN
         }
-        assert_eq!(state.panel_labels()[state.active_panel_index()], "Mouse & Touchpad");
+        panic!("Down does not reach {label}");
+    }
+
+    /// Navigate state to the Mouse & Touchpad panel by simulating KEY_DOWN presses.
+    fn navigate_to_mouse_touchpad(state: &mut crate::state::SettingsState) {
+        walk_to(state, "Mouse & Touchpad");
     }
 
     #[test]
@@ -12872,13 +13028,8 @@ mod card_tests {
         let bg = theme.token("bg").unwrap_or(theme.bg);
         buf.clear(bg);
 
-        // Keyboard is index 7: Display(0), Network(1), Bluetooth(2), Sound(3),
-        // Power(4), Users(5), Wallpaper(6), Keyboard(7).
         let mut state = SettingsState::new();
-        for _ in 0..7 {
-            state.handle_key(0x50);
-        }
-        assert_eq!(state.panel_labels()[state.active_panel_index()], "Keyboard");
+        walk_to(&mut state, "Keyboard");
         state.draw_active_panel(&mut buf, &theme, &mut font, 220, 20, 700);
 
         let pixels = buf.pixels();
@@ -12949,10 +13100,7 @@ mod card_tests {
         buf.clear(bg);
 
         let mut state = SettingsState::new();
-        for _ in 0..7 {
-            state.handle_key(0x50); // navigate to Keyboard panel
-        }
-        assert_eq!(state.panel_labels()[state.active_panel_index()], "Keyboard");
+        walk_to(&mut state, "Keyboard");
         state.draw_active_panel(&mut buf, &theme, &mut font, 220, 20, 700);
 
         // Collect all rendered glyph positions to build a set of visible characters.
@@ -13560,12 +13708,8 @@ mod card_tests {
         let bg = theme.token("bg").unwrap_or(theme.bg);
         buf.clear(bg);
 
-        // Navigate to Privacy & Security (index 10).
         let mut state = crate::state::SettingsState::new();
-        for _ in 0..10 {
-            state.handle_key(0x50);
-        }
-        assert_eq!(state.panel_labels()[state.active_panel_index()], "Privacy & Security");
+        walk_to(&mut state, "Privacy & Security");
         state.draw_active_panel(&mut buf, &theme, &mut font, 220, 20, 700);
 
         // The rendered panel must contain the "Automatic security updates" label.
@@ -16943,6 +17087,8 @@ mod bl1697_tests;
 
 #[cfg(test)]
 mod bl1127_tests;
+#[cfg(test)]
+mod bl9941_tests;
 
 #[cfg(test)]
 mod bl1251_tests;
@@ -20972,6 +21118,8 @@ mod bl9748_bottom_clipping_tests;
 #[cfg(test)]
 mod bl9750_network_affordances_tests;
 #[cfg(test)]
+mod bl9945_tests;
+#[cfg(test)]
 mod bl5609_network_clarity_tests;
 #[cfg(test)]
 
@@ -21002,6 +21150,189 @@ fn ").map(|i| draw_start + i).unwrap_or(src.len());
         let body = &src[draw_start..draw_end];
         assert!(body.contains("Active on this machine"),
             "BL5302 loop #59: the Active pill/hardware line must be inside draw_power (shipped path)");
+    }
+}
+
+/// BL5302 (defect/26-settings-power, loop #73): the review found (a) "pale cards
+/// over an opaque foundation lack the reference's consistent glass depth",
+/// (b) "the timeline is visually heavy", (c) "Balanced nevertheless accumulates a
+/// radio indicator, selected treatment and Active badge" (three signals of one
+/// state). The fixes: every card in the pane goes through `draw_card_with_depth`
+/// (uniform rim + soft top inner highlight), the timeline is one flat 10 px track
+/// with a single label line and no staggered background pills, and the selected
+/// profile keeps exactly two marks — the group's accent radio ring + dot and the
+/// Active pill — with BL5525's extra card rim and white-check disk removed.
+#[cfg(test)]
+mod bl5302_loop73_tests {
+    /// Helper: the draw_power body (source wiring on the shipped path).
+    fn draw_power_src() -> String {
+        let src = include_str!("mod.rs");
+        let draw_start = src.find("fn draw_power(").expect("draw_power must exist");
+        let rest = &src[draw_start..];
+        let end = rest.find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        src[draw_start..end].to_string()
+    }
+
+    /// (a) every legacy-pane card in draw_power is drawn with the depth pass.
+    #[test]
+    fn bl5302_loop73_every_power_card_has_glass_depth() {
+        let body = draw_power_src();
+        let depth = body.matches("draw_card_with_depth(").count();
+        let plain = body.matches(" draw_card(").count() + body.matches("(draw_card(").count();
+        assert!(depth >= 10,
+            "BL5302 loop #73: expected every legacy power card to use the depth pass (found {depth})");
+        assert_eq!(plain, 0,
+            "BL5302 loop #73: draw_power must not call bare draw_card (found {plain}) — every card needs the rim + top highlight");
+        // the helper itself: skip depth when draw_card skipped the card
+        let src = include_str!("mod.rs");
+        assert!(src.contains("fn draw_card_with_depth("),
+            "BL5302 loop #73: draw_card_with_depth helper must exist");
+        assert!(src.contains("sankasi_toolkit::glass::uniform_rim(buf, x, y, w, h, 12, [255, 255, 255], card_rim_a)"),
+            "BL5302 loop #73: the depth pass must apply the uniform luminous rim");
+    }
+
+    /// (b) the timeline is a single flat track: no frosted double-fill bar, no
+    /// staggered background pills; markers are small dots and labels one line.
+    #[test]
+    fn bl5302_loop73_timeline_is_light_not_heavy() {
+        let body = draw_power_src();
+        assert!(body.contains("let tl_bar_h: u32 = 10;"),
+            "BL5302 loop #73: the timeline track must be the flat 10 px track");
+        assert!(!body.contains("let tl_bar_h: u32 = 20;"),
+            "BL5302 loop #73: the 20 px double-filled glass bar is gone");
+        assert!(!body.contains("pill_colour"),
+            "BL5302 loop #73: the staggered background pills are gone");
+        assert!(!body.contains("stagger_offset"),
+            "BL5302 loop #73: staggered above/below labels are gone");
+        // labels sit under the track in the on-glass secondary ink
+        assert!(body.contains("let ly = tl_bar_y + tl_bar_h as i32 + 6;"),
+            "BL5302 loop #73: the stage labels render on one line beneath the track");
+        // the loop-59 per-step rule survives the rework
+        assert!(body.contains("the times are per step, not a total"),
+            "BL5302 loop #73: the per-step rule must survive the lighter timeline");
+    }
+
+    /// (c) the selected profile shows exactly two marks: the accent ring + dot
+    /// radio and the Active pill. BL5525's third signals (extra card rim,
+    /// white disk with dark check) are removed.
+    #[test]
+    fn bl5302_loop73_selected_profile_has_two_marks_not_three() {
+        let body = draw_power_src();
+        assert!(!body.contains("draw_rounded_ring_rect_a(buf, x as f32 + 0.5"),
+            "BL5302 loop #73: BL5525's extra selected-card rim must be removed");
+        assert!(!body.contains("sankasi_toolkit::controls::aa_circle(buf, rcx as f32, rcy as f32, r, [255, 255, 255])"),
+            "BL5302 loop #73: BL5525's solid white radio disk must be removed");
+        assert!(body.contains("buf.fill_circle(rcx, rcy, 4, accent);"),
+            "BL5302 loop #73: the selected radio is the accent ring + inner dot");
+        assert!(body.contains("Active"),
+            "BL5302 loop #73: the Active pill remains as the second mark");
+    }
+
+    /// Pixel-level check of the depth pass on a real Renderer: a card drawn with
+    /// `draw_card_with_depth` carries a brighter top edge (inner highlight) and a
+    /// visible rim than the same card drawn bare.
+    #[test]
+    fn bl5302_loop73_depth_pass_is_visible_in_pixels() {
+        use super::{draw_card, draw_card_with_depth};
+        use sankasi_toolkit::render::{pack, Renderer};
+        use sankasi_ui::theme::Theme;
+        let theme = Theme::dark();
+        let bare = {
+            let mut buf = Renderer::new(400, 200);
+            buf.clear(theme.bg);
+            draw_card(&mut buf, &theme, 20, 20, 360, 60);
+            buf.pixels().to_vec()
+        };
+        let deep = {
+            let mut buf = Renderer::new(400, 200);
+            buf.clear(theme.bg);
+            draw_card_with_depth(&mut buf, &theme, 20, 20, 360, 60);
+            buf.pixels().to_vec()
+        };
+        let w = 400u32;
+        let top_row = |px: &[u32], row: u32| -> u64 {
+            let (a, b) = ((row * w + 30) as usize, (row * w + 370) as usize);
+            px[a..b].iter().map(|&p| (p & 0xff) as u64).sum()
+        };
+        // top inner highlight: the first rows inside the card are brighter
+        let top_bare = top_row(&bare, 22);
+        let top_deep = top_row(&deep, 22);
+        assert!(top_deep > top_bare,
+            "BL5302 loop #73: the depth card's top highlight must brighten pixels (bare {top_bare} vs depth {top_deep})");
+        // rim: pixels along the card's left edge differ from the bare card
+        let left_col = |px: &[u32]| -> u64 {
+            (24..80).map(|y| (px[(y as u32 * w + 20) as usize] & 0xff) as u64).sum()
+        };
+        assert_ne!(left_col(&bare), left_col(&deep),
+            "BL5302 loop #73: the uniform rim must change the card's edge pixels");
+        // and the pack() sanity: both buffers actually rendered
+        assert_ne!(bare, deep, "BL5302 loop #73: the depth pass must visibly change the card");
+        let _ = pack(theme.bg);
+    }
+
+    /// (d) the pane reports its full content extent so the host can scroll:
+    /// the Actions tiles (and the sections below) are no longer clipped
+    /// against the fixed footer with no way to reach them.
+    #[test]
+    fn bl5302_loop73_power_pane_reports_its_extent_so_content_can_scroll() {
+        let body = draw_power_src();
+        assert!(body.contains("let actions_card_bottom = ay + section_h() + card_h as i32;"),
+            "BL5302 loop #73: the Actions card extent must be computed");
+        assert!(body.contains("note_bottom(actions_card_bottom);"),
+            "BL5302 loop #73: draw_power must report the Actions card bottom to the host");
+        assert!(body.contains("low_bat_bottom = sy + 2 * ROOMY_ROW_HEIGHT as i32;")
+            && body.contains("note_bottom(low_bat_bottom);"),
+            "BL5302 loop #73: the Low battery section extent must be reported");
+        assert!(body.contains("bg_activity_bottom = sy + n_rows as i32 * ROOMY_ROW_HEIGHT as i32;")
+            && body.contains("note_bottom(bg_activity_bottom);"),
+            "BL5302 loop #73: the Background Activity section extent must be reported");
+        // behavioural: with a footer clearance active, drawing the pane into a
+        // short window records an extent BELOW the footer band (raw_content_bottom),
+        // so max_scroll can bring the last card above the band.
+        use super::{set_drawable_bottom, drawable_bottom, raw_content_bottom, reset_content_bottom, draw_power};
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_toolkit::text::FontCache;
+        use sankasi_ui::theme::Theme;
+        let theme = Theme::dark();
+        let prev = drawable_bottom();
+        reset_content_bottom();
+        set_drawable_bottom(300); // footer band top for a ~344 px pane
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(640, 344);
+        buf.clear(theme.bg);
+        buf.set_clip_y_max(None);
+        draw_power(&mut buf, &theme, &mut font, 8, 8, 624);
+        let raw = raw_content_bottom();
+        set_drawable_bottom(prev);
+        assert!(raw > 300,
+            "BL5302 loop #73: the pane's true extent ({raw}) must exceed the footer band (300) so the content can scroll clear of it");
+    }
+
+    /// The footer clearance behaviour is preserved: when the card falls below
+    /// DRAWABLE_BOTTOM, draw_card_with_depth leaves it exactly as bare draw_card.
+    #[test]
+    fn bl5302_loop73_depth_skipped_below_footer() {
+        use super::{drawable_bottom, set_drawable_bottom, draw_card, draw_card_with_depth};
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_ui::theme::Theme;
+        let theme = Theme::dark();
+        let prev = drawable_bottom();
+        set_drawable_bottom(20 + 10); // card top 20 + h 60 lies below the footer band
+        let bare = {
+            let mut buf = Renderer::new(400, 200);
+            buf.clear(theme.bg);
+            draw_card(&mut buf, &theme, 20, 20, 360, 60);
+            buf.pixels().to_vec()
+        };
+        let deep = {
+            let mut buf = Renderer::new(400, 200);
+            buf.clear(theme.bg);
+            draw_card_with_depth(&mut buf, &theme, 20, 20, 360, 60);
+            buf.pixels().to_vec()
+        };
+        set_drawable_bottom(prev);
+        assert_eq!(bare, deep,
+            "BL5302 loop #73: a card below the footer must render identically with or without the depth pass");
     }
 }
 

@@ -3,9 +3,10 @@
 //! the app icons), one bar button wide whatever the app. A click opens the glass app menu (BL2965), whose rows are the
 //! app's menus as submenus (File >, Edit >, View >, Window >, Help >) above its New Window / About / Quit block.
 //!
-//! The menus come from the app's own model (`sankasi-appmenu`, published by the Sankasi apps) with Edit, Window and Help
-//! added when it has none of its own, and for an app that publishes nothing (Chrome, Slack, Claude: Chromium on Wayland
-//! exports no global menu) a standard File, Edit, View, Window, Help. The items the bar adds act through the bar itself:
+//! The menus come from the app's own model (`sankasi-appmenu`, published by the Sankasi apps) or its real export over
+//! `com.canonical.dbusmenu` (BL9871) with Edit, Window and Help added when it has none of its own. BL9871 item 5 (owner
+//! 15 Dec: "what is the use of your own menus?"): an app that exports nothing shows ONLY its app-name menu — About, Hide,
+//! Quit — never fake File/Edit items that do nothing. The items the bar adds act through the bar itself:
 //! `sankasi:` commands (close, minimise, zoom, full screen, the app's windows, Help), and Edit's chords typed into the app
 //! by the compositor (`edit-key`, only right after the person's click). An app's own items go to the app as before.
 use sankasi_appmenu::{Group, Item, Model};
@@ -30,16 +31,6 @@ pub struct App<'a> {
     pub windows: &'a [(u64, String)],
 }
 
-fn file_group(app: &App) -> Group {
-    let mut items = Vec::new();
-    if app.can_launch {
-        items.push(item("New Window", "sankasi:new-window", Some("Ctrl+N"), true));
-        items.push(sep());
-    }
-    items.push(item("Close Window", "sankasi:close-window", Some("Ctrl+W"), !app.windows.is_empty()));
-    Group { title: "File".into(), items }
-}
-
 fn edit_group() -> Group {
     Group {
         title: "Edit".into(),
@@ -53,10 +44,6 @@ fn edit_group() -> Group {
             item("Select All", "sankasi:edit:select-all", Some("Ctrl+A"), true),
         ],
     }
-}
-
-fn view_group(app: &App) -> Group {
-    Group { title: "View".into(), items: vec![item("Enter Full Screen", "sankasi:fullscreen", Some("F11"), !app.windows.is_empty())] }
 }
 
 /// Window: Minimize, Zoom, then the app's windows (choosing one brings it forward).
@@ -77,15 +64,26 @@ fn help_group() -> Group {
     Group { title: "Help".into(), items: vec![item("Sankasi Help", "sankasi:help", None, true)] }
 }
 
-/// The focused app's menus: its own groups (Edit added after File, Window before Help, Help at the end, when it has
-/// none of its own), or with no model the standard File, Edit, View, Window, Help. Empty with no app.
+/// The app's windows as the Window menu of an app that exports its own menus (BL9871): before its Help, or at the end. Nothing else is
+/// added to them.
+pub fn with_windows(app: &App, mut own: Model) -> Model {
+    if !own.groups.is_empty() && !own.groups.iter().any(|g| g.title.eq_ignore_ascii_case("Window")) {
+        let at = own.groups.iter().position(|g| g.title.eq_ignore_ascii_case("Help")).unwrap_or(own.groups.len());
+        own.groups.insert(at, window_group(app));
+    }
+    own
+}
+
+/// The menus of an app that publishes a model: its own groups (Edit added after File, Window before Help, Help at the end, when it
+/// has none of its own). Empty with no app, and (BL9871 item 5) for an app that publishes nothing: its menu is then the app's name with
+/// About, Hide and Quit, never File or Edit items that do nothing.
 pub fn compose(app: &App, published: Option<&Model>) -> Model {
     if app.name.trim().is_empty() {
         return Model::default();
     }
     let mut groups = Vec::new();
     match published.filter(|m| !m.groups.is_empty()) {
-        None => groups.extend([file_group(app), edit_group(), view_group(app), window_group(app), help_group()]),
+        None => {}
         Some(m) => {
             let has = |t: &str| m.groups.iter().any(|g| g.title.eq_ignore_ascii_case(t));
             let mut own = m.groups.clone();
@@ -160,22 +158,24 @@ mod tests {
     }
 
     #[test]
-    fn bl9805_c_an_app_without_a_model_gets_the_standard_menus() {
+    fn bl9805_c_an_app_without_a_model_gets_only_its_app_name_menu() {
+        // BL9871 item 5 (design review 15 Dec): "what is the use of your own menus?": no File or Edit; the popup is the app's name, About, Hide, Quit
         let w = vec![(7u64, "Inbox".to_string())];
-        let m = compose(&App { name: "Slack", can_launch: true, windows: &w }, None);
-        assert_eq!(titles(&m), ["File", "Edit", "View", "Window", "Help"]);
-        let edit = &m.groups[1];
-        assert_eq!(edit.items.iter().filter(|i| !i.separator).map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"]);
-        assert!(edit.items.iter().filter(|i| !i.separator).all(|i| sys(&i.command).is_some_and(|s| matches!(s, Sys::Edit(_)))));
-        // the Window menu lists the app's windows
-        assert!(m.groups[3].items.iter().any(|i| i.label == "Inbox" && sys(&i.command) == Some(Sys::Window(7))));
-        // every item the bar adds is one it can carry out
-        for g in &m.groups {
-            for i in g.items.iter().filter(|i| !i.separator) {
-                assert!(sys(&i.command).is_some(), "{} > {}: {:?}", g.title, i.label, i.command);
-            }
-        }
-        assert!(compose(&App { name: "", can_launch: false, windows: &[] }, None).groups.is_empty(), "no app, no menus");
+        assert_eq!(compose(&App { name: "Slack", can_launch: true, windows: &w }, None), Model::default());
+        assert_eq!(crate::popover_data::app_menu_items(false), ["About", "Hide", "Quit"]);
+    }
+
+    /// BL9871: an app's exported menus stay as they are; the bar adds its windows before Help.
+    #[test]
+    fn bl9871_an_exported_menu_gains_only_the_window_list() {
+        let w = vec![(7u64, "Inbox".to_string())];
+        let app = App { name: "Claude", can_launch: true, windows: &w };
+        let g = |t: &str| Group { title: t.into(), items: vec![item("x", "dbusmenu:1", None, true)] };
+        let m = with_windows(&app, Model { groups: vec![g("File"), g("Go"), g("Help")] });
+        assert_eq!(titles(&m), ["File", "Go", "Window", "Help"]);
+        assert!(m.groups[2].items.iter().any(|i| i.label == "Inbox" && sys(&i.command) == Some(Sys::Window(7))));
+        assert_eq!(titles(&with_windows(&app, Model { groups: vec![g("Window")] })), ["Window"], "its own Window menu is not doubled");
+        assert_eq!(with_windows(&app, Model::default()), Model::default());
     }
 
     #[test]
@@ -246,6 +246,20 @@ impl crate::state::State {
             .collect()
     }
 
+    /// BL9871: the focused app's real menu, when it exports one, on the page the open menu is on.
+    fn dbus_menu(&self) -> Option<Model> {
+        let (_, entries) = self.dbus_menu_entry()?;
+        let at = self.app_menu_at.as_ref().map(|(id, steps)| (*id, steps.as_slice()));
+        Some(crate::appmenu_registrar::dbus_to_model(&entries, at)).filter(|m| !m.groups.is_empty())
+    }
+
+    /// BL9871: the exported menu of the focused app, and the window its rows click back to. None for an app with no window (a menu
+    /// outlives its window for a moment).
+    pub fn dbus_menu_entry(&self) -> Option<(u64, Vec<crate::sni::MenuEntry>)> {
+        let shown = self.windows.iter().any(|w| w.handle.is_some() && crate::bar::same_app(&w.app_id, &self.focused_app_id));
+        self.app_menu_reg.of_app(&self.focused_app_id).filter(|_| shown)
+    }
+
     /// The focused app's menus (`compose`): what the app menu shows as its submenus.
     pub fn menu_bar_model(&self) -> Model {
         if self.focused_app_id.trim().is_empty() && self.focused_app_name.trim().is_empty() {
@@ -253,8 +267,12 @@ impl crate::state::State {
         }
         let name = self.app_display_names.get(&self.focused_app_id).cloned().unwrap_or_else(|| self.focused_app_name.clone());
         let windows = self.menu_bar_windows();
-        let published = self.app_menu_published();
-        compose(&App { name: &name, can_launch: !self.focused_app_exec.is_empty(), windows: &windows }, published.as_ref())
+        let app = App { name: &name, can_launch: !self.focused_app_exec.is_empty(), windows: &windows };
+        // BL9871: the app's own exported menu wins over the published model; with neither the menu is the app's name alone
+        match self.dbus_menu() {
+            Some(m) => with_windows(&app, m),
+            None => compose(&app, self.app_menu_published().as_ref()),
+        }
     }
 
     /// The window of the focused app a window command acts on: its active one, else its first.
@@ -398,7 +416,7 @@ mod bl9856_tests {
         let src = include_str!("draw.rs");
         let f = &src[src.find("pub fn draw_popup(").unwrap()..];
         let f = &f[..f.find("\n}\n").unwrap()];
-        let full = f.find("fill_rounded_rect(&mut pixmap, sox, soy, pw, ph").expect("the popover shadow");
+        let full = f.find("popover_body_shadow(&mut pixmap, (pw, ph)").expect("the popover shadow");
         assert!(f[..full].contains("!app_menu_panels"), "no full-surface shadow behind the app menu's panels");
         let per_panel = f.find("fill_rounded_rect(&mut pixmap, px + sox, py + soy, pwid, phei").expect("a shadow per shown panel");
         assert!(f[..per_panel].contains("crate::app_menu::panels(l, state.app_menu_sub)"), "only the panels that are shown");

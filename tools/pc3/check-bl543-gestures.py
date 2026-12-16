@@ -3,14 +3,14 @@
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import signal
 import socket
 import subprocess
 import sys
-import time
 import tempfile
+import time
+from pathlib import Path
 
 ROW = "bl543-touch-gestures"
 HERE = Path(__file__).resolve().parent
@@ -132,7 +132,8 @@ def cleanup(desktop, original, restore_workspace, restore_input, process):
 def pad(mode):
     # Deliberately seat0 only when the coordinator owns the desktop input lock.
     # Closing this file descriptor removes the virtual device on every exit.
-    from evdev import UInput, AbsInfo, ecodes as e
+    from evdev import AbsInfo, UInput
+    from evdev import ecodes as e
     caps = {
         e.EV_KEY: [e.BTN_LEFT, e.BTN_TOUCH, e.BTN_TOOL_FINGER, e.BTN_TOOL_DOUBLETAP, e.BTN_TOOL_TRIPLETAP],
         e.EV_ABS: [(e.ABS_X, AbsInfo(0, 0, 4000, 0, 0, 40)),

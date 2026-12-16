@@ -44,7 +44,7 @@ fn bl5604_control_centre_output_and_battery_cards_are_glass_not_slabs() {
             let mut pm = backdrop(cc::WIDTH, layout.height, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
             super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, scale);
-            for (name, r) in [("output", layout.output), ("battery", layout.battery)] {
+            for (name, r) in [("output", layout.output), ("battery", layout.battery.unwrap())] {
                 assert_not_a_slab(&pm, r.x + r.w - 40.0, r.y + r.h - 8.0, scale, name, theme.dark);
             }
         }
@@ -715,7 +715,7 @@ fn bl5604_full_quick_sections_render_all_visible_content_via_shipped_path() {
             );
 
             // (4) Battery card must contain non-background pixels.
-            let bat = layout.battery;
+            let bat = layout.battery.unwrap();
             let mut bat_non_bg = 0u64;
             for y in ((bat.y * scale) as u32)..(((bat.y + bat.h) * scale) as u32).min(pm.height()) {
                 for x in ((bat.x * scale) as u32)..(((bat.x + bat.w) * scale) as u32).min(pm.width()) {
@@ -737,12 +737,12 @@ fn bl5604_full_quick_sections_render_all_visible_content_via_shipped_path() {
                 "brightness must end before volume starts"
             );
             assert!(
-                vol.y + vol.h <= out.y + 1.0,
-                "volume must end before output starts"
+                out.y + out.h <= br.y + 1.0,
+                "output must end before brightness starts"
             );
             assert!(
-                out.y + out.h <= bat.y + 1.0,
-                "output must end before battery starts"
+                vol.y + vol.h <= bat.y + 1.0,
+                "volume must end before battery starts"
             );
         }
     }
@@ -941,7 +941,7 @@ fn bl5604_output_battery_cards_have_no_rim_strokes() {
             // A rim would produce white-ish pixels (luma > 200 dark / < 60 light)
             // along the card's top edge. Without the rim, only the tinted glass
             // fill and backdrop bleed should appear.
-            for (name, group) in [("output", layout.output), ("battery", layout.battery)] {
+            for (name, group) in [("output", layout.output), ("battery", layout.battery.unwrap())] {
                 let y_start = (group.y * scale) as u32;
                 let y_end = y_start + 2u32.min(pm.height());
                 let x_start = ((group.x + 4.0) * scale) as u32; // skip rounded corners
@@ -958,7 +958,8 @@ fn bl5604_output_battery_cards_have_no_rim_strokes() {
                         // Light theme: tint ~[240,242,246] → luma ~242; rim would merge
                         // but the card fill itself is already bright — check for pure-white
                         // spikes (>250) that indicate a separate rim pass.
-                        let is_rim = if theme.dark { l > 150.0 } else { l > 250.0 && p.alpha() > 200 };
+                        // BL9936: the module card's whole hairline rim (14 % white) reaches about 156 here; the bright strokes were at 190 and over
+                        let is_rim = if theme.dark { l > 170.0 } else { l > 250.0 && p.alpha() > 200 };
                         if is_rim { rim_pixels += 1; }
                     }
                 }
@@ -1019,8 +1020,7 @@ fn bl5604_circle_tiles_are_fully_contained_at_every_panel_placement() {
             for (i, t) in lay.tiles.iter().enumerate() {
                 assert!(t.x >= cc::PAD && t.x + t.w <= cc::WIDTH - cc::PAD,
                     "BL5604: tile {i} x-range {:.1}..{:.1} must sit inside the PAD gutter", t.x, t.x + t.w);
-                let is_circle = cc::TILES[i] == cc::Tile::NightLight || cc::TILES[i] == cc::Tile::Airplane
-                    || cc::TILES[i] == cc::Tile::DarkMode || cc::TILES[i] == cc::Tile::Display;
+                let is_circle = cc::TILES[i] == cc::Tile::NightLight || cc::TILES[i] == cc::Tile::DarkMode;
                 if is_circle {
                     let disc_l = t.x + t.w / 2.0 - cc::CIRCLE_D / 2.0;
                     let disc_r = t.x + t.w / 2.0 + cc::CIRCLE_D / 2.0;

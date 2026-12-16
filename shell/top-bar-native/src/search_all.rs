@@ -854,16 +854,26 @@ pub fn build_rows_with_events(
     if !rows.iter().any(|r| r.item.is_some()) {
         let shown = query.trim();
         header(&mut rows, &format!("No results for \u{201C}{shown}\u{201D}"));
+        // BL5618 (defect/51-typing-launcher, loop #23: "Its primary action truncates while secondary copy occupies substantial width; the
+        // actual query should remain identifiable in the action. the fallback icon is a blank square"). Measured on the shipped search
+        // field (440 px: a 408 px row, 366 px of text after the glyph and its gap, 224 px for the label on the selected row):
+        //   - the label is the whole next step, the query in quotes at its end: "Search the App Store for \u{201C}…\u{201D}" (13 px body,
+        //     232 px for "typed-ok"); the row no longer carries a trailing second line ("Find an app to install") competing with it — the
+        //     row's caption slot is the description's, shared by every result — so the label owns the row's whole text width;
+        //   - the glyph is `store`, in the engine's icon table (an awning and a door): Action rows draw through the glyph table, and
+        //     `system-search-symbolic` is not in it, so the painter's fallback filled a flat square — the blank square the review saw.
+        let title = format!("Search the App Store for \u{201C}{shown}\u{201D}");
         rows.push(Row {
             kind: RowKind::Action,
-            title: format!("Search the App Store for \u{201C}{shown}\u{201D}"),
-            sub: "Find an app to install".into(),
+            title: title.clone(),
+            sub: String::new(),
             icon: STORE_SEARCH_ICON.into(),
             app_id: String::new(),
             item: Some(item),
             cmd: STORE_SEARCH_ACTION.into(),
             id: "action:store-search".into(),
-            matches: vec![],
+            // the row's own match ranges (the query, verbatim) so the query's characters carry the semibold emphasis
+            matches: match_ranges_relaxed(&title, &q),
             why: String::new(),
         });
     }
@@ -888,8 +898,9 @@ pub fn build_rows_with_events(
 
 /// BL9050: the action row a query with no results offers (the bar runs `sankasi-store --search <query>`).
 pub const STORE_SEARCH_ACTION: &str = "sankasi-action:store-search";
-/// BL9050: its glyph (the toolkit's symbolic search icon; the row falls back to a plain mark without it).
-pub const STORE_SEARCH_ICON: &str = "system-search-symbolic";
+/// BL9050: its glyph; BL5618 (loop #23): the engine icon table's `store` (an awning and a door) — a name the glyph table draws, where
+/// `system-search-symbolic` drew nothing and left the painter's flat fallback square.
+pub const STORE_SEARCH_ICON: &str = "store";
 
 /// BL9050: the command that opens the App Store on a search for `query` (quoted for the shell the launcher runs commands in).
 pub fn store_search_command(query: &str) -> String {
@@ -1736,3 +1747,46 @@ mod bl9831_tests {
         assert!(build_rows(&apps, "", &panes, &files, &[], 0).is_empty());
     }
 }
+
+/// BL5618 (defect/51-typing-launcher, P0) loop #23 (review 2026-12-15-1304, 51-typing-launcher.png 2/5): the recovery row a query with
+/// no results offers carries a glyph the engine can draw and a label that is the whole next step with the query at its end. (The shipped
+/// pixels: `draw::bl5618_loop23_tests`.)
+#[cfg(test)]
+mod bl5618_tests {
+    use super::*;
+
+    fn recovery(query: &str) -> Row {
+        let rows = build_rows(&[], query, &[], &[], &[], 0);
+        rows.iter().find(|r| r.id == "action:store-search").cloned().expect("the recovery row")
+    }
+
+    #[test]
+    fn bl5618_recovery_row_glyph_exists() {
+        let row = recovery("typed-ok");
+        assert_eq!(row.icon, STORE_SEARCH_ICON);
+        assert!(sankasi_ui::fx::icon_exists(&row.icon), "the recovery row's glyph {:?} must be in the icon table", row.icon);
+    }
+
+    #[test]
+    fn bl5618_recovery_label_is_the_whole_next_step_with_the_query() {
+        let row = recovery("typed-ok");
+        assert_eq!(row.title, "Search the App Store for \u{201C}typed-ok\u{201D}");
+        assert!(row.sub.is_empty(), "no trailing second line to compete with the label");
+        assert!(!row.title.contains('\u{2026}'));
+        // any query: the label ends with it, verbatim in quotes
+        let row = recovery("qqxzz");
+        assert!(row.title.ends_with("for \u{201C}qqxzz\u{201D}"), "{}", row.title);
+    }
+
+    #[test]
+    fn bl5618_recovery_row_marks_the_query_in_the_label() {
+        // the shipped matchers work on the lower-cased query, as build_rows_with_events passes it
+        let row = recovery("typed-ok".to_lowercase().as_str());
+        // the matchers report char positions (the painter shapes by chars)
+        let (s, e) = row.matches.first().copied().expect("the query's range in the label");
+        let chars: Vec<char> = row.title.chars().collect();
+        assert_eq!(chars[s..e].iter().collect::<String>(), "typed-ok");
+        assert_eq!(row.matches.len(), 1, "{:?}", row.matches);
+    }
+}
+

@@ -339,7 +339,7 @@ def read_hits(vm):
     vm.buf += ""
     vm.send("echo HITS_BEGIN; cat /tmp/installer-hits.json; echo HITS_END_$((6*7))\n")
     vm.expect(r"HITS_END_42", 15)
-    ms = re.findall(r"HITS_BEGIN\r?\n(\{.*?\})\r?\n", vm.buf, re.S)
+    ms = re.findall(r"HITS_BEGIN\r?\n(\{.*?\})\r?\n", vm.buf, re.DOTALL)
     if not ms:
         return None
     try:

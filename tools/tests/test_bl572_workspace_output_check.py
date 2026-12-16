@@ -1,10 +1,10 @@
 import importlib.util
 import json
-from pathlib import Path
 import socket
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("workspace_check", Path(__file__).resolve().parents[1] / "pc3/bl572-workspace-output-check.py")
 check = importlib.util.module_from_spec(spec)

@@ -8,16 +8,16 @@ is unchanged. All files and the only writable disk live in a new output folder.
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 from PIL import Image, ImageChops
-from qemu_drive import Vm, SCREEN
+from qemu_drive import SCREEN, Vm
 
 MODEL = "BL446-Review"
 SIZE = 16 << 30
@@ -30,7 +30,7 @@ def guest_json(vm, command):
             + "; printf '\\n%s\\n' " + shlex.quote(end) + "\n")
     if not vm.expect(r"(?m)^" + end + r"\r?$", 30):
         raise RuntimeError("guest did not answer " + command[:60])
-    matches = re.findall(r"\r?\n" + start + r"\r?\n(.*?)\r?\n" + end, vm.buf, re.S)
+    matches = re.findall(r"\r?\n" + start + r"\r?\n(.*?)\r?\n" + end, vm.buf, re.DOTALL)
     if not matches:
         raise RuntimeError("missing framed guest report")
     return json.loads(matches[-1].strip())

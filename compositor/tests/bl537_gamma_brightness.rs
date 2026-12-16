@@ -59,7 +59,7 @@ fn bl537_brightness_osd_stores_level() {
     // on-screen display bar shown when brightness keys are pressed.
     let osd = BrightnessOsd {
         at: std::time::Instant::now(),
-        brightness: 75,
+        brightness: 75, keyboard: false,
         drawn: false,
     };
     assert_eq!(osd.brightness, 75, "BL537: BrightnessOsd must store brightness level");
@@ -72,7 +72,7 @@ fn bl537_brightness_osd_text_returns_percentage() {
     // while the OSD is visible (within SHOWN_MS of creation).
     let osd = BrightnessOsd {
         at: std::time::Instant::now(),
-        brightness: 50,
+        brightness: 50, keyboard: false,
         drawn: true,
     };
     let text = osd.text().expect("BL537: text() must return Some when not expired");

@@ -12,8 +12,6 @@ pub const BADGE_FADE_MS: f32 = 120.0;
 pub const NIGHT_FADE_MS: f32 = 200.0;
 /// look-and-feel section 9: the instant token.
 pub const AIRPLANE_FADE_MS: f32 = 80.0;
-pub const BADGE_MIN_W: f32 = 18.0;
-pub const BADGE_H: f32 = 18.0;
 pub const NIGHT_COOL: Rgb = [0x93, 0xC5, 0xFD];
 pub const NIGHT_WARM: Rgb = [0xF5, 0x9E, 0x0B];
 /// The Night Light range the compositor accepts (Kelvin): 6500 is neutral (cool tint), 1000 the warmest.
@@ -35,11 +33,6 @@ pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 /// What the badge says: the count, "99+" from a hundred.
 pub fn badge_label(n: u32) -> String {
     if n > 99 { "99+".into() } else { n.to_string() }
-}
-
-/// The badge's width for a label `text_w` wide: 5 px of padding either side, never narrower than 18 px.
-pub fn badge_width(text_w: f32) -> f32 {
-    (text_w + 10.0).max(BADGE_MIN_W)
 }
 
 pub fn ease_out(t: f32) -> f32 {
@@ -174,8 +167,6 @@ mod tests {
         assert_eq!(badge_label(1), "1");
         assert_eq!(badge_label(99), "99");
         assert_eq!(badge_label(100), "99+");
-        assert_eq!(badge_width(6.0), 18.0, "min-width 18");
-        assert_eq!(badge_width(20.0), 30.0);
     }
 
     #[test]

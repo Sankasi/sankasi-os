@@ -17,9 +17,9 @@ import argparse
 import os
 import re
 import shutil
-import tempfile
 import subprocess
 import sys
+import tempfile
 
 BUDGET_BYTES = 5 * 1024 * 1024
 # symbols of the host module: `sankasi_settings::host::...` in demangled form, legacy-mangled `_ZN15sankasi_settings4host`

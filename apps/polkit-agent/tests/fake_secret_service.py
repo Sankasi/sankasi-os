@@ -8,9 +8,12 @@ UnlockWithMasterPassword/ChangeWithMasterPassword/CreateWithMasterPassword (a wr
 collection's Locked property. State in STATE_DIR: password (the collection's), locked ("1"/"0"), nocollection (exists: no collection),
 log (one line per call: what and with which passwords, for the test to read).
 """
-import os, sys
-import dbus, dbus.service
+import os
+import sys
+
+import dbus
 import dbus.mainloop.glib
+import dbus.service
 from gi.repository import GLib
 
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)

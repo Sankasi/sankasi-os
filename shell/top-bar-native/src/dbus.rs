@@ -732,6 +732,13 @@ pub fn volume_reread_due(changed: bool, monitor: bool, last: Option<(std::time::
         }
 }
 
+/// BL9946: what the bar tells the compositor when the default output's volume or mute is `now`: its level display shows a change made
+/// anywhere (a slider, `wpctl`, an app). `seen` is the last one; the first reading is not a change.
+pub fn level_message(seen: &mut Option<(u8, bool)>, now: (u8, bool)) -> Option<String> {
+    let before = seen.replace(now);
+    (before.is_some() && before != Some(now)).then(|| format!("level volume {} {}\n", now.0, if now.1 { "muted" } else { "on" }))
+}
+
 /// The default sink's volume and mute as the bar shows them, read now (None without wpctl / PipeWire).
 pub fn current_volume() -> Option<(u8, bool)> {
     read_wpctl_volume()

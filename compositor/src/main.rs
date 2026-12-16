@@ -45,6 +45,7 @@ mod a11y_display;
 mod a11y_protocol;
 mod accessibility;
 mod autostart;
+mod appmenu_env;
 mod user_dirs;
 mod session_restore;
 mod zoom;
@@ -117,6 +118,7 @@ mod object_bridge;
 mod occlusion;
 mod bar_watchdog;
 mod airplane_key;
+mod level_osd;
 mod or10;
 mod touch_gesture;
 mod frame_rates;
@@ -235,6 +237,9 @@ fn deferred_startup(theme_variant: &str) {
     // the login sound: the first frame is up, the desktop is there (honours the sound-effects setting)
     sounds::login();
     theme::sync_gtk_qt_theme(theme_variant);
+    // BL9871 item 4: GTK3 apps export their real menus to the bar's registrar through the appmenu GTK module
+    appmenu_env::ship();
+    tracing::info!("{}", appmenu_env::qt_appmenu_note());
     let user_dirs_created = user_dirs::ensure_xdg_user_dirs();
     if user_dirs_created > 0 {
         tracing::info!("BL491: created {} XDG user directories on first login", user_dirs_created);
@@ -958,6 +963,7 @@ fn run_compositor() -> Result<()> {
             })
             .expect("BL436: failed to spawn brightness thread");
         state.brightness_tx = Some(btx);
+        level_osd::watch_backlight(std::path::PathBuf::from("/sys/class/backlight"));
     }
 
     // BL685: the polkit authentication agent is its own process (apps/polkit-agent, started by
@@ -2353,6 +2359,7 @@ fn run_compositor() -> Result<()> {
 
         // TB8: show-desktop toggle requested via the launch socket (bar's ShowDesktop button).
         // Consumed on the next main-loop tick so the bar doesn't need direct compositor access.
+        level_osd::apply(&mut state);
         if launch_socket::apply_show_desktop_request(&mut state) {
             info!("main: show-desktop toggled via launch socket");
         }
@@ -2466,6 +2473,15 @@ fn run_compositor() -> Result<()> {
                         );
                     }
                 }
+            }
+        }
+        // BL9940: Force Quit from an app icon's menu
+        for (app_id, asked) in std::mem::take(&mut *launch_socket::PENDING_FORCE_QUIT.lock().unwrap()) {
+            if launch_socket::force_quit_due(asked, state.last_physical_press) {
+                let pids = wayland_socket.force_quit_app(&state, &app_id);
+                info!(app_id, ?pids, "BL9940: force quit");
+            } else {
+                tracing::warn!(app_id, "BL9940: force quit dropped (no person behind it)");
             }
         }
         // BL373: workspace switch requested via launch socket (hub menu).
@@ -3756,6 +3772,8 @@ fn run_compositor() -> Result<()> {
             // the workspace pill is on the screen, and must be taken off it: the loop sleeps only until it is due (below)
             || state.workspace_osd.is_some_and(|o| !o.drawn)
             || state.hud_osd.as_ref().is_some_and(|o| !o.drawn)
+            || state.volume_osd.as_ref().is_some_and(|o| !o.drawn)
+            || state.brightness_osd.as_ref().is_some_and(|o| !o.drawn)
             // BL9107: a finger resting still sends nothing; the loop stays awake until its long-press is decided (the touch's
             // press timer fires at 500 ms or the finger lifts), so the frame loop's touch_gesture::tick can open the menu
             || state.touch_down_at.is_some()
@@ -3825,6 +3843,7 @@ fn run_compositor() -> Result<()> {
                 idle_wait_ms.min(o.remaining_ms() as i32 + 5)
             });
             let wait_ms = state.hud_osd.as_ref().map_or(wait_ms, |o| wait_ms.min(o.remaining_ms() as i32 + 5));
+            let wait_ms = state.level_osd_wake_in().map_or(wait_ms, |ms| wait_ms.min(ms as i32 + 5));
             // BL2986: the live region of a toast goes when its time is up, and the next waiting one comes: wake for it
             let wait_ms = crate::live_regions::tick().map_or(wait_ms, |ms| wait_ms.min(ms as i32 + 5));
             let wait_ms = backend_handle.hotplug_wake_in().map_or(wait_ms, |d| wait_ms.min(d.as_millis() as i32 + 1));

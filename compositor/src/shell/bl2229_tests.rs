@@ -91,6 +91,26 @@ fn spec_drop_interval(spec: &[(f64, f64, f64)], bg: u8, tint: u8, (px, py): (u32
     bg as i32 - (bg as f64 * (1.0 - a8 + a8 * tint as f64 / 255.0)).round() as i32
 }
 
+/// BL9946: the same for a capsule, row by row: half a disc of 24 px is no half plane to a 16 px sigma, so `spec_drop` is about a third too
+/// dark beside its ends.
+fn spec_drop_capsule(spec: &[(f64, f64, f64)], bg: u8, tint: u8, (px, py): (u32, u32), (x, y, w, h): (f64, f64, f64, f64)) -> i32 {
+    let r = h / 2.0;
+    let (px, py) = (px as f64 + 0.5 - x, py as f64 + 0.5 - y);
+    let mut keep = 1.0;
+    for &(oy, blur, a) in spec {
+        let cdf = |v: f64| 1.0 - 0.5 * erfc(v / (std::f64::consts::SQRT_2 * blur / 2.0));
+        let cover: f64 = (0..h as u32)
+            .map(|j| {
+                let j = j as f64;
+                let inset = r - (r * r - (r - j - 0.5).powi(2)).max(0.0).sqrt();
+                (cdf(px - inset) - cdf(px - (w - inset))) * (cdf(py - oy - j) - cdf(py - oy - j - 1.0))
+            })
+            .sum();
+        keep *= 1.0 - a * cover;
+    }
+    bg as i32 - (bg as f64 * keep + tint as f64 * (1.0 - keep)).round() as i32
+}
+
 fn drop_at(f: &[u8], x: u32, y: u32) -> i32 {
     PLATE as i32 - chan(f, x, y) as i32
 }
@@ -160,12 +180,11 @@ fn bl2232_the_osd_pill_draws_e3_around_its_capsule_with_no_inner_edge_line() {
     s.display_modes.reduced_transparency = false;
     let tint = SsdLook::for_state(&s).shadow_tint;
     let mut px = [PLATE, PLATE, PLATE, 255].repeat((w * h) as usize);
-    osd::draw_level_pill(&mut px, w, h, 1, &s, osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)), 0.5, "50%", 1.0);
-    let (x, y, pw, ph) = osd::pill_rect(w, 1);
+    osd::draw_level_pill(&mut px, w, h, 1, &s, osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)), 0.5, 1.0);
+    let (x, y, pw, ph) = osd::pill_rect(w, h, 1);
     let rect = (x as f64, y as f64, pw as f64, ph as f64);
-    let radius = ph as f64 / 2.0;
     let check = |name: &str, (sx, sy): (u32, u32)| {
-        let want = spec_drop(&SPEC_E3, PLATE, tint[0], (sx, sy), rect, radius, 1.0);
+        let want = spec_drop_capsule(&SPEC_E3, PLATE, tint[0], (sx, sy), rect);
         let got = PLATE as i32 - chan(&px, sx, sy) as i32;
         assert!((got - want).abs() <= 3, "{name} ({sx},{sy}): the spec darkens by {want}, the pill by {got}");
     };
@@ -180,8 +199,10 @@ fn bl2232_the_osd_pill_draws_e3_around_its_capsule_with_no_inner_edge_line() {
     check("bounding-box corner below-left", (x - 2, y + ph + 1));
     // no inner edge line: just inside the capsule the fill is the tint over the backdrop, with no ring differing from the pixels inside it
     let inside = |dx: u32| chan(&px, mid_x, y + dx);
-    assert_eq!(inside(1), inside(3), "no inner edge line along the top: row 1 equals row 3");
-    assert_eq!(chan(&px, x + radius as u32, mid_y), chan(&px, x + radius as u32 + 2, mid_y), "nor along the left end");
+    // (BL9946: the material has grain, at most 0.020 of 255 either way)
+    let same = |a: u8, b: u8| a.abs_diff(b) <= 10;
+    assert!(same(inside(1), inside(3)), "no inner edge line along the top: row 1 {} equals row 3 {}", inside(1), inside(3));
+    assert!(same(chan(&px, x + 3, mid_y), chan(&px, x + 8, mid_y)), "nor along the left end");
 }
 
 /// BL2231: the shadow follows the panel's rounded corner: a 20 logical px cutout for the launcher (xl) and 10 for popovers and menus (md),

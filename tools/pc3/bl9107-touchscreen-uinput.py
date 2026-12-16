@@ -12,7 +12,8 @@ Coordinates are screen pixels; the device spans --w x --h (default 1920x1080) so
 import sys
 import time
 
-from evdev import AbsInfo, UInput, ecodes as e
+from evdev import AbsInfo, UInput
+from evdev import ecodes as e
 
 
 def main(argv):

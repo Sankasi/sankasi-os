@@ -118,6 +118,14 @@ vocabulary = "vocab/startup.toml"
 symbol = "play"
 colour = "accent"
 
+# BL9940: the apps kept in the top bar
+[[pane]]
+id = "desktop-dock"
+roam = ["preference"]
+vocabulary = "vocab/desktop-dock.toml"
+symbol = "desktop"
+colour = "accent"
+
 [[pane]]
 id = "printers"
 roam = ["machine-fact"]

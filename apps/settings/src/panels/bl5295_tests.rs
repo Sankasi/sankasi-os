@@ -89,11 +89,14 @@ fn bl5295_card_has_rim_highlight_for_depth() {
 fn bl5295_workspace_on_own_line_below_title() {
     let src = include_str!("looks_like.rs");
     // Verify workspace is drawn at my + 2 + line_h + 2 (second line below title at my + 2).
-    assert!(src.contains("my + 2 + line_h + 2, &workspace, muted"),
+    // BL9941: the folded row's lines are fitted to the text column and drawn
+    // through draw_text_clipped, so the assertions name the fitted draws
+    // (&ws_fit / &title_fit) at the same y positions.
+    assert!(src.contains("my + 2 + line_h + 2, &ws_fit, muted"),
         "BL5295: workspace must be drawn on its own line below the title at my + 2 + line_h + 2");
     // Title is drawn at my + 2 (first line); workspace must NOT share that y-position.
-    let title_idx = src.find("my + 2, &title, tp").expect("BL5295: title draw must exist");
-    let ws_idx = src.find("my + 2 + line_h + 2, &workspace, muted").expect("BL5295: workspace draw must exist");
+    let title_idx = src.find("my + 2, &title_fit, tp").expect("BL9941: fitted title draw must exist");
+    let ws_idx = src.find("my + 2 + line_h + 2, &ws_fit, muted").expect("BL9941: fitted workspace draw must exist");
     assert_ne!(title_idx, ws_idx,
         "BL5295: title and workspace must be drawn at different y-positions");
 }
@@ -109,7 +112,7 @@ fn bl5295_no_separate_value_line_repeating_resolution() {
         "BL5295: the value line must be removed; detail sits below workspace");
     // The old code had `draw_text(buf, font, tx, my + 2 + line_h + 2, &value, tp);`
     // which drew resolution on a separate line. Verify it's gone.
-    let block_start = src.find("BL5295: the text column uses three separate lines")
+    let block_start = src.find("BL5295: the text column uses separate lines")
         .expect("BL5295 layout block must exist");
     let block_end = src[block_start..].find("// the stepper").map(|i| block_start + i).unwrap_or(src.len());
     let block = &src[block_start..block_end];

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-terminal\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-15T06:51:20Z\n"
+"POT-Creation-Date: 2026-12-15T22:04:35Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1649,6 +1649,14 @@ msgid "BL5223: the active tab capsule is filled (centre pixel differs from backg
 msgstr ""
 
 #: terminal
+msgid "BL5292 loop #66 / BL9432: the shared hover wash stays inside the capsule"
+msgstr ""
+
+#: terminal
+msgid "BL5292 loop #66 / BL9432: the wash must NOT expand beyond the control bounds (+4.0)"
+msgstr ""
+
+#: terminal
 msgid "BL5413 (astra28/terminal-glass-depth): the active tab gets a 2 px"
 msgstr ""
 
@@ -1954,14 +1962,6 @@ msgstr ""
 
 #: terminal
 msgid "BL9432: draw path must resolve glyph ink against composited_fill"
-msgstr ""
-
-#: terminal
-msgid "BL9432: focus ring must NOT expand beyond control bounds (+4.0)"
-msgstr ""
-
-#: terminal
-msgid "BL9432: focus ring must use +2.0 inset offset (was -2.0 outer)"
 msgstr ""
 
 #: terminal
@@ -2277,7 +2277,7 @@ msgid "BL9588: unfocused pane must not draw the filled block"
 msgstr ""
 
 #: terminal
-msgid "BL9590 (astra57/terminal-new-tab-geometry): a flat 16 px plus"
+msgid "BL9590 (astra57/terminal-new-tab-geometry): a flat plus centred on the control, 2 px stroke"
 msgstr ""
 
 #: terminal

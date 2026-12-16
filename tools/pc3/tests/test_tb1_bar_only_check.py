@@ -24,10 +24,10 @@ spec.loader.exec_module(tb1)
 
 def make_png(w=1920, h=1080, fill=(30, 60, 90, 255)):
     """A minimal real PNG (IHDR + one IDAT of a solid image) of the given size."""
-    import zlib
     # Uncompressible rows: a solid image zlib-compresses far below the
     # 20000-byte floor the shipped check asks of a real full-output grab.
     import os
+    import zlib
     raw = b"".join(b"\x00" + os.urandom(3 * w) for _ in range(h))
     def chunk(tag, data):
         c = tag + data

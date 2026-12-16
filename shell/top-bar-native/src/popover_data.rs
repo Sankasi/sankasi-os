@@ -99,7 +99,7 @@ pub fn wifi_empty_message(adapter: bool) -> &'static str {
 /// each a 36 px row on a 38 px pitch. Popup-local y, shared by the drawing and the click handler.
 pub fn app_menu_rows(has_actions: bool) -> Vec<Row> {
     let first = PAD + ROW_H + 4.0 + 6.0;
-    let n = if has_actions { 3 } else { 2 };
+    let n = app_menu_items(has_actions).len();
     (0..n).map(|i| Row { top: first + i as f32 * (ROW_H + 2.0), h: ROW_H }).collect()
 }
 
@@ -113,13 +113,14 @@ pub fn launcher_summary(apps: &[sankasi_app_discovery::DiscoveredApp]) -> String
     )
 }
 
-/// AppMenu entries in drawn order: New Window when the .desktop entry has Actions=, then About and Quit.
+/// AppMenu entries in drawn order: New Window when the .desktop entry has Actions=, then About, Hide and Quit.
 pub fn app_menu_items(has_actions: bool) -> Vec<&'static str> {
     let mut v = Vec::new();
     if has_actions {
         v.push("New Window");
     }
     v.push("About");
+    v.push("Hide");
     v.push("Quit");
     v
 }
@@ -1528,8 +1529,8 @@ pub struct PopupContent {
     pub app_hidden: usize,
     /// BL1832: apps listed by the privacy popover.
     pub privacy_rows: usize,
-    /// BL9829: rows of the open app island window menu (windows + Show All Windows), 0 when closed.
-    pub app_windows: usize,
+    /// BL9940: the height of the open app icon menu.
+    pub dock_menu_height: u32,
     /// BL2965: the app menu's surface size when the focused app published a model (None: the fixed three-row popup).
     pub app_menu_size: Option<(f32, f32)>,
     /// BL4956: the OTHER signed-in accounts listed in the user menu (sizes the popover, draws their rows).
@@ -2245,12 +2246,12 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
         PopupKind::TrayOverflow => (kind.width(), crate::sni::overflow_height(c.tray_hidden).ceil() as u32),
         PopupKind::AppOverflow => (kind.width(), crate::sni::overflow_height(c.app_hidden.min(crate::sni::APP_OVERFLOW_VISIBLE_ROWS)).ceil() as u32),
         PopupKind::PrivacyMenu => (kind.width(), crate::sni::overflow_height(c.privacy_rows).ceil() as u32),
-        PopupKind::AppWindows => (kind.width(), crate::sni::overflow_height(c.app_windows).ceil() as u32),
+        PopupKind::AppWindows => (kind.width(), c.dock_menu_height.max(46)),
         PopupKind::AppMenu => match c.app_menu_size {
             Some((w, h)) => (w.ceil() as u32, h.ceil() as u32),
             None => (kind.width(), kind.height()),
         },
-        PopupKind::ControlCentre => (kind.width(), crate::control_center::layout_with(c.mpris, c.cc_detail_rows).height as u32),
+        PopupKind::ControlCentre => (kind.width(), crate::control_center::layout_hw(c.mpris, c.cc_detail_rows, c.battery).height as u32),
         // BL9860: the Tahoe battery menu's own layout (battery_menu.rs), the one the painter and the presses use
         PopupKind::BatteryMenu => (crate::battery_menu::W, crate::battery_menu::layout(0).height),
         _ => (kind.width(), kind.height()),
@@ -2357,13 +2358,13 @@ mod tests {
     /// popup surface starts at 0, so adding it put every click about 28 px low).
     #[test]
     fn bl734_app_menu_and_dnd_clicks_hit_the_rows_that_are_drawn() {
-        // drawn: pad 16, header 36 + 4 gap, separator 6, rows 36 tall every 38: first row 62..98, centre 80
-        for (has_actions, centres) in [(false, vec![80.0, 118.0]), (true, vec![80.0, 118.0, 156.0])] {
-            for (i, c) in centres.iter().enumerate() {
-                assert_eq!(app_menu_hit(has_actions, *c), Some(i), "actions={has_actions} row {i} centre {c}");
+        // drawn: pad 16, header 32 + 4 gap, separator 6, rows 32 tall every 34: first row 58..90, centre 74
+        for (has_actions, n) in [(false, 3), (true, 4)] {
+            for i in 0..n {
+                let c = 74.0 + i as f32 * 34.0;
+                assert_eq!(app_menu_hit(has_actions, c), Some(i), "actions={has_actions} row {i} centre {c}");
             }
-            let below = 62.0 + centres.len() as f32 * 38.0 + 1.0;
-            assert_eq!(app_menu_hit(has_actions, below), None, "below the last row");
+            assert_eq!(app_menu_hit(has_actions, 58.0 + n as f32 * 34.0 + 1.0), None, "below the last row");
             assert_eq!(app_menu_hit(has_actions, 30.0), None, "the header is not an item");
         }
         // Header 16..44, tabs 56..84, section gap, DND row 96..132
@@ -2404,9 +2405,9 @@ mod tests {
     #[test]
     fn bl735_app_menu_summary_names_the_app_and_its_items() {
         let a = app_menu_summary("Terminal", "sankasi-terminal", true);
-        assert!(a.contains("app=\"Terminal\"") && a.contains("items=\"New Window,About,Quit\""), "{a}");
+        assert!(a.contains("app=\"Terminal\"") && a.contains("items=\"New Window,About,Hide,Quit\""), "{a}");
         let b = app_menu_summary("", "", false);
-        assert!(b.contains("app=\"No Active App\"") && b.contains("items=\"About,Quit\""), "{b}");
+        assert!(b.contains("app=\"No Active App\"") && b.contains("items=\"About,Hide,Quit\""), "{b}");
         assert_eq!(app_menu_items(true).len(), app_menu_rows(true).len());
         assert_eq!(app_menu_items(false).len(), app_menu_rows(false).len());
     }
@@ -3113,9 +3114,9 @@ mod bl1413_app_menu_dimensions {
     #[test]
     fn bl1413_app_menu_row_count_and_pitch() {
         let with_actions = app_menu_rows(true);
-        assert_eq!(with_actions.len(), 3, "BL1413: menu with actions must have 3 rows");
+        assert_eq!(with_actions.len(), 4, "BL1413: menu with actions must have 4 rows (Hide: BL9871)");
         let without_actions = app_menu_rows(false);
-        assert_eq!(without_actions.len(), 2, "BL1413: menu without actions must have 2 rows");
+        assert_eq!(without_actions.len(), 3, "BL1413: menu without actions must have 3 rows");
         // Verify consistent pitch (row height + gap).
         for rows in [&with_actions, &without_actions] {
             for w in rows.windows(2) {

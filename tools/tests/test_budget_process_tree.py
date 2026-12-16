@@ -1,11 +1,11 @@
 """Exercise the copied standalone script against real Linux processes, no PC3."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 
 class BudgetTest(unittest.TestCase):

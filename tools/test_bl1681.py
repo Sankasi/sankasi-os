@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """BL1681: the host size budget check passes 4 MB and fails 6 MB, and reads sizes out of nm output."""
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 CHECK = REPO / "tools/ci/settings_host_budget.py"

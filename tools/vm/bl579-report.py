@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 """Guest-side read-only observer. It never completes or launches Welcome itself."""
 import json
-from pathlib import Path
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 while True:
     try:

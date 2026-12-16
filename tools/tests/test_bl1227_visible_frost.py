@@ -1,6 +1,7 @@
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
+
 from PIL import Image
 
 spec = importlib.util.spec_from_file_location('bright_glass', Path(__file__).parents[1] / 'pc3/bright-glass-check.py')
@@ -96,8 +97,10 @@ class DurablePreferences(unittest.TestCase):
 
 class DisconnectCleanup(unittest.TestCase):
     def test_empty_original_is_refused_before_observing_or_changing_the_session(self):
+        import io
+        import os
+        import tempfile
         from contextlib import redirect_stdout
-        import io,os,tempfile
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
@@ -111,11 +114,11 @@ class DisconnectCleanup(unittest.TestCase):
             self.assertEqual(config.read_bytes(),b'')
 
     def test_ssh_hangup_restores_exact_config_and_signal_handlers(self):
-        from contextlib import ExitStack, redirect_stdout
         import io
         import os
         import signal
         import tempfile
+        from contextlib import ExitStack, redirect_stdout
         from types import SimpleNamespace
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

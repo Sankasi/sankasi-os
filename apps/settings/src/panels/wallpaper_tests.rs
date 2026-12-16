@@ -1494,8 +1494,11 @@ fn bl9400_thumbnail_capsule_uses_12px_radius_and_white_rim() {
         "BL9400: thumbnail image must be rounded to 12 px to match card radius");
 }
 
-/// BL9400: applied wallpaper shows 2 px focus_ring inset + 16 px white disc
-/// checkmark overlay instead of the old "In use" badge.
+/// BL9400: applied wallpaper shows 2 px focus_ring inset + a white disc
+/// checkmark overlay instead of the old "In use" badge. BL5300 (loop
+/// 2026-12-15-1434) re-derived the disc to 24 px so the 20 px check square
+/// (controls::CHECKBOX) sits centred in it with a uniform 2 px white ring —
+/// the rendering-level proof lives in bl5300_loop1434_tests.
 #[test]
 fn bl9400_selected_wallpaper_shows_disc_checkmark_not_badge() {
     let src = include_str!("wallpaper.rs");
@@ -1505,10 +1508,15 @@ fn bl9400_selected_wallpaper_shows_disc_checkmark_not_badge() {
     let marker = src[first + 1..].find("BL9400 (astra50/settings-wallpaper-selection)")
         .map(|i| first + 1 + i)
         .expect("BL9400: second marker (selection indicator) must exist");
-    let block = &src[marker..(marker + 1500).min(src.len())];
-    // Must draw a 16 px white disc.
-    assert!(block.contains("disc_size: i32 = 16"),
-        "BL9400: checkmark overlay must be a 16 px disc");
+    // BL5300 (loop #72): the disc comment grew, so the window widened 1500 -> 2200.
+    let block = &src[marker..(marker + 2200).min(src.len())];
+    // Must draw the white disc sized so the CHECKBOX square (20 px) sits
+    // centred in it: 24 px disc, checkbox inset by 2 px.
+    assert!(block.contains("disc_size: i32 = 24"),
+        "BL9400: checkmark overlay disc must be 24 px so the 20 px check square \
+         sits centred with a uniform white ring (BL5300 loop #72)");
+    assert!(block.contains("draw_checkbox(buf, theme, disc_x + 2, disc_y + 2"),
+        "BL9400: the check square must be centred in the disc (2 px inset)");
     // Must draw checkbox inside the disc.
     assert!(block.contains("draw_checkbox"),
         "BL9400: disc must contain a checkmark via draw_checkbox");
@@ -1622,10 +1630,17 @@ fn bl5300_slideshow_and_lock_descriptions_are_not_truncated() {
 fn bl5300_loop61_preview_hero_height_is_capped_so_controls_start_in_view() {
     // BL5300 loop 2026-12-15-0147 (24-settings-wallpaper 2/5): the oversized
     // 720 px hero (405 px tall at 9/16) pushed the selection controls below
-    // the fold. The shipped preview height must be capped at 288 logical px.
+    // the fold. The shipped preview height is capped (288 px, then 232 px in
+    // loop 2026-12-15-0423 because the lower controls still crowded the pane);
+    // the cap is the PREVIEW_HERO_MAX_H constant the draw_preview call uses.
     let src = std::fs::read_to_string("src/panels/wallpaper.rs").unwrap();
-    let site = src.find("let ph = (pw * 9 / 16).min(288);")
-        .expect("BL5300: the shipped preview height cap (288 px) must exist in wallpaper.rs");
+    let cap = src.find("pub(crate) const PREVIEW_HERO_MAX_H: i32 = 232;")
+        .expect("BL5300: the preview hero height cap constant must exist in wallpaper.rs");
+    let tail = &src[cap..cap + 400];
+    assert!(tail.contains("pub(crate) const PREVIEW_HERO_MAX_H"), "cap constant declared");
+    let src2 = std::fs::read_to_string("src/panels/wallpaper.rs").unwrap();
+    let site = src2.find("let ph = (pw * 9 / 16).min(PREVIEW_HERO_MAX_H);")
+        .expect("BL5300: the shipped preview height cap must exist in wallpaper.rs");
     let tail = &src[site..site + 300];
     assert!(tail.contains("draw_preview(buf"),
         "BL5300: the capped height must be the height the shipped draw_preview call uses");

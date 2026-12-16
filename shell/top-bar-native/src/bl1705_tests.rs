@@ -32,7 +32,7 @@ fn render(list: &[sankasi_app_discovery::DiscoveredApp], scale: f32, selected_ra
     let ring = sel.focus_ring;
     let mut ctx = LauncherCtx {
         text: &mut text, icons: &mut icons, apps: list, query: "", tab: 0, recents: &[],
-        scroll: 0.0, scrolling: false, hover: None, press: None, selected_raw,
+        scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None, selected_raw,
         running: vec![], reduce_motion: true,
         fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: [0x6E, 0xA8, 0xD7],
         hover_c: [0x2A, 0x2F, 0x38],
@@ -54,7 +54,7 @@ fn with_ctx<T>(f: impl FnOnce(&mut LauncherCtx) -> T) -> T {
     let mut icons = crate::app_icons::IconCache::default();
     let mut ctx = LauncherCtx {
         text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[],
-        scroll: 0.0, scrolling: false, hover: None, press: None, selected_raw: -1,
+        scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None, selected_raw: -1,
         running: vec![], reduce_motion: true,
         fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: [0x6E, 0xA8, 0xD7],
         hover_c: [0x2A, 0x2F, 0x38],

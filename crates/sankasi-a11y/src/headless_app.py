@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """A screen reader's view of one app on a private accessibility bus (python3-gi, Atspi 2.0): finds the app under the desktop, walks every
 control, checks that each expected (role, name) is there with sane extents, and presses the named control through the Action interface."""
-import json, os, sys, time
+import json
+import os
+import sys
+import time
+
 import gi
+
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
+
 
 def fail(m):
     print("FAIL " + m); sys.exit(1)

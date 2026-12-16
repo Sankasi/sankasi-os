@@ -60,8 +60,7 @@ pub enum PopupKind {
     AppOverflow,
     /// BL1832: the apps using the microphone, camera, screen or location, each with Stop (opened by a privacy indicator).
     PrivacyMenu,
-    /// BL9829 (design-gap/app-island-window-access): a running app icon's right click opens
-    /// this app's window menu — one row per window (minimised marked) + Show All Windows.
+    /// BL9940: the menu of an app icon in the bar (dock_menu.rs): its windows, New Window, Keep in Bar, Quit.
     AppWindows,
 }
 
@@ -231,6 +230,9 @@ impl State {
                     if kind == PopupKind::Notifications {
                         self.read_notification_centre_on_open();
                     }
+                    if kind == PopupKind::Launcher {
+                        (self.launcher_scroll, self.launcher_scroller) = (0.0, Default::default());
+                    }
                     self.popup_dirty = true;
                     log::info!("reopening popup from its current frame");
                     self.sync_popover_rect_file();
@@ -248,6 +250,8 @@ impl State {
         self.popup_opener = self.opener_at(anchor_x);
         if kind == PopupKind::Launcher {
             self.launch_flow.reset();
+            // BL9939: every opening starts at the first app
+            (self.launcher_scroll, self.launcher_scroller) = (0.0, Default::default());
         }
         if kind == PopupKind::Calendar {
             self.calendar_app = crate::calendar_data::calendar_app(self.launcher_apps());
@@ -404,6 +408,7 @@ let output = self.clicked_output_slot();
                 summary = crate::popover_data::launcher_summary(self.launcher_apps());
             }
             if kind == PopupKind::AppMenu {
+                self.app_menu_reg.focus(&self.focused_app_id);
                 summary = crate::popover_data::app_menu_summary(&self.focused_app_name, &self.focused_app_id, self.focused_app_has_actions);
             }
             if kind == PopupKind::ControlCentre {
@@ -498,8 +503,7 @@ let output = self.clicked_output_slot();
             tray_hidden: self.layout.hidden_tray.len(),
             app_hidden: self.layout.hidden_apps.len(),
             privacy_rows: self.privacy_popup_apps().len(),
-            // BL9829: the open island window menu's rows (its windows + Show All Windows).
-            app_windows: self.app_window_menu_rows().len(),
+            dock_menu_height: crate::sni::menu_layout(&self.dock_menu_rows().into_iter().map(|r| r.0).collect::<Vec<_>>()).height as u32,
             app_menu_size: self.app_menu_size(),
             battery: self.system.battery_available,
             battery_time: !self.system.battery_time_remaining.is_empty() && self.system.battery_time_remaining != "unknown",
@@ -860,6 +864,7 @@ let output = self.clicked_output_slot();
 
     pub fn close_popup(&mut self) {
         self.app_menu_sub = None;
+        self.app_menu_at = None;
         self.wifi_space_armed = false;
         self.power_feedback.dismiss();
         self.volume_drag = false;
@@ -1111,7 +1116,7 @@ let output = self.clicked_output_slot();
     /// BL711: a popup motion (opening or closing) is in flight and frames must keep coming.
     pub fn popup_animating(&self) -> bool {
         let reduce = self.theme.reduce_motion;
-        if (self.launcher_scrolling || self.folder_animating() || self.launcher_motion_animating() || self.launcher_drag.is_some_and(|d| d.active)) && self.popup_kind() == Some(PopupKind::Launcher) {
+        if (self.launcher_scrolling || self.launcher_scroller.bar_showing(std::time::Instant::now()) || self.folder_animating() || self.launcher_motion_animating() || self.launcher_drag.is_some_and(|d| d.active)) && self.popup_kind() == Some(PopupKind::Launcher) {
             return true;
         }
         if self.popup_kind() == Some(PopupKind::Notifications) && (self.dnd_animating() || self.notif_tab_animating() || self.today_drag.is_some_and(|d| d.active)) {

@@ -111,3 +111,15 @@ fn bl9868_the_neighbours_access_points_do_not_ask_for_a_reading() {
     for m in objects(&active, "org.freedesktop.NetworkManager.Connection.Active") { assert!(matters(m)); }
     assert!(matters(signal(NM, "org.freedesktop.NetworkManager", "StateChanged").build(&(70u32,)).unwrap()));
 }
+
+/// BL9946: the compositor is told of each change of the volume or mute, and not of the volume the bar starts with.
+#[test]
+fn bl9946_the_compositor_hears_of_a_volume_change_once() {
+    let mut seen = None;
+    let mut read = |v, m| crate::dbus::level_message(&mut seen, (v, m));
+    assert_eq!(read(45, false), None, "the volume at start");
+    assert_eq!(read(45, false), None);
+    assert_eq!(read(50, false).as_deref(), Some("level volume 50 on\n"));
+    assert_eq!(read(50, false), None);
+    assert_eq!(read(50, true).as_deref(), Some("level volume 50 muted\n"));
+}

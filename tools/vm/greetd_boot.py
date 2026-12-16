@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """tools/vm/greetd_boot.py: boot each variant's root image in QEMU (kernel + initramfs from the build dir), read the VMSTATE lines the guest
 prints on the serial console, and judge them. Used by tools/vm/check-greetd-boot.sh."""
-import argparse, os, re, subprocess, sys, time
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+
 
 def boot(build, out, variant, secs):
     d = os.path.join(out, variant)

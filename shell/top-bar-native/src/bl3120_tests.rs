@@ -52,8 +52,7 @@ fn the_bar_reads_the_daemons_count_over_its_socket() {
 
 #[test]
 fn the_badge_is_18_px_with_inverse_text_on_danger() {
-    assert_eq!((BADGE_MIN_W, BADGE_H), (18.0, 18.0));
-    assert_eq!(badge_width(5.0), 18.0);
+    assert_eq!(crate::count_badge::H, 18.0);
     assert_eq!(BADGE_FADE_MS, 120.0, "light.fade");
 }
 

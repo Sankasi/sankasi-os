@@ -513,7 +513,11 @@ fn make_drive(
     let (natural, to, arc) = endpoints(kind, FRect::from(frame), FRect::from(icon), FRect::from(frame));
     let reversal = old.and_then(|o| {
         let d = o.drive.as_ref()?;
-        let inverse = matches!((o.kind, kind), (Kind::Open, Kind::Close) | (Kind::Minimize, Kind::Restore) | (Kind::Restore, Kind::Minimize));
+        // BL5316 (loop #49): (Close, Open) is an inverse pair like every other - a close
+        // interrupted by an open walks the close's path backwards - but it was missing
+        // from this list, so the retarget restarted from rest instead of reversing.
+        // start() already scales the duration for this pair; the spring now matches.
+        let inverse = matches!((o.kind, kind), (Kind::Open, Kind::Close) | (Kind::Close, Kind::Open) | (Kind::Minimize, Kind::Restore) | (Kind::Restore, Kind::Minimize));
         if !inverse || d.done(o.start, now) {
             return None;
         }
@@ -2113,7 +2117,14 @@ fn build_shadow_mask(w: u32, h: u32, style: ShadowStyle, s: u32) -> ShadowMask {
             if inside && xx >= 0 && xx < w as i32 {
                 // under the window, except outside its rounded corners
                 let (ix, iy) = (xx.min(w as i32 - 1 - xx), yy.min(h as i32 - 1 - yy));
-                if crate::shell::corner_coverage(ix as f32, iy as f32, radius) >= 0.5 {
+                // BL9946: a pill's ends are half circles, not continuous corners: that cut-out left a bright sliver inside each end
+                let cover = if radius * 2.0 >= w.min(h) as f32 {
+                    let (dx, dy) = ((radius - ix as f32 - 0.5).max(0.0), (radius - iy as f32 - 0.5).max(0.0));
+                    radius - dx.hypot(dy) + 0.5
+                } else {
+                    crate::shell::corner_coverage(ix as f32, iy as f32, radius)
+                };
+                if cover >= 0.5 {
                     continue;
                 }
             }
@@ -6201,6 +6212,59 @@ mod bl5316_tests {
              the close's progress, not the full {close_full_ms}ms");
         assert!(open_ms >= close_full_ms * 0.3,
             "BL5316: the reversal keeps the 30% floor ({open_ms}ms vs {}ms)", close_full_ms * 0.3);
+    }
+
+    /// BL5316 (loop #49, VERIFY FAIL "No visible reversed or partial state proves
+    /// interruption handling"): a close interrupted by an open must be a genuine
+    /// spring REVERSAL - the retargeted open walks the close's path backwards from
+    /// the on-screen state - not a restart from rest. Drives the shipped start()
+    /// path and the shipped sample() output.
+    #[test]
+    fn bl5316_close_interrupted_by_open_reverses_the_close_spring() {
+        let mut st = test_state();
+        let id = WindowId(5319);
+        let frame = Rect { x: 100, y: 100, width: 400, height: 300 };
+        crate::windows::add_window(
+            &mut st, id, "bl5319-test".into(), frame,
+            "org.test.bl5319".into(),
+        );
+
+        // Open, advance 40%, interrupt with Close: the close is already a reversal.
+        let _clock = freeze_clock();
+        start(&mut st, id, Kind::Open);
+        let open_full = st.motion.active.get(&id).unwrap().plan.duration_ms;
+        _clock.advance(Duration::from_secs_f64(open_full as f64 * 0.4 / 1000.0));
+        tick_at(&mut st, now());
+        start(&mut st, id, Kind::Close);
+        let close = st.motion.active.get(&id).unwrap();
+        let close_ms = close.plan.duration_ms;
+
+        // Advance 30% through the close and sample: opacity is on its way down.
+        _clock.advance(Duration::from_secs_f64(close_ms as f64 * 0.3 / 1000.0));
+        let mid_close = sample(close, now(), frame, frame).opacity;
+        assert!(mid_close > 0.0 && mid_close < 1.0,
+            "BL5316: pre-reversal sample must be partial ({mid_close})");
+
+        // Interrupt the close with an Open: the shipped start() must build a
+        // REVERSED spring drive (walk the close's path back), not a rest restart.
+        start(&mut st, id, Kind::Open);
+        let open2 = st.motion.active.get(&id).unwrap();
+        assert_eq!(open2.kind, Kind::Open);
+        let drive = open2.drive.as_ref()
+            .expect("BL5316: the retargeted open must carry a spring drive");
+        assert!(drive.reversed,
+            "BL5316: (Close, Open) is an inverse pair - the retargeted open must reverse the close's spring, not restart from rest");
+
+        // Partway through the retargeted open the sampled opacity climbs back
+        // and differs from the interrupted close's sample: a visible partial,
+        // reversed state rather than an endpoint.
+        let d = open2.plan.duration_ms;
+        _clock.advance(Duration::from_secs_f64(d.max(1.0) as f64 * 0.3 / 1000.0));
+        let v = sample(open2, now(), frame, frame);
+        assert!(v.opacity > 0.0 && v.opacity < 1.0,
+            "BL5316: retargeted open at 30% must show intermediate opacity ({})", v.opacity);
+        assert!((v.opacity - mid_close).abs() > 0.005,
+            "BL5316: retargeted open sample ({}) must differ from the interrupted close sample ({}) - a distinct reversed state", v.opacity, mid_close);
     }
 
     /// BL5316 (loop #25): composited-frame behavioral test proving that an

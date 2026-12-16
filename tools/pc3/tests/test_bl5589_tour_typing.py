@@ -1,7 +1,6 @@
 """BL5589: the typing and browsing proofs of the tour: the keys exist, the report is read from the real socket, the proof is what the
 typed text DID (a file, a server request), and a host with no browser skips loudly instead of failing as a broken step."""
 import os
-import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))

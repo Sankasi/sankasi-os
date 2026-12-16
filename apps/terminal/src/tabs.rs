@@ -5043,11 +5043,15 @@ mod bl9590_tests {
     #[test]
     fn bl9590_plus_glyph_is_flat_16px() {
         let src = include_str!("titlerow.rs");
-        let marker = "BL9590 (astra57/terminal-new-tab-geometry): a flat 16 px plus";
+// BL5292 (loop #66): the + takes the shared strip glyph extent (crate::STRIP_GLYPH = 18 px) so
+        // the +, the magnifier and the split glyphs are the same size; the 2 px strokes are kept.
+        let marker = "BL9590 (astra57/terminal-new-tab-geometry): a flat plus centred on the control, 2 px stroke";
         let pos = src.find(marker).expect("BL9590 plus glyph comment must exist in titlerow.rs");
-        let body = &src[pos..pos.saturating_add(400)];
-        assert!(body.contains("16, 2"), "horizontal stroke must be 16 px wide");
-        assert!(body.contains("2, 16"), "vertical stroke must be 16 px tall");
+        let body = &src[pos..pos.saturating_add(600)];
+        let code: String = body.lines().filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>().join("\n");
+        assert!(code.contains("let half = (crate::STRIP_GLYPH as i32) / 2;"), "the + uses the shared strip glyph extent");
+        assert!(code.contains("(2 * half) as u32, 2") && code.contains("2, (2 * half) as u32"), "both strokes stay 2 px");
     }
 
     /// The frame anchors the split controls 8 px right of the new-tab button,

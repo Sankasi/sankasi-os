@@ -54,7 +54,7 @@ def extract_function(name):
     """The shipped function body verbatim, from `name() {` to its closing `}` at
     column 0 — so the test runs the real code, not a re-implementation."""
     sh = SCREEN_TOUR.read_text()
-    m = re.search(r"^%s\(\) \{.*?^\}" % re.escape(name), sh, re.M | re.S)
+    m = re.search(r"^%s\(\) \{.*?^\}" % re.escape(name), sh, re.MULTILINE | re.DOTALL)
     if not m:
         raise AssertionError("screen-tour.sh has no %s() function" % name)
     return m.group(0)

@@ -109,6 +109,7 @@ pub mod transition_protocol;
 pub mod occlusion;
 pub(crate) mod bar_watchdog;
 pub(crate) mod airplane_key;
+pub(crate) mod level_osd;
 #[cfg(test)]
 mod frame_bench_tests;
 pub mod offscreen_frame;

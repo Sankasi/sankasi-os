@@ -264,7 +264,7 @@ def fallback_click(x, y, button_code=272):
 # cannot be blocked by another account's stale file; the shared path is
 # still honoured through PC3_LOCK_PATH so cross-user serialization stays
 # possible where it is wanted.
-LOCK_PATH = os.environ.get("PC3_LOCK_PATH") or "/tmp/pc3-input.{}.lock".format(os.getuid())
+LOCK_PATH = os.environ.get("PC3_LOCK_PATH") or f"/tmp/pc3-input.{os.getuid()}.lock"
 
 
 def acquire_input_lock():
@@ -279,8 +279,8 @@ def acquire_input_lock():
     except PermissionError:
         # BL4863: a foreign-owned lock file must never silently kill injection again — say so and fall back to a
         # per-process path rather than failing with no input delivered.
-        fallback = "/tmp/pc3-input.{}.{}.lock".format(os.getuid(), os.getpid())
-        print("input lock {} is not writable (foreign owner): falling back to {}".format(LOCK_PATH, fallback), file=sys.stderr)
+        fallback = f"/tmp/pc3-input.{os.getuid()}.{os.getpid()}.lock"
+        print(f"input lock {LOCK_PATH} is not writable (foreign owner): falling back to {fallback}", file=sys.stderr)
         fd = os.open(fallback, os.O_CREAT | os.O_RDWR, 0o644)
     print("waiting for PC3 input lock", file=sys.stderr)
     _fcntl.flock(fd, _fcntl.LOCK_EX)
@@ -584,10 +584,10 @@ def serve():
                 drag(ptr, x1, y1, x2, y2, ms, dwell_ms=dwell)
                 conn.sendall(b"OK\n")
             else:
-                conn.sendall(("ERR unknown command: {}\n".format(line)).encode())
+                conn.sendall((f"ERR unknown command: {line}\n").encode())
         except Exception as ex:
             try:
-                conn.sendall(("ERR {}\n".format(ex)).encode())
+                conn.sendall((f"ERR {ex}\n").encode())
             except OSError:
                 pass
         finally:
@@ -628,7 +628,7 @@ def click_via_daemon(x, y, button_code=272):
         sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
         sock.settimeout(5.0)
         sock.connect(CLICK_SOCK)
-        msg = "CLICK {} {} {}\n".format(x, y, button_code).encode()
+        msg = f"CLICK {x} {y} {button_code}\n".encode()
         sock.sendall(msg)
         resp = sock.recv(64)
         sock.close()

@@ -98,6 +98,9 @@ mod bl3278_tests;
 mod a11y;
 mod analog_clock;
 mod bar;
+// BL9872: dock-style hover magnification of the app icons and the layer-shell overlay it draws into.
+mod dock_magnify;
+mod dock_overlay;
 mod network_tooltip;
 mod network_tooltip_surface;
 mod inspect_a11y;
@@ -112,16 +115,20 @@ mod network_status_tests;
 #[cfg(test)]
 mod keyboard_layout_tests;
 mod debug;
+mod bar_drag;
+mod dock_menu;
 mod frecency;
 mod launcher_grid;
 mod launch_flow;
 mod launcher_layout;
 mod launcher_motion;
-mod pins;
+mod launcher_scroll;
+use sankasi_app_discovery::pins;
 #[cfg(test)]
 mod bl2947_tests;
 mod quick;
 mod cc_visuals;
+mod count_badge;
 mod search_all;
 /// BL3276: Arabic locale mirrors entire shell layout — RTL direction wiring and 220 ms transition.
 mod bl3276_rtl_shell;
@@ -302,6 +309,10 @@ fn main() -> Result<()> {
     // Runs on the tokio runtime; updates state.tray_state asynchronously.
     crate::sni::spawn_watcher(state.tray_state.clone());
     info!("BL107: SNI watcher spawned");
+
+    // BL9871: own com.canonical.AppMenu.Registrar so Chromium/Electron apps export their real menus to the bar.
+    crate::appmenu_registrar::spawn(state.app_menu_reg.clone());
+    info!("BL9871: app menu registrar spawned");
 
     // TB7 bell: poll notifications daemon every 500ms via calloop timer.
     // Updates bell unread count and notification list from Unix socket.
@@ -670,6 +681,10 @@ fn main() -> Result<()> {
         state.tick_net_connected(now);
         state.tick_calendar_nav(now);
         state.tick_network_tooltip();
+        state.tick_icon_drag(now);
+        // BL9872: dock-style hover magnification — the 16 ms tick keeps the overlay's springs running
+        // (including while the pointer stands still or leaves the app row) and destroys the overlay once at rest.
+        state.tick_dock_overlay();
         calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(16))
     }).map_err(|e| anyhow::anyhow!("insert BL593 hover animation timer: {e}"))?;
     info!("BL593: hover animation timer started (16ms tick)");
@@ -911,6 +926,10 @@ mod bl2572_tests;
 mod bl1813_tests;
 #[cfg(test)]
 mod bl2302_tests;
+pub mod appmenu_registrar;
+
+#[cfg(test)]
+mod bl9871_tests;
 #[cfg(test)]
 mod bl2374_tests;
 #[cfg(test)]
@@ -958,6 +977,9 @@ mod bl9772_tests;
 #[cfg(test)]
 #[path = "bl9873_tests.rs"]
 mod bl9873_tests;
+#[cfg(test)]
+#[path = "bl9872_tests.rs"]
+mod bl9872_tests;
 #[cfg(test)]
 #[path = "bl9917_tests.rs"]
 mod bl9917_tests;

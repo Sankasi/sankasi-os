@@ -4,13 +4,16 @@
     during the drag is judged (a dropped vblank is a gap over 1.5 refresh intervals);
  2. press: six presses on a control in the window (a sidebar row), 300 ms apart; the passes around them are judged the same way.
 Run on PC3 over ssh as user sankasi with the input lock (the .sh wrapper). Outputs: PASS MO-RESIZE-PRESS <evidence> or FAIL ... / NOT-RUN ..."""
-import json, os, subprocess, sys, time
+import json
+import os
+import subprocess
+import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import wn_frame_lib as W  # noqa: E402
-import mo_frames  # noqa: E402
-from runtime_dir import compositor_sock, runtime_dir  # BL4451
+import wn_frame_lib as W
+from runtime_dir import runtime_dir  # BL4451
 
 ALLOWED = float(os.environ.get("MO_ALLOWED_DROPPED_PCT", "5"))
 PERF = os.environ.get("SANKASI_PERF_DIR", runtime_dir())

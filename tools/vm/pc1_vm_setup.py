@@ -8,10 +8,15 @@ powers the VM off. The script is passed on the 9p share and run from there: long
 Run by `pc1-test-vm.sh base` only; the result is the base image every test VM is an overlay of.
 Usage: pc1_vm_setup.py --iso ISO --disk D --out DIR --pubkey FILE [--extra 'shell line using $R']... [--user sankasi]
 """
-import argparse, os, re, sys, time, tempfile
+import argparse
+import os
+import re
+import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import qemu_drive as q  # noqa: E402
+import qemu_drive as q
 
 
 def main():

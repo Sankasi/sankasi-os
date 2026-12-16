@@ -5,8 +5,8 @@ Called by check-wn1-titlebar.sh with one argument: the inspect socket path.
 Prints JSON to stdout describing the focused window (or a candidate to
 activate if none is focused).  On any error prints {"found": false}.
 """
-import socket
 import json
+import socket
 import sys
 
 sock_path = sys.argv[1]

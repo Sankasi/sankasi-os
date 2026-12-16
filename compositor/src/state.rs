@@ -2819,6 +2819,8 @@ pub enum TouchPointerIntent {
     Move(f64, f64),
     Left(bool),
     Right(bool),
+    /// BL9939: a finger scrolls the list under the pointer by this many px (down positive); 0 = lifted, the momentum starts.
+    Scroll(f64),
 }
 
 pub struct CompositorState {
@@ -2897,6 +2899,8 @@ pub struct CompositorState {
     /// tile picker.
     pub touch_light: Option<(crate::state::WindowId, usize, f64, f64)>,
     pub touch_emulated_press: bool,
+    /// BL9939: one finger drags the launcher's grid up or down: the finger's last y.
+    pub touch_list_scroll: Option<f64>,
     /// BL9107: the pointer events the touch gestures asked for, drained by the input seat through its pointer path.
     pub touch_pointer_intents: Vec<TouchPointerIntent>,
     pub pinch_arena: sankasi_motion::recognizer::Arena,
@@ -3492,6 +3496,12 @@ pub struct CompositorState {
     pub volume_osd: Option<VolumeOsd>,
     /// BL122: brightness OSD overlay shown when XF86MonBrightness keys are pressed.
     pub brightness_osd: Option<BrightnessOsd>,
+    /// BL9946: when a volume or brightness key was last pressed, and whether the last frame asked for shows the level display.
+    pub level_key_at: Option<std::time::Instant>,
+    pub level_osd_up: bool,
+    /// BL9946: the last level known of each source, and when the session started (level_osd.rs)
+    pub levels_known: Vec<crate::level_osd::Level>,
+    pub level_started: std::time::Instant,
     /// BL1843 / BL1859: the layout-name and Caps/Num Lock HUD pill.
     pub hud_osd: Option<HudOsd>,
     /// BL436: sender for logind SetBrightness requests from the input handler.
@@ -3638,6 +3648,8 @@ pub enum HudKind {
     Message(String),
     /// BL9785: the airplane hotkey turned Airplane Mode on (true) or off.
     Airplane(bool),
+    /// BL9946: the microphone key turned the microphone on (true) or off.
+    Microphone(bool),
 }
 
 /// What the media-key toast shows: the title and artist from the player's MPRIS metadata and its cover (`mpris:artUrl`), already decoded
@@ -3769,14 +3781,23 @@ impl CompositorState {
             HudKind::Track(t) => format!("Now playing: {}, {}", t.title, t.artist),
             HudKind::Message(m) => m.clone(),
             HudKind::Airplane(on) => format!("Airplane Mode {}", if *on { "on" } else { "off" }),
+            HudKind::Microphone(on) => format!("Microphone {}", if *on { "on" } else { "off" }),
         };
         let dwell = match &kind {
             HudKind::Track(_) => HudOsd::TRACK_TOTAL_MS,
             _ => HudOsd::total_ms(),
         };
         crate::live_regions::announce(&text, dwell as u64);
+        // BL9946: the level display is in the same place: the pill takes over at its opacity
+        let mut level = 0.0;
+        if !matches!(kind, HudKind::Track(_)) {
+            level = self.level_opacity();
+            self.volume_osd = None;
+            self.brightness_osd = None;
+        }
         let up = self.hud_osd.as_ref().is_some_and(|o| o.at.elapsed().as_millis() < HudOsd::ENTER_MS + o.dwell());
-        let at = if up { std::time::Instant::now() - std::time::Duration::from_millis(HudOsd::ENTER_MS as u64) } else { std::time::Instant::now() };
+        let entered = if up { 1.0 } else { level };
+        let at = std::time::Instant::now() - std::time::Duration::from_millis((entered * HudOsd::ENTER_MS as f32).ceil() as u64);
         self.hud_osd = Some(HudOsd { kind, at, drawn: false });
     }
 }
@@ -3826,6 +3847,8 @@ pub struct BrightnessOsd {
     pub at: std::time::Instant,
     /// Current brightness level 0–100.
     pub brightness: u8,
+    /// The keyboard's backlight, not the screen's.
+    pub keyboard: bool,
     /// Whether the frame showing the OSD has been requested (for idle-loop timing).
     pub drawn: bool,
 }
@@ -4165,6 +4188,7 @@ impl CompositorState {
             touch_light: None,
             touch_emulated_press: false,
             touch_pointer_intents: Vec::new(),
+            touch_list_scroll: None,
             pinch_arena: sankasi_motion::recognizer::Arena::standard(),
             window_rates: Default::default(),
             output_max_hz: Default::default(),
@@ -4436,6 +4460,10 @@ window_menu: None,
             workspace_osd: None,
             volume_osd: None,
             brightness_osd: None,
+            level_key_at: None,
+            level_osd_up: false,
+            levels_known: Vec::new(),
+            level_started: std::time::Instant::now(),
             hud_osd: None,
             // BL436: wired up in main.rs after SessionManager::start(); None in tests.
             brightness_tx: None,
@@ -4490,6 +4518,9 @@ window_menu: None,
 
     /// BL9869: the settings read from `desktop_config` at the time of use that a running session must follow.
     pub fn apply_live_desktop(&mut self, cfg: &crate::config::platform_files::DesktopConfig) {
+        if self.desktop_config.fn_keys_standard != cfg.fn_keys_standard {
+            tracing::info!(fn_keys_standard = cfg.fn_keys_standard, "BL9946: the function keys switch changed in desktop.json, applied now");
+        }
         self.desktop_config.fn_keys_standard = cfg.fn_keys_standard;
     }
 

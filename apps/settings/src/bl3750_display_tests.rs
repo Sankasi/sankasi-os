@@ -621,3 +621,100 @@ fn bl5518_display_pane_renders_complete_reflow_via_shipped_path() {
 }
 
 
+
+/// BL9889 (owner/settings-mac-displays): with one monitor, the arrangement card's heading line names that display
+/// (built-in panel -> "Built-in display", an external monitor -> its EDID model), and the card keeps its 88 px height.
+#[test]
+fn bl9889_one_monitor_card_is_named_for_the_display() {
+    let s = one();
+    assert_eq!(y_of(&s.log, "DP-1"), s.card.0 + 8, "the name sits in the card's heading line");
+    // the generic "Monitor Arrangement" heading is gone for a single monitor
+    assert!(!s.log.iter().any(|r| r.0.starts_with("Monitor Arrangement")), "one monitor: the card names the display, not the section");
+
+    let heads = vec![head("eDP-1", 1920, 1080, (0, 0))];
+    let positions: Vec<(String, i32, i32)> = vec![("eDP-1".into(), 0, 0)];
+    crate::desktop_config::with_live_heads_for_test(heads, || {
+        crate::display_layout::install_test_positions(positions);
+        let theme = Theme::dark();
+        let mut state = SettingsState::new();
+        state.set_active_panel(crate::state::PANELS.iter().position(|p| p.label() == "Display").unwrap());
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut fm = FocusManager::new();
+        panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
+        panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+        let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let log = panels::TEXT_LOG.with(|l| l.borrow().clone());
+        assert!(log.iter().any(|r| r.0 == "Built-in display"), "a built-in panel is named: {:?}", log.iter().map(|r| &r.0).collect::<Vec<_>>());
+    });
+}
+
+/// BL9889 (owner/settings-mac-displays): the Brightness slider carries a dim icon at its low end and a bright one at its
+/// high end, each 16 px, 8 px clear of the track, on the same row as the slider.
+#[test]
+fn bl9889_brightness_slider_has_dim_and_bright_end_icons() {
+    let heads = vec![head("DP-1", 1920, 1080, (0, 0))];
+    let positions: Vec<(String, i32, i32)> = vec![("DP-1".into(), 0, 0)];
+    crate::desktop_config::with_live_heads_for_test(heads, || {
+        crate::display_layout::install_test_positions(positions);
+        let theme = Theme::dark();
+        let mut state = SettingsState::new();
+        state.set_active_panel(crate::state::PANELS.iter().position(|p| p.label() == "Display").unwrap());
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut fm = FocusManager::new();
+        panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
+        panels::DISPLAY_LOG.with(|l| l.borrow_mut().clear());
+        let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let log = panels::DISPLAY_LOG.with(|l| l.borrow().clone());
+        let icon = |word: &str| log.iter().find_map(|it| match it {
+            panels::DisplayItem::HelperLine(ix, iy, iw, ih, s) if s == word => Some((*ix, *iy, *iw, *ih)),
+            _ => None,
+        });
+        let (dim_x, dim_y, dim_w, dim_h) = icon("dim").expect("a dim icon at the slider's low end");
+        let (bright_x, bright_y, bright_w, bright_h) = icon("bright").expect("a bright icon at the slider's high end");
+        for (w, h) in [(dim_w, dim_h), (bright_w, bright_h)] {
+            assert_eq!((w, h), (16, 16), "the end icons are 16 px");
+        }
+        assert_eq!(dim_y, bright_y, "both icons sit on the slider's row");
+        // the slider's hit region is the track: the dim icon ends 8 px before it, the bright one starts 8 px after
+        let track = panels::hits::all().into_iter().find(|h| matches!(h.act, panels::hits::Act::Brightness { .. }))
+            .expect("the Brightness slider is interactive");
+        let gap = 8;
+        assert_eq!(dim_x + dim_w + gap, track.x, "the dim icon is 8 px clear of the track's left end");
+        assert_eq!(bright_x, track.x + track.w + gap, "the bright icon is 8 px clear of the track's right end");
+    });
+}
+
+/// BL9889 (owner/settings-mac-displays): the scaling card says a scaled resolution may affect performance while the
+/// display runs at a scaled resolution (1.5x), and says nothing while it runs at the panel's own scale (1x).
+#[test]
+fn bl9889_scaled_resolution_carries_the_performance_notice() {
+    let notice_at = |scale: f64| {
+        let heads = vec![crate::wlr_outputs::WlrHead {
+            name: "DP-1".into(), width: 1920, height: 1080, refresh_hz: 60, scale,
+            enabled: true, position: (0, 0), transform: wayland_client::protocol::wl_output::Transform::Normal,
+        }];
+        let positions: Vec<(String, i32, i32)> = vec![("DP-1".into(), 0, 0)];
+        crate::desktop_config::with_live_heads_for_test(heads, || {
+            crate::display_layout::install_test_positions(positions);
+            let theme = Theme::dark();
+            let mut state = SettingsState::new();
+            state.set_active_panel(crate::state::PANELS.iter().position(|p| p.label() == "Display").unwrap());
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut fm = FocusManager::new();
+            panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
+            let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            panels::looks_like::begin_frame();
+            let said = panels::looks_like::block(&mut buf, &theme, &mut font, 20, 20, 560, "DP-1", None, (1920, 1080), None, scale) > 0;
+            (panels::looks_like::scaled_notice("DP-1"), said)
+        })
+    };
+    assert_eq!(notice_at(1.5).0.as_deref(), Some("Using a scaled resolution may affect performance."),
+        "1.5x is scaled: the notice is said");
+    assert!(notice_at(1.0).0.is_none(), "the panel's own scale carries no notice");
+}

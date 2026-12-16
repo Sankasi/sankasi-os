@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """BL1693: the shipped wallpaper directory passes every gate; a fixture with two near-identical images fails distinctness."""
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from PIL import Image
 

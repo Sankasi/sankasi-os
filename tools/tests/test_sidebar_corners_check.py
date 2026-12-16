@@ -3,9 +3,9 @@ import importlib.util
 import json
 import math
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image

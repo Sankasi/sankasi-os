@@ -115,9 +115,9 @@ fn bl1947_osd_pill_has_full_radius_ambient_falloff() {
         drawn: false,
     });
     let mut frame = vec![255u8; (w * h * 4) as usize];
-    super::draw_volume_osd(&mut frame, w, h, 1, &s);
+    super::draw_level_osd(&mut frame, w, h, 1, &s);
     // The pill rect at scale 1.
-    let (px, py, pw, ph) = super::osd::pill_rect(w, 1);
+    let (px, py, pw, ph) = super::osd::pill_rect(w, h, 1);
     let cx = px + pw / 2;
     // Just outside the pill bottom: shadow must darken the white background.
     let below = pix(&frame, w, cx, py + ph + 3);

@@ -1716,9 +1716,6 @@ pub fn record_accessibility_degradation(state: &mut crate::state::CompositorStat
     if state.switcher.is_some() {
         surfaces.push((6u64 << 56, "switcher".into(), "popover"));
     }
-    if state.hud_osd.is_some() {
-        surfaces.push((10u64 << 56, "hud".into(), "hud"));
-    }
     surfaces.sort();
     for (key, name, token) in surfaces {
         if state.accessibility_degraded.insert(key) {

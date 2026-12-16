@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Coordinator-only: both grim and Print must capture an open Alt+Tab overlay."""
 import importlib.util
-from contextlib import contextmanager, ExitStack
 import json
 import os
-from pathlib import Path
 import subprocess
 import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 
 def verify_images(before, grim, printed):

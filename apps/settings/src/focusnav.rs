@@ -15,13 +15,17 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     }
     let previous = fm.focused_key().map(str::to_string);
     let was_visible = fm.focus_visible;
-    let mut items: Vec<FocusItem> = state.panel_labels().iter().enumerate().map(|(i, label)| FocusItem {
-        key: format!("panel-{i}"), name: label.to_string(), role: Role::Tab,
-        // BL5296 (defect/20-settings-focus-ring, loop #42): the ring is inset 3 px inside the selection
-        // pill (pill at x8/y+2/w224/h32) so the crisp blue keyboard ring sits clear of the pill's material
-        // rim and accent stripe instead of coinciding with them — focus reads distinct from selection.
-        rect: Rect { x: 11.0, y: (crate::layout::sidebar_top() + i as i32 * 36 + 5 - crate::layout::sidebar_scroll()) as f32, w: 218.0, h: 26.0 },
-        enabled: !crate::layout::sidebar_collapsed(),
+    // BL5296 (defect/20-settings-focus-ring, loop #72 2026-12-15-1434): "the blue focus outline ... competes with the
+    // selected fill and leading marker. The ring feels tight around row contents." The inset capsule rim (loop #68) nested
+    // the band between the pill edge and the leading marker - still inside the row, still tight. The row's focus rim now
+    // sits OUTSIDE the row: the synced rect IS the selection pill (x8, row_y+2, w224, h32, corner md 10) and the manager's
+    // outset rim (set_ring_outset(2, 2), Role::Tab only) draws a 2 px focus_ring-coloured stroke 2 px clear of the pill on
+    // every side (x 4-5 / 234-235, corner 14, concentric with the pill's corner 10 + the 4 px reach). The row itself -
+    // icon, label, selection fill, leading marker - is never painted by the ring, so moving focus cannot shift anything.
+    let scroll = crate::layout::sidebar_scroll();
+    let mut items: Vec<FocusItem> = state.panel_labels().iter().enumerate().map(|(i, label)| {
+        let row_y = crate::layout::sidebar_top() + i as i32 * 36 - scroll;
+        FocusItem { key: format!("panel-{i}"), name: label.to_string(), role: Role::Tab, rect: Rect { x: 8.0, y: (row_y + 2) as f32, w: 224.0, h: 32.0 }, enabled: !crate::layout::sidebar_collapsed() }
     }).collect();
     let (sx, sy, sw, sh) = if crate::layout::unified() {
         let (x,y,w,h) = crate::layout::search_field(); (x,y-crate::layout::ROW_H,w,h)
@@ -92,6 +96,8 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     fm.set_default_ring_role("control");
     // BL4963: one crisp rim around each capsule instead of the two-stroke external outline.
     fm.set_capsule_rim(true);
+    // BL5296 (loop #72): sidebar rows take the outset rim (2 px clear, 2 px stroke); pane controls keep the inset capsule rim.
+    fm.set_ring_outset(2.0, 2.0);
     // BL5083 (loop21/settings-focus-ring): the SAME geometry everywhere — sidebar rows take the
     // capsule rim too (the default "control" radius), not the looser selection radius, so the
     // keyboard ring reads as one crisp accent stroke on rows, sliders, switches and menus alike,
@@ -467,15 +473,12 @@ mod bl2982_tests {
         }
     }
 
-    /// The row of pane `i` shows the focus rim. BL5035: BL4963 (loop13/focus-system) replaced
-    /// BL4446's two-stroke external outline with ONE crisp accent rim inset inside the row
-    /// capsule, so the accent stroke sits on the row's inner left edge (row starts at x 8)
-    /// and nothing is painted outside the row any more.
+    /// The row of pane `i` shows the focus rim: the one capsule rim, 2 px inside the row rect (x11), so its band is at
+    /// x 13-14 at the row's mid-height (BL5296 loop #68).
     fn ring_on_row(buf: &Renderer, theme: &Theme, i: usize) -> bool {
         let ring = sankasi_toolkit::controls::focus_ring_color(theme);
-        let y = crate::layout::sidebar_top() + i as i32 * 36 + 2 + 16;
-        // the capsule rim: accent just inside the row's left edge (x 9-11)
-        (8..20).any(|x| {
+        let y = crate::layout::sidebar_top() + i as i32 * 36 + 18;
+        (13..15).any(|x| {
             let p = buf.pixels()[(buf.px(y) as u32 * buf.size_px().0 + buf.px(x) as u32) as usize];
             let c = [(p >> 16) as u8, (p >> 8) as u8, p as u8];
             c == ring

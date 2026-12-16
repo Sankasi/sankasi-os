@@ -123,8 +123,8 @@ def greeter_screenshot(path):
         pid, user = (line.split() + ["", ""])[:2]
         if user and user != USER and pid:
             env = sh(f"sudo -n cat /proc/{pid}/environ 2>/dev/null | tr '\\0' '\\n'")
-            rt = re.search(r"^XDG_RUNTIME_DIR=(.+)$", env, re.M)
-            wl = re.search(r"^WAYLAND_DISPLAY=(.+)$", env, re.M)
+            rt = re.search(r"^XDG_RUNTIME_DIR=(.+)$", env, re.MULTILINE)
+            wl = re.search(r"^WAYLAND_DISPLAY=(.+)$", env, re.MULTILINE)
             if rt:
                 sock = (rt.group(1), wl.group(1) if wl else "wayland-0", user)
                 break
@@ -222,7 +222,7 @@ def greetd_config():
 
 
 def default_session_command():
-    m = re.search(r"\[default_session\][^\[]*?command\s*=\s*\"([^\"]*)\"", greetd_config(), re.S)
+    m = re.search(r"\[default_session\][^\[]*?command\s*=\s*\"([^\"]*)\"", greetd_config(), re.DOTALL)
     return m.group(1) if m else ""
 
 

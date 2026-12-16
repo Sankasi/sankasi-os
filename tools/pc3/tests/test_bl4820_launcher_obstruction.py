@@ -15,7 +15,6 @@ Verified here against the shipped files:
   2. a non-launcher popover alone still passes (the normal bar-popover path);
   3. the launcher-want check still requires tiles (unchanged).
 """
-import importlib.util
 import unittest
 from pathlib import Path
 
@@ -36,7 +35,9 @@ contam() { echo "CONTAM: $2"; }
 __SNIPPET__
 problem 'x' '__WANT__'
 """.replace("__SNIPPET__", snippet).replace("__STATE__", state_line).replace("__WANT__", want)
-    import subprocess, tempfile, os
+    import os
+    import subprocess
+    import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
         f.write(harness)
         path = f.name

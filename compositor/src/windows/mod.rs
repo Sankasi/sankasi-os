@@ -2383,6 +2383,7 @@ pub fn set_fullscreen(state: &mut CompositorState, id: WindowId, fullscreen: boo
         tracing::debug!("set_fullscreen: {:?} entered fullscreen, bars hidden", id);
         Ok(true)
     } else if !fullscreen && ws.fullscreen {
+        let space = state.pane.focus_space_of(id.0).map(|f| f.workspace);
         // TS14/TS15: exit via pane — restores to origin workspace/tile or parks
         // as orphaned when the origin workspace is gone. The pane tracks window
         // membership so this integrates with open_app windows on the test machine.
@@ -2416,6 +2417,18 @@ pub fn set_fullscreen(state: &mut CompositorState, id: WindowId, fullscreen: boo
         }
         ws.fullscreen = false;
         state.auto_hide_bars = false;
+        // BL9870: the screen goes back with the window; it stayed on the full screen desktop, which was empty now, and the window was gone
+        if let Some(space) = space {
+            if state.pane.active_workspace() == space {
+                let home = state.pane.window_workspace(id.0);
+                state.pane.switch_workspace(home);
+            }
+            let used = state.windows.keys().any(|w| state.pane.window_workspace(w.0) == space);
+            if !used && state.pane.active_workspace() != space {
+                remove_workspace(state, space);
+            }
+            state.wayland_dirty = true;
+        }
         tracing::debug!("set_fullscreen: {:?} exited fullscreen, bars visible", id);
         Ok(false)
     } else {

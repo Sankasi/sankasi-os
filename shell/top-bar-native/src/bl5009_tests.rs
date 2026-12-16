@@ -59,7 +59,9 @@ fn bl5009_no_line_crosses_the_popover_interior() {
             let mut pm = Pixmap::new((pw as u32 * scale as u32).max(1), (ph as u32 * scale as u32).max(1)).unwrap();
             pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
             draw_popup_chrome_for(&mut pm, &theme, kind.radius(), scale, if kind == crate::popup::PopupKind::ControlCentre { "control_centre" } else { "popover" });
-            let panel = theme.panel;
+            // the panel's own colour as painted (BL9936: the Control Centre's body is dense, not the bare panel colour)
+            let c = pm.pixel(pm.width() / 2, pm.height() / 3).unwrap();
+            let panel = [c.red(), c.green(), c.blue()];
             // a real chord crosses any margin; the corner-arc ink stops within the radius
             let margin = kind.radius() as u32 + 8;
             let (main, anti) = diagonal_crossing_pixels(&pm, panel, scale, margin);

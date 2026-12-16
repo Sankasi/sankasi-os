@@ -427,16 +427,24 @@ pub fn list_card_tint_dark(theme: &Theme) -> [u8; 3] {
     theme.token("card_tint_dark").unwrap_or([10, 10, 14])
 }
 
+/// BL5602: the card material the dark list reads through.
+const MATERIAL_CARD_TINT_DARK: [u8; 3] = [18, 18, 24];
+const MATERIAL_CARD_TINT_ALPHA: f32 = 0.42;
+/// BL5290 (loop #64): the dark list card is a dark reading surface (BL5315 called it "the black list"), not the solid #1e1e1e: the
+/// wallpaper is read through the card's frost, dimmed by the list's own tint, and the light filenames and metadata are tuned against it.
+pub fn dark_card_reading_surface(theme: &Theme, wallpaper: [u8; 3]) -> [u8; 3] {
+    let mix = |base: u8, c: u8, a: f32| (base as f32 * (1.0 - a) + c as f32 * a).round() as u8;
+    let material = [0, 1, 2].map(|k| mix(wallpaper[k], MATERIAL_CARD_TINT_DARK[k], MATERIAL_CARD_TINT_ALPHA));
+    let tint = list_card_tint_dark(theme);
+    [0, 1, 2].map(|k| mix(material[k], tint[k], LIST_CARD_TINT_ALPHA_DARK))
+}
+
 /// BL5602: the composited card surface over `wallpaper` (what the ink is read against).
-/// BL5315/BL9812 (newer): the list body is the SOLID Appearance token at full opacity, so
-/// the surface the ink reads against no longer depends on the wallpaper — Dark returns
-/// the #1e1e1e solid token, Light the opaque card surface (0.48 tint kept for its card
-/// system, no wallpaper dependency of its own branch's drawn body in the frosted path).
+/// BL5290 (loop #64): the list card is clear glass again, so the dark surface is the card material under the list's dark tint.
 pub fn glass_surface_over(theme: &Theme, wallpaper: [u8; 3]) -> [u8; 3] {
     let mix = |base: [u8; 3], c: [u8; 3], a: f32| -> [u8; 3] { [0, 1, 2].map(|k| (base[k] as f32 * (1.0 - a) + c[k] as f32 * a).round() as u8) };
-    let _ = wallpaper;
     if theme.dark {
-        sankasi_toolkit::solid::DARK_CONTENT
+        dark_card_reading_surface(theme, wallpaper)
     } else {
         let card_surface = sankasi_ui::theme::card_over(theme.bg, false);
         [0, 1, 2].map(|k| ((wallpaper[k] as f32 * 0.48 + card_surface[k] as f32 * 0.52).round() as u8).min(255))
@@ -1353,25 +1361,20 @@ impl ContentView {
         error_message: Option<&str>,
     ) {
         self.painted_bounds.set(Some((x_off, y_off, width, height)));
-        // BL5290 (defect/10-files, loop #42): the dark-theme content card must actually
-        // BE the calmer glass the ink model assumes. The compositor's MATERIAL_CARD
-        // frost alone transmits 58 % of a bright wallpaper, so the pane read as a broad
-        // grey-bright wash and the light metadata ink tuned against the darker modeled
-        // surface went weak on it. Paint the darker dark-theme tint (card_tint_dark at
-        // LIST_CARD_TINT_ALPHA_DARK) exactly on the compositor region rect — the same
-        // rect list_card_for_view returns, same 12 px radius — so it is one coincident
-        // layer, not the nested frame BL9122 removed. Light theme already matches its
-        // model (0.48 tint) and stays untouched.
-        // BL5315 (defect/40-motion-window-open-settled, loop #55: "the black list …"),
-        // superseded by BL9812 (owner/core-apps-solid-appearance): the list body is the
-        // SOLID Appearance surface (Dark #1e1e1e) at full opacity — no wallpaper mix, no
-        // near-black card_tint_dark blend. The card now matches every other core app's
-        // body token instead of reading as a detached black slab, and glass_surface_over
-        // models the same token so the ink system stays calibrated to it.
+        // BL5290 (loop #64, defect/10-files: "the large charcoal list ... blocks backdrop transmission"): the list card is a dark
+        // GLASS tint, not a slab. BL5315/BL9812 painted the SOLID #1e1e1e Appearance token here — the charcoal slab the screen review
+        // kept failing the window for; it left 0 % backdrop transmission. The card now takes the compositor's MATERIAL_CARD frost
+        // (loop #42's modeled calm glass, `dark_card_reading_surface`) and the app blends the darker dark-theme tint
+        // (`card_tint_dark` at LIST_CARD_TINT_ALPHA_DARK) over the same card rect at that alpha, so the wallpaper still reads through
+        // the frost (≈ 24 % of a bright wall survives the two layers) and the light ink stays tuned to the modeled surface. Light
+        // theme already matches its model (0.48 tint) and stays untouched.
         if theme.dark && view_frosted() {
             let (cx, cy, cw, ch) = list_card_for_view(x_off, y_off, width, height);
             if cw > 0 && ch > 0 {
-                buf.fill_rounded_rect(cx, cy, cw as u32, ch as u32, 12, sankasi_toolkit::solid::content(theme));
+                sankasi_toolkit::glass::blend_rounded(
+                    buf, cx, cy, cw as u32, ch as u32, 12,
+                    list_card_tint_dark(theme), LIST_CARD_TINT_ALPHA_DARK,
+                );
             }
         }
         // BL9663: clear stale truncation info; the list draw loop repopulates it.
@@ -8232,24 +8235,28 @@ mod bl5508_tests {
             "BL5508 VERIFY FAIL: 8 px gutter must show unmodified backdrop              ({:.1}% matched wallpaper, expected >90%)", ratio * 100.0);
     }
 
-    /// BL9812 (newer than BL5508/BL5602, defect/40-motion-window-open-settled "the
-    /// black list"): the dark list body is the SOLID Appearance token at full
-    /// opacity — the shipped draw path lays sankasi_toolkit::solid::content with no
-    /// wallpaper mix, and the ink model (glass_surface_over) returns the same token.
+    /// BL5290 loop #64 (supersedes the BL5315/BL9812 solid-body pin): the dark list
+    /// body is the translucent dark tint blended over the compositor's MATERIAL_CARD
+    /// frost — the shipped draw path blends card_tint_dark at
+    /// LIST_CARD_TINT_ALPHA_DARK onto the card rect, and the ink model
+    /// (glass_surface_over) returns the dark card reading surface the wallpaper is
+    /// read through (frosted, not a slab).
     #[test]
     fn bl5508_tint_alpha_constants_match_card_glass_spec() {
         let src = include_str!("view.rs");
-        let bl5315_start = src.find("BL5315 (defect/40-motion-window-open-settled").expect("BL5315/BL9812 list-body comment must exist");
-        let block = &src[bl5315_start..bl5315_start + 1400];
-        assert!(block.contains("fill_rounded_rect") && block.contains("solid::content"),
-            "BL5315/BL9812: the dark list body must be the opaque solid Appearance token fill");
-        assert!(!block.contains("blend_rounded"),
-            "BL5315/BL9812: no translucent wallpaper blend may remain on the list body");
+        let cpos = src.find("BL5290 (loop #64, defect/10-files").expect("the loop #64 list-card comment must exist");
+        let start = src[cpos..].find("if theme.dark && view_frosted() {").map(|i| cpos + i).expect("the dark frosted list-card branch must exist");
+        let block = &src[start..start + 900];
+        assert!(block.contains("blend_rounded") && block.contains("list_card_tint_dark") && block.contains("LIST_CARD_TINT_ALPHA_DARK"),
+            "BL5290 loop #64: the dark list body must be the dark tint blended over the card frost");
+        // the calm-glass layer keeps the 0.58 dark tint alpha the ink system is tuned against
+        assert!((super::LIST_CARD_TINT_ALPHA_DARK - 0.58).abs() < 1e-6, "LIST_CARD_TINT_ALPHA_DARK must stay 0.58");
         let dark = Theme::dark();
-        assert_eq!(super::glass_surface_over(&dark, [200, 180, 160]), sankasi_toolkit::solid::DARK_CONTENT,
-            "BL9812: the ink model reads against the solid #1e1e1e token regardless of wallpaper");
-        assert_eq!(super::glass_surface_over(&dark, [20, 20, 20]), sankasi_toolkit::solid::DARK_CONTENT,
-            "BL9812: the ink model is wallpaper-independent in dark");
+        let bright = super::glass_surface_over(&dark, [235, 225, 210]);
+        let dim = super::glass_surface_over(&dark, [20, 20, 20]);
+        assert_ne!(bright, dim, "BL5290 loop #64: the card glass must transmit the wallpaper (frost), not a wallpaper-independent slab");
+        assert!(super::glass_surface_over(&dark, [235, 225, 210]) == super::dark_card_reading_surface(&dark, [235, 225, 210]),
+            "the ink model reads against the dark card reading surface");
     }
 
     /// BL5508: the card keeps its 12 px rounded corner on the solid body.

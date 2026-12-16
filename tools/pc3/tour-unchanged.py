@@ -13,7 +13,6 @@ RGB or RGBA, not interlaced), as grim writes them.
 """
 import argparse
 import struct
-import sys
 import zlib
 from pathlib import Path
 

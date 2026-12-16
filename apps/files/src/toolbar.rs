@@ -1353,7 +1353,9 @@ mod tests {
         let rim_y = (0..phh as usize).find(|&y| bright(mid_x, y)).expect("location field rim present");
         let first_rim = (px..(px + 40).min(pw as usize)).find(|&x| bright(x, rim_y)).expect("rim top row");
         let inset = first_rim - px;
-        assert!(inset >= 12, "BL5290: capsule rim straight run starts ~height/2 in, got inset {inset} (radius-8 rectangle would be ~8)");
+        // BL9945: the rim follows the corner now, so its top row starts where the arc comes within a pixel of the top: 9 to 10 px in for
+        // this 16 px arc, 4 px for a radius of 8 (12 was measured while the rim left the corners out)
+        assert!((8..=12).contains(&inset), "BL5290: the capsule's top row starts 9 to 10 px in, got {inset} (a radius-8 rectangle: 4)");
     }
 
     #[test]

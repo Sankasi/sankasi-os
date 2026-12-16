@@ -38,6 +38,7 @@ RULE = "/etc/polkit-1/rules.d/49-sankasi-as3-test.rules"
 import secrets
 import signal
 import string
+
 TEST_USER = "sktest-as3"
 PASS = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
 USER = os.environ.get("USER") or subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()

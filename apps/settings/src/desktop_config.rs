@@ -592,6 +592,12 @@ pub settings_last_panel: usize,
     /// BL9873: whether the top bar writes the charge left of the battery. Owner default OFF, as on macOS.
     #[serde(default)]
     pub show_battery_percentage: bool,
+    /// BL9886: Low Power Mode on the Battery page: 0 = Never (default), 1 = Only on Battery, 2 = Always.
+    #[serde(default)]
+    pub low_power_mode: u8,
+    /// BL9886: the usage graph range on the Battery page: 0 = Last 24 Hours (default), 1 = Last 10 Days.
+    #[serde(default)]
+    pub battery_usage_range: u8,
     /// BL2629: the NTP server the clock is kept right with.
     #[serde(default = "default_ntp_server")]
     pub ntp_server: String,
@@ -870,6 +876,8 @@ impl Default for DesktopConfig {
             do_not_disturb: false,
             dnd_schedule: DndScheduleCfg::default(),
             show_battery_percentage: false,
+            low_power_mode: 0, // BL9886: Low Power Mode defaults to Never
+            battery_usage_range: 0, // BL9886: the usage graph opens on Last 24 Hours
             show_date_in_bar: false, // BL9772: owner default OFF — the bar clock shows the time only
             notification_apps: std::collections::HashMap::new(),
             notification_app_options: std::collections::HashMap::new(),
@@ -2001,7 +2009,7 @@ pub fn parse_edid_name(edid: &[u8]) -> Option<String> {
 
 /// A friendly monitor name: the EDID model name of the connector (`/sys/class/drm/card*-<connector>/edid`), else the pretty
 /// connector ("HDMI-1").
-pub fn friendly_output_name(connector: &str) -> String {
+pub(crate) fn friendly_output_name(connector: &str) -> String {
     let bare = connector.strip_prefix("card").and_then(|r| r.split_once('-')).map(|(_, rest)| rest).unwrap_or(connector);
     if let Ok(entries) = fs::read_dir("/sys/class/drm") {
         for e in entries.flatten() {

@@ -11,13 +11,13 @@ import hashlib
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import socket
 import stat
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 
 def require(ok, reason):
@@ -117,7 +117,8 @@ def poll(read, predicate, reason, timeout=10):
 class Input:
     """One owned keyboard and absolute pointer; no per-key device setup latency."""
     def __init__(self, width, height):
-        from evdev import UInput, AbsInfo, ecodes as e
+        from evdev import AbsInfo, UInput
+        from evdev import ecodes as e
         self.e, self.width, self.height = e, width, height
         keys = [e.KEY_LEFTMETA, e.KEY_LEFTALT, e.KEY_LEFTSHIFT, e.KEY_TAB,
                 e.KEY_ESC, e.KEY_LEFT, e.KEY_RIGHT, e.KEY_S]

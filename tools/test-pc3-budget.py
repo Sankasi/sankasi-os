@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Run the standalone budget script against a real resident Linux process."""
 import os
-import sys
-from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name('pc3-budget.sh')
 

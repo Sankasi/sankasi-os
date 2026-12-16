@@ -1959,7 +1959,7 @@ mod bl3128_tests {
     fn bl3128_set_default_text_plain_writes_mimeapps_and_queries_correctly() {
         let _dir = setup_test_env();
         // Create a test .desktop file that handles text/plain.
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let home = std::path::PathBuf::from(crate::tenv::var("HOME").unwrap());
         create_test_desktop(&home, "test-editor.desktop", "Test Editor", &["text/plain"]);
 
         // Set default for text/plain to our test editor.
@@ -1997,7 +1997,7 @@ mod bl3128_tests {
     #[test]
     fn bl3128_scan_installed_apps_finds_user_dir_handlers() {
         let _dir = setup_test_env();
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let home = std::path::PathBuf::from(crate::tenv::var("HOME").unwrap());
         create_test_desktop(&home, "my-editor.desktop", "My Editor", &["text/plain"]);
 
         // scan_installed_apps with explicit user dir must find the test .desktop file.
@@ -2018,7 +2018,7 @@ mod bl3128_tests {
     #[test]
     fn bl3128_atomic_write_rolls_back_on_failure() {
         let _dir = setup_test_env();
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let home = std::path::PathBuf::from(crate::tenv::var("HOME").unwrap());
         create_test_desktop(&home, "editor-a.desktop", "Editor A", &["text/plain"]);
 
         // Set a valid default first.
@@ -2055,7 +2055,7 @@ mod bl3128_tests {
     #[test]
     fn bl3128_app_display_name_returns_nonempty_for_valid_desktop() {
         let _dir = setup_test_env();
-        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let home = std::path::PathBuf::from(crate::tenv::var("HOME").unwrap());
         create_test_desktop(&home, "named-app.desktop", "Named Application", &["text/plain"]);
 
         // app_display_name may transform the Name= field (e.g., title-casing);

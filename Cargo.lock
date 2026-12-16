@@ -4713,6 +4713,7 @@ dependencies = [
  "log",
  "png 0.17.16",
  "sankasi-a11y",
+ "sankasi-app-discovery",
  "sankasi-appui",
  "sankasi-assistant",
  "sankasi-audio-state",
@@ -5046,6 +5047,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-scanner",
  "wayland-server",
+ "x11rb",
  "zbus",
 ]
 

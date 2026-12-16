@@ -2,8 +2,14 @@
 "Access denied" to everyone else, and only the manager's InUse and the PropertiesChanged signals are public. Commands on stdin, one a line:
   start N APP | stop N | crash N | quit
 Prints "ready", then one line for each command done. Every property read is written to stderr."""
-import sys, threading, dbus, dbus.service, dbus.mainloop.glib
+import sys
+import threading
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
 from gi.repository import GLib
+
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 P = 'org.freedesktop.DBus.Properties'
 G = 'org.freedesktop.GeoClue2'

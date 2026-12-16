@@ -79,21 +79,18 @@ fn the_pill_is_48px_high_centred_and_64px_above_the_bottom_edge_at_both_scales()
 }
 
 #[test]
-fn the_fill_is_the_theme_surface_at_the_hud_tint_alpha_and_the_text_is_the_primary_colour() {
+fn the_fill_is_the_solid_body_and_the_text_is_the_primary_colour() {
     for dark in [true, false] {
         let mut s = state(dark);
         show(&mut s, HudKind::Layout("English (US)".into()), 300);
         let (p, w, h) = frame(&s, 1);
         let (x, y, bw, bh) = pill_box(&p, w, h).unwrap();
         let theme = &s.active_theme.colours;
-        let (surface, primary) = (hex3(&theme.surface), hex3(&theme.on_surface));
-        let tint = if dark { 0.78 } else { 0.82 };
-        // the frame under the pill is white, which the HUD material's adaptation pulls toward the theme before the tint goes over it
-        let under = crate::shell::glass::prepared_luma(255.0, dark, "hud") as f32;
-        let expect: [u8; 3] = std::array::from_fn(|i| (surface[i] as f32 * tint + under * (1.0 - tint)).round() as u8);
+        let primary = hex3(&theme.on_surface);
+        let expect = crate::shell::osd::body(&s);
         // the empty right-hand padding of the pill
         let probe = pix(&p, w, x + bw - 6, y + bh / 2);
-        assert!(close(probe, expect, 6), "dark={dark}: fill {probe:?}, want {expect:?} (surface {surface:?} at {tint})");
+        assert!(close(probe, expect, 1), "dark={dark}: fill {probe:?}, want {expect:?}");
         // some text pixel is the primary colour
         let text_px = (0..bh).flat_map(|dy| (0..bw).map(move |dx| (dx, dy))).filter(|(dx, dy)| close(pix(&p, w, x + dx, y + dy), primary, 6)).count();
         assert!(text_px > 20, "dark={dark}: primary-colour text/icon pixels: {text_px}");

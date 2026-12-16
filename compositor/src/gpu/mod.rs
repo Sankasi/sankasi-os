@@ -194,6 +194,8 @@ pub fn base_signature(state: &CompositorState, overlay: Option<ShellSurfaceId>) 
     // the workspace pill is up for under two seconds after a switch: its words are part of what is on the screen, so the
     // frame is composed when it comes and when it goes, and reused in between (D09)
     state.workspace_osd.and_then(|o| o.text()).hash(&mut h);
+    // BL9946: the level display over a frame the CPU composes (the lock screen): what it shows and how faded it is
+    crate::shell::osd::level_look(state).map(|(g, f, a)| (format!("{g:?}"), f.to_bits(), (a * 255.0) as u8)).hash(&mut h);
     state.output.physical_size.hash(&mut h);
     state.output.buffer_scale().hash(&mut h);
     // SC5: which monitor's view this is, and whether its own wallpaper has been decoded
@@ -331,6 +333,8 @@ pub fn base_signature(state: &CompositorState, overlay: Option<ShellSurfaceId>) 
 /// Falls back to the window's own geometry when there is no host or the host is gone.
 /// BL4411: the window acrylic's cloud field (screen-aligned) and the blur layers of the windows (one each).
 const ACR_CLOUD: u64 = 21u64 << 56;
+/// BL9946: the volume and brightness display.
+const LEVEL_LAYER: u64 = 23u64 << 56;
 fn acr_blur_id(id: crate::state::WindowId) -> u64 {
     (22u64 << 56) | id.0
 }
@@ -1158,6 +1162,12 @@ impl GpuCompositor {
         // them a window repaint under the open menu redraws only the window's damaged rect while the menu's blur reads the
         // framebuffer across that redraw boundary — fresh pixels one side, stale ones the other: the vertical seam.
         items.extend(winmenu_damage_items(state, s, self.layered_frames));
+        // BL9946: the HUD pill and the level display likewise. With no item of their own they came and went without damage: over a
+        // still desktop the frame asked for them was skipped as unchanged, and nothing showed.
+        for (id, rect) in [10u64 << 56, LEVEL_LAYER].into_iter().zip(crate::shell::osd::damage_rects(state, pw, ph, s)) {
+            let key = if rect.width > 0 { self.layered_frames + 1 } else { 0 };
+            items.push(damage::Item { id, key, prev_key: key, rect, part: None });
+        }
         let ck = hash(&|h| (cursor_px, cw, ch, state.busy_cursor_active).hash(h));
         items.push(damage::Item {
             id: 3u64 << 56,
@@ -1517,6 +1527,40 @@ impl GpuCompositor {
             self.skipped_frames += 1;
             return Ok(());
         }
+        let glass_blur = state.active_theme.colours.glass_blur_radius.max(1) * s;
+        let reduced_transparency = state.display_modes.reduced_transparency;
+        let shadow_tint = crate::shell::SsdLook::for_state(state).shadow_tint;
+        // BL9946: the volume and brightness display; its shadow fades with it
+        let level = crate::shell::osd::level_image(state, pw, ph, s);
+        let hud = crate::shell::osd::hud_image(state, pw, ph, s);
+        let (level_alpha, hud_alpha) = (level.as_ref().map_or(1.0, |l| l.4), hud.as_ref().map_or(1.0, |l| l.4));
+        let shadow_alpha = |lid: u64| if lid == LEVEL_LAYER { level_alpha } else if lid == (10u64 << 56) { hud_alpha } else { 1.0 };
+        let panels: [Option<(u64, Rect, Vec<u8>, u32, u32, f32, bool)>; 9] = [
+            crate::shell::switcher::panel_image(state, pw, ph, s)
+                .map(|(r, px, w, h)| (6u64 << 56, r, px, w, h, (crate::shell::switcher::R_PANEL * s as f32).round(), true)),
+            crate::shell::tile_picker::panel_image(state, s).map(|(r, px, w, h)| (8u64 << 56, r, px, w, h, 14.0 * s as f32, true)),
+            crate::shell::snap_assist::slot_image(state, s).map(|(r, px, w, h)| (9u64 << 56, r, px, w, h, 14.0 * s as f32, false)),
+            // BL2351: the HUD pill (a layer of its own, its shadow under it)
+            hud.map(|(r, px, w, h, _)| (10u64 << 56, r, px, w, h, r.height as f32 / 2.0, true)),
+            level.map(|(r, px, w, h, _)| (LEVEL_LAYER, r, px, w, h, r.height as f32 / 2.0, true)),
+            // BL2222: the keyboard window menu, its submenu and the hint pill of a window being moved or resized (popover and HUD materials)
+            crate::shell::winmenu::menu_image(state, s).or_else(|| crate::shell::winmenu::desktop_menu_image(state, s)).map(|(r, px, w, h)| (11u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
+            crate::shell::winmenu::submenu_image(state, s).or_else(|| crate::shell::winmenu::desktop_submenu_image(state, s)).map(|(r, px, w, h)| (12u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
+            crate::shell::winmenu::pill_image(state, s).map(|(r, px, w, h)| (13u64 << 56, r, px, w, h, 8.0 * s as f32, true)),
+            // BL2570: the missing-app dialog (popover material, e4)
+            crate::shell::errors::dialog_image(state, s).map(|(r, px, w, h)| (16u64 << 56, r, px, w, h, crate::shell::errors::DIALOG_R * s as f32, true)),
+        ];
+        // BL9946: each panel is drawn whole or not at all: its glass blurs what lies under all of it. A redrawn part that reaches a
+        // panel or its shadow takes in all of them; the parts stay apart, so one part holds the whole panel.
+        let panel_layers = |lid: u64| crate::shell::elevation_layers_for(if lid == (16u64 << 56) || lid == (6u64 << 56) { 4 } else if lid == (11u64 << 56) || lid == (12u64 << 56) { 2 } else { 3 }, state.windows_dark);
+        let panel_reach = |lid: u64, panel: Rect, shadow: bool| {
+            let reach = if shadow && !reduced_transparency { crate::shell::shadow_reach(panel_layers(lid), s) } else { 0 };
+            clip_to(Rect { x: panel.x - reach, y: panel.y - reach, width: panel.width + 2 * reach as u32, height: panel.height + 2 * reach as u32 }, pw, ph)
+        };
+        let plan = match plan {
+            damage::Plan::Rects(v) => damage::Plan::Rects(damage::take_in(v, &panels.iter().flatten().map(|p| panel_reach(p.0, p.1, p.6)).collect::<Vec<_>>())),
+            p => p,
+        };
         self.timer.begin_frame(gl);
         if bg_changed {
             let t0 = std::time::Instant::now();
@@ -1631,8 +1675,8 @@ impl GpuCompositor {
             width: pw,
             height: ph,
         };
-        for pass in passes {
-            match pass {
+        for pass in &passes {
+            match *pass {
                 Some(part) => self.scene.set_scissor(gl, part),
                 None => self.scene.clear_scissor(gl),
             }
@@ -2772,30 +2816,21 @@ impl GpuCompositor {
         // switcher's and the picker's) and its glass frosted over what was drawn so far, as the bar's (the same blur and glass pass; the
         // CPU frame blurs the same pixels and draws the same panel). The pictures change with the highlight, the pointer and their
         // fade-in, so they are uploaded for every frame they are up (a fraction of the frame) and the blur is not kept between frames.
-        let glass_blur = state.active_theme.colours.glass_blur_radius.max(1) * s;
-        let reduced_transparency = state.display_modes.reduced_transparency;
-        let shadow_tint = crate::shell::SsdLook::for_state(state).shadow_tint;
-        let panels: [Option<(u64, Rect, Vec<u8>, u32, u32, f32, bool)>; 8] = [
-            crate::shell::switcher::panel_image(state, pw, ph, s)
-                .map(|(r, px, w, h)| (6u64 << 56, r, px, w, h, (crate::shell::switcher::R_PANEL * s as f32).round(), true)),
-            crate::shell::tile_picker::panel_image(state, s).map(|(r, px, w, h)| (8u64 << 56, r, px, w, h, 14.0 * s as f32, true)),
-            crate::shell::snap_assist::slot_image(state, s).map(|(r, px, w, h)| (9u64 << 56, r, px, w, h, 14.0 * s as f32, false)),
-            // BL2351: the HUD pill (a layer of its own, its shadow under it, its glass frosted over what was drawn so far)
-            crate::shell::osd::hud_image(state, pw, ph, s).map(|(r, px, w, h)| (10u64 << 56, r, px, w, h, r.height as f32 / 2.0, true)),
-            // BL2222: the keyboard window menu, its submenu and the hint pill of a window being moved or resized (popover and HUD materials)
-            crate::shell::winmenu::menu_image(state, s).or_else(|| crate::shell::winmenu::desktop_menu_image(state, s)).map(|(r, px, w, h)| (11u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
-            crate::shell::winmenu::submenu_image(state, s).or_else(|| crate::shell::winmenu::desktop_submenu_image(state, s)).map(|(r, px, w, h)| (12u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
-            crate::shell::winmenu::pill_image(state, s).map(|(r, px, w, h)| (13u64 << 56, r, px, w, h, 8.0 * s as f32, true)),
-            // BL2570: the missing-app dialog (popover material, e4)
-            crate::shell::errors::dialog_image(state, s).map(|(r, px, w, h)| (16u64 << 56, r, px, w, h, crate::shell::errors::DIALOG_R * s as f32, true)),
-        ];
         for (lid, panel, px, uw, uh, radius, shadow) in panels.into_iter().flatten() {
             let region = clip_to(panel, pw, ph);
             if region.width == 0 || region.height == 0 {
                 continue;
             }
-            self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
             keep.insert(lid);
+            // BL9946 (owner, PC5: the volume and brightness display blinked): the clip was still the last redrawn part's, so a frame
+            // that also redrew another part (a window's commit, the pointer) painted what lies under the panel and not the panel
+            let reach = panel_reach(lid, panel, shadow);
+            match passes.iter().find(|p| p.is_none_or(|part| damage::touches(&part, &reach))) {
+                Some(Some(part)) => self.scene.set_scissor(gl, *part),
+                Some(None) => self.scene.clear_scissor(gl),
+                None => continue,
+            }
+            self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
             if reduced_transparency {
                 self.timer.begin(gl, rastertime::Layer::Overlay);
                 self.scene.draw_layer(gl, lid, panel, Blend::Premul, size)?;
@@ -2807,21 +2842,23 @@ impl GpuCompositor {
             // to R_PANEL and the shadow is the rounded-rect shadow at the same radius, so nothing rectangular shows behind the panel.
             if shadow {
                 // BL5091: the window menu wears the lighter e2 shadow of the status popovers, matching the CPU panel draw
-                let layers = crate::shell::elevation_layers_for(if lid == (16u64 << 56) || lid == (6u64 << 56) { 4 } else if lid == (11u64 << 56) || lid == (12u64 << 56) { 2 } else { 3 }, state.windows_dark);
-                let reach = crate::shell::shadow_reach(layers, s);
-                let part = clip_to(
-                    Rect { x: panel.x - reach, y: panel.y - reach, width: panel.width + 2 * reach as u32, height: panel.height + 2 * reach as u32 },
-                    pw,
-                    ph,
-                );
-                self.scene.draw_shadow_part(gl, panel, radius, layers, shadow_tint, s, part, size, 1.0)?;
+                let layers = panel_layers(lid);
+                let part = reach;
+                self.scene.draw_shadow_part(gl, panel, radius, layers, shadow_tint, s, part, size, shadow_alpha(lid))?;
+            }
+            // the on-screen displays are solid (owner, 15 Dec 2026): no glass under them
+            if lid == (10u64 << 56) || lid == LEVEL_LAYER {
+                self.timer.begin(gl, rastertime::Layer::Overlay);
+                self.scene.draw_layer(gl, lid, panel, Blend::Premul, size)?;
+                self.timer.end(gl);
+                continue;
             }
             let mut k = std::collections::hash_map::DefaultHasher::new();
             (bg_sig, region.x, region.y, region.width, region.height, self.layered_frames).hash(&mut k);
             self.timer.begin(gl, rastertime::Layer::Blur);
             let panel_blur = if lid == (6u64 << 56) {
                 crate::shell::switcher::blur_radius(state) * s
-            } else if lid == (10u64 << 56) || lid == (13u64 << 56) {
+            } else if lid == (13u64 << 56) {
                 crate::shell::glass::material_blur("hud") * s
             } else if lid == (11u64 << 56) || lid == (12u64 << 56) || lid == (16u64 << 56) {
                 crate::shell::glass::popover_frost_blur() * s
@@ -2833,15 +2870,11 @@ impl GpuCompositor {
             // the switcher's own material (depth-text-glass.md section 4.1): its saturation and grain over the backdrop
             let (sat, noise) = if lid == (6u64 << 56) {
                 (crate::shell::glass::material_saturation("switcher"), crate::shell::glass::backdrop_noise_amp("switcher", look.dark) / 255.0)
-            } else if lid == (10u64 << 56) || lid == (13u64 << 56) {
+            } else if lid == (13u64 << 56) {
                 (crate::shell::glass::material_saturation("hud"), crate::shell::glass::backdrop_noise_amp("hud", look.dark) / 255.0)
             } else if lid == (11u64 << 56) || lid == (12u64 << 56) || lid == (16u64 << 56) {
                 (crate::shell::glass::material_saturation("popover"), crate::shell::glass::backdrop_noise_amp("popover", look.dark) / 255.0)
             } else { (1.0, 0.0) };
-            // the HUD adapts its backdrop like the bar's popovers (the lift and the pull toward the theme); the switcher is under the
-            // workspace scrim instead
-            // the HUD adapts its backdrop like the bar's popovers (the lift and the pull toward the theme); the switcher is under the
-            // workspace scrim instead
             // BL4076: pass the panel's corner radius so the GPU glass shader clips to the
             // rounded rect. Passing (0, 0) drew a rectangular glass surface outside the 18 px
             // panel radius, producing the visible square fringe reported by design defect-hunt.
@@ -2851,8 +2884,7 @@ impl GpuCompositor {
             } else {
                 (0, 0)
             };
-            let adapt = (lid == (10u64 << 56)).then_some(look.dark);
-            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, adapt, noise, None, 0.0, false, 0.0)?;
+            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, None, noise, None, 0.0, false, 0.0)?;
             self.timer.end(gl);
         }
         // BL2568: the disk-full banner: opaque, no glass, over everything below the popovers
@@ -2861,7 +2893,13 @@ impl GpuCompositor {
             self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
             keep.insert(lid);
             self.timer.begin(gl, rastertime::Layer::Overlay);
-            self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+            for pass in &passes {
+                match *pass {
+                    Some(part) => self.scene.set_scissor(gl, part),
+                    None => self.scene.clear_scissor(gl),
+                }
+                self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+            }
             self.timer.end(gl);
         }
         // BL2222: the accent outline of a window being moved or resized from the keyboard menu: solid, over its frame, no glass
@@ -2870,7 +2908,13 @@ impl GpuCompositor {
             self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
             keep.insert(lid);
             self.timer.begin(gl, rastertime::Layer::Overlay);
-            self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+            for pass in &passes {
+                match *pass {
+                    Some(part) => self.scene.set_scissor(gl, part),
+                    None => self.scene.clear_scissor(gl),
+                }
+                self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+            }
             self.timer.end(gl);
         }
         // BL1254: the native layered path needs the same strong seam as CPU
@@ -2885,7 +2929,13 @@ impl GpuCompositor {
             }
             keep.insert(lid);
             self.timer.begin(gl, rastertime::Layer::Overlay);
-            self.scene.draw_layer(gl, lid, rect, Blend::Over, size)?;
+            for pass in &passes {
+                match *pass {
+                    Some(part) => self.scene.set_scissor(gl, part),
+                    None => self.scene.clear_scissor(gl),
+                }
+                self.scene.draw_layer(gl, lid, rect, Blend::Over, size)?;
+            }
             self.timer.end(gl);
         }
         for w in state.windows.values().filter(|w| w.client_released) {

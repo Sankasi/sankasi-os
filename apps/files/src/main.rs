@@ -129,6 +129,8 @@ mod bl5290_layout_tests;
 mod bl5290_loop42_tests;
 mod bl5290_loop48_tests;
 #[cfg(test)]
+mod bl5290_loop64_tests;
+#[cfg(test)]
 mod bl2161_tests;
 mod layout;
 mod ops;
@@ -511,6 +513,13 @@ fn open_start(cli_dir: Option<&str>, model: &mut FileModel, sidebar: &mut Sideba
             model.navigate_to(dir);
             sidebar.sync_to_path(dir);
         }
+        // BL9940: a file is shown selected in its folder
+        Some(file) if std::path::Path::new(file).is_file() => {
+            model.reveal(std::path::Path::new(file));
+            if let Some(folder) = std::path::Path::new(file).parent() {
+                sidebar.sync_to_path(&folder.to_string_lossy());
+            }
+        }
         Some(_) => {
             model.load_home();
             sidebar.select_home();
@@ -668,7 +677,7 @@ fn main() {
 
     // CA2: CLI argument overrides saved state — allows the test machine checks to open a
     // specific directory (e.g. check-bl156-files-trash passes a temp dir).
-    let cli_dir = std::env::args().nth(1);
+    let cli_dir = std::env::args().nth(1).map(|a| single_instance::local_path(&a)).map(|a| if std::path::Path::new(&a).is_file() { std::path::absolute(&a).map_or(a, |p| p.to_string_lossy().into_owned()) } else { a });
     advanced::set(saved_state.show_advanced);
     if !advanced::mode_allowed(content.mode) {
         content.mode = view::ViewMode::List;
@@ -3103,13 +3112,6 @@ fn strips_h(model: &FileModel) -> i32 {
         + if model.search_chips_visible() { search_chips::STRIP_H } else { 0 }
 }
 
-/// BL9812 (owner/core-apps-solid-appearance): the content plane colour for the
-/// solid body — the shared toolkit appearance token, ignoring the glass key so
-/// the compositor's acrylic never shows through the Files content.
-pub(crate) fn bl9812_content_plane(theme: &Theme) -> [u8; 3] {
-    sankasi_toolkit::solid::body_fill(theme)
-}
-
 /// BL4411/BL4416: the whole window as premultiplied ARGB with its root background alpha 0 (the compositor's acrylic shows through it), made by the
 /// toolkit's one glass helper. The passes register no controls (the normal frame, drawn first, did).
 #[allow(clippy::too_many_arguments)]
@@ -3183,15 +3185,11 @@ fn draw_frame(
         );
     }
 
-    // BL9812 (owner/core-apps-solid-appearance): the Files content body is a
-    // SOLID appearance surface from the shared toolkit tokens (Dark #1e1e1e /
-    // Light #ffffff) — wallpaper never shows through the content. The sidebar
-    // rail above and the 8 px gutter keep the compositor's frost (glass only
-    // on bars/sidebars); the toolbar, cards and footer draw over this plane.
-    if glass {
-        let content_x = (sidebar_w + 8) as i32;
-        buf.fill_rect(content_x, 0, w.saturating_sub(content_x as u32), h, bl9812_content_plane(theme));
-    }
+    // BL5290 (loop #64, defect/10-files: "the large charcoal list and footer block backdrop transmission"): BL9812 painted the
+    // content body the solid Appearance token (#1e1e1e dark), the charcoal slab the screen review kept failing the window for. The
+    // list body is frosted glass: in the glass path it stays the transparent root (the compositor's MATERIAL_CARD region over the
+    // content rect is the reading surface), and in the non-glass path it keeps the window background the root was cleared to.
+    let _ = glass;
 
     // Sidebar divider
     // BL5221: removed the dark opaque sidebar divider stroke that crossed toolbar,
@@ -6647,8 +6645,7 @@ mod bl5317_files_tests {
     /// compositor's acrylic composite rear content through the card.
     /// BL9826 (design-gap/motion-material-coupling): the settled material must not
     /// depend on the motion preference — the shipped frame path declares vibrancy
-    /// and presents the glass frame regardless of theme.reduce_motion (the BL9812
-    /// solid content plane is what guarantees no rear bleed in either mode), so
+    /// and presents the glass frame regardless of theme.reduce_motion, so
     /// toggling reduced motion changes movement only, never the body material.
     #[test]
     fn bl5317_files_material_is_independent_of_reduce_motion() {
@@ -6663,8 +6660,10 @@ mod bl5317_files_tests {
         let gblock = &src[gpos..gpos + 600];
         assert!(!gblock.contains("!theme.reduce_motion"), "BL9826: the frame choice must not depend on the motion preference");
         assert!(gblock.contains("glass_frame"), "BL9826: glass_frame presents in both motion modes");
-        // the solid content plane is the no-bleed guarantee
-        assert!(src.contains("solid::body_fill"), "BL9812 solid body must back the no-bleed guarantee");
+        // BL5290 (loop #64): the solid BL9812 body is gone (the charcoal list slab); the list body is the translucent dark tint over
+        // the frosted card material (see the loop #64 tests), and the glass frame is still presented in both motion modes above.
+        let gone = "bl9812_".to_string() + "content_plane"; // spliced so this grep does not match its own needle
+        assert!(!src.contains(&gone), "BL5290 loop #64: the solid content-body helper must be gone");
     }
 }
 
@@ -6672,19 +6671,14 @@ mod bl5317_files_tests {
 mod bl9812_tests {
     use super::*;
 
-    /// BL9812: the Files content plane is the solid appearance token, never
-    /// the glass acrylic — it must equal the toolkit's body_fill in both
-    /// modes and stay opaque even with a glass key set.
+    /// BL5290 (loop #64, supersedes BL9812 for the Files content plane): the shipped frame paints no solid content body anywhere,
+    /// so the list reads as the frosted card material in both themes.
     #[test]
-    fn bl9812_files_content_plane_is_solid_appearance_token() {
-        let dark = Theme::dark();
-        let light = Theme::light();
-        assert_eq!(bl9812_content_plane(&dark), sankasi_toolkit::solid::DARK_CONTENT);
-        assert_eq!(bl9812_content_plane(&light), sankasi_toolkit::solid::LIGHT_CONTENT);
-        sankasi_toolkit::window_focus::set_glass_key(Some([0, 0, 0]));
-        let got = bl9812_content_plane(&dark);
-        sankasi_toolkit::window_focus::set_glass_key(None);
-        assert_eq!(got, sankasi_toolkit::solid::DARK_CONTENT,
-            "BL9812: Files content ignores the glass key — wallpaper never shows through");
+    fn bl9812_files_content_plane_is_not_painted_solid() {
+        let src = include_str!("main.rs");
+        let gone = "bl9812_".to_string() + "content_plane"; // spliced so this grep does not match its own needle
+        assert!(!src.contains(&gone), "BL5290: the BL9812 solid content-plane helper must be gone");
+        let old = "fill_rect(content_".to_string() + "x"; // spliced so this grep does not match its own needle
+        assert!(!src.contains(&old), "BL5290: the frame must not paint a solid body over the content rect");
     }
 }

@@ -1,6 +1,7 @@
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -70,7 +71,11 @@ class TogglePixels(unittest.TestCase):
 
 class LiveWorkflow(unittest.TestCase):
     def run_check(self, broken=False, vrr=True, lost_focus=False, origin=(0,0), paged=False):
-        import contextlib,io,json,tempfile,types
+        import contextlib
+        import io
+        import json
+        import tempfile
+        import types
         from unittest import mock
         with tempfile.TemporaryDirectory() as directory:
             home=Path(directory)

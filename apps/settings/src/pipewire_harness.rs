@@ -9,6 +9,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+/// WirePlumber settings that leave the host's sound cards, Bluetooth and cameras alone.
+pub const NO_HARDWARE: &str = "wireplumber.profiles = {\n  main = {\n    monitor.alsa = disabled\n    monitor.alsa-midi = disabled\n    monitor.bluez = disabled\n    monitor.v4l2 = disabled\n    monitor.libcamera = disabled\n  }\n}\n";
+
 /// One private PipeWire at a time: the service environment hook is process-wide.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -48,7 +51,7 @@ impl PrivatePipeWire {
         // The graph is only the nodes the test adds.
         let conf = me.dir.join(".config/wireplumber/wireplumber.conf.d");
         std::fs::create_dir_all(&conf).unwrap();
-        std::fs::write(conf.join("90-hermetic.conf"), "wireplumber.profiles = {\n  main = {\n    monitor.alsa = disabled\n    monitor.alsa-midi = disabled\n    monitor.bluez = disabled\n    monitor.v4l2 = disabled\n    monitor.libcamera = disabled\n  }\n}\n").unwrap();
+        std::fs::write(conf.join("90-hermetic.conf"), NO_HARDWARE).unwrap();
         let wp = spawn("wireplumber", &[], "wireplumber.log");
         me.children.push(wp);
         if crate::service_cli::available("pipewire-pulse") {

@@ -172,7 +172,7 @@ fn draw_rows(q: &str) -> tiny_skia::Pixmap {
     let mut pm = tiny_skia::Pixmap::new(584, 480).unwrap();
     pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
     let mut ctx = LauncherCtx {
-        text: &mut text, icons: &mut icons, apps: &apps, query: q, tab: 0, recents: &[], scroll: 0.0, scrolling: false, hover: None, press: None,
+        text: &mut text, icons: &mut icons, apps: &apps, query: q, tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None,
         selected_raw: 0, running: vec![], reduce_motion: true, fg: theme.fg, mut_: theme.mut_, accent: theme.accent, hover_c: theme.hover,
         sel: SelectionSpec::from_theme(&theme), menu_edge_alpha: material_value("popover", "edge_alpha", theme.dark, 0.12), menu: None, menu_hover: None,
         menu_pinned: false, info: None, panel: theme.panel, line: theme.token("border").unwrap_or(theme.line), rows: rows(q), drag: None, combine: None,

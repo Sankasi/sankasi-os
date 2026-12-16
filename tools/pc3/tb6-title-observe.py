@@ -4,10 +4,10 @@ import argparse
 import datetime
 import json
 import math
-from pathlib import Path
 import socket
 import sys
 import time
+from pathlib import Path
 
 
 def inspect(path, timeout):
@@ -73,7 +73,7 @@ def observed_title(report, app):
     if expected not in labels:
         raise ValueError(f"bar title is {labels!r}, expected {expected!r}; native bar must publish its inspection tree")
     return {"app": app, "app_id": window["app_id"], "window_id": window["id"],
-            "title": labels[labels.index(expected)], "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "title": labels[labels.index(expected)], "observed_at": datetime.datetime.now(datetime.UTC).isoformat(),
             "inspect_report": report}
 
 

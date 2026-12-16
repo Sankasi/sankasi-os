@@ -200,3 +200,38 @@ fn bl629_mixed_pending_captures_never_write_denied_clients_shm() {
         "denied SHM must remain byte-for-byte untouched even beside an allowed capture"
     );
 }
+
+/// BL9946 (PC5): each client that came and went left its wl_output in the compositor's table for good, and every pass walked it.
+#[test]
+fn the_outputs_of_clients_that_left_are_forgotten() {
+    let config = OutputConfig { name: "OUTPUTS".into(), physical_size: (320, 200), scale: 1.0, refresh_hz: 60, transform: Transform::Normal };
+    let mut state = CompositorState::new(config.clone());
+    let mut server = WaylandDisplay::new(&config).unwrap();
+    for _ in 0..20 {
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        server.insert_client_with(server_socket, true, false).unwrap();
+        let client = std::thread::spawn(move || {
+            let connection = Connection::from_socket(client_socket).unwrap();
+            let mut queue = connection.new_event_queue();
+            connection.display().get_registry(&queue.handle(), ());
+            let mut client = Client::default();
+            queue.roundtrip(&mut client).unwrap();
+            queue.roundtrip(&mut client).unwrap();
+            assert!(client.output.is_some());
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        while !client.is_finished() && Instant::now() < until {
+            server.dispatch_clients().unwrap();
+            server.drain_pending_buffers(&mut state);
+            server.display.flush_clients().unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        client.join().unwrap();
+        server.dispatch_clients().unwrap();
+        server.drain_pending_buffers(&mut state);
+        server.display.flush_clients().unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let known = server.state.wl_output_to_index.len();
+    assert!((1..=2).contains(&known), "{known} outputs known after 20 clients came and went");
+}

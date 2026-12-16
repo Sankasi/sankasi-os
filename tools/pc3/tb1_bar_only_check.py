@@ -38,7 +38,7 @@ def check(rep, layout_items, shot_path):
     if ow and abs(w - ow) > 1 and abs(w - ow * scale) > 1:
         return _fail('the bar is %s wide, the output is %s' % (w, ow))
 
-    bad_ns = re.compile(r'dock|panel|taskbar|desktop-icon|desktop_icon|desktopicons|desktop-surface', re.I)
+    bad_ns = re.compile(r'dock|panel|taskbar|desktop-icon|desktop_icon|desktopicons|desktop-surface', re.IGNORECASE)
     for b in bands:
         k, ns = b.get('kind', ''), b.get('namespace', '') or ''
         if k == 'Dock' or 'dock' in k.lower():

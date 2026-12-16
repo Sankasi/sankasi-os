@@ -4323,6 +4323,10 @@ impl BackendHandle {
         if let Some(t) = crate::session::mpris::take_toast() {
             state.show_hud(crate::state::HudKind::Track(t));
         }
+        if state.level_osd_frame_due() {
+            self.dirty = true;
+            state.wayland_dirty = true;
+        }
         if let Some(osd) = state.hud_osd.as_mut() {
             if !osd.drawn {
                 osd.drawn = true;

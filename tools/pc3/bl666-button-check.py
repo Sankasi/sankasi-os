@@ -3,11 +3,11 @@
 import json
 import math
 import os
-from pathlib import Path
 import socket
 import statistics
 import subprocess
 import time
+from pathlib import Path
 
 
 def luma(rgb):

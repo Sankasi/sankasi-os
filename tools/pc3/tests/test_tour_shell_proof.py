@@ -6,12 +6,13 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tour_shell_proof import body_below_bar, same, read_png, SHELL_STEPS  # noqa: E402
+from tour_shell_proof import SHELL_STEPS, body_below_bar, read_png, same
 
 
 def write_grab(path, body_rgb, size=(1920, 1080), bar_rgb=(20, 20, 20)):
     """Write a minimal 8-bit RGB PNG grim-style: bar rows then body rows."""
-    import struct, zlib
+    import struct
+    import zlib
     w, h = size
     def chunk(kind, data):
         c = struct.pack(">I4s", len(data), kind) + data
@@ -27,7 +28,6 @@ def write_grab(path, body_rgb, size=(1920, 1080), bar_rgb=(20, 20, 20)):
 
 
 def test_same_bodies_match():
-    import tempfile
     with tempfile.TemporaryDirectory() as t:
         write_grab(t + "/a.png", (30, 30, 30))
         write_grab(t + "/b.png", (30, 30, 30))
@@ -35,7 +35,6 @@ def test_same_bodies_match():
 
 
 def test_different_bodies_do_not_match():
-    import tempfile
     with tempfile.TemporaryDirectory() as t:
         write_grab(t + "/a.png", (30, 30, 30))
         write_grab(t + "/b.png", (90, 60, 40))
@@ -43,7 +42,6 @@ def test_different_bodies_do_not_match():
 
 
 def test_missing_capture_fails_the_check():
-    import tempfile
     with tempfile.TemporaryDirectory() as t:
         write_grab(t + "/01-01-desktop.png", (30, 30, 30))
         r = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve().parent.parent / "tour_shell_proof.py"), t], capture_output=True, text=True)
@@ -52,7 +50,6 @@ def test_missing_capture_fails_the_check():
 
 
 def test_bare_desktop_capture_fails_the_check():
-    import tempfile
     with tempfile.TemporaryDirectory() as t:
         write_grab(t + "/01-01-desktop.png", (30, 30, 30))
         write_grab(t + "/04-03-launcher-grid.png", (30, 30, 30))
@@ -63,7 +60,6 @@ def test_bare_desktop_capture_fails_the_check():
 
 
 def test_open_surfaces_pass_the_check():
-    import tempfile
     with tempfile.TemporaryDirectory() as t:
         write_grab(t + "/01-01-desktop.png", (30, 30, 30))
         # every SHELL_STEPS id, each a distinct body colour so none reads as the bare desktop

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Collect observed native surfaces over the verified bright wallpaper."""
 import importlib.util
-from contextlib import contextmanager
-import os
-import uuid
 import json
-from pathlib import Path
+import os
 import subprocess
 import sys
 import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
 
 
 def collect(evidence, report, capture):

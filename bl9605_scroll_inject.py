@@ -10,7 +10,14 @@ Usage (as root):
  sudo python3 bl9605_scroll_inject.py touchpad <delta> # two-finger Y delta (pos = down)
  sudo python3 bl9605_scroll_inject.py pagedown # KEY_PAGEDOWN via sk-press
 """
-import fcntl, glob, os, struct, subprocess, sys, time
+import fcntl
+import glob
+import os
+import struct
+import subprocess
+import sys
+import time
+
 
 def ioctl(number, size=4, direction=1):
     return (direction << 30) | (size << 16) | (85 << 8) | number

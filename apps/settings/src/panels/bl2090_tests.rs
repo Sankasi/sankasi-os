@@ -30,6 +30,9 @@ impl Graph {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        let conf = dir.join(".config/wireplumber/wireplumber.conf.d");
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(conf.join("90-hermetic.conf"), crate::pipewire_harness::NO_HARDWARE).unwrap();
         let mut g = Graph { dir, daemons: Vec::new() };
         g.daemons.push(g.spawn("pipewire"));
         let deadline = Instant::now() + sankasi_test_timing::scaled(Duration::from_secs(10));
@@ -41,10 +44,18 @@ impl Graph {
         Some(g)
     }
 
+    /// BL9942: a home of its own, no hardware and no session bus. WirePlumber on the person's own bus took their sound card
+    /// from the running one for as long as this test ran, and their saved routes were written again.
     fn spawn(&self, bin: &str) -> Child {
         Command::new(bin)
             .env("PIPEWIRE_RUNTIME_DIR", &self.dir)
             .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("HOME", &self.dir)
+            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-bus", self.dir.display()))
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CACHE_HOME")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

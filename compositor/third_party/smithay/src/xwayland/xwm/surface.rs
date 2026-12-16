@@ -372,6 +372,28 @@ impl X11Surface {
         self.state.lock().unwrap().pid
     }
 
+    /// Sankasi BL9940: the PID of the process whose connection owns this window, by the X server's word (the X-Resource extension).
+    ///
+    /// Unlike [`X11Surface::pid`], which repeats what the app wrote on its window: a sandboxed app writes the number it has in its
+    /// own PID namespace, which is some other process here.
+    pub fn client_pid(&self) -> Option<u32> {
+        use x11rb::protocol::res::{self, ConnectionExt as _};
+        let conn = self.conn.upgrade()?;
+        let spec = res::ClientIdSpec {
+            client: self.window,
+            mask: res::ClientIdMask::LOCAL_CLIENT_PID,
+        };
+        let reply = conn.res_query_client_ids(&[spec]).ok()?.reply().ok()?;
+        reply.ids.iter().find_map(|id| id.value.first().copied())
+    }
+
+    /// Sankasi BL9940: have the X server close the connection of the app that owns this window.
+    pub fn kill_client(&self) -> Result<(), ConnectionError> {
+        let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
+        conn.kill_client(self.window)?;
+        conn.flush()
+    }
+
     /// Returns if the window is considered to be a popup.
     ///
     /// Corresponds to the internal `_NET_WM_STATE_MODAL` state of the underlying X11 window.

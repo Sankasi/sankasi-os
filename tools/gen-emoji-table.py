@@ -7,7 +7,9 @@ Without an argument the file is fetched from https://unicode.org/Public/emoji/la
 emoji are kept (what a keyboard offers). Multi-person skin-tone combinations are left out; single skin tones are kept as
 ordinary entries named "<base>: <tone> skin tone", which the picker swaps in for the chosen tone.
 """
-import re, sys, urllib.request
+import re
+import sys
+import urllib.request
 
 URL = "https://unicode.org/Public/emoji/latest/emoji-test.txt"
 text = open(sys.argv[1], encoding="utf-8").read() if len(sys.argv) > 1 else urllib.request.urlopen(URL, timeout=60).read().decode()

@@ -80,7 +80,7 @@ impl Live {
         let mut bar = None;
         live.wait(|l| {
             bar = l.state.shell_surfaces.values().find(|s| s.kind == ShellKind::TopBar && s.client_pixels.is_some()).map(|s| s.id);
-            bar.is_some() && l.target("user").is_some()
+            bar.is_some() && l.target("appgrid").is_some()
         });
         live.bar = bar.unwrap();
         // the bar settles its layout in the first seconds (a status item arrives, the buttons shift): let it, so a click lands where

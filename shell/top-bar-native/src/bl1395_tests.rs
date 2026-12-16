@@ -77,7 +77,7 @@ fn render(theme: &Theme, scale: f32, mode: Mode, blank: bool, icon: &str) -> (Pi
         tab: 0,
         recents: &[],
         scroll: 0.0,
-        scrolling: false,
+        scrolling: false, scroll_to: None,
         hover: None,
         press: None,
         selected_raw: -1,

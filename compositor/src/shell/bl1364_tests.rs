@@ -346,7 +346,7 @@ fn bl1364_actual_osd_e3_pixels_match_tokens_and_solid_mode_has_no_shadow() {
             for alpha in [0.5, 1.0] {
                 let (w, h) = (720 * scale, 440 * scale);
                 let mut state = themed_state(w, h, scale, dark);
-                let r = osd::pill_rect(w, scale);
+                let r = osd::pill_rect(w, h, scale);
                 let base = [240, 244, 248, 255].repeat((w * h) as usize);
                 let mut actual = base.clone();
                 let mut expected = base.clone();
@@ -359,7 +359,6 @@ fn bl1364_actual_osd_e3_pixels_match_tokens_and_solid_mode_has_no_shadow() {
                     &state,
                     osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)),
                     0.5,
-                    "50%",
                     alpha,
                 );
                 let layers = Box::leak(
@@ -396,7 +395,6 @@ fn bl1364_actual_osd_e3_pixels_match_tokens_and_solid_mode_has_no_shadow() {
                     &state,
                     osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::Waves(1)),
                     0.5,
-                    "50%",
                     alpha,
                 );
                 let mut changed = 0;

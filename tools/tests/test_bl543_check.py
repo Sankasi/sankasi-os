@@ -2,13 +2,13 @@
 import importlib.util
 import json
 import os
-import subprocess
-import time
-from pathlib import Path
 import socket
+import subprocess
 import tempfile
 import threading
+import time
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "pc3/check-bl543-gestures.py"
 spec = importlib.util.spec_from_file_location("bl543_check", SCRIPT)

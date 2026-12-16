@@ -1634,27 +1634,7 @@ mod bl645_tests {
     }
 }
 
-/// BL701: the key two app ids are compared by. Pinned apps are named `org.sankasi.terminal` while the apps announce
-/// `sankasi-terminal` (their xdg app_id), so a pin never matched its running window: the window got a second icon and
-/// the focus indicator sat under the wrong one. Lower-cased, `.desktop` and the vendor prefixes removed.
-pub fn app_key(id: &str) -> String {
-    let mut s = id.trim().to_lowercase();
-    if let Some(t) = s.strip_suffix(".desktop") {
-        s = t.to_string();
-    }
-    for p in ["com.ciyora.", "org.sankasi.", "com.sankasi.", "org.ciyora.", "sankasi-", "ciyora-"] {
-        if let Some(t) = s.strip_prefix(p) {
-            s = t.to_string();
-            break;
-        }
-    }
-    s
-}
-
-/// BL701: whether two app ids name the same app (never for an empty id).
-pub fn same_app(a: &str, b: &str) -> bool {
-    !a.is_empty() && !b.is_empty() && app_key(a) == app_key(b)
-}
+pub use sankasi_app_discovery::pins::{app_key, same_app};
 
 /// BL701: the icon glyph name to draw for an app: the icon if the icon set has it; else, for a path or theme name
 /// (`/usr/share/icons/hicolor/.../sankasi-terminal.svg`, `utilities-terminal`), its stem with vendor prefixes and

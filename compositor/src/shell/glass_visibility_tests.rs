@@ -343,8 +343,16 @@ fn bl1220_visible_glass_and_sharp_text_are_preserved_on_gpu() {
                     let clamp_delta = crate::shell::glass::clamp_log().iter().map(|(_, d)| *d).fold(0.0f32, f32::max);
                     let parity = 6 + (12.0 * clamp_delta).ceil() as i32;
                     let mut opaque_glyphs = 0;
+            // BL9944: the 4 px along the edge are left out (the two paths draw the rim light differently); round a corner that band
+            // follows the panel's arc, where the CPU frame's rim runs.
+            let state_radius = state.shell_surfaces.values().map(|ss| crate::shell::layer_corner_radius(ss.kind, &ss.namespace)).fold(0.0f64, f64::max);
+            let in_edge_band = |x: u32, y: u32| {
+                let (dx, dy) = (x.min(r.width - 1 - x) as f64 + 0.5, y.min(r.height - 1 - y) as f64 + 0.5);
+                dx < state_radius && dy < state_radius && (state_radius - dx).hypot(state_radius - dy) > state_radius - 4.0
+            };
             for y in 4..r.height - 4 {
                 for x in 4..r.width - 4 {
+                    if in_edge_band(x, y) { continue; }
                     let p = (y * r.width + x) as usize;
                     let src = p * 4;
                     let dst = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;

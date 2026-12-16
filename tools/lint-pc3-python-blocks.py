@@ -8,7 +8,10 @@ string (a `$( ... )` may hold its own quotes), the bash substitutions ($VAR, ${V
 Usage: python3 tools/lint-pc3-python-blocks.py [tools/pc3]      exit 0: all compile, exit 1: the failures are listed as file:line: error.
 sk-push runs it when a push touches tools/pc3/ (exit code 9 there).
 """
-import glob, os, re, sys
+import glob
+import os
+import re
+import sys
 
 OPEN = re.compile(r'python3 (?:-I )?-c "')
 

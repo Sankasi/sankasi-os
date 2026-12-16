@@ -4,12 +4,12 @@ import importlib.util
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('xwayland_probe', Path(__file__).with_name('xwayland-map-ssd.py'))
 base = importlib.util.module_from_spec(spec)

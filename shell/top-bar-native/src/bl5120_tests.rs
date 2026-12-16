@@ -68,10 +68,9 @@ fn bl5120_ethernet_tile_draws_wired_glyph_not_empty_circle() {
     );
 
     // The shipped draw path selects NETWORK_WIRED_ICON on Ethernet-only machines.
-    let src = include_str!("draw.rs");
+    let src = include_str!("draw_cc_modules.rs");
     assert!(
-        src.contains("NETWORK_WIRED_ICON")
-            && src.contains("data.wired && !state.system.wifi_adapter"),
+        src.contains("Tile::Wifi if data.wired && !data.wifi_adapter => crate::glyphs::NETWORK_WIRED_ICON"),
         "BL5120: the Wifi tile icon match must switch to the wired glyph on Ethernet-only machines"
     );
 }
@@ -123,8 +122,8 @@ fn bl5120_volume_row_shows_no_output_wording_not_no_backlight() {
 #[test]
 fn bl9072_circle_tile_label_clears_bottom_by_10px() {
     use crate::control_center as cc;
-    // Label box height is 12 px (hardcoded in draw_cc_circle_tile call).
-    let label_box_h: f32 = 12.0;
+    // the caption is 11 px
+    let label_box_h: f32 = 11.0;
     let label_bottom = cc::CIRCLE_LABEL_TOP + label_box_h;
     let bottom_padding = cc::CIRCLE_H - label_bottom;
     assert!(bottom_padding >= 10.0,

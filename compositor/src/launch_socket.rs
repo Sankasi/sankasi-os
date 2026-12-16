@@ -363,6 +363,29 @@ fn serve(conn: UnixStream) {
                 }
             }
         }
+        // BL9946: `level volume PERCENT on|muted`: the bar, which follows PipeWire, saw the volume change
+        Ok(n) if n > 0 && line.starts_with("level ") => match crate::level_osd::parse(&line) {
+            None => "error unknown level".to_string(),
+            Some(_) if !crate::shell_trust::is_the_top_bar(&conn) => "error only the top bar may tell".to_string(),
+            Some(level) => {
+                crate::level_osd::tell(level);
+                "ok".to_string()
+            }
+        },
+        // BL9940: `force-quit APP_ID`: Force Quit in the menu of an app icon in the bar. Only the installed top bar may ask, and the main
+        // loop does it only right after a real click or key (`force_quit_due`).
+        Ok(n) if n > 0 && line.starts_with("force-quit ") => {
+            let app_id = line.trim_end_matches(['\n', '\r']).trim_start_matches("force-quit ").trim();
+            if app_id.is_empty() {
+                "error no app".to_string()
+            } else if !crate::shell_trust::is_the_top_bar(&conn) {
+                tracing::warn!("BL9940: force-quit refused: the caller is not the installed top bar");
+                "error only the top bar may ask".to_string()
+            } else {
+                PENDING_FORCE_QUIT.lock().unwrap().push((app_id.to_string(), Instant::now()));
+                "ok".to_string()
+            }
+        }
         Ok(n) if n > 0 && line.starts_with("window-behavior ") => crate::windows::collection::command(&line),
         Ok(n) if n > 0 && ["workspace-view ", "switch-workspace-output ", "new-workspace-output ", "assign-workspace-output "].iter().any(|prefix| line.starts_with(prefix)) => {
             crate::output_workspaces::command(&line)
@@ -460,6 +483,14 @@ pub static PENDING_NEW_WORKSPACE: std::sync::atomic::AtomicBool = std::sync::ato
 /// `windows::switch_workspace`.
 /// BL9805: an edit chord the top bar asked for, and when.
 pub static PENDING_EDIT_KEY: std::sync::Mutex<Option<(EditKey, Instant)>> = std::sync::Mutex::new(None);
+
+/// BL9940: the apps the top bar asked to force quit, and when.
+pub static PENDING_FORCE_QUIT: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// BL9940: a person is behind a force quit asked for at `asked`: a real press came at most 2 s before it.
+pub fn force_quit_due(asked: Instant, last_press: Option<Instant>) -> bool {
+    last_press.is_some_and(|p| p <= asked && asked.duration_since(p) <= Duration::from_secs(2))
+}
 
 /// BL9805: the edit actions the menu bar may type into the focused app, and nothing else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1734,6 +1765,26 @@ mod tests {
         serve(server);
         let mut answer=String::new();client.read_to_string(&mut answer).unwrap();
         assert_eq!(answer,"error workspace images require a trusted shell client\n");
+    }
+
+    /// BL9940: only the installed top bar may have an app force quit, and only right after a person's press.
+    #[test]
+    fn bl9940_force_quit_is_refused_to_a_stranger_and_needs_a_person() {
+        use std::io::Write;
+        for (sent, want) in [("force-quit org.example.notes\n", "error only the top bar may ask\n"), ("force-quit \n", "error no app\n")] {
+            let (a, b) = UnixStream::pair().unwrap();
+            (&a).write_all(sent.as_bytes()).unwrap();
+            serve(b);
+            let mut got = String::new();
+            let _ = (&a).read_to_string(&mut got);
+            assert_eq!(got, want);
+        }
+        assert!(PENDING_FORCE_QUIT.lock().unwrap().is_empty());
+        let press = Instant::now();
+        assert!(force_quit_due(press + Duration::from_millis(300), Some(press)));
+        assert!(!force_quit_due(press + Duration::from_secs(3), Some(press)));
+        assert!(!force_quit_due(press, Some(press + Duration::from_millis(1))), "the press came after");
+        assert!(!force_quit_due(press, None));
     }
 
     #[test]

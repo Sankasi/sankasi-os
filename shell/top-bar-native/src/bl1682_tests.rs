@@ -35,7 +35,7 @@ fn render_panel(theme: &Theme, scale: f32) -> Pixmap {
     let mut text = TextRenderer::new(13.0);
     let mut icons = crate::app_icons::IconCache::default();
     let mut ctx = LauncherCtx {
-        text: &mut text, icons: &mut icons, apps: &apps, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+        text: &mut text, icons: &mut icons, apps: &apps, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
         hover: None, press: None, selected_raw: -1, running: vec![], reduce_motion: true, fg: theme.fg, mut_: theme.mut_,
         accent: theme.accent, hover_c: theme.hover, sel: SelectionSpec::from_theme(theme), menu: None, menu_hover: None,
         menu_pinned: false, info: None, menu_edge_alpha: 0.12, panel: theme.panel, line: theme.line, rows: vec![], drag: None,

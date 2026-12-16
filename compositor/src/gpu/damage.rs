@@ -153,6 +153,19 @@ pub fn simplify(list: &[Rect]) -> Vec<Rect> {
     v
 }
 
+/// `parts` (from [`simplify`]) where one that reaches into any of `whole` takes it in whole. The parts still never overlap, so
+/// each of `whole` lies inside one part or outside all of them.
+pub fn take_in(mut parts: Vec<Rect>, whole: &[Rect]) -> Vec<Rect> {
+    loop {
+        let cut: Vec<Rect> = whole.iter().copied().filter(|w| parts.iter().any(|p| touches(p, w) && !contains(p, w))).collect();
+        if cut.is_empty() {
+            return parts;
+        }
+        parts.extend(cut);
+        parts = simplify(&parts);
+    }
+}
+
 /// What changed between two frames' item lists. Items are compared by position: an item at a place the other frame has
 /// another in (a window raised, one that came or went) damages both.
 pub fn diff(prev: &[Item], cur: &[Item]) -> Vec<Rect> {

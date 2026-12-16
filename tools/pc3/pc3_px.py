@@ -25,7 +25,8 @@ import json
 import os
 import socket
 import sys
-from runtime_dir import compositor_sock, runtime_dir  # BL4451
+
+from runtime_dir import compositor_sock  # BL4451
 
 DEVICE_W, DEVICE_H = 1920, 1080  # sk-click.py WIDTH / HEIGHT: the uinput absolute axes
 

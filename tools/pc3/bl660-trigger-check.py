@@ -3,11 +3,11 @@
 import argparse
 import json
 import math
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 
 def inspect(path, deadline=None):

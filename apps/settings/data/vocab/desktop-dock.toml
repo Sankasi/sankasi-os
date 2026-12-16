@@ -1,0 +1,8 @@
+# Search vocabulary for the Desktop & Dock pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["dock", "desktop", "top bar", "taskbar", "pin", "unpin", "pinned apps", "keep in bar"]
+
+[[section]]
+name = "Apps in the bar"
+terms = ["add app", "remove app", "reorder"]

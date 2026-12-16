@@ -1,10 +1,10 @@
 """BL201: exercise the Files screenshot harness with real capture processes and PNGs."""
 import importlib.util
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image

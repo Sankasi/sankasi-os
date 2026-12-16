@@ -2,7 +2,7 @@
 //! (a JSON array of desktop ids). Every write reads the file, changes only that key and writes it back (other settings, such
 //! as the shortcut bindings Settings keeps in the same file, are left as they are). The bar re-reads it every few seconds, so a
 //! pin made in the launcher, or an edit by Settings, shows up without a restart.
-#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
+//! BL9940: shared by the bar and Settings > Desktop & Dock.
 
 use std::path::PathBuf;
 
@@ -64,6 +64,28 @@ pub fn persist_defaults_if_absent(path: &std::path::Path, ids: &[String]) -> std
     }
     write_pins(path, ids)?;
     Ok(true)
+}
+
+/// BL701: the key two app ids are compared by. Pinned apps are named `org.sankasi.terminal` while the apps announce
+/// `sankasi-terminal` (their xdg app_id), so a pin never matched its running window: the window got a second icon and
+/// the focus indicator sat under the wrong one. Lower-cased, `.desktop` and the vendor prefixes removed.
+pub fn app_key(id: &str) -> String {
+    let mut s = id.trim().to_lowercase();
+    if let Some(t) = s.strip_suffix(".desktop") {
+        s = t.to_string();
+    }
+    for p in ["com.ciyora.", "org.sankasi.", "com.sankasi.", "org.ciyora.", "sankasi-", "ciyora-"] {
+        if let Some(t) = s.strip_prefix(p) {
+            s = t.to_string();
+            break;
+        }
+    }
+    s
+}
+
+/// BL701: whether two app ids name the same app (never for an empty id).
+pub fn same_app(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && app_key(a) == app_key(b)
 }
 
 #[cfg(test)]

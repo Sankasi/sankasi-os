@@ -18,19 +18,19 @@ fn bl3242_draw_uses_count_badge_for_notifications() {
     let src = include_str!("../src/draw.rs");
     // Must use draw_count_badge with notif_badges::label for the notification badge
     assert!(
-        src.contains("draw_count_badge(state, &mut pixmap, ex + ew - 8.0, 8.0, &crate::notif_badges::label(unread_here), state.theme.danger, scale)"),
+        src.contains("draw_count_badge(state, &mut pixmap, ex + ew, BAR_BADGE_CY, &crate::notif_badges::label(unread_here), state.theme.danger, scale)"),
         "BL3242: draw.rs must use draw_count_badge for per-app notification badges at top-right of icon"
     );
 }
 
-/// BL3242: notification badge is positioned at top-right (ex + ew - 8.0, 8.0).
+/// BL3242: notification badge is positioned at top-right (ex + ew, BAR_BADGE_CY).
 #[test]
 fn bl3242_badge_positioned_top_right_of_icon() {
     let src = include_str!("../src/draw.rs");
-    // Badge centred at (ex + ew - 8.0, 8.0) places it at top-right of the icon slot
+    // The badge's right end at ex + ew places it at top-right of the icon slot
     assert!(
-        src.contains("ex + ew - 8.0, 8.0") && src.contains("notif_badges::label"),
-        "BL3242: badge must be positioned at top-right of icon (ex + ew - 8.0, 8.0)"
+        src.contains("ex + ew, BAR_BADGE_CY") && src.contains("notif_badges::label"),
+        "BL3242: badge must be positioned at top-right of icon (ex + ew, BAR_BADGE_CY)"
     );
 }
 

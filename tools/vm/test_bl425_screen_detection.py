@@ -2,6 +2,7 @@
 import json
 import unittest
 from pathlib import Path
+
 from qemu_drive import encrypted_swap_output, greeter_visible, session_visible
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'design/reviews/bl425-encrypted-install'

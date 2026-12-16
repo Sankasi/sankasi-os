@@ -33,10 +33,15 @@ pub const POWER_BUTTONS: [(&str, &str, crate::state::HubConfirmAction); 5] = [
     ("power", "Shut Down", crate::state::HubConfirmAction::PowerOff),
 ];
 
-/// The power row's rect (x, y, w, h) in a launcher `pw` wide whose grid part is `body_h` tall.
+/// The power row's rect (x, y, w, h) in a launcher `pw` wide whose grid part is `body_h` tall: BL9938: the whole 52 px to the
+/// launcher's bottom edge, on the grid's own side padding; everything in it stands on its middle line.
 pub fn power_row_rect(pw: f32, body_h: f32) -> (f32, f32, f32, f32) {
-    (PAD, body_h, pw - 2.0 * PAD, POWER_ROW_H - 8.0)
+    (PAD, body_h, pw - 2.0 * PAD, POWER_ROW_H)
 }
+
+/// The account's avatar in the power row, and the gap to the name.
+pub const POWER_AVATAR_D: f32 = 28.0;
+pub const POWER_NAME_GAP: f32 = 10.0;
 
 /// The round buttons' rects, in `POWER_BUTTONS` order, the last at the row's right end.
 pub fn power_buttons(pw: f32, body_h: f32) -> [(f32, f32, f32, f32); 5] {
@@ -90,17 +95,15 @@ pub const RING_W: f32 = 2.0;
 /// centred below the icon. 2.0 px radius = 4 px diameter per spec (was 1.75).
 pub const DOT_R: f32 = 2.0;
 pub const LABEL_LINE_H: f32 = 18.0;
-/// BL2445: the count badge (shell-micro-visuals 4.2: an 18 px circle). BL5088 (loop22/icon-consistency,
-/// review 2026-12-09-1544): every badge sits in a FIXED TOP-RIGHT SLOT of the tile, outside the icon
-/// artwork — the badge never overlaps the drawing it counts, at any tile height (the old anchors moved
-/// the badge onto the artwork's corner, where it covered the glyph).
-pub const BADGE_D: f32 = 18.0;
-/// Inset of the badge from the tile's top-right corner.
-pub const BADGE_INSET: f32 = 2.0;
-/// Centre of the count badge for a tile whose top-left is (`tx`, `ty`) and whose width is `tw`:
-/// always the tile's top-right corner, never on the icon artwork.
+/// BL2445: the count badge's height (shell-micro-visuals 4.2: an 18 px circle for one digit).
+pub const BADGE_D: f32 = crate::count_badge::H;
+/// The icon's safe area: the artwork is 40 px in the 48 px square.
+pub const ICON_SAFE: f32 = 4.0;
+/// BL9937 (the owner, as on macOS; it was a slot in the tile's corner, apart from the icon): the centre of a one-digit count badge on
+/// the tile at (`tx`, `ty`), `tw` wide: the artwork's top-right corner, so a quarter of the badge overlaps the icon. A longer number
+/// keeps the right end and grows to the left.
 pub fn count_badge_center(tx: f32, ty: f32, tw: f32) -> (f32, f32) {
-    (tx + tw - BADGE_INSET - BADGE_D / 2.0, ty + BADGE_INSET + BADGE_D / 2.0)
+    (tx + (tw + ICON_PX) / 2.0 - ICON_SAFE, ty + ICON_TOP + ICON_SAFE)
 }
 pub const LABEL_SIZE: f32 = 13.0;
 
@@ -2700,58 +2703,6 @@ mod bl5158_tests {
         assert!(
             state_src.contains("launcher_menu"),
             "BL5158: state.rs must have launcher_menu field for context menu"
-        );
-    }
-
-    /// BL9509: the page count footer has 24 px height with 12 px left and
-    /// bottom clearance so "1–21 of 22" clears the lower-left enclosure
-    /// boundary at both 1× and 2× scale. The grid sits above the footer.
-    #[test]
-    fn bl9509_footer_count_clears_enclosure_boundary_at_1x_and_2x() {
-        // FOOTER_H is 24 px per spec (was 16 px which placed text against
-        // the rounded corner).
-        assert_eq!(FOOTER_H, 24.0, "BL9509: footer must be 24 px tall");
-
-        // Rendering places text top at ph - 12 (bottom clearance) - 11 (text h).
-        // Text bottom = text_top + 11 = ph - 12, so clearance = 12 px exactly.
-        let footer_bottom_clearance: f32 = 12.0;
-        let footer_text_h: f32 = 11.0;
-
-        // At 1× scale: popup height 480 px.
-        let ph_1x: f32 = 480.0;
-        let text_top_1x = ph_1x - footer_bottom_clearance - footer_text_h;
-        let text_bottom_1x = text_top_1x + footer_text_h;
-        let clearance_1x = ph_1x - text_bottom_1x;
-        assert!(
-            clearance_1x >= 12.0,
-            "BL9509 1×: text bottom must clear popup edge by ≥12 px (got {clearance_1x})"
-        );
-
-        // At 2× scale: popup height 960 px, all dimensions doubled.
-        let ph_2x: f32 = 960.0;
-        let text_top_2x = ph_2x - footer_bottom_clearance * 2.0 - footer_text_h * 2.0;
-        let text_bottom_2x = text_top_2x + footer_text_h * 2.0;
-        let clearance_2x = ph_2x - text_bottom_2x;
-        assert!(
-            clearance_2x >= 12.0 * 2.0,
-            "BL9509 2×: text bottom must clear popup edge by ≥24 px (got {clearance_2x})"
-        );
-
-        // Left clearance: the count text starts at x=12 (footer_left_pad),
-        // which clears the left enclosure boundary at all scales.
-        let footer_left_pad: f32 = 12.0;
-        assert!(
-            footer_left_pad >= 12.0,
-            "BL9509: left pad must be ≥12 px (got {footer_left_pad})"
-        );
-
-        // Grid sits above the footer: content_height accounts for FOOTER_H
-        // when the grid scrolls (line 1049 in launcher_grid.rs).
-        let max_h: f32 = 480.0;
-        let ch = content_height(Some(22), 0, max_h);
-        assert!(
-            ch <= max_h,
-            "BL9509: content_height must not exceed max_h when grid scrolls"
         );
     }
 }

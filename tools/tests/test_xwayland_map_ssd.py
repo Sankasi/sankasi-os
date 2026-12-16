@@ -1,11 +1,11 @@
 """BL664's verdict measures real inspect messages, SSD pixels and NEW screenshots."""
 import importlib.util
 import json
-from pathlib import Path
 import socket
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image, ImageDraw
@@ -115,7 +115,7 @@ class XwaylandCheckTests(unittest.TestCase):
                             client.settimeout(.03)
                             try:
                                 errors.append(f'unexpected request: {client.recv(1)!r}')
-                            except socket.timeout:
+                            except TimeoutError:
                                 pass
                             client.sendall(json.dumps(report).encode())
                     except Exception as error:

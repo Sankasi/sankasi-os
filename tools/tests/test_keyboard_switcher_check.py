@@ -1,12 +1,12 @@
 """Run the real check against an isolated inspect server and mock input devices."""
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 CHECK = Path(__file__).resolve().parents[1] / 'pc3/check-bl297-keyboard-switcher.sh'
 
@@ -59,7 +59,7 @@ elif a[0] == 'Escape':
                 while not stopped.is_set():
                     try:
                         client, _ = server.accept()
-                    except socket.timeout:
+                    except TimeoutError:
                         continue
                     with client:
                         client.sendall(json.dumps({'input': {'keyboard_layout': (root / 'active').read_text()}}).encode())

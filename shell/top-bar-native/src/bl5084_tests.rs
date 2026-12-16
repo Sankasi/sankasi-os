@@ -28,7 +28,7 @@ fn render_tiles(theme: &sankasi_ui::theme::Theme) -> tiny_skia::Pixmap {
             // the icon disc + (for circles) the under-label, on the same geometry the live path uses
             let circle = r.h == cc::CIRCLE_H;
             let (cx, cy, cr) = if circle {
-                (r.x + r.w / 2.0, r.y + cc::CIRCLE_D / 2.0 + 8.0, cc::CIRCLE_D / 2.0)
+                (r.x + r.w / 2.0, r.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0, cc::CIRCLE_D / 2.0)
             } else {
                 (r.x + 26.0, r.y + r.h / 2.0, 16.0)
             };
@@ -56,9 +56,9 @@ fn bl5084_utility_toggles_are_glass_circles_with_the_label_underneath() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         let pm = render_tiles(&theme);
         let l = cc::layout(false);
-        for i in [4usize, 5] {
+        for i in [3usize, 5] {
             let r = l.tiles[i];
-            let (cx, cy) = (r.x + r.w / 2.0, r.y + cc::CIRCLE_D / 2.0 + 8.0);
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0);
             // edge ink at the circle's cardinal points, none at the cell's rectangle corners
             assert!(lum(px(&pm, cx + cc::CIRCLE_D / 2.0 - 1.0, cy)) > 0, "circle right edge has ink");
             assert!(lum(px(&pm, cx, cy + cc::CIRCLE_D / 2.0 - 1.0)) > 0, "circle bottom edge has ink");
@@ -77,11 +77,10 @@ fn bl5084_shape_model_holds_in_both_themes_without_overlap() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         let _ = render_tiles(&theme);
         let l = cc::layout(false);
-        assert_eq!(l.tiles[3].w, cc::WIDTH - 2.0 * cc::PAD, "Night Light is a full-width capsule");
-        assert_eq!(l.tiles[4].x + l.tiles[4].w + cc::GAP, l.tiles[5].x, "the circles sit side by side");
-        assert_eq!(l.tiles[4].h, cc::CIRCLE_H);
-        // BL9210: vertical tile spacing uses V_GAP (10 px), not GAP (12 px).
-        assert!(l.tiles[6].y >= l.tiles[5].y + cc::CIRCLE_H + cc::V_GAP, "Display sits under the circles");
+        // BL9936: two square cells side by side under Focus, Displays in the row below
+        for i in [3usize, 5] { assert_eq!((l.tiles[i].w, l.tiles[i].h), (cc::CELL, cc::CELL), "tile {i} is one cell"); }
+        assert_eq!(l.tiles[3].x + l.tiles[3].w + cc::GAP, l.tiles[5].x, "the square tiles sit side by side");
+        assert!(l.tiles[6].y >= l.tiles[5].y + cc::CIRCLE_H + cc::V_GAP, "Displays sits under them");
         for (i, a) in l.tiles.iter().enumerate() {
             assert!(a.x >= cc::PAD && a.x + a.w <= cc::WIDTH - cc::PAD + 0.01, "tile {i} inside the panel");
             for b in &l.tiles[i + 1..] {

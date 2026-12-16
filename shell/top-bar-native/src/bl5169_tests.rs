@@ -101,9 +101,9 @@ fn bl5169_cc_glass_row_uses_card_glass_fill() {
     );
 }
 
-/// BL5169: Control Centre slider groups use card glass fill (material 4).
+/// BL5169, BL9936: a Control Centre slider group is the panel's one module card: a light veil over the dense body.
 #[test]
-fn bl5169_cc_slider_group_uses_card_glass_fill() {
+fn bl9936_cc_slider_group_is_a_module_card() {
     let theme = sankasi_ui::theme::Theme::dark();
     let scale = 1.0_f32;
     let g = crate::control_center::Row2 { x: 0.0, y: 0.0, w: 280.0, h: 56.0 };
@@ -112,15 +112,8 @@ fn bl5169_cc_slider_group_uses_card_glass_fill() {
     crate::draw::draw_cc_slider_bg(&mut pm, &g, 0.5, true, false, &theme, scale);
     // Sample top-left area of the group (above the slider track)
     let p = pm.pixel(20, 10).expect("sample pixel");
-    let expected = expected_card_pixel(CARD_TINT_DARK, CARD_ALPHA_DARK);
-    let diff: i32 = (0..3)
-        .map(|c| (p.red() as i32 - expected[c] as i32).abs())
-        .sum();
-    assert!(
-        diff < 12,
-        "BL5169: CC slider group must use card glass tint {:?} α {} (got [{},{},{}], diff={})",
-        CARD_TINT_DARK, CARD_ALPHA_DARK, p.red(), p.green(), p.blue(), diff
-    );
+    assert!(p.red() == p.green() && p.green() == p.blue() && (15..40).contains(&p.red()),
+        "BL9936: the group over black is a 9 % white veil (got [{},{},{}])", p.red(), p.green(), p.blue());
 }
 
 /// BL5169: Control Centre media card uses card glass fill (material 4).

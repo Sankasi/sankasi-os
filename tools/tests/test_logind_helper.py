@@ -1,12 +1,12 @@
 """BL488: exercise the installed helper's real parser and atomic file writer."""
 import importlib.machinery
 import importlib.util
-from pathlib import Path
 import stat
 import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'image/libexec/sankasi-logind-helper'

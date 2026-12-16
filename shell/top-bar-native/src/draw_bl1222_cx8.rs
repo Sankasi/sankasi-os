@@ -38,7 +38,7 @@ fn bl1222_nested_app_menu_keeps_a_quiet_edge_and_concentric_hover() {
                     tab: 0,
                     recents: &[],
                     scroll: 0.0,
-                    scrolling: false,
+                    scrolling: false, scroll_to: None,
                     hover: None,
                     press: None,
                     selected_raw: -1,

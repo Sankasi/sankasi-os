@@ -329,9 +329,31 @@ pub fn bar_icon_names(icon: &str, app_id: &str) -> Vec<String> {
     v
 }
 
+/// The artwork of `name` resolved at the theme's size for `render_px` (or 20 when the theme has none) and decoded at
+/// `decode_px`, brought to the bar's optical box `px` with [`bar_artwork`].
+fn bar_art_at(name: &str, decode_px: u32, px: u32, app_id: &str) -> Option<Pixmap> {
+    let render_px = decode_px.min(256);
+    let path = sankasi_app_discovery::resolve_icon_for_size(name, render_px)
+        .or_else(|| sankasi_app_discovery::resolve_icon_for_size(name, 20))?;
+    let pm = load(&path, decode_px.max(render_px))?;
+    bar_artwork(pm, px, app_id)
+}
+
 /// The first of `names` that `resolve` finds.
 pub fn first_resolved<T>(names: &[String], resolve: &dyn Fn(&str) -> Option<T>) -> Option<T> {
     names.iter().find_map(|n| resolve(n))
+}
+
+/// BL5286 (loop 2026-12-15-1741, 01-desktop 2/5: "Icon styles and weights vary"): a bar slot's artwork comes from
+/// whatever installed package drew it (a 512 px GNOME app, a 16 px XPM, a symbolic monochrome), so the row mixes
+/// photographic, flat and monochrome marks of different optical weight. One optical box per slot, one ink treatment
+/// per look, whatever the source:
+/// - the body is fitted to `px` and centred ([`fit_bar_art`], supersampled);
+/// - every third-party mark is drawn through the launcher's own treatment ([`deglossed`], BL3734), so its gloss is
+///   pulled back to its body and no slot shows a specular shine the rest of the bar lacks.
+pub fn bar_artwork(pm: Pixmap, px: u32, app_id: &str) -> Option<Pixmap> {
+    let fitted = fit_bar_art(pm, px)?;
+    Some(if is_first_party(app_id) { fitted } else { deglossed(&fitted) })
 }
 
 impl IconCache {
@@ -352,11 +374,16 @@ impl IconCache {
         let key = (format!("\u{3}bar:{icon}\u{1}{app_id}"), px);
         if !self.map.contains_key(&key) {
             let sample = px.checked_mul(4)?;
-            let found = bar_icon_names(icon, app_id).iter().find_map(|name| {
-                sankasi_app_discovery::resolve_icon_for_size(name, 20)
-                    .and_then(|p| load(&p, sample))
+            // BL5286 (loop 76): every resolved mark goes through bar_artwork (one box, one ink treatment); the theme
+            // lookup first, then the XPM fallback (which also accepts an absolute file path).
+            let found = first_resolved(&bar_icon_names(icon, app_id), &|name| {
+                let themed = || {
+                    let path = sankasi_app_discovery::resolve_icon_for_size(name, sample)?;
+                    load(&path, sample)
+                };
+                themed()
                     .or_else(|| sankasi_app_discovery::resolve_xpm(name, sample).and_then(|p| load(&p, sample)))
-                    .and_then(|pm| fit_bar_art(pm, px))
+                    .and_then(|pm| bar_artwork(pm, px, app_id))
             });
             if self.map.len() > 400 { self.map.clear(); }
             self.map.insert(key.clone(), found);
@@ -583,7 +610,10 @@ pub fn deglossed(icon: &Pixmap) -> Pixmap {
             // BL4207: vertical gradient — pixel in top 40% brighter than the row below.
             let grad_gloss = row < spec_top && row + 1 < h && l > body_l + 0.04 && lum_at(row, col) > lum_at(row + 1, col) + 0.03;
             if abs_gloss || grad_gloss {
-                let k = 0.85;
+                // BL5286 loop 76: full pull-back. A 15 % pull left a specular band still brighter than the
+                // launcher's own flat tiles (a #bee1f5 shine on a #1e5abe body stayed a "shine"); at 16-32 px
+                // the bar reads that residual as a different icon style.
+                let k = 1.0;
                 let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
                 *p = tiny_skia::ColorU8::from_rgba(mix(r, body_c[0]), mix(g, body_c[1]), mix(b, body_c[2]), c.alpha()).premultiply();
             }
@@ -886,13 +916,16 @@ mod tests {
     fn bl1237_bar_and_launcher_icon_cache_roles_do_not_contaminate_each_other() {
         let p = tmp("bl1237-cache.svg");
         std::fs::write(&p, r##"<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect x="32" y="32" width="64" height="64" fill="#12bcd2"/></svg>"##).unwrap();
-        let mut cache = IconCache::default();
+        // a fresh cache per role: the launcher's entry and the bar's entry are cached under one key prefix each,
+        // but this test wants each role to look the file up on its own, whatever an earlier test left in a shared cache
         let name = p.to_str().unwrap();
-        let launcher = cache.get(name, "bl1237-cache", 22).unwrap().clone();
-        let bar = cache.get_bar(name, "bl1237-cache", 22).unwrap();
+        let mut launcher_cache = IconCache::default();
+        let launcher = launcher_cache.get(name, "bl1237-cache", 22).unwrap().clone();
+        let mut bar_cache = IconCache::default();
+        let bar = bar_cache.get_bar(name, "bl1237-cache", 22).unwrap();
         let (l, t, r, b) = art_bounds(bar).unwrap();
         assert_eq!((r - l, b - t), (22, 22));
-        assert!(cache.get(name, "bl1237-cache", 22).unwrap().data() == launcher.data());
+        assert!(launcher_cache.get(name, "bl1237-cache", 22).unwrap().data() == launcher.data());
         let (l, _, r, _) = art_bounds(&launcher).unwrap();
         assert!(r - l < 22, "launcher keeps its independent tile normalization");
         let _ = std::fs::remove_file(p);
@@ -916,9 +949,12 @@ mod tests {
     }
 
     /// The cache resolves an absolute `Icon=` path and remembers a miss.
+    ///
+    /// BL5286 (loop 76): run with a fresh temp dir per call, not `/tmp`: the shared one let a parallel test's
+    /// `IconCache::default()` (a per-test static) answer this test's lookup from the icon a sibling test had written there.
     #[test]
     fn the_cache_resolves_a_path_and_remembers_a_miss() {
-        let p = tmp("d.png");
+        let p = std::env::temp_dir().join(format!("topbar-icons-{}-miss-{}.png", std::process::id(), 9301));
         red_png(&p, 16, 16);
         let mut c = IconCache::default();
         assert!(c.get(p.to_str().unwrap(), "x", 32).is_some());

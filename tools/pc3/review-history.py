@@ -66,8 +66,7 @@ def write_history(path, rows):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("\t".join(COLUMNS) + "\n")
-        for r in rows:
-            f.write("\t".join(str(r[c]).replace("\t", " ") for c in COLUMNS) + "\n")
+        f.writelines("\t".join(str(r[c]).replace("\t", " ") for c in COLUMNS) + "\n" for r in rows)
     os.replace(tmp, path)
 
 
@@ -136,7 +135,7 @@ def pending_since(backlog, repo, build):
     out = []
     if not backlog or not os.path.exists(backlog) or not build:
         return out
-    b = build[1:] if build.startswith("g") else build
+    b = build.removeprefix("g")
     with open(backlog, encoding="utf-8") as f:
         for line in f:
             m = re.match(r"^- \[~\] (BL\d+) \(([^)]*)\).*done-pending ([0-9a-f]{7,40})", line)

@@ -65,6 +65,16 @@ pub fn light_near(state: &CompositorState, x: f64, y: f64) -> Option<(crate::sta
     None
 }
 
+/// BL9939: the launcher's app grid is under this point: a finger dragged up or down there scrolls it.
+/// BL9947: so it does in an X11 window (a list of chats, a page): its app gets the pointer and not the touch, so it cannot tell a finger
+/// from a mouse, and a press and drag would select the text under it.
+fn over_scrolling_list(state: &CompositorState, x: f64, y: f64) -> bool {
+    match crate::shell::client_surface_at(state, x, y).and_then(|(id, _)| state.shell_surfaces.get(&id)) {
+        Some(s) if s.namespace == "sankasi-launcher" => true,
+        _ => crate::windows::pointer_window(state, x as i32, y as i32).is_some_and(crate::xwayland::is_x11_window) && on_chrome(state, x, y).is_none(),
+    }
+}
+
 pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
     if slot == 0 {
         state.touch_arena = Arena::standard();
@@ -78,6 +88,7 @@ pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
         state.touch_down_at = Some(std::time::Instant::now());
         state.touch_start = (x, y);
         state.touch_emulated_press = false;
+        state.touch_list_scroll = None;
         state.touch_light = light_near(state, x, y);
         state.touch_arena.feed(Event::Down { t: Duration::ZERO, x, y });
         // a touch on a title bar may become a drag of its window
@@ -98,6 +109,9 @@ pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
         if state.touch_emulated_press {
             state.touch_pointer_intents.push(crate::state::TouchPointerIntent::Left(false));
             state.touch_emulated_press = false;
+        }
+        if state.touch_list_scroll.take().is_some() {
+            state.touch_pointer_intents.push(crate::state::TouchPointerIntent::Scroll(0.0));
         }
         state.touch_emulating = false;
         state.touch_move_pending = false;
@@ -187,9 +201,21 @@ pub fn motion(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32)
     // BL9107: a pan off a title bar is a pointer drag (select text, move a slider, drag a file): press where the finger went
     // down, follow it, release on lift
     if state.touch_emulating && state.touch_drag.is_none() && matches!(state.touch_arena.state(Kind::Pan), State::Began | State::Changed) {
-        use crate::state::TouchPointerIntent::{Left, Move};
+        use crate::state::TouchPointerIntent::{Left, Move, Scroll};
+        let (sx, sy) = state.touch_start;
+        // BL9939: in the launcher a pan that starts up or down scrolls the apps; one that starts sideways drags the tile
+        if !state.touch_emulated_press && state.touch_list_scroll.is_none() && (y - sy).abs() > (x - sx).abs() && over_scrolling_list(state, sx, sy) {
+            state.touch_pointer_intents.push(Move(sx, sy));
+            state.touch_list_scroll = Some(sy);
+        }
+        if let Some(prev) = state.touch_list_scroll {
+            if y != prev {
+                state.touch_pointer_intents.push(Scroll(prev - y));
+                state.touch_list_scroll = Some(y);
+            }
+            return;
+        }
         if !state.touch_emulated_press {
-            let (sx, sy) = state.touch_start;
             state.touch_pointer_intents.extend([Move(sx, sy), Left(true)]);
             state.touch_emulated_press = true;
         }
@@ -282,8 +308,10 @@ pub fn up(state: &mut CompositorState, slot: u32, time: u32) {
     }
     // BL9107: the emulated pointer: a drag is released where the finger lifted, a tap is a left click there. A long-press is
     // neither (its menu stays open under the finger).
-    use crate::state::TouchPointerIntent::{Left, Move};
-    if state.touch_emulated_press {
+    use crate::state::TouchPointerIntent::{Left, Move, Scroll};
+    if state.touch_list_scroll.take().is_some() {
+        state.touch_pointer_intents.push(Scroll(0.0));
+    } else if state.touch_emulated_press {
         state.touch_pointer_intents.extend([Move(x, y), Left(false)]);
     } else if state.touch_emulating && clicked {
         // BL9813: a tap within a light's 44 px target clicks the light itself
@@ -308,6 +336,9 @@ pub fn cancel(state: &mut CompositorState) {
     state.touch_down_at = None;
     if state.touch_emulated_press {
         state.touch_pointer_intents.push(crate::state::TouchPointerIntent::Left(false));
+    }
+    if state.touch_list_scroll.take().is_some() {
+        state.touch_pointer_intents.push(crate::state::TouchPointerIntent::Scroll(0.0));
     }
     state.touch_emulated_press = false;
     state.touch_emulating = false;
@@ -712,6 +743,102 @@ mod tests {
         tick(&mut s2, at2 + Duration::from_millis(520));
         up(&mut s2, 0, 1700);
         assert!(s2.touch_pointer_intents.is_empty(), "a touch-aware client decides its own long-press");
+    }
+
+    /// BL9940: a finger held still on an app icon of the bar or a launcher tile is a right click there (it opens the icon's menu) and no
+    /// left click at the lift; dragged off the bar it drags the icon.
+    #[test]
+    fn bl9940_a_long_press_on_the_bar_or_a_launcher_tile_opens_its_menu() {
+        use crate::state::TouchPointerIntent::{Left, Move, Right};
+        for (kind, namespace, geometry, at) in [
+            (crate::state::ShellKind::TopBar, "sankasi-top-bar", Rect { x: 0, y: 0, width: 1280, height: 28 }, (104.0, 14.0)),
+            (crate::state::ShellKind::Launcher, "sankasi-launcher", Rect { x: 13, y: 36, width: 584, height: 532 }, (300.0, 200.0)),
+        ] {
+            let (mut s, _) = state_with_window();
+            s.windows.clear();
+            let id = crate::state::ShellSurfaceId(999);
+            s.shell_surfaces.insert(id, crate::state::ShellSurfaceState {
+                id, kind, client_dest: None, geometry,
+                layer: 20, exclusive_zone_px: 0, side: None, input_region: None, texture: None, visible: true,
+                texture_dirty: false, client_drawn: true, client_pixels: None, buffer_seq: 0, buffer_rows: None,
+                buffer_cols: None, buffer_prev: 0, band: crate::state::ShellBand::System, event_shield: false,
+                modal_backdrop: true, pass_through: false, namespace: namespace.to_string(), output_id: None,
+                popover_anim_start: None, popover_anim_closing: false, blur_behind: None,
+            });
+            down(&mut s, 0, at.0, at.1, 1000);
+            let t = s.touch_down_at.unwrap();
+            tick(&mut s, t + Duration::from_millis(480));
+            assert!(s.touch_pointer_intents.is_empty(), "{namespace}: not yet");
+            tick(&mut s, t + Duration::from_millis(520));
+            up(&mut s, 0, 1700);
+            assert_eq!(s.touch_pointer_intents, vec![Move(at.0, at.1), Right(true), Right(false)], "{namespace}");
+            assert!(s.desktop_menu.is_none());
+
+            if namespace == "sankasi-top-bar" {
+                s.touch_pointer_intents.clear();
+                down(&mut s, 0, at.0, at.1, 3000);
+                motion(&mut s, 0, at.0, 60.0, 3016);
+                motion(&mut s, 0, at.0, 200.0, 3032);
+                up(&mut s, 0, 3048);
+                let i = &s.touch_pointer_intents;
+                assert_eq!((&i[..2], &i[i.len() - 2..]), (&[Move(at.0, at.1), Left(true)][..], &[Move(at.0, 200.0), Left(false)][..]));
+            }
+        }
+    }
+
+    /// BL9939: one finger up or down over the launcher scrolls its apps by as much as the finger moves, and the lift starts the
+    /// momentum; sideways it drags the tile, a tap clicks, a second finger or a cancel ends the scroll, and other surfaces are as before.
+    #[test]
+    fn bl9939_a_finger_dragged_up_over_the_launcher_scrolls_its_apps() {
+        use crate::state::TouchPointerIntent::{Left, Move, Scroll};
+        let with = |namespace: &str| {
+            let (mut s, _) = state_with_window();
+            let id = crate::state::ShellSurfaceId(999);
+            s.shell_surfaces.insert(id, crate::state::ShellSurfaceState {
+                id, kind: crate::state::ShellKind::Launcher, client_dest: None,
+                geometry: Rect { x: 100, y: 40, width: 584, height: 532 },
+                layer: 20, exclusive_zone_px: 0, side: None, input_region: None, texture: None, visible: true,
+                texture_dirty: false, client_drawn: true, client_pixels: None, buffer_seq: 0, buffer_rows: None,
+                buffer_cols: None, buffer_prev: 0, band: crate::state::ShellBand::System, event_shield: false,
+                modal_backdrop: true, pass_through: false, namespace: namespace.to_string(), output_id: None,
+                popover_anim_start: None, popover_anim_closing: false, blur_behind: None,
+            });
+            // the window under it takes touches itself: what the finger is over is the launcher
+            s.windows.clear();
+            s
+        };
+        let mut s = with("sankasi-launcher");
+        down(&mut s, 0, 300.0, 400.0, 1000);
+        motion(&mut s, 0, 301.0, 380.0, 1016);
+        motion(&mut s, 0, 302.0, 350.0, 1032);
+        motion(&mut s, 0, 340.0, 360.0, 1048); // sideways later: still the same scroll
+        assert!(s.pending_pointer_events.is_empty());
+        up(&mut s, 0, 1060);
+        assert_eq!(s.touch_pointer_intents, vec![Move(300.0, 400.0), Scroll(20.0), Scroll(30.0), Scroll(-10.0), Scroll(0.0)]);
+
+        s.touch_pointer_intents.clear();
+        down(&mut s, 0, 300.0, 400.0, 2000);
+        motion(&mut s, 0, 330.0, 405.0, 2016);
+        up(&mut s, 0, 2032);
+        assert_eq!(s.touch_pointer_intents[..2], [Move(300.0, 400.0), Left(true)], "sideways drags the tile");
+        s.touch_pointer_intents.clear();
+        down(&mut s, 0, 300.0, 400.0, 3000);
+        up(&mut s, 0, 3050);
+        assert_eq!(s.touch_pointer_intents, vec![Move(300.0, 400.0), Left(true), Left(false)], "a tap clicks");
+        for second_finger in [true, false] {
+            s.touch_pointer_intents.clear();
+            down(&mut s, 0, 300.0, 400.0, 4000);
+            motion(&mut s, 0, 300.0, 370.0, 4016);
+            if second_finger { down(&mut s, 1, 400.0, 400.0, 4020) } else { cancel(&mut s) }
+            assert_eq!(s.touch_pointer_intents, vec![Move(300.0, 400.0), Scroll(30.0), Scroll(0.0)]);
+            if second_finger { up(&mut s, 1, 4030); up(&mut s, 0, 4040); }
+            assert!(s.touch_list_scroll.is_none());
+        }
+
+        let mut other = with("sankasi-control-centre");
+        down(&mut other, 0, 300.0, 400.0, 1000);
+        motion(&mut other, 0, 300.0, 370.0, 1016);
+        assert_eq!(other.touch_pointer_intents[..2], [Move(300.0, 400.0), Left(true)], "a slider elsewhere is still dragged");
     }
 
     #[test]

@@ -68,6 +68,10 @@ pub struct MenuEntry {
     pub kind: MenuKind,
     pub checked: bool,
     pub icon_name: String,
+    /// the item's keyboard shortcut as the app exports it ("Ctrl+Shift+T"), or empty
+    pub shortcut: String,
+    /// the item opens a submenu; with no `children` the app fills it when it is told it is about to show (Electron)
+    pub submenu: bool,
     pub children: Vec<MenuEntry>,
 }
 
@@ -381,7 +385,7 @@ mod tests {
     fn menu_labels_and_flattening() {
         assert_eq!(clean_label("_Open Slack"), "Open Slack");
         assert_eq!(clean_label("Save __as"), "Save _as");
-        let leaf = |id, l: &str| MenuEntry { id, label: l.into(), enabled: true, kind: MenuKind::Normal, checked: false, icon_name: String::new(), children: vec![] };
+        let leaf = |id, l: &str| MenuEntry { id, label: l.into(), enabled: true, kind: MenuKind::Normal, checked: false, icon_name: String::new(), shortcut: String::new(), submenu: false, children: vec![] };
         let tree = vec![leaf(1, "Open"), MenuEntry { children: vec![leaf(3, "Online"), leaf(4, "Away")], ..leaf(2, "Status") }];
         let rows = menu_rows(&tree);
         let shape: Vec<(usize, &str, bool)> = rows.iter().map(|r| (r.depth, r.entry.label.as_str(), r.header)).collect();
@@ -391,7 +395,7 @@ mod tests {
 
     #[test]
     fn menu_layout_sizes_to_the_rows_and_separators() {
-        let leaf = |id, l: &str, k| MenuEntry { id, label: l.into(), enabled: true, kind: k, checked: false, icon_name: String::new(), children: vec![] };
+        let leaf = |id, l: &str, k| MenuEntry { id, label: l.into(), enabled: true, kind: k, checked: false, icon_name: String::new(), shortcut: String::new(), submenu: false, children: vec![] };
         let flat = menu_rows(&[leaf(1, "Open", MenuKind::Normal), leaf(2, "", MenuKind::Separator), leaf(3, "Quit", MenuKind::Normal)]);
         let l = menu_layout(&flat);
         assert_eq!(l.rows, vec![(8.0, 30.0), (38.0, 9.0), (47.0, 30.0)]);
@@ -402,7 +406,7 @@ mod tests {
 
     #[test]
     fn only_enabled_leaf_rows_can_be_chosen() {
-        let leaf = |id, l: &str, en, k| MenuEntry { id, label: l.into(), enabled: en, kind: k, checked: false, icon_name: String::new(), children: vec![] };
+        let leaf = |id, l: &str, en, k| MenuEntry { id, label: l.into(), enabled: en, kind: k, checked: false, icon_name: String::new(), shortcut: String::new(), submenu: false, children: vec![] };
         let tree = vec![
             leaf(1, "Open", true, MenuKind::Normal),
             leaf(2, "", true, MenuKind::Separator),

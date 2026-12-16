@@ -1,13 +1,13 @@
 """Real filesystem tests for the fixed-path completion helper; never touches host /var/lib."""
 import importlib.machinery
 import importlib.util
-from pathlib import Path
+import json
 import stat
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-import json
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'image/libexec/sankasi-finish-welcome'

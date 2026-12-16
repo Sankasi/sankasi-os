@@ -22,6 +22,8 @@ mod bl5295c_tests;
 #[cfg(test)]
 mod bl5296_focus_distinct_tests;
 #[cfg(test)]
+mod bl5296_search_ring_tests;
+#[cfg(test)]
 mod bl5303c_tests;
 #[cfg(test)]
 mod bl9022_tests;
@@ -286,6 +288,8 @@ mod bl2286_tests;
 mod bl2116_tests;
 #[cfg(test)]
 mod bl1839_tests;
+#[cfg(test)]
+mod bl9940_tests;
 #[cfg(test)]
 mod bl1838_tests;
 #[cfg(test)]
@@ -789,6 +793,17 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                         needs_redraw = true;
                     }
                 }
+                // BL9889: the Displays refresh-rate list takes keys and type-ahead while it is up.
+                WindowEvent::Key { keycode, pressed: true, .. } if panels::refresh_dropdown::is_open() => {
+                    if panels::refresh_dropdown::key(*keycode) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::TextInput { text } if panels::refresh_dropdown::is_open() => {
+                    if panels::refresh_dropdown::text(text) {
+                        needs_redraw = true;
+                    }
+                }
                 // BL2780: the focus app picker takes every key/text while it is up.
                 WindowEvent::Key { keycode, pressed: true, .. } if panels::focus_pane::picker::is_open() => {
                     if panels::focus_pane::picker::key(*keycode) {
@@ -1046,6 +1061,10 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                     if panels::lid_dropdown::hover(pointer_x, pointer_y) {
                         needs_redraw = true;
                     }
+                    // BL9889: refresh-rate list hover.
+                    if panels::refresh_dropdown::hover(pointer_x, pointer_y) {
+                        needs_redraw = true;
+                    }
                     display_layout::pointer_moved(pointer_x, pointer_y);
                     if state.pointer_move(pointer_x, pointer_y) {
                         needs_redraw = true;
@@ -1097,6 +1116,12 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                     // BL3027: lid close action dropdown click handling.
                     if *pressed && *button == 0x110 && panels::lid_dropdown::is_open() {
                         panels::lid_dropdown::click(pointer_x, pointer_y - layout::offset_y());
+                        needs_redraw = true;
+                        continue;
+                    }
+                    // BL9889: a row of the refresh-rate list chooses, anywhere else closes it.
+                    if *pressed && *button == 0x110 && panels::refresh_dropdown::is_open() {
+                        panels::refresh_dropdown::click(pointer_x, pointer_y - layout::offset_y());
                         needs_redraw = true;
                         continue;
                     }
@@ -1405,6 +1430,15 @@ pub(crate) fn note_keyboard_focus(fm: &FocusManager) {
     KEYBOARD_FOCUS_ROW.with(|c| c.set(row));
 }
 
+/// BL5302 (defect/26-settings-power, loop #73): the pixel width a sidebar row's
+/// label may occupy. Without a state summary the label may run to the row's
+/// 12 px right margin; WITH a summary the label stops 8 px before the summary's
+/// left edge so the two never overlap (the review found the Bluetooth "Off"
+/// overlapping the row label). Never negative.
+pub(crate) fn sidebar_label_fit(sidebar_w: i32, text_x: i32, summary_w: i32) -> i32 {
+    (sidebar_w - 12 - summary_w - if summary_w > 0 { 8 } else { 0 } - text_x).max(0)
+}
+
 pub(crate) fn draw_sidebar_layer(
     buf: &mut Renderer,
     theme: &Theme,
@@ -1551,17 +1585,26 @@ pub(crate) fn draw_sidebar_layer(
         // Label text: always normal foreground (never dark-on-dark).
         let tx = icon_x + icon_size as i32 + 8;
         let baseline_y = baseline_for_row(font, y, row_h);
-        draw_text_baseline(buf, font, tx, baseline_y, label, text_fg);
-
         // BL1581: optional short state summary (spec §5.3) — right-aligned in
         // the row, muted colour. The pane supplies the text; no controls here.
-        if let Some(summary) = PANELS[i].summary_live() {
-            let summary = summary.as_str();
+        // BL5302 (defect/26-settings-power, loop #73): the label is fit to the
+        // space LEFT of the summary (8 px gap), never over it — the review
+        // found "each sidebar status renders once — the Bluetooth text
+        // visibly overlaps" because the label was fit to the full row width.
+        let (summary, summary_w) = match PANELS[i].summary_live() {
+            Some(s) => { let sw = font.measure(s.as_str()); (Some(s), sw as i32) }
+            None => (None, 0),
+        };
+        if let Some(ref s) = summary {
             #[cfg(test)]
-            SIDEBAR_SUMMARIES.with(|s| s.borrow_mut().push((PANELS[i].label().to_string(), summary.to_string())));
-            let sw = font.measure(summary);
-            let sx = sidebar_w as i32 - 12 - sw as i32;
-            draw_text_baseline(buf, font, sx.max(tx), baseline_y, summary, fg_muted);
+            SIDEBAR_SUMMARIES.with(|c| c.borrow_mut().push((PANELS[i].label().to_string(), s.clone())));
+        }
+        let label_w = sidebar_label_fit(sidebar_w as i32, tx, if summary.is_some() { summary_w } else { 0 });
+        let shown = crate::panels::fit_row_text(font, label, label_w as u32);
+        draw_text_baseline(buf, font, tx, baseline_y, &shown, text_fg);
+        if let Some(s) = summary.as_ref() {
+            let sx = (sidebar_w as i32 - 12 - summary_w).max(tx + label_w + 8);
+            draw_text_baseline(buf, font, sx, baseline_y, s, fg_muted);
         }
     }
     if let Some(by) = sidebar_motion::bar_y() {
@@ -1899,6 +1942,8 @@ fn draw_frame_hover(
         panels::location_dropdown::draw(buf, theme);
         // BL3027: lid close action dropdown drawn last, over the pane.
         panels::lid_dropdown::draw(buf, theme);
+        // BL9889: the refresh-rate list drawn last, over the pane.
+        panels::refresh_dropdown::draw(buf, theme);
         // BL2780: the focus app picker is drawn last, over everything.
         if panels::focus_pane::picker::is_open() {
             panels::focus_pane::picker::draw(buf, theme, font);
@@ -1919,6 +1964,8 @@ fn draw_frame_hover(
         panels::location_dropdown::draw(buf, theme);
         // BL3027: lid close action dropdown drawn last, over the pane.
         panels::lid_dropdown::draw(buf, theme);
+        // BL9889: the refresh-rate list drawn last, over the pane.
+        panels::refresh_dropdown::draw(buf, theme);
         // BL2780: the focus app picker is drawn last, over everything.
         if panels::focus_pane::picker::is_open() {
             panels::focus_pane::picker::draw(buf, theme, font);
@@ -2110,7 +2157,7 @@ mod tests {
         let state = SettingsState::new();
         let labels = state.panel_labels();
         // Panel count grows as new panels are added; update this when adding a panel.
-        assert_eq!(labels.len(), 23, "Settings must have all 23 panels (Region & Language joined with BL1844, Biometrics with BL3526, Focus with BL2780)");
+        assert_eq!(labels.len(), 24, "Settings must have all 24 panels (Desktop & Dock joined with BL9940, Region & Language joined with BL1844, Biometrics with BL3526, Focus with BL2780)");
         assert!(labels.iter().any(|l| l.contains("Display")));
         assert!(labels.iter().any(|l| l.contains("Network")));
         assert!(labels.iter().any(|l| l.contains("Bluetooth")));
@@ -3215,13 +3262,23 @@ mod tests {
         perform(&Act::Mirror("HDMI-A-1".into())).unwrap();
         assert!(crate::desktop_config::mirrored_outputs().is_empty(), "the switch toggles back");
         crate::display_layout::keep().unwrap();
-        // refresh: 60 -> next listed rate (rates are listed highest first: 144, 120, 60; after 60 comes 144)
-        perform(&Act::RefreshCycle("DP-1".into())).unwrap();
-        assert_eq!(crate::desktop_config::output_refresh_setting("DP-1"), Some(144));
+        // BL9889: the refresh control opens the display's rate list (rates are listed highest first: 144, 120, 60) and the
+        // chosen row writes that rate. 60 Hz is the last row, so one Up step reaches 120 and two reach 144.
+        let pick = |steps: u32| {
+            perform(&Act::RefreshCycle("DP-1".into())).unwrap();
+            assert!(crate::panels::refresh_dropdown::is_open(), "the control opens the rate list");
+            for _ in 0..steps {
+                assert!(crate::panels::refresh_dropdown::key(sankasi_appui::dropdown::keys::UP));
+            }
+            assert!(crate::panels::refresh_dropdown::key(sankasi_appui::dropdown::keys::ENTER));
+            assert!(!crate::panels::refresh_dropdown::is_open(), "the list closes after a choice");
+        };
+        pick(1);
+        assert_eq!(crate::desktop_config::output_refresh_setting("DP-1"), Some(120));
         assert!(crate::display_layout::pending());
         crate::display_layout::keep().unwrap();
-        perform(&Act::RefreshCycle("DP-1".into())).unwrap();
-        assert_eq!(crate::desktop_config::output_refresh_setting("DP-1"), Some(120));
+        pick(2);
+        assert_eq!(crate::desktop_config::output_refresh_setting("DP-1"), Some(144));
         crate::display_layout::keep().unwrap();
         perform(&Act::VrrOutput("DP-1".into())).unwrap();
         assert_eq!(crate::desktop_config::output_vrr_setting("DP-1"), Some(true));
@@ -5007,6 +5064,8 @@ mod bl2465_tests;
 mod bl2424_tests;
 #[cfg(test)]
 mod bl2567_tests;
+#[cfg(test)]
+mod bl9886_power_pane;
 #[cfg(test)]
 mod bl2577_tests;
 #[cfg(test)]

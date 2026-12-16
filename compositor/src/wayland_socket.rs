@@ -6584,6 +6584,10 @@ pub(crate) mod server {
                 .and_then(|s| s.parse::<usize>().ok())
                 .and_then(|n| self.output_slots.iter().position(|&slot| slot == n))
             {
+                // the objects of clients that left go first: every app and every screen capture binds one, none was ever taken out, and
+                // `sync_outputs` walks them all for each window of each bar on every pass (PC5: a third of the idle CPU after an hour)
+                let dh = self.display_handle.clone();
+                self.wl_output_to_index.retain(|id, _| dh.backend_handle().object_info(id.clone()).is_ok());
                 self.wl_output_to_index.insert(wl_output.id(), idx);
                 self.wayland_dirty = true;
                 info!(
@@ -7399,6 +7403,35 @@ pub(crate) mod server {
             state.background_activity.tick(now);
         }
 
+        /// BL9940: end the processes that own `app_id`'s windows, at once (SIGKILL). A Wayland window's is its client; an X11 window's is
+        /// the one the X server names (its Wayland client is Xwayland, which every X11 app shares), and when it names none the server
+        /// drops the app's connection. Returns the processes ended.
+        pub fn force_quit_app(&mut self, state: &crate::state::CompositorState, app_id: &str) -> Vec<u32> {
+            let ids: Vec<crate::state::WindowId> = state.windows.iter().filter(|(_, w)| w.app_id == app_id).map(|(id, _)| *id).collect();
+            let mut pids: Vec<u32> = ids
+                .iter()
+                .filter_map(|id| match self.state.x11_surfaces.get(id) {
+                    Some(x) => {
+                        let pid = x.client_pid();
+                        if pid.is_none() {
+                            let _ = x.kill_client();
+                        }
+                        pid
+                    }
+                    None => {
+                        let client = self.state.window_surfaces.get(id)?.client()?;
+                        client.get_credentials(&self.state.display_handle).ok().map(|c| c.pid as u32)
+                    }
+                })
+                .filter(|pid| *pid > 1 && *pid != std::process::id() && i32::try_from(*pid).is_ok())
+                .collect();
+            pids.sort_unstable();
+            pids.dedup();
+            // SAFETY: kill has no memory preconditions; the pid is positive, so it names one process, and not this one
+            pids.retain(|pid| unsafe { libc::kill(*pid as i32, libc::SIGKILL) } == 0);
+            pids
+        }
+
         /// BL3241: a press at (x, y) on none of the X11 windows dismisses the override-redirect popups still open (menus, drop-downs): each is
         /// asked to close (WM_DELETE_WINDOW). Returns how many were asked.
         pub fn dismiss_x11_popups(&mut self, state: &crate::state::CompositorState, x: f64, y: f64) -> usize {
@@ -8014,10 +8047,13 @@ pub(crate) mod server {
                     }
                 }
             }
+            self.configure_full_screen(state);
+            // BL9870: a window that went full screen while it was maximized (F11) covers the output until it leaves; moved back into the work
+            // area it stood below the place of its title bar, which a full screen window does not draw: an empty band, no traffic lights
             let ids: Vec<crate::state::WindowId> = state
                 .windows
                 .values()
-                .filter(|w| w.maximized)
+                .filter(|w| w.maximized && !w.fullscreen)
                 .map(|w| w.id)
                 .collect();
             for wid in ids {
@@ -8041,6 +8077,10 @@ pub(crate) mod server {
                     changed = true;
                 }
                 if self.state.configured_max.get(&wid) != Some(&size) {
+                    // BL9870: back from full screen by the client's own request the window is still as big as the screen, and a smaller picture
+                    // alone does not shrink a window
+                    ws.geometry.width = ws.geometry.width.min(want.width);
+                    ws.geometry.height = ws.geometry.height.min(want.height);
                     if let Some(t) = self.state.toplevel_surfaces.get(&wid) {
                         t.with_pending_state(|st| {
                             use wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -8064,6 +8104,42 @@ pub(crate) mod server {
             }
             if changed {
                 state.wayland_dirty = true;
+            }
+        }
+
+        /// BL9870: a Wayland client whose window the compositor put in full screen or took out of it (F11, Super+F, the green button) is told:
+        /// the state and the size it has now. One that asked itself was answered in `fullscreen_request`; an X11 window is configured from its
+        /// geometry (`sync_x11_windows`).
+        fn configure_full_screen(&mut self, state: &crate::state::CompositorState) {
+            use wayland_protocols::xdg::shell::server::xdg_toplevel::State as X;
+            for (wid, ws) in &state.windows {
+                if ws.fullscreen {
+                    // back in the work area, a maximized window is configured again
+                    self.state.configured_max.remove(wid);
+                }
+                let Some(t) = self.state.toplevel_surfaces.get(wid) else {
+                    continue;
+                };
+                // a request of the client's own that the window has not taken yet; the greeter and the installer are the whole screen by their own rule
+                if self.state.pending_fullscreen.contains_key(wid) || crate::windows::is_kiosk_app(state, &ws.app_id) {
+                    continue;
+                }
+                let size = (ws.geometry.width as i32, ws.geometry.height as i32);
+                let told = t.with_pending_state(|st| {
+                    if st.states.contains(X::Fullscreen) == ws.fullscreen {
+                        return false;
+                    }
+                    if ws.fullscreen {
+                        st.states.set(X::Fullscreen);
+                    } else {
+                        st.states.unset(X::Fullscreen);
+                    }
+                    st.size = Some(size.into());
+                    true
+                });
+                if told {
+                    t.send_configure();
+                }
             }
         }
 
@@ -11726,7 +11802,11 @@ impl WaylandSocket {
             if !pressed && state.popover_press_swallowed == Some(button) {
                 // BL1884: the release of a press that only closed a popover goes to no client either
                 state.popover_press_swallowed = None;
-                return;
+                // BL9940: but a press a layer surface took has its release too, wherever the pointer is by then (an icon dragged off
+                // the bar): the pointer is still grabbed for it
+                if !wd.state.seat.as_ref().and_then(|s| s.get_pointer()).is_some_and(|p| p.is_grabbed()) {
+                    return;
+                }
             }
             if pressed {
                 // a press that is not on a layer surface is outside every bar popover: the compositor closes them, whoever
@@ -12449,7 +12529,11 @@ impl WaylandSocket {
         let Some(seat) = wd.state.seat.clone() else { return };
         let Some(touch) = seat.get_touch() else { return };
         // BL9107: which windows' clients take touches themselves; the input seat emulates the pointer for every other target
-        state.touch_capable_windows = wd.state.window_surfaces.iter().filter(|(_, s)| touch.client_has_touch(s)).map(|(id, _)| *id).collect();
+        // BL9947: never an X11 window: Xwayland takes wl_touch for all of them and hands it on as XInput 2 touches, which Electron (the
+        // Claude desktop app, Slack) drops, so a tap did nothing. They get the pointer, and no touch besides it (a tap would click twice).
+        let x11 = crate::xwayland::is_x11_window;
+        state.touch_capable_windows =
+            wd.state.window_surfaces.iter().filter(|(id, s)| !x11(**id) && touch.client_has_touch(s)).map(|(id, _)| *id).collect();
         if events.is_empty() && state.portal_sheets.is_empty() {
             return;
         }
@@ -12479,7 +12563,7 @@ impl WaylandSocket {
                             }
                         }
                     }
-                    let focus = target.filter(|id|!crate::portal_sheets::blocked(state,*id)).and_then(|wid| {
+                    let focus = target.filter(|id| !x11(*id) && !crate::portal_sheets::blocked(state, *id)).and_then(|wid| {
                         wd.state.window_surfaces.get(&wid).and_then(|s| {
                             state.windows.get(&wid).map(|ws| {
                                 let origin = Point::from((ws.geometry.x as f64, ws.geometry.y as f64));
@@ -12516,7 +12600,7 @@ impl WaylandSocket {
                         let ly = (y as f32 - osk_rect.y as f32) / s;
                         state.osk_feedback.moved(lx, ly);
                     }
-                    let focus = target.filter(|id|!crate::portal_sheets::blocked(state,*id)).and_then(|wid| {
+                    let focus = target.filter(|id| !x11(*id) && !crate::portal_sheets::blocked(state, *id)).and_then(|wid| {
                         wd.state.window_surfaces.get(&wid).and_then(|s| {
                             state.windows.get(&wid).map(|ws| {
                                 let origin = Point::from((ws.geometry.x as f64, ws.geometry.y as f64));
@@ -12884,6 +12968,20 @@ impl WaylandSocket {
         _focused_window: Option<crate::state::WindowId>,
         _state: &crate::state::CompositorState,
     ) {
+    }
+
+    /// BL9940: Force Quit: end the processes that own `app_id`'s windows (see the display's `force_quit_app`).
+    #[cfg(feature = "wayland")]
+    pub fn force_quit_app(&mut self, state: &crate::state::CompositorState, app_id: &str) -> Vec<u32> {
+        match self.wayland_display.as_mut() {
+            Some(wd) if !app_id.is_empty() => wd.force_quit_app(state, app_id),
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(not(feature = "wayland"))]
+    pub fn force_quit_app(&mut self, _state: &crate::state::CompositorState, _app_id: &str) -> Vec<u32> {
+        Vec::new()
     }
 
     /// Shut down the socket, removing the file from disk.
@@ -16542,6 +16640,14 @@ mod bl553_tests;
 #[cfg(all(test, feature = "wayland"))]
 #[path = "wayland_socket_bl664_cx8.rs"]
 mod bl664_cx8;
+
+#[cfg(all(test, feature = "wayland"))]
+#[path = "wayland_socket_bl9870.rs"]
+mod bl9870;
+
+#[cfg(all(test, feature = "wayland"))]
+#[path = "wayland_socket_bl9947.rs"]
+mod bl9947;
 
 #[cfg(all(test, feature = "wayland"))]
 #[path = "window_rules/bl1363_tests.rs"]

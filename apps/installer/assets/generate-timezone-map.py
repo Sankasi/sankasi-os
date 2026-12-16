@@ -2,10 +2,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import struct
 import zipfile
+from pathlib import Path
 
 parser = argparse.ArgumentParser(__doc__)
 parser.add_argument('land_zip', type=Path)

@@ -3,14 +3,13 @@
 import ctypes as C
 import json
 import os
-from pathlib import Path
 import pwd
-import signal
 import socket
 import struct
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 assert Path('/sys/class/dmi/id/product_name').read_text().strip() in ('Standard PC (Q35 + ICH9, 2009)', 'Standard PC (i440FX + PIIX, 1996)'), 'QEMU only'
 PAM = C.CDLL('libpam.so.0')

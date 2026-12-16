@@ -1,6 +1,6 @@
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('switcher_capture', Path(__file__).resolve().parents[1] / 'pc3/bl673-switcher-capture.py')
 check = importlib.util.module_from_spec(spec)

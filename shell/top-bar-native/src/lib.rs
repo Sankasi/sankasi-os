@@ -6,7 +6,7 @@ pub mod audio_devices;
 pub mod inspect_a11y;
 pub mod glyphs;
 pub mod app_icons;
-pub mod pins;
+pub use sankasi_app_discovery::pins;
 pub mod dbus;
 pub mod resume;
 pub mod debug;

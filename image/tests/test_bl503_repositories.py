@@ -2,12 +2,13 @@
 import importlib.machinery
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
-import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
+
 sys.dont_write_bytecode = True
 
 HELPER = Path(__file__).resolve().parents[1] / 'libexec/sankasi-repo-helper'

@@ -25,6 +25,9 @@ pub enum Act {
     BluetoothPower,
     BluetoothScan,
     BluetoothDevice(String),
+    /// BL9885: answer BlueZ's open pairing request from the pane's Confirm dialog.
+    BluetoothPairAccept,
+    BluetoothPairCancel,
     /// BL2722: "Forget Device" from the Bluetooth device context menu.
     BluetoothForget(String),
     /// BL2722: confirm the pending forget-device action (the confirmation dialog's "Forget" button).
@@ -159,6 +162,14 @@ pub enum Act {
     /// BL1839: remove a startup entry the person made.
     StartupRemove(String),
     StartupCancel,
+    /// BL9940 (Desktop & Dock): move a kept app one place toward the bar's start (true) or end.
+    BarAppMove(String, bool),
+    /// BL9940: take a kept app out of the bar.
+    BarAppRemove(String),
+    /// BL9940: show or hide the installed apps that can be added to the bar.
+    BarAppAdding,
+    /// BL9940: keep this installed app in the bar.
+    BarAppAdd(String),
     // Startup: show the GRUB menu at every start (polkit helper)
     BootMenu,
     // sliders: a click at x on the track [track_x, track_x + track_w]
@@ -400,6 +411,20 @@ pub enum Act {
     // BL2475: Scanners
     ScannerTest(String),
     // Power
+    /// BL9886 (owner/settings-mac-battery): cycle the Low Power Mode popup (Never -> Only on Battery -> Always).
+    BatteryLowPowerCycle,
+    /// BL9886: the usage graph range: 0 = Last 24 Hours, 1 = Last 10 Days.
+    BatteryUsageRange(u8),
+    /// BL9886: the information button of the Battery Health row.
+    BatteryHealthInfo,
+    /// BL9886: the information button of the Charging row.
+    BatteryChargingInfo,
+    /// BL9886: the Options… button at the foot of the Battery page.
+    BatteryOptions,
+    /// BL9886: the help button at the foot of the Battery page.
+    BatteryHelp,
+    /// BL9886: a click on the backdrop closes an open Battery popup.
+    BatteryPopupClose,
     PowerProfileCycle,
     /// BL2564: select a specific power profile by daemon name.
     PowerProfileSelect(String),
@@ -844,7 +869,18 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let on = !crate::bluetooth::is_enabled();
             crate::bluetooth::set_enabled(on).map(|_| format!("bluetooth {}", if on { "on" } else { "off" })).map_err(|e| e.to_string())
         }
-        Act::BluetoothScan => crate::bluetooth::start_scan().map(|_| "Scanning for devices…".to_string()).map_err(|e| e.to_string()),
+        // BL9885: the pane's pairing Confirm dialog answers BlueZ's agent.
+        Act::BluetoothPairAccept => crate::bluetooth::answer_pairing(true).map(|_| "Pairing accepted".to_string()).map_err(|e| e.to_string()),
+        Act::BluetoothPairCancel => crate::bluetooth::answer_pairing(false).map(|_| "Pairing cancelled".to_string()).map_err(|e| e.to_string()),
+        // BL9885: the button toggles discovery — pressing it while BlueZ is discovering stops the search.
+        Act::BluetoothScan => {
+            if crate::bluetooth::is_discovering() {
+                crate::bluetooth::stop_scan();
+                Ok("Stopped searching".to_string())
+            } else {
+                crate::bluetooth::start_scan().map(|_| "Scanning for devices…".to_string()).map_err(|e| e.to_string())
+            }
+        }
         Act::BluetoothDevice(addr) => {
             let dev = crate::bluetooth::devices().into_iter().find(|d| &d.address == addr).ok_or("That device is no longer listed")?;
             let r = if dev.connected {
@@ -1169,6 +1205,10 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::StartupPickApp(file) => super::startup::add_app(file).map(|_| { super::startup::close_apps(); format!("startup app {file} added") }).map_err(|e| e.to_string()),
         Act::StartupRemove(id) => crate::autostart::remove(id).map(|_| format!("startup entry {id} removed")).map_err(|e| e.to_string()),
         Act::StartupCancel => { super::startup::cancel(); Ok("Cancelled".into()) }
+        Act::BarAppMove(id, earlier) => super::desktop_dock::shift(id, *earlier),
+        Act::BarAppRemove(id) => super::desktop_dock::remove(id),
+        Act::BarAppAdding => { super::desktop_dock::toggle_adding(); Ok("Installed apps".into()) }
+        Act::BarAppAdd(id) => super::desktop_dock::add(id),
         Act::Autostart(id) => {
             let on = crate::autostart::list().iter().find(|i| &i.id == id).map(|i| !i.enabled).unwrap_or(true);
             crate::autostart::set_enabled(id, on).map(|_| format!("autostart {id} {on}")).map_err(|e| e.to_string())
@@ -1272,8 +1312,17 @@ pub fn perform(act: &Act) -> Result<String, String> {
             o.width = current.width as u32; o.height = current.height as u32;
             let rates = dc::refresh_rates_of(&o);
             let cur = (current.refresh_mhz as f64 / 1000.0).round() as u32;
-            let next = rates.iter().position(|&r| r == cur).map(|i| rates[(i + 1) % rates.len()]).or_else(|| rates.first().copied()).ok_or("no refresh rates")?;
-            crate::display_change::output(n, crate::display_layout::ModeEdit::Refresh(next)).map(|_| format!("refresh {n} {next}"))
+            // BL9889 (owner/settings-mac-displays): the control opens the display's own rate list (macOS) instead of
+            // stepping to the next rate, which hid every other rate behind repeated clicks. Choosing a row in
+            // panels::refresh_dropdown writes it through the same ModeEdit::Refresh path this used to.
+            let trigger = all().into_iter()
+                .find(|h| h.act == Act::RefreshCycle(n.clone()))
+                .map(|h| (h.x, h.y, h.w as i32, h.h as i32))
+                .unwrap_or((0, 0, 0, 0));
+            if !crate::panels::refresh_dropdown::open(n, trigger, &rates, cur) {
+                return Err("no refresh rates".into());
+            }
+            Ok(format!("refresh list {n}"))
         }
         Act::BarOutput(n) => {
             let connected: Vec<String> = dc::published_outputs().into_iter().map(|o| o.name).collect();
@@ -1751,6 +1800,32 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::request_clipboard(value.clone());
             super::mark_copied(std::time::Instant::now());
             Ok(format!("copied {value}"))
+        }
+        // BL9886 (owner/settings-mac-battery): the macOS-style Battery page controls.
+        Act::BatteryLowPowerCycle => {
+            let cur = crate::power::LowPowerMode::from_u8(dc::load().low_power_mode);
+            let next = cur.next();
+            dc::update(|c| c.low_power_mode = next.to_u8()).map_err(|e| e.to_string())?;
+            let note = crate::power::apply_low_power_mode(next);
+            Ok(format!("low power mode: {} — {note}", next.label()))
+        }
+        Act::BatteryUsageRange(r) => dc::update(|c| c.battery_usage_range = *r).map(|_| format!("usage range {}", if *r == 1 { "Last 10 Days" } else { "Last 24 Hours" })),
+        Act::BatteryHealthInfo | Act::BatteryChargingInfo | Act::BatteryOptions | Act::BatteryHelp => {
+            // Open the pop-up anchored on the button that was clicked; the pop-up draws over the page.
+            let kind = match act {
+                Act::BatteryHealthInfo => super::battery::InfoPopup::Health,
+                Act::BatteryChargingInfo => super::battery::InfoPopup::Charging,
+                Act::BatteryOptions => super::battery::InfoPopup::Options,
+                _ => super::battery::InfoPopup::Help,
+            };
+            if let Some(h) = all().into_iter().find(|h| h.act == *act) {
+                super::battery::open_popup(kind, (h.x, h.y, h.w.max(0) as u32, h.h.max(0) as u32));
+            }
+            Ok(String::new())
+        }
+        Act::BatteryPopupClose => {
+            super::battery::close_popup();
+            Ok(String::new())
         }
         Act::PowerProfileCycle => crate::power::cycle_power_profile().map(|p| format!("power profile {}", p.daemon_name())),
         // BL2564: select a specific power profile from the popover.

@@ -1866,15 +1866,14 @@ fn volume_and_brightness_osd_pills_are_drawn_and_fade() {
         let mut s = state(1.0);
         let at = ago(ms_ago);
         if brightness {
-            s.brightness_osd = Some(crate::state::BrightnessOsd { at, brightness: 60, drawn: false });
+            s.brightness_osd = Some(crate::state::BrightnessOsd { at, brightness: 60, keyboard: false, drawn: false });
         } else {
             s.volume_osd = Some(crate::state::VolumeOsd { at, volume: 60, muted: false, drawn: false });
         }
         let mut frame = vec![255u8; 1920 * 1080 * 4];
-        crate::shell::draw_volume_osd(&mut frame, 1920, 1080, 1, &s);
-        crate::shell::draw_brightness_osd(&mut frame, 1920, 1080, 1, &s);
-        // the pill is centred below the top bar: total darkening of the strip it occupies
-        (56..56 + 70u32).map(|y| (765 - lum(px(&frame, 1920, 960, y))) as i64).sum::<i64>()
+        crate::shell::draw_level_osd(&mut frame, 1920, 1080, 1, &s);
+        // the capsule is centred above the bottom: total darkening of the strip it occupies
+        (968..968 + 60u32).map(|y| (765 - lum(px(&frame, 1920, 960, y))) as i64).sum::<i64>()
     };
     for brightness in [false, true] {
         let early = draw(40, brightness);

@@ -32,7 +32,7 @@ fn render(theme: &Theme, rows: Vec<sa::Row>, selected: i32, glass_shadow: bool, 
     text.glass_shadow = glass_shadow;
     let mut icons = crate::app_icons::IconCache::default();
     let mut ctx = LauncherCtx {
-        text: &mut text, icons: &mut icons, apps: &[], query: "s", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+        text: &mut text, icons: &mut icons, apps: &[], query: "s", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
         hover: None, press: None, selected_raw: selected, running: vec![], reduce_motion: false, fg: theme.fg, mut_: theme.mut_,
         accent: theme.accent, hover_c: theme.hover, sel: SelectionSpec::from_theme(theme), menu: None, menu_hover: None,
         menu_pinned: false, info: None, menu_edge_alpha: 0.12, panel: theme.panel, line: theme.line, rows, drag: None,
@@ -165,7 +165,7 @@ fn bl5286_search_field_is_frosted_not_milky_over_saturated_backdrop() {
         let mut icons = crate::app_icons::IconCache::default();
         let rs = rows("");
         let mut ctx = LauncherCtx {
-            text: &mut text, icons: &mut icons, apps: &[], query: "s", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+            text: &mut text, icons: &mut icons, apps: &[], query: "s", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
             hover: None, press: None, selected_raw: -1, running: vec![], reduce_motion: false, fg: theme.fg, mut_: theme.mut_,
             accent: theme.accent, hover_c: theme.hover, sel: SelectionSpec::from_theme(&theme), menu: None, menu_hover: None,
             menu_pinned: false, info: None, menu_edge_alpha: 0.12, panel: theme.panel, line: theme.line, rows: rs, drag: None,

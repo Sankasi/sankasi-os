@@ -5,7 +5,7 @@ use crate::panels::Panel;
 
 /// Every built-in pane implementation, and the identity it is bound to. This binds a declaration to the code that
 /// renders it; everything else about the pane (symbol, vocabulary, roam, colour) comes from the declaration.
-pub const BUILTIN_BINDINGS: [(&str, Panel); 23] = [
+pub const BUILTIN_BINDINGS: [(&str, Panel); 24] = [
     ("display", Panel::Display),
     ("network", Panel::Network),
     ("bluetooth", Panel::Bluetooth),
@@ -22,6 +22,7 @@ pub const BUILTIN_BINDINGS: [(&str, Panel); 23] = [
     ("default-apps", Panel::DefaultApps),
     ("apps", Panel::Apps),
     ("startup", Panel::Startup),
+    ("desktop-dock", Panel::DesktopDock),
     ("printers", Panel::Printers),
     ("region-language", Panel::RegionLanguage),
     ("accessibility", Panel::Accessibility),

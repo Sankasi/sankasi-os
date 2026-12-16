@@ -54,6 +54,8 @@ sankasi-live-session = { path = "../../crates/sankasi-live-session" }
 zbus = { version = "4", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 futures-util = { version = "0.3", default-features = false }
+# BL9871: whose window an exported app menu belongs to (WM_CLASS and focus of X11 windows)
+x11rb = "0.13"
 
 # Event loop
 calloop = "0.13"

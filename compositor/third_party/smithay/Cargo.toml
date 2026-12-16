@@ -411,6 +411,7 @@ xwayland = [
     "encoding_rs",
     "wayland_frontend",
     "x11rb/composite",
+    "x11rb/res",
     "x11rb/xfixes",
     "x11rb_event_source",
     "scopeguard",

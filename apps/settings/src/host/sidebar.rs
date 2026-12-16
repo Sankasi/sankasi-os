@@ -126,8 +126,8 @@ impl IntoIterator for PanelList {
 mod tests {
     use super::*;
 
-    const SIDEBAR_ORDER: [&str; 23] = [
-        "Display", "Network", "Bluetooth", "Sound", "Power", "Users", "Wallpaper", "Keyboard", "Appearance", "Mouse & Touchpad",
+    const SIDEBAR_ORDER: [&str; 24] = [
+        "Display", "Network", "Bluetooth", "Sound", "Power", "Users", "Wallpaper", "Desktop & Dock", "Keyboard", "Appearance", "Mouse & Touchpad",
         "Privacy & Security", "Biometrics", "Date & Time", "Region & Language", "About", "Accessibility", "Apps", "Default Apps", "Focus", "Notifications", "Printers",
         "Startup", "Updates",
     ];
@@ -149,7 +149,8 @@ mod tests {
         let mut sorted = labels.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 23, // BL3526: the Biometrics pane, BL2780: Focus
+        assert_eq!(sorted.len(), 24, // BL9940: Desktop & Dock
+            // BL3526: the Biometrics pane, BL2780: Focus
              "every declared pane appears exactly once");
         let (set, refused) = load_set(&[]);
         assert!(refused.is_empty());

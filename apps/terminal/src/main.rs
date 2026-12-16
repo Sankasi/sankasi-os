@@ -1763,23 +1763,17 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         // pill with a hairline. Separate targets + the per-button tooltip make
         // the two split actions read as distinct, labelled controls.
         if !is_new_tab {
-            let r = 8.0_f32;
             let fg = theme.token("fg").unwrap_or(theme.fg);
-            // BL5292 (loop #62): the 0.52/0.40 silver frost read as bevelled
-            // buttons, a separate visual system from the strip (11-terminal 1/5);
-            // the capsule fill comes down to the 0.22/0.14 glass family so the
-            // controls read as integrated with the strip, not bevelled on top of it.
-            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, y as f32, bw as f32, bh as f32, r, fg, 0.22);
-            sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32 + 1.0, y as f32 + 1.0, bw as f32 - 2.0, bh as f32 - 2.0, r - 1.0, fg, 0.14);
-            sankasi_toolkit::glass::liquid_rim(buf, x, y, bw, bh, r as u32);
-            sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, bw, bh, r as u32);
+            // BL5292 (loop #66, review 2026-12-15-0738): the split controls are painted by the SAME
+            // shared capsule as Find and New tab (one flat 0.22 fill, 28 px tall, radius 8). The earlier
+            // double fill plus liquid_rim / liquid_bottom_shadow bevel read as metallic plates, a second
+            // material on the strip.
+            crate::titlerow::strip_control_capsule(buf, x, y, bw, bh, fg);
         }
         if is_hovered {
-            // BL9432: 2 px inset focus ring (was 2 px outer) so the ring stays
-            // within the control bounds and reads as part of the control surface.
-            let focus_ring = theme.token("accent").unwrap_or([53, 105, 189]);
-            sankasi_toolkit::controls::aa_round_rect(buf, x as f32 + 2.0, y as f32 + 2.0, bw as f32 - 4.0, bh as f32 - 4.0, 4.0, focus_ring);
-            sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, bw as f32, bh as f32, 6.0, hover_fill);
+            // BL5292 (loop #66): one hover treatment for every strip control: the shared capsule's wash
+            // (hover ink at 0.30), not an opaque plate with an accent ring (which only the splits had).
+            crate::titlerow::strip_control_hover(buf, x, y, bw, bh, hover_fill);
         }
         let _ = is_new_tab;
         // BL4406: NewTab's + glyph is drawn in titlerow::draw_bar; only split buttons get their SVG icons here
@@ -4933,6 +4927,9 @@ mod bl4716_tests;
 #[path = "bl5292_card_tests.rs"]
 mod bl5292_card_tests;
 #[cfg(test)]
+#[path = "bl5292_loop66_tests.rs"]
+mod bl5292_loop66_tests;
+#[cfg(test)]
 #[path = "bl9016_tests.rs"]
 mod bl9016_tests;
 #[cfg(test)]
@@ -5325,22 +5322,25 @@ mod bl5105_tests {
             draw_frame_hover(&mut buf, &theme, &mut f, &tabs, None, std::time::Instant::now());
             buf.pixels().to_vec()
         };
-        let px = |x: usize, y: usize| -> [u8; 3] {
-            let p = plain[y * width as usize + x];
+        // Scale 1, so logical (x, y) is physical pixel (x, y); the capsule helpers' i32 coords index this.
+        let px = |x: i32, y: i32| -> [u8; 3] {
+            let p = plain[(y as usize) * width as usize + x as usize];
             [(p >> 16) as u8, (p >> 8) as u8, p as u8]
         };
         for b in [tabs::StripButton::SplitStacked, tabs::StripButton::Split] {
             let (x, y, w, h) = tabs::strip_button_rect(width, b);
-            let c = px((x + w as i32 / 2) as usize, (y + h as i32 / 2) as usize);
-            // the button interior is the capsule fill (hover token), not the bare strip
-            let strip = px((x + w as i32 / 2) as usize, 4);
-            assert_ne!(c, strip, "{:?}: the capsule fill reads against the strip", b);
-            // the hairline border: a pixel on the capsule's edge differs from the strip
-            let edge = px(x as usize, (y + h as i32 / 2) as usize);
-            assert_ne!(edge, strip, "{:?}: the capsule has a visible border", b);
+            // the capsule's fill reads against the bare strip. BL5292 (loop #66) paints one flat fill
+            // with no rim/shadow bevel (the review's "another material"), and the 28 px capsule is centred
+            // in the taller hit target, so the old (x, y + h/2) edge pixel lies outside it: the fill is
+            // sampled inside the capsule (3 px past its rounded left corner, clear of the glyph) and the
+            // bare strip 4 px under the capsule.
+            let (cx, cy, _cw, ch) = crate::titlerow::strip_control_rect(x, y, w, h);
+            let fill = px(cx + 3, cy + ch as i32 / 2);
+            let strip = px(cx + 3, cy + ch as i32 + 4);
+            assert_ne!(fill, strip, "{:?}: the capsule's fill reads against the strip (capsule {cx},{cy},{ch} fill {fill:?} at {X},{Y} vs strip {strip:?})", b, X = cx + 3, Y = cy + ch as i32 / 2);
         }
         // the separator line sits just under the strip and differs from the strip fill
-        let sep_y = tabs::tab_bar_h() as usize;
+        let sep_y = tabs::tab_bar_h() as i32;
         let sep = px(200, sep_y);
         let strip = px(200, sep_y - 4);
         let work = px(200, sep_y + 8);
@@ -5989,12 +5989,15 @@ mod bl9432_tests {
     #[test]
     fn bl9432_focus_ring_is_inset_not_outer() {
         let src = include_str!("main.rs");
-        let draw_section = src.split("mod bl9432_tests").next().unwrap_or(src);
-        // Inset ring uses +2.0 offset; outer ring used -2.0
-        assert!(draw_section.contains("x as f32 + 2.0") && draw_section.contains("y as f32 + 2.0"),
-            "BL9432: focus ring must use +2.0 inset offset (was -2.0 outer)");
-        assert!(!draw_section.contains("bw as f32 + 4.0"),
-            "BL9432: focus ring must NOT expand beyond control bounds (+4.0)");
+
+        // Inset ring uses +2.0 offset; outer ring used -2.0. BL5292 (loop #66): every strip control's
+        // hover/focus wash is the shared capsule's wash (titlerow::strip_control_hover), painted over
+        // strip_control_capsule's geometry, so the inset is checked there.
+        let row = include_str!("titlerow.rs");
+        assert!(row.contains("let (cx, cy, cw, ch) = strip_control_rect(x, y, w, h);"),
+            "BL5292 loop #66 / BL9432: the shared hover wash stays inside the capsule");
+        assert!(!row.contains("bw as f32 + 4.0"),
+            "BL5292 loop #66 / BL9432: the wash must NOT expand beyond the control bounds (+4.0)");
     }
 
     /// BL9432: contrast-resolved ink picks white or black to guarantee ≥4.5:1.

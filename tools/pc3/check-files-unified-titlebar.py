@@ -3,10 +3,14 @@
 switches) sit inside the 28 px title row (debug `controls` centres: y < 28) and right of the compositor's buttons (x >= 72); a
 press on an empty part of the row starts a window move and a double press toggles maximise (debug lines `title row press:
 window move`, `title row double click: maximized=`); a click on Back in the row still works. grim screenshot is the evidence."""
-import os, sys, time
+import os
+import sys
+import time
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from files_fx_lib import Files, wait_for, SK_CLICK
 import subprocess
+
+from files_fx_lib import SK_CLICK, Files, wait_for
 
 HOME = os.path.expanduser("~")
 TEST = f"{HOME}/files-unified-test"

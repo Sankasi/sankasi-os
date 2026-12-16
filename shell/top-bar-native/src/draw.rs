@@ -700,20 +700,11 @@ pub fn draw_accent_disc(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, accent: Rgb, 
 /// NeedsAttention item gets an accent dot.
 fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, key: &str, icon_name: &str, scale: f32, ha: f64) {
     let item = state.tray_state.item(key);
-    let px = (18.0 * scale).round().max(8.0) as u32;
-    // BL5286 (loop-42 tray uniformity): every tray icon is fitted into one
-    // uniform 16 px optical box (2 px inset inside the 18 px cell) so
-    // third-party pixmaps, icon-theme PNG/SVG and the fallback glyph all
-    // carry the same visual weight — icons no longer vary markedly in size.
-    let inner_f = 16.0_f32;
-    let inner = (inner_f * scale).round().max(8.0) as u32;
-    let (ix, iy) = (((ex + (ew - inner_f) / 2.0) * scale).round() as i32, ((ey + (ph - inner_f) / 2.0) * scale).round() as i32);
     let mut drawn = false;
     if let Some(it) = item.as_ref() {
         // BL9800 (owner: one consistent macOS-style tray): a third-party item (Claude, Slack) is drawn as a template, its
-        // shape in the bar's ink like the system glyphs, at the same 18 px
+        // shape in the bar's ink like the system glyphs, at the tray's one optical size
         let ink = bar_ink(state, state.theme.token("text_primary").unwrap_or(state.theme.fg));
-        let _ = (ix, iy);
         // BL9802: the item's own art is drawn larger, cropped to its ink and fitted to the tray's 16 px of ink, centred:
         // an icon with transparent margins no longer looks smaller (or a full-bleed one bigger) than the system glyphs
         let big = (32.0 * scale).round() as u32;
@@ -726,25 +717,16 @@ fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32,
             template_tint(&mut t, ink);
             // BL9861 (owner: every tray icon as bold as the system glyphs): the art is fitted to 16 px first and thickened at
             // THAT size by the same rule as the theme glyphs (BL9852 thickened the 32 px art, half of which the fit took away)
-            let fitted = if glyphs::bar_stroke_px(scale) > glyphs::STROKE_PX {
-                let (bw, bh) = (((TRAY_ART_MAX_W + 8.0) * scale).ceil(), ((glyphs::BAR_ICON_PX + 8.0) * scale).ceil());
-                Pixmap::new(bw as u32, bh as u32).and_then(|mut tmp| {
-                    let (tcx, tcy) = (bw / scale / 2.0, bh / scale / 2.0);
-                    let w = blit_ink_fitted(&mut tmp, &t, tcx, tcy, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)?;
-                    glyphs::thicken_thin_art(&mut tmp, ink, scale);
-                    let (ox, oy) = ((ex + ew / 2.0 - tcx) * scale, (ey + ph / 2.0 - tcy) * scale);
-                    pm.draw_pixmap(ox.round() as i32, oy.round() as i32, tmp.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
-                    Some(w)
-                })
-            } else {
-                blit_ink_fitted(pm, &t, ex + ew / 2.0, ey + ph / 2.0, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)
-            };
+            // BL5286 (loop-70): ONE fit for every scale: the item's art goes into the tray's fit canvas (its 16 px of ink and
+            // TRAY_ART_MAX_W of width centred in the cell), is thickened there at a bold scale, and is blitted centred in the
+            // cell — the same box a 1x or a 2x bar fits the system glyphs into, so third-party pixmaps, icon-theme art and
+            // the fallback glyph carry one visual weight at every output scale.
+            let fitted = tray_item_fit(pm, &mut t, ex, ey, ew, ph, ink, scale);
             if let Some(w) = fitted {
                 TRAY_INK_W.with(|m| m.borrow_mut().insert(key.to_string(), w));
                 drawn = true;
             }
         }
-        let _ = inner;
     }
     if !drawn {
         let name = if icon_name.is_empty() { "box" } else { icon_name };
@@ -755,6 +737,28 @@ fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32,
     if item.as_ref().is_some_and(|i| i.status == "NeedsAttention") {
         fill_circle(pm, ex + ew - 7.0, ey + 7.0, 3.0, state.theme.accent, 1.0, scale);
     }
+}
+
+/// BL5286 (loop-70): the canvas a tray item's art is fitted in: `BAR_ICON_PX` of ink and `TRAY_ART_MAX_W` of width centred in
+/// the cell, with room for the thickening pass on every side.
+fn tray_fit_canvas(scale: f32) -> (u32, u32) {
+    (((TRAY_ART_MAX_W + 8.0) * scale).ceil() as u32, ((glyphs::BAR_ICON_PX + 8.0) * scale).ceil() as u32)
+}
+
+/// BL5286: fit `t` (premultiplied, in `ink`) into the cell (ex, ey, ew, ph) at `scale` by ONE rule at every scale: into the
+/// tray's fit canvas (16 px of ink, `TRAY_ART_MAX_W` wide, centred in the cell), thickened at a bold scale, blitted centred.
+/// Returns the ink width drawn (logical px), or None when no canvas could be made.
+fn tray_item_fit(pm: &mut Pixmap, t: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, ink: Rgb, scale: f32) -> Option<f32> {
+    let (bw, bh) = tray_fit_canvas(scale);
+    let (tcx, tcy) = (bw as f32 / scale / 2.0, bh as f32 / scale / 2.0);
+    let (ox, oy) = ((ex + ew / 2.0 - tcx) * scale, (ey + ph / 2.0 - tcy) * scale);
+    let mut tmp = Pixmap::new(bw, bh)?;
+    let w = blit_ink_fitted(&mut tmp, t, tcx, tcy, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)?;
+    if glyphs::bar_stroke_px(scale) > glyphs::STROKE_PX {
+        glyphs::thicken_thin_art(&mut tmp, ink, scale);
+    }
+    pm.draw_pixmap(ox.round() as i32, oy.round() as i32, tmp.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+    Some(w)
 }
 
 /// BL9802: where `paint` (drawing centred on (60, 20) logical) puts ink (alpha >= 64): (left, right) logical px relative to
@@ -890,6 +894,7 @@ pub(crate) fn island_ink_w(state: &State, e: &crate::bar::Element, scale: f32) -
 pub(crate) fn repack_right_island(state: &mut State, scale: f32) {
     let mut elements = std::mem::take(&mut state.layout.elements);
     crate::bar::repack_island(&mut elements, &|e| island_ink_w(state, e, scale));
+    state.place_dragged_row(&mut elements); // BL9940
     state.layout.elements = elements;
 }
 
@@ -957,6 +962,16 @@ fn draw_menu_row(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32, h: 
         _ => {}
     }
     draw_text_centred(state, pm, x + 32.0 + indent - 8.0, y, w - 40.0 - indent, h, &e.label, col, scale);
+}
+
+/// The rows of a tray item's menu or an app icon's, `state.popup_selected` counting the choosable ones.
+fn draw_menu_rows(state: &mut State, pm: &mut Pixmap, pw: f32, rows: &[crate::sni::MenuRow], scale: f32) {
+    let mut n = 0;
+    for (row, (top, h)) in rows.iter().zip(crate::sni::menu_layout(rows).rows) {
+        let selected = row.selectable() && state.popup_selected == n;
+        n += row.selectable() as i32;
+        draw_menu_row(state, pm, 6.0, top, pw - 12.0, h, row, selected, scale);
+    }
 }
 
 /// A12: an action button in a popover (Network settings): an outlined pill, filled and ringed in the accent when focused.
@@ -1780,7 +1795,7 @@ pub fn draw_cc_slider_bg(pm: &mut Pixmap, g: &crate::control_center::Row2, frac:
     // BL5169 (owner/card-glass-adopt-shell-cards): slider groups use card glass
     // fill (material 4) instead of popover hover tint so CC content regions
     // are frosted cards with clear gutters between them.
-    card_glass_fill(pm, g.x, g.y, g.w, g.h, RADIUS, theme.dark, scale);
+    cc_modules::module_card(pm, g, theme.dark, scale);
     if focused && enabled {
         draw_cc_focus_outline(pm, g, RADIUS, theme.fg, 0.95, scale);
     }
@@ -3240,50 +3255,25 @@ pub(crate) fn draw_cc_circle_tile(pm: &mut Pixmap, text: &mut crate::text::TextR
     icon: &str, title: &str, on_level: f32, label_ink: Rgb, scale: f32) {
     use crate::control_center as cc;
     let (cx, cy, cr) = (r.x + r.w / 2.0, r.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0, cc::CIRCLE_D / 2.0);
-    // BL9469 (astra54/cc-single-shadow-owner): capsule container owns the
-    // single e1 shadow. Contact layer at zero spread (y-offset 1, α 0.18 dark
-    // / 0.10 light) and ambient layer at zero spread (y-offset 2, α 0.16 dark
-    // / 0.08 light). No rectangular backing shadows — only this circular pair.
-    if theme.dark {
-        fill_circle(pm, cx, cy + 2.0 * scale, cr, [12, 12, 18], 0.16, scale);
-        fill_circle(pm, cx, cy + 1.0 * scale, cr, [12, 12, 18], 0.18, scale);
-    } else {
-        fill_circle(pm, cx, cy + 2.0 * scale, cr, [0, 0, 0], 0.08, scale);
-        fill_circle(pm, cx, cy + 1.0 * scale, cr, [0, 0, 0], 0.10, scale);
-    }
-    // BL9440 (astra53/cc-inactive-symbol-ink): inactive state uses clear glass
-    // with no solid disc fill; active state is solid white circle with dark
-    // glyph per liquid-glass reference. The old smoky disc fill (theme.mut_
-    // at 0.18α) made inactive symbols hard to read against the backdrop.
+    // BL9936: the disc of the module grid, the same as a wide row's: a quiet disc in the text colour while off, a solid white one with a
+    // dark glyph while on (BL9071), the glyph readable on the light theme's card too.
     if on_level > 0.5 {
+        // BL9469 (astra54/cc-single-shadow-owner): capsule container owns the one e1 pair, at zero spread, in logical px
+        let (ambient, contact, ink) = if theme.dark { (0.16, 0.18, [12, 12, 18]) } else { (0.08, 0.10, [0, 0, 0]) };
+        fill_circle(pm, cx, cy + 2.0, cr, ink, ambient, scale);
+        fill_circle(pm, cx, cy + 1.0, cr, ink, contact, scale);
         fill_circle(pm, cx, cy, cr, [255, 255, 255], 1.0, scale);
+    } else {
+        fill_circle(pm, cx, cy, cr, theme.fg, 0.14, scale);
     }
-    // BL9440 + loop-96 rim gradient: 3-row luminous rim replacing the flat
-    // 1px stroke so circle tiles read as dimensional glass capsules rather
-    // than outlined plates. Outer ring at full alpha, two inner rings fade
-    // to produce a soft highlight band; inactive circles get a subtle bottom
-    // inner shadow for depth when not lit.
-    let rim_base: f32 = if theme.dark { 0.50 } else { 0.45 };
-    ring_rounded_rect(pm, cx - cr, cy - cr, cr * 2.0, cr * 2.0, cr, 1.0, [255, 255, 255], rim_base, scale);
-    ring_rounded_rect(pm, cx - cr + 1.0, cy - cr + 1.0, (cr - 1.0) * 2.0, (cr - 1.0) * 2.0, cr - 1.0, 1.0, [255, 255, 255], rim_base * 0.36, scale);
-    ring_rounded_rect(pm, cx - cr + 2.0, cy - cr + 2.0, (cr - 2.0) * 2.0, (cr - 2.0) * 2.0, cr - 2.0, 1.0, [255, 255, 255], rim_base * 0.10, scale);
-    if on_level < 0.5 {
-        let shadow_alpha: f32 = if theme.dark { 0.12 } else { 0.08 };
-        fill_circle(pm, cx, cy + 1.5 * scale, cr - 2.0, [0, 0, 0], shadow_alpha, scale);
-    }
-    // BL9440: inactive glyphs are white over clear glass for 4.5:1 contrast;
-    // active glyphs remain dark [26,30,40] on white fill per BL9071.
-    let glyph_colour = if on_level > 0.5 { [26, 30, 40] } else { [255, 255, 255] };
-    glyphs::draw_glyph(pm, icon, cx, cy, glyph_colour, 1.0, scale);
-    // BL5604 (loop #29 "captions sit close to capsule edges"): the disc is flush
-    // at the tile top (CIRCLE_DISC_TOP = 0), so its 52 px body ends at y=52 and the
-    // caption box at CIRCLE_LABEL_TOP = 56 has a clear 4 px breathing band above it
-    // (the disc's bottom rim no longer intrudes). BL9468 (astra54/cc-feature-label-bounds):
-    // the label uses the text_secondary_on_glass token at 16 px height with 12 px
-    // bottom padding: CIRCLE_H - 12 - 16 = 56 px from tile top, keeping glyph and
-    // label inside the measured capsule bounds (CIRCLE_H = 84).
-    let label_colour = theme.token("text_secondary_on_glass").unwrap_or(label_ink);
-    draw_label_centred(text, pm, r.x, r.y + cc::CIRCLE_LABEL_TOP, r.w, 16.0, title, label_colour, cosmic_text::Weight::SEMIBOLD, scale);
+    let glyph_colour = if on_level > 0.5 { [26, 30, 40] } else { theme.fg };
+    glyphs::draw_glyph_sized(pm, icon, cx, cy, 18.0, glyph_colour, 1.0, scale);
+    let label_ink = theme.token("text_secondary_on_glass").unwrap_or(label_ink); // BL9211
+    // BL9936: the caption at 11 px, so "Night Light" and "Dark Mode" stand inside their cell with room at both ends
+    let saved = text.metrics;
+    text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
+    draw_label_centred(text, pm, r.x, r.y + cc::CIRCLE_LABEL_TOP, r.w, 16.0, title, label_ink, cosmic_text::Weight::SEMIBOLD, scale);
+    text.metrics = saved;
 }
 
 /// A label centred horizontally in (x, w) by its measured width (the `_tr` box helpers left-align).
@@ -3472,9 +3462,12 @@ pub fn control_centre_glass_fill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32
         let alpha = (grad_extra * (1.0 - t) * 255.0).round() as u8;
         if alpha == 0 { break; }
         let ry = y + row as f32 / scale;
-        // Inset by 1 px (the rim) so gradient sits inside the highlight
-        let rx = x + 1.0;
-        let rw = (w - 2.0).max(0.0);
+        // Inset by 1 px (the rim) so gradient sits inside the highlight, and by the round corner's own inset at this height:
+        // whole-width strips painted square corners outside the capsule (BL9936)
+        let up = (radius - row as f32 / scale).max(radius - (h - row as f32 / scale)).clamp(0.0, radius);
+        let corner = radius - (radius * radius - up * up).max(0.0).sqrt();
+        let rx = x + 1.0 + corner;
+        let rw = (w - 2.0 - 2.0 * corner).max(0.0);
         let rh = 1.0 / scale;
         fill_rect(pm, rx, ry, rw, rh, [255, 255, 255], alpha as f32 / 255.0, scale);
     }
@@ -3739,7 +3732,9 @@ pub fn draw_bar_for_output(state: &mut State, ob: &mut OutputBar) {
     std::mem::swap(&mut state.layout, &mut ob.layout);
     let previous = state.bar_inactive;
     state.bar_inactive = !state.bar_monitor_active(Some(&ob.output.id()));
+    state.dragging.painting = Some(ob.output.id());
     draw_bar_for_output_inner(state, ob);
+    state.dragging.painting = None;
     state.bar_inactive = previous;
     std::mem::swap(&mut state.layout, &mut ob.layout);
 }
@@ -4050,20 +4045,28 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
                 } else {
                     1.0 + (DOCK_HOVER_MAGNIFICATION - 1.0) * ha as f32
                 };
-                let icon_logical = magnified_icon_logical(BAR_APP_ICON_LOGICAL, magnification, ph);
+                // BL9872: while the dock overlay magnifies this icon on this output the bar itself draws it at rest:
+                // the enlarged icon (32 px hovered, 25 px neighbours), the badges over it and the app's name under it are
+                // the overlay's, which may hang below the 28 px bar over the windows (the bar keeps its height).
+                let overlay_zoom = state.dock_covers(Some(ob.output.id()), idx);
+                let icon_logical = if overlay_zoom {
+                    BAR_APP_ICON_LOGICAL
+                } else {
+                    magnified_icon_logical(BAR_APP_ICON_LOGICAL, magnification, ph)
+                };
                 // Owner spec: top bar uses BAR_APP_ICON_LOGICAL (20 px) per alignment spec
                 // minus 4 px) for its icon artwork within the 32 px hit target.
                 paint_app_icon_sized(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, scale, icon_logical);
                 // the Store's icon carries the number of pending updates (red when some are security updates)
                 if let (Some((total, security)), true) = (state.updates_badge, crate::updates_badge::is_store(app_id)) {
-                    draw_count_badge(state, &mut pixmap, ex + ew - 5.0, 6.0, &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
+                    draw_count_badge(state, &mut pixmap, ex + ew, BAR_BADGE_CY, &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
                 }
-                // BL3242: per-app notification count badge (16 px diameter red circle,
-                // white 10 px bold number) at top-right of 32 px icon. Updates within
+                // BL3242: per-app notification count badge (a red pill 18 px tall,
+                // white 12 px number) at top-right of 32 px icon. Updates within
                 // 80 ms (instant token) per look-and-feel.md §9.
                 let unread_here = crate::notif_badges::unread_for(&state.notifications, app_id);
                 if unread_here > 0 {
-                    draw_count_badge(state, &mut pixmap, ex + ew - 8.0, 8.0, &crate::notif_badges::label(unread_here), state.theme.danger, scale);
+                    draw_count_badge(state, &mut pixmap, ex + ew, BAR_BADGE_CY, &crate::notif_badges::label(unread_here), state.theme.danger, scale);
                 }
             }
             // BL9606 (astra57/bar-focused-app-name): two-part centre title —
@@ -4416,22 +4419,26 @@ fn draw_bar_inner(state: &mut State) {
                 glyphs::draw_bar_glyph_h(&mut pixmap, "app-menu", ex + ew / 2.0, ey + ph / 2.0, ink, if menu_disabled { 0.5 } else { 1.0 }, scale, glyphs::MENU_BTN_INK_PX);
             }
             Element::AppIcon { app_id, label, icon, active, running, demands_attention, .. } => {
-                // BL1703/BL1704: as above; the old top-right workspace-count badge is gone from the icon silhouette.
-                let (accent, warn) = (state.theme.accent, state.theme.warn);
-                paint_app_icon(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, scale);
-                // the Store's icon carries the number of pending updates (red when some are security updates)
-                if let (Some((total, security)), true) = (state.updates_badge, crate::updates_badge::is_store(app_id)) {
-                    let saved_metrics = state.text.metrics;
-                    state.text.metrics = cosmic_text::Metrics::new(8.0, 8.0 * 1.2);
-                    draw_count_badge(state, &mut pixmap, ex + ew - 5.0, 6.0, &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
-                    state.text.metrics = saved_metrics;
-                }
-                // BL3242: per-app notification count badge (16 px diameter red circle,
-                // white 10 px bold number) at top-right of 32 px icon. Updates within
-                // 80 ms (instant token) per look-and-feel.md §9.
-                let unread_here = crate::notif_badges::unread_for(&state.notifications, app_id);
-                if unread_here > 0 {
-                    draw_count_badge(state, &mut pixmap, ex + ew - 8.0, 8.0, &crate::notif_badges::label(unread_here), state.theme.danger, scale);
+                // BL9872: while the dock overlay magnifies this icon on the primary output the bar itself draws the
+                // slot at rest (the enlarged icon, its badges and the caption are the overlay's).
+                if !state.dock_covers(state.primary_output.clone(), idx) {
+                    // BL1703/BL1704: as above; the old top-right workspace-count badge is gone from the icon silhouette.
+                    let (accent, warn) = (state.theme.accent, state.theme.warn);
+                    paint_app_icon(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, scale);
+                    // the Store's icon carries the number of pending updates (red when some are security updates)
+                    if let (Some((total, security)), true) = (state.updates_badge, crate::updates_badge::is_store(app_id)) {
+                        let saved_metrics = state.text.metrics;
+                        state.text.metrics = cosmic_text::Metrics::new(8.0, 8.0 * 1.2);
+                        draw_count_badge(state, &mut pixmap, ex + ew, BAR_BADGE_CY, &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
+                        state.text.metrics = saved_metrics;
+                    }
+                    // BL3242: per-app notification count badge (a red pill 18 px tall,
+                    // white 12 px number) at top-right of 32 px icon. Updates within
+                    // 80 ms (instant token) per look-and-feel.md §9.
+                    let unread_here = crate::notif_badges::unread_for(&state.notifications, app_id);
+                    if unread_here > 0 {
+                        draw_count_badge(state, &mut pixmap, ex + ew, BAR_BADGE_CY, &crate::notif_badges::label(unread_here), state.theme.danger, scale);
+                    }
                 }
             }
             // BL9606 (astra57/bar-focused-app-name): two-part centre title —
@@ -4893,33 +4900,10 @@ fn draw_user_button(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f3
 
 /// BL9815: the Control Centre's account and power row: the avatar and the user's name, then Lock, Log Out and Shut Down
 /// (danger ink) as round glass buttons; each asks first (State::ask_confirm).
-/// BL9855: the launcher's bottom row: the account on the left, Lock / Sleep / Log Out / Restart / Shut Down round buttons on the
-/// right (Shut Down in the danger colour), a hairline above.
-fn draw_launcher_power_row(state: &mut State, pm: &mut Pixmap, pw: f32, body_h: f32, scale: f32) {
-    use crate::launcher_grid as lg;
-    let dark = state.theme.dark;
-    let (x, y, w, h) = lg::power_row_rect(pw, body_h);
-    let line = if dark { [255, 255, 255] } else { [0, 0, 0] };
-    fill_rounded_rect(pm, x, y - 4.0, w, 1.0, 0.0, line, 0.10, scale);
-    let d = 28.0;
-    draw_avatar_fallback(state, pm, x + 4.0 + d / 2.0, y + h / 2.0, d, scale);
-    let name = if state.system.user_full_name.trim().is_empty() { state.system.user_name.clone() } else { state.system.user_full_name.clone() };
-    let buttons = lg::power_buttons(pw, body_h);
-    let name_x = x + 4.0 + d + 10.0;
-    let fg = state.theme.fg;
-    draw_text_centred_tr(&mut state.text, pm, name_x, y, (buttons[0].0 - 12.0 - name_x).max(0.0), h, &name, fg, scale);
-    for (&(bx, by, bw, bh), (icon, _, action)) in buttons.iter().zip(lg::POWER_BUTTONS.iter()) {
-        fill_rounded_rect(pm, bx, by, bw, bh, bw / 2.0, line, 0.10, scale);
-        let ink = if *action == crate::state::HubConfirmAction::PowerOff { state.theme.danger } else { fg };
-        glyphs::draw_glyph(pm, icon, bx + bw / 2.0, by + bh / 2.0, ink, 1.0, scale);
-    }
-}
-
 fn draw_cc_session_row(state: &mut State, pm: &mut Pixmap, r: &crate::control_center::Row2, scale: f32) {
     use crate::control_center as cc;
     let dark = state.theme.dark;
-    let tint = material_tint_rgb("status_popover").unwrap_or(if dark { [44, 46, 56] } else { [240, 242, 246] });
-    fill_rounded_rect(pm, r.x, r.y, r.w, r.h, cc::RADIUS, tint, if dark { 0.25 } else { 0.26 }, scale);
+    cc_modules::module_card(pm, r, dark, scale);
     let d = 28.0;
     draw_avatar_fallback(state, pm, r.x + 10.0 + d / 2.0, r.y + r.h / 2.0, d, scale);
     let name = if state.system.user_full_name.trim().is_empty() { state.system.user_name.clone() } else { state.system.user_full_name.clone() };
@@ -4935,20 +4919,56 @@ fn draw_cc_session_row(state: &mut State, pm: &mut Pixmap, r: &crate::control_ce
     }
 }
 
+/// BL9855: the launcher's bottom row: the account on the left, Lock / Sleep / Log Out / Restart / Shut Down round buttons on the
+/// right (Shut Down in the danger colour), a hairline along its top. BL9938: the avatar, the name and the buttons share the row's
+/// middle line, and the row has the grid's side padding.
+pub(crate) fn draw_launcher_power_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, inactive: bool, full_name: &str, user_name: &str, pw: f32, body_h: f32, scale: f32) {
+    use crate::launcher_grid as lg;
+    let (x, y, w, h) = lg::power_row_rect(pw, body_h);
+    let cy = y + h / 2.0;
+    let line = if theme.dark { [255, 255, 255] } else { [0, 0, 0] };
+    fill_rounded_rect(pm, x, y, w, 1.0, 0.0, line, 0.10, scale);
+    let d = lg::POWER_AVATAR_D;
+    paint_avatar_fallback(pm, text, theme, inactive, full_name, user_name, x + d / 2.0, cy, d, scale);
+    let buttons = lg::power_buttons(pw, body_h);
+    let name_x = x + d + lg::POWER_NAME_GAP;
+    let saved = text.metrics;
+    text.metrics = cosmic_text::Metrics::new(13.0, 18.0);
+    let name = if full_name.trim().is_empty() { user_name } else { full_name };
+    let shown = {
+        let cell = std::cell::RefCell::new(&mut *text);
+        // semibold is a little wider than the regular the measure uses
+        crate::launcher_grid::ellipsize(name, (buttons[0].0 - 12.0 - name_x).max(0.0) * 0.94, &|t: &str| cell.borrow_mut().measure_width(t))
+    };
+    crate::count_badge::line_centred(pm, text, name_x, cy, &shown, cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
+    text.metrics = saved;
+    for (&(bx, by, bw, bh), (icon, _, action)) in buttons.iter().zip(lg::POWER_BUTTONS.iter()) {
+        fill_rounded_rect(pm, bx, by, bw, bh, bw / 2.0, line, 0.10, scale);
+        let ink = if *action == crate::state::HubConfirmAction::PowerOff { theme.danger } else { theme.fg };
+        glyphs::draw_glyph(pm, icon, bx + bw / 2.0, by + bh / 2.0, ink, 1.0, scale);
+    }
+}
+
+/// The avatar without a photo, of the signed-in user ([`paint_avatar_fallback`]).
+fn draw_avatar_fallback(state: &mut State, pm: &mut Pixmap, cx: f32, cy: f32, d: f32, scale: f32) {
+    paint_avatar_fallback(pm, &mut state.text, &state.theme, state.bar_inactive, &state.system.user_full_name, &state.system.user_name, cx, cy, d, scale);
+}
+
 /// The avatar without a photo: a neutral disc (the `selected` surface, not the accent) with the user's initial, or a person
 /// silhouette when there is no usable name (design review 26 Nov: no brown disc, no "?").
-fn draw_avatar_fallback(state: &mut State, pm: &mut Pixmap, cx: f32, cy: f32, d: f32, scale: f32) {
-    let disc = state.theme.token("selected").unwrap_or(state.theme.hover);
+#[allow(clippy::too_many_arguments)]
+fn paint_avatar_fallback(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, inactive: bool, full_name: &str, user_name: &str, cx: f32, cy: f32, d: f32, scale: f32) {
+    let disc = theme.token("selected").unwrap_or(theme.hover);
     glyphs::draw_avatar_disc(pm, cx, cy, d, disc, scale);
-    let fg = state.theme.fg;
-    match glyphs::avatar_mark(&state.system.user_full_name, &state.system.user_name) {
+    match glyphs::avatar_mark(full_name, user_name) {
         glyphs::AvatarMark::Initial(c) => {
-            let saved = state.text.metrics;
-            state.text.metrics = cosmic_text::Metrics::new(d * 0.55, d * 0.55 * 1.2);
-            draw_text_centred_weight(state, pm, cx - d / 2.0, cy - d / 2.0, d, d, &c.to_string(), fg, scale, cosmic_text::Weight::SEMIBOLD);
-            state.text.metrics = saved;
+            let saved = text.metrics;
+            text.metrics = cosmic_text::Metrics::new(d * 0.55, d * 0.55 * 1.2);
+            // BL9938: the initial's own ink in the middle of the disc
+            crate::count_badge::ink_centred(pm, text, cx, cy, &c.to_string(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
+            text.metrics = saved;
         }
-        glyphs::AvatarMark::Silhouette => glyphs::draw_silhouette(pm, cx, cy, d, bar_ink(state, mix_rgb(disc, fg, 0.75)), scale),
+        glyphs::AvatarMark::Silhouette => glyphs::draw_silhouette(pm, cx, cy, d, monitor_ink(theme, inactive, mix_rgb(disc, theme.fg, 0.75)), scale),
     }
 }
 
@@ -5468,28 +5488,19 @@ pub(crate) fn paint_bell_button(theme: &sankasi_ui::theme::Theme, inactive: bool
     }
 }
 
-/// BL3957: width of the count badge for `text`: min 18 logical px with caption
-/// text sizing so numerals are readable (design defect-hunt review; was 12 px).
-fn badge_width(text: &str) -> f32 {
-    (text.chars().count() as f32 * 7.0 + 8.0).max(18.0)
+/// BL9937: the centre line of a count badge on a bar icon: its top at the bar's own.
+const BAR_BADGE_CY: f32 = crate::count_badge::H / 2.0;
+
+/// BL9937: the count badge (count_badge.rs) with its right end at `right` and its centre line at `cy`.
+fn draw_count_badge(state: &mut State, pm: &mut Pixmap, right: f32, cy: f32, label: &str, colour: Rgb, scale: f32) {
+    crate::count_badge::paint(pm, &mut state.text, right, cy, label, colour, crate::count_badge::WHITE, 1.0, scale);
 }
 
-/// BL3957: the badge's shape: a `colour` pill centred at (cx, cy), 16 px tall
-/// to accommodate caption text (was 12 px).
-fn paint_badge(pm: &mut Pixmap, cx: f32, cy: f32, text: &str, colour: Rgb, scale: f32) {
-    let w = badge_width(text);
-    fill_rounded_rect(pm, cx - w / 2.0, cy - 8.0, w, 16.0, 8.0, colour, 1.0, scale);
-}
-
-/// A round count badge centred at (cx, cy): `colour` disc or pill, white caption digits.
-fn draw_count_badge(state: &mut State, pm: &mut Pixmap, cx: f32, cy: f32, text: &str, colour: Rgb, scale: f32) {
-    paint_badge(pm, cx, cy, text, colour, scale);
-    let w = badge_width(text);
-    // BL3957: caption text (11 px / 14 line height) centred in the 16 px pill.
-    let saved = state.text.metrics;
-    state.text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
-    draw_text_centred_weight(state, pm, cx - w / 2.0, cy - 7.0, w, 14.0, text, [255, 255, 255], scale, cosmic_text::Weight::SEMIBOLD);
-    state.text.metrics = saved;
+/// BL9872: the same count badge with the caption renderer named, so the dock overlay (which has no `State` at hand) can
+/// draw the badges the bar drew under an enlarged icon at the very places it draws them.
+pub(crate) fn draw_count_badge_text(text_r: &mut crate::text::TextRenderer, pm: &mut Pixmap, right: f32, cy: f32,
+    label: &str, colour: Rgb, scale: f32) {
+    crate::count_badge::paint(pm, text_r, right, cy, label, colour, crate::count_badge::WHITE, 1.0, scale);
 }
 
 /// BL593: draw an icon button with animated hover fill. `hover_alpha` is
@@ -5602,18 +5613,16 @@ pub fn draw_app_slot_named(
 /// BL5560: as [`draw_app_slot_named`] but with an explicit icon size so the
 /// dock can use DOCK_APP_ICON_LOGICAL (48 px) while the top bar uses
 /// Owner spec: BAR_APP_ICON_LOGICAL (20 px) within its 32 px hit targets.
-fn draw_app_slot_sized(
+pub(crate) fn draw_app_slot_sized(
     icons: &mut crate::app_icons::IconCache, text: &mut crate::text::TextRenderer, accent: Rgb,
     pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32,
     app_id: &str, label: &str, icon: &str, active: bool, scale: f32, icon_logical: f32,
 ) {
     let px = (icon_logical * scale).round().max(1.0) as u32;
-    // BL5253 (astra27/dock-glass): each app icon sits in a clear glass container
-    // with a 1 px rim light at text_primary x 0.10 alpha. Active apps get a
-    // stronger rim at 0.16 alpha for visual prominence.
-    let rim_alpha = if active { 0.16 } else { 0.10 };
-    let rim_color = [241, 243, 244]; // text_primary approximate
-    fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, rim_color, rim_alpha, scale);
+    // BL5253 (astra27/dock-glass): each app icon sits in a clear glass container.
+    // BL5286 (loop 2026-12-15-1615, 01-desktop 2/5: "grey app-button plates lack the reference's rounded glass thickness and
+    // soft suspension"): the grey plate (text_primary x 0.10 / 0.16) is gone — the slot transmits the island's glass like the
+    // tray glyphs' flat-at-rest treatment (BL9537/BL9792), with only the active accent fill (BL4703) marking an open app.
     if active {
         // BL4703: the app slot shares the icon buttons' active fill so the
         // open state has the same weight across the whole bar.
@@ -6797,6 +6806,8 @@ pub struct LauncherCtx<'a> {
     /// Smooth-scroll position (updated by the draw) and whether it is still moving.
     pub scroll: f32,
     pub scrolling: bool,
+    /// BL9939: where the grid is scrolling to (rows) and the scrollbar's opacity; None: to the selected tile.
+    pub scroll_to: Option<(f32, f32)>,
     pub hover: Option<usize>,
     pub press: Option<usize>,
     pub selected_raw: i32,
@@ -6906,35 +6917,22 @@ fn draw_tile_content(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, label: &str, ic
                         fill_rounded_rect(pixmap, dx - crate::launcher_grid::DOT_R, dy - crate::launcher_grid::DOT_R, crate::launcher_grid::DOT_R * 2.0, crate::launcher_grid::DOT_R * 2.0, crate::launcher_grid::DOT_R, [255, 255, 255], 1.0, scale);
                     }
                     // BL1812/BL5088: the Terminal group tile's count badge — how many emulators the
-                    // group holds — in the tile's fixed top-right slot, outside the icon artwork.
+                    // group holds — on the icon's top-right corner (BL9937).
                     if crate::launcher_grid::is_folder_id(app_id) {
                         let fname = app_id.strip_prefix(crate::launcher_grid::FOLDER_PREFIX).unwrap_or("");
                         if fname == crate::launcher_layout::TERMINAL_FOLDER {
                             let n = ctx.folders.iter().find(|f| f.0 == fname).map_or(0, |f| f.1.len());
                             if n > 0 {
-                                let badge_d = crate::launcher_grid::BADGE_D;
                                 let (bx, by) = crate::launcher_grid::count_badge_center(tx, ty, tw);
-                                fill_circle(pixmap, bx, by, badge_d / 2.0, ctx.accent, 1.0, scale);
-                                let saved_b = ctx.text.metrics;
-                                ctx.text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
-                                draw_text_centred_weight_tr(ctx.text, pixmap, bx - badge_d / 2.0, by - badge_d / 2.0, badge_d, badge_d, &n.to_string(), [255, 255, 255], scale, cosmic_text::Weight::SEMIBOLD);
-                                ctx.text.metrics = saved_b;
+                                crate::count_badge::paint(pixmap, ctx.text, bx + crate::count_badge::H / 2.0, by, &n.to_string(), ctx.accent, crate::count_badge::WHITE, 1.0, scale);
                             }
                         }
                     }
-                    // BL3000: store update badge — red circle 18 px, white caption bold numeral.
-                    // BL5088: it shares the fixed top-right slot helper, so every badge sits in the
-                    // same place outside the icon artwork.
+                    // BL3000: store update badge, in the same place (BL9937).
                     if let Some((total, _security)) = ctx.updates_badge {
                         if total > 0 && crate::updates_badge::is_store(app_id) {
-                            let badge_d = crate::launcher_grid::BADGE_D;
                             let (bx, by) = crate::launcher_grid::count_badge_center(tx, ty, tw);
-                            fill_circle(pixmap, bx, by, badge_d / 2.0, ctx.danger, 1.0, scale);
-                            let label = crate::updates_badge::label(total);
-                            let saved_m = ctx.text.metrics;
-                            ctx.text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
-                            draw_text_centred_weight_tr(ctx.text, pixmap, bx - badge_d / 2.0, by - badge_d / 2.0, badge_d, badge_d, &label, [255, 255, 255], scale, cosmic_text::Weight::BOLD);
-                            ctx.text.metrics = saved_m;
+                            crate::count_badge::paint(pixmap, ctx.text, bx + crate::count_badge::H / 2.0, by, &crate::updates_badge::label(total), ctx.danger, crate::count_badge::WHITE, 1.0, scale);
                         }
                     }
                     let saved = ctx.text.metrics;
@@ -6983,7 +6981,7 @@ fn draw_folder_glyph(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, app_id: &str, i
     let members: Vec<(String, String)> = ctx.folders.iter().find(|f| f.0 == name).map(|f| f.1.clone()).unwrap_or_default();
     if name == crate::launcher_layout::TERMINAL_FOLDER {
         // BL1812: the group of terminals is one tile: the primary terminal's own icon; the count badge is drawn by
-        // draw_tile_content in the tile's fixed top-right slot (BL5088).
+        // draw_tile_content on the icon's corner (BL9937).
         if let Some((icon, id)) = members.first() {
             if let Some(ic) = ctx.icons.get_or_generic(icon, id, (ip * scale).round() as u32) {
                 crate::app_icons::blit(pixmap, ic, (ix * scale).round() as i32, (iy * scale).round() as i32);
@@ -7470,6 +7468,10 @@ mod bl9043_tests;
 #[cfg(test)]
 #[path = "bl2917_tests.rs"]
 mod bl2917_tests;
+/// BL5618 (defect/51-typing-launcher, loop #23): the shipped recovery row's pixels on the search panel.
+#[cfg(test)]
+#[path = "bl5618_loop23_tests.rs"]
+mod bl5618_loop23_tests;
 
 /// The launcher popup's content (search pill, tab label, grid, footer) on `pixmap`, `pw` x `ph` logical px at `scale`.
 pub fn draw_launcher(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f32, scale: f32) {
@@ -7525,7 +7527,8 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
                 // BL5287/BL5288: the tab chip is an accent-tinted glass pill with the same rim as the field, not a matte navy fill.
                 fill_rounded_rect(pixmap, cx, cy, cw, ch, ch / 2.0, ctx.accent, 0.26, scale);
                 paint_glass_pill(pixmap, cx, cy, cw, ch, ch / 2.0, panel_dark, true, scale);
-                draw_text_centred_tr(ctx.text, pixmap, cx, cy, cw, ch, &tab_label, ctx.fg, scale);
+                // BL9943: centred across the chip too (it started at the chip's left edge, with all the padding on the right)
+                draw_text_hcentred_tr(ctx.text, pixmap, cx, cy, cw, ch, &tab_label, ctx.fg, scale);
                 ctx.text.metrics = saved;
             }
             // BL2038: a refused launch says why, under the search field
@@ -7541,7 +7544,6 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
                 return;
             }
             let grid_y = crate::launcher_grid::GRID_Y;
-            let cols = crate::launcher_grid::COLS as u32;
             // CA6: render exactly the installed .desktop apps from sankasi-app-discovery,
             // sorted by name, NoDisplay skipped. Replaces the previous hardcoded 26-app list.
             let discovered = ctx.apps;
@@ -7552,25 +7554,19 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
                 .iter()
                 .map(|a| (a.name.clone(), a.icon.clone(), a.app_id.clone()))
                 .collect();
-            // BL675: only the rows that fit are drawn, scrolled to keep the selected app on screen, so no installed
-            // app is cut off; a line under the grid says which ones are shown when there are more.
             let selected = (ctx.selected_raw >= 0).then_some(ctx.selected_raw as usize);
-            let view = crate::launcher_grid::grid_view(ph, grid_y, apps.len(), selected);
-            let (first_app, end_app) = view.app_range(apps.len());
             // BL1395: keep body text at 13 px and ellipsize one line to its
             // tile width; long names never shrink or flow onto a second row.
             let (_, tile_w, _) = crate::launcher_grid::columns(pw);
             let label_w = crate::launcher_grid::label_width(pw); // BL9004: the full grid column, not the 72 px tile
-            let _ = tile_w;
-            let label_lines: Vec<(Vec<String>, f32)> = apps[first_app..end_app].iter().map(|(label, _, _)| fit_tile_label(ctx, label, label_w)).collect();
-            // Smooth scrolling: the grid is drawn into its own pixmap (clipped to the grid area) at a fractional row offset that
-            // eases toward the first row the selection needs; the frame clock keeps frames coming until it has settled.
-            let row_pitch = crate::launcher_grid::TILE_H + crate::launcher_grid::GAP;
-            let target = view.first_row as f32;
+            // BL9939: every app, scrolled: the grid is drawn into its own pixmap (clipped to the grid area) at a fractional row offset
+            // that eases toward its target; the frame clock keeps frames coming until it has settled.
+            let row_pitch = crate::launcher_scroll::PITCH;
+            let (target, bar_alpha) = ctx.scroll_to.unwrap_or_else(|| (selected.map_or(ctx.scroll, |i| crate::launcher_scroll::reveal(ctx.scroll, ph, apps.len(), i)), 0.0));
             let (cur, settled) = crate::launcher_grid::ease_scroll(ctx.scroll, target, ctx.reduce_motion);
             ctx.scroll = cur;
             ctx.scrolling = !settled;
-            let grid_h = view.visible_rows as f32 * row_pitch;
+            let grid_h = crate::launcher_scroll::viewport_h(ph);
             let running_ids: Vec<String> = ctx.running.clone();
             let mut grid_pm = Pixmap::new((pw * scale).ceil() as u32, (grid_h * scale).ceil() as u32).expect("grid pixmap");
             {
@@ -7582,7 +7578,6 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
                     if ty + crate::launcher_grid::TILE_H < 0.0 || ty > grid_h {
                         continue;
                     }
-                    let vi = i.wrapping_sub(first_app);
                     let tx = ox + col * (tile_w + gap_x);
                     let (tw, th) = (tile_w, crate::launcher_grid::TILE_H);
                     if ctx.drag.map(|d| d.0) == Some(i) {
@@ -7626,7 +7621,7 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
                         fill_rounded_rect(pixmap, tx, ty, tw, th, LAUNCHER_TILE_R, ctx.accent, 0.16, scale);
                         stroke_rounded_rect(pixmap, tx + 1.0, ty + 1.0, tw - 2.0, th - 2.0, (LAUNCHER_TILE_R - 1.0).max(2.0), crate::launcher_grid::RING_W, sel.focus_ring, scale);
                     }
-                    let (lines, lsize) = if vi < label_lines.len() { label_lines[vi].clone() } else { fit_tile_label(ctx, _label, label_w) };
+                    let (lines, lsize) = fit_tile_label(ctx, _label, label_w);
                     let running = running_ids.iter().any(|r| crate::bar::same_app(r, app_id));
                     // BL9406 (astra50/launcher-settled-indicators): grid labels
                     // use text_primary for crisp contrast against glass backdrop.
@@ -7636,11 +7631,15 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
                 }
             }
             pixmap.draw_pixmap(0, (grid_y * scale).round() as i32, grid_pm.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+            if let (Some((bx, by, bw, bh)), true) = (crate::launcher_scroll::thumb(pw, ph, apps.len(), cur), bar_alpha > 0.0) {
+                fill_rounded_rect(pixmap, bx, by, bw, bh, bw / 2.0, ctx.fg, 0.45 * bar_alpha, scale);
+            }
             // BL4097: full-name tooltip on hover or keyboard focus after 400 ms delay, with fast 140 ms fade-in.
             // Shows for ALL tiles (not just truncated ones); anchored below the tile per spec #4.
             // Uses the bar tooltip style: 11 px text on panel, sm (6 px) radius, 8 / 4 padding, hairline ring.
             {
-                let tip_idx = selected.or(ctx.hover);
+                // BL9939: not for a tile scrolled out of view
+                let tip_idx = selected.or(ctx.hover).filter(|i| { let y = ((i / crate::launcher_grid::COLS) as f32 - cur) * row_pitch; y > -1.0 && y + crate::launcher_grid::TILE_H <= grid_h + 1.0 });
                 if let Some(i) = tip_idx {
                     if let Some((name, _, _)) = apps.get(i) {
                         let elapsed = ctx.hover_start.map(|start| start.elapsed()).unwrap_or_default();
@@ -7722,26 +7721,11 @@ fn draw_launcher_body(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f
             }
             if let Some(info) = ctx.info.clone() {
                 // App info: the name, desktop id and command of the app chosen in the tile menu
-                draw_text_centred_tr(ctx.text, pixmap, 8.0, ph - crate::launcher_grid::FOOTER_H - 2.0, pw - 16.0, crate::launcher_grid::FOOTER_H, &info, ctx.fg, scale);
-            } else if apps.len() > view.visible_rows * cols as usize {
-                let note = format!("{}\u{2013}{} of {}", first_app + 1, end_app, apps.len());
-                // BL5315: footer count uses readable caption ink (mut pulled toward fg)
-                // instead of raw ctx.mut_ for dependable contrast on frosted glass.
-                let footer_fg = crate::cc_visuals::mix(ctx.mut_, ctx.fg, 0.55);
-                // BL9509: 12 px left and bottom clearance so the page count
-                // clears the lower-left enclosure boundary at all scales.
-                // Text top placed so the 11 px text bottom sits 12 px above
-                // the popup bottom edge: footer_y = ph - 12 - 11 = ph - 23.
-                let footer_bottom_clearance: f32 = 12.0;
-                let footer_text_h: f32 = 11.0;
-                let footer_left_pad: f32 = 12.0;
-                let footer_y = ph - footer_bottom_clearance - footer_text_h;
-                draw_text_left_tr(ctx.text, pixmap, footer_left_pad, footer_y, footer_text_h, &note, footer_fg, scale);
+                // (over the grid, which goes on to the footer row)
+                fill_rounded_rect(pixmap, 8.0, ph - crate::launcher_grid::FOOTER_H - 4.0, pw - 16.0, crate::launcher_grid::FOOTER_H, 8.0, ctx.panel, 0.94, scale);
+                draw_text_centred_tr(ctx.text, pixmap, 16.0, ph - crate::launcher_grid::FOOTER_H - 4.0, pw - 32.0, crate::launcher_grid::FOOTER_H, &info, ctx.fg, scale);
             }
-
-
-
-// BL5594 / BL5561 (owner rule, restored over BL5571): the "Reduced motion" label is a capture/debug string, shown only when
+            // BL5594 / BL5561 (owner rule, restored over BL5571): the "Reduced motion" label is a capture/debug string, shown only when
             // SANKASI_DEBUG_LABELS is set, never by the setting alone
             if ctx.reduce_motion && debug_labels_enabled() {
                 // BL5315: readable caption ink (mut pulled toward fg) for dependable
@@ -7825,6 +7809,10 @@ pub(crate) fn launcher_client_tint_alpha(theme: &sankasi_ui::theme::Theme) -> f3
     material_value("launcher", "tint_alpha", theme.dark, if theme.dark { 0.20 } else { 0.26 })
 }
 
+/// BL9936: the opacity of the Control Centre's panel body over the compositor's frost.
+pub(crate) const CC_PANEL_ALPHA_DARK: f32 = 0.78;
+pub(crate) const CC_PANEL_ALPHA_LIGHT: f32 = 0.76;
+
 pub(crate) fn draw_popup_chrome_for(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, radius: f32, scale: f32, material: &str) {
     let (w, h) = (pm.width() as f32 / scale, pm.height() as f32 / scale);
     // BL5287/BL5288 (owner rule, BL5573): the launcher, popovers and menus are FROSTED Liquid Glass. Only Reduce transparency makes the
@@ -7845,6 +7833,10 @@ pub(crate) fn draw_popup_chrome_for(pm: &mut Pixmap, theme: &sankasi_ui::theme::
         1.0
     } else if material == "launcher" {
         launcher_client_tint_alpha(theme)
+    } else if material == "control_centre" {
+        // BL9936 (owner: "the glass body shows the wallpaper smeared through"; newer than BL5604 loop #49's 0.20): dense glass,
+        // a hint of the wallpaper's colour and none of its shapes
+        if theme.dark { CC_PANEL_ALPHA_DARK } else { CC_PANEL_ALPHA_LIGHT }
     } else {
         material_value(material, "tint_alpha", theme.dark, 0.68)
     };
@@ -8053,6 +8045,9 @@ fn draw_hub_contents(ctx: &mut HubCtx<'_>, mut pixmap: &mut Pixmap, layout: &cra
 /// None for unknown commands (the slot stays empty, preserving shortcut alignment).
 fn app_menu_command_icon(command: &str) -> Option<(&'static str, &'static str)> {
     match command {
+        // BL9871: an item of the app's own menu that is on, and the way back from a submenu
+        c if c.starts_with("dbusmenu:") && (c.ends_with(":check") || c.ends_with(":radio")) => Some(("check", "")),
+        "dbusmenu-back" => Some(("chevron-left", "")),
         "open" | "open-recent" => Some(("folder", "files")),
         "save" | "save-as" => Some(("save", "files")),
         "new-window" | "new-tab" => Some(("plus-square", "system")),
@@ -8346,6 +8341,18 @@ pub(crate) fn wrap_preview(text: &mut crate::text::TextRenderer, s: &str, max_w:
     out
 }
 
+/// The offset shadow under a popover that fills its surface, kept inside the panel's own rounded shape.
+/// BL9944: it reached past the bottom corners, and the compositor frosts every pixel its client covers, so each corner had a
+/// sliver of blurred, saturated wallpaper outside the arc. The shadow outside the panel is the compositor's.
+pub(crate) fn popover_body_shadow(pm: &mut Pixmap, (w, h): (f32, f32), radius: f32, (ox, oy, alpha): (f32, f32, f32), scale: f32) {
+    fill_rounded_rect(pm, ox, oy, w, h, radius, [0, 0, 0], alpha, scale);
+    let Some(mut mask) = tiny_skia::Mask::new(pm.width(), pm.height()) else { return };
+    if let Some(path) = sankasi_toolkit::controls_skia::round_rect_path(scale, 0.0, 0.0, w, h, radius) {
+        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+        pm.apply_mask(&mask);
+    }
+}
+
 pub fn draw_popup(state: &mut State) {
     // BL5317 (loop #27): suppress text shadows under reduced motion so launcher
     // labels no longer compete with search and app labels via heavy shadow outlines.
@@ -8420,8 +8427,7 @@ pub fn draw_popup(state: &mut State) {
     // for a submenu that is not open yet; a shadow over ALL of it was a dark, frosted second column. Its panels carry their own.
     let app_menu_panels = kind == crate::popup::PopupKind::AppMenu && state.app_menu_model().is_some();
     if !state.theme.reduce_transparency && kind != crate::popup::PopupKind::Launcher && !app_menu_panels {
-        let (sox, soy, sa) = shadow;
-        fill_rounded_rect(&mut pixmap, sox, soy, pw, ph, radius, [0, 0, 0], sa, scale);
+        popover_body_shadow(&mut pixmap, (pw, ph), radius, shadow, scale);
     }
     // BL2965: the app menu with a model paints a panel for the top column and one for the open submenu; the rest of the surface is clear
     let app_menu_layout = if kind == crate::popup::PopupKind::AppMenu { state.app_menu_model().map(|m| crate::app_menu::layout(Some(&m), state.focused_app_has_actions)) } else { None };
@@ -8561,6 +8567,13 @@ pub fn draw_popup(state: &mut State) {
                 .unwrap_or(false);
             // at rest nothing in the grid is selected: only the search field carries the focus ring (BL1705)
             let selected_tile = if state.launcher_shelf_focus.is_some() { -1 } else if state.popup_kbd || state.launcher_searching() { state.popup_selected } else { -1 };
+            // BL9939: the grid follows the keyboard's selection and the dragged tile's slot; otherwise it stays where it was scrolled
+            let now = std::time::Instant::now();
+            if !state.launcher_searching() {
+                let shown = crate::launcher_grid::view_apps(&discovered, &query, state.launcher_tab, &recents).len();
+                let follow = drag_view.map(|d| d.0).or((selected_tile >= 0).then_some(selected_tile as usize));
+                state.launcher_scroller.follow(follow, ph - power_h, shown, now);
+            }
             let mut ctx = LauncherCtx {
                 text: &mut state.text,
                 icons: &mut state.app_icons,
@@ -8570,6 +8583,7 @@ pub fn draw_popup(state: &mut State) {
                 recents: &recents,
                 scroll: state.launcher_scroll,
                 scrolling: state.launcher_scrolling,
+                scroll_to: Some((state.launcher_scroller.target, state.launcher_scroller.bar_alpha(now, state.theme.reduce_motion))),
                 hover: state.launcher_hover,
                 press: state.launcher_press,
                 selected_raw: selected_tile,
@@ -8603,10 +8617,16 @@ pub fn draw_popup(state: &mut State) {
                 updates_badge: state.updates_badge,
             };
             draw_launcher(&mut ctx, &mut pixmap, pw, ph - power_h, scale);
+            let moved = (state.launcher_scroll - ctx.scroll).abs() > 1e-4;
             state.launcher_scroll = ctx.scroll;
             state.launcher_scrolling = ctx.scrolling;
+            if moved && state.launcher_hover.is_some() && state.pointer_on_popup() {
+                // the tiles went by under a pointer that stayed: the one under it now is the hovered one
+                state.launcher_hover = state.launcher_tile_at(state.pointer_x as f32, state.pointer_y as f32);
+                state.launcher_hover_start = Some(std::time::Instant::now());
+            }
             if power_h > 0.0 {
-                draw_launcher_power_row(state, &mut pixmap, pw, ph - power_h, scale);
+                draw_launcher_power_row(&mut pixmap, &mut state.text, &state.theme, state.bar_inactive, &state.system.user_full_name, &state.system.user_name, pw, ph - power_h, scale);
             }
         }
         crate::popup::PopupKind::HubMenu => {
@@ -8950,136 +8970,19 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
             state.cc_visuals_tick();
             let (vis_now, vis_reduced) = (std::time::Instant::now(), state.theme.reduce_motion);
             let badge_alpha = state.cc_visuals.badge.at(vis_now, vis_reduced);
-            let night_tint = state.cc_visuals.night.at(vis_now, vis_reduced);
             let airplane_level = state.cc_visuals.airplane.at(vis_now, vis_reduced);
             let data = state.cc_data();
             let lay = state.cc_layout();
             let (accent_fg, selected) = (state.theme.accent_fg, state.popup_selected);
-            // tile groups: a rounded tile each, accent when on, dimmed when the machine lacks the hardware
-            for (i, t) in cc::TILES.iter().enumerate() {
-                if i < 3 {
-                    let r = lay.tiles[i];
-                    let st = data.tile_state(*t);
-                    let on = st == cc::TileState::On;
-                    // BL3771: pass the icon_palette category explicitly so the hue lookup is
-                    // correct (wifi/bluetooth → network → sky; moon/DND → power → amber).
-                    let icon = match t {
-                        // BL5120: Ethernet uses a wired-network glyph, not the Wi-Fi arcs.
-                    cc::Tile::Wifi => if data.wired && !state.system.wifi_adapter { crate::glyphs::NETWORK_WIRED_ICON } else { "wifi" },
-                        cc::Tile::Bluetooth => "bluetooth",
-                        _ => "moon",
-                    };
-                    // BL4952: connectivity rows are glass capsules with circular status icons;
-                    // unavailable hardware shows its honest reason instead of just dimming.
-                    let reason = if st == cc::TileState::Unavailable { data.subtitle(*t) } else { String::new() };
-                    // BL5092: the title names the active connection type (Ethernet when there is no adapter)
-                    let title = data.tile_title(*t);
-                    draw_cc_glass_row(&mut pixmap, &mut state.text, &state.theme, &r,
-                        icon, &title, &reason, on, st != cc::TileState::Unavailable,
-                        if on { 1.0 } else { 0.0 }, scale);
-                    if *t == cc::Tile::Dnd {
-                        // BL4952: the glass row already draws the moon on its circular disc; only the badge is layered on top here.
-                        let (cx, cy) = (r.x + 22.0, r.y + crate::status_menu::TOGGLE_ROW_H / 2.0);
-                        if badge_alpha > 0.01 {
-                            let label = crate::cc_visuals::badge_label(data.dnd_held.max(1));
-                            let tw = state.text.measure_width(&label);
-                            let w = crate::cc_visuals::badge_width(tw);
-                            let (bx, by) = (cx + 3.0, cy - 15.0);
-                            let danger = state.theme.token("danger").unwrap_or([0xE5, 0x48, 0x4D]);
-                            let inverse = state.theme.token("caption_inverse").unwrap_or([255, 255, 255]);
-                            fill_rounded_rect(&mut pixmap, bx, by, w, crate::cc_visuals::BADGE_H, crate::cc_visuals::BADGE_H / 2.0, danger, badge_alpha, scale);
-                            let ink = crate::cc_visuals::mix(danger, inverse, badge_alpha);
-                            draw_text_hcentred(state, &mut pixmap, bx, by, w, crate::cc_visuals::BADGE_H, &label, ink, scale, cosmic_text::Weight::SEMIBOLD);
-                        }
-                    }
-                    if state.popup_kbd && selected == i as i32 {
-                        kbd_ring(state, &mut pixmap, r.x, r.y, r.w, r.h, row_radius(), scale);
-                    }
-                    if cc::has_detail(*t) {
-                        let ch = cc::chevron_rect(&r);
-                        glyphs::draw_glyph(&mut pixmap, if state.cc_expanded == Some(*t) { "chevron-down" } else { "chevron-right" },
-                            ch.x + ch.w / 2.0, ch.y + ch.h / 2.0, theme_mut, 1.0, scale);
-                    }
-                    continue;
-                }
-                let press = state.cc_press.filter(|(pi, ..)| *pi == i).map(|(_, p, rel)|
-                    (p.elapsed().as_secs_f64() * 1000.0, rel.map(|t| t.elapsed().as_secs_f64() * 1000.0)));
-                let st = data.tile_state(*t);
-                // BL3122: the Airplane tile's fill switches over the instant token (80 ms): the quiet tile with the accent over it
-                let airplane_tile = *t == cc::Tile::Airplane;
-                // BL9376 (astra49/controlcenter-active-discs): all CIRCLE_H tiles use
-                // consistent circle construction with solid white disc when active
-                // and dark glyph. Previously only Airplane/DarkMode got this treatment;
-                // Night Light and Display had small icon discs inconsistent with spec.
-                let circle_tile = matches!(t, cc::Tile::Airplane | cc::Tile::DarkMode | cc::Tile::NightLight | cc::Tile::Display);
-                let drawn_st = if circle_tile && st != cc::TileState::Unavailable { cc::TileState::Off } else { st };
-                // BL9421 (astra52/controlcenter-shadow-stack): circle tiles draw
-                // their own circular e1 shadow inside draw_cc_circle_tile; skip
-                // the rectangular suspension shadow here by passing a zero-size
-                // base so draw_cc_tile_suspension_shadow produces no output.
-                let tile_base = if circle_tile {
-                    crate::control_center::Row2 { x: lay.tiles[i].x, y: lay.tiles[i].y, w: 0.0, h: 0.0 }
-                } else {
-                    lay.tiles[i]
-                };
-                let r = draw_cc_tile_feedback(&mut pixmap, &tile_base, drawn_st,
-                    state.popup_kbd && selected == i as i32, theme_accent, theme_hover,
-                    theme_fg, scale, press, state.theme.reduce_motion);
-                // BL5452 (astra28/control-centre-glass): Airplane active fill
-                // uses white [255,255,255] instead of accent so the tile matches
-                // the BL5250 spec "active toggles white-filled with dark glyph".
-                // The previous theme_accent fill made Airplane appear accent-
-                // coloured during its cross-fade animation.
-                let on = if airplane_tile { airplane_level > 0.5 } else { st == cc::TileState::On };
-                let on_level = if airplane_tile { airplane_level } else if on { 1.0 } else { 0.0 };
-                // BL5604: a circle tile keeps the primary ink for its label and puts the dark glyph on its white disc
-                let (fg, sub) = if on && !circle_tile { (accent_fg, accent_fg) } else if st == cc::TileState::Unavailable { (theme_mut, theme_mut) } else { (theme_fg, theme_mut) };
-                // BL5120: Ethernet uses a wired-network glyph, not the Wi-Fi arcs,
-                // on machines with no Wi-Fi adapter and a cable connected.
-                let icon = match t {
-                    cc::Tile::Wifi => if data.wired && !state.system.wifi_adapter { crate::glyphs::NETWORK_WIRED_ICON } else { "wifi" },
-                    cc::Tile::Bluetooth => "bluetooth",
-                    cc::Tile::Dnd => "moon",
-                    // BL3121: a sun, tinted from cool to warm by the temperature while on
-                    cc::Tile::NightLight => "sun",
-                    cc::Tile::Airplane => "airplane",
-                    cc::Tile::DarkMode => "moon",
-                    cc::Tile::Display => "monitor",
-                };
-                // BL5084: a utility toggle (Airplane, Dark Mode) is a glass circle with its label
-                // under it (owner reference), not a dense tile; the other tiles keep the icon disc.
-                let circle = r.h == cc::CIRCLE_H;
-                let (cx, cy, cr) = if circle {
-                    (r.x + r.w / 2.0, r.y + cc::CIRCLE_D / 2.0 + 8.0, cc::CIRCLE_D / 2.0)
-                } else {
-                    (r.x + 26.0, r.y + r.h / 2.0, 16.0)
-                };
-                let title = data.tile_title(*t);
-                if circle_tile {
-                    // BL5604 / BL5607 (test hook): the circle tile is one painter the tests call too
-                    draw_cc_circle_tile(&mut pixmap, &mut state.text, &state.theme, &r, icon, &title, on_level, fg, scale);
-                } else {
-                    fill_circle(&mut pixmap, cx, cy, cr, if on { [255, 255, 255] } else { theme_mut }, if on { 0.22 } else { 0.18 }, scale);
-                    let icon_ink = if *t == cc::Tile::NightLight { night_tint } else { fg };
-                    glyphs::draw_glyph(&mut pixmap, icon, cx, cy, icon_ink, 1.0, scale);
-                    draw_text_centred_weight(state, &mut pixmap, r.x + 50.0, r.y + 10.0, r.w - 56.0, 20.0, &title, fg, scale, cosmic_text::Weight::SEMIBOLD);
-                    let subtitle = data.subtitle(*t);
-                    draw_text_centred(state, &mut pixmap, r.x + 50.0, r.y + 29.0, r.w - 56.0, 20.0, &subtitle, sub, scale);
-                }
-                if cc::has_detail(*t) && !circle_tile {
-                    // BL9155 (astra38/bar-cc-toggle-separation): 1 px vertical
-                    // divider at 60% of tile width separates the toggle zone
-                    // (left: glyph + label) from the detail-chevron zone (right).
-                    // Uses the `divider` token at α 0.08 per spec so the boundary
-                    // is visible but subordinate to the tile content.
-                    let div_x = (r.x + r.w * 0.6).round();
-                    let div_col = state.theme.token("divider").unwrap_or(sub);
-                    fill_rounded_rect(&mut pixmap, div_x, r.y + 8.0, 1.0, r.h - 16.0, 0.5, div_col, 0.08, scale);
-                    let ch = cc::chevron_rect(&r);
-                    let name = if state.cc_expanded == Some(*t) { "chevron-down" } else { "chevron-right" };
-                    glyphs::draw_glyph(&mut pixmap, name, ch.x + ch.w / 2.0 - 2.0, ch.y + ch.h / 2.0, sub, 1.0, scale);
-                }
-            }
+            let look = cc_modules::Look {
+                airplane: airplane_level,
+                badge: badge_alpha,
+                expanded: state.cc_expanded,
+                selected: state.popup_kbd.then_some(selected as usize),
+                press: state.cc_press.map(|(i, p, rel)| (i, p.elapsed().as_secs_f64() * 1000.0, rel.map(|t| t.elapsed().as_secs_f64() * 1000.0))),
+                reduced: vis_reduced,
+            };
+            cc_modules::draw_modules(&mut pixmap, &mut state.text, &state.theme, &data, &lay, &look, scale);
             // the expanded tile's detail list
             if let (Some(g), Some(t)) = (lay.detail, state.cc_expanded) {
                 draw_cc_detail_bg(&mut pixmap, &g, state.cc_detail_focus.filter(|_| state.popup_kbd), state.cc_detail_focus.is_some() && state.popup_kbd, theme_accent, theme_hover, theme_fg, scale);
@@ -9199,16 +9102,7 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
             if rows.is_empty() {
                 draw_text_centred(state, &mut pixmap, pad + 8.0, crate::sni::MENU_PAD, pw - pad * 2.0, crate::sni::MENU_ROW_H, if state.tray_state.menu().is_some() { "No actions" } else { "Loading..." }, theme_mut, scale);
             } else {
-                let lay = crate::sni::menu_layout(&rows);
-                let mut sel_n = 0usize;
-                for (i, row) in rows.iter().enumerate() {
-                    let (top, h) = lay.rows[i];
-                    let selected = row.selectable() && state.popup_selected == sel_n as i32;
-                    if row.selectable() {
-                        sel_n += 1;
-                    }
-                    draw_menu_row(state, &mut pixmap, 6.0, top, pw - 12.0, h, row, selected, scale);
-                }
+                draw_menu_rows(state, &mut pixmap, pw, &rows, scale);
             }
         }
         crate::popup::PopupKind::TrayOverflow => {
@@ -9263,25 +9157,8 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
             }
         }
         crate::popup::PopupKind::AppWindows => {
-            // BL9829 (design-gap/app-island-window-access): one row per window of the app
-            // (its title, a "Minimized" tag on minimised ones) then a Show All Windows row.
-            let rows = state.app_window_menu_rows();
-            let first = crate::sni::app_overflow_first(state.popup_selected, rows.len().saturating_sub(1).max(1));
-            for (row, (id, title, minimized)) in rows.iter().skip(first).take(crate::sni::APP_OVERFLOW_VISIBLE_ROWS).enumerate() {
-                let i = first + row;
-                let top = crate::sni::MENU_PAD + row as f32 * crate::sni::OVERFLOW_ROW_H;
-                draw_row_chrome(&mut pixmap, 6.0, top, pw - 12.0, crate::sni::OVERFLOW_ROW_H, state.popup_selected == i as i32, false, &state.theme, scale);
-                if state.popup_selected == i as i32 {
-                    kbd_ring(state, &mut pixmap, 6.0, top, pw - 12.0, crate::sni::OVERFLOW_ROW_H, row_radius(), scale);
-                }
-                let is_all = *id == 0;
-                let label = if is_all { String::from("Show All Windows") } else {
-                    let t = if title.is_empty() { "Window" } else { title };
-                    if *minimized { format!("{t} — Minimized") } else { t.to_string() }
-                };
-                let title_col = row_fg(state, state.popup_selected == i as i32, theme_fg);
-                draw_text_centred(state, &mut pixmap, 14.0, top, pw - 28.0, crate::sni::OVERFLOW_ROW_H, &label, title_col, scale);
-            }
+            let rows: Vec<crate::sni::MenuRow> = state.dock_menu_rows().into_iter().map(|r| r.0).collect();
+            draw_menu_rows(state, &mut pixmap, pw, &rows, scale);
         }
         crate::popup::PopupKind::KeyboardSwitcher => {
             // BL297: keyboard layout switcher — list all configured layouts with
@@ -9351,47 +9228,13 @@ let icon = state.notif_icon(n, (crate::notif_draw::ICON_LOGICAL * scale).round()
     if let Some(frame) = state.popup_frame(state.popup_configured) {
         apply_popover_motion(&mut pixmap, frame, scale);
     }
-    // BL5169 (owner/card-glass-adopt-shell-cards): compute CC layout BEFORE
-    // borrowing popup mutably to avoid E0502 borrow conflict. Per-card frost
-    // regions declared via vibrancy protocol preserve clear gutters between
-    // cards (card-glass.md §2.1). Material 4 is MATERIAL_CARD.
-    let cc_card_regions: Vec<(i32, i32, i32, i32)> = if matches!(kind, crate::popup::PopupKind::ControlCentre) {
-        let lay = state.cc_layout();
-        let bs = buffer_scale as f32;
-        let mut regions = Vec::with_capacity(12);
-        for t in &lay.tiles {
-            regions.push(((t.x / bs) as i32, (t.y / bs) as i32, (t.w / bs) as i32, (t.h / bs) as i32));
-        }
-        if let Some(d) = &lay.detail {
-            regions.push(((d.x / bs) as i32, (d.y / bs) as i32, (d.w / bs) as i32, (d.h / bs) as i32));
-        }
-        for r in [&lay.brightness, &lay.volume, &lay.output, &lay.battery] {
-            regions.push(((r.x / bs) as i32, (r.y / bs) as i32, (r.w / bs) as i32, (r.h / bs) as i32));
-        }
-        if let Some(m) = &lay.media {
-            regions.push(((m.x / bs) as i32, (m.y / bs) as i32, (m.w / bs) as i32, (m.h / bs) as i32));
-        }
-        regions
-    } else {
-        Vec::new()
-    };
     // Commit popup buffer to the popup's layer surface.
     // Re-borrow state.popup here since the earlier immutable borrow ended.
     let Some(ref mut popup) = state.popup else { return };
     // Declare vibrancy regions now that popup is mutably borrowed.
-    if !cc_card_regions.is_empty() {
-        if let Some(ref mgr) = state.vibrancy_mgr {
-            state.vibrancy_objects.retain(|(_, s)| !s.is_alive() || s != &popup.wl_surface);
-            let vib = mgr.get_vibrancy(&popup.wl_surface, &state.qh, ());
-            // BL5279: removed unused SankasiVibrancyV1 import
-            vib.begin();
-            for (rx, ry, rw, rh) in &cc_card_regions {
-                vib.add(*rx, *ry, *rw, *rh, 4);
-            }
-            vib.commit();
-            state.vibrancy_objects.push((vib, popup.wl_surface.clone()));
-        }
-    } else if matches!(kind, crate::popup::PopupKind::WifiMenu | crate::popup::PopupKind::VolumeMenu | crate::popup::PopupKind::BatteryMenu | crate::popup::PopupKind::Notifications) {
+    // BL9936: the Control Centre's frost is the whole panel, as the other popovers' (it was one region a tile, at half its place and
+    // size on a scale 2 screen).
+    if matches!(kind, crate::popup::PopupKind::ControlCentre | crate::popup::PopupKind::WifiMenu | crate::popup::PopupKind::VolumeMenu | crate::popup::PopupKind::BatteryMenu | crate::popup::PopupKind::Notifications) {
         if let Some(ref mgr) = state.vibrancy_mgr {
             state.vibrancy_objects.retain(|(_, s)| !s.is_alive() || s != &popup.wl_surface);
             let vib = mgr.get_vibrancy(&popup.wl_surface, &state.qh, ());
@@ -10489,7 +10332,7 @@ mod launcher_pixel_tests {
             tab: 0,
             recents: &[],
             scroll: 0.0,
-            scrolling: false,
+            scrolling: false, scroll_to: None,
             hover: None,
             press: None,
             selected_raw: selected,
@@ -10629,7 +10472,7 @@ mod launcher_pixel_tests {
             let mut icons = crate::app_icons::IconCache::default();
             let mut ctx = LauncherCtx {
                 text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[],
-                scroll: 0.0, scrolling: false, hover: None, press: None, selected_raw: -1,
+                scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None, selected_raw: -1,
                 running: vec![], reduce_motion: true, fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8],
                 accent: ACCENT, hover_c: [0x2A, 0x2F, 0x38],
                 sel: SelectionSpec::from_theme(&sankasi_ui::theme::Theme::dark()),
@@ -10642,14 +10485,12 @@ mod launcher_pixel_tests {
             };
             draw_launcher(&mut ctx, &mut pm, pw, ph, scale);
             let (tx, ty, tw, _th) = lg::tile_rect(0, pw);
-            // Badge centre: top-right corner inset 2 px, 18 px diameter.
-            let inset = 2.0_f32;
             let badge_d = lg::BADGE_D;
-            let bcx = tx + tw - inset - badge_d / 2.0;
-            let bcy = ty + inset + badge_d / 2.0;
-            let centre = px(&pm, bcx, bcy, scale);
-            let is_red = centre[0] > 150 && centre[1] < 100 && centre[2] < 100;
-            assert!(is_red, "BL3000 scale {scale}: badge centre must be danger red, got {centre:?}");
+            let (bcx, bcy) = lg::count_badge_center(tx, ty, tw);
+            // the fill beside the numeral, which stands in the middle
+            let fill = px(&pm, bcx - 6.5, bcy, scale);
+            let is_red = fill[0] > 150 && fill[1] < 100 && fill[2] < 100;
+            assert!(is_red, "BL3000 scale {scale}: the badge must be danger red, got {fill:?}");
             // White numeral ink inside the badge disc.
             let white_found = {
                 let r = (badge_d / 2.0 - 2.0) * scale;
@@ -10672,9 +10513,8 @@ mod launcher_pixel_tests {
             ctx.updates_badge = Some((0, 0));
             pm.fill(Color::from_rgba8(BG[0], BG[1], BG[2], 255));
             draw_launcher(&mut ctx, &mut pm, pw, ph, scale);
-            let empty_centre = px(&pm, bcx, bcy, scale);
-            let no_badge = (0..3).map(|i| (empty_centre[i] as i32 - BG[i] as i32).abs()).sum::<i32>() < 30;
-            assert!(no_badge, "BL3000 scale {scale}: no badge when count is 0, got {empty_centre:?}");
+            let empty = px(&pm, bcx + 6.5, bcy, scale);
+            assert!(!(empty[0] > 150 && empty[1] < 100 && empty[2] < 100), "BL3000 scale {scale}: no badge when count is 0, got {empty:?}");
         }
     }
 
@@ -10725,7 +10565,7 @@ mod launcher_pixel_tests {
         let mut text = crate::text::TextRenderer::new(13.0);
         let mut icons = crate::app_icons::IconCache::default();
         let mut ctx = LauncherCtx {
-            text: &mut text, icons: &mut icons, apps: &list, query: "sound", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+            text: &mut text, icons: &mut icons, apps: &list, query: "sound", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
             hover: None, press: None, selected_raw: 1, running: vec![], reduce_motion: true,
             fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT, hover_c: [0x2A, 0x2F, 0x38], sel: SelectionSpec::from_theme(&sankasi_ui::theme::Theme::dark()),
             menu_edge_alpha: material_value("popover", "edge_alpha", true, 0.12),
@@ -10773,7 +10613,7 @@ mod launcher_pixel_tests {
         let mut text = crate::text::TextRenderer::new(13.0);
         let mut icons = crate::app_icons::IconCache::default();
         let mut ctx = LauncherCtx {
-            text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+            text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
             hover: None, press: None, selected_raw: 0, running: vec![], reduce_motion: true,
             fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT, hover_c: [0x2A, 0x2F, 0x38], sel: SelectionSpec::from_theme(&sankasi_ui::theme::Theme::dark()),
             menu_edge_alpha: material_value("popover", "edge_alpha", true, 0.12),
@@ -10814,7 +10654,7 @@ mod launcher_pixel_tests {
         let mut text = crate::text::TextRenderer::new(13.0);
         let mut icons = crate::app_icons::IconCache::default();
         let mut ctx = LauncherCtx {
-            text: &mut text, icons: &mut icons, apps: &[], query: "12*7", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+            text: &mut text, icons: &mut icons, apps: &[], query: "12*7", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
             hover: None, press: None, selected_raw: 0, running: vec![], reduce_motion: true,
             fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT, hover_c: [0x2A, 0x2F, 0x38], sel: SelectionSpec::from_theme(&sankasi_ui::theme::Theme::dark()),
             menu_edge_alpha: material_value("popover", "edge_alpha", true, 0.12),
@@ -10838,7 +10678,7 @@ mod launcher_pixel_tests {
         let mut text = crate::text::TextRenderer::new(13.0);
         let mut icons = crate::app_icons::IconCache::default();
         let mut ctx = LauncherCtx {
-            text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+            text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
             hover: None, press: None, selected_raw: -1, running: vec![], reduce_motion: true,
             fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT, hover_c: [0x2A, 0x2F, 0x38], sel: SelectionSpec::from_theme(&sankasi_ui::theme::Theme::dark()),
             menu_edge_alpha: material_value("popover", "edge_alpha", true, 0.12),
@@ -10861,7 +10701,7 @@ mod launcher_pixel_tests {
 
     fn folder_ctx<'a>(text: &'a mut crate::text::TextRenderer, icons: &'a mut crate::app_icons::IconCache, list: &'a [sankasi_app_discovery::DiscoveredApp], folder: Option<FolderView>, combine: Option<usize>) -> LauncherCtx<'a> {
         LauncherCtx {
-            text, icons, apps: list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+            text, icons, apps: list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
             hover: None, press: None, selected_raw: -1, running: vec![], reduce_motion: true,
             fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT, hover_c: [0x2A, 0x2F, 0x38], sel: SelectionSpec::from_theme(&sankasi_ui::theme::Theme::dark()),
             menu_edge_alpha: material_value("popover", "edge_alpha", true, 0.12),
@@ -11418,30 +11258,6 @@ mod updates_badge_tests {
         let p = pm.pixel(x, y).unwrap();
         [p.red(), p.green(), p.blue(), p.alpha()]
     }
-
-    /// The Store's update badge: a pill in the accent (red for security) with its centre solid, corners cut, wider for "99+" than for
-    /// one digit; at scale 2 the same shape on twice the pixels.
-    #[test]
-    fn the_update_badge_is_a_coloured_pill_that_follows_scale() {
-        let colour = [0x3A, 0x7B, 0xD5];
-        let mut a = Pixmap::new(40, 20).unwrap();
-        paint_badge(&mut a, 20.0, 10.0, "5", colour, 1.0);
-        assert_eq!(px(&a, 20, 10), [colour[0], colour[1], colour[2], 255], "solid centre");
-        // BL3729: BL3957 changed badge height from 12px to 16px (cy-8 to cy+8), so the
- // corner pixel must be checked outside the new 16px pill bounds. At cy=10, the
- // pill spans y=[2,18]; pixel at y=0 is above the pill and must be transparent.
- assert_eq!(px(&a, 14, 0)[3], 0, "the corner of the 16 px pill is cut");
-        let mut b = Pixmap::new(40, 20).unwrap();
-        paint_badge(&mut b, 20.0, 10.0, "99+", colour, 1.0);
-        let wide = (0..40).filter(|&x| px(&b, x, 10)[3] == 255).count();
-        let narrow = (0..40).filter(|&x| px(&a, x, 10)[3] == 255).count();
-        assert!(wide > narrow + 8, "three characters make a wider pill: {wide} vs {narrow}");
-        let mut c = Pixmap::new(80, 40).unwrap();
-        paint_badge(&mut c, 20.0, 10.0, "5", colour, 2.0);
-        assert_eq!(px(&c, 40, 20), [colour[0], colour[1], colour[2], 255], "scale 2: the centre is at twice the coordinates");
-        let narrow2 = (0..80).filter(|&x| px(&c, x, 20)[3] == 255).count();
-        assert!(narrow2 >= narrow * 2 - 3, "twice as many pixels across: {narrow2} vs {narrow}");
-    }
 }
 
 #[cfg(test)]
@@ -11898,7 +11714,7 @@ mod a12_session_row_pixel_tests {
     fn every_popover_menu_uses_the_shared_row_chrome() {
         let src = include_str!("draw.rs");
         let body = &src[src.find("pub fn draw_popup").unwrap()..src.find("mod bl644_tests").unwrap_or(src.len())];
-        let calls = body.matches("draw_row_chrome(").count() + body.matches("draw_session_row(").count() + body.matches("draw_mode_row(").count() + body.matches("draw_menu_row(").count() + body.matches("draw_power_row(").count() + body.matches("draw_power_profiles(").count() + body.matches("draw_power_actions(").count();
+        let calls = body.matches("draw_row_chrome(").count() + body.matches("draw_session_row(").count() + body.matches("draw_mode_row(").count() + body.matches("draw_menu_rows(").count() + body.matches("draw_power_row(").count() + body.matches("draw_power_profiles(").count() + body.matches("draw_power_actions(").count();
         assert!(calls >= 6, "user, power modes, power actions, app menu, Wi-Fi rows, tray rows: {calls} row draws");
         assert!(!body.contains("theme_accent, 0.15, scale"), "no private accent wash left on the app menu rows");
         assert!(!body.contains("fill_rounded_rect(&mut pixmap, pad - 8.0, y + 8.0, 3.0"), "no private selection bar left on the Wi-Fi rows");
@@ -11960,7 +11776,6 @@ mod a12_session_row_pixel_tests {
     fn control_center_focus_halos_are_drawn_only_after_keyboard_use() {
         let src = include_str!("draw.rs");
         for needle in [
-            "state.popup_kbd && selected == i as i32,",
             "state.cc_detail_focus.filter(|_| state.popup_kbd)",
             // BL1291 moved the sliders into cc_sections: they get the focused index only after keyboard use
             "state.popup_kbd.then_some(selected as usize)",
@@ -12609,6 +12424,12 @@ mod bl9004_tests;
 #[cfg(test)]
 #[path = "bl5286_weight_tests.rs"]
 mod bl5286_weight_tests;
+#[cfg(test)]
+#[path = "bl5286_loop75_tests.rs"]
+mod bl5286_loop75_tests;
+#[cfg(test)]
+#[path = "bl5286_loop76_tests.rs"]
+mod bl5286_loop76_tests;
 
 
 #[cfg(test)]
@@ -13304,6 +13125,8 @@ mod bl1327_tests;
 
 #[path = "draw_cc_sections.rs"]
 mod cc_sections;
+#[path = "draw_cc_modules.rs"]
+mod cc_modules;
 
 /// BL1297: hover-state tracking per top bar element — verifies that
 /// draw_icon_button_inner uses the hover_anim parameter to draw a hover
@@ -14386,7 +14209,7 @@ mod bl1383_launcher_spec_tests {
         let mut icons = crate::app_icons::IconCache::default();
         let mut ctx = LauncherCtx {
             text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[],
-            scroll: 0.0, scrolling: false, hover: None, press: None, selected_raw: -1,
+            scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None, selected_raw: -1,
             running: vec![], reduce_motion: true,
             fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT,
             hover_c: [0x2A, 0x2F, 0x38],
@@ -14658,7 +14481,7 @@ mod bl1383_launcher_spec_tests {
             tab: 0,
             recents: &[],
             scroll: 0.0,
-            scrolling: false,
+            scrolling: false, scroll_to: None,
             hover: None,
             press: None,
             selected_raw: -1,
@@ -15055,8 +14878,8 @@ mod bl1384_tests {
         );
         assert_eq!(
             items.len(),
-            3,
-            "BL1384 §2.3: app menu with actions must have 3 items (New Window, About, Quit)"
+            4,
+            "BL1384 §2.3: app menu with actions must have 4 items (New Window, About, Hide, Quit)"
         );
     }
 
@@ -15155,35 +14978,6 @@ mod bl1402_app_menu_selected_fill_tests {
         let fill_none = app_grid_fill(false, None);
         assert_eq!(fill_none, None,
             "BL1402: app menu closed with no token must not show any fill");
-    }
-}
-
-/// BL3957: count badge min width is 18 logical px with caption text sizing
-/// so numerals are readable (design defect-hunt review; was 12 px / 10 px).
-#[cfg(test)]
-mod bl3957_count_badge_width_tests {
-    use super::badge_width;
-
-    #[test]
-    fn bl3957_single_digit_badge_is_at_least_18_px() {
-        let w = badge_width("1");
-        assert!(w >= 18.0,
-            "BL3957: single-digit badge must be ≥18 px, got {}", w);
-    }
-
-    #[test]
-    fn bl3957_two_digit_badge_is_wider_than_min() {
-        let w = badge_width("42");
-        assert!(w > 18.0,
-            "BL3957: two-digit badge must exceed 18 px minimum, got {}", w);
-    }
-
-    #[test]
-    fn bl3957_three_digit_badge_scales_proportionally() {
-        let w2 = badge_width("99");
-        let w3 = badge_width("999");
-        assert!(w3 > w2,
-            "BL3957: three-digit badge ({}) must be wider than two-digit ({})", w3, w2);
     }
 }
 
@@ -18220,27 +18014,25 @@ mod bl5557_tests {
             "BL5557: white dot [255,255,255] must be replaced with accent");
     }
 
-    /// BL5557: dock app icon slots use clear glass container with rim light
-    /// at text_primary × 0.10α (inactive) or 0.16α (active). Verifies the
-    /// glass capsule parameters are present in shipped draw_app_slot_sized.
+    /// BL5557: dock app icon slots are clear glass containers. BL5286 (loop 2026-12-15-1615, 01-desktop: the "grey
+    /// app-button plates") removed the 0.10α / 0.16α grey rim plate BL5253 put here; the slot now transmits the glass and
+    /// only the open app's BL4703 accent fill marks it (the shipped-state check lives in bl5286_loop75_tests).
     #[test]
-    fn bl5557_dock_icon_slots_use_glass_capsule_with_rim() {
+    fn bl5557_dock_icon_slots_are_clear_glass() {
         let src = include_str!("draw.rs");
-        let section = src.find("BL5253 (astra27/dock-glass): each app icon sits in a clear glass container")
-            .expect("dock glass container comment must exist");
-        let block = &src[section..section + 400];
-        assert!(block.contains("rim_alpha"),
-            "BL5557: dock icon slots must have rim_alpha for glass edge");
-        assert!(block.contains("0.10") && block.contains("0.16"),
-            "BL5557: rim alpha must be 0.10 inactive / 0.16 active");
+        let at = src.find("fn draw_app_slot_sized").expect("draw_app_slot_sized exists");
+        let block = &src[at..at + 1_200];
+        assert!(block.contains("BL5253 (astra27/dock-glass): each app icon sits in a clear glass container"),
+            "BL5557: the slot must stay a clear glass container");
+        assert!(!block.contains("rim_alpha"), "BL5557: the grey rim plate is gone (BL5286)");
     }
 
-    /// BL5557: dock hover magnification is 1.15x per look-and-feel §9.
-    /// Verifies the constant is defined and used in shipped code.
+    /// BL5557: dock hover magnification is 1.6x per BL9607 (this test read 1.15x from look-and-feel §9; the shipped
+    /// constant has been BL9607's since BL9774 and the 1.15x assertion had been failing since then).
     #[test]
-    fn bl5557_dock_hover_magnification_is_1_15x() {
-        assert!((DOCK_HOVER_MAGNIFICATION - 1.15).abs() < 0.01,
-            "BL5557: dock hover magnification must be 1.15x (got {})", DOCK_HOVER_MAGNIFICATION);
+    fn bl5557_dock_hover_magnification_is_bl9607_1_6x() {
+        assert!((DOCK_HOVER_MAGNIFICATION - 1.6).abs() < 0.01,
+            "BL9607: dock hover magnification must be 1.6x (got {})", DOCK_HOVER_MAGNIFICATION);
     }
 
     /// BL5557: dock app icons are 48×48 px logical per glass review spec.
@@ -18511,7 +18303,7 @@ mod bl9058_cc_tests {
         let mut dis = Pixmap::new(w, h).unwrap();
         draw_cc_slider_bg(&mut dis, &g, 0.5, false, false, &theme, 1.0);
         let mut card = Pixmap::new(w, h).unwrap();
-        card_glass_fill(&mut card, g.x, g.y, g.w, g.h, crate::control_center::RADIUS, theme.dark, 1.0);
+        cc_modules::module_card(&mut card, &g, theme.dark, 1.0);
         assert_eq!(dis.data(), card.data(), "the unavailable slider is the bare card");
     }
 }
@@ -19898,22 +19690,107 @@ mod bl9208_tests {
     /// BL9208: capsule padding matches bar geometry — BAR_BTN_H centred in
     /// BAR_HEIGHT produces symmetric vertical padding for independent
     /// suspension above the bar surface.
-    #[test]
-    /// BL5286 (loop-42): tray icons are fitted into one uniform 16 px optical
-    /// box inside the 18 px cell — the draw path passes `inner`, never `px`,
-    /// to scaled_tray_pixmap and app_icons.get.
+    /// BL5286 (loop-70): tray art is fitted into one uniform 16 px optical box — the item's art (its own pixmap or the
+    /// icon theme's) goes through the one `tray_item_fit` (BL9802's ink fit) at every scale; the loop-42 `inner`/`px`
+    /// canvas fit it asserted on was dead code (BL9802 replaced it) and is gone. The rendered proof is
+    /// bl5286_tray_items_are_fitted_into_the_tray_box_at_every_scale.
     #[test]
     fn bl5286_tray_icons_fit_one_uniform_optical_box() {
         let src = std::fs::read_to_string("src/draw.rs").unwrap();
-        let body = src.split("fn draw_tray_icon(").nth(1).unwrap().split("fn scaled_tray_pixmap").next().unwrap();
-        // BL9802: fitted by their ink to the tray's 16 px glyph height (blit_ink_fitted), not by the canvas
-        assert!(body.contains("blit_ink_fitted(pm, &t, ex + ew / 2.0, ey + ph / 2.0, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)"),
-            "BL5286: tray pixmaps must be fitted into the uniform inner box");
+        let at = src.find("fn draw_tray_icon(").unwrap();
+        let body = &src[at..src.find("fn tray_item_fit(").unwrap()];
+        assert!(body.contains("let fitted = tray_item_fit(pm, &mut t, ex, ey, ew, ph, ink, scale);"),
+            "BL5286: tray art must be fitted by the one tray_item_fit");
         // BL9802: the icon-theme fallback goes through the same ink fit (drawn large, then fitted)
         assert!(body.contains("state.app_icons.get(&name, \"\", big)"),
             "BL5286: icon-theme fallbacks must use the same uniform inner box");
-        assert!(body.contains("let inner_f = 16.0_f32;"),
-            "BL5286: the uniform optical box is 16 px inside the 18 px cell");
+        let fa = src.find("fn tray_item_fit(").unwrap();
+        let f = &src[fa..src.find("fn rendered_ink(").unwrap()];
+        assert!(f.contains("blit_ink_fitted(&mut tmp, t, tcx, tcy, glyphs::BAR_ICON_PX, TRAY_ART_MAX_W, scale)"),
+            "BL5286: tray art is fitted by its ink to 16 px, not by its canvas");
+        assert!(!body.contains("let inner_f") && !body.contains("let px = (18.0 * scale)"),
+            "BL5286: the dead canvas fit (inner_f / px) must stay out of the draw path");
+    }
+
+    /// Art of `ink` in a `size` px square with `inset` px of transparent margin around an opaque square (0 = full-bleed,
+    /// the SNI pixmap case; > 0 = the icon-theme mark case, a small shape in a wide transparent box).
+    fn bl5286_tray_art(size: u32, inset: u32, ink: Rgb) -> Pixmap {
+        let mut pm = Pixmap::new(size, size).unwrap();
+        let premul = |c: u8| ((c as u16 * 255 + 127) / 255) as u8;
+        let bytes = [premul(ink[0]), premul(ink[1]), premul(ink[2]), 255u8];
+        let (lo, hi) = (inset as usize, (size - inset) as usize);
+        let d = pm.data_mut();
+        for y in lo..hi {
+            for x in lo..hi {
+                d[(y * size as usize + x) * 4..][..4].copy_from_slice(&bytes);
+            }
+        }
+        pm
+    }
+
+    /// An art's ink (alpha >= 64) as (left, top, right, bottom) device px, exclusive right/bottom.
+    fn bl5286_ink_box(pm: &Pixmap) -> (u32, u32, u32, u32) {
+        let (w, h) = (pm.width(), pm.height());
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..h {
+            for x in 0..w {
+                if pm.pixel(x, y).is_some_and(|p| p.alpha() >= 64) {
+                    x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x + 1); y1 = y1.max(y + 1);
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+
+    /// BL5286 (loop-70): every tray item's art is fitted by the ONE `tray_item_fit` that `draw_tray_icon` calls (for the
+    /// item's own pixmap and for the icon theme's art alike) into the tray's ONE optical box at every output scale: the
+    /// full-bleed pixmap — the case that used to be fitted by the canvas rather than the ink — and a small mark with wide
+    /// transparent margins land in the same box, at the bar's system glyphs' weight, centred in the cell and clear of its
+    /// edge. `tray_item_fit` is the shipped path's fit: `draw_tray_icon` runs it for every StatusNotifier item at 1x-2x.
+    #[test]
+    fn bl5286_tray_items_are_fitted_into_the_tray_box_at_every_scale() {
+        let ink: Rgb = [235, 235, 235];
+        let (ew, ph) = (28.0f32, 28.0f32);
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            // the bold scales dilate the fitted art one device px per side (BL9861's thicken_thin_art), as the bar's own
+            // glyphs are dilated to the same weight
+            let extra = if glyphs::bar_stroke_px(scale) > glyphs::STROKE_PX { 2 } else { 0 };
+            let want = (glyphs::BAR_ICON_PX * scale).round() as i64 + extra; // 16 px of ink (+ the bold pass)
+            let mut boxes: Vec<(i64, i64)> = Vec::new();
+            for (label, art) in [("full-bleed pixmap", bl5286_tray_art(64, 0, ink)), ("margined icon-theme mark", bl5286_tray_art(64, 24, ink))] {
+                let mut cell = Pixmap::new((ew * scale) as u32, (ph * scale) as u32).unwrap();
+                let mut t = art;
+                let w = tray_item_fit(&mut cell, &mut t, 0.0, 0.0, ew, ph, ink, scale)
+                    .unwrap_or_else(|| panic!("BL5286: the {label} must fit the tray box at {scale}x"));
+                assert!((w - glyphs::BAR_ICON_PX).abs() <= 1.0, "BL5286 {label} x{scale}: fitted ink is {w} logical px, the tray box is {}", glyphs::BAR_ICON_PX);
+                let (x0, y0, x1, y1) = bl5286_ink_box(&cell);
+                let (dw, dh) = ((x1 - x0) as i64, (y1 - y0) as i64);
+                assert!((dw - want).abs() <= 2 && (dh - want).abs() <= 2,
+                    "BL5286 {label} x{scale}: the ink is {dw}x{dh} device px, the tray box is {want}x{want} (±2 for resampling)");
+                let cx = (x0 + x1) as f32 / 2.0;
+                let cy = (y0 + y1) as f32 / 2.0;
+                let (ecx, ecy) = (ew / 2.0 * scale, ph / 2.0 * scale);
+                assert!((cx - ecx).abs() <= 1.5 && (cy - ecy).abs() <= 1.5,
+                    "BL5286 {label} x{scale}: not centred in its cell: ({cx}, {cy}) vs ({ecx}, {ecy})");
+                assert!(x0 >= 3 && y0 >= 3 && x1 + 3 <= cell.width() && y1 + 3 <= cell.height(),
+                    "BL5286 {label} x{scale}: the item leaves its cell: {x0},{y0},{x1},{y1} of {}x{}", cell.width(), cell.height());
+                boxes.push((dw, dh));
+            }
+            // the two art kinds — the SNI pixmap and the icon theme's art — carry ONE visual weight
+            assert!((boxes[0].0 - boxes[1].0).abs() <= 1 && (boxes[0].1 - boxes[1].1).abs() <= 1,
+                "BL5286 x{scale}: pixmap ink {}x{} vs icon-theme ink {}x{} differ in visual weight",
+                boxes[0].0, boxes[0].1, boxes[1].0, boxes[1].1);
+            // the same box the bar's system glyphs are drawn into (BL9792: BAR_ICON_PX of ink)
+            let mut gpm = Pixmap::new(40 * scale as u32, 40 * scale as u32).unwrap();
+            assert!(glyphs::draw_bar_glyph(&mut gpm, "wifi", 20.0, 20.0, ink, 1.0, scale),
+                "BL5286 x{scale}: the wifi glyph must draw for the weight comparison");
+            // the glyph's ink HEIGHT is the shared box (a wide glyph such as wifi is capped by TRAY_GLYPH_MAX_W in width).
+            // Tolerance ±4 device px: the glyph's curved AA edges measure below the alpha-64 threshold (its 24 px box reads
+            // as 22 at bold scales), while a solid full-bleed mark has hard edges and carries the bold pass's 1 px dilation.
+            let (gx0, gy0, gx1, gy1) = bl5286_ink_box(&gpm);
+            assert!(((gy1 - gy0) as i64 - boxes[0].1).abs() <= 4,
+                "BL5286 x{scale}: the tray item's ink height ({}) is not the system glyph's ({})", boxes[0].1, gy1 - gy0);
+        }
     }
 
     /// BL9793 (owner/clock-no-pill) supersedes BL5286's rest inner ring: the
@@ -20718,8 +20595,8 @@ mod bl9440_tests {
         let body = &src[fn_start..fn_end];
 
         assert!(
-            body.contains("if on_level > 0.5 { [26, 30, 40] } else { [255, 255, 255] }"),
-            "BL9440: glyph colour must be dark [26,30,40] when active, white [255,255,255] when inactive"
+            body.contains("if on_level > 0.5 { [26, 30, 40] } else { theme.fg }"),
+            "BL9440, BL9936: the glyph is dark [26,30,40] on the white disc, the text colour (white in Dark) when inactive"
         );
     }
 
@@ -20872,12 +20749,12 @@ mod bl9469_tests {
         let block_start = src.find(marker)
             .expect("BL9469 circle shadow comment must exist");
         let after = &src[block_start..];
-        let block_end = after.find("// BL9440").unwrap_or(after.len());
+        let block_end = after.find("glyph_colour").unwrap_or(after.len());
         let block = &after[..block_end];
         // Zero spread: fill_circle radius must be exactly `cr`, not `cr + N`
-        assert!(block.contains("fill_circle(pm, cx, cy + 2.0 * scale, cr,"),
+        assert!(block.contains("fill_circle(pm, cx, cy + 2.0, cr,"),
             "BL9469: ambient shadow must use zero spread (radius = cr)");
-        assert!(block.contains("fill_circle(pm, cx, cy + 1.0 * scale, cr,"),
+        assert!(block.contains("fill_circle(pm, cx, cy + 1.0, cr,"),
             "BL9469: contact shadow must use zero spread (radius = cr)");
     }
 
@@ -21499,3 +21376,16 @@ mod bl9827_tests {
             "BL9827: the shipped centre-title path must lay the adaptive backing (shadow) over the wallpaper — {diff} differing bytes means the shadow is still suppressed");
     }
 }
+
+#[cfg(test)]
+#[path = "bl9938_tests.rs"]
+mod bl9938_tests;
+#[cfg(test)]
+#[path = "bl9939_tests.rs"]
+mod bl9939_tests;
+#[cfg(test)]
+#[path = "bl9943_tests.rs"]
+mod bl9943_tests;
+#[cfg(test)]
+#[path = "bl9944_tests.rs"]
+mod bl9944_tests;

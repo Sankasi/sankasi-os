@@ -98,6 +98,10 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             state.app_display_names.retain(|app, _| state.windows.iter().any(|window| &window.app_id == app));
             // Publish the entire identity together, after the protocol's Done.
             let (app_id, title) = focused_identity(&state.windows, state.last_active_window_id);
+            if state.focused_app_id != app_id || state.focused_app_name != title {
+                // BL9871: which of the app's windows has the focus decides whose menu shows
+                state.app_menu_reg.focus(&app_id);
+            }
             state.focused_app_id = app_id.clone();
             state.focused_app_name = title;
             state.focused_app_exec.clear();

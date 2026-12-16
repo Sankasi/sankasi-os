@@ -28,7 +28,7 @@ fn bl1328_full_launcher_app_menu_has_four_md_corners() {
                     tab: 0,
                     recents: &[],
                     scroll: 0.0,
-                    scrolling: false,
+                    scrolling: false, scroll_to: None,
                     hover: None,
                     press: None,
                     selected_raw: -1,

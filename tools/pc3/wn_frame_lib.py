@@ -1,7 +1,12 @@
 """Shared by the WN1 and WN5 frame checks (26 Nov, a14): start apps, read the compositor's desk-state.json and inspect socket, drive the
 pointer and keys with sk-click.py, take grim shots, and sample real pixels. Imported by the check scripts (python3 -I with the script
 directory on sys.path by the caller)."""
-import json, os, socket, subprocess, sys, time
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLICK = os.path.join(HERE, "sk-click.py")
@@ -18,7 +23,7 @@ class Fail(Exception):
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pc3_px  # noqa: E402
+import pc3_px
 
 
 def start(binary):

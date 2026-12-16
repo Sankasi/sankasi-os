@@ -546,6 +546,18 @@ impl Renderer {
                         continue;
                     }
                 }
+                // BL9941: a rectangular clip (BL9500) is a clip for text too — glyphs
+                // skipped outside it, so a control's text can never paint into a
+                // neighbouring column no matter how long the string measured.
+                if let Some((rx, ry, rw, rh)) = self.clip_rect {
+                    if (px_x as u32) < rx
+                        || (px_x as u32) >= rx + rw
+                        || (px_y as u32) < ry
+                        || (px_y as u32) >= ry + rh
+                    {
+                        continue;
+                    }
+                }
                 let idx = (px_y as u32 * self.width + px_x as u32) as usize;
                 // BL9515: always blend through the destination pixel — never
                 // write solid foreground directly. The previous a==255 fast
@@ -769,5 +781,33 @@ mod scaled_tests {
         b.fill_circle(-40, -40, 10, [255, 0, 0]);
         b.fill_rounded_rect(-90, 5, 30, 30, 6, [255, 0, 0]);
         assert!(b.pixels().iter().all(|&p| p == pack([1, 2, 3])), "nothing was drawn");
+    }
+
+    /// BL9941: the rectangular clip (BL9500) clips glyph ink too — a glyph bitmap
+    /// wider than the clip paints only the pixels inside it, so a control's text
+    /// can never bleed into a neighbouring column.
+    #[test]
+    fn bl9941_glyphs_honour_the_rectangular_clip() {
+        // a synthetic wide glyph: full coverage everywhere
+        let w = 20u32;
+        let h = 6u32;
+        let alpha = vec![255u8; (w * h) as usize];
+        let mut b = Renderer::new(60, 20);
+        b.clear([1, 2, 3]);
+        let untouched = b.pixels().to_vec();
+        // clip: physical x in [10, 30), y in [0, 20)
+        b.set_clip_rect(Some((10, 0, 20, 20)));
+        b.blit_glyph_px(0, 0, w, h, &alpha, [255, 255, 255]);
+        b.set_clip_rect(None);
+        let ink = |b: &Renderer, x: u32, y: u32| b.pixels()[(y * b.size_px().0 + x) as usize] != pack([1, 2, 3]);
+        assert!(ink(&b, 10, 2) && ink(&b, 19, 2), "glyph ink inside the clip is drawn");
+        assert!(!ink(&b, 9, 2) && !ink(&b, 30, 2), "glyph ink outside the clip (both sides) is skipped");
+        assert!(!ink(&b, 0, 0), "the area left of the untouched baseline is clear");
+        // without a clip the same glyph paints everywhere it covers
+        let mut c = Renderer::new(60, 20);
+        c.clear([1, 2, 3]);
+        c.blit_glyph_px(0, 0, w, h, &alpha, [255, 255, 255]);
+        assert!(ink(&c, 0, 2) && ink(&c, 19, 2), "unclipped: the whole bitmap is drawn");
+        assert_eq!(c.pixels().len(), untouched.len());
     }
 }

@@ -172,11 +172,115 @@ fn preview_unavailable_text(
 // of wallpaper choices are visible without scrolling. At 80 px tiles only
 // ~3 rows fit; at 44 px tiles ~5 rows fit in the same viewport.
 pub(crate) const SHORT_BELOW: i32 = 520;
+/// BL5300 (loop 2026-12-15-0423): the preview hero's height cap in logical px.
+pub(crate) const PREVIEW_HERO_MAX_H: i32 = 232;
 pub(crate) const SHORT_ROW_PITCH: i32 = 50;
 /// BL5300: the room the LAST segmented control of a card needs from its row start: 12 pad above is in the row start, then the 20 px label
 /// line, the 36 px trough and 12 px of pad below.
 const SEG_CARD_EXTRA: i32 = 20 + 36 + 12 + 12;
 pub(crate) const SHORT_PAGER_MARGIN: i32 = 8;
+
+/// BL5300 (loop 2026-12-15-1304): the ink for a label drawn on a near-white
+/// medallion. The medallion is the selection's fill, so readability is checked
+/// against the medallion, not the trough behind it. The first candidate that
+/// reads at >= 4.5:1 wins: the theme foreground (the light theme's dark ink),
+/// then the selected_fg token, then a near-black ink that a near-white field
+/// always carries. The old code's fallback was theme.fg itself — white on
+/// white in the dark theme.
+pub(crate) fn medallion_ink(theme: &Theme, medallion: [u8; 3]) -> [u8; 3] {
+    use sankasi_ui::theme::contrast;
+    const NEAR_BLACK: [u8; 3] = [17, 18, 24];
+    for candidate in [
+        theme.fg,
+        theme.token("selected_fg").unwrap_or(NEAR_BLACK),
+        NEAR_BLACK,
+    ] {
+        if contrast(candidate, medallion) >= 4.5 {
+            return candidate;
+        }
+    }
+    NEAR_BLACK
+}
+
+/// BL5300 (defect/24-settings-wallpaper, loop 2026-12-15-0423: "Segmented controls have weak
+/// differentiation"): the segmented control is a substantial glass capsule — a translucent
+/// glass trough (`glass_control` fill family) with a luminous curved rim, a soft contact
+/// shadow so it lifts off the card, and a white medallion under the selected label so the
+/// choice reads as the reference's white active medallion instead of a dark field with a
+/// slightly different dark segment.
+pub(crate) fn glass_segmented(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    w: i32,
+    labels: &[&str],
+    pos: f32,
+) {
+    use sankasi_toolkit::glass;
+    let n = labels.len().max(1);
+    let h = controls::CONTROL_H;
+    let w = w.max(n as i32 * sankasi_toolkit::pointer::MIN_TARGET as i32);
+    let r = (h / 2) as u32;
+    let base = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
+    // Contact shadow: a few soft layers below the capsule, so the capsule sits ON the card.
+    if !(theme.hc || theme.reduce_transparency) {
+        for i in 1..=3u32 {
+            let grow = (i * 2) as i32;
+            glass::blend_rounded(buf, x - grow, y + 3, (w + grow * 2) as u32, (h as u32 + (grow as u32) * 2), r as u32 + (grow as u32) * 2, [0, 0, 0], 0.030);
+        }
+    }
+    glass::glass_control(buf, x, y, w as u32, h as u32, r as f32, base, false);
+    if theme.hc || theme.reduce_transparency {
+        // Solid mode: a hairline outline stands in for the rim and the shadow.
+        sankasi_toolkit::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, r as f32, 1.0, theme.token("border").unwrap_or([41, 46, 54]));
+    } else {
+        // A stronger top catch-light than the generic 0.45 rim: the luminous curved edge.
+        glass::rim_light(buf, x, y, w, h, r as f32, 0.75);
+    }
+    let line = font.line_height().ceil() as i32;
+    let seg_w = w as f32 / n as f32;
+    if pos >= 0.0 {
+        // The white medallion: a white capsule inset 3 px in the trough, with its own thin
+        // luminous rim and a soft shadow so it reads as a raised disc inside the capsule.
+        let tx = x as f32 + seg_w * pos.min((n - 1) as f32);
+        let (mx, my, mw, mh) = (tx + 3.0, y as f32 + 3.0, seg_w - 6.0, h as f32 - 6.0);
+        let mr = (mh / 2.0).floor();
+        if !(theme.hc || theme.reduce_transparency) {
+            for i in 1..=2u32 {
+                let grow = i as i32;
+                glass::blend_rounded(buf, mx as i32 - grow, (my + 3.0) as i32, (mw + grow as f32 * 2.0) as u32, (mh + grow as f32 * 2.0) as u32, (mr + grow as f32) as u32, [0, 0, 0], 0.060);
+            }
+        }
+        let medallion = if theme.dark { [246, 247, 250] } else { [255, 255, 255] };
+        let medallion_rgb = medallion;
+        controls::aa_round_rect(buf, mx, my, mw, mh, mr, medallion);
+        if !(theme.hc || theme.reduce_transparency) {
+            glass::rim_light(buf, mx as i32, my as i32, mw as i32, mh as i32, mr, 0.35);
+        }
+        // The selected label sits on the medallion, so its ink is chosen against the
+        // medallion itself — never against the trough behind it. BL5300 (loop
+        // 2026-12-15-1304: "selected Fill, Off, Desktop, and Large use white text on
+        // near-white fills, making labels nearly disappear"): in the dark theme
+        // theme.fg is near-white and the medallion is near-white, so the old
+        // "else theme.fg" fallback painted white on white.
+        let med_ink = medallion_ink(theme, medallion_rgb);
+        let base_y = y + (h - line) / 2 + font.ascent().round() as i32;
+        let si = pos.round().clamp(0.0, (n - 1) as f32) as usize;
+        let sw0 = (seg_w * pos.round().clamp(0.0, (n - 1) as f32)) as i32;
+        let lw = font.measure(labels[si]).round() as i32;
+        sankasi_toolkit::text::draw_text_baseline(buf, font, x + sw0 + (seg_w as i32 - lw) / 2, base_y, labels[si], med_ink);
+    }
+    // Every other label in body ink over the glass trough.
+    for (i, (sx, _, sw, _)) in controls::segment_rects(x, y, w, n).into_iter().enumerate() {
+        if pos >= 0.0 && ((pos - i as f32).abs() < 0.5) { continue; }
+        let lw = font.measure(labels[i]).round() as i32;
+        let base_y = y + (h - line) / 2 + font.ascent().round() as i32;
+        let ink = sankasi_toolkit::text::body_text_color(theme.fg, base);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, sx + (sw - lw) / 2, base_y, labels[i], ink);
+    }
+}
 
 fn segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, label: &str, options: &[(String, Act)], selected: usize) {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
@@ -184,8 +288,8 @@ fn segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
     let cy = y + 20;
     let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
     let pos = animated_position(x, cy, selected as f32, theme);
-    // BL4225: pill radius per look-and-feel §7 (was md 10px).
-    controls::draw_segmented_pill(buf, theme, font, x, cy, w, &labels, pos, false);
+    // BL5300 (loop 2026-12-15-0423): glass capsule with a white medallion (BL4225's pill radius is kept by the capsule).
+    glass_segmented(buf, theme, font, x, cy, w, &labels, pos);
     for (i, (sx, sy, sw, sh)) in controls::segment_rects(x, cy, w, options.len()).into_iter().enumerate() {
         hits::add(sx, sy, sw as u32, sh as u32, options[i].1.clone());
     }
@@ -650,7 +754,12 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // BL5300 loop 2026-12-15-0147: the preview hero height is capped at 288
     // logical px so the placement/scheduling cards start inside the first
     // viewport; wider panes letterbox the picture (fit keeps it honest).
-    let ph = (pw * 9 / 16).min(288);
+    // BL5300 loop 2026-12-15-0423 ("lower controls crowd the viewport"): the
+    // 288 px hero still pushed the lock-screen card's two controls to the pane's
+    // lower edge, so the cap comes down to 232 px — the hero keeps the 9:16
+    // picture's shape at every pane width and the Add photo capsule clears the
+    // footer inside the first viewport at the default window size.
+    let ph = (pw * 9 / 16).min(PREVIEW_HERO_MAX_H);
     draw_preview(buf, theme, font, cx, y, pw, ph, &current, &fit);
     // Controls start below the preview card in the right column.
     let mut cy = y + ph + 16; // BL5276: both branches identical
@@ -703,8 +812,13 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
             let bw = f.measure(badge_text).ceil() as i32 + 16;
             let bh = (f.line_height().ceil() as i32 + 8).max(22);
-            // Frosted pill background for badge.
-            let pill_bg = theme.token("surface_elevated").unwrap_or([40, 44, 52]);
+            // Frosted pill background for badge. BL5300 (loop 2026-12-15-1434): no
+            // shipped theme defines surface_elevated, so the old charcoal fallback
+            // [40,44,52] painted a near-black pill in the LIGHT theme too, where the
+            // badge ink is text_secondary_on_glass (#3E4450) — dark on dark, unreadable.
+            // The fallback is now the theme-aware raised surface (the same one the
+            // secondary capsules use), so the pill always carries its ink at >= 4.5:1.
+            let pill_bg = theme.token("surface_elevated").unwrap_or_else(|| controls::raised(theme));
             controls::aa_round_rect(buf, cx as f32, cy as f32, bw as f32, bh as f32, 6.0, pill_bg);
             let top = cy + (bh - f.line_height().ceil() as i32) / 2;
             draw_text(buf, f, cx + 8, top, badge_text, badge_fg);
@@ -720,7 +834,10 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
             let lock_pill_bg = if lock_on {
                 theme.token("accent").unwrap_or(theme.accent)
             } else {
-                theme.token("surface_elevated").unwrap_or([40, 44, 52])
+                // BL5300 (loop 2026-12-15-1434): theme-aware fallback, not the
+                // near-black charcoal that made the inactive pill dark-on-dark in
+                // the light theme (see the Applied badge above).
+                theme.token("surface_elevated").unwrap_or_else(|| controls::raised(theme))
             };
             sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
                 let lw = f.measure(lock_label).ceil() as i32 + 16;
@@ -1245,8 +1362,8 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         }
         // BL9400 (astra50/settings-wallpaper-selection): thumbnail capsules use
         // material.card with 12 px radius and rim white × 0.45 α when selected.
-        // Applied wallpaper gets 2 px focus_ring inset + 16 px white disc checkmark
-        // overlay instead of the old "In use" badge. Replaces BL9170 rim α 0.14.
+        // Applied wallpaper gets 2 px focus_ring inset + a 24 px white disc
+        // checkmark overlay instead of the old "In use" badge. Replaces BL9170 rim α 0.14.
         if selected {
             let rim_white: [u8; 3] = [255, 255, 255];
             sankasi_toolkit::focus::draw_rounded_ring_rect_a(
@@ -1258,11 +1375,17 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
                 buf, (cx + 2) as f32, (ty + 2) as f32, (cw - 4) as f32, (cell_h - 4) as f32,
                 10.0, 2.0, rim_white, 0.45,
             );
-            // 16 px white disc checkmark overlay at top-left corner.
+            // White disc checkmark overlay at the top-left corner. BL5300 (loop
+            // 2026-12-15-1434): the disc was 16 px while the check square is
+            // controls::CHECKBOX (20 px), so the accent square hung off the disc's
+            // bottom-right and the leftover white showed as a lopsided crescent
+            // spilling over the thumbnail's rounded corner. The disc is now 24 px
+            // and the square sits centred in it: a uniform 2 px white ring on all
+            // four sides, fully inside the rounded corner.
             let disc_x = cx + 6;
             let disc_y = ty + 6;
-            let disc_size: i32 = 16;
-            controls::aa_round_rect(buf, disc_x as f32, disc_y as f32, disc_size as f32, disc_size as f32, 8.0, [255, 255, 255]);
+            let disc_size: i32 = 24;
+            controls::aa_round_rect(buf, disc_x as f32, disc_y as f32, disc_size as f32, disc_size as f32, 12.0, [255, 255, 255]);
             controls::draw_checkbox(buf, theme, disc_x + 2, disc_y + 2, true, false);
         }
         if focused && !selected {
@@ -2792,5 +2915,292 @@ mod bl9543_tests {
             "BL9543: fjord-1920 and fjord-3840 must share the same group key");
         assert_eq!(key1, "fjord",
             "BL9543: group key for fjord variants must be 'fjord'");
+    }
+}
+
+
+/// BL5300 (defect/24-settings-wallpaper, loop 2026-12-15-1304: "selected Fill,
+/// Off, Desktop, and Large use white text on near-white fills, making labels
+/// nearly disappear. This is a clear contrast regression"): the selected
+/// segment's label ink must read ON the white medallion in every theme.
+/// These tests drive the shipped `glass_segmented` and read the drawn pixels,
+/// so a white-on-white ink can never pass again.
+#[cfg(test)]
+mod bl5300_loop1304_tests {
+    use super::*;
+    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+    use sankasi_toolkit::text::FontCache;
+
+    /// The medallion fill `glass_segmented` paints for the theme.
+    fn medallion_fill(theme: &Theme) -> [u8; 3] {
+        if theme.dark { [246, 247, 250] } else { [255, 255, 255] }
+    }
+
+    /// WCAG 2.x contrast ratio between two sRGB colours.
+    fn wcag(a: [u8; 3], b: [u8; 3]) -> f32 {
+        let lin = |v: u8| {
+            let x = v as f32 / 255.0;
+            if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        };
+        let lum = |c: [u8; 3]| 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+        let (l1, l2) = (lum(a), lum(b));
+        if l1 > l2 { (l1 + 0.05) / (l2 + 0.05) } else { (l2 + 0.05) / (l1 + 0.05) }
+    }
+
+    /// BL5300 (loop 2026-12-15-1304): driving the shipped `glass_segmented`,
+    /// every pixel of the selected label that clearly departs from the
+    /// medallion's near-white fill must itself read at >= 4.5:1 against that
+    /// fill. Under the old fallback (theme.fg on the dark theme) the label
+    /// pixels sat within a few RGB units of the medallion — fewer than 30
+    /// pixels of real ink existed and the assert on the ink count failed.
+    #[test]
+    fn bl5300_selected_label_ink_reads_on_the_medallion() {
+        for (name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            let mut font = FontCache::new(13.0);
+            let bw: u32 = 560;
+            let bh: u32 = 160;
+            let mut buf = Renderer::new(bw, bh);
+            buf.clear(theme.bg);
+            let labels = ["Fill", "Fit", "Stretch", "Centre"];
+            let x: i32 = 20;
+            let y: i32 = 40;
+            let w: i32 = 480;
+            glass_segmented(&mut buf, &theme, &mut font, x, y, w, &labels, 0.0);
+
+            let med = medallion_fill(&theme);
+            let n = labels.len() as f32;
+            let seg_w = (w as f32 / n).floor() as i32;
+            let h = controls::CONTROL_H;
+            // The medallion rect as drawn: inset 3 px in the first segment. The
+            // scan is the stadium's inscribed central band — the rounded corners
+            // would otherwise expose the dark trough and pass under any ink.
+            let (mx0, my0) = (x + 3, y + 3);
+            let (mx1, my1) = (mx0 + seg_w - 6, my0 + h - 6);
+            let mr = (my1 - my0) / 2;
+            let (sx0, sx1) = (mx0 + mr, mx1 - mr);
+            let mut ink = 0u32;
+            // Glyph-core pixels: each individually reads at >= 4.5:1 against the
+            // fill. Anti-aliased fringe pixels sit between ink and fill by design,
+            // so the count of core pixels — not the fringe — is the readability
+            // proof. Under the old theme.fg-on-white-medallion fallback the core
+            // count collapsed to near zero: the label was white on white.
+            let mut core = 0u32;
+            for py in my0..my1 {
+                for px in sx0..sx1 {
+                    let c = buf.pixels()[py as usize * bw as usize + px as usize];
+                    let p = [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8];
+                    let d = (p[0] as i32 - med[0] as i32).unsigned_abs()
+                        + (p[1] as i32 - med[1] as i32).unsigned_abs()
+                        + (p[2] as i32 - med[2] as i32).unsigned_abs();
+                    if d >= 60 {
+                        ink += 1;
+                        if wcag(p, med) >= 4.5 {
+                            core += 1;
+                        }
+                    }
+                }
+            }
+            assert!(ink > 30,
+                "BL5300 ({}): the selected label must be drawn as real ink on the \
+                 medallion (found {} pixels departing from the fill — white-on-white?)",
+                name, ink);
+            assert!(core > 30,
+                "BL5300 ({}): the selected label's glyph core must read at >= 4.5:1 \
+                 against the medallion ({} core pixels — white-on-white?)", name, core);
+        }
+    }
+
+    /// BL5300 (loop 2026-12-15-1304): the ink chooser itself — on a near-white
+    /// field it always returns an ink that reads at >= 4.5:1, in both themes.
+    #[test]
+    fn bl5300_medallion_ink_always_reads_on_a_near_white_field() {
+        for (name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            let med = medallion_fill(&theme);
+            let ink = medallion_ink(&theme, med);
+            assert!(wcag(ink, med) >= 4.5,
+                "BL5300 ({}): medallion_ink must read at >= 4.5:1 on the medallion \
+                 (got {:?} on {:?}, {:.2}:1)", name, ink, med, wcag(ink, med));
+        }
+    }
+}
+
+/// BL5300 (loop 2026-12-15-1434, still failing at 2/5): two rendering defects
+/// visible in the capture — (1) the Applied/Preview and Desktop pills fell back
+/// to a hard-coded near-black charcoal in EVERY theme (no shipped theme defines
+/// surface_elevated), so in the light theme the badge ink #3E4450 sat dark on
+/// dark; (2) the selected thumbnail's white check disc was 16 px under a 20 px
+/// accent square, leaving a lopsided white crescent over the rounded corner.
+#[cfg(test)]
+mod bl5300_loop1434_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+
+    /// WCAG 2.x contrast ratio between two sRGB colours.
+    fn wcag(a: [u8; 3], b: [u8; 3]) -> f32 {
+        let lin = |v: u8| {
+            let x = v as f32 / 255.0;
+            if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        };
+        let lum = |c: [u8; 3]| 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+        let (l1, l2) = (lum(a), lum(b));
+        if l1 > l2 { (l1 + 0.05) / (l2 + 0.05) } else { (l2 + 0.05) / (l1 + 0.05) }
+    }
+
+    fn fixture(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("bl5300-1434-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
+        crate::tenv::set_var("HOME", &dir);
+        crate::tenv::set_var("XDG_CONFIG_HOME", dir.join("config"));
+        crate::tenv::set_var("XDG_DATA_HOME", &dir);
+        crate::tenv::set_var("SANKASI_WALLPAPER_DIR", &dir);
+        for name in [
+            "dynamic-dusk.png",
+            "sk-dusk-dark.png",
+            "sk-dusk-light.png",
+            "backgrounds/photo-beach.png",
+        ] {
+            image::RgbImage::from_fn(64, 36, |x, y| image::Rgb([40 + x as u8, 90 + y as u8, 160]))
+                .save(dir.join(name))
+                .unwrap();
+        }
+        crate::system_info::set_wallpaper("dynamic-dusk.png").unwrap();
+        wp::set_page_override(None);
+        dir
+    }
+
+    /// BL5300 (loop 2026-12-15-1434): the Applied badge's glyph core must read
+    /// at >= 4.5:1 against the pill it is drawn on, in BOTH themes, measured
+    /// from the shipped draw_content path. Negative control: under the old
+    /// charcoal fallback the light-theme pill fill was [40,44,52] against the
+    /// #3E4450 ink — 1.43:1, and no glyph-core pixel reached 4.5:1.
+    #[test]
+    fn bl5300_applied_badge_ink_reads_on_its_pill_in_both_themes() {
+        for (tag, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            let dir = fixture(&format!("badge-{tag}"));
+            let entries = wp::entries_in(
+                &[dir.clone(), dir.join("backgrounds")],
+                Some(&dir.join("backgrounds")),
+            );
+            OUTPUTS.with(|o| {
+                *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]);
+            });
+            let mut frame = Renderer::new_scaled_f(1204, 1000, 1.0);
+            let mut font = FontCache::new(13.0);
+            frame.clear(theme.bg);
+            hits::clear();
+            draw_content(&mut frame, &theme, &mut font, 272, 60, 900, 0, "", &entries);
+            // The Desktop/Lock toggle sits at cx + 80 beside the badge, on the
+            // same row: its hit rect anchors the badge's cx and cy.
+            let lock = hits::all().into_iter()
+                .find(|h| matches!(h.act, Act::WpPreviewLock(_)))
+                .expect("the lock preview toggle is drawn");
+            let cx = lock.x - 80;
+            let cy = lock.y;
+            // The pill's mid-height interior, 4 px inside its left edge.
+            let fpx = frame.px(cx + 4) as u32;
+            let fpy = frame.px(cy + 12) as u32;
+            let c = frame.pixels()[(fpy * frame.size_px().0 + fpx) as usize];
+            let fill = [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8];
+            assert_ne!(fill, [40, 44, 52],
+                "BL5300 ({}): the badge pill must not fall back to the hard-coded \
+                 charcoal [40,44,52] — no shipped theme defines surface_elevated", tag);
+            // The badge ink is text_secondary_on_glass (muted as last resort).
+            // Its glyph pixels must actually be painted AND read at >= 4.5:1
+            // against the pill fill sampled from the frame. Under the old
+            // charcoal fallback the light-theme pair was #3E4450 on [40,44,52]
+            // — 1.43:1 — so the contrast assert is the negative control.
+            let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+            let ink_colour = theme.token("text_secondary_on_glass").unwrap_or(muted);
+            let (bw, _) = frame.size_px();
+            let mut ink_px = 0u32;
+            for py in cy..cy + lock.h as i32 {
+                for px in cx..cx + 80 {
+                    let c = frame.pixels()[(py as usize * bw as usize + px as usize) as usize];
+                    let p = [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8];
+                    let d = (p[0] as i32 - ink_colour[0] as i32).unsigned_abs()
+                        + (p[1] as i32 - ink_colour[1] as i32).unsigned_abs()
+                        + (p[2] as i32 - ink_colour[2] as i32).unsigned_abs();
+                    if d <= 12 {
+                        ink_px += 1;
+                    }
+                }
+            }
+            assert!(ink_px > 15,
+                "BL5300 ({}): the Applied badge must be painted in its ink colour \
+                 (found {} glyph pixels near {:?})", tag, ink_px, ink_colour);
+            let ratio = wcag(ink_colour, fill);
+            assert!(ratio >= 4.5,
+                "BL5300 ({}): the Applied badge ink {:?} must read at >= 4.5:1 \
+                 against the pill fill {:?} sampled from the frame (got {:.2}:1)",
+                tag, ink_colour, fill, ratio);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// BL5300 (loop 2026-12-15-1434): the selected thumbnail's check disc shows
+    /// a uniform white ring on ALL FOUR sides of the accent check square, and
+    /// the disc stays inside the thumbnail's rounded corner. Negative control:
+    /// the old 16 px disc under the 20 px square had no white on the right and
+    /// bottom sides at all.
+    #[test]
+    fn bl5300_selected_thumbnail_check_ring_is_uniform_and_inside_the_corner() {
+        let dir = fixture("ring");
+        let entries = wp::entries_in(
+            &[dir.clone(), dir.join("backgrounds")],
+            Some(&dir.join("backgrounds")),
+        );
+        OUTPUTS.with(|o| {
+            *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]);
+        });
+        let mut frame = Renderer::new_scaled_f(1204, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(Theme::dark().bg);
+        hits::clear();
+        draw_content(&mut frame, &Theme::dark(), &mut font, 272, 60, 900, 0, "", &entries);
+        // Tile hit rects are registered at (cx - 4, ty - 4); the applied
+        // wallpaper (dynamic-dusk.png) is the selected one.
+        let tile = hits::all().into_iter()
+            .find(|h| matches!(h.act, Act::Wallpaper(ref f) if f.ends_with("dynamic-dusk.png")))
+            .expect("the applied wallpaper's thumbnail is drawn");
+        let (cx, ty) = (tile.x + 4, tile.y + 4);
+        // Disc: 24 px at (cx+6, ty+6); accent square: 20 px at (cx+8, ty+8).
+        // The ring is the 2 px band between them; sample each side's midpoint.
+        let (bw, _) = frame.size_px();
+        let at = |px: i32, py: i32| {
+            let c = frame.pixels()[(py as usize * bw as usize + px as usize) as usize];
+            [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8]
+        };
+        for (side, (px, py)) in [
+            ("left", (cx + 7, ty + 18)),
+            ("right", (cx + 29, ty + 18)),
+            ("top", (cx + 18, ty + 7)),
+            ("bottom", (cx + 18, ty + 29)),
+        ] {
+            let p = at(px, py);
+            assert!(p[0] >= 240 && p[1] >= 240 && p[2] >= 240,
+                "BL5300: the check disc's white ring must be visible on the {} \
+                 side (got {:?} at ({}, {}) — lopsided crescent?)", side, p, px, py);
+        }
+        // The disc must not spill over the thumbnail's rounded top-left corner
+        // (radius 12, corner centre (cx+12, ty+12)): every corner-square pixel
+        // of the disc must be within the corner radius.
+        let corner_c = (cx + 12, ty + 12);
+        for py in ty..ty + 12 {
+            for px in cx..cx + 12 {
+                let dx = (px - corner_c.0) as f32;
+                let dy = (py - corner_c.1) as f32;
+                let inside_disc = (dx - 6.0) * (dx - 6.0) + (dy - 6.0) * (dy - 6.0) <= 144.0;
+                if inside_disc {
+                    let d = ((dx * dx + dy * dy) as f32).sqrt();
+                    assert!(d <= 12.0,
+                        "BL5300: the check disc must stay inside the thumbnail's \
+                         rounded corner (pixel ({}, {}) at {:.2} px from the corner \
+                         centre spills over it)", px, py, d);
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

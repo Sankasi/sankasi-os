@@ -245,7 +245,7 @@ colour = "accent"
     #[test]
     fn loads_23_valid_builtin_declarations() {
         let set = PaneSet::builtin();
-        assert_eq!(set.len(), 23); // BL3526: Biometrics, BL2780: Focus
+        assert_eq!(set.len(), 24); // BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus
         for d in set.panes() {
             assert!(panel_for(&d.id).is_some(), "declaration {} binds to no pane", d.id);
         }
@@ -321,6 +321,7 @@ colour = "accent"
             ("default-apps", "Default Apps", "settings"),
             ("apps", "Apps", "shopping-bag"),
             ("startup", "Startup", "play"),
+            ("desktop-dock", "Desktop & Dock", "desktop"),
             ("printers", "Printers", "printer"),
             ("region-language", "Region & Language", "globe"),
             ("accessibility", "Accessibility", "accessibility"),

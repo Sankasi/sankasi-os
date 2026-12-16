@@ -1,10 +1,9 @@
 """BL646 evidence must reject unchanged, square, warm and misplaced rows."""
 import importlib.util
 import json
-import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image, ImageDraw

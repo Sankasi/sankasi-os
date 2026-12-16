@@ -34,6 +34,7 @@ pub const BUILTIN_VOCABULARY: &[(&str, &str)] = &[
     ("vocab/region-language.toml", include_str!("../../data/vocab/region-language.toml")),
     ("vocab/sound.toml", include_str!("../../data/vocab/sound.toml")),
     ("vocab/startup.toml", include_str!("../../data/vocab/startup.toml")),
+    ("vocab/desktop-dock.toml", include_str!("../../data/vocab/desktop-dock.toml")),
     ("vocab/biometrics.toml", include_str!("../../data/vocab/biometrics.toml")),
     ("vocab/updates.toml", include_str!("../../data/vocab/updates.toml")),
     ("vocab/users.toml", include_str!("../../data/vocab/users.toml")),

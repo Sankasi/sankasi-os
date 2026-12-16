@@ -76,11 +76,11 @@ pub fn tree(state: &CompositorState) -> Tree {
     }
     // the on-screen displays: polite status lines
     let (ow, oh) = state.output.logical_size();
-    let osd_rect = crate::state::Rect { x: (ow as i32 - 240) / 2, y: oh as i32 - 140, width: 240, height: 48 };
+    let osd_rect = crate::state::Rect { x: (ow as i32 - crate::shell::osd::PILL_W as i32) / 2, y: oh as i32 - (crate::shell::osd::HUD_BOTTOM + crate::shell::osd::HUD_H) as i32, width: crate::shell::osd::PILL_W, height: crate::shell::osd::PILL_H };
     if let Some(v) = state.volume_osd.as_ref() {
         t.nodes.push(node("osd".into(), Role::Status, if v.muted { "Volume muted".into() } else { format!("Volume {} percent", v.volume) }, osd_rect, None));
     } else if let Some(b) = state.brightness_osd.as_ref() {
-        t.nodes.push(node("osd".into(), Role::Status, format!("Brightness {} percent", b.brightness), osd_rect, None));
+        t.nodes.push(node("osd".into(), Role::Status, format!("{} {} percent", if b.keyboard { "Keyboard backlight" } else { "Brightness" }, b.brightness), osd_rect, None));
     } else if let Some(w) = state.workspace_osd.as_ref() {
         t.nodes.push(node("osd".into(), Role::Status, format!("Workspace {} of {}", w.index + 1, w.count), osd_rect, None));
     }

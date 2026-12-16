@@ -21,7 +21,6 @@ import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 # ── defaults ────────────────────────────────────────────────────────────────
 DEFAULT_RAM = "4096"
@@ -376,7 +375,7 @@ def main():
     out_dir = os.path.join(base_dir, "captures") if not args.output_dir else args.output_dir
     work_dir = args.work_dir or (os.path.dirname(out_dir) if args.output_dir else base_dir)
 
-    print(f"BL5117 Fresh-Install Walkthrough")
+    print("BL5117 Fresh-Install Walkthrough")
     print(f"  ISO:       {args.iso}")
     print(f"  Captures:  {out_dir}")
     print(f"  Work dir:  {work_dir}")

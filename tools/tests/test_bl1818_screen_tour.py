@@ -7,7 +7,6 @@ nothing (the removed hub's click found no hub on the bar) captures the same byte
 import hashlib
 import json
 import os
-import shutil
 import stat
 import subprocess
 import tempfile

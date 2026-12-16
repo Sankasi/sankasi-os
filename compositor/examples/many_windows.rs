@@ -6,7 +6,7 @@
 //!
 //!   WAYLAND_DISPLAY=wayland-0 cargo run --example many_windows -- 100
 #[cfg(feature = "wayland")]
-mod imp {
+pub mod imp {
     use std::os::fd::AsFd;
     use wayland_client::protocol::{
         wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,

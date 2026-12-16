@@ -1115,7 +1115,16 @@ except Exception: print(960, 80)
       # a tap of each modifier first: a modifier the compositor still counts as held from an earlier step (the Alt of 45-alt-tab) would turn
       # every typed letter into a chord the browser ignores; a tap sends the release it may be missing
       for _m in alt shift ctrl super; do key "$_m"; done
+      # BL5617 (loop #42, defect/50-browse-failure): a bare Super tap IS the launcher toggle — key() taps Super
+      # for 0.08 s on purpose precisely because that is what opens the launcher (BL2641) — so releasing a stuck
+      # super opened the launcher right before the address was typed, and the keys went to its search field:
+      # Firefox never saw the address, the tour-web log stayed empty, and the failure capture showed the
+      # launcher's empty grid over the browser (review 2026-12-15-1434 #45). The taps stay (they release stuck
+      # chords); the launcher the super tap opens is closed before the first key, and re-checked after the
+      # address-bar click in case the click let it come back.
+      _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher ;; esac
       click 960 128; sleep 1
+      _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher ;; esac
       type_text "localhost:$_wport"
       sleep 1
       key Return
@@ -1126,6 +1135,9 @@ except Exception: print(960, 80)
       done
       if [ "$typed_ok" != 1 ]; then
         { echo "state: $(tstate)"; python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print([(w.get('app_id'),w.get('title'),w.get('focused')) for w in d.get('windows',[])])" "$XDG_RUNTIME_DIR/sankasi/windows.json"; } >>"$T/type.log" 2>&1
+        # BL5617: the failure capture must show the browser the address was typed into. A launcher up at the grab
+        # (re-opened by a late key, or by the tour itself) hides the page and proves nothing (loop #42).
+        _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher; sleep 1 ;; esac
         shot "$id-failure" 0   # what the screen showed when it failed (an extra capture only on failure)
         contam "$id" "browse-url: the page was never requested after the address was typed (the server log has no request from Firefox): the typed address did not reach the browser or the page did not load"
         kill "$(cat /tmp/tour-ff.pid)" "$(cat /tmp/tour-web.pid)" 2>/dev/null; continue

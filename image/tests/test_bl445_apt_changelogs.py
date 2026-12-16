@@ -1,15 +1,15 @@
 """Real signed temporary apt repository: candidate/epoch/source changelog URIs."""
-from email.parser import Parser
-from functools import partial
 import gzip
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import threading
 import unittest
+from email.parser import Parser
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("publish_changelogs", REPO / "image/publish-changelogs.py")

@@ -1,11 +1,11 @@
 """BL84: execute a standalone copy against a real allocated, busy Linux process."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 
 class StandaloneBudget(unittest.TestCase):

@@ -2,7 +2,6 @@
 """Exercise the complete check with real UNIX sockets, PNGs and Tesseract OCR."""
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
@@ -10,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -74,13 +74,13 @@ else:
                 while not stop.is_set():
                     try:
                         conn, _ = listener.accept()
-                    except socket.timeout:
+                    except TimeoutError:
                         continue
                     with conn:
                         conn.settimeout(0.05)
                         try:
                             requests.append(conn.recv(4096))
-                        except socket.timeout:
+                        except TimeoutError:
                             pass
                         app = phase.read_text()
                         conn.sendall(json.dumps({

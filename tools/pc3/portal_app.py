@@ -16,7 +16,7 @@ import time
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib  # noqa: E402
+from gi.repository import Gio, GLib
 
 conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 responses = {}

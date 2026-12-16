@@ -35,7 +35,7 @@ fn bl5133_media_hidden_when_no_player() {
     // With a player the row appears at the bottom of the panel, below battery.
     let lay_with = cc::layout(true);
     let m = lay_with.media.expect("an active player gives a media row");
-    assert!(m.y > lay_with.battery.y + lay_with.battery.h,
+    assert!(m.y > lay_with.battery.unwrap().y + lay_with.battery.unwrap().h,
         "BL5133: the media row sits below the battery section");
 }
 
@@ -60,29 +60,18 @@ fn bl5133_transport_buttons_are_circular_discs() {
         "BL5133: transport buttons have uniform spacing ({gap01} vs {gap12})");
 }
 
-/// BL5133: the connectivity group (Wi-Fi, Bluetooth, DND) rows are full-width glass
-/// capsules — each spans the panel width minus padding, matching the owner reference's
-/// generous capsule sizing. Verified on the shipped layout model.
+/// BL5133, BL9936: the connectivity rows (Wi-Fi, Bluetooth, Airplane Mode) fill their module's width and stack in it, each
+/// tall enough to press.
 #[test]
-fn bl5133_connectivity_rows_are_full_width_glass_capsules() {
+fn bl5133_connectivity_rows_fill_their_module() {
     let lay = cc::layout(false);
-    let full_w = cc::WIDTH - 2.0 * cc::PAD;
-    // Tiles 0, 1, 2 are Wi-Fi, Bluetooth, DND — the connectivity group.
-    for i in 0..3 {
-        let t = &lay.tiles[i];
-        assert!((t.w - full_w).abs() < 0.01,
-            "BL5133: connectivity tile {} must be full-width ({} vs expected {})",
-            i, t.w, full_w);
-        assert!(t.h >= 34.0,
-            "BL5133: connectivity tile {} must be generously tall ({} px)", i, t.h);
+    let g = lay.connectivity;
+    let rows = [lay.tiles[0], lay.tiles[1], lay.tiles[4]];
+    for (i, t) in rows.iter().enumerate() {
+        assert_eq!((t.x, t.w), (g.x, g.w), "row {i}");
+        assert!(t.h >= 40.0, "row {i} is tall enough to press ({} px)", t.h);
     }
-    // All three connectivity rows share the same width and are stacked vertically with gaps.
-    assert!((lay.tiles[0].w - lay.tiles[1].w).abs() < 0.01, "tiles 0 and 1 same width");
-    assert!((lay.tiles[1].w - lay.tiles[2].w).abs() < 0.01, "tiles 1 and 2 same width");
-    assert!(lay.tiles[1].y > lay.tiles[0].y + lay.tiles[0].h,
-        "connectivity tiles stack vertically with a gap");
-    assert!(lay.tiles[2].y > lay.tiles[1].y + lay.tiles[1].h,
-        "connectivity tiles stack vertically with a gap");
+    for p in rows.windows(2) { assert!((p[1].y - p[0].y - p[0].h).abs() < 0.01, "the rows stack"); }
 }
 
 /// BL5133: the media card renders with the correct height for its content (artwork +

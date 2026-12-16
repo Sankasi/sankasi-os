@@ -161,12 +161,23 @@ fn bl1222_popover_corner_radius_is_md_10px() {
         );
 
         // Also check other popover namespaces
-        for ns in ["sankasi-battery-menu", "sankasi-calendar", "sankasi-network", "sankasi-notifications"] {
+        for ns in ["sankasi-hub-menu", "sankasi-user-menu", "sankasi-network", "sankasi-notifications"] {
             let r = layer_corner_radius(ShellKind::Launcher, ns);
             assert!(
                 (r - 10.0).abs() < 0.01,
                 "{ns} corner radius must be md (10 px): got {r}. dark={dark}"
             );
+        }
+    }
+}
+
+/// BL9944: the shadow's cutout has the radius each panel is drawn with: a smaller one left a notch without shadow between the
+/// cutout and the panel's arc at every corner.
+#[test]
+fn bl9944_the_shadow_cutout_follows_the_rounder_panels() {
+    for (ns, want) in [("sankasi-control-centre", 16.0), ("sankasi-calendar", 16.0), ("sankasi-wifi-menu", 14.0), ("sankasi-battery-menu", 14.0), ("sankasi-volume-menu", 14.0)] {
+        for kind in [ShellKind::Launcher, ShellKind::ControlCentre] {
+            assert_eq!(layer_corner_radius(kind, ns), want, "{ns}");
         }
     }
 }
@@ -209,7 +220,7 @@ fn bl1458_nested_corners_are_concentric_with_two_pixel_minimum() {
 
     // Verify all popover namespaces produce concentric inner radii at both
     // scale factors, matching what the rendering code now computes.
-    for ns in ["sankasi-volume", "sankasi-battery-menu", "sankasi-calendar", "sankasi-network"] {
+    for ns in ["sankasi-volume", "sankasi-user-menu", "sankasi-hub-menu", "sankasi-network"] {
         let outer = layer_corner_radius(ShellKind::Launcher, ns);
         for &(sf, expected_inner) in &[(1.0f64, 9.0f64), (2.0, 18.0)] {
             let inner = sankasi_ui::fx::concentric_radius(outer as f32 * sf as f32, sf as f32);

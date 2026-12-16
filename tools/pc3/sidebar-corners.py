@@ -6,9 +6,9 @@ import math
 import os
 import signal
 import uuid
+from pathlib import Path
 
 from PIL import Image
-from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location('files_selection', Path(__file__).with_name('files-selection.py'))
 files = importlib.util.module_from_spec(_spec)

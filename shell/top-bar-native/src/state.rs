@@ -157,7 +157,14 @@ pub struct State {
     /// BL2965: the focused app's published menu model (re-read on focus change and when the file changes), the open group's submenu and its
     /// selected row, and the letters typed to select a row.
     pub app_menu_cache: std::cell::RefCell<crate::app_menu::Cache>,
+    /// BL9871: the `com.canonical.AppMenu.Registrar` the bar owns; Chromium/Electron apps register their real dbusmenu
+    /// menus here and a row the bar shows sends `Event(clicked)` back through it.
+    pub app_menu_reg: std::sync::Arc<crate::appmenu_registrar::AppMenuShared>,
     pub app_menu_sub: Option<usize>,
+    /// BL9871: the page the open menu of the app's own is on: the top-level menu's id and the steps into it (None: its first)
+    pub app_menu_at: Option<(i32, Vec<crate::appmenu_registrar::Step>)>,
+    /// the registrar's version the bar has drawn
+    pub app_menu_seen: u64,
     pub app_menu_sub_sel: i32,
     /// BL2965: Alt is held (mnemonic underlines show, Alt and a letter opens a group)
     pub alt_down: bool,
@@ -303,6 +310,14 @@ pub struct State {
     /// None when pointer is not over any icon button.
     pub tooltip_hovered: Option<String>,
     pub(crate) network_tooltip_surface: Option<crate::network_tooltip_surface::NetworkTooltip>,
+    /// BL9940: an app icon being dragged, and the offer to undo a removal (bar_drag.rs)
+    pub(crate) dragging: crate::bar_drag::Dragging,
+    /// BL9872: the layer-shell overlay the dock magnification draws the enlarged app icons and the caption into.
+    pub(crate) dock_overlay: Option<crate::dock_overlay::DockOverlay>,
+    /// BL9872: the app icon springs of the dock magnification (hovered 1.6x, neighbours 1.25x, 160 ms spring).
+    pub(crate) dock_magnify: crate::dock_magnify::Magnify,
+    /// BL9872: the hovered app's name under the enlarged icon (kept while the springs shrink back).
+    pub(crate) dock_label: String,
     /// Instant when the current hover started; used for 500ms delay.
     pub tooltip_hover_start: Option<std::time::Instant>,
 
@@ -325,8 +340,9 @@ pub struct State {
     pub popup_selected: i32,
     /// A19: a key moved or pressed something in the open popup (the row's focus ring shows); cleared when a popup opens.
     pub popup_kbd: bool,
-    /// BL9829: the app island window menu (right click on a running app icon): the app_id it lists. None otherwise.
+    /// BL9829/BL9940: the app whose icon menu (dock_menu.rs) was opened last, and its desktop entry when it has one.
     pub app_window_menu: Option<String>,
+    pub app_window_menu_entry: Option<crate::dock_menu::Entry>,
     /// the accessibility provider (Orca) and the tree it was last given
     pub a11y: sankasi_a11y::provider::Lazy,
     pub a11y_tree: sankasi_a11y::Tree,
@@ -359,6 +375,10 @@ pub struct State {
     pub launcher_tab: usize,
     /// Smooth scroll: the fractional first row drawn, and whether it is still moving (the frame clock keeps going).
     pub launcher_scroll: f32,
+    /// BL9939: where the grid is scrolling to, and its scrollbar.
+    pub launcher_scroller: crate::launcher_scroll::Scroller,
+    /// BL9939: the scroll frame comes from fingers (a touchpad, the touchscreen), not from a wheel.
+    pub axis_fingers: bool,
     /// App index (in the filtered list) under the pointer / pressed by the left button in the open launcher.
     pub launcher_hover: Option<usize>,
     /// BL4097: when the current launcher tile hover/focus began, for the 400 ms tooltip delay.
@@ -868,7 +888,7 @@ pub struct PinnedApp {
 }
 
 impl State {
-    fn retarget_hover(&mut self, next: Option<String>, now: std::time::Instant) {
+    pub(crate) fn retarget_hover(&mut self, next: Option<String>, now: std::time::Instant) {
         if next == self.tooltip_hovered { return; }
         for (label, target) in [(self.tooltip_hovered.clone(), false), (next.clone(), true)] {
             if let Some(label) = label {
@@ -892,6 +912,9 @@ impl State {
                 self.main_scale.preferred_120 = Some(scale_120);
                 self.dirty = true;
             }
+            return;
+        }
+        if self.drag_scaled(surface, scale_120) {
             return;
         }
         if let Some(t) = self.network_tooltip_surface.as_mut() {
@@ -931,7 +954,7 @@ impl State {
             .map(|ob| (ob.layout.clone(), ob.width, ob.output.clone()))
     }
 
-    fn pointer_bar_layout(&self) -> Option<Vec<(Element, f32, f32, f32)>> {
+    pub(crate) fn pointer_bar_layout(&self) -> Option<Vec<(Element, f32, f32, f32)>> {
         self.pointer_bar().map(|(l, _, _)| l.elements)
     }
 
@@ -1195,6 +1218,11 @@ impl State {
             // BL481: tooltip state initialized to no hover.
             tooltip_hovered: None,
             network_tooltip_surface: None,
+            dragging: Default::default(),
+            // BL9872: dock magnification — no overlay, no springs, no caption at startup.
+            dock_overlay: None,
+            dock_magnify: crate::dock_magnify::Magnify::new(),
+            dock_label: String::new(),
             tooltip_hover_start: None,
             // BL593: shell motion hover animation tracking
             hover_anim_start: std::collections::HashMap::new(),
@@ -1207,6 +1235,7 @@ impl State {
             popup_selected: -1,
             popup_kbd: false,
             app_window_menu: None,
+            app_window_menu_entry: None,
             a11y: sankasi_a11y::provider::Lazy::new("sankasi-top-bar"),
             a11y_tree: sankasi_a11y::Tree::new("sankasi-top-bar", "Top bar", vec![]),
             inspect_a11y,
@@ -1222,6 +1251,8 @@ impl State {
             launcher_search_list_h: None,
             launcher_tab: 0,
             launcher_scroll: 0.0,
+            launcher_scroller: Default::default(),
+            axis_fingers: false,
             launcher_hover: None,
             launcher_hover_start: None,
             launcher_press: None,
@@ -1334,7 +1365,10 @@ hub_workspace_indices: vec![0],
             focused_app_exec: String::new(),
             focused_app_has_actions: false,
             app_menu_cache: Default::default(),
+            app_menu_reg: std::sync::Arc::new(crate::appmenu_registrar::AppMenuShared::default()),
             app_menu_sub: None,
+            app_menu_at: None,
+            app_menu_seen: 0,
             app_menu_sub_sel: 0,
             alt_down: false,
             app_menu_typed: (String::new(), None),
@@ -1915,6 +1949,14 @@ impl LayerShellHandler for State {
             self.network_tooltip_surface = None;
             return;
         }
+        if self.drag_closed(layer) {
+            return;
+        }
+        // BL9872: the dock overlay's surface was closed by the compositor: forget it; the next hover recreates it.
+        if self.dock_overlay.as_ref().is_some_and(|o| o.layer == *layer) {
+            self.dock_overlay = None;
+            return;
+        }
         // The compositor dismissed a popover (a click outside it, or Escape): close it, the bar stays.
         if self.popup.as_ref().is_some_and(|p| *layer.wl_surface() == p.wl_surface) {
             crate::debug::log("the compositor closed the popover (outside click or Escape)");
@@ -1952,6 +1994,15 @@ impl LayerShellHandler for State {
         if let Some(t) = self.network_tooltip_surface.as_mut().filter(|t| t.layer == *layer) {
             t.configured = true;
             self.draw_network_tooltip();
+            return;
+        }
+        if self.drag_configured(layer) {
+            return;
+        }
+        // BL9872: the dock overlay's first configure: the enlarged picture may be attached now.
+        if let Some(o) = self.dock_overlay.as_mut().filter(|o| o.layer == *layer) {
+            o.configured = true;
+            self.draw_dock_overlay();
             return;
         }
         // BL252 regression fix: only update bar dimensions for the bar's own
@@ -2179,6 +2230,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             | wl_pointer::Event::AxisDiscrete { .. } | wl_pointer::Event::AxisValue120 { .. }) {
             state.clear_keyboard_emphasis();
         }
+        // BL9940: the Undo toast has the pointer to itself
+        if state.undo_pointer(&event) {
+            return;
+        }
         match event {
             wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
                 state.pointer_surface = Some(surface);
@@ -2196,6 +2251,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 crate::debug::log(format!("pointer enter at=({:.1},{:.1})", surface_x, surface_y));
             }
             wl_pointer::Event::Leave { .. } => {
+                state.cancel_icon_drag(); // BL9940: the pointer was taken away mid-drag
                 state.pointer_surface = None;
                 state.update_item_hover_refresh();
                 state.retarget_hover(None, std::time::Instant::now());
@@ -2217,10 +2273,23 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 if state.status_menu_hover() != menu_hover {
                     state.popup_dirty = true;
                 }
+                // BL9940: an icon of the row or of the "+N" list is held or dragged (a launcher tile is the launcher's until the bar)
+                if state.dragging.drag.as_ref().is_some_and(|d| d.from != crate::bar_drag::From::Launcher) && state.icon_drag_motion() {
+                    return;
+                }
                 state.update_item_hover_refresh();
                 if state.power_feedback.pressed.is_some() {state.popup_dirty=true;}
                 if user_menu {
                     if previous != crate::popover_data::user_hit(width, surface_x as f32, surface_y as f32) {
+                        state.popup_dirty = true;
+                    }
+                    return;
+                }
+                // BL9940: the icon menu highlights the row under the pointer
+                if state.popup_kind() == Some(crate::popup::PopupKind::AppWindows) && state.pointer_on_popup() {
+                    let row = state.dock_menu_row_at(surface_y as f32).map_or(-1, |n| n as i32);
+                    if row != state.popup_selected {
+                        state.popup_selected = row;
                         state.popup_dirty = true;
                     }
                     return;
@@ -2298,9 +2367,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                             let (pw, _) = state.launcher_dims();
                             let n = state.launcher_apps_view().len();
                             let (_, ph) = state.launcher_dims();
-                            let rows = crate::launcher_grid::grid_view(ph as f32, crate::launcher_grid::GRID_Y, n, None).visible_rows;
+                            let rows = crate::launcher_scroll::rows_through(ph as f32);
                             d.combine = crate::launcher_grid::combine_target(x, y, pw as f32, state.launcher_scroll, rows, n, d.from);
                             // over a tile's middle the others hold still (the drop makes a folder); elsewhere they make room
+                            // BL9940: over the bar the tile would be kept there, and the grid stays as it is
+                            if state.launcher_tile_over_bar(d.from) {
+                                d.combine = None;
+                                d.slot = d.from;
+                                state.popup_dirty = true;
+                                state.launcher_drag = Some(d);
+                                return;
+                            }
                             d.slot = if d.combine.is_some() { d.from } else { crate::launcher_grid::slot_at(x, y, pw as f32, state.launcher_scroll, n) };
                             state.popup_selected = d.slot as i32; // the grid scrolls to keep the drop slot in view
                             state.popup_dirty = true;
@@ -2336,6 +2413,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 }
                 state.retarget_hover(new_hovered, std::time::Instant::now());
             }
+            wl_pointer::Event::AxisSource { axis_source } => {
+                state.axis_fingers = matches!(axis_source, wayland_client::WEnum::Value(wl_pointer::AxisSource::Finger | wl_pointer::AxisSource::Continuous));
+            }
+            wl_pointer::Event::Frame => state.axis_fingers = false,
             wl_pointer::Event::Axis { axis, value, .. } => {
                 if axis == wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll)
                     && value.is_finite() && value != 0.0 && !state.pointer_on_popup() {
@@ -2351,6 +2432,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 if axis == wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll) && value.is_finite() && value != 0.0
                     && state.pointer_on_popup() && state.popup_kind() == Some(crate::popup::PopupKind::VolumeMenu) {
                     state.volume_wheel(value);
+                    return;
+                }
+                // BL9939: the wheel, the touchpad and (through the compositor) a finger scroll the launcher's grid
+                if state.pointer_on_popup() && state.popup_kind() == Some(crate::popup::PopupKind::Launcher) {
+                    if axis == wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll) {
+                        state.launcher_wheel(value);
+                    }
                     return;
                 }
                 // BL1528: wheel / touchpad scrolling of the hidden-apps popover moves its visible window
@@ -2480,6 +2568,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                         state.popup_dirty = true;
                     } else if !pressed {
                         if let Some(d) = state.launcher_drag.take() {
+                            // BL9940: let go of over the bar, the app is kept there
+                            if d.active && state.icon_release() {
+                                state.launcher_press = None;
+                                state.popup_dirty = true;
+                                return;
+                            }
                             if d.active {
                                 state.launcher_press = None;
                                 state.drop_launcher_tile(d);
@@ -2571,6 +2665,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     }
                 }
                 state.dirty = true;
+                // BL9940: an app icon is clicked when the button comes up on it, for until then it may be dragged
+                if button == 0x110 && pressed && state.icon_press() {
+                    return;
+                }
+                if button == 0x110 && !pressed && state.dragging.drag.is_some() {
+                    if !state.icon_release() {
+                        state.handle_click_on_pointer_bar(false);
+                    }
+                    return;
+                }
                 if pressed {
                     let right = match button {
                         0x110 => false,
@@ -2959,11 +3063,10 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                     crate::popup::PopupKind::HubMenu => if state.hub_workspace_only {
                         state.hub_workspace_indices.len() as i32 + 1
                     } else { crate::popover_data::hub_item_count(state.hub_workspaces.0) as i32 },
-                    // BL115: AppMenu has 2-3 items depending on .desktop Actions=
+                    // BL115: AppMenu's items depend on the .desktop Actions=
                     crate::popup::PopupKind::AppMenu => {
-                        let mut count = 2 + state.app_menu_group_count() as i32; // About + Quit always present, and the app's groups
-                        if state.focused_app_has_actions { count += 1; } // New Window
-                        count
+                        // the app's groups, then New Window (with Actions=), About, Hide, Quit
+                        state.app_menu_group_count() as i32 + crate::popover_data::app_menu_items(state.focused_app_has_actions).len() as i32
                     }
                     // CA6: Launcher item count from installed .desktop apps, not hardcoded.
                     crate::popup::PopupKind::Launcher => {
@@ -2983,7 +3086,7 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                     crate::popup::PopupKind::TrayMenu => crate::sni::menu_rows(&state.tray_menu_entries()).iter().filter(|r| r.selectable()).count() as i32,
                     crate::popup::PopupKind::TrayOverflow => state.layout.hidden_tray.len() as i32,
                     crate::popup::PopupKind::AppOverflow => state.layout.hidden_apps.len() as i32,
-                    crate::popup::PopupKind::AppWindows => state.app_window_menu_rows().len() as i32,
+                    crate::popup::PopupKind::AppWindows => state.dock_menu_rows().iter().filter(|r| r.1.is_some()).count() as i32,
                     crate::popup::PopupKind::PrivacyMenu => state.privacy_popup_apps().len() as i32,
                     // A12: Wi-Fi: the network rows then "Network settings"; Space flips the radio switch
                     crate::popup::PopupKind::WifiMenu => { let l = state.wifi_menu_model().2; (l.rows.len() + l.recovery.len()) as i32 + 1 }, // BL9858: rows, recovery rows, Wi-Fi Settings…
@@ -3179,7 +3282,8 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                 let alt_now = (mods_depressed & 0x8) != 0;
                 if alt_now != state.alt_down {
                     state.alt_down = alt_now;
-                    if state.popup_kind() == Some(PopupKind::AppMenu) {
+                    // (and an app icon's menu turns Quit into Force Quit)
+                    if matches!(state.popup_kind(), Some(PopupKind::AppMenu | PopupKind::AppWindows)) {
                         state.popup_dirty = true;
                     }
                 }
@@ -3278,7 +3382,9 @@ impl State {
                     self.app_overflow_activate(self.popup_selected as usize, false);
                 }
                 if kind == crate::popup::PopupKind::AppWindows {
-                    self.app_window_menu_activate(self.popup_selected.max(0) as usize);
+                    if self.popup_selected >= 0 {
+                        self.dock_menu_choose(self.popup_selected as usize);
+                    }
                 }
                 if kind == crate::popup::PopupKind::PrivacyMenu {
                     self.privacy_stop(self.popup_selected as usize);
@@ -3319,21 +3425,14 @@ impl State {
         } else {
             index
         };
-        let action = if self.focused_app_has_actions {
-            match index {
-                0 => "new-window",
-                1 => "about",
-                2 => "quit",
-                _ => return,
-            }
-        } else {
-            match index {
-                0 => "about",
-                1 => "quit",
-                _ => return,
-            }
+        let items = crate::popover_data::app_menu_items(self.focused_app_has_actions);
+        let action = match usize::try_from(index).ok().and_then(|i| items.get(i)) {
+            Some(&"New Window") => "new-window",
+            Some(&"About") => "about",
+            Some(&"Hide") => "hide",
+            Some(&"Quit") => "quit",
+            _ => return,
         };
-
         self.activate_app_menu_action(action);
     }
 
@@ -3357,6 +3456,14 @@ impl State {
                     if !cmd.is_empty() {
                         let _ = std::process::Command::new(cmd).arg("--about").spawn();
                         log::info!("app menu: about for {}", self.focused_app_id);
+                    }
+                }
+            }
+            // BL9871: every window of the app out of the way, as macOS's Hide
+            "hide" => {
+                for w in self.windows.iter().filter(|w| crate::bar::same_app(&w.app_id, &self.focused_app_id)) {
+                    if let Some(h) = &w.handle {
+                        h.set_minimized();
                     }
                 }
             }
@@ -3566,11 +3673,13 @@ impl State {
         d.has_output = sankasi_audio_state::AudioAvailability::from_sink_count(self.system.audio_sinks.len()).unavailable_label().is_none();
         d.battery = self.system.battery_available.then_some(self.system.battery_percent);
         d.charging = self.system.battery_charging;
+        d.ac_online = self.system.battery_ac_online;
         d.battery_time = self.system.battery_time_remaining.clone();
         // BL4934: keep the device state live — the first sink when wpctl marks no default; BL4976: the honest
         // shared wording from sankasi-audio-state when there is none, the same on every surface.
         d.output_name = match self.system.audio_sinks.iter().find(|sink| sink.is_default).or_else(|| self.system.audio_sinks.first()) {
-            Some(sink) => sink.name.clone(),
+            // BL9936: the name the Sound popover gives it ("Speakers"), which fits the module
+            Some(sink) => crate::sound_menu::device_label(sink, &self.system.audio_sinks),
             None => sankasi_audio_state::AudioAvailability::from_sink_count(self.system.audio_sinks.len())
                 .unavailable_label().unwrap_or("No output device").to_string(),
         };
@@ -3771,7 +3880,6 @@ impl State {
         let full = crate::control_center::layout_hw(
             self.system.mpris_active,
             self.cc_detail_len(),
-            !self.system.audio_sinks.is_empty(),
             self.system.battery_available,
         );
         // BL5572: on a short output the panel fits the work area and the module stack scrolls inside it.
@@ -3786,8 +3894,7 @@ impl State {
         let Some(h) = self.popup_output_logical_height() else { return };
         let max_h = crate::control_center::max_panel_height(h as f32);
         let full = crate::control_center::layout_hw(
-            self.system.mpris_active, self.cc_detail_len(),
-            !self.system.audio_sinks.is_empty(), self.system.battery_available);
+            self.system.mpris_active, self.cc_detail_len(), self.system.battery_available);
         let next = (self.cc_scroll + value as f32).clamp(0.0, full.max_scroll(max_h));
         if (next - self.cc_scroll).abs() > f32::EPSILON {
             self.cc_scroll = next;
@@ -4335,56 +4442,7 @@ impl State {
         self.tray_menu_choose(n);
     }
 
-    /// BL9829: the rows of the open app island window menu: every window of the app
-    /// (id, title, minimized) in the bar's pick order, then the Show All Windows row (id 0).
-    pub fn app_window_menu_rows(&self) -> Vec<(u64, String, bool)> {
-        app_window_menu_rows(&self.windows, self.app_window_menu.as_deref())
-    }
-
-    /// BL9829: activate the `n`th row of the app island window menu: focus that window
-    /// (a minimised row unminimises first, then activates); the Show All Windows row
-    /// restores every minimised window of the app and focuses the last (App Exposé).
-    pub fn app_window_menu_activate(&mut self, n: usize) {
-        let Some((id, _, minimized)) = self.app_window_menu_rows().get(n).cloned() else { return };
-        let app_id = self.app_window_menu.clone().unwrap_or_default();
-        self.close_popup();
-        self.app_window_menu = None;
-        if id == 0 {
-            let ids: Vec<u64> = self.windows.iter()
-                .filter(|w| crate::bar::same_app(&w.app_id, &app_id))
-                .map(|w| w.id).collect();
-            let mut last_handle = None;
-            for wid in &ids {
-                if let Some(win) = self.windows.iter().find(|w| w.id == *wid) {
-                    if win.minimized {
-                        if let Some(ref h) = win.handle { h.unset_minimized(); }
-                    }
-                    last_handle = win.handle.clone();
-                }
-            }
-            if let (Some(h), Some(ref seat)) = (last_handle, self.seat.as_ref()) {
-                h.activate(seat);
-            }
-            crate::debug::log(format!("BL9829: show all windows for {app_id} ({} windows)", ids.len()));
-            return;
-        }
-        let win = self.windows.iter().find(|w| w.id == id).cloned();
-        if let Some(win) = win {
-            if let Some(ref h) = win.handle {
-                if minimized || win.minimized {
-                    h.unset_minimized();
-                    crate::debug::log(format!("BL9829: unset_minimized for #{}", win.id));
-                }
-                if let Some(ref seat) = self.seat {
-                    h.activate(seat);
-                    crate::debug::log(format!("BL9829: activate window #{} of the island menu", win.id));
-                }
-            }
-        }
-    }
-
-    /// BL1528: activate (right click: close) the `n`th hidden app of the "+N" popover, exactly like its bar icon would.
-/// BL1832: the apps the privacy popover lists now (the resource's current users).
+    /// BL1832: the apps the privacy popover lists now (the resource's current users).
     pub fn privacy_popup_apps(&self) -> Vec<String> {
         let Some(kind) = self.privacy_popup else { return vec![] };
         self.privacy.iter().find(|u| u.kind == kind).map(|u| u.apps.clone()).unwrap_or_default()
@@ -4399,7 +4457,8 @@ impl State {
         self.close_popup();
     }
 
-        pub fn app_overflow_activate(&mut self, n: usize, right: bool) {
+    /// BL1528: click (or right click) the `n`th hidden app of the "+N" popover, exactly like its bar icon.
+    pub fn app_overflow_activate(&mut self, n: usize, right: bool) {
         let Some(Element::AppIcon { app_id, running, .. }) = self.layout.hidden_apps.get(n).cloned() else { return };
         self.close_popup();
         self.app_icon_click(&app_id, running, right);
@@ -4449,6 +4508,7 @@ impl State {
 
     /// The 100 ms timer: redraw when the tray's items changed or a menu arrived.
     pub fn poll_tray(&mut self) {
+        self.poll_app_menu();
         let calendar = self.calendar_slot.lock().ok().and_then(|mut g| g.take());
         if let Some(data) = calendar {
             if self.system.world_clocks != data.clocks || self.system.calendar_events != data.events {
@@ -4512,6 +4572,11 @@ impl State {
             read
         };
         if let Some((vol, muted)) = read {
+            // BL9946: not compared with what the bar shows: the bar's own sliders have set that already
+            static SEEN: std::sync::Mutex<Option<(u8, bool)>> = std::sync::Mutex::new(None);
+            if let Some(line) = crate::dbus::level_message(&mut SEEN.lock().unwrap_or_else(|e| e.into_inner()), (vol, muted)) {
+                self.send_launch_cmd(&line);
+            }
             if vol != self.system.volume_level || muted != self.system.volume_muted {
                 self.system.volume_level = vol;
                 self.system.volume_muted = muted;
@@ -5532,7 +5597,24 @@ impl State {
     }
 
     /// Keyboard access to the tile menu uses the same hit path as pointer input.
+    /// BL9939: a scroll over the launcher: the grid moves, unless something stands over it.
+    pub fn launcher_wheel(&mut self, value: f64) {
+        if self.launcher_searching() || self.launcher_folder.is_some() || self.launcher_menu.is_some() || self.launcher_drag.is_some_and(|d| d.active) {
+            return;
+        }
+        let n = self.launcher_item_count();
+        let (_, ph) = self.launcher_dims();
+        if self.launcher_scroller.scroll(value, self.axis_fingers, ph as f32, n, std::time::Instant::now()) {
+            if self.axis_fingers {
+                self.launcher_scroll = self.launcher_scroller.target; // with the fingers, not behind them
+            }
+            self.launcher_press = None;
+            self.popup_dirty = true;
+        }
+    }
+
     fn launcher_keyboard_control(&mut self, key: u32) -> bool {
+        self.launcher_scroller.key();
         if let Some((_, mx, my)) = self.launcher_menu {
             let count = crate::launcher_grid::MENU_ITEMS;
             let current = self.launcher_menu_hover.unwrap_or(0);
@@ -5692,14 +5774,19 @@ impl State {
         } else {
             crate::pins::toggle(&mut ids, &app.app_id);
         }
+        self.save_pins(&ids);
+    }
+
+    /// Make `ids` the pins: in desktop.json and in the bar's app row at once.
+    pub fn save_pins(&mut self, ids: &[String]) {
         if let Some(path) = crate::pins::config_path() {
-            match crate::pins::write_pins(&path, &ids) {
+            match crate::pins::write_pins(&path, ids) {
                 Ok(()) => self.pins_stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
                 Err(e) => log::warn!("pins: could not write {:?}: {}", path, e),
             }
         }
         crate::debug::log(format!("control pins {}", ids.join(",")));
-        self.apply_pins(&ids);
+        self.apply_pins(ids);
     }
 
     /// Make the bar's pinned list `ids`, taking names and icons from the installed apps.
@@ -5747,8 +5834,7 @@ impl State {
         let apps = self.launcher_apps_view();
         let n = crate::launcher_grid::view_apps(&apps, &q, self.launcher_tab, &self.launcher_recents).len();
         let (pw, ph) = self.launcher_dims();
-        let rows = crate::launcher_grid::grid_view(ph as f32, crate::launcher_grid::GRID_Y, n, None).visible_rows;
-        crate::launcher_grid::tile_at_scroll(x, y, pw as f32, self.launcher_scroll, rows, n)
+        crate::launcher_scroll::tile_at(x, y, pw as f32, ph as f32, self.launcher_scroll, n)
     }
 
     /// Whether the pointer is over the open popup's own surface.
@@ -6028,9 +6114,8 @@ impl State {
                 return;
             }
             if matches!(kind, crate::popup::PopupKind::AppWindows) {
-                let n = ((y - crate::sni::MENU_PAD) / crate::sni::OVERFLOW_ROW_H).floor();
-                if n >= 0.0 {
-                    self.app_window_menu_activate(n as usize);
+                if let Some(n) = self.dock_menu_row_at(y) {
+                    self.dock_menu_choose(n);
                 }
                 return;
             }
@@ -6406,25 +6491,8 @@ impl State {
                     let known: Vec<String> = self.windows.iter().map(|w| format!("{}#{} active={} min={} handle={}", w.app_id, w.id, w.active as u8, w.minimized as u8, w.handle.is_some() as u8)).collect();
                     crate::debug::log(format!("app icon app_id={:?} running={} seat={} windows=[{}]", app_id, running, self.seat.is_some(), known.join("; ")));
                 }
-                if right_click && running {
-                    // BL9829 (design-gap/app-island-window-access): right click on a running app icon
-                    // opens the app's window menu — one row per window (minimised marked) and a Show
-                    // All Windows footer — so every window is reachable from the island (macOS app
-                    // navigation; the 32-switcher-two-files.png multiple-window case).
-                    let count = self.windows.iter().filter(|w| crate::bar::same_app(&w.app_id, app_id)).count();
-                    if count > 0 {
-                        self.app_window_menu = Some(app_id.to_string());
-                        self.popup_selected = 0;
-                        // Anchor the menu under this app's own island icon (the icon's x;
-                        // fallback 0 keeps the popup on screen when the icon is hidden).
-                        let anchor_x = self.layout.elements.iter()
-                            .find(|(e, ..)| matches!(e, Element::AppIcon { app_id: a, .. } if crate::bar::same_app(a, app_id)))
-                            .map(|(_, x, ..)| *x as u32).unwrap_or(0);
-                        self.toggle_popup(PopupKind::AppWindows, anchor_x);
-                        crate::debug::log(format!("BL9829: window menu for {app_id} ({count} windows)"));
-                    } else {
-                        crate::debug::log(format!("BL9829: no windows for {app_id}; no menu"));
-                    }
+                if right_click {
+                    self.open_dock_menu(app_id);
                 } else if running {
                     // WN5: macOS-like behaviour — clicking the focused app's icon minimizes it,
                     // clicking a minimized app's icon restores it. Clicking an inactive (but not
@@ -6460,34 +6528,39 @@ impl State {
                     } else {
                         crate::debug::log(format!("no window with app_id {:?} among the toplevels: nothing sent", app_id));
                     }
-                } else if !running {
-                    // BL737: a pinned app that is not running starts: its .desktop Exec, like the launcher grid. The window
-                    // then maps and the icon gains the running dot.
-                    let apps = self.launcher_apps.clone().unwrap_or_else(sankasi_app_discovery::all_apps);
-                    match crate::launcher_grid::pinned_launch_target(&apps, app_id) {
-                        Some((app, cmd)) => {
-                            match crate::launcher_grid::run_command(&cmd, &mut |cmd| self.activation.spawn_shell(cmd)) {
-                                Ok(()) => {
-                                    crate::debug::log(format!("launched pinned {:?} ({}) via {:?}", app_id, app.app_id, cmd));
-                                    // BL9709 (pc5audit/files-launch): hand the launch to the
-                                    // compositor's activation path as well, so the launched
-                                    // app's own window is focused and raised once it maps even
-                                    // while another app holds the front (the audit's files.png
-                                    // kept the previous app because nothing activated Files).
-                                    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
-                                        let dir = std::path::PathBuf::from(rt).join("sankasi").join("activate");
-                                        if std::fs::create_dir_all(&dir).is_ok() {
-                                            let _ = std::fs::File::create(dir.join(&app.app_id));
-                                        }
-                                    }
-                                }
-                                Err(e) => crate::debug::log(format!("launch of pinned {:?} FAILED ({}): {}", app_id, cmd, e)),
-                            }
-                        }
-                        None => crate::debug::log(format!("icon {:?} is not running and no installed .desktop matches it: nothing to launch", app_id)),
-                    }
+                } else {
+                    self.launch_icon_app(app_id);
                 }
             }
+        }
+    }
+
+    /// Start the installed app the icon `app_id` stands for.
+    pub(crate) fn launch_icon_app(&mut self, app_id: &str) {
+        // BL737: a pinned app that is not running starts: its .desktop Exec, like the launcher grid. The window
+        // then maps and the icon gains the running dot.
+        let apps = self.launcher_apps.clone().unwrap_or_else(sankasi_app_discovery::all_apps);
+        match crate::launcher_grid::pinned_launch_target(&apps, app_id) {
+            Some((app, cmd)) => {
+                match crate::launcher_grid::run_command(&cmd, &mut |cmd| self.activation.spawn_shell(cmd)) {
+                    Ok(()) => {
+                        crate::debug::log(format!("launched pinned {:?} ({}) via {:?}", app_id, app.app_id, cmd));
+                        // BL9709 (pc5audit/files-launch): hand the launch to the
+                        // compositor's activation path as well, so the launched
+                        // app's own window is focused and raised once it maps even
+                        // while another app holds the front (the audit's files.png
+                        // kept the previous app because nothing activated Files).
+                        if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+                            let dir = std::path::PathBuf::from(rt).join("sankasi").join("activate");
+                            if std::fs::create_dir_all(&dir).is_ok() {
+                                let _ = std::fs::File::create(dir.join(&app.app_id));
+                            }
+                        }
+                    }
+                    Err(e) => crate::debug::log(format!("launch of pinned {:?} FAILED ({}): {}", app_id, cmd, e)),
+                }
+            }
+            None => crate::debug::log(format!("icon {:?} is not running and no installed .desktop matches it: nothing to launch", app_id)),
         }
     }
 }
@@ -6505,19 +6578,6 @@ pub enum IconClick {
 
 /// BL657/BL672: the action for a window in state (`active`, `minimized`). A minimized window is always restored,
 /// even if the compositor still reports it activated; only a focused, visible window is minimized.
-/// BL9829: the rows of an app island window menu: every window of `app_id`
-/// (id, title, minimized) in the bar's order, then the Show All Windows row
-/// (id 0). A free function over the window list so it is testable headlessly.
-fn app_window_menu_rows(windows: &[WindowInfo], app: Option<&str>) -> Vec<(u64, String, bool)> {
-    let Some(app) = app else { return vec![] };
-    let mut rows: Vec<(u64, String, bool)> = windows.iter()
-        .filter(|w| crate::bar::same_app(&w.app_id, app))
-        .map(|w| (w.id, w.title.clone(), w.minimized))
-        .collect();
-    rows.push((0, String::from("Show All Windows"), false));
-    rows
-}
-
 pub fn icon_click_action(active: bool, minimized: bool) -> IconClick {
     if minimized {
         IconClick::Restore
@@ -9238,87 +9298,6 @@ mod bl9709_tests {
         let state = include_str!("state.rs");
         assert!(state.contains("BL9709 (pc5audit/files-launch)"),
             "panel pinned launch must carry the BL9709 handoff");
-    }
-}
-
-#[cfg(test)]
-mod bl9829_tests {
-    //! BL9829 (design-gap/app-island-window-access, P1): right click on a running app
-    //! island icon opens the app's window menu — one row per window (minimised marked)
-    //! and a Show All Windows footer — so every window of a multi-window app is
-    //! reachable from the island, and a minimised window is restored through it.
-    use super::*;
-
-    #[allow(unused_variables)]
-    fn win(id: u64, app_id: &str, title: &str, active: bool, minimized: bool) -> WindowInfo {
-        WindowInfo {
-            id,
-            app_id: app_id.into(),
-            title: title.into(),
-            active,
-            minimized,
-            icon: String::new(),
-            handle: None,
-            output_count: 0,
-            output_ids: vec![],
-            demands_attention: false,
-        }
-    }
-
-    #[test]
-    fn bl9829_window_menu_rows_list_every_window_then_show_all() {
-        let windows = vec![
-            win(1, "files", "Home — Files", true, false),
-            win(2, "files", "Documents — Files", false, false),
-            win(3, "files", "Music — Files", false, true),
-            win(4, "terminal", "Terminal", true, false),
-        ];
-        let rows = app_window_menu_rows(&windows, Some("files"));
-        assert_eq!(rows.len(), 4, "3 Files windows + Show All Windows, other apps excluded");
-        assert_eq!(rows[0], (1, "Home — Files".into(), false));
-        assert_eq!(rows[1], (2, "Documents — Files".into(), false));
-        assert_eq!(rows[2], (3, "Music — Files".into(), true), "the minimised window is marked");
-        assert_eq!(rows[3], (0, "Show All Windows".into(), false));
-    }
-
-    #[test]
-    fn bl9829_minimised_row_reports_minimized_so_the_click_restores_it() {
-        // The click action for a menu row follows icon_click_action: a minimised
-        // window must come out as Restore (unset_minimized + activate), not Activate.
-        assert_eq!(icon_click_action(false, true), IconClick::Restore);
-        // The activation path reads the row's minimised flag: app_window_menu_activate
-        // (the wired shipped path) calls unset_minimized before activate for it.
-        let src = include_str!("state.rs");
-        let i = src.find("pub fn app_window_menu_activate").expect("shipped activation path");
-        let body = &src[i..i + 2400];
-        assert!(body.contains("unset_minimized"), "a minimised row unminimises first");
-        assert!(body.contains("activate"), "then the window is focused");
-    }
-
-    #[test]
-    fn bl9829_show_all_windows_restores_every_minimised_window_of_the_app() {
-        let src = include_str!("state.rs");
-        let i = src.find("pub fn app_window_menu_activate").expect("shipped activation path");
-        let body = &src[i..i + 2400];
-        assert!(body.contains("id == 0"), "the Show All Windows row (id 0) has its own branch");
-        assert!(body.contains("Show All Windows") || body.contains("show all windows"),
-            "the App Exposé path is logged/wired");
-    }
-
-    #[test]
-    fn bl9829_right_click_on_a_running_icon_opens_the_menu_and_the_kind_is_wired() {
-        let src = include_str!("state.rs");
-        let i = src.find("pub fn app_icon_click").expect("the shipped click path");
-        let body = &src[i..i + 3000];
-        assert!(body.contains("PopupKind::AppWindows"),
-            "right click on a running app icon opens the island window menu");
-        // The popover kind is fully wired: width, height, namespace and sizing.
-        let p = include_str!("popup.rs");
-        assert!(p.contains("AppWindows"), "popup kind registered");
-        let pd = include_str!("popover_data.rs");
-        assert!(pd.contains("PopupKind::AppWindows =>"), "popover sized to its rows");
-        let d = include_str!("draw.rs");
-        assert!(d.contains("PopupKind::AppWindows =>"), "the popover is painted");
     }
 }
 

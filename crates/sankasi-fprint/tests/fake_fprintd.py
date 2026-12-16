@@ -5,9 +5,13 @@ usage: fake_fprintd.py BUS_ADDRESS STATE_DIR
 State files in STATE_DIR: enrolled.json (list of finger ids), nodevice (exists: no reader), verify-script (one result per line, consumed per
 VerifyStart; default verify-match), enroll-script (one result per line, default stage-passed x2 then completed).
 """
-import json, os, sys
-import dbus, dbus.service
+import json
+import os
+import sys
+
+import dbus
 import dbus.mainloop.glib
+import dbus.service
 from gi.repository import GLib
 
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)

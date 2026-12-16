@@ -171,6 +171,12 @@ pub struct FocusManager {
     pub default_ring_radius: f32,
     /// BL4963: draw ONE crisp rim around glass capsules instead of the two-stroke external outline.
     capsule_rim: bool,
+    /// BL5296 (loop #72, defect/20-settings-focus-ring 2026-12-15-1434): the keyboard focus rim of a
+    /// `Role::Tab` target drawn OUTSIDE the target — `(clear gap, stroke band)` in px. The inset capsule
+    /// rim sat 2 px inside the row rect, tight against the row contents and sharing pixels' neighbourhood
+    /// with the selection fill and the leading accent marker; the outset rim leaves the control itself
+    /// untouched and reads as one high-contrast stroke concentric with the control's corners.
+    ring_outset: Option<(f32, f32)>,
 }
 
 impl Default for FocusManager {
@@ -187,6 +193,7 @@ impl FocusManager {
             focus_visible: false,
             default_ring_radius: FOCUS_RING_RADIUS,
             capsule_rim: false,
+            ring_outset: None,
         }
     }
 
@@ -199,6 +206,12 @@ impl FocusManager {
 
     pub fn capsule_rim(&self) -> bool {
         self.capsule_rim
+    }
+
+    /// BL5296 (loop #72): `Role::Tab` targets take their focus rim outside the target — `gap` px of clear
+    /// surface between the control's edge and the `band`-px stroke, concentric with the control's corners.
+    pub fn set_ring_outset(&mut self, gap: f32, band: f32) {
+        self.ring_outset = Some((gap, band));
     }
 
     /// Register a focusable target. Returns the assigned index.
@@ -477,7 +490,18 @@ impl FocusManager {
             if target.enabled {
                 let r = target.rect;
                 let radius = target.ring_radius.unwrap_or(self.default_ring_radius);
-                if self.capsule_rim {
+                // BL5296 (loop #72): a tab row's rim sits outside the row, clear of its contents, the
+                // selection fill and the leading marker; everything else keeps its inset capsule rim.
+                if let Some((gap, band)) = self.ring_outset.filter(|_| target.role == Role::Tab) {
+                    let reach = gap + band;
+                    let colour = if theme.hc {
+                        theme.token("accent").unwrap_or(theme.accent)
+                    } else {
+                        crate::controls::focus_ring_color(theme)
+                    };
+                    draw_rounded_ring_rect(buf, r.x - reach, r.y - reach, r.w + 2.0 * reach, r.h + 2.0 * reach,
+                        radius + reach, band, colour);
+                } else if self.capsule_rim {
                     draw_capsule_rim(buf, r.x, r.y, r.w, r.h, radius, theme);
                 } else {
                     draw_focus_ring_themed(buf, r.x, r.y, r.w, r.h, radius, theme);

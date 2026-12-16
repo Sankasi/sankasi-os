@@ -1,7 +1,8 @@
 import importlib.util
 import json
-from pathlib import Path
 import unittest
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 spec = importlib.util.spec_from_file_location('bright_glass', Path(__file__).parents[1] / 'pc3/bright-glass-check.py')
@@ -64,10 +65,10 @@ class BrightGlass(unittest.TestCase):
 
 class RestoreState(unittest.TestCase):
     def test_failed_live_observation_restores_exact_config_and_removes_only_own_images(self):
-        from contextlib import ExitStack, redirect_stdout
         import io
         import os
         import tempfile
+        from contextlib import ExitStack, redirect_stdout
         from types import SimpleNamespace
         from unittest.mock import patch
         for original in [None, b'{ "wallpaper":"aurora", "allow_user_screencopy":true, "future_key":[1,2] }\n']:

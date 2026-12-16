@@ -62,7 +62,7 @@ fn render(list: &[sankasi_app_discovery::DiscoveredApp], folders: Vec<(String, V
     let mut icons = crate::app_icons::IconCache::default();
     let mut ctx = LauncherCtx {
         text: &mut text, icons: &mut icons, apps: list, query: "", tab: 0, recents: &[],
-        scroll: 0.0, scrolling: false, hover: None, press: None, selected_raw: -1,
+        scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None, selected_raw: -1,
         running: vec![], reduce_motion: true,
         fg: [0xE8, 0xEA, 0xED], mut_: [0x9A, 0xA0, 0xA8], accent: ACCENT,
         hover_c: [0x2A, 0x2F, 0x38],
@@ -92,12 +92,8 @@ fn the_terminal_tile_is_the_primary_icon_with_a_count_badge_not_a_collage() {
     let (tx, ty, tw, _) = lg::tile_rect(1, 584.0);
     let ix = tx + (tw - lg::ICON_PX) / 2.0;
     let iy = ty + lg::ICON_TOP;
-    // BL5088: the badge sits in the tile's fixed top-right slot, outside the icon artwork,
-    // with a white numeral (3 emulators)
+    // BL9937: the badge sits on the icon's top-right corner, with a white numeral (3 emulators)
     let (bx, by) = lg::count_badge_center(tx, ty, tw);
-    // BL5088: 2 px inside the tile's top and right edges
-    assert_eq!(((tx + tw) - (bx + lg::BADGE_D / 2.0)).round(), lg::BADGE_INSET);
-    assert_eq!((by - lg::BADGE_D / 2.0 - ty).round(), lg::BADGE_INSET);
     let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= 24);
     assert!(near(px(&pm, bx - 7.0, by), ACCENT), "badge fill: {:?}", px(&pm, bx - 7.0, by));
     let mut white = 0;

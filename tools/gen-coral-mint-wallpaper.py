@@ -11,7 +11,6 @@ CC0 1.0 with the repository.
 
 Usage: python3 tools/gen-coral-mint-wallpaper.py [out_dir]
 """
-import math
 import os
 import random
 import struct

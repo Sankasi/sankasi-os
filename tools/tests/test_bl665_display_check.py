@@ -1,10 +1,10 @@
 import importlib.util
-from pathlib import Path
+import os
 import subprocess
 import tempfile
-import unittest
-import os
 import time
+import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("display_check", Path(__file__).resolve().parents[1] / "pc3/bl665-display-check.py")
 check = importlib.util.module_from_spec(spec)
@@ -49,6 +49,7 @@ class DisplayCheckEntrypoints(unittest.TestCase):
         import os
         import tempfile
         from unittest import mock
+
         from PIL import Image
         output = {"name": "DP-7", "physical_w": 2560, "physical_h": 1440,
                   "refresh_hz": 144, "scale": 1.25, "active": True}
@@ -158,8 +159,9 @@ class DisplayScalePixels(unittest.TestCase):
                 check.selected_scale_from_pixels(image, words)
 
     def test_absent_first_row_ocr_never_uses_the_other_monitors_choices(self):
-        from PIL import ImageDraw
         import re
+
+        from PIL import ImageDraw
         for theme in ("dark", "light"):
             image, words = self.fixture(theme)
             ImageDraw.Draw(image).rectangle((495, 0, image.width, 58), fill=image.getpixel((550, 20)))

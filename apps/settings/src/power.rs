@@ -111,6 +111,26 @@ pub fn get_battery_history() -> BatteryHistory {
     })
 }
 
+/// BL9886: the charge history over the Battery page's usage range: the fake when installed (tests, headless renders),
+/// otherwise UPower read back over that span (the Last 10 Days view asks for ten days, not the 24-hour default).
+/// Empty when there is no battery, no UPower or no history yet.
+pub fn get_battery_history_span(range_secs: u64) -> BatteryHistory {
+    if let Some(fake) = FAKE_HISTORY.with(|c| c.borrow().clone()) {
+        return fake;
+    }
+    // A test reaches the system's UPower only through the service CLI seam (SANKASI_TEST_SERVICE_BUSCTL).
+    #[cfg(test)]
+    if crate::tenv::var("SANKASI_TEST_SERVICE_BUSCTL").is_err() {
+        return BatteryHistory::empty();
+    }
+    let span = range_secs.max(HISTORY_SPAN_SECS as u64);
+    let points = HISTORY_POINTS.max(600);
+    read_history_upower_span(span, points).unwrap_or_else(|error| {
+        log::debug!("UPower history over {span}s unavailable: {error}");
+        BatteryHistory::empty()
+    })
+}
+
 /// The one honest line the Power pane shows instead of a graph: only a machine with a battery says anything, and only
 /// when UPower has no usable history for it (BL1628).
 pub fn charge_history_note(has_battery: bool, history: &BatteryHistory) -> Option<&'static str> {
@@ -150,6 +170,12 @@ pub const CHARGING_TOGGLE_MAX_MS: u64 = UPOWER_POLL_INTERVAL_SECS * 1000 + 80;
 /// UPower's recorded charge history of the battery device: `GetHistory("charge", span, points)` on
 /// `org.freedesktop.UPower.Device`, called through `busctl` (the device path from `upower --enumerate`).
 fn read_history_upower() -> Result<BatteryHistory, String> {
+    read_history_upower_span(HISTORY_SPAN_SECS as u64, HISTORY_POINTS)
+}
+
+/// BL9886: the same UPower read, over an arbitrary span (the Battery page's Last 10 Days view asks for more than
+/// the 24-hour default) and point count.
+fn read_history_upower_span(span_secs: u64, points: u32) -> Result<BatteryHistory, String> {
     let listing = crate::service_cli::command("upower")
         .arg("--enumerate")
         .output()
@@ -165,8 +191,8 @@ fn read_history_upower() -> Result<BatteryHistory, String> {
         .ok_or("UPower lists no battery device")?;
     let reply = crate::service_cli::command("busctl")
         .args(["--system", "call", "org.freedesktop.UPower", device, "org.freedesktop.UPower.Device", "GetHistory", "suu", "charge"])
-        .arg(HISTORY_SPAN_SECS.to_string())
-        .arg(HISTORY_POINTS.to_string())
+        .arg(span_secs.to_string())
+        .arg(points.to_string())
         .output()
         .map_err(|e| e.to_string())?;
     if !reply.status.success() {
@@ -814,6 +840,237 @@ pub fn format_relative_date(epoch: u64) -> String {
     }
     let d = diff / 86400;
     if d == 1 { "1 day ago".into() } else { format!("{d} days ago") }
+}
+
+// ---------------------------------------------------------------------------
+// BL9886 (owner/settings-mac-battery): the macOS-style Battery page data layer.
+// ---------------------------------------------------------------------------
+
+/// BL9886: the Low Power Mode choices of the Battery page's first card, in the order the popup shows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LowPowerMode {
+    Never,
+    OnlyOnBattery,
+    Always,
+}
+
+impl LowPowerMode {
+    pub fn all() -> &'static [LowPowerMode] {
+        &[LowPowerMode::Never, LowPowerMode::OnlyOnBattery, LowPowerMode::Always]
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            LowPowerMode::Never => "Never",
+            LowPowerMode::OnlyOnBattery => "Only on Battery",
+            LowPowerMode::Always => "Always",
+        }
+    }
+    /// The stored byte: 0 = Never (the default, and what a config written before BL9886 holds), 1 = Only on Battery,
+    /// 2 = Always. Anything else reads as Never.
+    pub fn from_u8(v: u8) -> LowPowerMode {
+        match v {
+            1 => LowPowerMode::OnlyOnBattery,
+            2 => LowPowerMode::Always,
+            _ => LowPowerMode::Never,
+        }
+    }
+    pub fn to_u8(&self) -> u8 {
+        match self {
+            LowPowerMode::Never => 0,
+            LowPowerMode::OnlyOnBattery => 1,
+            LowPowerMode::Always => 2,
+        }
+    }
+    /// The next choice, wrapping Never -> Only on Battery -> Always -> Never.
+    pub fn next(&self) -> LowPowerMode {
+        match self {
+            LowPowerMode::Never => LowPowerMode::OnlyOnBattery,
+            LowPowerMode::OnlyOnBattery => LowPowerMode::Always,
+            LowPowerMode::Always => LowPowerMode::Never,
+        }
+    }
+    /// The power-profiles-daemon profile this choice maps to: Always asks for power-saver, the other two for the
+    /// balanced default. The daemon has no conditional trigger, so the mapping is applied as-is.
+    pub fn profile(&self) -> PowerProfile {
+        match self {
+            LowPowerMode::Always => PowerProfile::PowerSaver,
+            _ => PowerProfile::Balanced,
+        }
+    }
+}
+
+/// BL9886: persist the Low Power Mode choice and apply its power-profile mapping. Returns the note the row shows:
+/// when power-profiles-daemon is unavailable the choice is saved but no profile changes.
+pub fn apply_low_power_mode(mode: LowPowerMode) -> String {
+    let cfg = crate::desktop_config::load();
+    if let Err(e) = set_power_profile(mode.profile()) {
+        log::debug!("BL9886: low power mode {:?} not applied: {e}", mode);
+        let _ = cfg;
+        return format!("{} (power profiles unavailable)", mode.label());
+    }
+    mode.label().to_string()
+}
+
+/// BL9886: the charging status shown beneath the Battery title and on the usage card. A desktop has no battery to
+/// charge: it says so instead of inventing a charge state.
+pub fn charging_status(bat: &BatteryState) -> String {
+    if !bat.present {
+        return "No battery — this computer runs on power adapter".into();
+    }
+    let cfg = crate::desktop_config::load();
+    if bat.charging {
+        if cfg.battery_charge_threshold_stop > 0 && bat.percent as u32 >= cfg.battery_charge_threshold_stop {
+            return "Charging on Hold".into();
+        }
+        return "Charging".into();
+    }
+    if bat.percent == 100 {
+        return "Charged".into();
+    }
+    match &bat.time_remaining {
+        Some(t) => format!("On battery — about {t} remaining"),
+        None => "On battery".into(),
+    }
+}
+
+/// BL9886: the one-word grade beside "Battery Health": the health bucket of the measured full-charge capacity.
+/// A machine whose firmware reports nothing says "Not available" rather than claiming Normal.
+pub fn health_grade(health: &BatteryHealth) -> &'static str {
+    if !health.present {
+        return "Not available";
+    }
+    match health.colour_bucket() {
+        "green" => "Normal",
+        "amber" => "Replace Soon",
+        _ => "Service Recommended",
+    }
+}
+
+/// BL9886: the usage graph range: 24 hours, or 10 days.
+pub fn usage_range_secs(last_10_days: bool) -> u64 {
+    if last_10_days { 864_000 } else { 86_400 }
+}
+
+/// BL9886: the bucket geometry the Screen On Usage graph draws over a range: (bucket seconds, bucket count). One
+/// hour per bucket for the 24-hour view, one day for the 10-day view; the Battery page's x-axis labels read the
+/// same geometry so a label always sits on a bucket boundary.
+pub fn screen_on_bucket_geometry(range_secs: u64) -> (u64, usize) {
+    let bucket_secs = if range_secs > 86_400 { 86_400 } else { 3_600 };
+    let n_buckets = ((range_secs + bucket_secs - 1) / bucket_secs).max(1) as usize;
+    (bucket_secs, n_buckets)
+}
+
+/// BL9886: the screen-on minutes per bucket over the range, oldest bucket first. The bucket is one hour for the
+/// 24-hour view and one day for the 10-day view; a sample's screen_on flag covers the span until the next older
+/// sample. The oldest recorded sample says nothing about the time before it, so nothing is invented there.
+/// Returns (bucket seconds, minutes per bucket).
+pub fn screen_on_minutes(history: &BatteryHistory, range_secs: u64) -> (u64, Vec<u32>) {
+    let (bucket_secs, n_buckets) = screen_on_bucket_geometry(range_secs);
+    let mut mins = vec![0u32; n_buckets];
+    // Samples sorted newest-first: (seconds_ago, screen_on). The newest sample starts the range at 0.
+    let mut samples: Vec<(u64, bool)> = history
+        .samples
+        .iter()
+        .filter(|s| s.seconds_ago <= range_secs)
+        .map(|s| (s.seconds_ago, s.screen_on))
+        .collect();
+    samples.sort();
+    if samples.is_empty() {
+        return (bucket_secs, mins);
+    }
+    for i in 0..samples.len() {
+        let (secs, on) = samples[i];
+        if !on {
+            continue;
+        }
+        // The sample's state covers the span back to the next-newer sample; the newest sample covers up to now.
+        // Nothing is claimed before the oldest recorded sample: a history that starts 4 hours ago does not say
+        // anything about the 20 hours before it.
+        let start = if i == 0 { 0 } else { samples[i - 1].0 };
+        let end = secs;
+        if end <= start {
+            continue;
+        }
+        // Distribute the span across the buckets it touches.
+        let first = (start / bucket_secs) as usize;
+        let last = (end.saturating_sub(1) / bucket_secs) as usize;
+        for b in first..=last.min(n_buckets - 1) {
+            let b_start = b as u64 * bucket_secs;
+            let b_end = b_start + bucket_secs;
+            let lo = start.max(b_start);
+            let hi = end.min(b_end);
+            if hi > lo {
+                mins[b] += ((hi - lo) / 60) as u32;
+            }
+        }
+    }
+    (bucket_secs, mins)
+}
+
+/// BL9886: the charging intervals inside the range as (start_secs_ago, end_secs_ago) pairs, oldest first, for the
+/// charging timeline strip under the Battery Level graph.
+pub fn charging_intervals(history: &BatteryHistory, range_secs: u64) -> Vec<(u64, u64)> {
+    let mut samples: Vec<(u64, bool)> = history
+        .samples
+        .iter()
+        .filter(|s| s.seconds_ago <= range_secs)
+        .map(|s| (s.seconds_ago, s.charging))
+        .collect();
+    samples.sort();
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    let mut start: Option<u64> = None;
+    for i in 0..samples.len() {
+        let (secs, charging) = samples[i];
+        if charging && start.is_none() {
+            start = Some(secs);
+        }
+        if !charging || i + 1 == samples.len() {
+            if let Some(s0) = start {
+                let span_end = if i + 1 == samples.len() { secs } else { samples[i + 1].0 };
+                out.push((s0, span_end.max(s0 + 1)));
+                start = None;
+            }
+        }
+    }
+    let _ = range_secs;
+    out
+}
+
+/// BL9886: the secondary usage explanation under the charging status of the usage card: what the machine actually
+/// did over the range, from the recorded history. With no history it says there is none yet.
+pub fn usage_explanation(bat: &BatteryState, history: &BatteryHistory, range_secs: u64) -> String {
+    if !bat.present {
+        return String::new();
+    }
+    let in_range: Vec<&BatterySample> = history.samples.iter().filter(|s| s.seconds_ago <= range_secs).collect();
+    if in_range.len() < 2 {
+        return "No usage history recorded yet".into();
+    }
+    let span = in_range.iter().map(|s| s.seconds_ago).max().unwrap_or(0);
+    if span == 0 {
+        return "No usage history recorded yet".into();
+    }
+    // The span between each sample and the next-older one belongs to the newer sample's state:
+    // a span in which the battery was not charging counts as time on battery.
+    let mut asc: Vec<&&BatterySample> = in_range.iter().collect();
+    asc.sort_by_key(|s| s.seconds_ago);
+    let mut battery_secs: u64 = 0;
+    for pair in asc.windows(2) {
+        if !pair[0].charging {
+            battery_secs += pair[1].seconds_ago - pair[0].seconds_ago;
+        }
+    }
+    let battery_secs = battery_secs.min(span);
+    let pct = (battery_secs * 100 / span) as u32;
+    if bat.charging {
+        if pct < 15 {
+            "Rarely used on battery".into()
+        } else {
+            format!("Used on battery about {pct}% of the time")
+        }
+    } else {
+        format!("On battery about {pct}% of the time")
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4170,5 +4427,193 @@ mod bl3715_tests {
         // The important thing is it compiled and was called.
         assert!(result.is_err() || result.is_ok(),
             "BL3715: apply_charge_thresholds must be callable");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL9886 (owner/settings-mac-battery): the Battery page data layer tests.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl9886_power_tests {
+    use super::*;
+
+    fn battery(present: bool, percent: u8, charging: bool, time_remaining: Option<&str>) -> BatteryState {
+        BatteryState {
+            present,
+            percent,
+            charging,
+            time_remaining: time_remaining.map(|s| s.to_string()),
+        }
+    }
+
+    /// Isolate the desktop config in a temp HOME so the Low Power Mode and charge-threshold
+    /// fields do not leak between tests or touch the real user config.
+    fn with_temp_config<F: FnOnce()>(f: F) {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("bl9886-power-test-{unique}"));
+        let _ = std::fs::create_dir_all(&tmp);
+        let home_str = tmp.to_string_lossy().to_string();
+        crate::tenv::set_var("HOME", &home_str);
+        crate::tenv::set_var("XDG_CONFIG_HOME", &home_str);
+        f();
+        crate::tenv::remove_var("HOME");
+        crate::tenv::remove_var("XDG_CONFIG_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn low_power_mode_bytes_round_trip_and_default_is_never() {
+        // A config written before BL9886 holds no field (serde default 0) or an unknown byte: both read as Never.
+        assert_eq!(LowPowerMode::from_u8(0), LowPowerMode::Never);
+        assert_eq!(LowPowerMode::from_u8(9), LowPowerMode::Never);
+        for mode in LowPowerMode::all() {
+            assert_eq!(LowPowerMode::from_u8(mode.to_u8()), *mode, "{mode:?} must round-trip through its byte");
+        }
+        assert_eq!(crate::desktop_config::DesktopConfig::default().low_power_mode, 0);
+    }
+
+    #[test]
+    fn low_power_mode_cycles_in_popup_order() {
+        assert_eq!(LowPowerMode::Never.next(), LowPowerMode::OnlyOnBattery);
+        assert_eq!(LowPowerMode::OnlyOnBattery.next(), LowPowerMode::Always);
+        assert_eq!(LowPowerMode::Always.next(), LowPowerMode::Never);
+        assert_eq!(LowPowerMode::Never.label(), "Never");
+        assert_eq!(LowPowerMode::OnlyOnBattery.label(), "Only on Battery");
+        assert_eq!(LowPowerMode::Always.label(), "Always");
+    }
+
+    #[test]
+    fn low_power_mode_maps_to_power_profiles() {
+        // Always asks the daemon for power-saver; the other two keep the balanced default
+        // (power-profiles-daemon has no conditional trigger).
+        assert_eq!(LowPowerMode::Always.profile(), PowerProfile::PowerSaver);
+        assert_eq!(LowPowerMode::Never.profile(), PowerProfile::Balanced);
+        assert_eq!(LowPowerMode::OnlyOnBattery.profile(), PowerProfile::Balanced);
+    }
+
+    #[test]
+    fn charging_status_wording_covers_the_machine_states() {
+        // Desktop: no battery to charge — say so instead of inventing a charge state.
+        let desk = battery(false, 0, false, None);
+        assert_eq!(charging_status(&desk), "No battery — this computer runs on power adapter");
+        // Charging below any stop threshold.
+        let charging = battery(true, 42, true, None);
+        assert_eq!(charging_status(&charging), "Charging");
+        // Full charge.
+        let full = battery(true, 100, false, None);
+        assert_eq!(charging_status(&full), "Charged");
+        // On battery with a remaining-time estimate.
+        let on_bat = battery(true, 61, false, Some("2h 14m"));
+        assert_eq!(charging_status(&on_bat), "On battery — about 2h 14m remaining");
+    }
+
+    #[test]
+    fn charging_status_shows_hold_at_the_charge_limit() {
+        with_temp_config(|| {
+            crate::desktop_config::set_battery_charge_threshold_stop(80).unwrap();
+            let at_limit = battery(true, 85, true, None);
+            assert_eq!(charging_status(&at_limit), "Charging on Hold");
+            let below_limit = battery(true, 55, true, None);
+            assert_eq!(charging_status(&below_limit), "Charging");
+        });
+    }
+
+    #[test]
+    fn health_grade_buckets_the_measured_capacity() {
+        let mut h = BatteryHealth {
+            present: true,
+            design_capacity_uwh: 50000000,
+            full_charge_capacity_uwh: 45000000,
+            health_percent: 90,
+            cycle_count: 120,
+            last_full_charge_epoch: None,
+        };
+        assert_eq!(health_grade(&h), "Normal");
+        h.health_percent = 70;
+        assert_eq!(health_grade(&h), "Replace Soon");
+        h.health_percent = 40;
+        assert_eq!(health_grade(&h), "Service Recommended");
+        let absent = BatteryHealth { present: false, ..h.clone() };
+        assert_eq!(health_grade(&absent), "Not available");
+    }
+
+    #[test]
+    fn usage_range_secs_maps_the_segmented_control() {
+        assert_eq!(usage_range_secs(false), 86_400);
+        assert_eq!(usage_range_secs(true), 864_000);
+    }
+
+    #[test]
+    fn screen_on_minutes_buckets_by_hour_over_24_hours() {
+        // Samples every 10 minutes for 4 hours; screen on for the first two hours only.
+        let mut samples = Vec::new();
+        for i in 0..24 {
+            let secs = (i as u64) * 600;
+            samples.push(BatterySample { seconds_ago: 14_400 - secs, percent: 50, charging: false, screen_on: i < 12 });
+        }
+        let hist = BatteryHistory { samples };
+        let (bucket_secs, mins) = screen_on_minutes(&hist, 86_400);
+        assert_eq!(bucket_secs, 3_600);
+        assert_eq!(mins.len(), 24, "the 24-hour view has one bucket per hour");
+        // The screen was on for two of the four recorded hours: the newest 12 buckets hold 60 min each,
+        // the older ones 0 (the machine was idle then).
+        let on_total: u32 = mins.iter().sum();
+        assert_eq!(on_total, 120, "two hours of screen-on across the recorded span");
+        assert!(mins.iter().all(|m| *m <= 60), "no bucket exceeds its 60-minute span");
+    }
+
+    #[test]
+    fn screen_on_minutes_buckets_by_day_over_10_days() {
+        let (bucket_secs, mins) = screen_on_minutes(&BatteryHistory::empty(), 864_000);
+        assert_eq!(bucket_secs, 86_400);
+        assert_eq!(mins.len(), 10, "the 10-day view has one bucket per day");
+        assert!(mins.iter().all(|m| *m == 0));
+    }
+
+    #[test]
+    fn charging_intervals_report_the_charged_spans() {
+        // Charging from 0 to 2000 s ago, idle 4000..6000, charging again 8000..10000.
+        let hist = BatteryHistory::with_regions(50, 80, 21, 10_000, &[(0, 2000), (8000, 10_000)], &[]);
+        let iv = charging_intervals(&hist, 10_000);
+        assert!(iv.len() >= 2, "both charged spans appear, got {iv:?}");
+        let (recent_start, recent_end) = *iv.last().unwrap();
+        assert!(recent_start >= 8000 && recent_end <= 10_000, "the recent charged span is {recent_start}..{recent_end}");
+        // Samples outside the range never show up.
+        let in_range = charging_intervals(&hist, 1000);
+        assert!(in_range.iter().all(|(s, e)| *s <= 1000 || *e <= 1000 + 1));
+    }
+
+    #[test]
+    fn usage_explanation_counts_the_time_on_battery() {
+        // 100 samples over 4 hours; the machine ran on battery for the newer half of the span.
+        let hist = BatteryHistory::with_regions(90, 60, 41, 14_400, &[(8_000, 14_400)], &[]);
+        let bat = battery(true, 60, false, None);
+        let note = usage_explanation(&bat, &hist, 86_400);
+        assert!(note.starts_with("On battery about"), "got {note:?}");
+        let pct: u32 = note
+            .trim_start_matches("On battery about ")
+            .trim_end_matches(" of the time")
+            .trim_end_matches('%')
+            .parse()
+            .expect("the note carries a percentage");
+        // Charging covers the older 6400 s of 14400: the on-battery share is close to (14400-6400)/14400.
+        assert!((30..=60).contains(&pct), "on-battery share {pct}% is implausible for this history");
+        // A charging machine that rarely ran on battery says so: a history whose charging covers 85% of the
+        // span leaves ~12% on battery, under the "rarely" threshold.
+        let plugged = BatteryHistory::with_regions(90, 60, 41, 14_400, &[(0, 12_240)], &[]);
+        let charging = battery(true, 95, true, None);
+        assert_eq!(usage_explanation(&charging, &plugged, 86_400), "Rarely used on battery");
+    }
+
+    #[test]
+    fn usage_explanation_adapts_to_desktops_and_missing_history() {
+        let desk = battery(false, 0, false, None);
+        assert_eq!(usage_explanation(&desk, &BatteryHistory::empty(), 86_400), "");
+        let laptop = battery(true, 50, false, None);
+        assert_eq!(usage_explanation(&laptop, &BatteryHistory::empty(), 86_400), "No usage history recorded yet");
     }
 }

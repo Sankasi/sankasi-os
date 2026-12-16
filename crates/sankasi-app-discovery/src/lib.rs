@@ -5,6 +5,9 @@
 //! (which requires the `wayland` feature and smithay). The API mirrors
 //! `all_apps()` — returns `(app_id, name, icon, exec)` tuples sorted by name.
 
+pub mod autostart;
+pub mod pins;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -343,6 +346,18 @@ pub fn search_dirs() -> Vec<PathBuf> {
         }
     }
     dirs
+}
+
+/// BL9940: the desktop entry file of the app `app_id` (`all_apps` names an app by its file's stem): the first in the search order.
+pub fn desktop_file(app_id: &str) -> Option<PathBuf> {
+    desktop_file_in(app_id, &search_dirs())
+}
+
+pub fn desktop_file_in(app_id: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    if app_id.is_empty() || app_id.contains('/') {
+        return None;
+    }
+    dirs.iter().map(|d| d.join(format!("{app_id}.desktop"))).find(|p| p.is_file())
 }
 
 /// Flatpak's export directories (`.../exports/share`, holding `applications/` and `icons/`): the user installation

@@ -78,6 +78,10 @@ pub fn describe(act: &Act) -> (Role, String) {
         Act::BuildIdentifier => return (Role::Button, if crate::panels::build_identifier_open() { "Build identifier in full, selected" } else { "Build, show the full identifier" }.into()),
         Act::StartupAddApp => return (Role::Button, "Add from installed apps".into()),
         Act::StartupPickApp(file) => return (Role::Button, format!("Add {} to startup applications", crate::default_apps::app_display_name(file))),
+        Act::BarAppMove(id, earlier) => return (Role::Button, format!("Move {} {} in the bar", crate::panels::desktop_dock::name_of(id), if *earlier { "earlier" } else { "later" })),
+        Act::BarAppRemove(id) => return (Role::Button, format!("Remove {} from the bar", crate::panels::desktop_dock::name_of(id))),
+        Act::BarAppAdding => return (Role::Button, if crate::panels::desktop_dock::adding() { "Close the list of apps" } else { "Add an app to the bar" }.into()),
+        Act::BarAppAdd(id) => return (Role::Button, format!("Add {} to the bar", crate::panels::desktop_dock::name_of(id))),
         Act::StartupRemove(id) => return (Role::Button, format!("Remove {id} from startup applications")),
         _ => {}
     }

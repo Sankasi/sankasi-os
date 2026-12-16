@@ -21,7 +21,7 @@ fn make_ctx<'a>(
     reduce_motion: bool,
 ) -> LauncherCtx<'a> {
     LauncherCtx {
-        text, icons, apps: &[], query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false,
+        text, icons, apps: &[], query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
         hover: None, press: None, selected_raw: -1, running: vec![], reduce_motion,
         fg: theme.fg, mut_: theme.mut_, accent: theme.accent, hover_c: theme.hover,
         sel: SelectionSpec::from_theme(theme),

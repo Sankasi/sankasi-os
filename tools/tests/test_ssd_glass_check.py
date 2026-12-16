@@ -1,13 +1,13 @@
 """Exercise BL639's real image analysis, geometry and read-only inspect reader."""
 import importlib.util
-from pathlib import Path
+import json
+import os
 import socket
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
-import os
-import json
 
 from PIL import Image, ImageFilter
 

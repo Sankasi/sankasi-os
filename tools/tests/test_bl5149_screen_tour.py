@@ -6,10 +6,7 @@ Tests verify the three BL5149 mechanisms in screen-tour.sh via:
  3. Unit tests of tour-unique.py (duplicate detection) used by shot_no_dup.
  4. Integration: a minimal stubbed tour run with a 1-step manifest completes without hanging.
 """
-import hashlib
-import json
 import os
-import stat
 import subprocess
 import tempfile
 import unittest

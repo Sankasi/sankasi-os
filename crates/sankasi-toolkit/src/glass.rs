@@ -588,27 +588,31 @@ pub fn uniform_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, r
     let (bw, bh) = buf.size_px();
     let (x0, y0) = (buf.px(x), buf.px(y));
     let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
-    let (px0, py0, pw, ph, rp) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
+    let (px0, py0, pw, ph) = (x0, y0, x1 - x0, y1 - y0);
     if pw <= 0 || ph <= 0 { return; }
+    let rp = buf.px(r as i32).clamp(0, pw.min(ph) / 2);
+    let rf = rp as f32;
     let px = buf.pixels_mut();
     for row in 0..ph {
         let yy = py0 + row;
         if yy < 0 || yy >= bh as i32 { continue; }
+        let dy = row.min(ph - 1 - row);
         for xx in px0.max(0)..(px0 + pw).min(bw as i32) {
-            let dx = xx - px0;
-            let dy = row;
-            // Only the innermost 1 px band of the rectangle gets the rim.
-            let inner = dx.min(pw - 1 - dx).min(dy.min(ph - 1 - dy));
-            if inner != 0 { continue; }
-            // Skip rounded corner squares — those belong to the fill arc.
-            let near_l = dx < rp;
-            let near_r = pw - 1 - dx < rp;
-            let near_t = dy < rp;
-            let near_b = ph - 1 - dy < rp;
-            if (near_l || near_r) && (near_t || near_b) { continue; }
+            let dx = (xx - px0).min(pw - 1 - (xx - px0));
+            // how much of this pixel the 1 px line covers
+            let cover = if dx < rp && dy < rp {
+                // BL9945: the line follows the corner's arc (it stopped at the corners: four loose lines round every card)
+                let d = ((rf - dx as f32 - 0.5).powi(2) + (rf - dy as f32 - 0.5).powi(2)).sqrt();
+                (rf - d + 0.5).clamp(0.0, 1.0) - (rf - d - 0.5).clamp(0.0, 1.0)
+            } else if dx.min(dy) == 0 {
+                1.0
+            } else {
+                0.0
+            };
+            if cover <= 0.0 { continue; }
             let i = (yy as u32 * bw + xx as u32) as usize;
             let c = u32_to_rgb(px[i]);
-            px[i] = rgb_to_u32(mix(c, rim_colour, rim_alpha));
+            px[i] = rgb_to_u32(mix(c, rim_colour, rim_alpha * cover));
         }
     }
 }
@@ -863,6 +867,49 @@ mod bl9070_tests {
                  got {} visible pixels in far band, expected >10",
                 dark, far_pixels
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl9945_tests {
+    use super::*;
+
+    /// BL9945: the outline is one closed line: every degree of every corner arc carries it as strongly as the straight edges, and
+    /// nothing is drawn outside the arc.
+    #[test]
+    fn bl9945_the_uniform_rim_goes_round_the_corners() {
+        for bg in [[20u8, 22, 28], [200, 204, 212]] {
+            for scale in [1.0f32, 1.5, 2.0] {
+                for (w, h, r) in [(200u32, 88u32, 12u32), (120, 32, 16), (60, 20, 40)] {
+                    let mut buf = Renderer::new_scaled_f(240, 120, scale);
+                    buf.clear(bg);
+                    uniform_rim(&mut buf, 10, 10, w, h, r, [255; 3], 0.5);
+                    let (x0, y0, x1, y1) = (buf.px(10), buf.px(10), buf.px(10 + w as i32), buf.px(10 + h as i32));
+                    let rp = buf.px(r as i32).min((x1 - x0).min(y1 - y0) / 2) as f32;
+                    let bw = buf.size_px().0;
+                    let px = buf.pixels_mut().to_vec();
+                    let lift = |x: i32, y: i32| u32_to_rgb(px[(y as u32 * bw + x as u32) as usize])[0] as i32 - bg[0] as i32;
+                    let straight = lift((x0 + x1) / 2, y0);
+                    assert!(straight > 20, "the straight edge is drawn");
+                    for (cx, cy, sx, sy) in [
+                        (x0 as f32 + rp, y0 as f32 + rp, -1.0f32, -1.0f32),
+                        (x1 as f32 - rp, y0 as f32 + rp, 1.0, -1.0),
+                        (x0 as f32 + rp, y1 as f32 - rp, -1.0, 1.0),
+                        (x1 as f32 - rp, y1 as f32 - rp, 1.0, 1.0),
+                    ] {
+                        for deg in 0..=90 {
+                            let (sin, cos) = (deg as f32).to_radians().sin_cos();
+                            // the line's strongest pixel at this point of the arc (a diagonal shares its strength with the pixels beside it)
+                            let at = |d: f32| lift((cx + sx * cos * d).floor() as i32, (cy + sy * sin * d).floor() as i32);
+                            let (ax, ay) = ((cx + sx * cos * (rp - 0.5)).floor() as i32, (cy + sy * sin * (rp - 0.5)).floor() as i32);
+                            let best = (-1..=1).flat_map(|j| (-1..=1).map(move |i| (i, j))).map(|(i, j)| lift(ax + i, ay + j)).max().unwrap();
+                            assert!(best * 2 >= straight, "{w}x{h} r{r} at {scale}x: {deg} degrees has {best} of {straight}");
+                            assert_eq!(at(rp + 1.5), 0, "{w}x{h} r{r} at {scale}x: {deg} degrees is clear outside the arc");
+                        }
+                    }
+                }
+            }
         }
     }
 }

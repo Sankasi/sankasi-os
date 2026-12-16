@@ -6,11 +6,11 @@ statement preserves its exception; adding a duplicate or changing the statement
 requires a new exception. Documentation-only // lines follow the push lint's
 policy. The existing baseline is read without rewriting or expanding it.
 """
-from collections import Counter
-from pathlib import Path
 import argparse
 import re
 import sys
+from collections import Counter
+from pathlib import Path
 
 PATTERN = re.compile(r"#(?:121110|1a1918|f05a38|3c231d)", re.IGNORECASE)
 

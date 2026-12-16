@@ -3,13 +3,13 @@
 import json
 import math
 import os
-from pathlib import Path
 import re
 import socket
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 
 class CheckFailure(Exception):
@@ -48,7 +48,7 @@ def exchange(path, request=None, *, deadline=None):
                 if size > 4 << 20:
                     raise CheckFailure('socket response exceeds 4 MiB')
                 chunks.append(chunk)
-    except socket.timeout as error:
+    except TimeoutError as error:
         raise CheckFailure('socket response deadline exceeded') from error
     response = json.loads(b''.join(chunks))
     remaining()

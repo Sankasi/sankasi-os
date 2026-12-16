@@ -1,11 +1,11 @@
 import copy
 import importlib.util
 import json
-from pathlib import Path
 import socket
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('workspaces_check', Path(__file__).parents[1] / 'pc3/workspaces-check.py')
 check = importlib.util.module_from_spec(spec)
@@ -96,11 +96,12 @@ class KeyboardSyntax(unittest.TestCase):
 
 class LiveFlowCleanup(unittest.TestCase):
     def test_success_and_capture_failure_restore_workspaces_and_only_close_our_process(self):
-        from contextlib import ExitStack, redirect_stdout
         import io
         import os
+        from contextlib import ExitStack, redirect_stdout
         from types import SimpleNamespace
         from unittest.mock import patch
+
         from PIL import Image, ImageDraw
         for reject_capture in [False, True]:
             with self.subTest(reject_capture=reject_capture), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

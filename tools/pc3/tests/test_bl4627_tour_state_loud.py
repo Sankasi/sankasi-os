@@ -92,7 +92,8 @@ class IdleLockDisabledForRun(unittest.TestCase):
         cleanup = src[src.index("_tour_daemon_cleanup() {"):]
         self.assertIn("restore_lock_cfg", cleanup[:cleanup.index("\n}\n")], "the saved value must be restored on exit")
         # end-to-end: the disable/restore pair works on a throwaway config
-        import subprocess, tempfile
+        import subprocess
+        import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "desktop.json"
             cfg.write_text(json.dumps({"idle_lock_timeout_secs": 300, "pinned_apps": []}))

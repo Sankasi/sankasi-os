@@ -28,7 +28,7 @@ TOUR = PC3 / "screen-tour.sh"
 def function_text(name):
     """The shipped screen-tour.sh's definition of the shell function `name` (from `name() {` to its closing `}` line)."""
     src = TOUR.read_text()
-    m = re.search(r"^%s\(\) \{\n.*?^\}\n" % re.escape(name), src, re.S | re.M)
+    m = re.search(r"^%s\(\) \{\n.*?^\}\n" % re.escape(name), src, re.DOTALL | re.MULTILINE)
     assert m, "%s() is not defined in screen-tour.sh" % name
     return m.group(0)
 
@@ -56,7 +56,7 @@ class FakeKeyDaemon:
         while not self.stop:
             try:
                 c, _ = self.srv.accept()
-            except (socket.timeout, OSError):
+            except (TimeoutError, OSError):
                 continue
             line = c.makefile().readline().strip()
             self.seen.append(line)
@@ -96,7 +96,7 @@ class KeydCmd(unittest.TestCase):
     def test_alt_down_tab_falls_back_when_the_daemon_cannot_hold(self):
         # alt_down_tab presses Tab only after a successful HOLD, and otherwise uses the injector fallback: with an old daemon it must take the fallback
         src = TOUR.read_text()
-        m = re.search(r"^alt_down_tab\(\) \{ if keyd_cmd \"HOLD alt\" >/dev/null; then key Tab; else", src, re.M)
+        m = re.search(r"^alt_down_tab\(\) \{ if keyd_cmd \"HOLD alt\" >/dev/null; then key Tab; else", src, re.MULTILINE)
         self.assertTrue(m, "alt_down_tab must branch on keyd_cmd's status")
 
 

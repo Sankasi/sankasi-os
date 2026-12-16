@@ -152,7 +152,7 @@ fn render(pm: &mut Pixmap, text: &mut TextRenderer, apps: &[(&str, &str)], scale
     let mut icons = crate::app_icons::IconCache::default();
     let mut ctx = LauncherCtx {
         text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[],
-        scroll: 0.0, scrolling: false, hover: None, press: None, selected_raw: -1, running: vec![],
+        scroll: 0.0, scrolling: false, scroll_to: None, hover: None, press: None, selected_raw: -1, running: vec![],
         reduce_motion: true, fg: theme.fg, mut_: theme.mut_, accent: theme.accent, hover_c: theme.hover,
         sel: SelectionSpec::from_theme(&theme), menu: None, menu_hover: None, menu_pinned: false, info: None,
         menu_edge_alpha: crate::draw::material_value("popover", "edge_alpha", theme.dark, 0.12),

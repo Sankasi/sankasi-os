@@ -774,46 +774,11 @@ pub fn draw_identify_overlay(pixels: &mut [u8], w: u32, h: u32, scale: u32, stat
     osd::draw_identify(pixels, w, h, scale, state, &number, &state.output.name);
 }
 
-/// Audio volume OSD: draws a centred pill with a horizontal volume bar and percentage label.
-/// Appears when `state.volume_osd` is set (volume key press or mute toggle) and expires after
-/// `VolumeOsd::SHOWN_MS`. The bar fills proportionally to the current volume level.
-pub fn draw_volume_osd(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorState) {
-    let Some(osd) = state.volume_osd.as_ref() else { return };
-    let Some(text) = osd.text() else { return };
-    let _ = text;
-    let fraction = if osd.muted { 0.0 } else { osd.volume as f32 / 100.0 };
-    let label = if osd.muted { "Muted".to_string() } else { format!("{}%", osd.volume) };
-    let glyph = osd::Glyph::Speaker(sankasi_toolkit::speaker::Speaker::of(osd.volume, osd.muted));
-    draw_level_osd(pixels, w, h, scale, state, glyph, &label, osd.at, crate::state::VolumeOsd::SHOWN_MS, fraction);
-}
-
-/// BL122: the brightness OSD, the same pill as the volume one (it was never drawn: the key set the state and nothing
-/// read it).
-pub fn draw_brightness_osd(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorState) {
-    let Some(osd) = state.brightness_osd.as_ref() else { return };
-    let Some(text) = osd.text() else { return };
-    let _ = text;
-    let label = format!("{}%", osd.brightness);
-    draw_level_osd(pixels, w, h, scale, state, osd::Glyph::Sun, &label, osd.at, crate::state::BrightnessOsd::SHOWN_MS, osd.brightness as f32 / 100.0);
-}
-
-/// A centred glass pill with a glyph, a level bar (`fraction` 0..1) and a label, faded by `overlay.level` (120 ms in and
-/// out; on and off under Reduce motion), `shown_ms` after `at`.
-#[allow(clippy::too_many_arguments)]
-fn draw_level_osd(
-    pixels: &mut [u8],
-    w: u32,
-    h: u32,
-    scale: u32,
-    state: &CompositorState,
-    glyph: osd::Glyph,
-    label: &str,
-    at: std::time::Instant,
-    shown_ms: u128,
-    fraction: f32,
-) {
-    let alpha = crate::state::osd_opacity(at.elapsed().as_millis(), shown_ms, crate::windows::motion::reduced(state));
-    osd::draw_level_pill(pixels, w, h, scale, state, glyph, fraction, label, alpha);
+/// The volume or brightness display while one is up (BL9946): 16 segments in a capsule at the bottom centre.
+pub fn draw_level_osd(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorState) {
+    if let Some((glyph, fraction, alpha)) = osd::level_look(state) {
+        osd::draw_level_pill(pixels, w, h, scale, state, glyph, fraction, alpha);
+    }
 }
 
 /// What the screenshot bar says, for the frame's signature too (a change of words must reach the screen).
@@ -2272,88 +2237,124 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
 /// drawn above the windows. Shared by BOTH compose paths: compose_physical_with (HiDPI) and
 /// compose_frame (scale-1). Previously only the HiDPI path drew it, so on a 1x display the snap
 /// destination was invisible — the "no unmistakable snap destination" defect.
-fn draw_snap_previews(pixels: &mut [u8], pw: u32, ph: u32, state: &CompositorState, s: u32) {
+/// The accent of the active theme as RGB.
+pub(super) fn snap_accent(state: &CompositorState) -> [u8; 3] {
+    let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
+    let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
+    [c(0), c(2), c(4)]
+}
+
+/// The zone `preview` covers: halves and quarters of the output, in logical px (s is the scale, out_w/out_h the logical size).
+pub(super) fn snap_zone_rect(preview: crate::state::SnapPreview, out_w: u32, out_h: u32) -> Rect {
+    use crate::state::SnapPreview as P;
+    let (hw, hh) = (out_w / 2, out_h / 2);
+    let r = match preview {
+        P::Left => Rect { x: 0, y: 0, width: hw, height: out_h },
+        P::Right => Rect { x: hw as i32, y: 0, width: out_w - hw, height: out_h },
+        P::TopLeft => Rect { x: 0, y: 0, width: hw, height: hh },
+        P::TopRight => Rect { x: hw as i32, y: 0, width: out_w - hw, height: hh },
+        P::BottomLeft => Rect { x: 0, y: hh as i32, width: hw, height: out_h - hh },
+        P::BottomRight => Rect { x: hw as i32, y: hh as i32, width: out_w - hw, height: out_h - hh },
+        P::Maximize => Rect { x: 0, y: 0, width: out_w, height: out_h },
+    };
+    r
+}
+/// The label of a snap zone.
+pub(super) fn snap_zone_label(preview: crate::state::SnapPreview) -> &'static str {
+    use crate::state::SnapPreview as P;
+    match preview {
+        P::Left => "Left half",
+        P::Right => "Right half",
+        P::TopLeft => "Top left",
+        P::TopRight => "Top right",
+        P::BottomLeft => "Bottom left",
+        P::BottomRight => "Bottom right",
+        P::Maximize => "Maximise",
+    }
+}
+
+/// BL5321 (defect/44-snap-preview, P0): one snap destination, painted once — an accent-tinted fill at
+/// 0.18α so the zone reads as a solid coloured region distinct from ordinary window surfaces, a 4 px
+/// luminous accent rim at 0.60α with a 1 px bright inner highlight, and the accent-filled label badge
+/// (accent at 0.85α, white text at 15 px). Every progress value scales the same alphas: the live preview
+/// (grow-in `p`), the dissolve after the drag leaves the zone or ends (`1 - fade`). The live path and the
+/// fade path used to carry two copies of this code that drifted (the fade had no inner highlight), so one
+/// painter serves both and both compose paths (scale 1 and HiDPI).
+pub(super) fn paint_snap_zone(
+    pixels: &mut [u8],
+    pw: u32,
+    ph: u32,
+    s: u32,
+    preview: crate::state::SnapPreview,
+    accent: [u8; 3],
+    p: f32,
+) {
+    let p = p.clamp(0.0, 1.0);
+    let (out_w, out_h) = (pw / s, ph / s);
+    let grown = grown_preview_rect(snap_zone_rect(preview, out_w, out_h), p);
     let ks = s as i32;
+    let rx = grown.x * ks;
+    let ry = grown.y * ks;
+    let rw = grown.width * s;
+    let rh = grown.height * s;
+    let gap = 8 * s;
+    let preview_rect = Rect {
+        x: rx + gap as i32,
+        y: ry + gap as i32,
+        width: rw.saturating_sub(gap * 2),
+        height: rh.saturating_sub(gap * 2),
+    };
+    let rim_radius = 12.0 * s as f32;
+    // BL5321: accent-tinted background fill at 0.18α, faded by progress.
+    let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
+    switcher::fill_rr(pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
+    // Stroke: 4px luminous accent rim at 0.60α, faded by progress.
+    let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
+    switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 4.0 * s as f32, accent, rim_alpha);
+    // BL5321: a 1px bright inner highlight (accent lifted toward white at 0.90α) makes the
+    // rim read as luminous glass rather than a flat stroke, so the destination is
+    // unmistakable over bright wallpaper regions as well as dark ones.
+    let lift = |c: u8| (c as f32 + (255.0 - c as f32) * 0.6).round() as u8;
+    let highlight = [lift(accent[0]), lift(accent[1]), lift(accent[2])];
+    let hi_alpha = (0.90_f32 * p * 255.0).round() as u8;
+    switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 1.0 * s as f32, highlight, hi_alpha);
+    // Bold label badge centred in the preview zone: 10 px char width + 32 px padding, 36 px height,
+    // accent fill at 0.85α for strong contrast, white label text at 15 px.
+    let label = snap_zone_label(preview);
+    let badge_w = (label.len() as u32 * 10 + 32) * s;
+    let badge_h = 36 * s;
+    let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
+    let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
+    let badge_alpha = (0.85_f32 * p * 255.0).round() as u8;
+    switcher::fill_rr(pixels, pw, ph, Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 10.0 * s as f32, accent, badge_alpha);
+    let text_colour: [u8; 4] = [255, 255, 255, (p * 255.0).round() as u8];
+    let font = Some(inter_font());
+    if let Some(font) = font {
+        draw_aa_text(pixels, pw, ph,
+            (badge_x as u32 + 16 * s) as u32,
+            (badge_y as u32 + 10 * s) as u32,
+            label, text_colour, &font, 15.0 * s as f32);
+    }
+}
+
+/// The live snap-destination overlays of every dragged window whose pointer is in a snap zone, drawn above
+/// the windows on a frame (the GPU layered frame and the CPU screenshot compose alike). Each one at its
+/// grow-in progress; a window whose drag ended paints its dissolve here too, through the fade map.
+fn draw_snap_previews(pixels: &mut [u8], pw: u32, ph: u32, state: &CompositorState, s: u32) {
+    let accent = snap_accent(state);
     for (id, ws) in &state.windows {
         let Some(preview) = ws.snap_preview else { continue };
         if ws.drag_pointer_origin.is_none() { continue; }
         let p = crate::windows::motion::snap_preview_progress(state, *id);
         if p <= 0.0 { continue; }
-        // Compute the destination rect for this snap zone.
-        let out_w = pw / s;
-        let out_h = ph / s;
-        let zone_rect = match preview {
-            crate::state::SnapPreview::Left => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h },
-            crate::state::SnapPreview::Right => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h },
-            crate::state::SnapPreview::TopLeft => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h / 2 },
-            crate::state::SnapPreview::TopRight => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h / 2 },
-            crate::state::SnapPreview::BottomLeft => crate::state::Rect { x: 0, y: (out_h / 2) as i32, width: out_w / 2, height: out_h - out_h / 2 },
-            crate::state::SnapPreview::BottomRight => crate::state::Rect { x: (out_w / 2) as i32, y: (out_h / 2) as i32, width: out_w - out_w / 2, height: out_h - out_h / 2 },
-            crate::state::SnapPreview::Maximize => crate::state::Rect { x: 0, y: 0, width: out_w, height: out_h },
-        };
-        let grown = grown_preview_rect(zone_rect, p);
-        let rx = grown.x * ks;
-        let ry = grown.y * ks;
-        let rw = grown.width * s;
-        let rh = grown.height * s;
-        // BL5321 (defect/44-snap-preview, P0): unmistakable snap destination —
-        // accent-tinted background fill at 0.18α so the zone reads as a solid
-        // coloured region distinct from ordinary window surfaces, plus 4px
-        // luminous accent rim at 0.60α. Replaces BL9268's subtle popover glass
-        // (2px rim at 0.55α) which scored 2/5 on screen defect tracker.
-        let accent = {
-            let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
-            let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
-            [c(0), c(2), c(4)]
-        };
-        let gap = 8 * s;
-        let preview_rect = crate::state::Rect {
-            x: rx + gap as i32,
-            y: ry + gap as i32,
-            width: rw.saturating_sub(gap * 2),
-            height: rh.saturating_sub(gap * 2),
-        };
-        let rim_radius = 12.0 * s as f32;
-        // BL5321: accent-tinted background fill at 0.18α, faded by preview progress.
-        let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
-        switcher::fill_rr(pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
-        // Stroke: 4px luminous accent rim at 0.60α, faded by preview progress.
-        let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
-        switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 4.0 * s as f32, accent, rim_alpha);
-        // BL5321: a 1px bright inner highlight (accent lifted toward white at 0.90α) makes the
-        // rim read as luminous glass rather than a flat stroke, so the destination is
-        // unmistakable over bright wallpaper regions as well as dark ones.
-        let lift = |c: u8| (c as f32 + (255.0 - c as f32) * 0.6).round() as u8;
-        let highlight = [lift(accent[0]), lift(accent[1]), lift(accent[2])];
-        let hi_alpha = (0.90_f32 * p * 255.0).round() as u8;
-        switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 1.0 * s as f32, highlight, hi_alpha);
-        // Bold label badge centred in the preview zone.
-        let label = match preview {
-            crate::state::SnapPreview::Left => "Left half",
-            crate::state::SnapPreview::Right => "Right half",
-            crate::state::SnapPreview::TopLeft => "Top left",
-            crate::state::SnapPreview::TopRight => "Top right",
-            crate::state::SnapPreview::BottomLeft => "Bottom left",
-            crate::state::SnapPreview::BottomRight => "Bottom right",
-            crate::state::SnapPreview::Maximize => "Maximise",
-        };
-        // Larger badge: 10 px char width + 32 px padding, 36 px height.
-        let badge_w = (label.len() as u32 * 10 + 32) * s;
-        let badge_h = 36 * s;
-        let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
-        let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
-        // Badge background: accent colour at 0.85 α for strong contrast.
-        let badge_alpha = (0.85_f32 * p * 255.0).round() as u8;
-        switcher::fill_rr(pixels, pw, ph, crate::state::Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 10.0 * s as f32, accent, badge_alpha);
-        // Label text in white for maximum contrast on accent badge.
-        let text_colour: [u8; 4] = [255, 255, 255, (p * 255.0).round() as u8];
-        let font = Some(inter_font());
-        if let Some(font) = font {
-            draw_aa_text(pixels, pw, ph,
-                (badge_x as u32 + 16 * s) as u32,
-                (badge_y as u32 + 10 * s) as u32,
-                label, text_colour, &font, 15.0 * s as f32);
-        }
+        paint_snap_zone(pixels, pw, ph, s, preview, accent, p);
+    }
+    // BL5186: the dissolve of previews whose drag has ended (Escape, leaving the zone, release): the live
+    // field above is already cleared, so those go through the fade map, at 1 - fade progress.
+    for (id, (preview, _since)) in &state.motion.snap_preview_fade {
+        let p = 1.0 - crate::windows::motion::snap_preview_fade_progress(state, *id);
+        if p <= 0.0 { continue; }
+        paint_snap_zone(pixels, pw, ph, s, *preview, accent, p);
     }
 }
 
@@ -2547,77 +2548,6 @@ fn compose_physical_with(
     // in tessera_integration.rs.
     draw_snap_previews(&mut pixels, pw, ph, state, s);
     }
-    // BL5186 (fixes VERIFY FAIL): render fading snap preview overlays from
-    // snap_preview_fade state. The live preview loop above only checks
-    // ws.snap_preview which is cleared on interruption; this second pass
-    // reads the captured preview type and fade progress so the overlay
-    // dissolves visibly rather than popping off instantly.
-    {
-        let ks = s as i32;
-        for (id, (preview, _since)) in &state.motion.snap_preview_fade {
-            let p = 1.0 - crate::windows::motion::snap_preview_fade_progress(state, *id);
-            if p <= 0.0 { continue; }
-            let out_w = pw / s;
-            let out_h = ph / s;
-            let zone_rect = match preview {
-                crate::state::SnapPreview::Left => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h },
-                crate::state::SnapPreview::Right => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h },
-                crate::state::SnapPreview::TopLeft => crate::state::Rect { x: 0, y: 0, width: out_w / 2, height: out_h / 2 },
-                crate::state::SnapPreview::TopRight => crate::state::Rect { x: (out_w / 2) as i32, y: 0, width: out_w - out_w / 2, height: out_h / 2 },
-                crate::state::SnapPreview::BottomLeft => crate::state::Rect { x: 0, y: (out_h / 2) as i32, width: out_w / 2, height: out_h - out_h / 2 },
-                crate::state::SnapPreview::BottomRight => crate::state::Rect { x: (out_w / 2) as i32, y: (out_h / 2) as i32, width: out_w - out_w / 2, height: out_h - out_h / 2 },
-                crate::state::SnapPreview::Maximize => crate::state::Rect { x: 0, y: 0, width: out_w, height: out_h },
-            };
-            let rx = zone_rect.x * ks;
-            let ry = zone_rect.y * ks;
-            let rw = zone_rect.width * s;
-            let rh = zone_rect.height * s;
-            // BL5321: fade pass matches enhanced live preview — accent fill at 0.18α,
-            // 4px rim at 0.60α so fading snap zones remain unmistakable throughout dissolve.
-            let gap = 8 * s;
-            let preview_rect = crate::state::Rect {
-                x: rx + gap as i32,
-                y: ry + gap as i32,
-                width: rw.saturating_sub(gap * 2),
-                height: rh.saturating_sub(gap * 2),
-            };
-            let rim_radius = 12.0 * s as f32;
-            let accent = {
-                let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
-                let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
-                [c(0), c(2), c(4)]
-            };
-            let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
-            switcher::fill_rr(&mut pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
-            let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
-            switcher::stroke_rr(&mut pixels, pw, ph, preview_rect,
-                rim_radius, 4.0 * s as f32, accent, rim_alpha);
-            // Label badge during fade — same styling as live preview.
-            let label = match preview {
-                crate::state::SnapPreview::Left => "Left half",
-                crate::state::SnapPreview::Right => "Right half",
-                crate::state::SnapPreview::TopLeft => "Top left",
-                crate::state::SnapPreview::TopRight => "Top right",
-                crate::state::SnapPreview::BottomLeft => "Bottom left",
-                crate::state::SnapPreview::BottomRight => "Bottom right",
-                crate::state::SnapPreview::Maximize => "Maximise",
-            };
-            let badge_w = (label.len() as u32 * 10 + 32) * s;
-            let badge_h = 36 * s;
-            let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
-            let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
-            let badge_alpha = (0.85_f32 * p * 255.0).round() as u8;
-            switcher::fill_rr(&mut pixels, pw, ph, crate::state::Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 10.0 * s as f32, accent, badge_alpha);
-            let text_colour: [u8; 4] = [255, 255, 255, (p * 255.0).round() as u8];
-            let font = Some(inter_font());
-            if let Some(font) = font {
-                draw_aa_text(&mut pixels, pw, ph,
-                    (badge_x as u32 + 16 * s) as u32,
-                    (badge_y as u32 + 10 * s) as u32,
-                    label, text_colour, &font, 15.0 * s as f32);
-            }
-        }
-    }
     // BL5322: snap settle flash — a visible accent indicator at the tile boundary when a window
     // commits to its snap destination. Phase 1 (first 20% of duration): a solid accent fill at
     // low alpha makes the snap destination unmistakable in captures. Phase 2 (remaining 80%):
@@ -2701,8 +2631,7 @@ fn compose_physical_with(
         );
     }
     sysui::draw_visual_bell(&mut pixels, pw, ph, s, state, std::time::Instant::now());
-    draw_volume_osd(&mut pixels, pw, ph, s, state);
-    draw_brightness_osd(&mut pixels, pw, ph, s, state);
+    draw_level_osd(&mut pixels, pw, ph, s, state);
     osd::draw_hud(&mut pixels, pw, ph, s, state);
     draw_identify_overlay(&mut pixels, pw, ph, s, state);
     draw_session_fade(&mut pixels, state);
@@ -4180,6 +4109,10 @@ pub fn layer_shadow_for(kind: ShellKind, namespace: &str, dark: bool) -> Option<
     } else if namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
         // BL1943: notification centre draws e3 per depth-text-glass.md §1.2
         Some(e3_layers)
+    } else if namespace == "sankasi-dock-tooltip" {
+        // BL9872: the bar's enlarged icons float in a transparent surface as wide as the output, so a shadow round the surface was a dark
+        // line across the screen 64 px down, for as long as an icon was hovered
+        None
     } else if is_tooltip_namespace(namespace) {
         // BL2233: tooltips and drag icons draw e2 with both layers (depth-text-glass.md section 1.2); BL1948's contact-only shadow is superseded
         Some(e2_layers)
@@ -4204,9 +4137,16 @@ pub fn layer_shadow_for(kind: ShellKind, namespace: &str, dark: bool) -> Option<
 /// the backdrop filter and must not be used as a panel's corner radius.
 pub fn layer_corner_radius(kind: ShellKind, namespace: &str) -> f64 {
     if kind == ShellKind::TopBar { return 0.0; }
-    let role = if namespace == "sankasi-launcher" { "launcher" } else { "popover" };
     let tokens = sankasi_ui::theme::tokens();
-    let step = tokens["radius"]["role"][role].as_str().unwrap_or("md");
+    let role = |name: &str| tokens["radius"]["role"][name].as_str().unwrap_or("md");
+    // BL9944: the radii the bar draws these panels with (PopupKind::radius, control_center::RADIUS). A 10 px cutout under a
+    // rounder panel left a bright notch without shadow at every corner.
+    let step = match namespace {
+        "sankasi-launcher" => role("launcher"),
+        "sankasi-control-centre" | "sankasi-calendar" => role("calendar"),
+        "sankasi-wifi-menu" | "sankasi-battery-menu" | "sankasi-volume-menu" => "lg",
+        _ => role("popover"),
+    };
     tokens["radius"][step].as_f64().unwrap_or(10.0)
 }
 
@@ -4403,7 +4343,8 @@ fn blit_layer_client(
     // BL9367 (astra49/desktop-bar-rim): the top bar's 1 px inner rim highlight on the CPU
     // fallback path, matching the GPU glass shader's rim pass. The rim uses the material's
     // rim_light token (bar: white × 0.45 dark / 0.50 light) per liquid-glass.md.
-    if let Some(name) = glass::material_of(ss.kind, &ss.namespace) {
+    // BL9872: not round the enlarged icons' transparent surface, for the reason its shadow is left out (`layer_shadow_for`)
+    if let Some(name) = glass::material_of(ss.kind, &ss.namespace).filter(|_| ss.namespace != "sankasi-dock-tooltip") {
         let r = (area.x as u32, area.y as u32, area.width, area.height);
         let rad = layer_corner_radius(ss.kind, &ss.namespace);
         glass::liquid_rim_light(pixels, pw, ph, r, (rad * s as f64) as u32, name, dark);
@@ -5347,8 +5288,7 @@ fn compose_frame(
         shortcut_overlay::draw(&mut pixels, w, h, 1, state, std::time::Instant::now());
         gesture_feedback::draw(&mut pixels, w, h, 1, state, std::time::Instant::now());
         sysui::draw_visual_bell(&mut pixels, w, h, 1, state, std::time::Instant::now());
-        draw_volume_osd(&mut pixels, w, h, 1, state);
-        draw_brightness_osd(&mut pixels, w, h, 1, state);
+        draw_level_osd(&mut pixels, w, h, 1, state);
         osd::draw_hud(&mut pixels, w, h, 1, state);
         draw_identify_overlay(&mut pixels, w, h, 1, state);
         draw_session_fade(&mut pixels, state);
@@ -8157,7 +8097,7 @@ mod volume_osd_tests {
             drawn: false,
         });
         let mut pixels = vec![0u8; 1920 * 1080 * 4];
-        draw_volume_osd(&mut pixels, 1920, 1080, 1, &st);
+        draw_level_osd(&mut pixels, 1920, 1080, 1, &st);
         // At least some non-black pixels should exist in the OSD region
         let has_content = pixels.iter().any(|&p| p != 0);
         assert!(has_content, "volume OSD must render visible content");
@@ -8168,7 +8108,7 @@ mod volume_osd_tests {
         let st = state();
         assert!(st.volume_osd.is_none());
         let mut pixels = vec![0u8; 1920 * 1080 * 4];
-        draw_volume_osd(&mut pixels, 1920, 1080, 1, &st);
+        draw_level_osd(&mut pixels, 1920, 1080, 1, &st);
         assert!(
             pixels.iter().all(|&p| p == 0),
             "no OSD means no pixels changed"
@@ -11221,14 +11161,26 @@ mod bl5321_tests {
     #[test]
     fn bl5321_fade_pass_uses_accent_fill_at_018_alpha() {
         let src = include_str!("mod.rs");
-        // Count occurrences of the fill_rr call with accent and fill_alpha
-        // which only appears in implementation code, never in test assertions.
-        let count = src.matches("fill_rr(&mut pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha)").count();
-        assert!(count >= 2,
-            "BL5321: fade and live preview must both draw accent fill via fill_rr (found {} occurrences)", count);
-        let count_alpha = src.matches("fill_alpha = (0.18_f32 * p * 255.0)").count();
-        assert!(count_alpha >= 2,
-            "BL5321: fade and live preview must both use 0.18 fill alpha (found {} occurrences)", count_alpha);
+        // This test used to count two copies of the fill (one per pass) in the source. BL5321 removed the
+        // duplicated fade pass: both the live preview and the dissolve now go through one painter,
+        // paint_snap_zone, which draws the accent fill once via fill_rr. Count what the painter does.
+        let pos = src
+            .find("fn paint_snap_zone(")
+            .expect("BL5321: the single snap-zone painter must exist");
+        let window = &src[pos..(pos + 4000).min(src.len())];
+        assert!(
+            window.contains("fill_rr(pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha)"),
+            "BL5321: the snap-zone painter must draw the accent fill via fill_rr"
+        );
+        let body = &window[..window.find("badge_alpha").unwrap_or(window.len())];
+        let count_alpha = body.matches("fill_alpha = (0.18_f32 * p * 255.0)").count();
+        assert_eq!(count_alpha, 1,
+            "BL5321: exactly one 0.18 fill alpha in the painter, so live and fade cannot drift (found {})", count_alpha);
+        // both the live field and the fade map feed the same painter
+        assert!(src.contains("for (id, (preview, _since)) in &state.motion.snap_preview_fade"),
+            "BL5321: the fade map must still be painted");
+        assert!(src.contains("paint_snap_zone(pixels, pw, ph, s, preview, accent, p)"),
+            "BL5321: the live preview must go through the same painter");
     }
 
     /// BL5321: badge uses accent fill at 0.85α with white text at 15px
@@ -11261,7 +11213,7 @@ mod bl9268_tests {
     #[test]
     fn bl9268_snap_preview_uses_material_popover_tokens() {
         let src = include_str!("mod.rs");
-        let section = src.find("fn draw_snap_previews")
+        let section = src.find("fn paint_snap_zone(")
             .expect("BL5321 shared snap-preview painter must exist in shipped code");
         let block = &src[section..section + 4000];
         assert!(block.contains("0.18_f32 * p * 255.0"),
@@ -11280,8 +11232,8 @@ mod bl9268_tests {
     #[test]
     fn bl9268_snap_preview_radius_is_12() {
         let src = include_str!("mod.rs");
-        let section = src.find("fn draw_snap_previews")
-            .expect("BL5321 shared snap-preview painter must exist");
+        let section = src.find("fn paint_snap_zone(")
+            .expect("BL5321 shared snap-preview painter must exist ");
         let block = &src[section..section + 4000];
         assert!(block.contains("rim_radius = 12.0"),
             "BL5321: snap preview radius must be 12 px matching target tile corners");
@@ -11292,8 +11244,8 @@ mod bl9268_tests {
     #[test]
     fn bl9268_snap_preview_uses_popover_elevation_context() {
         let src = include_str!("mod.rs");
-        let section = src.find("fn draw_snap_previews")
-            .expect("BL5321 shared snap-preview painter must exist");
+        let section = src.find("fn paint_snap_zone(")
+            .expect("BL5321 shared snap-preview painter must exist ");
         let block = &src[section..section + 8000];
         assert!(block.contains("0.90_f32 * p * 255.0"),
             "BL5321: snap preview must carry the bright luminous inner highlight");

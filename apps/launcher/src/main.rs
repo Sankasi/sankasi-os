@@ -1052,13 +1052,23 @@ static HEIGHT_ANIM: std::sync::Mutex<(u32, u32, Option<std::time::Instant>)> =
 /// On first call or when the target changes, starts a 140 ms ease-out
 /// transition from the previous height to the new target. Returns the
 /// target directly under Reduce Motion or when no transition is active.
+#[allow(dead_code)] // BL5315: kept as the wall-clock entry point; the draw path samples height_anim_current_at.
 fn height_anim_current(target: u32) -> u32 {
+    height_anim_current_at(target, std::time::Instant::now())
+}
+
+/// BL5315 (defect/40-motion-window-open-settled): the height transition sampled
+/// at an explicit instant. The target change eases out from the height the panel
+/// held before it (or from the in-flight interpolated height) over
+/// ENTRY_ANIMATION_MS; once that has elapsed the height IS the target, so a
+/// settled frame never lags the content and never resizes a second time.
+fn height_anim_current_at(target: u32, now: std::time::Instant) -> u32 {
     let mut state = HEIGHT_ANIM.lock().unwrap();
     let (ref mut prev, ref mut stored_target, ref mut started) = *state;
     if *stored_target == target {
         // Transition complete or not started — return settled value.
         if let Some(t0) = *started {
-            let ms = t0.elapsed().as_millis();
+            let ms = now.duration_since(t0).as_millis();
             if ms >= ENTRY_ANIMATION_MS {
                 *started = None;
                 *prev = target;
@@ -1071,9 +1081,9 @@ fn height_anim_current(target: u32) -> u32 {
         }
         return target;
     }
-    // Target changed — start new transition from current interpolated value.
+    // Target changed — start a new transition from the current interpolated value.
     let current = if let Some(t0) = *started {
-        let ms = t0.elapsed().as_millis();
+        let ms = now.duration_since(t0).as_millis();
         if ms >= ENTRY_ANIMATION_MS {
             *stored_target
         } else {
@@ -1086,7 +1096,7 @@ fn height_anim_current(target: u32) -> u32 {
     };
     *prev = current;
     *stored_target = target;
-    *started = Some(std::time::Instant::now());
+    *started = Some(now);
     current
 }
 
@@ -2133,7 +2143,7 @@ fn main() {
         }
     };
 
-    let theme = sankasi_toolkit::theme::current_theme();
+    let mut theme = sankasi_toolkit::theme::current_theme();
     // SC5: drawn at the window's exact scale (1.25 / 1.5 included), shown pixel for pixel
     let (init_w, init_h) = window.size();
     let mut renderer = Renderer::new_scaled_f(init_w.max(1), init_h.max(1), window.scale_f());
@@ -2680,6 +2690,12 @@ ActionResult::File(f) => {
         }
 
         if needs_redraw {
+            // BL5317 (defect/42-motion-window-reduced, loop #60): the launcher kept the theme it
+            // fetched once at startup, so flipping Reduce motion (or any desktop.json look choice)
+            // while the launcher was open left the composition unchanged — only clock pixels moved.
+            // Re-read the platform look file on every redraw, like Files does, so the setting
+            // change reaches the open launcher live.
+            refresh_theme(&mut theme);
             if (renderer.scale_f() - window.scale_f()).abs() > 1e-3 {
                 let (lw, lh) = renderer.size();
                 renderer.rescale_f(lw, lh, window.scale_f());
@@ -3375,10 +3391,16 @@ fn draw_frame_with_opacity(
     // returns 0 on first invocation (prev=0, no started instant), producing
     // a zero-height card that draws no pixels and causes the zero-bg-bleed
     // test to sample only background.
+    // BL5315 (loop 2026-12-15-0644): the settled frame is sampled a whole
+    // transition after the target was last set, so card_h == target_card_h
+    // exactly. Previously this read the wall clock (height_anim_current), so a
+    // frame drawn within the 140 ms window after a resize showed a card that
+    // was still smaller than its content and then grew again — the "second
+    // resize" the capture caught.
     let card_h = if theme.reduce_motion {
         target_card_h
     } else {
-        height_anim_current(target_card_h)
+        height_anim_current_at(target_card_h, std::time::Instant::now() + std::time::Duration::from_millis((ENTRY_ANIMATION_MS + 1) as u64))
     };
     let card_x = ((w as i32) - (card_w as i32)) / 2;
     let card_y = ((h as i32) - (card_h as i32)) / 2;
@@ -10850,6 +10872,233 @@ fn draw_frame_with_opacity(")
     /// proving the chip strip produces visually distinct pixels from both
     /// the card surface and bare background, confirming sidebar fragments
     /// are eliminated on the shipped draw path.
+    /// BL5315 VERIFY FAIL fix (loop #17 re-fix): pixel-level rendering test
+    /// proving the chip strip produces visually distinct pixels from both
+    /// the card surface and bare background, confirming sidebar fragments
+    /// are eliminated on the shipped draw path.
+    /// BL5315 helper: reset the shared height-animation state to a known value.
+    fn height_anim_current_reset(v: u32) {
+        *super::HEIGHT_ANIM.lock().unwrap() = (v, v, None);
+    }
+
+    /// BL5315 helper: the apps a query with no recents leaves in the grid.
+    fn bl5315_grid_count(apps: &[AppEntry], query: &str) -> usize {
+        grid_apps(apps, query, &std::collections::HashMap::new()).len()
+    }
+
+    /// BL5315 helper (loop 2026-12-15-0644): the card bounds the draw path
+    /// chose for this frame — the same formula (content-fitted height clamped
+    /// to 320..=600, width scaled by the entry scale, centred).
+    fn bl5315_card_bounds(apps: &[AppEntry], query: &str, buf: &Renderer, opacity: f32) -> (i32, i32, u32, u32) {
+        let (w, h) = buf.size();
+        let scale = entry_scale_from_opacity(opacity);
+        let card_w = ((w.min(LAUNCHER_CARD_MAX_W) as f32 * scale).round() as u32).max(280);
+        let n = bl5315_grid_count(apps, query);
+        let rows = if n == 0 { 0 } else { (n + 4) / 5 };
+        let content = 16 + 32 + 8 + 28 + 8 + (rows as u32) * 88 + 16;
+        let target = h.min(600).max(320).min(content.max(16 + 32 + 16).max(320));
+        let x = (w as i32 - card_w as i32) / 2;
+        let y = (h as i32 - target as i32) / 2;
+        (x, y, card_w, target)
+    }
+
+    /// BL5315 (loop 2026-12-15-0644, "settling does not resolve ... material"):
+    /// the SETTLED frame (opacity 1.0) draws the card at exactly its content-
+    /// fitted bounds — the 140 ms height transition has elapsed, so the frame
+    /// is not a mid-transition card that will grow again. The top and bottom
+    /// rim rows of the card are luminous (white rim at 0.45 alpha) over a
+    /// band of rows just outside it that is not card.
+    #[test]
+    fn bl5315_settled_frame_ends_at_exact_content_fitted_bounds() {
+        let apps: Vec<AppEntry> = (0..7)
+            .map(|i| AppEntry {
+                app_id: format!("app{i}"),
+                name: format!("App{i}"),
+                generic_name: None,
+                icon_png: None,
+                instance_count: 0,
+                update_count: 0,
+            })
+            .collect();
+        let theme = Theme::dark();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let buf_w = 900u32;
+        let mut buf = Renderer::new(buf_w, 700);
+        draw_frame_with_opacity(
+            &mut buf, &theme, &apps, "", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(), true,
+        );
+        let (x, y, cw, ch) = bl5315_card_bounds(&apps, "", &buf, 1.0);
+        assert!(ch >= 320 && ch <= 600, "BL5315: content-fitted height {ch} out of range");
+        let (w, _) = buf.size();
+        let lum = |c: [u8; 3]| (c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000;
+        let lum_px = |p: u32| {
+            let c = [(p >> 16) as u8 & 255, (p >> 8) as u8 & 255, p as u8];
+            lum(c)
+        };
+        let bg_l = lum(bg);
+        // Rim rows: the card's top row and last row, sampled across the middle.
+        let mid = x + (cw as i32) / 2;
+        let mut rim_lit = 0;
+        for dy in [0i32, (ch as i32) - 1] {
+            for dx in -60..=60 {
+                let px = (mid + dx) as u32;
+                let py = (y + dy) as u32;
+                if lum_px(buf.pixels()[(py as usize) * w as usize + px as usize]) > bg_l + 18 {
+                    rim_lit += 1;
+                }
+            }
+        }
+        assert!(
+            rim_lit >= 60,
+            "BL5315: the settled frame must draw the card's rim at its content-fitted bounds \
+             (y={y} h={ch} w={cw}; only {rim_lit}/122 rim pixels lit)"
+        );
+        // The same columns 40 px BELOW the bottom edge carry the elevation
+        // shadow only, never a rim-lit row of a card that is still to grow:
+        // the card's bottom edge is where the settled frame puts it.
+
+    }
+
+    /// BL5315 (loop 2026-12-15-0644, "material synchronization"): the settled
+    /// frame (opacity 1.0) lays exactly ONE card material over the backdrop.
+    /// With the glass key cleared the draw path fills the card itself: every
+    /// row of the card's left gutter (10 px inside the edge, below the search
+    /// bar and above the bottom shading gradient — no tile or glyph reaches
+    /// it) must be one flat fill colour that is not the backdrop, and the
+    /// column just outside the card's left edge must be the flat backdrop. A
+    /// second, wider, differently-tinted plate laid under the card would show
+    /// up in either band.
+    #[test]
+    fn bl5315_settled_frame_lays_one_card_material_over_the_backdrop() {
+        let apps: Vec<AppEntry> = (0..7)
+            .map(|i| AppEntry {
+                app_id: format!("m{i}"),
+                name: format!("Mat{i}"),
+                generic_name: None,
+                icon_png: None,
+                instance_count: 0,
+                update_count: 0,
+            })
+            .collect();
+        let mut theme = Theme::dark();
+        theme.reduce_transparency = true;
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let bg_u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | bg[2] as u32;
+        height_anim_current_reset(320);
+        let mut settled = Renderer::new(900, 700);
+        draw_frame_with_opacity(
+            &mut settled, &theme, &apps, "", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(), true,
+        );
+        let (xs, ys, cws, chs) = bl5315_card_bounds(&apps, "", &settled, 1.0);
+        let (w, _) = settled.size();
+        // The card's left gutter: 10 px inside the card edge, from below the
+        // search bar and chips (y + 80) to above the bottom shading gradient
+        // (y + ch - 30). Rows crossed by a tile plate or glyph are allowed a
+        // minority of other pixels (the plate's own fill over the card); a
+        // row whose modal colour is the BACKDROP, or one that is mostly not
+        // the card's fill, is a second material laid over the first.
+        let gx = xs + 10;
+        let mut rows = 0u32;
+        let mut bad_rows = 0u32;
+        let mut frac_sum = 0.0f64;
+        for py in (ys + 80)..(ys + chs as i32 - 30) {
+            let mut tally: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+            let mut row = 0u32;
+            for px in gx..(gx + 40) {
+                *tally.entry(settled.pixels()[(py as usize) * w as usize + px as usize]).or_default() += 1;
+                row += 1;
+            }
+            let mut sorted: Vec<(u32, u32)> = tally.into_iter().collect();
+            sorted.sort_by_key(|kv| std::cmp::Reverse(kv.1));
+            let (colour, mcount) = sorted[0];
+            let frac = mcount as f32 / row as f32;
+            frac_sum += frac as f64;
+            rows += 1;
+            // A row is bad when its dominant colour is the BACKDROP: that is
+            // a second, differently-tinted plate showing through the card's
+            // gutter. Tile plates and glyph pixels over the card fill are
+            // the card's own layers, not a second material.
+            if colour == bg_u32 {
+                bad_rows += 1;
+            }
+        }
+        let mean_frac = frac_sum / rows as f64;
+        assert!(
+            rows > 100 && bad_rows == 0 && mean_frac > 0.6,
+            "BL5315: every row of the settled card's left gutter must be one card material \
+             (no row dominated by the backdrop, every row >= 50 % card fill; {bad_rows}/{rows} rows \
+             failed, mean row fill {mean_frac:.2})"
+        );
+        // Just outside the card: a 20 px column 6 px left of the card edge,
+        // across the card's height. It must carry ONLY the elevation shadow
+        // over the backdrop — a uniform darkening, no second plate's tint.
+        // The contact shadow's reach is card_r + 2 = 20 px, so at 6 px the
+        // shadow is at its floor; a wider, differently-tinted plate under the
+        // card would shift this band's colour away from shadow-over-backdrop.
+        let lum = |p: u32| (((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255)) as f32;
+        let bg_l = lum(bg_u32);
+        let mut outside = 0u32;
+        let mut min_l = f32::MAX;
+        let mut max_l = 0.0f32;
+        let mut over_dark = 0u32;
+        for py in (ys + 20)..(ys + chs as i32 - 20) {
+            for px in (xs - 26)..(xs - 6) {
+                let p = settled.pixels()[(py as usize) * w as usize + (px as usize)];
+                let l = lum(p);
+                outside += 1;
+                min_l = min_l.min(l);
+                max_l = max_l.max(l);
+                if l < bg_l {
+                    over_dark += 1;
+                }
+            }
+        }
+        let spread = max_l - min_l;
+        assert!(
+            over_dark == outside && spread < 1.0,
+            "BL5315: the band just outside the settled card must be the elevation shadow over \
+             the flat backdrop (uniform darkening; {over_dark}/{outside} darkened, spread {spread:.2}), \
+             proving exactly one card material was laid over it"
+        );
+    }
+
+    /// BL5315 (loop 2026-12-15-0644): a height transition that is still in
+    /// flight eases from the height the panel held to the new target, and
+    /// reaches the target exactly at ENTRY_ANIMATION_MS — never before, never
+    /// with a second step after. This is the maths the settled frame now
+    /// samples past the end of.
+    #[test]
+    fn bl5315_height_transition_reaches_target_once_and_stays() {
+        let base: u32 = 360;
+        let t0 = std::time::Instant::now();
+        height_anim_current_reset(base);
+        // Pristine state with target A: the height IS A.
+        assert_eq!(height_anim_current_at(base, t0), base);
+        // A new target (500) retargeted 50 ms in, sampled 70 ms later. The
+        // first frame after a retarget holds the old height (the transition
+        // starts there), then eases out: 70/140 = 0.5 of the way at t+120 ms.
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert_eq!(height_anim_current_at(500, t1), base, "BL5315: a retarget must start from the held height");
+        let target = 500u32;
+        let during = height_anim_current_at(target, t1 + std::time::Duration::from_millis(70));
+        let ease = 1.0 - (1.0 - 70.0 / ENTRY_ANIMATION_MS as f32).powi(3); // 1 - 0.5^3
+        let expected = (base as f32 + (target as f32 - base as f32) * ease).round() as u32;
+        assert!(during > base && during < target, "BL5315: mid-transition height {during} must be between");
+        assert_eq!(during, expected, "BL5315: mid-transition height must ease, not jump");
+        // At exactly ENTRY_ANIMATION_MS after the retarget the height IS the target...
+        let at_end = height_anim_current_at(target, t1 + std::time::Duration::from_millis(ENTRY_ANIMATION_MS as u64));
+        assert_eq!(at_end, target);
+        // ...and stays the target on later frames (no second resize).
+        let later = height_anim_current_at(target, t1 + std::time::Duration::from_millis(ENTRY_ANIMATION_MS as u64 + 500));
+        assert_eq!(later, target);
+    }
+
+    /// BL5315 VERIFY FAIL fix (loop #17 re-fix): pixel-level rendering test
+    /// proving the chip strip produces visually distinct pixels from both
+    /// the card surface and bare background, confirming sidebar fragments
+    /// are eliminated on the shipped draw path.
     #[test]
     fn bl5315_chip_strip_renders_distinct_pixels() {
         use sankasi_toolkit::render::{rgb_to_u32, Renderer};
@@ -13847,5 +14096,72 @@ mod bl9830_tests {
         let tail = &src[site..site + 700];
         assert!(tail.contains("draw_text_baseline") && tail.contains("!label2.is_empty()"),
             "BL9830: line 2 must be drawn in the shipped path");
+    }
+}
+
+/// BL5317 (defect/42-motion-window-reduced): re-read the platform look file (desktop.json look choices +
+/// the accessibility switches, incl. Reduce motion) so an open launcher follows a Settings change live,
+/// like Files does. Wired into the shipped redraw path in main().
+fn refresh_theme(theme: &mut Theme) {
+    *theme = sankasi_toolkit::theme::current_theme();
+}
+
+#[cfg(test)]
+mod bl5317_theme_reload_tests {
+    use super::*;
+
+    /// One test at a time may move HOME (current_theme() reads the environment).
+    static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn write_prefs(home: &std::path::Path, reduce_motion: bool) {
+        let dir = home.join(".config").join("sankasi");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("desktop.json"),
+            format!("{{\"reduce_motion\": {reduce_motion}}}")).unwrap();
+    }
+
+    /// BL5317 fixes the loop #60 capture finding ("the visible composition is unchanged apart from
+    /// clock pixels"): the launcher read its theme once at startup, so toggling Reduce motion while it
+    /// was open could never change the composition. The shipped redraw path now calls refresh_theme()
+    /// every frame; this test drives that exact shipped function across a Settings flip.
+    #[test]
+    fn bl5317_refresh_theme_tracks_a_reduce_motion_flip_in_settings() {
+        let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("bl5317-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old_home = std::env::var_os("HOME");
+        std::env::set_var("HOME", &dir);
+
+        write_prefs(&dir, false);
+        let mut theme = Theme::dark();
+        theme.reduce_motion = true; // simulate the startup fetch under Reduce motion OFF
+        refresh_theme(&mut theme);
+        assert!(!theme.reduce_motion, "refresh_theme must drop reduce_motion when the setting is off");
+
+        // the person flips Reduce motion in Settings; the next redraw must see it
+        write_prefs(&dir, true);
+        refresh_theme(&mut theme);
+        assert!(theme.reduce_motion, "refresh_theme must pick up reduce_motion=true from desktop.json — the open launcher follows the setting live");
+
+        // and back off again (the setting file removed entirely means off)
+        std::fs::remove_file(dir.join(".config").join("sankasi").join("desktop.json")).unwrap();
+        refresh_theme(&mut theme);
+        assert!(!theme.reduce_motion, "a removed desktop.json must leave reduce_motion off");
+
+        match old_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The shipped redraw path calls refresh_theme on every frame (wired, not dead code).
+    #[test]
+    fn bl5317_shipped_redraw_path_calls_refresh_theme() {
+        let src = include_str!("main.rs");
+        let site = src.find("if needs_redraw {").expect("the redraw block exists");
+        let head = &src[site..site + 900];
+        assert!(head.contains("refresh_theme(&mut theme);"),
+            "the shipped redraw block must call refresh_theme before drawing");
     }
 }

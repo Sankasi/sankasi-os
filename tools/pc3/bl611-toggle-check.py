@@ -4,12 +4,12 @@ import importlib.util
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 
 def verify_switch(image, bounds, scale, on=None):
@@ -95,7 +95,6 @@ def main():
     process = None
     private_config = None
     try:
-        from PIL import Image
         display = load_display_helpers()
         binary = shutil.which("sankasi-settings")
         if not binary:

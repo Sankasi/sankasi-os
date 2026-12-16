@@ -5,9 +5,14 @@ each field is rasterised without filters by librsvg, then blurred with a true
 float Gaussian (FFT) instead of librsvg's box-blur approximation, composited
 source-over in float, and quantised once with static TPDF dither. Result: no ring
 or step artefacts."""
-import re, subprocess, sys, io
+import io
+import re
+import subprocess
+import sys
+
 import numpy as np
 from PIL import Image
+
 SVG, OUT = sys.argv[1], sys.argv[2]
 src = open(SVG).read()
 W, H = 3840, 2160

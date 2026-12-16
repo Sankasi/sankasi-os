@@ -1,11 +1,11 @@
 """Exercise the standalone script against real local processes, never PC3."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'pc3-budget.sh'
 

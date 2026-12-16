@@ -1,12 +1,12 @@
 """Exercise the copied standalone script against a real Linux process."""
-from pathlib import Path
+import os
 import shutil
 import subprocess
-import tempfile
 import sys
-import os
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "pc3-budget.sh"
 

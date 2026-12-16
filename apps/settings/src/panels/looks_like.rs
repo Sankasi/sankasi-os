@@ -25,6 +25,8 @@ struct Block {
 const ROW_PAD: i32 = 12;
 /// Gap between the five expanded cards, px.
 const CARD_GAP: i32 = 10;
+/// BL9889: the secondary notice under a scaled resolution's choice.
+const SCALED_NOTICE: &str = "Using a scaled resolution may affect performance.";
 /// The folded row's miniature, px.
 // BL5295 LATEST loop #9 fix: increased folded mini height from 54 to 72 px so
 // the three text lines (title, workspace, detail) fit within the card without
@@ -39,6 +41,12 @@ const STEP_GAP_NEXT: i32 = 8;
 const STEP_GAP_PREV: i32 = 6;
 /// Horizontal padding inside a text button, px.
 const BUTTON_TEXT_PAD: i32 = 24;
+/// BL9941: the folded card's gutters — 8 px on top, the 12 px side/bottom gutter (ROW_PAD) elsewhere.
+const CARD_TOP_GUTTER: i32 = 8;
+/// BL9941: the gap the text column keeps from the control column it must never paint into, px.
+const TEXT_CONTROLS_GAP: i32 = 12;
+/// BL9941: the ellipsis a too-long text column line ends with.
+const ELLIPSIS: &str = "\u{2026}";
 /// The window of a miniature is drawn at this logical size, so a larger desktop shows a smaller window.
 const MINI_WINDOW: (f32, f32) = (640.0, 400.0);
 
@@ -59,6 +67,8 @@ pub struct DrawnCard {
 }
 
 thread_local! {
+    /// BL9889: the scaled-resolution notice drawn under each monitor's choice, `(monitor, the words)`.
+    static NOTICES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Monitors whose five choices are shown; the others show the selected one with a stepper (BL1806).
     static EXPANDED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The right edge of each monitor's row as drawn (its control column), for layout checks.
@@ -120,7 +130,7 @@ pub fn occurrences(needle: &str) -> usize {
     titles + cards
 }
 
-pub(super) fn begin_frame() {
+pub(crate) fn begin_frame() {
     WORKSPACE.with(|d| d.borrow_mut().clear());
     TITLES.with(|d| d.borrow_mut().clear());
     EDGES.with(|d| d.borrow_mut().clear());
@@ -128,6 +138,7 @@ pub(super) fn begin_frame() {
     CUSTOM.with(|b| b.borrow_mut().clear());
     BLOCKS.with(|b| b.borrow_mut().clear());
     CARD_RECTS.with(|b| b.borrow_mut().clear());
+    NOTICES.with(|b| b.borrow_mut().clear()); // BL9889
 }
 
 /// The rectangles of the Looks like cards as last drawn (tests, layout checks).
@@ -344,6 +355,45 @@ fn chevron_button(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: 
     w
 }
 
+/// BL9941: `text` measured to fit `max_w` logical px: a line wider than its column is cut at the last
+/// whole character that fits before the ellipsis, so the drawn string can never be wider than the column.
+fn fit_text(font: &mut FontCache, text: &str, max_w: i32) -> String {
+    if max_w <= 0 {
+        return String::new();
+    }
+    if font.measure(text).ceil() as i32 <= max_w {
+        return text.to_string();
+    }
+    let ew = font.measure(ELLIPSIS).ceil() as i32;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut cand = out.clone();
+        cand.push(ch);
+        if font.measure(&cand).ceil() as i32 + ew > max_w {
+            break;
+        }
+        out = cand;
+    }
+    if out.is_empty() {
+        String::new()
+    } else {
+        out.push_str(ELLIPSIS);
+        out
+    }
+}
+
+/// BL9941: `text` drawn inside a clipping region: the renderer's rectangular clip (BL9500, which glyphs
+/// honour too) is set to `clip` for the draw and cleared after, so even a line the measurement above let
+/// through cannot paint one pixel outside its column.
+fn draw_text_clipped(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, fg: [u8; 3], clip: (i32, i32, i32, i32)) {
+    if text.is_empty() {
+        return;
+    }
+    buf.set_clip_rect(Some(clip));
+    draw_text(buf, font, x, y, text, fg);
+    buf.set_clip_rect(None);
+}
+
 /// The stepper and Show all buttons: a small rounded button with `text` centred; returns its width.
 fn small_button(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, h: i32, text: &str, min_w: i32, enabled: bool) -> i32 {
     let w = (font.measure(text).ceil() as i32 + BUTTON_TEXT_PAD).max(min_w);
@@ -358,7 +408,7 @@ fn small_button(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
 /// docs/design/scaling-and-splash.md section 1, the words "Looks like" said once in the header (BL1806, BL1808). `heading` names the
 /// monitor when there are several. `native` is the mode the panel runs at, `mm` its physical size when known, `scale` the
 /// compositor's current one.
-pub(super) fn block(
+pub(crate) fn block(
     buf: &mut Renderer,
     theme: &Theme,
     font: &mut FontCache,
@@ -390,28 +440,45 @@ pub(super) fn block(
     let right_edge = if !expanded {
         // ---- folded: one compact row ----
         let (mw, mh) = FOLDED_MINI;
-        h = pad + mh + pad;
+        // BL9941: the card's gutters — 8 px on top, the 12 px side and bottom gutter.
+        h = CARD_TOP_GUTTER + mh + pad;
         // BL5296: skip folded scale-preview row if it would extend past the
         // drawable bottom boundary (footer clearance), preventing truncation.
         if super::drawable_bottom_guard(y + h) {
             return 0;
         }
         draw_card(buf, theme, x, y, w, h as u32);
-        let (mx, my) = (x + pad, y + pad);
+        let (mx, my) = (x + pad, y + CARD_TOP_GUTTER);
         let shown = selected.map(|i| modes[i]);
         if shown.is_some() {
             buf.fill_rounded_rect(mx - 3, my - 3, (mw + 6) as u32, (mh + 6) as u32, 8, theme.accent);
         }
         let mode_for_mini = shown.unwrap_or(modes[2]);
         let miniature_window_w = thumbnail(buf, theme, mx, my, mw, mh, &mode_for_mini);
-        // BL5295: the text column uses three separate lines — title, workspace, and
-        // detail — so the subtitle never crosses the header boundary and resolution
-        // does not repeat across multiple lines. The workspace line shows only the
-        // logical dimensions (not the native resolution), avoiding the awkward
-        // repetition of "W × H" that appeared on both the workspace and value lines.
+        // BL9941: the folded row is laid out in measured regions before anything is
+        // drawn. The control column (previous chevron, next chevron, "All scales" —
+        // each in its own measured button) is measured first and right-aligned inside
+        // the 12 px side gutter; the text column gets everything between the miniature
+        // and the controls, its lines fitted to that width and drawn inside a clipping
+        // region of the same rect. The long workspace line no longer runs under the
+        // buttons: no two parts share a pixel column.
+        let bh = STEP_BUTTON_H;
+        let by = y + (h - bh) / 2;
+        let sw = STEP_BUTTON_W;
+        let all_w = font.measure("All scales").ceil() as i32 + BUTTON_TEXT_PAD;
+        let right_in = x + w as i32 - pad;
+        let toggle_x = right_in - all_w;
+        let next_x = toggle_x - STEP_GAP_NEXT - sw;
+        let prev_x = next_x - STEP_GAP_PREV - sw;
+        // BL5295: the text column uses separate lines — title, workspace — so the
+        // subtitle never crosses the header boundary and resolution does not repeat
+        // across multiple lines. BL9941: the column is the measured rect below.
         let tx = mx + mw + FOLDED_TEXT_GAP;
-        draw_text(buf, font, tx, my + 2, &title, tp);
-// BL5295: the effective workspace size the chosen scale gives, on its own
+        let col_w = (prev_x - TEXT_CONTROLS_GAP - tx).max(0);
+        let clip = (tx, y + CARD_TOP_GUTTER, col_w, mh);
+        let title_fit = fit_text(font, &title, col_w);
+        draw_text_clipped(buf, font, tx, my + 2, &title_fit, tp, clip);
+        // BL5295: the effective workspace size the chosen scale gives, on its own
         // line below the title so it never shares the header row or overflows.
         // The separate value line repeating resolution was removed; workspace is
         // the single place logical dimensions appear in the folded row.
@@ -423,8 +490,16 @@ pub(super) fn block(
             // the effective workspace the chosen scale gives AND the physical panel
             // pixels, so the two are distinguished, not repeated in competing cards.
             let workspace = format!("Workspace {} \u{d7} {} (physical {} \u{d7} {})", ww, wh, native.0, native.1);
-draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
+            let ws_fit = fit_text(font, &workspace, col_w);
+            draw_text_clipped(buf, font, tx, my + 2 + line_h + 2, &ws_fit, muted, clip);
             WORKSPACE.with(|w| w.borrow_mut().push((name.to_string(), workspace)));
+        }
+        // BL9889 (owner/settings-mac-displays): a scaled resolution costs performance — said once, under the choice,
+        // only when what is running is not the panel's own scale (macOS: "Using a scaled resolution may affect performance.").
+        if live && !shown.map(|m| m.default).unwrap_or(false) {
+            let notice_y = my + 2 + 2 * (line_h + 2);
+            draw_text(buf, font, tx, notice_y, SCALED_NOTICE, muted);
+            NOTICES.with(|n| n.borrow_mut().push((name.to_string(), SCALED_NOTICE.to_string())));
         }
         let secondary = match shown {
             // BL5194: use scale_only() so folded secondary never repeats dimensions
@@ -443,18 +518,8 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
         // in the arrangement diagram tiles. The folded row now shows only the
         // title and workspace, eliminating repeated scale descriptions.
         let _ = &secondary; // keep variable alive for expanded-path use below
-        // the stepper (previous, next) and Show all, right-aligned in the control column
-        let bh = STEP_BUTTON_H;
-        let by = y + (h - bh) / 2;
-        let all_w = font.measure("All scales").ceil() as i32 + BUTTON_TEXT_PAD;
-        let mut bx = x + w as i32 - pad - all_w;
-        let sw = STEP_BUTTON_W;
-        let toggle_x = bx;
-        small_button(buf, theme, font, bx, by, bh, "All scales", all_w, true); // BL1901: says what it reveals
-        bx -= STEP_GAP_NEXT + sw;
-        let next_x = bx;
-        bx -= STEP_GAP_PREV + sw;
-        let prev_x = bx;
+        // the stepper (previous, next) and Show all, each in the control column's measured slots
+        small_button(buf, theme, font, toggle_x, by, bh, "All scales", all_w, true); // BL1901: says what it reveals, drawn once
         let (prev, next) = match selected {
             Some(i) => ((i > 0).then(|| modes[i - 1]), (i + 1 < 5).then(|| modes[i + 1])),
             None => (None, None),
@@ -498,7 +563,10 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
         let th = cw * 9 / 16;
         let head_h = line_h + 12;
         let card_h = th + 8 + line_h + 4 + line_h;
-        h = pad + head_h + card_h + pad;
+        // BL9889: the notice line below the cards when the running scale is not the panel's own
+        let scaled = live && !selected.map(|i| modes[i].default).unwrap_or(false);
+        let notice_h = if scaled { line_h + 4 } else { 0 };
+        h = pad + head_h + card_h + notice_h + pad;
         // BL5296: skip the entire expanded scale-preview block if its bottom
         // edge would extend past the drawable bottom boundary (footer clearance).
         // This prevents truncated cards from painting into the footer band.
@@ -508,9 +576,13 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
         draw_card(buf, theme, x, y, w, h as u32);
         // the header says "Looks like" once; Show fewer folds the row back
         // BL5227: header uses text_primary for ≥4.5:1 contrast over frosted card backdrop.
-        draw_text(buf, font, x + pad, y + pad + 6, &title, tp);
+        // BL9941: the button is measured first and the title fitted to the space left of it,
+        // drawn inside a clipping region, so a long monitor name never runs under the button.
         let fewer_w = font.measure("Fewer scales").ceil() as i32 + BUTTON_TEXT_PAD;
         let fx = x + w as i32 - pad - fewer_w;
+        let hdr_w = (fx - TEXT_CONTROLS_GAP - (x + pad)).max(0);
+        let title_fit = fit_text(font, &title, hdr_w);
+        draw_text_clipped(buf, font, x + pad, y + pad + 6, &title_fit, tp, (x + pad, y + pad, hdr_w, head_h));
         small_button(buf, theme, font, fx, y + pad, 28, "Fewer scales", fewer_w, true);
         hits::add(fx, y + pad, fewer_w as u32, 28, Act::LooksLikeToggle(name.to_string()));
         let cy = y + pad + head_h;
@@ -555,6 +627,11 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
             }
             hits::add(cx, cy, cw as u32, card_h as u32, Act::LooksLike(name.to_string(), m.width, m.height));
             CARD_RECTS.with(|r| r.borrow_mut().push((cx, cy, cw as u32, card_h as u32)));
+        }
+        // BL9889: the scaled-resolution notice, under the five cards
+        if scaled {
+            draw_text(buf, font, x + pad, cy + card_h + 4 - line_h, SCALED_NOTICE, muted);
+            NOTICES.with(|n| n.borrow_mut().push((name.to_string(), SCALED_NOTICE.to_string())));
         }
         // BL5295: a custom scale label sits below the header row, not at the same
         // y-position as the title (y + pad + 6), so it never crosses the header
@@ -620,6 +697,12 @@ pub(crate) fn assert_paints_scale(frame: &Renderer, theme: &Theme, name: &str, p
 #[cfg(test)]
 #[path = "bl2094_tests.rs"]
 mod bl2094_tests;
+
+/// BL9889 test support: the scaled-resolution notice monitor `name`'s row showed this frame, if it ran scaled.
+#[cfg(test)]
+pub(crate) fn scaled_notice(name: &str) -> Option<String> {
+    NOTICES.with(|n| n.borrow().iter().find(|(m, _)| m == name).map(|(_, t)| t.clone()))
+}
 
 /// BL4962 test support: the effective workspace size monitor `name`'s folded row stated this frame.
 #[cfg(test)]

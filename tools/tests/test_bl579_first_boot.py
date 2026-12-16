@@ -1,7 +1,7 @@
 """The second-boot judge must reject a relaunch even if Welcome immediately self-exits."""
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 PATH = Path(__file__).resolve().parents[1] / 'vm/check_bl579_first_boot.py'
 spec = importlib.util.spec_from_file_location('bl579_vm', PATH)

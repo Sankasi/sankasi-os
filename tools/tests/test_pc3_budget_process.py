@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Exercise a standalone copy against real Linux RSS and CPU counters. No PC3 access."""
-import os
 import json
-import signal
-import time
-from pathlib import Path
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'pc3-budget.sh'
 

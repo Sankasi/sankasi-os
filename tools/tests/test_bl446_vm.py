@@ -1,8 +1,8 @@
 """BL446's QEMU verdict must require the exact disk review, not a generic label."""
 import importlib.util
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 VM_TOOLS = Path(__file__).resolve().parents[1] / "vm"
 sys.path.insert(0, str(VM_TOOLS))

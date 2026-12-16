@@ -7,13 +7,13 @@ private two-file fixture, and restore persisted app state after closing it.
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 from PIL import Image
 

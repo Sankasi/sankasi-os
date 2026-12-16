@@ -114,7 +114,7 @@ fn bl5292_all_strip_buttons_visible_at_typical_width() {
 // The tests below verify actual rendered output, addressing the VERIFY FAIL:
 // "tests do not verify rendered accent depth or header/body integration."
 
-use sankasi_toolkit::render::{Renderer, rgb_to_u32};
+use sankasi_toolkit::render::{rgb_to_u32, Renderer};
 use sankasi_ui::theme::Theme;
 
 /// Pixel accessor for test buffers.

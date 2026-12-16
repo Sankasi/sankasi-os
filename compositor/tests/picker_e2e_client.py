@@ -6,11 +6,11 @@ import os
 import sys
 import tempfile
 
+from runtime.host import Host
+from runtime.testkit import pack_app
 from sankasi_agent import localsock
 from sankasi_agent.policy import Policy
 from sankasi_agent.tools import Agent
-from runtime.host import Host
-from runtime.testkit import pack_app
 
 from runtime import sockhost
 

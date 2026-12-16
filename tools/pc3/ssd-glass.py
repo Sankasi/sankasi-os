@@ -7,12 +7,12 @@ its input lock. Configuration and private wallpapers are restored on every exit.
 import json
 import math
 import os
-from pathlib import Path
 import signal
 import socket
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 

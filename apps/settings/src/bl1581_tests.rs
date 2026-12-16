@@ -150,3 +150,60 @@ fn bl1581_sidebar_hit_test_never_produces_toggle_action() {
         "BL1581: clicks outside sidebar must not hit any row"
     );
 }
+/// BL5302 (defect/26-settings-power, loop #73): a row's label never grows
+/// under its right-aligned state summary. The fit helper reserves the
+/// summary's width plus an 8 px gap; the rendered Bluetooth row shows the
+/// label and "Off" as separate, non-overlapping ink runs.
+#[test]
+fn bl5302_loop73_sidebar_label_never_overlaps_summary() {
+    // pure helper: with a summary the label stops 8 px before it
+    let w = 240; let tx = 48;
+    assert_eq!(sidebar_label_fit(w, tx, 0), w - 12 - tx);
+    assert_eq!(sidebar_label_fit(w, tx, 24), w - 12 - 24 - 8 - tx);
+    // a summary wider than the row leaves zero label space, never negative
+    assert_eq!(sidebar_label_fit(w, tx, 400), 0);
+
+    // rendered: the Bluetooth row's label and its status word occupy
+    // separate bands. The old full-width fit let the label run into the
+    // right-aligned summary; now the label stops 8 px before it. (The band
+    // scan stops at x=212 — the sidebar's scroll gutter lives further right.)
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let buf = render_sidebar(&theme);
+    let (_, h) = buf.size();
+    let bg = theme.bg;
+    let labels = SettingsState::new().panel_labels();
+    let bt = labels.iter().position(|l| l.eq_ignore_ascii_case("Bluetooth")).expect("Bluetooth row exists");
+    let row_y = layout::sidebar_top() + (bt as i32 * 36);
+    if row_y + 36 > h as i32 { return; } // row scrolled out of the viewport: nothing to measure
+    let tx = 20 + 20 + 8; // icon_x 20 + icon slot 20 + 8 px gap (draw_sidebar_layer)
+    let summary_w = font.measure("Off").max(font.measure("On")) as i32;
+    let summary_left = 240 - 12 - summary_w;
+    let label_band = sidebar_label_fit(240, tx, summary_w);
+    // the label band never reaches the summary
+    assert!(tx + label_band + 8 <= summary_left,
+        "BL5302 loop #73: the label band ({} px from x={tx}) must stop 8 px before the summary at {summary_left}", label_band);
+    // the rendered label ink stays inside its band, and the status word
+    // renders once inside its own band right of it
+    let (l_first, l_last) = ink_runs_x(&buf, row_y + 6, row_y + 30, tx as u32, (tx + label_band) as u32, bg);
+    let (s_first, _s_last) = ink_runs_x(&buf, row_y + 6, row_y + 30, summary_left as u32, summary_left as u32 + summary_w as u32 + 12, bg);
+    if l_first < l_last {
+        assert!(l_last < summary_left as u32,
+            "BL5302 loop #73: the Bluetooth label (last x {l_last}) must not run into the summary at {summary_left}");
+    }
+    assert!(s_first < summary_left as u32 + summary_w as u32 + 12,
+        "BL5302 loop #73: the Bluetooth status renders once, right-aligned (first x {s_first})");
+}
+
+/// Horizontal extent of ink runs in a band: returns (first_x, last_x) of any
+/// non-background pixel.
+fn ink_runs_x(buf: &Renderer, y_start: i32, y_end: i32, x_start: u32, x_end: u32, bg: [u8; 3]) -> (u32, u32) {
+    let (_, h) = buf.size();
+    let mut first = u32::MAX; let mut last = 0;
+    for y in y_start.max(0) as u32..(y_end.min(h as i32)) as u32 {
+        for x in x_start..x_end {
+            if rgb_at(buf, x, y) != bg { first = first.min(x); last = last.max(x); }
+        }
+    }
+    (first, last)
+}

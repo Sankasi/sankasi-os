@@ -21,6 +21,8 @@ pub const SUB_MAX: f32 = 320.0;
 pub const SEP_H: f32 = 9.0;
 /// Inside a submenu panel: 4 px above the first row and under the last.
 pub const SUB_PAD: f32 = 4.0;
+/// A submenu panel ends above this (popup-local): the popup stays on a 720 px screen.
+pub const SUB_BOTTOM: f32 = 660.0;
 /// Typing within this long of the last letter adds to the prefix.
 pub const TYPE_RESET_MS: u128 = 800;
 
@@ -103,7 +105,7 @@ pub fn layout(model: Option<&Model>, has_actions: bool) -> Layout {
     let groups: Vec<Row> = (0..groups_n).map(|i| Row { top: first + i as f32 * PITCH, h: ROW_H }).collect();
     let after_groups = first + groups_n as f32 * PITCH;
     let (sep_y, block_first) = if groups_n > 0 { (Some(after_groups + 4.0), after_groups + SEP_H) } else { (None, first) };
-    let n_block = if has_actions { 3 } else { 2 };
+    let n_block = crate::popover_data::app_menu_items(has_actions).len();
     let block: Vec<Row> = (0..n_block).map(|i| Row { top: block_first + i as f32 * PITCH, h: ROW_H }).collect();
     let top_h = block.last().map(|r| r.top + r.h).unwrap_or(first) + PAD;
     let sub_x = W + GAP;
@@ -113,7 +115,9 @@ pub fn layout(model: Option<&Model>, has_actions: bool) -> Layout {
     if let Some(m) = model {
         for (gi, g) in m.groups.iter().enumerate() {
             sub_w = sub_w.max(sub_width(g));
-            let ptop = groups[gi].top - SUB_PAD;
+            // BL9871: level with its group, or as far up as it must be to end on the panel area (a menu of 15 items low in the list)
+            let inner: f32 = g.items.iter().map(|i| if i.separator { SEP_H } else { ROW_H }).sum();
+            let ptop = (groups[gi].top - SUB_PAD).min((SUB_BOTTOM - inner - 2.0 * SUB_PAD).max(0.0));
             let mut y = ptop + SUB_PAD;
             let rows: Vec<SubRow> = g
                 .items
@@ -129,6 +133,12 @@ pub fn layout(model: Option<&Model>, has_actions: bool) -> Layout {
             height = height.max(ptop + ph + PAD);
             subs.push((ptop, ph, rows));
         }
+    }
+    // BL9871: an app's own menu changes while it is open (a submenu, another page, an update from the app); the surface cannot, so it
+    // has room for any page from the start
+    if model.is_some_and(|m| m.groups.iter().any(|g| g.items.iter().any(|i| crate::appmenu_registrar::row(&i.command).is_some()))) {
+        sub_w = SUB_MAX;
+        height = height.max(SUB_BOTTOM + PAD);
     }
     let width = if groups_n > 0 { sub_x + sub_w } else { W };
     Layout { groups, sep_y, block, top_h, sub_x, sub_w, subs, width, height: if groups_n > 0 { height } else { 300.0f32.max(top_h) } }
@@ -242,8 +252,9 @@ use crate::state::State;
 
 impl State {
     /// The focused app's model (re-read when the app or the file changed).
-    /// BL9805: the app menu's submenus: the focused app's menus (its own model with Edit, Window and Help added, or the
-    /// standard File, Edit, View, Window, Help for an app that publishes none: `menu_bar::compose`). None with no app.
+    /// BL9805: the app menu's submenus: the focused app's menus (its own model with Edit, Window and Help added, or —
+    /// BL9871 item 5 — only the app-name menu, About/Hide/Quit, for an app that exports none: `menu_bar::compose`).
+    /// None with no app.
     pub fn app_menu_model(&self) -> Option<Model> {
         Some(self.menu_bar_model()).filter(|m| !m.groups.is_empty())
     }
@@ -274,6 +285,8 @@ impl State {
         if let Some(m) = self.app_menu_model() {
             if let Some(group) = m.groups.get(g) {
                 self.app_menu_sub = Some(g);
+                self.app_menu_at = None;
+                self.app_menu_tell_opened(g);
                 self.app_menu_sub_sel = first_item(group);
                 self.popup_selected = g as i32;
                 self.popup_dirty = true;
@@ -331,7 +344,68 @@ impl State {
             self.menu_bar_run(command);
             return;
         }
+        // BL9871: a row of the app's own menu: a page of it opens here, an item goes back to the app as `Event(clicked, id)`
+        use crate::appmenu_registrar::{Row, Step};
+        match crate::appmenu_registrar::row(command) {
+            Some(Row::Click(id)) => {
+                let sent = self.dbus_menu_entry().is_some_and(|(w, _)| self.app_menu_reg.click(w, id));
+                crate::debug::log(format!("dbusmenu event {id} for {}: {}", self.focused_app_id, if sent { "sent" } else { "dropped" }));
+                self.close_popup();
+                return;
+            }
+            Some(Row::Go(menu, step)) => {
+                let at = self.app_menu_at.get_or_insert_with(|| (menu, Vec::new()));
+                at.1.push(step);
+                if let (Step::Into(id), Some((w, _))) = (step, self.dbus_menu_entry()) {
+                    self.app_menu_reg.opened(w, id);
+                }
+                self.app_menu_page_changed();
+                return;
+            }
+            Some(Row::Back) => {
+                self.app_menu_back();
+                return;
+            }
+            None => {}
+        }
         self.app_menu_dispatch(command);
+    }
+
+    /// The app is told that its menu `g` opened, so it can bring it up to date.
+    fn app_menu_tell_opened(&self, g: usize) {
+        let Some((w, entries)) = self.dbus_menu_entry() else { return };
+        let Some(title) = self.app_menu_model().and_then(|m| m.groups.get(g).map(|g| g.title.clone())) else { return };
+        if let Some(e) = entries.iter().find(|e| e.label == title && e.submenu) {
+            self.app_menu_reg.opened(w, e.id);
+        }
+    }
+
+    /// One page back in the app's own menu; false on its first page.
+    fn app_menu_back(&mut self) -> bool {
+        let Some((_, steps)) = self.app_menu_at.as_mut() else { return false };
+        steps.pop();
+        if steps.is_empty() {
+            self.app_menu_at = None;
+        }
+        self.app_menu_page_changed();
+        true
+    }
+
+    fn app_menu_page_changed(&mut self) {
+        let first = self.app_menu_model().and_then(|m| m.groups.get(self.app_menu_sub?).map(first_item));
+        self.app_menu_sub_sel = first.unwrap_or(0);
+        self.popup_dirty = true;
+    }
+
+    /// The registrar read an app's menu again, or another window took the focus: the open menu shows it.
+    pub fn poll_app_menu(&mut self) {
+        let v = self.app_menu_reg.version();
+        if v != self.app_menu_seen {
+            self.app_menu_seen = v;
+            if self.popup_kind() == Some(crate::popup::PopupKind::AppMenu) {
+                self.popup_dirty = true;
+            }
+        }
     }
 
     /// Send an app's own command to the app, and close the menu.
@@ -361,7 +435,9 @@ impl State {
                 match key {
                     // Left and Escape close one level
                     105 | 1 => {
-                        self.app_menu_sub = None;
+                        if !self.app_menu_back() {
+                            self.app_menu_sub = None;
+                        }
                         self.popup_dirty = true;
                     }
                     103 => self.app_menu_sub_sel = step_item(group, self.app_menu_sub_sel, -1),
@@ -372,7 +448,13 @@ impl State {
                         self.app_menu_activate_sub(g, i);
                         return true;
                     }
-                    106 => {}
+                    // BL9871: Right opens the submenu under the selection
+                    106 => {
+                        let cmd = command_for(&model, g, self.app_menu_sub_sel.max(0) as usize).map(String::from);
+                        if let Some(c) = cmd.filter(|c| matches!(crate::appmenu_registrar::row(c), Some(crate::appmenu_registrar::Row::Go(..)))) {
+                            self.app_menu_run(&c);
+                        }
+                    }
                     _ => {
                         if let Some(c) = crate::state::launcher_key_char_shift(key, self.shift_down) {
                             let labels: Vec<Option<&str>> = group.items.iter().map(|i| (!i.separator).then_some(i.label.as_str())).collect();
@@ -412,7 +494,7 @@ impl State {
                         let Some(c) = crate::state::launcher_key_char_shift(k, self.shift_down) else { return false };
                         self.popup_kbd = true;
                         let mut labels: Vec<Option<&str>> = model.groups.iter().map(|g| Some(g.title.as_str())).collect();
-                        let block: &[&str] = if self.focused_app_has_actions { &["New Window", "About", "Quit"] } else { &["About", "Quit"] };
+                        let block = crate::popover_data::app_menu_items(self.focused_app_has_actions);
                         labels.extend(block.iter().map(|s| Some(*s)));
                         let typed = self.app_menu_typed_add(c);
                         if let Some(i) = find_prefix(&labels, &typed, self.popup_selected) {
@@ -442,7 +524,7 @@ pub fn a11y_rows(state: &State) -> Vec<(String, (f32, f32, f32, f32))> {
     let Some(m) = state.app_menu_model() else { return Vec::new() };
     let l = layout(Some(&m), state.focused_app_has_actions);
     let mut v: Vec<(String, (f32, f32, f32, f32))> = m.groups.iter().zip(l.groups.iter()).map(|(g, r)| (format!("{}, submenu", g.title), (PAD, r.top, W - PAD * 2.0, r.h))).collect();
-    let block: &[&str] = if state.focused_app_has_actions { &["New Window", "About", "Quit"] } else { &["About", "Quit"] };
+    let block = crate::popover_data::app_menu_items(state.focused_app_has_actions);
     v.extend(block.iter().zip(l.block.iter()).map(|(n, r)| (n.to_string(), (PAD, r.top, W - PAD * 2.0, r.h))));
     if let Some(g) = state.app_menu_sub {
         if let (Some(group), Some((_, _, rows))) = (m.groups.get(g), l.subs.get(g)) {

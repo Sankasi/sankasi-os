@@ -69,3 +69,11 @@ now takes every active focus, clears pending frame delivery and uses the new
 cancellation sequence. The live keyboard/pointer/touch test requires exactly one
 cancel for a framed parent contact, and positive input delivery after unsetting
 modal. Its pre-fix run received zero cancels. Existing touch tests are unchanged.
+
+BL9940 adds `X11Surface::client_pid`, the process the X server's X-Resource
+extension names for a window's connection (the `x11rb/res` feature), and
+`X11Surface::kill_client`. Force Quit uses them: `X11Surface::pid` repeats the
+_NET_WM_PID the app wrote, which for a sandboxed app is a number in its own PID
+namespace and may be another process here.
+
+Regression: compositor/tests/bl9940_force_quit.rs.

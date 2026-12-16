@@ -30,7 +30,7 @@ panes = ["users"]
 
 [[section]]
 name = "Personalisation"
-panes = ["wallpaper", "keyboard", "appearance", "fonts", "mouse-touchpad"]
+panes = ["wallpaper", "desktop-dock", "keyboard", "appearance", "fonts", "mouse-touchpad"]
 
 [[section]]
 name = "Privacy"

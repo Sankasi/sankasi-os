@@ -18,7 +18,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import pc3_px  # noqa: E402
+import pc3_px
 
 POINTS = {"click": 1, "double-click": 1, "right-click": 1, "move": 1, "modclick": 1, "drag": 2}  # number of x,y pairs to convert
 

@@ -1,11 +1,11 @@
 """Drive the installed observer over an actual read-only Unix socket."""
 import json
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 OBSERVER = Path(__file__).resolve().parents[1] / 'pc3' / 'tb6-title-observe.py'
 
@@ -34,7 +34,7 @@ class TitleObserverTests(unittest.TestCase):
                 while not stop.is_set():
                     try:
                         connection, _ = listener.accept()
-                    except socket.timeout:
+                    except TimeoutError:
                         continue
                     with connection:
                         payload = json.dumps(reports[min(count, len(reports)-1)], ensure_ascii=False).encode()

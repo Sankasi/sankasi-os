@@ -5,7 +5,6 @@
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -16,7 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def pad(mode):
-    from evdev import UInput, AbsInfo, ecodes as e
+    from evdev import AbsInfo, UInput
+    from evdev import ecodes as e
     caps = {
         e.EV_KEY: [e.BTN_LEFT, e.BTN_TOUCH, e.BTN_TOOL_FINGER, e.BTN_TOOL_DOUBLETAP],
         e.EV_ABS: [

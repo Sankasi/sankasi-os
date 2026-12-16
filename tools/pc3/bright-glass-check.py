@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """BL1220: bright-to-bright transmission, blur and sharp ink in the live bar."""
+import hashlib
 import importlib.util
 import json
-import signal
-import hashlib
-import tempfile
 import os
-from pathlib import Path
+import signal
 import socket
 import statistics
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 
 def inspect_report():

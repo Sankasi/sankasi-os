@@ -19,10 +19,10 @@ fn bl9211_label_baseline_is_10px_above_tile_bottom() {
     );
 }
 
-/// BL9211: CIRCLE_H remains 84 px (unchanged from BL9072).
+/// BL9936: the square tile is one cell of the panel's 4-column grid (it was an 84 px row of its own).
 #[test]
-fn bl9211_circle_h_is_84() {
-    assert_eq!(cc::CIRCLE_H, 84.0, "BL9211: CIRCLE_H must remain 84 px");
+fn bl9936_the_square_tile_is_one_grid_cell() {
+    assert_eq!(cc::CIRCLE_H, cc::CELL);
 }
 
 /// BL9211: draw_cc_circle_tile uses 11.0 font height (not 12.0) and resolves
@@ -43,7 +43,7 @@ fn bl9211_draw_cc_circle_tile_uses_11px_and_secondary_token() {
     let fn_body = &after[..fn_end];
     // BL9211: font height must be 11.0 (was 12.0)
     assert!(
-        fn_body.contains(", 11.0, title,"),
+        fn_body.contains("Metrics::new(11.0, 14.0)"),
         "BL9211: draw_cc_circle_tile must use 11.0 px font height"
     );
     // BL9211: label colour must resolve text_secondary_on_glass token
@@ -71,7 +71,7 @@ fn bl9211_circle_label_top_derived_from_circle_h() {
 }
 
 /// BL9211: no clipping at 2× scale factor — the label box (11 px) plus bottom
-/// padding (10 px) fits within CIRCLE_H (84 px) with margin.
+/// padding (10 px) fits within CIRCLE_H with margin.
 #[test]
 fn bl9211_no_clipping_at_any_scale_factor() {
     // At any scale factor, the logical layout is the same: the label occupies

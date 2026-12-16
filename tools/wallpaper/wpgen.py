@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Original Sankasi wallpapers: layered translucent flowing waves (Liquid Glass style).
 Usage: wpgen.py <palette> <out.png> [W H]"""
-import sys, numpy as np
+import sys
+
+import numpy as np
 from PIL import Image, ImageFilter
 
 PALETTES = {

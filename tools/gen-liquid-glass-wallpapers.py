@@ -8,7 +8,6 @@ wallpaper-contrast.py (WCAG >= 4.5 both themes). CC0 1.0 with the repository.
 
 Usage: python3 tools/gen-liquid-glass-wallpapers.py [out_dir]   (needs Pillow)
 """
-import math
 import os
 import random
 import sys

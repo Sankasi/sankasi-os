@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """BL927 / BL926: the real Alt+Tab switcher on PC3 for comparison with the test render. Files and Terminal are started, Alt is held, Tab
 tapped twice and the screen grabbed while the switcher is up, then Alt released. Outputs PASS MO-SWITCHER <screenshot> or FAIL/NOT-RUN."""
-import os, sys, time
+import os
+import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import wn_frame_lib as W  # noqa: E402
+import wn_frame_lib as W
 
 
 def main():

@@ -17,26 +17,15 @@ fn app(id: &str, name: &str, terminal: bool) -> DiscoveredApp {
     }
 }
 
-/// BL5088 (supersedes BL4925's icon-corner anchor): the badge sits in the tile's FIXED TOP-RIGHT
-/// SLOT, outside the icon artwork — its right edge 2 px inside the tile's right edge and its top
-/// edge 2 px below the tile's top, so it never overlaps the drawing it counts at any tile height.
+/// BL9937 (supersedes BL5088's tile-corner slot): the badge is centred on the top-right corner of the icon's artwork, inside the tile.
 #[test]
-fn bl5088_badge_anchors_to_the_tile_top_right_slot_outside_the_artwork() {
-    let tile_w = lg::TILE_W;
-    let (bx, by) = lg::count_badge_center(0.0, 0.0, tile_w);
-    assert!(((bx + lg::BADGE_D / 2.0) - (tile_w - lg::BADGE_INSET)).abs() < 0.01,
-        "badge right edge {} is 2 px inside the tile's right edge {}", bx + lg::BADGE_D / 2.0, tile_w);
-    assert!(((by - lg::BADGE_D / 2.0) - lg::BADGE_INSET).abs() < 0.01,
-        "badge top edge {} is 2 px below the tile's top", by - lg::BADGE_D / 2.0);
-    // the icon artwork (32 px, centred at ICON_TOP) is never under the badge: the two rectangles
-    // do not overlap in 2D (the badge may touch the icon's right edge at most)
-    let ix = (tile_w - lg::ICON_PX) / 2.0;
-    let iy = lg::ICON_TOP;
-    let (badge_l, badge_r, badge_t, badge_b) = (bx - lg::BADGE_D / 2.0, bx + lg::BADGE_D / 2.0, by - lg::BADGE_D / 2.0, by + lg::BADGE_D / 2.0);
-    let (icon_r, icon_b) = (ix + lg::ICON_PX, iy + lg::ICON_PX);
-    let clear = badge_l >= icon_r - 0.01 || badge_t >= icon_b - 0.01 || badge_r <= ix + 0.01 || badge_b <= iy - 0.01;
-    assert!(clear,
-        "the badge ({badge_l},{badge_t})-({badge_r},{badge_b}) never overlaps the icon ({ix},{iy})-({icon_r},{icon_b})");
+fn bl9937_badge_sits_on_the_icon_corner() {
+    for tile_w in [lg::TILE_W, 70.0, 80.0] {
+        let (bx, by) = lg::count_badge_center(0.0, 0.0, tile_w);
+        let corner = ((tile_w + lg::ICON_PX) / 2.0 - lg::ICON_SAFE, lg::ICON_TOP + lg::ICON_SAFE);
+        assert_eq!((bx, by), corner);
+        assert!(bx + lg::BADGE_D / 2.0 <= tile_w && by - lg::BADGE_D / 2.0 >= 0.0, "the badge stays in its tile ({tile_w})");
+    }
 }
 
 /// BL4925: with the Terminal group tile in the grid, no terminal emulator (by any of its ids —

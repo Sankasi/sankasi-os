@@ -508,13 +508,13 @@ fn bl5319_status_popover_has_glass_chrome_with_liquid_edge() {
          visible glass treatment for assessment",
         glass_ratio * 100.0);
 
-    // Verify rim highlight: sample top edge pixels for brightness above
-    // mid-grey, proving the liquid edge rim light is rendered.
+    // Verify the edge: the 1 px ring just inside the top edge is brighter than the body under it. (BL9936: it counted bright
+    // pixels 5 px down, which were the backdrop's, seen through a thin tint.)
     let mut rim_pixels = 0u32;
-    for x in 30..(pw - 30) {
-        let idx = 5usize * stride + x as usize * 4;
-        let lum = data[idx] as u32 + data[idx + 1] as u32 + data[idx + 2] as u32;
-        if lum > 400 {
+    let lum = |x: usize, y: usize| { let i = y * stride + x * 4; data[i] as u32 + data[i + 1] as u32 + data[i + 2] as u32 };
+    let (ring, body) = ((1.5 * scale) as usize, (5.0 * scale) as usize);
+    for x in 30..(pw as usize - 30) {
+        if lum(x, ring) > lum(x, body) + 15 {
             rim_pixels += 1;
         }
     }

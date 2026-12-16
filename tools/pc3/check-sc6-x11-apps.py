@@ -33,6 +33,7 @@ SOCK = f"{RT}/sankasi/compositor.sock"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import pc3_px  # BL4275: logical px (inspect, bar layout), device units (sk-click) and screenshot px (grim, xdotool) are told apart here
+
 CLICK = os.path.join(SCRIPT_DIR, "sk-click.py")
 SK_PRESS = "/usr/local/bin/sk-press"
 SHOTS = os.path.expanduser("~/Pictures/Screenshots")

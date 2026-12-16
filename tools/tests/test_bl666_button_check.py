@@ -1,7 +1,7 @@
 import importlib.util
 import math
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('button_check', Path(__file__).resolve().parents[1] / 'pc3/bl666-button-check.py')
 check = importlib.util.module_from_spec(spec)

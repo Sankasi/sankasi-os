@@ -1,26 +1,45 @@
-//! On-screen displays drawn by the compositor itself (volume, brightness, workspace): one glass pill, one placement, one
-//! timing. Values come from design/tokens.json (radius pill, tint alpha 0.88 of the chrome glass, e3 shadow) and the motion
-//! registry (`overlay.level` fade, see `state::osd_opacity`).
+//! On-screen displays drawn by the compositor itself: the level display (volume, brightness), the HUD pill and the workspace
+//! pill. Values come from design/tokens.json (`material.hud`, e3 shadow) and the motion registry (`overlay.level` fade, see
+//! `state::osd_opacity`).
 //!
-//! The pill is 240 x 44 logical px, centred 56 px below the top of the output: [icon 20] [level bar] [label]. The icon is
-//! a vector glyph (speaker with waves, sun), the bar is a 6 px pill track with an accent fill, the label is the
-//! percentage. Every edge is anti-aliased with a signed-distance coverage, so it is crisp at any output scale.
+//! BL9946: the level display is a 256 x 48 logical px capsule where the HUD pill is, centred 64 px above the bottom of the
+//! output: [icon 20] [16 segments]. Every edge is anti-aliased with a signed-distance coverage, so it is crisp at any scale.
 
 use super::{blend_px, draw_aa_text, hex3, inter_font_weight};
 use crate::state::CompositorState;
 use sankasi_toolkit::speaker::{self, Speaker};
 
-/// Logical px: pill size, offset below the output top, inner padding, icon box, gap, label width, bar height.
-pub const PILL_W: u32 = 240;
-pub const PILL_H: u32 = 44;
-pub const PILL_TOP: u32 = 56;
+/// Logical px: the level capsule's size, its inner padding, icon box, the gap after it and its segments.
+pub const PILL_W: u32 = 256;
+pub const PILL_H: u32 = HUD_H;
 const PAD: u32 = 16;
 const ICON: u32 = 20;
 const GAP: u32 = 12;
-const LABEL_W: u32 = 40;
-const BAR_H: u32 = 6;
-/// BL2256: Glass tint alpha of the HUD material (depth-text-glass.md §4.1): the pill lets ~22 % of the desktop through.
-pub const TINT_ALPHA: f32 = 0.78;
+pub const SEGMENTS: u32 = 16;
+const SEG_W: u32 = 9;
+const SEG_GAP: u32 = 3;
+const SEG_H: u32 = 8;
+/// Logical px: the workspace text pill's height and its offset below the output's top.
+pub const TEXT_PILL_H: u32 = 44;
+pub const PILL_TOP: u32 = 56;
+/// The body of every on-screen display (owner, 15 Dec 2026: no glass on menus, popovers and displays, solid Light or Dark): neutral
+/// and opaque, the menus' greys, with a 1 px neutral line inside its edge.
+pub const BODY_DARK: [u8; 3] = [0x2A, 0x2A, 0x2C];
+pub const BODY_LIGHT: [u8; 3] = [0xF6, 0xF6, 0xF6];
+
+/// The body under the theme's text colour: the dark one under light text, so the text always reads.
+pub fn body(state: &CompositorState) -> [u8; 3] {
+    let ink = hex3(&state.active_theme.colours.on_surface);
+    if ink.iter().map(|v| *v as u32).sum::<u32>() > 384 { BODY_DARK } else { BODY_LIGHT }
+}
+
+/// Fill the display's solid body at `r` (device px, corner radius `rad`); `alpha` is its fade.
+#[allow(clippy::too_many_arguments)]
+fn draw_body(px: &mut [u8], w: u32, h: u32, scale: f32, state: &CompositorState, r: (f32, f32, f32, f32), rad: f32, alpha: f32) {
+    let fill = body(state);
+    fill_rr(px, w, h, r, rad, fill, alpha);
+    stroke_rr(px, w, h, r, rad, scale, if fill == BODY_DARK { [255; 3] } else { [0; 3] }, alpha * 0x14 as f32 / 255.0);
+}
 
 /// Which glyph leads the pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,19 +47,17 @@ pub enum Glyph {
     /// BL9917: the system's one speaker, as in the bar.
     Speaker(Speaker),
     Sun,
+    Keyboard,
 }
 
-/// The pill rectangle in device px (x, y, w, h) for an output of `w` device px.
-pub fn pill_rect(w: u32, scale: u32) -> (u32, u32, u32, u32) {
-    let (pw, ph) = (PILL_W * scale, PILL_H * scale);
-    (w.saturating_sub(pw) / 2, PILL_TOP * scale, pw, ph)
+/// The level capsule's rectangle in device px (x, y, w, h) on an output of `w` x `h` device px.
+pub fn pill_rect(w: u32, h: u32, scale: u32) -> (u32, u32, u32, u32) {
+    hud_rect(w, h, scale, PILL_W)
 }
 
-/// Rect (x, y, w, h) of the level track inside a pill at `(px, py)`, device px.
-pub fn track_rect(px: u32, py: u32, scale: u32) -> (u32, u32, u32, u32) {
-    let x = px + (PAD + ICON + GAP) * scale;
-    let w = (PILL_W - 2 * PAD - ICON - 2 * GAP - LABEL_W) * scale;
-    (x, py + (PILL_H - BAR_H) * scale / 2, w, BAR_H * scale)
+/// Rect (x, y, w, h) of segment `i` of a capsule at `(px, py)`, device px.
+pub fn segment_rect(px: u32, py: u32, i: u32, scale: u32) -> (u32, u32, u32, u32) {
+    (px + (PAD + ICON + GAP + i * (SEG_W + SEG_GAP)) * scale, py + (PILL_H - SEG_H) * scale / 2, SEG_W * scale, SEG_H * scale)
 }
 
 /// Coverage 0..1 of a rounded rectangle at pixel centre (`x`, `y`): signed distance, one pixel wide edge.
@@ -123,8 +140,13 @@ fn draw_speaker(px: &mut [u8], w: u32, h: u32, scale: u32, x: u32, y: u32, s: Sp
 
 /// Draw the glyph in its 20 x 20 box at device (`x`, `y`), 4 x 4 supersampled.
 fn draw_glyph(px: &mut [u8], w: u32, h: u32, scale: u32, x: u32, y: u32, g: Glyph, c: [u8; 3], alpha: f32) {
-    if let Glyph::Speaker(s) = g {
-        return draw_speaker(px, w, h, scale, x, y, s, c, alpha);
+    match g {
+        Glyph::Speaker(s) => return draw_speaker(px, w, h, scale, x, y, s, c, alpha),
+        Glyph::Keyboard => {
+            let half = (ICON * scale) as f32 / 2.0;
+            return draw_vector_icon(px, w, h, "keyboard", x as f32 + half, y as f32 + half, 18.0 * scale as f32, c, alpha);
+        }
+        Glyph::Sun => {}
     }
     let s = (ICON * scale) as f32;
     let k = 4;
@@ -147,55 +169,59 @@ fn draw_glyph(px: &mut [u8], w: u32, h: u32, scale: u32, x: u32, y: u32, g: Glyp
     }
 }
 
-/// Paint the glass pill shell (shadow, tint, 1 px border) at `r`; returns the foreground colour.
+/// Paint the pill shell (shadow, solid body) at `r`; returns the foreground colour.
 fn draw_pill_shell(px: &mut [u8], w: u32, h: u32, scale: u32, r: (u32, u32, u32, u32), state: &CompositorState, alpha: f32) -> [u8; 3] {
     draw_card_shell(px, w, h, scale, r, state, alpha, r.3 as f32 / 2.0)
 }
 
-/// The glass shell with its own corner radius (a pill is half its height).
+/// The shell with its own corner radius (a pill is half its height).
 #[allow(clippy::too_many_arguments)]
 fn draw_card_shell(px: &mut [u8], w: u32, h: u32, scale: u32, r: (u32, u32, u32, u32), state: &CompositorState, alpha: f32, rad: f32) -> [u8; 3] {
     let theme = &state.active_theme.colours;
-    let (bg, edge, fg) = (hex3(&theme.surface), hex3(&theme.outline), hex3(&theme.on_surface));
+    let fg = hex3(&theme.on_surface);
     if !state.display_modes.reduced_transparency {
         super::elevation::draw_for(px,w,h,crate::windows::motion::FRect {
             x:r.0 as f64,y:r.1 as f64,w:r.2 as f64,h:r.3 as f64,
         },rad as f64,3,state.windows_dark,scale.max(1) as f64,super::SsdLook::for_state(state).shadow_tint,alpha as f64);
     }
     let rect = (r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32);
-    // BL2232: the pill is its capsule fill and the e3 shadow, no inner edge line (depth-text-glass.md section 3.1: material.hud has none)
-    let _ = edge;
-    fill_rr(px, w, h, rect, rad, bg, alpha * TINT_ALPHA);
+    draw_body(px, w, h, scale.max(1) as f32, state, rect, rad, alpha);
     fg
 }
 
-/// A level pill: glyph, bar filled to `fraction`, label at the right. `alpha` is the overlay.level fade (0..1).
+/// The level capsule on a frame: its glyph and 16 segments filled to `fraction` (the last one in part). `alpha` is the overlay.level
+/// fade (0..1).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_level_pill(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorState, glyph: Glyph, fraction: f32, label: &str, alpha: f32) {
-    if alpha <= 0.0 {
-        return;
+pub fn draw_level_pill(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorState, glyph: Glyph, fraction: f32, alpha: f32) {
+    let r = pill_rect(w, h, scale);
+    if alpha > 0.0 && r.0 + r.2 <= w && r.1 + r.3 <= h {
+        draw_level_at(px, w, h, scale, state, r, glyph, fraction, alpha, true);
     }
-    let r = pill_rect(w, scale);
-    if r.0 + r.2 > w || r.1 + r.3 > h {
-        return;
+}
+
+/// [`draw_level_pill`] at `r`; `backdrop` as for [`draw_hud_core`].
+#[allow(clippy::too_many_arguments)]
+fn draw_level_at(px: &mut [u8], w: u32, h: u32, s: u32, state: &CompositorState, r: (u32, u32, u32, u32), glyph: Glyph, fraction: f32, alpha: f32, backdrop: bool) {
+    let theme = &state.active_theme.colours;
+    let fg = hex3(&theme.on_surface);
+    let rad = r.3 as f32 / 2.0;
+    if backdrop && !state.display_modes.reduced_transparency {
+        super::elevation::draw_for(px, w, h, crate::windows::motion::FRect { x: r.0 as f64, y: r.1 as f64, w: r.2 as f64, h: r.3 as f64 }, rad as f64, 3, state.windows_dark, s as f64, super::SsdLook::for_state(state).shadow_tint, alpha as f64);
     }
-    let fg = draw_pill_shell(px, w, h, scale, r, state, alpha);
-    let accent = hex3(&state.active_theme.colours.accent);
-    let s = scale;
+    draw_body(px, w, h, s as f32, state, (r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32), rad, alpha);
     draw_glyph(px, w, h, s, r.0 + PAD * s, r.1 + (PILL_H - ICON) * s / 2, glyph, fg, alpha);
-    let (tx, ty, tw, th) = track_rect(r.0, r.1, s);
-    let (tf, rad) = ((tx as f32, ty as f32, tw as f32, th as f32), th as f32 / 2.0);
-    fill_rr(px, w, h, tf, rad, fg, alpha * 0.22);
-    let fill_w = (tw as f32 * fraction.clamp(0.0, 1.0)).round();
-    if fill_w >= 1.0 {
-        // the fill keeps the full round cap: at least as wide as the bar is tall
-        fill_rr(px, w, h, (tf.0, tf.1, fill_w.max(tf.3), tf.3), rad, accent, alpha);
+    let filled = fraction.clamp(0.0, 1.0) * SEGMENTS as f32;
+    for i in 0..SEGMENTS {
+        let (x, y, sw, sh) = segment_rect(r.0, r.1, i, s);
+        let (x, y, sw, sh, seg_rad) = (x as f32, y as f32, sw as f32, sh as f32, 2.0 * s as f32);
+        let on = (sw * (filled - i as f32).clamp(0.0, 1.0)).round();
+        if on < sw {
+            fill_rr(px, w, h, (x, y, sw, sh), seg_rad, fg, alpha * 0.22);
+        }
+        if on >= 1.0 {
+            fill_rr(px, w, h, (x, y, on, sh), seg_rad, fg, alpha);
+        }
     }
-    let size = 13.0 * s as f32;
-    let font = inter_font_weight(500.0);
-    let lw = text_width(&font, label, size);
-    let lx = (r.0 + (PILL_W - PAD - LABEL_W) * s + LABEL_W * s).saturating_sub(lw);
-    draw_aa_text(px, w, h, lx, r.1 + (PILL_H * s).saturating_sub(size as u32) / 2 - s / 2, label, [fg[0], fg[1], fg[2], (255.0 * alpha).round() as u8], &font, size);
 }
 
 /// A text pill (workspace switch): the same shell, centred text.
@@ -206,7 +232,7 @@ pub fn draw_text_pill(px: &mut [u8], w: u32, h: u32, scale: u32, state: &Composi
     let size = 15.0 * scale as f32;
     let font = inter_font_weight(500.0);
     let tw = text_width(&font, text, size);
-    let (pw, ph) = (tw + 2 * 20 * scale, PILL_H * scale);
+    let (pw, ph) = (tw + 2 * 20 * scale, TEXT_PILL_H * scale);
     if w < pw || h < ph + PILL_TOP * scale {
         return;
     }
@@ -319,10 +345,9 @@ pub fn draw_hud_at(px: &mut [u8], w: u32, h: u32, scale: u32, state: &Compositor
     draw_hud_core(px, w, h, scale, state, alpha, k, true);
 }
 
-/// BL2351: the HUD pill alone for the GPU: a premultiplied image of the pill (tint, icon and text) with its place in the frame, the
-/// shadow and the frosted backdrop left to the GPU's glass pass (blur 24, saturation 0.8 and the grain of the `hud` material), as the
-/// switcher's panel is. None while no HUD is up.
-pub fn hud_image(state: &CompositorState, w: u32, h: u32, scale: u32) -> Option<(crate::state::Rect, Vec<u8>, u32, u32)> {
+/// BL2351: the HUD pill alone for the GPU: a premultiplied image of the pill (body, icon and text) with its place in the frame and its
+/// opacity; the shadow is left to the GPU. None while no HUD is up.
+pub fn hud_image(state: &CompositorState, w: u32, h: u32, scale: u32) -> Option<(crate::state::Rect, Vec<u8>, u32, u32, f32)> {
     let osd = state.hud_osd.as_ref()?;
     let (alpha, k) = osd.look(crate::windows::motion::reduced(state))?;
     // draw_hud_core's pixel writes keep the frame opaque, so the pill is drawn on black and on white and its coverage read from the two
@@ -341,6 +366,11 @@ pub fn hud_image(state: &CompositorState, w: u32, h: u32, scale: u32) -> Option<
     if r.width == 0 || r.height == 0 {
         return None;
     }
+    Some((r, unmatte(&on_black, &on_white, w, r), r.width, r.height, alpha))
+}
+
+/// The premultiplied picture in `r` of something drawn on a black and on a white frame `w` wide.
+fn unmatte(on_black: &[u8], on_white: &[u8], w: u32, r: crate::state::Rect) -> Vec<u8> {
     let mut out = Vec::with_capacity((r.width * r.height * 4) as usize);
     for row in r.y..r.y + r.height as i32 {
         let i = ((row as u32 * w + r.x as u32) * 4) as usize;
@@ -351,7 +381,54 @@ pub fn hud_image(state: &CompositorState, w: u32, h: u32, scale: u32) -> Option<
             out.extend_from_slice(&[b[0].min(a), b[1].min(a), b[2].min(a), a]);
         }
     }
-    Some((r, out, r.width, r.height))
+    out
+}
+
+/// BL9946: what the level display shows now: its glyph, how full it is (0..1) and its opacity. None while none is up.
+pub fn level_look(state: &CompositorState) -> Option<(Glyph, f32, f32)> {
+    let reduced = crate::windows::motion::reduced(state);
+    let (glyph, percent, at, shown) = if let Some(o) = state.volume_osd.as_ref().filter(|o| o.text().is_some()) {
+        (Glyph::Speaker(Speaker::of(o.volume, o.muted)), if o.muted { 0 } else { o.volume }, o.at, crate::state::VolumeOsd::SHOWN_MS)
+    } else {
+        let o = state.brightness_osd.as_ref()?;
+        (if o.keyboard { Glyph::Keyboard } else { Glyph::Sun }, o.brightness, o.at, crate::state::BrightnessOsd::SHOWN_MS)
+    };
+    let alpha = crate::state::osd_opacity(at.elapsed().as_millis(), shown, reduced);
+    (alpha > 0.0).then_some((glyph, percent.min(100) as f32 / 100.0, alpha))
+}
+
+/// BL9946: the level display alone for the GPU, as [`hud_image`] is for the HUD pill, and its opacity (for its shadow). The GPU's
+/// layers never carried it: on a machine that draws with the GPU no volume or brightness key showed anything.
+pub fn level_image(state: &CompositorState, w: u32, h: u32, scale: u32) -> Option<(crate::state::Rect, Vec<u8>, u32, u32, f32)> {
+    let (glyph, fraction, alpha) = level_look(state)?;
+    let s = scale.max(1);
+    let (x, y, pw, ph) = pill_rect(w, h, s);
+    if pw > w || ph > h {
+        return None;
+    }
+    let on = |v: u8| {
+        let mut px = [v, v, v, 255].repeat((pw * ph) as usize);
+        draw_level_at(&mut px, pw, ph, s, state, (0, 0, pw, ph), glyph, fraction, alpha, false);
+        px
+    };
+    let img = unmatte(&on(0), &on(255), pw, crate::state::Rect { x: 0, y: 0, width: pw, height: ph });
+    Some((crate::state::Rect { x: x as i32, y: y as i32, width: pw, height: ph }, img, pw, ph, alpha))
+}
+
+/// Where the HUD pill or the media toast, and the level display, can paint now with their shadows (an empty rectangle while one is
+/// down): their places in the GPU's damage, which must cover them when they come, change and go.
+pub fn damage_rects(state: &CompositorState, w: u32, h: u32, scale: u32) -> [crate::state::Rect; 2] {
+    let s = scale.max(1);
+    let reach = super::shadow_reach(super::elevation_layers_for(3, state.windows_dark), s);
+    let grown = |(x, y, rw, rh): (u32, u32, u32, u32)| crate::state::Rect { x: x as i32 - reach, y: y as i32 - reach, width: rw + 2 * reach as u32, height: rh + 2 * reach as u32 };
+    let none = crate::state::Rect { x: 0, y: 0, width: 0, height: 0 };
+    let hud = state.hud_osd.as_ref().and_then(|o| o.look(crate::windows::motion::reduced(state))).map_or(none, |_| {
+        // the widest pill and the toast above its place, so no text is measured here
+        let (x, _, rw, _) = hud_rect(w, h, s, HUD_LAYOUT_MAX_W + 120);
+        let top = h.saturating_sub((TOAST_BOTTOM + TOAST_H) * s);
+        grown((x, top, rw, h.saturating_sub(HUD_BOTTOM * s).saturating_sub(top)))
+    });
+    [hud, level_look(state).map_or(none, |_| grown(pill_rect(w, h, s)))]
 }
 
 /// The pill's drawing: `backdrop` true draws on a frame (its shadow and frosted backdrop first), false draws the pill alone into a
@@ -392,6 +469,13 @@ fn draw_hud_core(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorSt
             HUD_LOCK_MIN_W,
             HUD_LAYOUT_MAX_W + 120,
         ),
+        // BL9946: the microphone key
+        HudKind::Microphone(on) => (
+            if *on { "mic" } else { "mic-off" },
+            vec![("Microphone ".to_string(), primary), (if *on { "On" } else { "Off" }.to_string(), if *on { accent } else { muted })],
+            HUD_LOCK_MIN_W,
+            HUD_LAYOUT_MAX_W + 120,
+        ),
         // drawn above by draw_track_toast
         HudKind::Track(_) => return None,
     };
@@ -414,13 +498,7 @@ fn draw_hud_core(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorSt
     if backdrop && !state.display_modes.reduced_transparency {
         super::elevation::draw_for(px, w, h, crate::windows::motion::FRect { x: rect.0 as f64, y: rect.1 as f64, w: rect.2 as f64, h: rect.3 as f64 }, (sh / 2.0) as f64, 3, state.windows_dark, s as f64, super::SsdLook::for_state(state).shadow_tint, alpha as f64);
     }
-    let tint = sankasi_ui::theme::tokens()["material"]["hud"]["tint_alpha"][if state.windows_dark { "dark" } else { "light" }].as_f64().unwrap_or(0.78) as f32;
-    if backdrop && !state.display_modes.reduced_transparency {
-        // depth-text-glass.md 4.1: the HUD material frosts what is under it (blur 24, saturation 0.8, grain) before the tint
-        let panel = crate::state::Rect { x: rect.0.round() as i32, y: rect.1.round() as i32, width: rect.2.round() as u32, height: rect.3.round() as u32 };
-        super::switcher::frost_material_rr(px, w, h, panel, sh / 2.0, super::glass::material_blur("hud") * s, "hud", state.windows_dark, alpha);
-    }
-    fill_rr(px, w, h, rect, sh / 2.0, surface, alpha * if state.display_modes.reduced_transparency { 1.0 } else { tint });
+    draw_body(px, w, h, s as f32 * k, state, rect, sh / 2.0, alpha);
     // content, from the pill's left edge
     let ksz = s as f32 * k;
     let left = rect.0 + HUD_PAD as f32 * ksz;
@@ -471,7 +549,7 @@ fn blit_cover(px: &mut [u8], w: u32, h: u32, rect: (f32, f32, f32, f32), rad: f3
     }
 }
 
-/// The media-key toast: the HUD material (blur 24, saturation 0.8, tint 0.78) in a 14 px rounded rectangle, the cover at the left, the
+/// The media-key toast: the solid body in a 14 px rounded rectangle, the cover at the left, the
 /// title (headline 13) and the artist (caption 12, secondary) at its right. Same contract as [`draw_hud_core`].
 #[allow(clippy::too_many_arguments)]
 fn draw_track_toast(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorState, alpha: f32, k: f32, backdrop: bool, t: &crate::state::TrackToast) -> Option<(f32, f32, f32, f32)> {
@@ -498,11 +576,8 @@ fn draw_track_toast(px: &mut [u8], w: u32, h: u32, scale: u32, state: &Composito
     let radius = 14.0 * s as f32 * k;
     if backdrop && !state.display_modes.reduced_transparency {
         super::elevation::draw_for(px, w, h, crate::windows::motion::FRect { x: rect.0 as f64, y: rect.1 as f64, w: rect.2 as f64, h: rect.3 as f64 }, radius as f64, 3, state.windows_dark, s as f64, super::SsdLook::for_state(state).shadow_tint, alpha as f64);
-        let panel = crate::state::Rect { x: rect.0.round() as i32, y: rect.1.round() as i32, width: rect.2.round() as u32, height: rect.3.round() as u32 };
-        super::switcher::frost_material_rr(px, w, h, panel, radius, super::glass::material_blur("hud") * s, "hud", state.windows_dark, alpha);
     }
-    let tint = sankasi_ui::theme::tokens()["material"]["hud"]["tint_alpha"][if state.windows_dark { "dark" } else { "light" }].as_f64().unwrap_or(0.78) as f32;
-    fill_rr(px, w, h, rect, radius, surface, alpha * if state.display_modes.reduced_transparency { 1.0 } else { tint });
+    draw_body(px, w, h, s as f32 * k, state, rect, radius, alpha);
     let ksz = s as f32 * k;
     let cover = (rect.0 + TOAST_PAD as f32 * ksz, rect.1 + TOAST_PAD as f32 * ksz, TOAST_COVER as f32 * ksz, TOAST_COVER as f32 * ksz);
     match &t.cover {
@@ -548,7 +623,7 @@ mod tests {
         let mut s = state();
         s.volume_osd = Some(VolumeOsd { at: std::time::Instant::now() - std::time::Duration::from_millis(500), volume: v, muted, drawn: false });
         let mut p = vec![255u8; (w * h * 4) as usize];
-        super::super::draw_volume_osd(&mut p, w, h, scale, &s);
+        super::super::draw_level_osd(&mut p, w, h, scale, &s);
         (p, w, h)
     }
     // The full e3 ambient stack reaches rounded corners and above the pill.
@@ -557,7 +632,7 @@ mod tests {
         let t=sankasi_ui::theme::tokens();
         let layers=Box::leak(t["elevation"]["levels"]["3"].as_array().unwrap().iter().map(|l|
             (l["y_dark"].as_f64().or(l["y"].as_f64()).unwrap(),l["blur_dark"].as_f64().or(l["blur"].as_f64()).unwrap(),l["a"].as_f64().unwrap())).collect::<Vec<_>>().into_boxed_slice());
-        let (rx,ry,rw,rh)=pill_rect(w,scale);let k=scale as f64;
+        let (rx,ry,rw,rh)=pill_rect(w,h,scale);let k=scale as f64;
         let mut expected=vec![255;(w*h*4) as usize];
         crate::windows::motion::draw_shadow(&mut expected,w,h,crate::windows::motion::FRect {
             x:rx as f64/k,y:ry as f64/k,w:rw as f64/k,h:rh as f64/k,
@@ -570,23 +645,21 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_is_centred_240_by_44_with_round_ends_and_a_clear_corner() {
+    fn the_capsule_is_centred_above_the_bottom_with_round_ends_and_a_clear_corner() {
         let (p, w, h) = vol(50, false, 1);
-        let (x, y, pw, ph) = pill_rect(w, 1);
-        assert_eq!((pw, ph, y), (240, 44, 56));
+        let (x, y, pw, ph) = pill_rect(w, h, 1);
+        assert_eq!((pw, ph, h - y - ph), (256, 48, 64), "where the HUD pill is");
         assert_eq!(x * 2 + pw, w, "centred");
-        // the square corner of the box is untouched (rounded ends), the middle of the left end is glass
+        // the square corner of the box is untouched (rounded ends), the middle of the left end is the body
         assert_eq!(pix(&p,w,x,y),reference_shadow_pixel(w,h,1,x,y),"rounded corner contains only canonical shadow, not panel fill");
-        assert!(lum(pix(&p, w, x + 3, y + ph / 2)) < 500, "left end is glass");
-        assert!(lum(pix(&p, w, x + pw / 2, y + 3)) < 500, "top edge inside is glass");
-        // BL2232: no inner edge line: the top row of the pill is the same fill as the rows inside it (the 1 px border is gone)
-        assert_eq!(pix(&p, w, x + pw / 2, y), pix(&p, w, x + pw / 2, y + 4));
+        assert!(lum(pix(&p, w, x + 3, y + ph / 2)) < 500, "left end is the body");
+        assert!(lum(pix(&p, w, x + pw / 2, y + 3)) < 500, "top edge inside is the body");
     }
 
     #[test]
     fn the_shadow_matches_e3_depth_and_bounded_ambient_support() {
         let (p, w, h) = vol(50, false, 1);
-        let (x, y, pw, ph) = pill_rect(w, 1);
+        let (x, y, pw, ph) = pill_rect(w, h, 1);
         let cx = x + pw / 2;
         assert!(lum(pix(&p, w, cx, y + ph + 3)) < 765, "soft shadow under the pill");
         assert_eq!(pix(&p,w,cx,y-8),reference_shadow_pixel(w,h,1,cx,y-8),"exact ambient e3 above the pill");
@@ -594,32 +667,57 @@ mod tests {
         assert_eq!(pix(&p,w,x-128,y),[255,255,255],"no halo beyond token support");
     }
 
+    /// How much of each segment is lit, at the middle row.
+    fn lit(p: &[u8], w: u32, h: u32, scale: u32) -> Vec<u32> {
+        let fg = hex3(&state().active_theme.colours.on_surface);
+        let (px0, py0, ..) = pill_rect(w, h, scale);
+        (0..SEGMENTS).map(|i| segment_rect(px0, py0, i, scale)).map(|(x, y, sw, sh)| (x..x + sw).filter(|xx| pix(p, w, *xx, y + sh / 2) == fg).count() as u32 / scale).collect()
+    }
+
     #[test]
-    fn the_bar_fill_follows_the_level_and_has_a_track() {
-        let accent = hex3(&state().active_theme.colours.accent);
-        for (v, lo, hi) in [(0u8, 0.0f32, 0.0f32), (25, 0.2, 0.3), (50, 0.45, 0.55), (100, 0.99, 1.0)] {
-            let (p, w, _) = vol(v, false, 1);
-            let (px0, py0, ..) = pill_rect(w, 1);
-            let (tx, ty, tw, th) = track_rect(px0, py0, 1);
-            let filled = (tx..tx + tw).filter(|&x| pix(&p, w, x, ty + th / 2) == accent).count() as f32 / tw as f32;
-            assert!(filled >= lo - 0.03 && filled <= hi + 0.03, "volume {v}: filled {filled}");
-            // the empty part of the track is visible against the glass (not equal to the tint beside it)
-            if v < 100 {
-                assert_ne!(pix(&p, w, tx + tw - 4, ty + th / 2), pix(&p, w, tx + tw - 4, ty - 6), "track visible at {v}");
+    fn bl9946_sixteen_segments_follow_the_level() {
+        for scale in [1u32, 2] {
+            for (v, full, part) in [(0u8, 0usize, 0u32), (25, 4, 0), (50, 8, 0), (55, 8, 7), (100, 16, 0)] {
+                let (p, w, h) = vol(v, false, scale);
+                let lit = lit(&p, w, h, scale);
+                assert!(lit[..full].iter().all(|n| *n >= SEG_W - 1), "volume {v} at {scale}x: {lit:?}");
+                if full < 16 {
+                    assert!(lit[full].abs_diff(part) <= 1, "volume {v} at {scale}x: the part segment {lit:?}");
+                    assert!(lit[full + 1..].iter().all(|n| *n == 0), "volume {v} at {scale}x: {lit:?}");
+                    // an unlit segment is still there
+                    let (px0, py0, ..) = pill_rect(w, h, scale);
+                    let (x, y, sw, sh) = segment_rect(px0, py0, 15, scale);
+                    assert!(lum(pix(&p, w, x + sw / 2, y + sh / 2)) > lum(pix(&p, w, x + sw / 2, y - 6 * scale)) + 40, "unlit segment visible at {v}");
+                }
             }
+        }
+        // the last segment ends a padding short of the capsule's round end
+        let (x, _, sw, _) = segment_rect(0, 0, SEGMENTS - 1, 1);
+        assert_eq!(PILL_W - x - sw, 19);
+    }
+
+    #[test]
+    fn the_body_is_solid_and_neutral_whatever_is_behind_it() {
+        // a saturated blue desktop must not show through (the owner: no glass on the displays)
+        for (ink, want) in [("#F4F6F9", BODY_DARK), ("#1D1D1F", BODY_LIGHT)] {
+            let mut s = state();
+            s.active_theme.colours.on_surface = ink.into();
+            s.volume_osd = Some(VolumeOsd { at: std::time::Instant::now() - std::time::Duration::from_millis(500), volume: 50, muted: false, drawn: false });
+            let mut p = [20u8, 60, 220, 255].repeat(1920 * 1080);
+            super::super::draw_level_osd(&mut p, 1920, 1080, 1, &s);
+            let (x, y, pw, _) = pill_rect(1920, 1080, 1);
+            assert_eq!(pix(&p, 1920, x + pw / 2, y + 8), want, "under {ink} text");
         }
     }
 
     #[test]
     fn mute_empties_the_bar_and_changes_the_icon() {
-        let (a, w, _) = vol(60, false, 1);
+        let (a, w, h) = vol(60, false, 1);
         let (b, ..) = vol(60, true, 1);
-        let (x, y, ..) = pill_rect(w, 1);
-        let icon = |p: &[u8]| (0..20u32).flat_map(|dy| (0..20u32).map(move |dx| (dx, dy))).map(|(dx, dy)| pix(p, w, x + 16 + dx, y + 12 + dy)).collect::<Vec<_>>();
+        let (x, y, ..) = pill_rect(w, h, 1);
+        let icon = |p: &[u8]| (0..20u32).flat_map(|dy| (0..20u32).map(move |dx| (dx, dy))).map(|(dx, dy)| pix(p, w, x + 16 + dx, y + 14 + dy)).collect::<Vec<_>>();
         assert_ne!(icon(&a), icon(&b), "the muted speaker is a different picture");
-        let accent = hex3(&state().active_theme.colours.accent);
-        let (tx, ty, tw, th) = track_rect(x, y, 1);
-        assert!((tx..tx + tw).all(|xx| pix(&b, w, xx, ty + th / 2) != accent), "muted: no fill");
+        assert_eq!(lit(&b, w, h, 1), [0; 16], "muted: no fill");
     }
 
     #[test]
@@ -632,6 +730,7 @@ mod tests {
         let s: Vec<usize> = [0, 30, 60, 80].iter().map(|v| ink(Glyph::Speaker(Speaker::of(*v, false)))).collect();
         assert!(s[0] > 20 && s.windows(2).all(|p| p[0] < p[1]), "{s:?}");
         assert!(ink(Glyph::Sun) > 40);
+        assert!(ink(Glyph::Keyboard) > 40);
     }
 
     /// BL9917: the display shows the bar's speaker, whole, at every level, its body in the same place. SANKASI_BL9917_OSD=<file.png> keeps
@@ -661,11 +760,11 @@ mod tests {
         let Ok(path) = std::env::var("SANKASI_BL9917_OSD") else { return };
         let mut sheet = tiny_skia::Pixmap::new(520, 5 * 110).unwrap();
         for (i, (v, m)) in [(60u8, true), (0, false), (20, false), (45, false), (90, false)].into_iter().enumerate() {
-            let (p, w, _) = vol(v, m, 2);
-            let (x, y, ..) = pill_rect(w, 2);
+            let (p, w, h) = vol(v, m, 2);
+            let (x, y, ..) = pill_rect(w, h, 2);
             for dy in 0..110u32 {
                 for dx in 0..520u32 {
-                    let c = pix(&p, w, x - 20 + dx, y - 11 + dy);
+                    let c = pix(&p, w, x - 4 + dx, y - 7 + dy);
                     sheet.pixels_mut()[((i as u32 * 110 + dy) * 520 + dx) as usize] = tiny_skia::PremultipliedColorU8::from_rgba(c[0], c[1], c[2], 255).unwrap();
                 }
             }
@@ -675,12 +774,9 @@ mod tests {
 
     #[test]
     fn at_scale_two_the_pill_has_the_same_proportions() {
-        let (p1, w1, _) = vol(50, false, 1);
         let (p2, w2, h2) = vol(50, false, 2);
-        let (x1, y1, ..) = pill_rect(w1, 1);
-        let (x2, y2, pw2, ph2) = pill_rect(w2, 2);
-        assert_eq!((pw2, ph2), (480, 88));
-        assert_eq!(lum(pix(&p1, w1, x1 + 3, y1 + 22)) / 8, lum(pix(&p2, w2, x2 + 6, y2 + 44)) / 8);
+        let (x2, y2, pw2, ph2) = pill_rect(w2, h2, 2);
+        assert_eq!((pw2, ph2), (512, 96));
         assert_eq!(pix(&p2,w2,x2,y2),reference_shadow_pixel(w2,h2,2,x2,y2));
     }
 
@@ -688,10 +784,10 @@ mod tests {
     fn brightness_uses_the_same_pill_and_place_as_volume() {
         let (w, h) = (1920u32, 1080u32);
         let mut s = state();
-        s.brightness_osd = Some(BrightnessOsd { at: std::time::Instant::now() - std::time::Duration::from_millis(500), brightness: 40, drawn: false });
+        s.brightness_osd = Some(BrightnessOsd { at: std::time::Instant::now() - std::time::Duration::from_millis(500), brightness: 40, keyboard: false, drawn: false });
         let mut p = vec![255u8; (w * h * 4) as usize];
-        super::super::draw_brightness_osd(&mut p, w, h, 1, &s);
-        let (x, y, pw, ph) = pill_rect(w, 1);
+        super::super::draw_level_osd(&mut p, w, h, 1, &s);
+        let (x, y, pw, ph) = pill_rect(w, h, 1);
         assert!(lum(pix(&p, w, x + 3, y + ph / 2)) < 500);
         assert_eq!(pix(&p,w,x+pw+20,y+ph/2),reference_shadow_pixel(w,h,1,x+pw+20,y+ph/2));
     }
@@ -712,8 +808,9 @@ mod tests {
         let draw = |a: f32| {
             let (w, h) = (1920u32, 1080u32);
             let mut p = vec![255u8; (w * h * 4) as usize];
-            draw_level_pill(&mut p, w, h, 1, &state(), Glyph::Sun, 0.5, "50%", a);
-            lum(pix(&p, w, pill_rect(w, 1).0 + 3, 56 + 22))
+            draw_level_pill(&mut p, w, h, 1, &state(), Glyph::Sun, 0.5, a);
+            let (x, y, _, ph) = pill_rect(w, h, 1);
+            lum(pix(&p, w, x + 3, y + ph / 2))
         };
         assert!(draw(1.0) < draw(0.5) && draw(0.5) < draw(0.1));
         assert_eq!(draw(0.0), 765);

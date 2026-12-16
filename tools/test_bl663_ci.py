@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Real subprocess checks of the CI colour gate on isolated source trees."""
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 GATE = REPO / "tools/ci/check-bl663-no-warm-hex.sh"

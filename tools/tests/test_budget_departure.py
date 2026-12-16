@@ -1,10 +1,10 @@
 """BL84: a process exiting during the real CPU interval invalidates totals."""
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'pc3-budget.sh'
 

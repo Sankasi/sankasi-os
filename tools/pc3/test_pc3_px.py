@@ -11,7 +11,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import pc3_px  # noqa: E402
+import pc3_px
 
 # (scale, logical, physical): what the compositor's inspect "output" holds on a 1920 x 1080 panel at each scale
 CASES = [

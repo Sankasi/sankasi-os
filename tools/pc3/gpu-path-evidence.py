@@ -2,8 +2,8 @@
 """BL506: assess bounded session-log evidence; never connect to a desktop."""
 import argparse
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
 LIMIT = 5_000_000
 ANSI = re.compile(r"\x1b\[[0-9;]*m")

@@ -4,7 +4,9 @@
 prism-<tier>.png / prismhc-<tier>.png are the splash: the knot alone, 128 px at 100 % (192, 256, 384 at 150 / 200 / 300 %), centred on the black background by the script.
 mark-<tier>.png is the same knot, smaller (96 px at 100 %), above the password card. Run from the repo root; the PNGs are committed."""
 import os
+
 from PIL import Image
+
 R = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = Image.open(os.path.join(R, "design/brand/logo/sankasi-logo-1024.png")).convert("RGBA")
 OUT = os.path.join(R, "image/boot-theme/plymouth/sankasi")

@@ -22,7 +22,7 @@ RASTER_SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)
 # the brand marks keep their depth
 KEEP = {"sankasi-logo", "distributor-logo", "sankasi-os-logo"}
 
-GRADIENT = re.compile(r'<(linearGradient|radialGradient)\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</\1>', re.S)
+GRADIENT = re.compile(r'<(linearGradient|radialGradient)\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</\1>', re.DOTALL)
 STOP = re.compile(r'<stop\b([^>]*)/>')
 
 
@@ -95,13 +95,13 @@ def flatten(svg):
     svg = re.sub(r'<g clip-path="url\(#clip\)"><ellipse[^>]*fill="url\(#gloss\)"/></g>', "", svg)
     svg = re.sub(r'<use href="#sq" fill="none" stroke="url\(#rim\)"[^>]*/>', "", svg)
     svg = _drop_group(svg, '<g transform="translate(0 2.2)" opacity="0.40" filter="url(#gsh)"')
-    svg = re.sub(r'<filter id="(tsh|gsh)"[^>]*>.*?</filter>', "", svg, flags=re.S)
+    svg = re.sub(r'<filter id="(tsh|gsh)"[^>]*>.*?</filter>', "", svg, flags=re.DOTALL)
     # the metallic and glossy fills: a radial gradient, a grey (unsaturated) one, or a translucent highlight one becomes one flat colour (the
     # mean of its stops, at the mean opacity). A linear gradient between real colours stays: design allows flat colour gradients.
     for kind, gid, body in GRADIENT.findall(svg):
         if gid == "base" or (kind == "linearGradient" and not metallic(body)):
             continue
-        whole = re.search(r'<%s\b[^>]*\bid="%s"[^>]*>.*?</%s>' % (kind, re.escape(gid), kind), svg, re.S).group(0)
+        whole = re.search(r'<%s\b[^>]*\bid="%s"[^>]*>.*?</%s>' % (kind, re.escape(gid), kind), svg, re.DOTALL).group(0)
         svg = svg.replace(whole, "")
         if gid in ("gloss", "rim", "shade"):
             continue

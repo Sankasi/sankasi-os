@@ -3,7 +3,10 @@
 themes (scalable, 16, 24 and the PNG sizes) and into design/icons/apps (<id>.svg, -light.svg, -dark.svg and their PNG sizes), which
 build-deb.sh installs first. Only these apps: a full generator run no longer reproduces the hand-added files of the themes.
 Run: python3 tools/icons/write_tiles.py"""
-import os, subprocess, sys
+import os
+import subprocess
+import sys
+
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_icon_theme as g

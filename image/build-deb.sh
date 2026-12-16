@@ -711,7 +711,9 @@ fi
 # --no-install-recommends, and a screen reader has to be on the system for the person who needs it.
 # BL79: the compositor loads libEGL.so.1, libgbm.so.1 and libGLESv2.so.2 at run time (libloading), so no linker dependency names them: without libegl1 it starts in
 # CPU composition ("CG2: CPU composition: libEGL.so.1"), which is what the owner saw on the test laptop as a cursor that does not move smoothly and no animations
-RUNTIME_DEPS="libegl1, libgbm1, libgles2, libgl1-mesa-dri, python3, iproute2, xdg-utils, libpam-systemd, libnss-systemd, dbus-user-session, libglib2.0-bin, gvfs, gvfs-backends, gvfs-fuse, systemd, greetd | gdm3 | sddm, xwayland, packagekit, packagekit-tools, pipewire, wireplumber, network-manager, accountsservice, upower, bluez, power-profiles-daemon, gnome-keyring, libpam-gnome-keyring, polkitd | policykit-1, ffmpeg, at-spi2-core, speech-dispatcher, orca, brightnessctl, wl-clipboard"
+# BL9871 item 4: the appmenu GTK3 module lets GTK3 apps export their real menus to the bar's
+# com.canonical.AppMenu.Registrar (the compositor sets GTK_MODULES=appmenu-gtk-module when it is installed)
+RUNTIME_DEPS="libegl1, libgbm1, libgles2, libgl1-mesa-dri, python3, iproute2, xdg-utils, libpam-systemd, libnss-systemd, dbus-user-session, libglib2.0-bin, gvfs, gvfs-backends, gvfs-fuse, systemd, greetd | gdm3 | sddm, xwayland, packagekit, packagekit-tools, pipewire, wireplumber, network-manager, accountsservice, upower, bluez, power-profiles-daemon, gnome-keyring, libpam-gnome-keyring, polkitd | policykit-1, ffmpeg, at-spi2-core, speech-dispatcher, orca, brightnessctl, wl-clipboard, appmenu-gtk3-module"
 ALL_DEPS="${SHLIBS_DEPS:+$SHLIBS_DEPS, }$RUNTIME_DEPS"
 rm -rf "$SHLIBS_STG"
 

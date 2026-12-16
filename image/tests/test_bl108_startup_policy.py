@@ -1,10 +1,10 @@
 """Package round-trip, offline policy safety and strict QEMU verdict regressions."""
 import importlib.util
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("bl108", REPO / "tools/vm/check_bl108_startup.py")

@@ -4,11 +4,10 @@ import argparse
 import importlib.util
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import time
-
+from pathlib import Path
 
 NEW_WORKSPACE_KEY = 'Super_L+Control_L+='
 
@@ -89,7 +88,7 @@ def main():
     observations = []
     popup_open = False
     try:
-        from PIL import Image, ImageChops
+        from PIL import ImageChops
         before = read()
         original = active(before)
         initial_count = len(before['workspaces'])

@@ -5278,8 +5278,6 @@ impl InputSeat {
     /// Reads real volume from wpctl so the OSD and Settings panel share state,
     /// then applies the change via wpctl and updates the OSD.
     fn handle_volume_key(&self, keycode: u32, state: &mut CompositorState) {
-        use crate::state::VolumeOsd;
-        let now = std::time::Instant::now();
 
         // Read real volume from wpctl; fall back to cached OSD or default.
         let (current, muted) = Self::read_wpctl_volume()
@@ -5318,15 +5316,7 @@ impl InputSeat {
             }
             _ => return,
         };
-        state.volume_osd = Some(VolumeOsd {
-            at: now,
-            volume: new_volume,
-            muted: new_muted,
-            drawn: false,
-        });
-        // BL2986: the bar is a live region for a screen reader
-        crate::live_regions::announce(&if new_muted { "Muted".to_string() } else { format!("Volume {new_volume}%") }, VolumeOsd::SHOWN_MS as u64);
-        state.wayland_dirty = true;
+        state.show_level_for_key(crate::level_osd::Level::Volume { percent: new_volume, muted: new_muted });
     }
 
     /// Parse the stdout of `wpctl get-volume` into a volume percentage (0–100) and mute flag.
@@ -5393,8 +5383,6 @@ impl InputSeat {
     /// BL122: handle brightness keys (evdev 224=BRIGHTNESSDOWN, 225=BRIGHTNESSUP).
     /// Reads/writes brightness via /sys/class/backlight/ and updates BrightnessOsd.
     fn handle_brightness_key(&self, keycode: u32, state: &mut CompositorState) {
-        use crate::state::BrightnessOsd;
-        let now = std::time::Instant::now();
 
         // BL436: allow overriding the backlight sysfs root for testing via SANKASI_BACKLIGHT_ROOT.
         let bl_root = std::env::var("SANKASI_BACKLIGHT_ROOT")
@@ -5454,13 +5442,7 @@ impl InputSeat {
         // Also send to logind for systems where it works (best-effort, non-blocking).
         let _ = state.brightness_tx.as_ref().map(|tx| tx.send(new_pct));
 
-        state.brightness_osd = Some(BrightnessOsd {
-            at: now,
-            brightness: new_pct,
-            drawn: false,
-        });
-        crate::live_regions::announce(&format!("Brightness {new_pct}%"), BrightnessOsd::SHOWN_MS as u64);
-        state.wayland_dirty = true;
+        state.show_level_for_key(crate::level_osd::Level::Brightness { percent: new_pct });
     }
 
     /// SC7/BL347/BL2960: handle media keys (evdev 163=NEXTSONG, 164=PLAYPAUSE, 165=PREVIOUSSONG, 166=STOPCD), global whatever has the focus.
@@ -5553,25 +5535,14 @@ impl InputSeat {
     }
 
     /// BL4376: mic mute (evdev 248), global like the volume keys. Toggles the
-    /// default audio SOURCE via wpctl and reuses the volume OSD to show it.
+    /// default audio SOURCE via wpctl and says so on the HUD pill.
     fn handle_mic_mute_key(&self, state: &mut CompositorState) {
-        use crate::state::VolumeOsd;
         info!("input: mic mute key toggled");
         let _ = Self::run_wpctl(&["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]);
         // Show the state we just switched to: read the source back when we can.
-        let (volume, muted) = Self::read_wpctl_source_volume()
-            .or_else(|| state.volume_osd.as_ref().map(|o| (o.volume, o.muted)))
-            .unwrap_or((50, true));
-        state.volume_osd = Some(VolumeOsd {
-            at: std::time::Instant::now(),
-            volume,
-            muted,
-            drawn: false,
-        });
-        crate::live_regions::announce(
-            &if muted { "Microphone muted".to_string() } else { "Microphone live".to_string() },
-            VolumeOsd::SHOWN_MS as u64,
-        );
+        let muted = Self::read_wpctl_source_volume().map_or(true, |(_, muted)| muted);
+        // BL9946: its own words and picture: the volume's speaker said the sound was muted
+        state.show_hud(crate::state::HudKind::Microphone(!muted));
         state.wayland_dirty = true;
     }
 
@@ -5600,7 +5571,6 @@ impl InputSeat {
     /// 228=KBDILLUMTOGGLE). Steps /sys/class/leds/*::kbd_backlight like the
     /// screen-brightness handler; a graceful no-op where the machine has no LED.
     fn handle_kbd_backlight_key(&self, keycode: u32, state: &mut CompositorState) {
-        use crate::state::BrightnessOsd;
         let leds_root = std::env::var("SANKASI_KBD_LEDS_ROOT")
             .unwrap_or_else(|_| sysfs_root("/sys/class/leds"));
         let led_dir = match std::fs::read_dir(&leds_root) {
@@ -5647,13 +5617,7 @@ impl InputSeat {
             return;
         }
         let pct = ((new_raw as f64 / max as f64) * 100.0).round() as u8;
-        state.brightness_osd = Some(BrightnessOsd {
-            at: std::time::Instant::now(),
-            brightness: pct,
-            drawn: false,
-        });
-        crate::live_regions::announce(&format!("Keyboard backlight {pct}%"), BrightnessOsd::SHOWN_MS as u64);
-        state.wayland_dirty = true;
+        state.show_level_for_key(crate::level_osd::Level::KeyboardLight { percent: pct });
     }
 
     fn super_tap(&self, state: &mut CompositorState) {
@@ -6336,6 +6300,10 @@ impl InputSeat {
                 crate::state::TouchPointerIntent::Move(x, y) => CollectedEvent::PointerMotionAbsolute { x, y },
                 crate::state::TouchPointerIntent::Left(pressed) => CollectedEvent::PointerButton { button: 0x110, pressed },
                 crate::state::TouchPointerIntent::Right(pressed) => CollectedEvent::PointerButton { button: 0x111, pressed },
+                // BL9939: as two fingers on the touchpad do, momentum included
+                crate::state::TouchPointerIntent::Scroll(v) => CollectedEvent::Scroll(crate::state::ScrollEvent {
+                    source: crate::state::ScrollSource::Finger, v: Some(v), h: None, v120: None, h120: None,
+                }),
             };
             self.act_on(vec![ev], state);
         }
@@ -11249,7 +11217,7 @@ app_id: format!("com.test.window-{id}"),
         use crate::state::BrightnessOsd;
         let osd = BrightnessOsd {
             at: std::time::Instant::now(),
-            brightness: 75,
+            brightness: 75, keyboard: false,
             drawn: false,
         };
         let text = osd.text().expect("OSD should be visible");
@@ -11262,7 +11230,7 @@ app_id: format!("com.test.window-{id}"),
         use crate::state::BrightnessOsd;
         let osd = BrightnessOsd {
             at: std::time::Instant::now() - std::time::Duration::from_millis((BrightnessOsd::SHOWN_MS + 100) as u64),
-            brightness: 50,
+            brightness: 50, keyboard: false,
             drawn: false,
         };
         assert!(osd.text().is_none(), "expired OSD must return None");
@@ -11569,9 +11537,9 @@ app_id: format!("com.test.window-{id}"),
             vec![CollectedEvent::KeyboardKey { keycode: 248, pressed: true }],
             &mut state,
         );
-        let osd = state.volume_osd.expect("BL4376: mic mute must show the volume OSD");
-        #[allow(unused_comparisons)]
-        { assert!(osd.muted || osd.volume >= 0, "BL4376: OSD reflects the source state"); }
+        let osd = state.hud_osd.expect("BL4376: mic mute must show its OSD");
+        assert_eq!(osd.kind, crate::state::HudKind::Microphone(false), "BL4376: OSD reflects the source state");
+        assert!(state.volume_osd.is_none(), "BL9946: not as the speaker muted");
     }
 
     /// BL4376: keyboard backlight keys are a graceful no-op without an LED
@@ -13175,6 +13143,8 @@ mod bl501_tests;
 mod bl2992_tests;
 #[cfg(test)]
 mod bl3372_bl3376_tests;
+#[cfg(test)]
+mod bl5321_trigger_tests;
 
 #[cfg(test)]
 #[path = "bl986_tests.rs"]
@@ -13278,7 +13248,7 @@ mod bl3442_tests {
     fn bl3442_osd_text_shows_percentage() {
         let osd = BrightnessOsd {
             at: std::time::Instant::now(),
-            brightness: 75,
+            brightness: 75, keyboard: false,
             drawn: false,
         };
         let text = osd.text().expect("BL3442: OSD must have text when not expired");

@@ -1,10 +1,10 @@
 """BL666: reject unchanged states; measure actual circle caps in dark/light frames."""
 import importlib.util
-from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image, ImageDraw

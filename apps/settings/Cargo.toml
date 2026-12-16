@@ -7,6 +7,7 @@ license = "Apache-2.0"
 description = "Sankasi OS native lightweight settings application"
 
 [dependencies]
+sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
 sankasi-env = { path = "../../crates/sankasi-env" }
 sankasi-audio-state = { path = "../../crates/sankasi-audio-state" }
 # BL3526: the Biometrics pane talks to fprintd through this client (tests use its fake)

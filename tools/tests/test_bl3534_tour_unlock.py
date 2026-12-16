@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import test_bl1818_screen_tour as base  # noqa: E402
+import test_bl1818_screen_tour as base
 
 SCRIPT = base.SCRIPT
 

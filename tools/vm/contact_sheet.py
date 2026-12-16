@@ -2,6 +2,7 @@
 """tools/vm/contact_sheet.py OUT.png [--cols N] [--thumb WxH] LABEL=FILE ...: a labelled grid of screenshots (the installer's steps,
 the Welcome flow) as one PNG, for reviews against the design themes."""
 import argparse
+
 from PIL import Image, ImageDraw, ImageFont
 
 

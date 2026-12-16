@@ -2,13 +2,13 @@
 """BL664: measure real X11 windows and all three SSD controls, without string heuristics."""
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import socket
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 ROW = "bl664-xwayland"
 CONTROLS = ((232, 100, 90), (232, 180, 74), (90, 186, 168))

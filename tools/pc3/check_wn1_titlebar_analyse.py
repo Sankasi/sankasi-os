@@ -8,10 +8,10 @@ Called by check-wn1-titlebar.sh with four positional arguments:
 
 Prints PASS or FAIL line to stdout; writes evidence JSON to EVIDENCE_DIR.
 """
-import sys
+import datetime
 import json
 import os
-import datetime
+import sys
 
 try:
     from PIL import Image

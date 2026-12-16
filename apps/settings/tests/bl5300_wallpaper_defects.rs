@@ -61,6 +61,42 @@ fn bl5300_lock_screen_difference_explained() {
     );
 }
 
+/// BL5300 (loop 2026-12-15-0423): the pane's segmented controls are substantial glass
+/// capsules — a frosted trough with a luminous curved rim and a soft contact shadow, and a
+/// white medallion under the selected label whose ink is contrast-checked against white.
+#[test]
+fn bl5300_segmented_controls_are_glass_capsules_with_white_medallion() {
+    let src = include_str!("../src/panels/wallpaper.rs");
+    let start = src.find("pub(crate) fn glass_segmented(").expect("glass_segmented exists");
+    let after = &src[start..];
+    let body = &after[..after.find("\nfn segmented(").unwrap_or(after.len())];
+    assert!(body.contains("glass::glass_control(") && body.contains("rim_light(buf, x, y, w, h, r as f32, 0.75)"),
+        "BL5300: the trough is a glass capsule (glass_control fill + 0.75 luminous rim)");
+    assert!(body.contains("blend_rounded") && body.contains("0.030"),
+        "BL5300: the capsule carries a soft contact shadow (layered elevation)");
+    assert!(body.contains("aa_round_rect(buf, mx, my, mw, mh, mr, medallion)"),
+        "BL5300: the selected segment is a white medallion");
+    assert!(body.contains("med_ink = medallion_ink(theme, medallion_rgb)"),
+        "BL5300: the medallion's label ink is chosen against the medallion itself \
+         (loop 2026-12-15-1304: the old theme.fg fallback painted white on white)");
+    assert!(src.contains("pub(crate) fn medallion_ink(theme: &Theme, medallion: [u8; 3]) -> [u8; 3]"),
+        "BL5300: medallion_ink picks the first candidate reading at >= 4.5:1 on the medallion");
+    assert!(src.contains("glass_segmented(buf, theme, font, x, cy, w, &labels, pos);"),
+        "BL5300: the pane's segmented() draws through glass_segmented");
+}
+
+/// BL5300 (loop 2026-12-15-0423): "lower controls crowd the viewport" — the preview hero
+/// height cap is 232 logical px, so the lock-screen card's controls start inside the
+/// first viewport of the default 900×600 pane.
+#[test]
+fn bl5300_preview_hero_cap_232_keeps_lower_controls_in_view() {
+    let src = include_str!("../src/panels/wallpaper.rs");
+    assert!(src.contains("pub(crate) const PREVIEW_HERO_MAX_H: i32 = 232;"),
+        "BL5300: the preview hero height cap is 232 logical px");
+    assert!(src.contains("let ph = (pw * 9 / 16).min(PREVIEW_HERO_MAX_H);"),
+        "BL5300: the shipped draw_preview height uses the cap");
+}
+
 /// BL5300: group_description returns full explanatory text for all sections.
 #[test]
 fn bl5300_group_descriptions_are_complete() {

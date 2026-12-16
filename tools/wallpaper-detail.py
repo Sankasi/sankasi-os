@@ -7,7 +7,11 @@ directly via zlib. Sufficient for test fixtures and shipped wallpapers.
 Exit 0 when both metrics exceed their minimums; exit 1 otherwise.
 Usage: python3 tools/wallpaper-detail.py [--min-lum N] [--min-colour N] FILE
 """
-import sys, struct, zlib, math
+import math
+import struct
+import sys
+import zlib
+
 
 def load_png(path):
     with open(path, "rb") as f:

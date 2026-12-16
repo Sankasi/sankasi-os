@@ -1,10 +1,10 @@
 """Observe compositor presentation samples; no commands are sent to inspect."""
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 
 def report():

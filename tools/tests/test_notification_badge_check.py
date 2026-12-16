@@ -2,13 +2,13 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'tools/pc3/notification-badge.py'
@@ -158,7 +158,7 @@ p.with_suffix('.tmp').write_text(json.dumps(s)); p.with_suffix('.tmp').replace(p
                     while not stop.is_set():
                         try:
                             client, _ = server.accept()
-                        except socket.timeout:
+                        except TimeoutError:
                             continue
                         try:
                             with client:
@@ -203,7 +203,7 @@ p.with_suffix('.tmp').write_text(json.dumps(s)); p.with_suffix('.tmp').replace(p
                                     client.settimeout(0.01)
                                     try:
                                         incoming = client.recv(1)
-                                    except socket.timeout:
+                                    except TimeoutError:
                                         incoming = b''
                                     if incoming:
                                         raise AssertionError('inspect client sent a request to the read-only socket')

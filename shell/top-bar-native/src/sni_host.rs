@@ -373,6 +373,7 @@ pub fn parse_menu_node(v: &Value<'_>) -> Option<MenuEntry> {
     let mut kind = MenuKind::Normal;
     let mut checked = false;
     let mut icon_name = String::new();
+    let (mut shortcut, mut submenu) = (String::new(), false);
     for (k, val) in dict.iter() {
         let Value::Str(key) = unvariant(k) else { continue };
         match (key.as_str(), unvariant(val)) {
@@ -387,6 +388,8 @@ pub fn parse_menu_node(v: &Value<'_>) -> Option<MenuEntry> {
             },
             ("toggle-state", Value::I32(n)) => checked = *n == 1,
             ("icon-name", Value::Str(n)) => icon_name = n.to_string(),
+            ("children-display", Value::Str(s)) => submenu = s.as_str() == "submenu",
+            ("shortcut", s) => shortcut = shortcut_text(s),
             _ => {}
         }
     }
@@ -394,7 +397,32 @@ pub fn parse_menu_node(v: &Value<'_>) -> Option<MenuEntry> {
         return None;
     }
     let children: Vec<MenuEntry> = kids.iter().filter_map(parse_menu_node).collect();
-    Some(MenuEntry { id: *id, label, enabled, kind, checked, icon_name, children })
+    Some(MenuEntry { id: *id, label, enabled, kind, checked, icon_name, shortcut, submenu: submenu || !children.is_empty(), children })
+}
+
+/// BL9871: a dbusmenu `shortcut` (`aas`: the presses of a chord, each its modifiers and key) as the menu shows it: its first press,
+/// "Ctrl+Shift+T".
+fn shortcut_text(v: &Value<'_>) -> String {
+    let Value::Array(presses) = v else { return String::new() };
+    let Some(Value::Array(keys)) = presses.iter().next().map(unvariant) else { return String::new() };
+    let mut names = Vec::new();
+    for k in keys.iter() {
+        let Value::Str(s) = unvariant(k) else { continue };
+        names.push(match s.as_str() {
+            "Control" => "Ctrl".to_string(),
+            // Chrome names the keys that type nothing by their control character
+            "\u{1b}" => "Esc".into(),
+            "\u{7f}" => "Del".into(),
+            "\u{8}" => "Backspace".into(),
+            "\t" => "Tab".into(),
+            "\r" | "\n" => "Enter".into(),
+            // a key without a name: better no shortcut than half of one
+            s if s.is_empty() || s.chars().any(char::is_control) => return String::new(),
+            s if s.chars().count() == 1 => s.to_uppercase(),
+            s => s.to_string(),
+        });
+    }
+    names.join("+")
 }
 
 #[cfg(test)]

@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 """Observe actual Display text, not screenshot size or non-dark pixel share."""
-import json
 import csv
 import io
+import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
 import socket
 import subprocess
-from statistics import median
-from collections import Counter
 import time
-
+from collections import Counter
+from pathlib import Path
+from statistics import median
 
 ROW = os.environ.get("SANKASI_DISPLAY_CHECK_ROW", "BL665")
 

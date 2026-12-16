@@ -1,11 +1,11 @@
 """Local fixtures for the PC3 recording collector. Never contacts PC3."""
 import importlib.util
 import json
-from pathlib import Path
 import stat
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'pc3/bl1236-motion-video.py'

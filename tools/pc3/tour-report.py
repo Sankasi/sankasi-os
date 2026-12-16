@@ -6,12 +6,12 @@
 
 The socket is the one the other tour helpers use (runtime_dir.compositor_sock), not a path of its own."""
 import json
+import os
 import socket
 import sys
-import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from runtime_dir import compositor_sock  # noqa: E402
+from runtime_dir import compositor_sock
 
 
 def report():

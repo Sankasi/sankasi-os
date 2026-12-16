@@ -1,13 +1,13 @@
 """Exercise a copied budget script outside the repository, including real ps data."""
-from decimal import Decimal
 import os
 import re
-import sys
-from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from decimal import Decimal
+from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / 'pc3-budget.sh'
 

@@ -2,13 +2,14 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
 import threading
 import unittest
+from pathlib import Path
+
 import PIL
 from PIL import Image, ImageDraw
 
@@ -103,14 +104,14 @@ else: raise SystemExit(2)
                 while not stop.is_set():
                     try:
                         connection, _ = listener.accept()
-                    except socket.timeout:
+                    except TimeoutError:
                         continue
                     with connection:
                         connection.settimeout(.01)
                         try:
                             data = connection.recv(64)
                             if data: errors.append(data)
-                        except socket.timeout:
+                        except TimeoutError:
                             pass
                         value = report()
                         if (root / "open").exists():

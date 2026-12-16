@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Publish the changelog already shipped in each candidate .deb for apt's @CHANGEPATH@."""
 import argparse
-from email.parser import Parser
 import gzip
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+from email.parser import Parser
+from pathlib import Path
 
 
 def source_path(fields, component):

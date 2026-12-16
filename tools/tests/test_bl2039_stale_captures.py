@@ -1,7 +1,6 @@
 """BL2039: each review capture records the build of the session it came from, and the harness fails when a capture is from another
 build than the one under review or was taken before that build existed."""
 import json
-import os
 import subprocess
 import tempfile
 import unittest

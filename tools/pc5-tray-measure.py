@@ -2,7 +2,11 @@
 # BL9802: measure the top bar tray in a grim PNG: usage pc5-tray-measure.py <png> <scale> <x0 px> <y0 logical> <y1 logical> <x1 logical>
 # Measure the tray in a grim PNG of the bar's right island: ink items (columns with bright or saturated pixels over the
 # island's dark fill), each item's ink height and the gaps between them, in logical px (divide by the scale).
-import sys, zlib, struct
+import struct
+import sys
+import zlib
+
+
 def png(path):
     d=open(path,'rb').read(); i=8; idat=b''; w=h=0
     while i<len(d):

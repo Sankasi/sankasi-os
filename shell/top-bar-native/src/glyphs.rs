@@ -657,11 +657,54 @@ pub const LAUNCHER_DOT_GAP_PX: f32 = 2.0;
 /// The nine-dot launcher, centred in its glyph canvas. Keep diameter and gap
 /// explicit: treating a 3 px dot on the same 6 px pitch as equivalent thins it.
 /// BL9645 (topbar/sankasi-launcher-logo): the Sankasi ribbon-knot brand logo
-/// for the launcher button. Loaded from the 32 px PNG at build time via
+/// for the launcher button. Loaded from the brand PNG at build time via
 /// `include_bytes!`. Rendered flat (no shadow/depth) centred in the hit
 /// target. On hover, a soft glass glow (white circle α 0.08) appears
 /// behind the logo.
-static SANKASI_LOGO_32: &[u8] = include_bytes!("../../../design/brand/logo/sankasi-logo-32.png");
+/// BL5286 (loop 2026-12-15-1615): the mark the launcher logo is resampled from: the master's Lanczos 256 px size, so a bar at
+/// any output scale (48 physical px at 2x, more on a 3x or 4x HiDPI bar) filters from art well above the target. The 32 px PNG
+/// it replaces was nearest-neighbour resampled by the old code, which left the mark with a blocky staircase edge.
+static SANKASI_LOGO_MASTER: &[u8] = include_bytes!("../../../design/brand/logo/sankasi-logo-256.png");
+
+/// The PNG at `bytes` decoded and filtered into a `px` x `px` pixmap (tiny_skia's bicubic fit, premultiplied), the same filter
+/// quality `draw::blit_ink_fitted` scales tray art with. None when the PNG cannot be read.
+pub(crate) fn logo_pixmap(bytes: &[u8], px: u32) -> Option<Pixmap> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let pixels = &buf[..info.buffer_size().min(buf.len())];
+    let chans: usize = match info.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => return None,
+    };
+    if info.width == 0 || info.height == 0 || px == 0 {
+        return None;
+    }
+    let (src_w, src_h) = (info.width, info.height);
+    let mut src = Pixmap::new(src_w, src_h)?;
+    let dst = src.pixels_mut();
+    for (di, p) in dst.iter_mut().enumerate() {
+        let si = di * chans;
+        if si + chans > pixels.len() {
+            break;
+        }
+        let (r, g, b, a) = match chans {
+            1 => (pixels[si], pixels[si], pixels[si], 255),
+            2 => (pixels[si], pixels[si], pixels[si], pixels[si + 1]),
+            _ => (pixels[si], pixels[si + 1], pixels[si + 2], pixels[si + 3]),
+        };
+        *p = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+    }
+    let mut out = Pixmap::new(px, px)?;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::from_scale(px as f32 / src_w as f32, px as f32 / src_h as f32), None);
+    Some(out)
+}
 
 pub fn draw_sankasi_logo(pm: &mut Pixmap, cx: f32, cy: f32, size: f32, scale: f32, hover: f32) {
     // Soft glass glow on hover: white circle behind the logo.
@@ -676,48 +719,15 @@ pub fn draw_sankasi_logo(pm: &mut Pixmap, cx: f32, cy: f32, size: f32, scale: f3
             pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
         }
     }
-    // Decode and blit the embedded 32 px PNG logo.
+    // BL5286: decode and blit the master mark, filtered to the target size.
     let px_size = (size * scale).round() as u32;
     if px_size == 0 { return; }
-    let decoded = (|| -> Option<Pixmap> {
-        let mut decoder = png::Decoder::new(std::io::Cursor::new(SANKASI_LOGO_32));
-        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut reader = decoder.read_info().ok()?;
-        let mut buf = vec![0u8; reader.output_buffer_size()];
-        let info = reader.next_frame(&mut buf).ok()?;
-        let pixels = &buf[..info.buffer_size()];
-        let src_w = info.width;
-        let src_h = info.height;
-        if src_w == 0 || src_h == 0 { return None; }
-        let chans: usize = match info.color_type {
-            png::ColorType::Grayscale => 1,
-            png::ColorType::GrayscaleAlpha => 2,
-            png::ColorType::Rgb => 3,
-            png::ColorType::Rgba => 4,
-            png::ColorType::Indexed => return None,
-        };
-        let mut logo = Pixmap::new(px_size, px_size)?;
-        let dst = logo.pixels_mut();
-        for dy in 0..px_size {
-            for dx in 0..px_size {
-                let sx = ((dx as f32 / px_size as f32) * src_w as f32) as u32;
-                let sy = ((dy as f32 / px_size as f32) * src_h as f32) as u32;
-                let si = ((sy.min(src_h - 1) * src_w + sx.min(src_w - 1)) as usize) * chans;
-                let di = (dy * px_size + dx) as usize;
-                if si + chans > pixels.len() || di >= dst.len() { continue; }
-                let p = &pixels[si..si + chans];
-                let (r, g, b, a) = match chans {
-                    1 => (p[0], p[0], p[0], 255),
-                    2 => (p[0], p[0], p[0], p[1]),
-                    3 => (p[0], p[1], p[2], 255),
-                    _ => (p[0], p[1], p[2], p[3]),
-                };
-                dst[di] = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
-            }
-        }
-        Some(logo)
-    })();
-    if let Some(logo) = decoded {
+    let logo = logo_pixmap(SANKASI_LOGO_MASTER, px_size);
+    if let Some(logo) = logo {
+        // BL5286 (loop 2026-12-15-1615, 01-desktop: "the colourful logo looks less refined than the surrounding glyphs"): the bar's
+        // own vector glyphs are antialiased; the logo used to be nearest-neighbour resampled from the 32 px PNG (a blocky
+        // staircase edge) — now it is resampled with tiny_skia's filter from the master 256 px mark, the same filter quality
+        // the tray fit uses.
         let ox = ((cx * scale) - px_size as f32 / 2.0).round() as i32;
         let oy = ((cy * scale) - px_size as f32 / 2.0).round() as i32;
         pm.draw_pixmap(ox, oy, logo.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);

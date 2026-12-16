@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """BL448: libatspi client of real Settings and Files, in a private session."""
 import json
-import sys
 import time
+
 import gi
 
 gi.require_version("Atspi", "2.0")

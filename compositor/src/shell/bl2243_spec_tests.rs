@@ -376,10 +376,9 @@ fn bl2350_the_sidebar_vibrancy_material_has_no_top_highlight_in_either_theme() {
     }
 }
 
-/// BL2248: the HUD over a bright striped plate: its label keeps 4.5:1 against the pill, and a measurable but low part of the backdrop
-/// shows through (the heavier tint, 0.78 dark, is deliberate).
+/// BL2248: the HUD over a bright striped plate: its label keeps 4.5:1 against the pill, and nothing of the backdrop shows through.
 #[test]
-fn bl2248_the_hud_over_a_bright_plate_keeps_its_label_at_4_5_and_shows_a_low_backdrop_signal() {
+fn bl2248_the_hud_over_a_bright_plate_keeps_its_label_at_4_5_and_shows_nothing_of_the_backdrop() {
     use crate::state::{HudKind, HudOsd};
     for dark in [true, false] {
         glass::clear_glass_cache();
@@ -388,7 +387,7 @@ fn bl2248_the_hud_over_a_bright_plate_keeps_its_label_at_4_5_and_shows_a_low_bac
         s.display_modes.reduced_motion = false;
         s.hud_osd = Some(HudOsd { kind: HudKind::Layout("English (US)".into()), at: std::time::Instant::now() - std::time::Duration::from_millis(300), drawn: true });
         let f = capture_screenshot(&s).unwrap();
-        let (r, _, _, _) = crate::shell::osd::hud_image(&s, W, H, 1).expect("the HUD is up");
+        let (r, ..) = crate::shell::osd::hud_image(&s, W, H, 1).expect("the HUD is up");
         // the pill's empty right-hand padding: the fill; the label's ink is the theme's primary colour
         let fill_row: Vec<[u8; 3]> = (r.x as u32 + r.width - 8..r.x as u32 + r.width - 4).map(|x| px(&f, x, r.y as u32 + r.height / 2)).collect();
         let fill = fill_row[fill_row.len() / 2];
@@ -409,7 +408,8 @@ fn bl2248_the_hud_over_a_bright_plate_keeps_its_label_at_4_5_and_shows_a_low_bac
         let y = r.y as u32 + r.height / 2;
         let signal = (r.x as u32 + r.height / 2..r.x as u32 + r.width - r.height / 2).map(|x| (lum(px(&f, x, y)) - lum(px(&g, x, y))).abs()).fold(0.0, f64::max);
         eprintln!("BL2248 dark={dark}: transmitted backdrop signal {signal:.1} levels (the plate steps by 40)");
-        assert!(signal >= 0.5 && signal < 20.0, "dark={dark}: a measurable but low signal, got {signal}");
+        // the owner, 15 Dec 2026: the displays are solid, no glass
+        assert_eq!(signal, 0.0, "dark={dark}: the plate does not show through");
     }
 }
 
@@ -473,13 +473,12 @@ fn bl2254_the_hud_and_the_title_bar_are_flat_opaque_fills_with_no_shadow_under_r
     ws.focus_t = None;
     ws.client_pixels = Some(ClientBufferPixels { width: at.width, height: at.height, scale: 1, pixels: [60u8, 70, 80, 255].repeat((at.width * at.height) as usize) });
     let f = capture_screenshot(&s).unwrap();
-    // the HUD: the pill's right-hand padding is one colour (the theme surface), however the stripes run behind it
-    let (r, _, _, _) = crate::shell::osd::hud_image(&s, W, H, 1).expect("the HUD is up");
-    let hex = s.active_theme.colours.surface.trim_start_matches('#').to_string();
-    let surface = [u8::from_str_radix(&hex[0..2], 16).unwrap(), u8::from_str_radix(&hex[2..4], 16).unwrap(), u8::from_str_radix(&hex[4..6], 16).unwrap()];
+    // the HUD: the pill's right-hand padding is one colour (its body), however the stripes run behind it
+    let (r, ..) = crate::shell::osd::hud_image(&s, W, H, 1).expect("the HUD is up");
+    let surface = crate::shell::osd::body(&s);
     let y = r.y as u32 + r.height / 2;
     for x in r.x as u32 + r.width - 12..r.x as u32 + r.width - 4 {
-        assert_eq!(px(&f, x, y), surface, "the HUD is the opaque surface token at x={x}");
+        assert_eq!(px(&f, x, y), surface, "the HUD is its opaque body at x={x}");
     }
     // no shadow around the pill
     let above = (r.x as u32 + r.width / 2, r.y as u32 - 6);
@@ -499,7 +498,7 @@ fn bl2254_the_hud_and_the_title_bar_are_flat_opaque_fills_with_no_shadow_under_r
     glass::record_accessibility_degradation(&mut s);
     let events: Vec<_> = s.telemetry.to_json()["events"].as_array().unwrap().iter().filter(|e| e["type"] == "MaterialDegraded").cloned().collect();
     let names: Vec<&str> = events.iter().filter_map(|e| e["surface"].as_str()).collect();
-    assert!(names.contains(&"hud") && names.contains(&"window:7"), "{names:?}");
+    assert!(names.contains(&"window:7") && !names.contains(&"hud"), "the HUD is solid anyway, nothing degraded: {names:?}");
     assert!(events.iter().all(|e| e["reason"] == "accessibility"));
 }
 

@@ -2,7 +2,6 @@
 """BL2065: a fixture with a deny-listed identifier fails naming it, the repository tree passes, and the deny-list file itself is
 excluded from the scan."""
 import importlib.util
-import os
 import tempfile
 import unittest
 from pathlib import Path

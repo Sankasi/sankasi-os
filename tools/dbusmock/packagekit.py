@@ -7,7 +7,6 @@ Parameters: `installed` ({name: version}), `updates` ([[name, version, summary, 
 Mock-only methods on the main object: MockInstalledVersion(name) -> version, MockAddUpdate, MockSetBroken(name, on).
 """
 
-import json
 import sys
 import types
 

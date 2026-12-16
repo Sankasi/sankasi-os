@@ -1257,6 +1257,44 @@
     "symbol": "image"
   },
   {
+    "label": "Desktop & Dock",
+    "keywords": [
+      "dock",
+      "desktop",
+      "top bar",
+      "taskbar",
+      "pin",
+      "unpin",
+      "pinned apps",
+      "keep in bar"
+    ],
+    "panel": "Desktop & Dock",
+    "link": "sankasi-settings://desktop-dock",
+    "category": "Personalisation",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Apps in the bar",
+    "keywords": [
+      "desktop & dock",
+      "dock",
+      "desktop",
+      "top bar",
+      "taskbar",
+      "pin",
+      "unpin",
+      "pinned apps",
+      "keep in bar",
+      "add app",
+      "remove app",
+      "reorder"
+    ],
+    "panel": "Desktop & Dock",
+    "link": "sankasi-settings://desktop-dock/apps-in-the-bar",
+    "category": "Personalisation",
+    "symbol": "desktop"
+  },
+  {
     "label": "Keyboard",
     "keywords": [
       "layout",

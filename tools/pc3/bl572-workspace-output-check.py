@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """A private empty workspace and child window must migrate between two outputs."""
 import json
-import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import time
-from runtime_dir import compositor_sock, runtime_dir # BL4451
+from pathlib import Path
+
+from runtime_dir import runtime_dir  # BL4451
 
 
 def exchange(path, command=None):

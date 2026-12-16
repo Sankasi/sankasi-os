@@ -243,9 +243,9 @@ fn bl1291_real_quick_settings_selects_pipewire_outputs_by_keyboard_and_chooser()
         }
         live.pump();
     };
-    // focus starts on tile 0 and walks 0,1,2,3,5 (grid), brightness, volume, then the output selector: seven presses
-    for _ in 0..7 {
-        key(&mut live, 108);
+    // BL9936: focus starts on tile 0 and walks down the left column (Bluetooth, Airplane Mode, Displays), then right to Output
+    for code in [108, 108, 108, 106] {
+        key(&mut live, code);
     }
     key(&mut live, 106);
     live.wait(|live| {
@@ -259,8 +259,8 @@ fn bl1291_real_quick_settings_selects_pipewire_outputs_by_keyboard_and_chooser()
     live.wait(|live| live.popup().is_some());
     let picker = live.popup().unwrap();
     let rect = live.state.shell_surfaces[&picker].geometry;
-    // Real VolumeMenu output rows: title, slider, value, Output Device heading, then two sinks.
-    let (x, y) = (rect.x as f64 + 50.0, rect.y as f64 + 170.0);
+    // Real Sound menu output rows (sound_menu::layout, BL9859): header, slider, the Output label, then two sinks: the second one.
+    let (x, y) = (rect.x as f64 + 50.0, rect.y as f64 + 136.0);
     for button in [None, Some((0x110, true)), Some((0x110, false))] {
         live.socket
             .send_pointer_to_layer(picker, (rect.x, rect.y), x, y, button);
@@ -290,14 +290,13 @@ fn bl1291_real_quick_settings_selects_pipewire_outputs_by_keyboard_and_chooser()
         .find(|s| s.namespace == "sankasi-control-centre")
         .unwrap();
     let (id, rect) = (quick.id, quick.geometry);
-    // Output row (control_center::layout_with, BL1385): three 36px toggle rows and two 60px tile rows on a 12px pad and 8px gap,
-    // two 52px slider groups, then the 52px selector at y=400..452: its centre is 426.
+    // BL9936: the Output module stands in the two right columns of the grid's third row: x 176..324, y 176..244
     for button in [None, Some((0x110, true)), Some((0x110, false))] {
         live.socket.send_pointer_to_layer(
             id,
             (rect.x, rect.y),
-            rect.x as f64 + 100.0,
-            rect.y as f64 + 426.0,
+            rect.x as f64 + 230.0,
+            rect.y as f64 + 210.0,
             button,
         );
     }

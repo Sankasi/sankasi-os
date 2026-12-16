@@ -461,7 +461,7 @@ def judge_geometry(evid):
 def text_width_px(text, t):
     from PIL import ImageFont
     font = ImageFont.truetype(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "crates", "sankasi-toolkit", "fonts", "Inter-Regular.ttf"),
-                              round((int(14 * t * 0.75 + 0.5) / 0.75)))
+                              round(int(14 * t * 0.75 + 0.5) / 0.75))
     return font.getlength(text)
 
 

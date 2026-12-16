@@ -19,7 +19,6 @@ these unit tests prove the *mechanisms* that enforce that criterion work
 correctly in isolation, so a real loop failure points to the compositor or
 input injector rather than to broken self-checks.
 """
-import hashlib
 import struct
 import subprocess
 import sys

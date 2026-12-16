@@ -8,12 +8,12 @@ Needs Pillow and rsvg-convert (dev tools; the PNGs are committed). Run: python3 
 import math
 import os
 import subprocess
+import sys
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import prism      # the Frosted Prism artwork (BL1524)
+import prism  # the Frosted Prism artwork (BL1524)
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 PLY = os.path.join(ROOT, "image", "boot-theme", "plymouth", "sankasi")

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """BL84: run the standalone reporter against actual Linux process metrics."""
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -10,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "pc3-budget.sh"
 WORKER = '''import ctypes, time

@@ -1268,6 +1268,17 @@ context_submenu: None,
         crate::home::record_visit(Path::new(path));
     }
 
+    /// BL9940: go to the folder of `file` with it selected; in a long folder, when its listing has arrived.
+    pub fn reveal(&mut self, file: &Path) {
+        let Some(folder) = file.parent() else { return };
+        self.navigate_to(&folder.to_string_lossy());
+        if let Some(i) = self.entries().iter().position(|e| e.path == file) {
+            self.select_index(i);
+        } else if let Some(job) = self.listing.as_mut() {
+            job.keep = Some(file.to_path_buf());
+        }
+    }
+
     fn remember_folder_selection(&mut self) {
         let selected = self.selected_entry().map(|e| e.path.clone());
         self.folder_selections.insert(self.current.clone(), (selected, self.select_all_active));

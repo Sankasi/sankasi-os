@@ -113,8 +113,61 @@ struct Ink {
     divider: [u8; 3],
 }
 
+/// BL5292 (defect/11-terminal, loop #66 / review 2026-12-15-0738 11-terminal "metallic toolbar buttons
+/// introduce another material", "Search, add, split and close controls have uneven visual weight"):
+/// ONE capsule for every strip control. The painted capsule is the same 28 px tall rounded rect
+/// (radius [`STRIP_CTRL_R`]) for Find, New tab and both splits whatever the hit target's size, filled
+/// with ONE flat layer of `fg` at [`STRIP_CTRL_ALPHA`]. The earlier control was two stacked fills
+/// (0.22 + 0.14, together 0.33) plus `liquid_rim`'s bright top-left edge and `liquid_bottom_shadow`'s
+/// dark bottom band: a bevelled metal plate, a second material sitting on the strip.
+pub const STRIP_CTRL_H: u32 = 28;
+/// The shared capsule's corner radius (logical px).
+pub const STRIP_CTRL_R: f32 = 8.0;
+/// The shared capsule's single fill: the theme's `fg` at this alpha over the strip.
+pub const STRIP_CTRL_ALPHA: f32 = 0.22;
+/// The shared capsule's hover/focus fill: the theme's hover ink at this alpha over the strip.
+pub const STRIP_CTRL_HOVER_ALPHA: f32 = 0.30;
+
+/// Paint the shared strip-control capsule for the target `(x, y, w, h)`: a [`STRIP_CTRL_H`] tall
+/// rounded rect of width `w`, horizontally centred on the target and vertically centred in it.
+pub(crate) fn strip_control_capsule(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, fg: [u8; 3]) {
+    let cy = y as i32 + h as i32 / 2;
+    let top = cy - STRIP_CTRL_H as i32 / 2;
+    sankasi_toolkit::controls::aa_round_rect_a(
+        buf,
+        x as f32,
+        top as f32,
+        w as f32,
+        STRIP_CTRL_H as f32,
+        STRIP_CTRL_R,
+        fg,
+        STRIP_CTRL_ALPHA,
+    );
+}
+
+/// The shared capsule's rect for the target `(x, y, w, h)`, as [`strip_control_capsule`] paints it.
+pub(crate) fn strip_control_rect(x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    let cy = y as i32 + h as i32 / 2;
+    (x, cy - STRIP_CTRL_H as i32 / 2, w, STRIP_CTRL_H)
+}
+
+/// BL5292 (defect/11-terminal, loop #66): the shared hover/focus wash over the same capsule.
+pub(crate) fn strip_control_hover(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, hover: [u8; 3]) {
+    let (cx, cy, cw, ch) = strip_control_rect(x, y, w, h);
+    sankasi_toolkit::controls::aa_round_rect_a(
+        buf,
+        cx as f32,
+        cy as f32,
+        cw as f32,
+        ch as f32,
+        STRIP_CTRL_R,
+        hover,
+        STRIP_CTRL_HOVER_ALPHA,
+    );
+}
+
 /// BL5292 (defect/11-terminal, loop #42): ONE resolved glyph ink for every strip control (split,
-/// plus, search). The theme-derived shared ink (text_secondary pulled 80% toward text_primary) is
+/// plus, search, the tab's close). The theme-derived shared ink (text_secondary pulled 80% toward text_primary) is
 /// used when it meets the 3:1 non-text contrast against the composited capsule fill; otherwise white
 /// (which meets 3:1 on the medium frost), and only then black. Previously the split glyphs auto-picked
 /// black/white at 4.5:1 (BL9432) while plus/search used theme ink, so black split glyphs dominated and
@@ -139,6 +192,23 @@ pub(crate) fn strip_glyph_ink(theme: &Theme) -> [u8; 3] {
         [255, 255, 255]
     } else {
         [0, 0, 0]
+    }
+}
+
+/// BL5292 (defect/11-terminal, loop #66): the tab's close glyph carries the shared strip ink, so the
+/// close and the search/plus/split controls weigh the same. It is checked against the two grounds the
+/// close sits on — the strip and the active tab (the strip washed 0.18 toward white by the active tab's
+/// overlay) — and falls back to white (the BL9549 ground) when the shared ink cannot hold 3:1 there.
+pub(crate) fn strip_close_ink(theme: &Theme) -> [u8; 3] {
+    let shared = strip_glyph_ink(theme);
+    let strip = fill_or_strip(theme);
+    let active_tab = mix(strip, [255, 255, 255], 0.18);
+    if sankasi_toolkit::standard::contrast(shared, strip) >= 3.0
+        && sankasi_toolkit::standard::contrast(shared, active_tab) >= 3.0
+    {
+        shared
+    } else {
+        [255, 255, 255]
     }
 }
 
@@ -209,57 +279,44 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
         buf.fill_rect(area_end.max(0), 0, (w as i32 - area_end).max(0) as u32, tabs::ROW_H - 1, fill);
         buf.fill_rect(0, 0, inset.max(0) as u32, tabs::ROW_H - 1, fill);
     }
-    // BL9480 (astra54/terminal-find-entry): 28 px Find button opening the
-    // existing search overlay. Uses 16 px magnifier icon centred in the
-    // capsule, with hover fill matching the new-tab button treatment.
+    // BL9480 (astra54/terminal-find-entry): the Find button opening the existing search overlay.
+    // BL5292 (loop #66): it is drawn by the shared strip-control capsule (one material, one geometry)
+    // and its magnifier carries the shared 18 px glyph size and ink of the other strip controls.
     if tabs::strip_buttons_visible(w) {
         let (fx, fy, fw, fh) = tabs.find_rect(w);
-        let f_r = 8.0_f32; // BL9735: compact rounded-rect, same family as new-tab/split
         let fg = theme.token("fg").unwrap_or(theme.fg);
-        // BL5292 (loop #62): the 0.52 silver frost read as bevelled buttons, a
-        // separate visual system from the strip; the control fill comes down to
-        // the 0.22/0.14 glass family so the buttons integrate with the strip.
-        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32, fy as f32, fw as f32, fh as f32, f_r, fg, 0.22);
-        sankasi_toolkit::controls::aa_round_rect_a(buf, fx as f32 + 1.0, fy as f32 + 1.0, fw as f32 - 2.0, fh as f32 - 2.0, f_r - 1.0, fg, 0.14);
-        sankasi_toolkit::glass::liquid_rim(buf, fx, fy, fw, fh, f_r as u32);
-        sankasi_toolkit::glass::liquid_bottom_shadow(buf, fx, fy, fw, fh, f_r as u32);
+        strip_control_capsule(buf, fx, fy, fw, fh, fg);
         if tabs.hover_find {
-            sankasi_toolkit::controls::aa_round_rect(buf, fx as f32 - 2.0, fy as f32 - 2.0, fw as f32 + 4.0, fh as f32 + 4.0, f_r + 2.0, ink.hover);
+            strip_control_hover(buf, fx, fy, fw, fh, ink.hover);
         }
-        // 16 px magnifier icon centred in the 28 px capsule.
+        let g = crate::STRIP_GLYPH as i32;
         ICONS.with(|c| {
             let mut c = c.borrow_mut();
             c.set_scale(buf.scale());
-            if let Some(icon) = c.get("edit-find-symbolic", 16, strip_glyph_ink(theme)) {
-                sankasi_toolkit::icons::blit_icon(buf, &icon, fx + (fw as i32 - 16) / 2, fy + (fh as i32 - 16) / 2);
+            if let Some(icon) = c.get("edit-find-symbolic", crate::STRIP_GLYPH, strip_glyph_ink(theme)) {
+                sankasi_toolkit::icons::blit_icon(buf, &icon, fx + (fw as i32 - g) / 2, fy + (fh as i32 - g) / 2);
             }
         });
     }
-    // BL9135: the new-tab button is a capsule matching the split controls' geometry — a 28 px tall
-    // rounded rect with the same frost density (0.52/0.40 double-layer) and liquid rim/shadow as
-    // the split group capsule, so all strip controls read as one consistent material family.
+    // BL9135: the new-tab button is a capsule matching the split controls' geometry.
+    // BL5292 (loop #66): the shared strip-control capsule (one flat fill, no bevel) so every strip
+    // action is the same construction; its + is the shared 18 px glyph extent at the shared ink.
     let (nx, ny, nw, nh) = tabs.new_tab_rect(w);
-    // BL9735: compact rounded-rect (radius 8), not a full circle, matching the
-    // split/find capsules so every strip action shares one compact geometry.
-    let cap_r = 8.0_f32;
     let fg = theme.token("fg").unwrap_or(theme.fg);
-    // BL5292 (loop #62): same 0.22/0.14 glass family as the split/find controls.
-    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32, ny as f32, nw as f32, nh as f32, cap_r, fg, 0.22);
-    sankasi_toolkit::controls::aa_round_rect_a(buf, nx as f32 + 1.0, ny as f32 + 1.0, nw as f32 - 2.0, nh as f32 - 2.0, cap_r - 1.0, fg, 0.14);
-    sankasi_toolkit::glass::liquid_rim(buf, nx, ny, nw, nh, cap_r as u32);
-    sankasi_toolkit::glass::liquid_bottom_shadow(buf, nx, ny, nw, nh, cap_r as u32);
+    strip_control_capsule(buf, nx, ny, nw, nh, fg);
     if tabs.hover_new {
-        sankasi_toolkit::controls::aa_round_rect(buf, nx as f32 - 2.0, ny as f32 - 2.0, nw as f32 + 4.0, nh as f32 + 4.0, cap_r + 2.0, ink.hover);
+        strip_control_hover(buf, nx, ny, nw, nh, ink.hover);
     }
     let (cx, cy) = (nx + nw as i32 / 2, ny + nh as i32 / 2);
     // BL9016 (loop 64 "split controls are faint"): the + is a 2 px stroke; BL5292 resolves it to the
     // same shared strip glyph ink as the split/search glyphs so the strip is one consistent family.
     let plus = strip_glyph_ink(theme);
-    // BL9590 (astra57/terminal-new-tab-geometry): a flat 16 px plus on the
-    // 28 px circular target — one 16x16 glyph extent, 2 px stroke, centred
-    // on the control so it reads flat against the strip like the split glyphs.
-    buf.fill_rect(cx - 8, cy - 1, 16, 2, plus);
-    buf.fill_rect(cx - 1, cy - 8, 2, 16, plus);
+    // BL9590 (astra57/terminal-new-tab-geometry): a flat plus centred on the control, 2 px stroke.
+    // BL5292 (loop #66): its extent is the shared strip glyph size (18 px), so the +, the magnifier and
+    // the two split glyphs are the same size and weight instead of 16/18/16.
+    let half = (crate::STRIP_GLYPH as i32) / 2;
+    buf.fill_rect(cx - half, cy - 1, (2 * half) as u32, 2, plus);
+    buf.fill_rect(cx - 1, cy - half, 2, (2 * half) as u32, plus);
     // the overflow chevron-down (28 px): `hover` fill under the pointer or while its menu is open
     if overflowing {
         let (bx, by, bw, bh) = tabs.chevron_rect(w);
@@ -455,11 +512,12 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
         if over || pressed {
             fill_round(buf, cl as f32, ct as f32, tabs::CLOSE_HIT as f32, tabs::CLOSE_HIT as f32, 4.0, ink.danger, if pressed { 0.20 } else { 0.12 });
         }
-        // BL9549 (astra56/terminal-tab-opaque-backing): close-glyph ink uses
-        // primary ink for all tab states since the active tab no longer has
-        // an opaque white ground; the 0.18 alpha overlay transmits the
-        // wallpaper backdrop so dark ink would be unreadable on bright areas.
-        let close_ink = ink.primary;
+        // BL9549 (astra56/terminal-tab-opaque-backing): close-glyph ink must stay readable on the
+        // transmitted backdrop (the active tab's 0.18 white overlay lets the wallpaper through).
+        // BL5292 (loop #66): it is the SAME ink as the other strip controls (the shared glyph ink), so
+        // the close no longer out-weights the search/plus/split glyphs; it falls back to white when the
+        // shared ink cannot hold 3:1 on the strip or on the active tab's washed ground.
+        let close_ink = strip_close_ink(theme);
         crate::chrome_glass::draw_close_cross_sized(buf, cl + tabs::CLOSE_HIT as i32 / 2, ct + tabs::CLOSE_HIT as i32 / 2, tabs::CLOSE_GLYPH as f32 / 2.0, close_ink, close_a * opacity);
     }
     // the bell dot: 6 px `warn`, the tab's top-right corner, pulsing once then staying

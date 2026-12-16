@@ -32,7 +32,8 @@ fn bl1385_real_rows_measure_track_thumb_icon_label_and_hit_targets() {
                 .into_iter()
                 .enumerate()
                 {
-                    let row = layout.tiles[i];
+                    // a full-width status row; the Control Centre's own tiles are no longer this painter's (BL9936)
+                    let row = cc::Row2 { x: cc::PAD, y: cc::PAD + i as f32 * (crate::status_menu::TOGGLE_ROW_H + cc::V_GAP), w: cc::WIDTH - 2.0 * cc::PAD, h: crate::status_menu::TOGGLE_ROW_H };
                     draw_status_toggle_row(
                         &mut frame,
                         &mut text,
@@ -135,14 +136,7 @@ fn bl1385_real_rows_measure_track_thumb_icon_label_and_hit_targets() {
                         ink_in(row.x + 28., sx - 40.) > 20,
                         "{label} text must actually render"
                     );
-                    if cc::has_detail(cc::TILES[i]) {
-                        let ch = cc::chevron_rect(&row);
-                        assert!(
-                            !ch.contains(sx + 18., sy + 10.),
-                            "clicking switch must not expand details"
-                        );
-                        assert!(row.contains(sx + 18., sy + 10.));
-                    }
+                    assert!(row.contains(sx + 18., sy + 10.));
                     println!("BL1385 {label} dark={} on={on} scale={scale}: track={},{},{}x{} thumb={}x{} row hit=36",theme.dark,x0,y0,x1-x0,y1-y0,tx1-tx0,ty1-ty0);
                 }
                 if scale == 1. {

@@ -32,14 +32,14 @@ fn bl1353_switch_dimensions_and_colours_at_scale_1() {
 
         let centre_y = 20 + SWITCH_H / 2; // 31
 
-        // Track width: pixel at x=59 (right edge) must be painted, x=60 must be bg.
-        assert_ne!(rgb_at(&buf, 59, centre_y), bg,
-            "BL1353: track right edge (x=59) must be painted");
-        assert_eq!(rgb_at(&buf, 60, centre_y), bg,
-            "BL1353: pixel beyond track (x=60) must be background");
+        // Track width (BL9882: 38 px): pixel at x=57 (right edge) must be painted, x=58 must be bg.
+        assert_ne!(rgb_at(&buf, 57, centre_y), bg,
+            "BL1353: track right edge (x=57) must be painted");
+        assert_eq!(rgb_at(&buf, 58, centre_y), bg,
+            "BL9882: pixel beyond the 38 px track (x=58) must be background");
 
         // Track height: pixel at y=41 (bottom edge) must be painted, y=42 must be bg.
-        let centre_x = 20 + SWITCH_W / 2; // 40
+        let centre_x = 20 + SWITCH_W / 2; // 39
         assert_ne!(rgb_at(&buf, centre_x, 41), bg,
             "BL1353: track bottom edge (y=41) must be painted");
         assert_eq!(rgb_at(&buf, centre_x, 42), bg,
@@ -81,8 +81,8 @@ fn bl1353_switch_dimensions_and_colours_at_scale_1() {
         buf_on.clear(bg);
         draw_switch(&mut buf_on, &theme, 20, 20, 1.0, false);
 
-        // On-state knob centre at x=49 must be white.
-        assert_eq!(rgb_at(&buf_on, 49, centre_y), [255, 255, 255],
+        // On-state knob centre at x=47 must be white (BL9882: 38 px track, knob centre 20+11+16).
+        assert_eq!(rgb_at(&buf_on, 47, centre_y), [255, 255, 255],
             "BL1353: on-state knob centre must be white");
 
         // On-state track colour must be accent.
@@ -125,12 +125,12 @@ fn bl1353_switch_scales_identically_at_fractional_scales() {
 
             let centre_ly = oy + SWITCH_H / 2;
 
-            // Track right edge at logical x=59 must be painted.
-            assert_ne!(sample(59, centre_ly), bg,
+            // Track right edge (BL9882: the 38 px track ends at logical x = 20 + 38 - 1 = 57) must be painted.
+            assert_ne!(sample(SWITCH_W + ox - 1, centre_ly), bg,
                 "BL1353: track right edge must be painted at scale={scale}");
 
-            // Pixel beyond track at logical x=60 must be background.
-            assert_eq!(sample(60, centre_ly), bg,
+            // Pixel beyond track (BL9882: logical x=58, one past the 38 px track) must be background.
+            assert_eq!(sample(SWITCH_W + ox, centre_ly), bg,
                 "BL1353: pixel beyond track must be bg at scale={scale}");
 
             // Track bottom edge at logical y=41 must be painted.

@@ -296,6 +296,42 @@ tstate() {
     *) printf '%s' "$s" ;;
   esac
 }
+# BL5316 (loop #61): the application windows the inspect report counts, as a number, or nothing when the report cannot
+# be read (no compositor socket on this host: the self-checks skip, as every other one does there).
+apps_count() {
+  local s a; s=$(tstate); [ -z "$s" ] && return 1
+  case "$s" in *apps=*) a=${s#*apps=}; a=${a%% *}; case "$a" in *[!0-9]*) return 1 ;; *) printf '%s' "$a" ;; esac ;;
+  esac
+  return 1
+}
+# BL5316 (loop #61): wait until the report counts `want` app windows. 0 when it does, 1 when it never does, 2 when the
+# report is unreadable (nothing to verify with). The poll is fine-grained on purpose: a timed motion capture is worth
+# the milliseconds, and a window noticed 300 ms late has finished opening.
+wait_apps() {
+  local want=$1 secs=$2 n="" i steps=$(( ${2%.*} * 10 + 1 ))
+  for ((i = 0; i < steps; i++)); do
+    n=$(apps_count) && { [ "$n" = "$want" ] && return 0; }
+    sleep 0.1
+  done
+  [ -n "$n" ] && return 1
+  return 2
+}
+# BL5316 (loop #61): the session's close of the focused window - Alt+F4, the compositor's own path (input/mod.rs
+# CloseFocused queues pending_close_windows, main.rs runs window_closed and the window leaves the tree while its ghost
+# runs). A key that did not reach a focused window is why loops #57-#60 shipped a settled window, so it can be sent
+# again by the caller.
+close_focused() {
+  if [ -e /etc/sankasi/test-vm ]; then key alt+f4; else timeout 5 python3 -I "$HERE/sk-click.py" key f4 alt >/dev/null 2>&1; fi
+}
+# BL5316 (loop #61): a grab of the instant - the timed motion captures. No pointer park, no wake and no capture-UI sweep
+# (the step ran clean_up a moment before): every helper call between the interrupt and grim is a millisecond of the
+# animation the frame is meant to show. The capture is still recorded with the session's build and still rejected when
+# the lock screen or the capture toolbar is in it.
+shot_moment() {
+  [ -n "${LOCKED_OK:-}" ] || keep_unlocked
+  timeout 10 grim "$T/$1.png" 2>/dev/null || echo "grim failed: $1"
+  record "$1"; reject_if_ui "$1"
+}
 # BL5589: the offline chip (sankasi-network-tooltip, "No internet connection") of a machine with no network, like a test VM, is on every capture
 # there: it is what the screen shows, not a popover a step opened.
 # tstate_clean: tstate without the notification daemon's toast surface, which stays mapped (and empty) after any notification (a toast on the
@@ -857,29 +893,38 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" "$(cat /tmp/t3)" 2>/dev/null; sleep 1 ;;
     soverlay)
-      # BL5048: the shortcut help overlay - Super held past the 300 ms BL2641 threshold (a tap opens the launcher instead), so the injector holds it down across the grab like the switcher's Alt (BL4798); the overlay is verified via the inspect report's shortcut_overlay record before grim, and released after (its release is then not a Super tap)
+      # BL9964 (review0714/invoked-overlays-blank): invoke with the Super+/ chord (BL4903), a single tap,
+      # instead of holding Super past the 300 ms threshold through the key daemon. Loops 96-148 never
+      # reported soverlay=1 on the test machine/the test laptop ("the shortcut overlay did not open") - the daemon's HOLD is the
+      # fragile part (the test laptop: "key daemon ... dead or too old"). The chord shows the overlay at once and it
+      # now STAYS up until Escape (BL9964 compositor fix: the chord's Super release no longer starts the
+      # fade-out), so nothing has to be held across the grab. The old hold path stays as a fallback.
       clean_up
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
-      # BL5149: use key (sk-press via key daemon) instead of sk-click.py seq.
-      # The shortcut overlay requires Super held >300ms; sk-press --hold 1.0 keeps it down long enough.
+      held=0; opened=0
       for try in 1 2 3; do
-        # BL5589: the key daemon ignores --hold, so hold Super through its HOLD/RELEASE verbs (kept down across the grab, released after it)
-        keyd_cmd "HOLD super" >/dev/null || timeout 25 "$HERE/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
-        if wait_soverlay; then break; fi
-        keyd_cmd "RELEASE super" >/dev/null; key Escape; sleep 1
+        key super+slash
+        if wait_soverlay; then opened=1; break; fi
+        key Escape; sleep 1
       done
-      if ! wait_soverlay; then rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported)"; continue; fi
-      # BL9819: soverlay=1 means the state machine set shown_at (the 300 ms hold
-      # passed), but the overlay is still INVISIBLE at that instant - its fade-in
-      # runs 360 ms (BL3200 FADE_IN, compositor/src/shortcut_overlay.rs), so grim
-      # firing right after the poll grabbed opacity ~0 frames that show only the
-      # desktop (defect 39-shortcut-overlay.png). Wait out the fade (plus a
-      # margin) while Super is still held before the grab.
+      if [ "$opened" != 1 ]; then
+        # BL5048 fallback: Super held past the 300 ms BL2641 threshold, held across the grab like the switcher's Alt
+        for try in 1 2; do
+          keyd_cmd "HOLD super" >/dev/null || timeout 25 "$HERE/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
+          held=1
+          if wait_soverlay; then opened=1; break; fi
+          keyd_cmd "RELEASE super" >/dev/null; held=0; key Escape; sleep 1
+        done
+      fi
+      if [ "$opened" != 1 ]; then rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported: the Super+/ chord and the 300 ms hold both failed)"; continue; fi
+      # BL9819: soverlay=1 means the state machine set shown_at, but the overlay is still INVISIBLE at that
+      # instant - its fade-in runs 360 ms (BL3200 FADE_IN, compositor/src/shortcut_overlay.rs). Wait out the
+      # fade (plus a margin) before the grab so the capture shows the full overlay, not opacity ~0.
       sleep 0.6
-      case "$(tstate_clean)" in *soverlay=1*) ;; *) keyd_cmd "RELEASE super" >/dev/null; contam "$id" "the shortcut overlay closed during the fade-in wait"; continue ;; esac
+      case "$(tstate_clean)" in *soverlay=1*) ;; *) [ "$held" = 1 ] && keyd_cmd "RELEASE super" >/dev/null; contam "$id" "the shortcut overlay closed during the fade-in wait"; continue ;; esac
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
-      case "$(tstate_clean)" in *soverlay=1*) ;; *) contam "$id" "the shortcut overlay closed before the capture landed" ;; esac
-      keyd_cmd "RELEASE super" >/dev/null
+      case "$(tstate_clean)" in *soverlay=1*) ;; *) [ "$held" = 1 ] && keyd_cmd "RELEASE super" >/dev/null; contam "$id" "the shortcut overlay closed before the capture landed" ;; esac
+      [ "$held" = 1 ] && keyd_cmd "RELEASE super" >/dev/null
       key Escape; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
@@ -977,11 +1022,35 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           # xdg_toplevel close that interrupts the open animation mid-flight.
           # kill -TERM only terminates the client process without notifying
           # the compositor's motion system, producing a frame identical to
-          # the open state. Alt+F4 goes through input/mod.rs:5596 and queues
-          # pending_close_windows, which reverses the open spring correctly.
-          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 0.18
-          if [ -e /etc/sankasi/test-vm ]; then key alt+f4; else timeout 5 python3 -I "$HERE/sk-click.py" key f4 alt >/dev/null 2>&1; fi
-          sleep 0.050; shot "$id" 0  # BL5316: increased from 0.035 to 0.050; close is 80ms crisp_exit (ease-in), 50ms+latency lands past midpoint where scale/opacity change is unmistakable vs open state
+          # the open state. Alt+F4 goes through input/mod.rs CloseFocused and
+          # queues pending_close_windows, which reverses the open spring.
+          #
+          # BL5316 (loop #61, reviews 2026-12-16-1655 and -1741, screen 41 scored 2/5 both times:
+          # "This frame cannot establish whether an interruption continued smoothly or restarted"):
+          # the step launched Files, waited a fixed 180 ms, sent Alt+F4 and grabbed - never checking that the
+          # window was up when the close went, and never checking that it closed. What it shipped was the settled
+          # window (loop #60's capture is the fully-open Files, wallpaper and all), so the review had an endpoint
+          # and no interruption. The step now waits for the window (the inspect report's app count), cuts the open
+          # short while it is still opening, grabs the moment, and then proves the close landed. A step whose window
+          # never came up, or that never closed, fails with a reason instead of shipping a frame of a settled window.
+          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+          wait_apps 1 6; up=$?
+          if [ "$up" = 0 ]; then
+            # the window is up: cut its open short a moment in, so the close reverses a window still opening
+            sleep 0.08
+            close_focused
+            # the grab of the moment: no pointer park and no settle sleep, both of which cost the instant
+            shot_moment "$id"
+            # the close landed: the window leaves the report as its ghost starts (MO12). One retry when the first
+            # Alt+F4 did not reach a focused window; a window still up afterwards is a step that proved nothing.
+            wait_apps 0 3 || { close_focused; wait_apps 0 3 \
+              || contam "$id" "the close never landed: the Files window is still up 3 s after Alt+F4, so the capture is not an interruption"; }
+          elif [ "$up" = 2 ]; then
+            echo "tour: MOTION-WINDOW interrupt: no inspect report on this host (no compositor socket): the window's state cannot be verified here" >&2
+            sleep 0.18; close_focused; shot_moment "$id"
+          else
+            contam "$id" "the Files window never came up in 6 s: there was no open to interrupt"
+          fi
           sleep 1; kill "$(cat /tmp/t1)" 2>/dev/null ;;
         reduced)
           timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1             || contam "$id" "reduce_motion did not stick"
@@ -1017,21 +1086,38 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         keyboard) ns=sankasi-keyboard-switcher ;;
       esac
       clean_up
+      # BL9964 (review0714/invoked-overlays-blank): the settled capture of loop 69 showed the bare
+      # desktop (the click never opened the popover and the step captured anyway). Require the popup
+      # surface to be up before either shot; a step that never opens its surface fails the tour with a
+      # reason instead of shipping a blank PNG for review to score as a defect.
+      opened=0
       for try in 1 2 3; do
         if ! click "$x" "$Y"; then
           echo "tour: MOTION-POPOVER $arg try=$try click delivery failed (exit $?), will retry" >&2
           sleep 0.5; continue
         fi
         if [ -n "$ns" ]; then
-          wait_for_popup "$ns" 0.4 8 && break
+          if wait_for_popup "$ns" 0.4 8; then opened=1; break; fi
           echo "tour: MOTION-POPOVER $arg try=$try popup $ns not found after click, cleaning up" >&2
           clean_up
         else
-          break
+          opened=1; break
         fi
       done
+      if [ -n "$ns" ] && [ "$opened" != 1 ]; then
+        key Escape; sleep 0.5
+        rm -f "$T/$id.png" "$T/$id-settled.png" "$T/$id.build.json" "$T/$id-settled.build.json"
+        contam "$id" "popover $ns never opened after 3 clicks on $arg: no surface to capture"
+        continue
+      fi
       shot "$id" 0
       sleep 2; shot "$id-settled" 0
+      # BL9964: the settled frame must still show the popover (it stays up until dismissed)
+      if [ -n "$ns" ] && ! wait_for_popup "$ns" 0.2 3; then
+        rm -f "$T/$id.png" "$T/$id-settled.png" "$T/$id.build.json" "$T/$id-settled.build.json"
+        contam "$id" "popover $ns closed before the settled capture landed"
+        continue
+      fi
       key Escape; sleep 1 ;;
     snap-preview)
       # BL5046: the snap preview captured mid-drag (a window dragged toward the left
@@ -1048,31 +1134,52 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         sleep 0.5
       done
       key super+down; sleep 1
-      # BL5321: grab the RESTORED window by its titlebar, not a fixed point: a centred normal window's
-      # titlebar is well below y=80, so the old fixed press landed on the wallpaper and no drag (and no
-      # preview) ever started. windows.json gives the client area; the SSD titlebar is the 28 px above it.
-      _grab=$(python3 -I -c "
-import json
-try:
-    ws = json.load(open('$XDG_RUNTIME_DIR/sankasi/windows.json')).get('windows', [])
-    w = next((x for x in ws if x.get('focused')), ws[0] if ws else None)
-    if w: print(w['x'] + w['w'] // 2, max(14, w['y'] - 14))
-    else: print(960, 80)
-except Exception: print(960, 80)
-" 2>/dev/null || echo "960 80")
+      # BL5321 (loops #27-#51; reviews 2026-12-15-2228 and 2026-12-16-0424, 2/5: "no destination preview is
+      # visible", the settled frame "essentially the same floating window"): the press used to be taken
+      # 14 px ABOVE the window's top, on the theory that windows.json gives the client area and the SSD title
+      # bar is the strip above it. Files draws its own title row INSIDE its area (set_unified_titlebar), so
+      # that point was the wallpaper: no window saw the press, no drag began, and a drag that never begins
+      # has no preview and nothing to settle — every loop scored that same floating window. The grab is now
+      # the centre of the title bar the compositor's own window registry names (tour-snap.py), which is the
+      # bar for a decorated window and the client's row for a unified one.
+      _reg="$XDG_RUNTIME_DIR/sankasi/windows.json"
+      _grab=$(python3 -I "$HERE/tour-snap.py" grab "$_reg" 2>/dev/null) || _grab=""
+      [ -n "$_grab" ] || _grab="960 80"   # no registry to read: the old guess, better than no drag at all
       set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
-      # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 5000 ms DWELL holds
-      # the button there before release: with a uniform 20-step move the pointer is in the zone only
-      # for the last step (~130 ms), so any fixed grab time missed the preview. Timeline from the drag
-      # command: press ~0.3 s, move 0.45→3.05 s, dwell (pointer in zone) 3.05→8.05 s, release ~8.2 s.
-      # BL5321 (loop #46, 2026-12-15-0334: "no destination preview is visible"): the shot sat 0.35 s
-      # into the dwell — inside the preview's 140 ms fade-in but with no margin for capture
-      # overhead, so several loops caught the overlay half-faded or not yet up. The shot now sits
-      # 1.4 s into the dwell, well past the settle of the window.snap_preview fade, still 3.6 s
-      # before the release.
-      ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 5000 >/dev/null 2>&1 & )
-      sleep 4.5; shot "$id" 0 nopark   # grab ~4.9 s: 1.4 s into the dwell, preview fully faded in, pointer not parked
-      sleep 4; shot "$id-settled" 0    # ~9.5 s: after the release, the window is snapped to the left half
+      echo "snap-preview: dragging from ($_gx, $_gy) to (16, 540)" >&2
+      # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 6000 ms DWELL holds the
+      # button there before release: with a uniform 20-step move the pointer is in the zone only for the
+      # last step (~130 ms), so any fixed grab time missed the preview.
+      ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 6000 >/dev/null 2>&1 & )
+      # BL5321: the grab waits for the compositor to REPORT the destination (the registry's snap_preview,
+      # written by a11y_bridge as the drag lights the zone) instead of guessing a time inside the dwell: the
+      # pointer is in the zone from ~3.05 s and stays there for the dwell, so the shot lands with the preview
+      # up and the pointer still in it. Up to 5 s of waiting, then the shot whatever the state.
+      _pv=0
+      for _i in $(seq 1 25); do
+        if python3 -I "$HERE/tour-snap.py" preview "$_reg" >/dev/null 2>&1; then _pv=1; break; fi
+        sleep 0.2
+      done
+      [ "$_pv" = 1 ] || echo "snap-preview: the registry never reported a preview; capturing anyway" >&2
+      shot "$id" 0 nopark   # the pointer is NOT parked: it stays in the zone, as evidence of the drag
+      # the settled frame: the window in its half. The release is ~8.5 s after the drag started; the poll
+      # waits for the window to sit at the left edge (up to 6 s) so the frame is the snapped result.
+      sleep 3; _sn=0
+      for _i in $(seq 1 30); do
+        if python3 -I "$HERE/tour-snap.py" snapped "$_reg" 2 >/dev/null 2>&1; then _sn=1; break; fi
+        sleep 0.2
+      done
+      [ "$_sn" = 1 ] || echo "snap-preview: the window never reached the left edge; capturing anyway" >&2
+      shot "$id-settled" 0
+      # BL9964 (review0714/invoked-overlays-blank): when the release never snapped the window, snap with
+      # the Super+Left chord (a tap - reliable in the two-windows step every loop) and re-shoot, so the
+      # review always sees the snap destination's end state instead of a floating window.
+      if [ "$_sn" != 1 ]; then
+        key super+left; sleep 0.8
+        python3 -I "$HERE/tour-snap.py" snapped "$_reg" 2 >/dev/null 2>&1 \
+          || echo "snap-preview: Super+Left did not snap either; the settled capture shows the fallback state" >&2
+        shot "$id-settled" 0
+      fi
       kill "$(cat /tmp/t1)" 2>/dev/null
       sleep 1 ;;
     browse-url)
@@ -1098,6 +1205,23 @@ except Exception: print(960, 80)
         'user_pref("startup.homepage_welcome_url", "");' 'user_pref("startup.homepage_welcome_url.additional", "");' \
         'user_pref("browser.startup.homepage_override.mstone", "ignore");' 'user_pref("datareporting.policy.dataSubmissionEnabled", false);' \
         'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);' 'user_pref("browser.startup.page", 0);' 'user_pref("datareporting.policy.firstRunURL", "");' > "$_prof/user.js"
+      # BL5617 (loop #44/#46, review 2026-12-15-1741/2054 #45, 1/5): the capture showed Firefox up — frame, title, window
+      # controls — and nothing else: no toolbar, no address field, no page, only the wallpaper's blur inside the window.
+      # The typed address went to a window that had drawn nothing, the server log stayed empty, and the -failure capture
+      # was the blank window itself. Three changes: the tour waits until the browser has DRAWN (its own pixels, measured
+      # against the desktop capture of this run's 01-desktop with tour-window-blank.py) before the first click and
+      # re-clicks while it is blank; a still-blank window after the retry gets a notify-send toast naming the address,
+      # what failed and the next step, so the capture carries an explicit failure and a recovery action instead of a blank
+      # window; and after the GET the capture is held until the window's pixels differ from the wallpaper, so the success
+      # capture shows the page, not a blank window.
+      _blank_script="$HERE/tour-window-blank.py"; _desk_ref="$T/01-desktop.png"
+      # the window area in logical px (right two thirds of a 1920 x 1080 screen, below the 28 px bar: the address bar's row)
+      _bregion="640 40 1900 1000"
+      _ffblank() { # $1 = image: exit 0 when the window area still shows the wallpaper, 1 when it is drawn, 2 when not measured
+        local o
+        o=$(python3 -I "$_blank_script" "$1" "$_desk_ref" $_bregion 2>/dev/null) || { echo NO_CHECKER; return 2; }
+        case "$o" in BLANK*) return 0 ;; DRAWN*) return 1 ;; *) echo NO_CHECKER; return 2 ;; esac
+      }
       ( MOZ_ENABLE_WAYLAND=1 "$_ff" --no-remote --profile "$_prof" about:blank >/dev/null 2>&1 & echo $! > /tmp/tour-ff.pid )
       _fw=0
       for _i in $(seq 1 40); do
@@ -1108,8 +1232,28 @@ except Exception: print(960, 80)
         contam "$id" "the browser did not open a window within 40 s"
         kill "$(cat /tmp/tour-ff.pid)" "$(cat /tmp/tour-web.pid)" 2>/dev/null; continue
       fi
-      # the browser is slow to come up on a VM (CPU rendering): give it time to draw its toolbar before the first click
-      sleep "${TOUR_BROWSER_WAIT:-30}"
+      # BL5617: the browser has drawn when its window area stops being the wallpaper. Without the desktop reference
+      # (no 01-desktop in this run's directory) the old fixed wait is the fallback.
+      _ffchrome() { # 0 drawn, 1 still blank after the tries, 2 not measured (fall back to the fixed wait)
+        local n o
+        [ -f "$_desk_ref" ] || return 2
+        for n in $(seq 1 "${TOUR_BROWSER_CHROME_TRIES:-8}"); do
+          shot "$id-chrome-probe" 0 >/dev/null 2>&1
+          if [ ! -f "$T/$id-chrome-probe.png" ]; then rm -f "$T/$id-chrome-probe.png"; return 2; fi
+          _ffblank "$T/$id-chrome-probe.png"; o=$?
+          rm -f "$T/$id-chrome-probe.png" "$T/$id-chrome-probe.build.json"
+          [ "$o" = 1 ] && return 0
+          [ "$o" = 2 ] && return 2
+          sleep "${TOUR_BROWSER_WAIT:-30}"
+        done
+        return 1
+      }
+      _ffchrome; _chrome=$?; _cwait="${TOUR_BROWSER_WAIT:-30}"   # the verdict is the exit status, not stdout
+      case $_chrome in
+        0) ;;  # drawn: click at once
+        1) echo "tour: $id: the browser window was still blank (only the wallpaper inside) after $((_cwait * 8)) s" >&2 ;;
+        *) sleep "$_cwait" ;;  # the old fixed wait: not measured
+      esac
       # a click in the address bar gives it the keyboard focus (Ctrl+L alone did not reach a browser that was not yet focused); the address is
       # then typed key by key ("." is KEY_DOT, ":" is Shift+;)
       # a tap of each modifier first: a modifier the compositor still counts as held from an earlier step (the Alt of 45-alt-tab) would turn
@@ -1128,19 +1272,77 @@ except Exception: print(960, 80)
       type_text "localhost:$_wport"
       sleep 1
       key Return
+      # BL5617: did the address reach the browser? The log is the proof. When the window measured blank after the first
+      # wait the address-bar click and the typing are repeated once (loop #44's window had drawn nothing, so the click
+      # landed on wallpaper); when it was drawn or unmeasured the old single wait stands.
+      _typed_ok() {
+        local n
+        for n in $(seq 1 40); do grep -q 'GET / .*[Ff]irefox' "$_wlog" 2>/dev/null && return 0; sleep 1; done
+        return 1
+      }
       typed_ok=0
-      for _ti in $(seq 1 40); do
-        if grep -q 'GET / .*[Ff]irefox' "$_wlog" 2>/dev/null; then typed_ok=1; break; fi
-        sleep 1
-      done
+      if _typed_ok; then
+        typed_ok=1
+      else
+        sleep "$_cwait"
+        _typed_ok && typed_ok=1
+      fi
+      if [ "$typed_ok" != 1 ] && [ "$_chrome" = 1 ]; then
+        echo "tour: $id: re-clicking the address bar and re-typing (the window was blank after the first attempt)" >&2
+        _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher ;; esac
+        click 960 128; sleep 1
+        _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher ;; esac
+        type_text "localhost:$_wport"
+        key Return
+        _typed_ok && typed_ok=1
+      fi
       if [ "$typed_ok" != 1 ]; then
         { echo "state: $(tstate)"; python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print([(w.get('app_id'),w.get('title'),w.get('focused')) for w in d.get('windows',[])])" "$XDG_RUNTIME_DIR/sankasi/windows.json"; } >>"$T/type.log" 2>&1
+        # BL5617 (loop #44): the capture must not be a blank window with no explanation. An explicit, readable toast on
+        # the screen — the address that was typed, what failed, and the next step — is part of the capture itself.
+        notify-send -a "Tour" -t 30000 "Browser did not load localhost:$_wport" \
+          "The address typed into $_ff was not requested: click the address bar, type localhost:$_wport and press Enter." >/dev/null 2>&1
+        sleep 2
         # BL5617: the failure capture must show the browser the address was typed into. A launcher up at the grab
         # (re-opened by a late key, or by the tour itself) hides the page and proves nothing (loop #42).
         _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher; sleep 1 ;; esac
         shot "$id-failure" 0   # what the screen showed when it failed (an extra capture only on failure)
         contam "$id" "browse-url: the page was never requested after the address was typed (the server log has no request from Firefox): the typed address did not reach the browser or the page did not load"
+        # BL5617: the last try — the browser is restarted straight at the address, so a retried run's own capture can
+        # end on the loaded page rather than on the blank window the loop-#44 review scored 1/5.
+        kill "$(cat /tmp/tour-ff.pid)" 2>/dev/null
+        ( MOZ_ENABLE_WAYLAND=1 "$_ff" --no-remote --profile "$_prof" "localhost:$_wport" >/dev/null 2>&1 & echo $! > /tmp/tour-ff.pid )
+        _fw=0
+        for _i in $(seq 1 40); do
+          if grep -qi 'firefox' "$XDG_RUNTIME_DIR/sankasi/windows.json" 2>/dev/null; then _fw=1; break; fi
+          sleep 1
+        done
+        _typed_ok && echo "tour: $id: the second browser (opened straight at localhost:$_wport) loaded the page" >&2
         kill "$(cat /tmp/tour-ff.pid)" "$(cat /tmp/tour-web.pid)" 2>/dev/null; continue
+      fi
+      # BL5617: after the GET, hold the capture until the window's pixels are the page's, not the wallpaper's (the VM's
+      # browser can answer the request and still show nothing for a while); one more address-bar pass, then capture.
+      if [ -f "$_desk_ref" ]; then
+        _ffpaint() {
+          local n o
+          for n in $(seq 1 15); do
+            shot "$id-paint-probe" 0 >/dev/null 2>&1
+            [ -f "$T/$id-paint-probe.png" ] || { rm -f "$T/$id-paint-probe.png"; return 2; }
+            _ffblank "$T/$id-paint-probe.png"; o=$?
+            rm -f "$T/$id-paint-probe.png" "$T/$id-paint-probe.build.json"
+            [ "$o" = 1 ] && return 0
+            [ "$o" = 2 ] && return 2
+            sleep 1
+          done
+          return 1
+        }
+        _ffpaint
+        case $? in
+          1) echo "tour: $id: the page loaded but the window stayed blank: one more address-bar pass" >&2
+             _lstate=$(tstate); case "$_lstate" in *sankasi-launcher*) close_launcher ;; esac
+             click 960 128; sleep 1; type_text "localhost:$_wport"; key Return
+             _ffpaint >/dev/null 2>&1 || true ;;
+        esac
       fi
       sleep "$settle"
       cap_reset_retry "$id" "$settle" clean

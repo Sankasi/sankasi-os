@@ -54,6 +54,8 @@ fn bl9794_shipped_dropin_matches_the_generator_and_sets_response() {
     assert!(SHIPPED_CONF.contains(&format!("response={PROBE_RESPONSE}")), "response= must be set");
     assert!(SHIPPED_CONF.contains("interval=30"));
     assert!(SHIPPED_CONF.contains(FALLBACK_URL), "the fallback is documented for operators");
+    let (host, port, path) = connectivity::parse_http_url(PROBE_URL).expect("the shipped URI must be a valid HTTP URI");
+    assert!(!host.is_empty() && port == 80 && path.starts_with('/'));
 }
 
 /// A portal intercepting the probe is still a portal: its page is not the

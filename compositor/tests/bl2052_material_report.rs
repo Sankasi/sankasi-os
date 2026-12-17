@@ -116,3 +116,42 @@ fn bl2281_the_rows_carry_the_applied_table_values_for_the_active_theme() {
         assert_eq!(row["elevation_level"], 0);
     }
 }
+
+/// BL9956 (owner/no-glass-menus-and-bodies): the launcher panel and the status popovers are solid `sankasi_ui::material` bodies.
+/// Their rows name the material and its opaque RGB, carry no blur, no glass state, no tint and no tint clamp; the top bar's
+/// own row keeps its glass.
+#[test]
+fn bl9956_every_menu_popover_row_is_a_solid_material_with_no_blur_no_tint() {
+    for dark in [true, false] {
+        let mut s = state();
+        s.windows_dark = dark;
+        let (w, h) = (300u32, 300u32);
+        for (id, kind, ns) in [
+            (12u64, ShellKind::Launcher, "sankasi-wifi-menu"),
+            (13, ShellKind::ControlCentre, "sankasi-control-centre"),
+            (14, ShellKind::Launcher, "sankasi-calendar"),
+        ] {
+            let r = Rect { x: 100, y: 40, width: w, height: h };
+            sankasi_compositor::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(id), kind, r, 50, 0, None, ns.into());
+            sankasi_compositor::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(id), ClientBufferPixels { width: w, height: h, scale: 1, pixels: [14u8, 18, 22, 184].repeat((w * h) as usize) });
+        }
+        for row in rows(&report(&s)) {
+            let solid = &row["solid_material"];
+            let surface = row["surface"].as_str().unwrap();
+            assert!(surface != "layer:sankasi-launcher" && surface != "layer:sankasi-volume-menu", "BL9956 only re-reads the new rows");
+            assert!(solid["glass"].as_bool() == Some(false), "BL9956 {} must be solid: {row}", row["surface"]);
+            assert_eq!(solid["kind"], "material.popover", "{row}");
+            let body = solid["body"].as_array().unwrap();
+            let want = if dark { [0x2a, 0x2a, 0x2c] } else { [0xff, 0xff, 0xff] };
+            assert_eq!([body[0].as_u64().unwrap(), body[1].as_u64().unwrap(), body[2].as_u64().unwrap()], want, "{row}");
+            assert_eq!(row["token"], "windowBackground", "{row}");
+            assert_eq!(row["blur_class"], "None", "{row}");
+            assert_eq!(row["blur_radius_px"], 0, "{row}");
+            assert_eq!(row["state"], "opaque", "{row}");
+            assert_eq!(row["backdrop_source"], "none", "{row}");
+            assert_eq!(row["glass_material"], "material.popover", "{row}");
+            assert!(row["applied"].is_null(), "{row}");
+            assert_eq!(row["tint_clamp"], 0.0, "{row}");
+        }
+    }
+}

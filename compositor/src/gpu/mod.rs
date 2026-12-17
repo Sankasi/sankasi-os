@@ -505,6 +505,17 @@ pub struct GpuCompositor {
     /// BL9807: overview thumbnails rebuilt on the CPU, and content refreshes drawn on the GPU instead (counters).
     pub ov_rebuilds: u64,
     pub ov_gpu_refreshes: u64,
+    /// BL9951: when each thumbnail's content was last refreshed, the strips' small window pictures (and when each was made), and when a
+    /// refresh put off by the rate limit is due; the pictures of the overview's pieces drawn so far (counter).
+    ov_refreshed: std::collections::HashMap<crate::state::WindowId, std::time::Instant>,
+    ov_minis: crate::shell::overview::Miniatures,
+    ov_mini_at: std::collections::HashMap<crate::state::WindowId, std::time::Instant>,
+    ov_due: Option<std::time::Instant>,
+    /// BL9951: the rows of each shared-memory window its commits changed since its texture was uploaded.
+    ov_rows: std::collections::HashMap<crate::state::WindowId, ChangedRows>,
+    /// BL9951: where the pointer was in the last frame of the overview, and when it last moved.
+    ov_pointer: ((f64, f64), Option<std::time::Instant>),
+    pub ov_piece_draws: u64,
     client_seq: std::collections::HashMap<u64, u64>,
     frost: std::collections::HashMap<u64, bool>,
     /// CG3: clients' dmabufs imported as textures, by buffer identity (inode), with the frame they were last drawn in
@@ -650,6 +661,13 @@ impl GpuCompositor {
             ov_snaps: Default::default(),
             ov_rebuilds: 0,
             ov_gpu_refreshes: 0,
+            ov_refreshed: Default::default(),
+            ov_minis: Default::default(),
+            ov_mini_at: Default::default(),
+            ov_due: None,
+            ov_rows: Default::default(),
+            ov_pointer: Default::default(),
+            ov_piece_draws: 0,
             client_seq: Default::default(),
             frost: Default::default(),
             imported: Default::default(),
@@ -803,7 +821,8 @@ impl GpuCompositor {
             let cb = ss.client_pixels.as_ref().expect("overlay has a buffer");
             // the commit's number, not the buffer's address (which the allocator reuses)
             // BL2429: under Reduce Transparency a glass surface is uploaded as its tint at alpha 1.0
-            let solid = state.display_modes.reduced_transparency && crate::shell::glass::is_glass(ss.kind);
+            let solid = (state.display_modes.reduced_transparency && crate::shell::glass::is_glass(ss.kind))
+                || crate::shell::glass::solid_surface(ss.kind, &ss.namespace);
             let key = (ss.buffer_seq as usize | ((solid as usize) << 62), cb.pixels.len());
             if self.over_key != Some(key) {
                 // row 919: only the rows the commit changed, when it follows the one uploaded last
@@ -822,7 +841,8 @@ impl GpuCompositor {
                 // opaque, matching the shell layer path at line ~2298. Without this,
                 // has_translucency() returns false for opaque shell clients and the
                 // entire blur pass is skipped, leaving clear glass on the test machine (NVIDIA).
-                self.over_frost = crate::shell::glass::is_glass(ss.kind)
+                // BL9956: `glass::frosts` — only the top bar and the dock may show the blurred wallpaper.
+                self.over_frost = crate::shell::glass::frosts(ss.kind, &ss.namespace)
                     && (crate::shell::glass::has_translucency(shown)
                         || crate::shell::glass::force_frost(ss.kind, &ss.namespace));
             }
@@ -993,6 +1013,10 @@ impl GpuCompositor {
                     rect: md.rect,
                     part: None,
                 });
+                continue;
+            }
+            if state.overview.is_some() && layers::overview_on_gpu() {
+                // the overview draws no window it has no thumbnail of
                 continue;
             }
             let Some(ws) = state.windows.get(&id).filter(|w| !w.minimized) else {
@@ -1183,6 +1207,8 @@ impl GpuCompositor {
     /// the moment (`gpu::motion::overview_draws`).
     fn overview_moves(
         ov_snaps: &mut std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
+        refreshed: &mut std::collections::HashMap<crate::state::WindowId, std::time::Instant>,
+        due: &mut Option<std::time::Instant>,
         state: &CompositorState,
         s: u32,
     ) -> (Vec<motion::MotionDraw>, Vec<crate::state::WindowId>, u64) {
@@ -1197,7 +1223,15 @@ impl GpuCompositor {
             let frame = crate::windows::motion::frame_of(ws);
             let revision = (ws.client_seq, crate::window_opacity::for_window(state, t.id).to_bits());
             let current = ov_snaps.get(&t.id).is_some_and(|(q, f, _)| *q == revision && *f == frame);
+            let same_frame = ov_snaps.get(&t.id).is_some_and(|(_, f, _)| *f == frame);
+            // BL9951: new content at most every OVERVIEW_REFRESH; a commit in between shows when that is over
+            if !current && same_frame && put_off(refreshed.get(&t.id), OVERVIEW_REFRESH, due) {
+                continue;
+            }
             if !current {
+                if same_frame {
+                    refreshed.insert(t.id, std::time::Instant::now());
+                }
                 // BL9807 (PC5 14 Dec: the overview drew 6 to 9 frames a second, each ~115 ms, and input waited behind
                 // them): a GPU client's new content (the frame the same) is drawn into its thumbnail on the GPU from the
                 // buffer already imported, not read back to the CPU (16 MB out of GPU memory per commit) and uploaded again
@@ -1216,14 +1250,81 @@ impl GpuCompositor {
             }
         }
         ov_snaps.retain(|id, _| now.contains(id));
+        refreshed.retain(|id, _| now.contains(id));
         let snaps: std::collections::HashMap<_, _> = ov_snaps.iter().map(|(id, (_, _, a))| (*id, a.clone())).collect();
-        (motion::overview_draws(state, s, &snaps), refresh, rebuilt)
+        let mut draws = motion::overview_draws(state, s, &snaps);
+        for d in &mut draws {
+            // which content it shows is part of what it is (the frame redraws only what changed)
+            if let Some((rev, ..)) = d.window.and_then(|id| ov_snaps.get(&id)) {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (d.key, rev).hash(&mut h);
+                d.key = h.finish();
+            }
+        }
+        (draws, refresh, rebuilt)
     }
 
-    /// BL9807: whether a window's thumbnail content can be drawn on the GPU: a dmabuf, copied one to one
+    /// BL9951: a content refresh the rate limit put off is due: a frame must be drawn for it though nothing else changed.
+    pub fn overview_due(&self) -> bool {
+        self.ov_due.is_some_and(|t| std::time::Instant::now() >= t)
+    }
+
+    /// BL9951: the strips' small window pictures brought up to date: from the thumbnail's texture, reduced by the GPU, for a window that
+    /// has one; on the CPU for the others (another workspace's), which commit seldom while they are hidden.
+    #[allow(clippy::type_complexity)]
+    fn overview_minis(
+        gl: &glow::Context,
+        scene: &mut scene::Scene,
+        ov_snaps: &std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
+        minis: &mut crate::shell::overview::Miniatures,
+        made: &mut std::collections::HashMap<crate::state::WindowId, std::time::Instant>,
+        due: &mut Option<std::time::Instant>,
+        state: &CompositorState,
+        s: u32,
+        thumbs: &std::collections::HashSet<crate::state::WindowId>,
+        moved: Option<&std::time::Instant>,
+    ) {
+        use std::hash::{Hash, Hasher};
+        let look = crate::shell::SsdLook::for_state(state);
+        for (id, ws) in state.windows.iter().filter(|(_, w)| !w.minimized) {
+            let snap = ov_snaps.get(id).filter(|_| thumbs.contains(id));
+            let guarded = crate::or10::should_exclude_from_capture(ws.protection, false);
+            let shown = snap.map_or(ws.client_seq, |e| e.0.0);
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let f = crate::windows::motion::frame_of(ws);
+            (shown, f.width, f.height, guarded, look.dark, &ws.title, ws.focused, ws.client_pixels.is_some()).hash(&mut h);
+            let rev = h.finish();
+            let had = minis.get(id).map(|e| e.0);
+            if had == Some(rev) {
+                continue;
+            }
+            // (a read back waits for the GPU, and the strip is drawn again: once a second is enough for a picture this small)
+            // and none while the pointer moves: a strip drawn again takes a frame or two, and the pointer would stop for them
+            if had.is_some() && (put_off(moved, OVERVIEW_POINTER_REST, due) || put_off(made.get(id), OVERVIEW_MINI_REFRESH, due)) {
+                continue;
+            }
+            let reduced = snap.filter(|_| !guarded).and_then(|(_, _, snap)| {
+                let pad = snap.pad * s.max(1);
+                let (w, h) = (snap.width.checked_sub(2 * pad)?, snap.height.checked_sub(2 * pad)?);
+                let k = (OVERVIEW_MINI_PX / w.max(h).max(1) as f32).min(1.0);
+                let (dw, dh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+                let pixels = scene.reduce_layer(gl, motion::overview_layer(*id), pad, (dw, dh))?;
+                Some(crate::state::ClientBufferPixels { width: dw, height: dh, scale: 1, pixels })
+            });
+            let img = reduced.or_else(|| crate::shell::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview));
+            minis.insert(*id, (rev, img.map(std::sync::Arc::new)));
+            made.insert(*id, std::time::Instant::now());
+        }
+        minis.retain(|id, _| state.windows.contains_key(id));
+        made.retain(|id, _| state.windows.contains_key(id));
+    }
+
+    /// BL9807: whether a window's thumbnail content can be drawn on the GPU: a dmabuf or shared-memory pixels, copied one to one
     /// (`snapshot_client_place`), at full opacity, and not a surface kept out of captures (the CPU fills those).
     fn overview_refreshable(state: &CompositorState, ws: &crate::state::WindowState, s: u32) -> bool {
-        ws.client_dmabuf.is_some()
+        // (pixels in shared memory are uploaded, their changed rows alone: an X11 app's window, loop 138 on PC5)
+        (ws.client_dmabuf.is_some() || ws.client_pixels.as_ref().is_some_and(|c| !c.pixels.is_empty()))
             && !ws.client_released
             && crate::window_opacity::for_window(state, ws.id) >= 1.0
             && !crate::or10::should_exclude_from_capture(ws.protection, false)
@@ -1395,19 +1496,135 @@ impl GpuCompositor {
         let ov_gpu = state.overview.is_some() && layers::overview_on_gpu();
         let mut ov_refresh: Vec<crate::state::WindowId> = Vec::new();
         let moves = if ov_gpu {
-            let (moves, refresh, rebuilt) = Self::overview_moves(&mut self.ov_snaps, state, s);
+            self.ov_due = None;
+            let (moves, refresh, rebuilt) = Self::overview_moves(&mut self.ov_snaps, &mut self.ov_refreshed, &mut self.ov_due, state, s);
             ov_refresh = refresh;
             self.ov_rebuilds += rebuilt;
             moves
         } else {
             self.ov_snaps.clear();
+            self.ov_refreshed.clear();
+            self.ov_minis.clear();
+            self.ov_mini_at.clear();
+            self.ov_due = None;
+            self.ov_rows.clear();
+            crate::shell::overview::warm_scrim(state, (pw, ph), s);
             motion::draws(
                 state,
                 s,
                 self.motion_now.unwrap_or_else(std::time::Instant::now),
             )
         };
-        let (bg_items, items) = self.scene_items(
+        // BL9951: the overview's pictures are brought up to date first, so the frame knows which of its parts changed
+        let mut ov_pieces: Vec<(u64, crate::shell::overview::PieceSpec)> = Vec::new();
+        let mut ov_scrim = None;
+        if ov_gpu {
+            motion::upload_snapshots(
+                gl,
+                &mut self.scene,
+                &mut self.uploaded,
+                &mut self.timer,
+                &moves,
+            )?;
+            // BL9951: what shared-memory windows changed is added up at every frame: the refresh limit skips commits
+            for (id, ws) in state.windows.iter().filter(|(_, w)| w.client_dmabuf.is_none() && w.client_pixels.is_some()) {
+                let up = self.uploaded.get(&((1u64 << 56) | (id.0 << 2) | 2)).map_or(0, |u| u.0 as u64);
+                self.ov_rows.entry(*id).or_insert(ChangedRows::since(up)).commit(up, ws.client_seq, ws.client_prev, ws.client_rows);
+            }
+            self.ov_rows.retain(|id, _| state.windows.contains_key(id));
+            // BL9807: each refreshed window's imported buffer drawn into its overview thumbnail (between the rounded corners)
+            for &id in &ov_refresh {
+                let Some(ws) = state.windows.get(&id) else { continue };
+                let Some((place, rows)) = crate::windows::motion::snapshot_client_place(ws, s) else { continue };
+                let Some(d) = ws.client_dmabuf.as_ref() else {
+                    // its pixels are in shared memory: the window's own texture brought up to date, then drawn as a buffer is
+                    let (Some(cb), cid) = (ws.client_pixels.as_ref(), (1u64 << 56) | (id.0 << 2) | 2) else { continue };
+                    let ck = (ws.client_seq as usize, cb.pixels.len());
+                    let have = self.scene.has_layer(cid, cb.width, cb.height);
+                    if !have || self.uploaded.get(&cid) != Some(&ck) {
+                        let same_size = self.uploaded.get(&cid).is_some_and(|u| u.1 == ck.1);
+                        let changed = self.ov_rows.get(&id).and_then(|c| c.rows).filter(|_| have && same_size);
+                        let t0 = std::time::Instant::now();
+                        self.scene.upload_layer(gl, cid, &cb.pixels, cb.width, cb.height, changed)?;
+                        self.timer.add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+                        self.uploaded.insert(cid, ck);
+                        self.ov_rows.insert(id, ChangedRows::since(ws.client_seq));
+                        // (the desktop's frame finds these with an upload of its own)
+                        self.frost.entry(cid).or_insert_with(|| crate::shell::glass::has_translucency(&cb.pixels));
+                        self.glass.entry(cid).or_insert_with(|| crate::window_acrylic::has_glass(&cb.pixels));
+                    }
+                    let tex = self.scene.layer_texture(cid)?;
+                    self.scene.draw_into_layer(gl, motion::overview_layer(id), tex, place, &rows)?;
+                    self.ov_gpu_refreshes += 1;
+                    continue;
+                };
+                // a buffer the overview has not seen yet (a client turns two or three): imported here, once
+                if !self.imported.contains_key(&d.inode) {
+                    match self.ctx.import_dmabuf(d) {
+                        Ok(i) => {
+                            self.imports += 1;
+                            self.imported.insert(d.inode, (i, self.layered_frames));
+                        }
+                        Err(e) => {
+                            // not importable: this thumbnail is made on the CPU, now, as before
+                            tracing::warn!(error = %e, "BL9807: a window's dmabuf could not be imported; its overview thumbnail is made by the CPU");
+                            let look = crate::shell::SsdLook::for_state(state);
+                            let snap = std::sync::Arc::new(crate::windows::motion::snapshot_opacity(ws, s, &look, crate::window_opacity::for_window(state, id)));
+                            let layer = motion::overview_layer(id);
+                            self.scene.upload_layer(gl, layer, &snap.pixels, snap.width, snap.height, None)?;
+                            self.scene.mipmap_layer(gl, layer);
+                            self.uploaded.insert(layer, (std::sync::Arc::as_ptr(&snap) as usize, snap.pixels.len()));
+                            if let Some(e) = self.ov_snaps.get_mut(&id) {
+                                e.2 = snap;
+                            }
+                            self.ov_rebuilds += 1;
+                            continue;
+                        }
+                    }
+                }
+                let Some((imp, used)) = self.imported.get_mut(&d.inode) else { continue };
+                *used = self.layered_frames;
+                let tex = imp.tex;
+                self.scene.draw_into_layer(gl, motion::overview_layer(id), tex, place, &rows)?;
+                self.ov_gpu_refreshes += 1;
+            }
+            let thumbs = moves.iter().filter_map(|m| m.window).collect();
+            if self.ov_pointer.0 != state.cursor_position {
+                self.ov_pointer = (state.cursor_position, Some(std::time::Instant::now()));
+            }
+            Self::overview_minis(gl, &mut self.scene, &self.ov_snaps, &mut self.ov_minis, &mut self.ov_mini_at, &mut self.ov_due, state, s, &thumbs, self.ov_pointer.1.as_ref());
+            // a picture is drawn once, when what it shows changes (they took 136 of the 150 ms of every frame); while the overview zooms, no
+            // more of them in one frame than it has time for: the rest come with the next frames, as the labels fade in
+            let zooming = crate::shell::overview::animating(state);
+            let t0 = std::time::Instant::now();
+            for piece in crate::shell::overview::piece_specs(state, pw, ph, s, Some(&self.ov_minis)) {
+                use crate::shell::overview::Part;
+                let n = match piece.part {
+                    Part::Search => 2,
+                    Part::Divider => 3,
+                    Part::Drag => 4,
+                    Part::Plus => 5,
+                    Part::Strip(n) => 0x1_0000 + n as u64,
+                    Part::Label(n) => 0x2_0000 + n as u64,
+                    Part::All | Part::Strips => continue,
+                };
+                let (lid, r) = ((7u64 << 56) | n, piece.rect);
+                let ukey = (piece.key as usize, (r.width * r.height * 4) as usize);
+                if self.uploaded.get(&lid) != Some(&ukey) || !self.scene.has_layer(lid, r.width, r.height) {
+                    if zooming && t0.elapsed() > OVERVIEW_PIECE_TIME {
+                        self.ov_due = Some(t0);
+                        continue;
+                    }
+                    let px = crate::shell::overview::draw_piece(state, &piece, (pw, ph), s, Some(&self.ov_minis));
+                    self.scene.upload_layer(gl, lid, &px, r.width, r.height, None)?;
+                    self.uploaded.insert(lid, ukey);
+                    self.ov_piece_draws += 1;
+                }
+                ov_pieces.push((lid, piece));
+            }
+            ov_scrim = crate::shell::overview::scrim_glass_gpu(state, (pw, ph), s);
+        }
+        let (bg_items, mut items) = self.scene_items(
             state,
             s,
             size,
@@ -1416,10 +1633,12 @@ impl GpuCompositor {
             (cursor_at, at, cw, ch),
             &moves,
         );
+        if ov_gpu {
+            overview_items(&mut items, &ov_pieces, ov_scrim.as_ref().map(|(sig, _, a)| (*sig, *a)), crate::shell::overview::scrim(state), (pw, ph));
+        }
         let bg_changed = self.bg_sig != Some(bg_sig) || !self.scene.has_layer(BG, pw, ph);
         let mut bg_damage: Option<Vec<Rect>> = None;
-        // the overview redraws the whole frame (the GPU's cost is small; its damage is every thumbnail and the scrim)
-        let forced = std::mem::take(&mut self.whole_next) || ov_gpu;
+        let forced = std::mem::take(&mut self.whole_next);
         // D09: only the pointer moved (the backend marks every other change dirty, so `full` is false): the cursor's two
         // places are the damage, found without the per-item diff, and the other items stay as the last full diff saw
         // them, so anything that changed without a mark shows at the next one or at the once-a-second whole frame
@@ -1604,46 +1823,14 @@ impl GpuCompositor {
             }
             keep.insert(TH_FROM);
         }
-        motion::upload_snapshots(
-            gl,
-            &mut self.scene,
-            &mut self.uploaded,
-            &mut self.timer,
-            &moves,
-        )?;
-        // BL9807: each refreshed window's imported buffer drawn into its overview thumbnail (between the rounded corners)
-        for &id in &ov_refresh {
-            let Some(ws) = state.windows.get(&id) else { continue };
-            let (Some(d), Some((place, rows))) = (ws.client_dmabuf.as_ref(), crate::windows::motion::snapshot_client_place(ws, s)) else { continue };
-            // a buffer the overview has not seen yet (a client turns two or three): imported here, once
-            if !self.imported.contains_key(&d.inode) {
-                match self.ctx.import_dmabuf(d) {
-                    Ok(i) => {
-                        self.imports += 1;
-                        self.imported.insert(d.inode, (i, self.layered_frames));
-                    }
-                    Err(e) => {
-                        // not importable: this thumbnail is made on the CPU, now, as before
-                        tracing::warn!(error = %e, "BL9807: a window's dmabuf could not be imported; its overview thumbnail is made by the CPU");
-                        let look = crate::shell::SsdLook::for_state(state);
-                        let snap = std::sync::Arc::new(crate::windows::motion::snapshot_opacity(ws, s, &look, crate::window_opacity::for_window(state, id)));
-                        let layer = motion::overview_layer(id);
-                        self.scene.upload_layer(gl, layer, &snap.pixels, snap.width, snap.height, None)?;
-                        self.scene.mipmap_layer(gl, layer);
-                        self.uploaded.insert(layer, (std::sync::Arc::as_ptr(&snap) as usize, snap.pixels.len()));
-                        if let Some(e) = self.ov_snaps.get_mut(&id) {
-                            e.2 = snap;
-                        }
-                        self.ov_rebuilds += 1;
-                        continue;
-                    }
-                }
-            }
-            let Some((imp, used)) = self.imported.get_mut(&d.inode) else { continue };
-            *used = self.layered_frames;
-            let tex = imp.tex;
-            self.scene.draw_into_layer(gl, motion::overview_layer(id), tex, place, rows)?;
-            self.ov_gpu_refreshes += 1;
+        if !ov_gpu {
+            motion::upload_snapshots(
+                gl,
+                &mut self.scene,
+                &mut self.uploaded,
+                &mut self.timer,
+                &moves,
+            )?;
         }
 
         keep.extend(moves.iter().map(|m| m.layer));
@@ -1809,8 +1996,7 @@ impl GpuCompositor {
             self.timer.end(gl);
             if ov_gpu {
                 // the desktop recedes under the switcher overlay glass of the desktop picture (BL2596), made as the CPU frame makes it
-                let glass = crate::shell::overview::scrim_glass_gpu(state, (pw, ph), s);
-                if let Some((sig, img, alpha)) = glass {
+                if let Some((sig, img, alpha)) = ov_scrim.clone() {
                     let lid = 7u64 << 56 | 1;
                     if self.uploaded.get(&lid) != Some(&(sig as usize, (pw * ph) as usize)) || !self.scene.has_layer(lid, pw, ph) {
                         self.scene.upload_layer(gl, lid, &img, pw, ph, None)?;
@@ -2571,16 +2757,10 @@ impl GpuCompositor {
             }
             if ov_gpu {
                 // the overview's strips, search field, labels and rings: small premultiplied images at their places
-                for (n, piece) in crate::shell::overview::pieces(state, pw, ph, s).into_iter().enumerate() {
-                    let lid = (7u64 << 56) | (2 + n as u64);
-                    let ukey = (piece.key as usize, piece.px.len());
-                    if self.uploaded.get(&lid) != Some(&ukey) || !self.scene.has_layer(lid, piece.rect.width, piece.rect.height) {
-                        self.scene.upload_layer(gl, lid, &piece.px, piece.rect.width, piece.rect.height, None)?;
-                        self.uploaded.insert(lid, ukey);
-                    }
-                    keep.insert(lid);
+                for (lid, piece) in &ov_pieces {
+                    keep.insert(*lid);
                     self.timer.begin(gl, rastertime::Layer::Overlay);
-                    self.scene.draw_layer(gl, lid, piece.rect, Blend::Premul, size)?;
+                    self.scene.draw_layer_faded(gl, *lid, piece.rect, piece.opacity, size)?;
                     self.timer.end(gl);
                 }
             }
@@ -2678,9 +2858,10 @@ impl GpuCompositor {
                     // transparent content (all alpha=0). force_frost() alone would draw a
                     // ghost frost rectangle over other windows. Require has_coverage() so
                     // that only buffers with at least one visible pixel get frost.
+                    // BL9956: `glass::frosts` — only the top bar and the dock may show the blurred wallpaper.
                     self.frost.insert(
                         lid,
-                        crate::shell::glass::is_glass(ss.kind)
+                        crate::shell::glass::frosts(ss.kind, &ss.namespace)
                             && (crate::shell::glass::has_translucency(shown)
                                 || (crate::shell::glass::has_coverage(shown)
                                     && crate::shell::glass::force_frost(ss.kind, &ss.namespace))),
@@ -2856,6 +3037,16 @@ impl GpuCompositor {
             let mut k = std::collections::hash_map::DefaultHasher::new();
             (bg_sig, region.x, region.y, region.width, region.height, self.layered_frames).hash(&mut k);
             self.timer.begin(gl, rastertime::Layer::Blur);
+            // BL9956 (owner/no-glass-menus-and-bodies): the window menu, its submenu, the missing-app dialog and the tile picker
+            // draw a solid central material body with their own hairline (winmenu.rs, errors.rs, tile_picker.rs), so the GPU frame
+            // blurs nothing under them and draws them as ordinary layers; the Alt+Tab switcher and the hint pill keep their glass.
+            let solid_body = lid == (11u64 << 56) || lid == (12u64 << 56) || lid == (16u64 << 56);
+            if solid_body {
+                self.timer.begin(gl, rastertime::Layer::Overlay);
+                self.scene.draw_layer(gl, lid, panel, Blend::Premul, size)?;
+                self.timer.end(gl);
+                continue;
+            }
             let panel_blur = if lid == (6u64 << 56) {
                 crate::shell::switcher::blur_radius(state) * s
             } else if lid == (13u64 << 56) {
@@ -3830,6 +4021,78 @@ pub(crate) fn winmenu_damage_items(state: &crate::state::CompositorState, s: u32
             damage::Item { id: id << 56, key, prev_key: key, rect, part: None }
         })
         .collect()
+}
+
+/// BL9951: the overview shows a window's new content at most this often (10 times a second), and a window's of another workspace, which
+/// only its strip shows and the CPU reduces, once a second.
+const OVERVIEW_REFRESH: std::time::Duration = std::time::Duration::from_millis(100);
+/// BL9951: rows a window's commits changed since its texture had the pixels of commit `base`. `rows` None: all of them, or not known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChangedRows {
+    base: u64,
+    seen: u64,
+    rows: Option<(u32, u32)>,
+}
+
+impl ChangedRows {
+    fn since(base: u64) -> Self {
+        Self { base, seen: base, rows: Some((0, 0)) }
+    }
+
+    /// The window shows commit `seq` now, which changed `rows` of commit `prev`; its texture has commit `up`.
+    fn commit(&mut self, up: u64, seq: u64, prev: u64, rows: Option<(u32, u32)>) {
+        if self.base != up {
+            *self = Self::since(up);
+        }
+        if self.seen == seq {
+            return;
+        }
+        self.rows = match (self.rows, rows) {
+            (Some((0, 0)), Some(b)) if prev == self.seen => Some(b),
+            (Some(a), Some(b)) if prev == self.seen => Some((a.0.min(b.0), a.1.max(b.1))),
+            _ => None,
+        };
+        self.seen = seq;
+    }
+}
+
+/// BL9951: how long the pointer must have been still before the strips' window pictures are made again.
+const OVERVIEW_POINTER_REST: std::time::Duration = std::time::Duration::from_millis(250);
+const OVERVIEW_MINI_REFRESH: std::time::Duration = std::time::Duration::from_millis(1000);
+/// How long one frame of the zoom draws the overview's labels and strips for.
+const OVERVIEW_PIECE_TIME: std::time::Duration = std::time::Duration::from_millis(6);
+/// The longer side of a window's picture for the strips, in pixels (`thumbnail::live_window_image` makes the same size).
+const OVERVIEW_MINI_PX: f32 = 320.0;
+
+/// Whether a refresh last made at `last` must wait for `every` to pass; then `due` is brought forward to the moment it may be made.
+fn put_off(last: Option<&std::time::Instant>, every: std::time::Duration, due: &mut Option<std::time::Instant>) -> bool {
+    let Some(next) = last.map(|t| *t + every).filter(|t| *t > std::time::Instant::now()) else { return false };
+    *due = Some(due.map_or(next, |d| d.min(next)));
+    true
+}
+
+/// BL9951: the overview's own items, for the damage: its scrim under the thumbnails and its pieces over them. With them a frame where only
+/// the pointer moved, or one window's thumbnail changed, draws that and not the screen.
+fn overview_items(
+    items: &mut Vec<damage::Item>,
+    pieces: &[(u64, crate::shell::overview::PieceSpec)],
+    glass: Option<(u64, f32)>,
+    flat: Option<[u8; 4]>,
+    (pw, ph): (u32, u32),
+) {
+    use std::hash::{Hash, Hasher};
+    let item = |id: u64, rect: Rect, f: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        f(&mut h);
+        let key = h.finish();
+        damage::Item { id, key, prev_key: key, rect, part: None }
+    };
+    let over = items.iter().rposition(|i| i.id >> 56 == 1).map_or(1, |n| n + 1);
+    items.splice(over..over, pieces.iter().map(|(lid, p)| {
+        item(*lid, clip_to(p.rect, pw, ph), &|h| (p.key, p.opacity.to_bits(), p.rect.x, p.rect.y).hash(h))
+    }));
+    let whole = Rect { x: 0, y: 0, width: pw, height: ph };
+    items.insert(1, item(7u64 << 56, whole, &|h| (glass.map(|(sig, a)| (sig, a.to_bits())), flat).hash(h)));
 }
 
 fn clip_to(r: Rect, w: u32, h: u32) -> Rect {

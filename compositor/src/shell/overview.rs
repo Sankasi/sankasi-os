@@ -33,6 +33,8 @@ const MAX_SCALE: f32 = 0.85;
 const DRAG_START: f64 = 8.0;
 /// the hot corner: the pointer pushed into the top-left corner of the output
 const CORNER_PX: f64 = 2.0;
+/// How far from the corner the pointer must go before a corner that opened the overview works again (logical px).
+const REARM_PX: f64 = 24.0;
 /// how long the pointer stays in the corner before it opens (a pointer only crossing it does nothing)
 /// The hot corner's dwell: the `spring_loading.hot_corner_dwell_ms` token.
 fn corner_dwell() -> std::time::Duration {
@@ -530,11 +532,19 @@ pub fn toggle(state: &mut CompositorState) {
 }
 
 /// The top-left hot corner: the pointer pushed into the corner pixel (within `CORNER_PX`) and left there for `corner_dwell()` opens the
-/// overview, once per visit. It is the pointer's place that counts, whatever is drawn there (on the test machine the top bar's hub button is in
+/// overview, once per visit: the corner fires again only after the pointer has gone `REARM_PX` away, and a visit while the overview is up
+/// counts as used, so a pointer resting or trembling there never opens it again behind a close (BL9951). It is the pointer's place that counts, whatever is drawn there (on the test machine the top bar's hub button is in
 /// that corner): motion calls this before anything hit-tests, and `tick` finishes the dwell when the pointer then keeps still.
 pub fn hot_corner(state: &mut CompositorState, x: f64, y: f64) {
     if !(x < CORNER_PX && y < CORNER_PX) {
-        state.overview_corner = None;
+        let used = state.overview_corner.is_some_and(|(_, fired)| fired);
+        if !used || x >= REARM_PX || y >= REARM_PX {
+            state.overview_corner = None;
+        }
+        return;
+    }
+    if state.overview_corner.is_none() && is_open(state) {
+        state.overview_corner = Some((Instant::now(), true));
         return;
     }
     if state.overview_corner.is_none() {
@@ -783,6 +793,7 @@ pub fn pointer_moved(state: &mut CompositorState, x: f64, y: f64) {
     if ov.closing.is_some() {
         return;
     }
+    let before = (ov.hover, ov.keyboard_nav, ov.drag);
     if let Some((OverviewHit::Window(id), (px, py))) = ov.press {
         if ov.drag.is_some() || (x - px).hypot(y - py) >= DRAG_START {
             ov.drag = Some((id, (x, y)));
@@ -791,7 +802,10 @@ pub fn pointer_moved(state: &mut CompositorState, x: f64, y: f64) {
     ov.hover = h;
     // BL3966: the pointer is in use: the focus ring waits for the next key
     ov.keyboard_nav = false;
-    state.wayland_dirty = true;
+    // BL9951: the pointer alone changes nothing but the pointer: the frame draws the cursor's two places
+    if before != (ov.hover, ov.keyboard_nav, ov.drag) {
+        state.wayland_dirty = true;
+    }
     spring_load_feed(state);
 }
 
@@ -907,6 +921,10 @@ pub enum Part {
     /// the frame with everything: scrim, strips, thumbnails, labels, search field (the CPU path)
     All,
     Strips,
+    /// BL9951: one workspace's strip, and the "+" tile after them, as pictures of their own (the GPU frame's: a window's commit then
+    /// redraws the one strip that shows it)
+    Strip(usize),
+    Plus,
     Search,
     /// the label and the highlight ring of thumbnail `n`
     Label(usize),
@@ -937,6 +955,8 @@ fn piece_rect(l: &Layout, part: Part, s: u32) -> Option<Rect> {
             let (a, b) = (l.strips.first()?, &l.plus);
             Some(g(Rect { x: a.x, y: a.y, width: (b.x + b.width as i32 - a.x) as u32, height: a.height }, 4))
         }
+        Part::Strip(n) => Some(g(*l.strips.get(n)?, 4)),
+        Part::Plus => Some(g(l.plus, 4)),
         Part::Search => Some(g(l.search, 2)),
         Part::Label(n) => {
             let t = l.thumbs.get(n)?;
@@ -946,16 +966,40 @@ fn piece_rect(l: &Layout, part: Part, s: u32) -> Option<Rect> {
     }
 }
 
-/// The overview's small images for the GPU frame (`w` x `h` physical pixels at `s`): strips, search field, a label and ring for each
-/// thumbnail and the dragged one, drawn at their final places at the opacity of the moment. Empty when it is not open.
-pub fn pieces(state: &CompositorState, w: u32, h: u32, s: u32) -> Vec<Piece> {
+/// BL9951: the windows' pictures in the workspace strips, as the GPU frame keeps them: each with the revision it was made from.
+pub type Miniatures = std::collections::HashMap<WindowId, (u64, Option<std::sync::Arc<crate::state::ClientBufferPixels>>)>;
+
+/// Which small image of the overview goes where, without its picture: `key` changes when the picture does, so a picture is drawn once
+/// and kept. It is drawn at full strength; the frame shows it at `opacity` (the zoom's fade draws nothing again).
+pub struct PieceSpec {
+    pub part: Part,
+    pub rect: Rect,
+    pub key: u64,
+    pub opacity: f32,
+}
+
+/// The overview's small images for the GPU frame (`w` x `h` physical pixels at `s`): strips, search field, the divider, a label and ring
+/// for each thumbnail and the dragged one, at their final places. Empty when it is not open. `minis`: the strips' window pictures (None:
+/// made from the windows when the strips are drawn).
+pub fn piece_specs(state: &CompositorState, w: u32, h: u32, s: u32, minis: Option<&Miniatures>) -> Vec<PieceSpec> {
     use std::hash::{Hash, Hasher};
     let Some(ov) = state.overview.as_ref() else { return Vec::new() };
     let Some(l) = layout_now(state) else { return Vec::new() };
-    let pz = pose(state, ov);
-    let aq = (pz.alpha * 64.0).round() as u32;
-    let mut parts = vec![Part::Strips, Part::Search, Part::Divider];
+    let opacity = pose(state, ov).alpha;
+    // what every piece's picture depends on
+    let mut common = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}{:?}", state.active_theme, state.display_modes).hash(&mut common);
+    (s, state.windows_dark, sankasi_ui::font_scale::ui_scale().to_bits()).hash(&mut common);
+    let common = common.finish();
+    let mut parts = vec![Part::Search, Part::Divider];
+    if minis.is_some() {
+        parts.push(Part::Plus);
+        parts.extend((0..l.strips.len()).map(Part::Strip));
+    } else {
+        parts.push(Part::Strips);
+    }
     parts.extend((0..l.thumbs.len()).map(Part::Label));
+    let stack = crate::windows::stacking_order(state);
     let mut out = Vec::new();
     for part in parts {
         let rect = if part == Part::Divider {
@@ -967,20 +1011,29 @@ pub fn pieces(state: &CompositorState, w: u32, h: u32, s: u32) -> Vec<Piece> {
             continue;
         };
         let mut hs = std::collections::hash_map::DefaultHasher::new();
-        (aq, rect.x, rect.y, rect.width, rect.height).hash(&mut hs);
+        (common, rect.x, rect.y, rect.width, rect.height).hash(&mut hs);
         match part {
-            Part::Strips => {
-                state.pane.active_workspace().hash(&mut hs);
-                ov.hover.map(|h| matches!(h, OverviewHit::Strip(_))).hash(&mut hs);
-                (ov.hover == Some(OverviewHit::NewWorkspace), ov.strip_focus).hash(&mut hs);
-                state.pane.workspace_names().hash(&mut hs);
-                if let Some(OverviewHit::Strip(i)) = ov.hover {
-                    i.hash(&mut hs);
+            Part::Plus => (ov.hover == Some(OverviewHit::NewWorkspace)).hash(&mut hs),
+            Part::Strips | Part::Strip(_) => {
+                let only = match part { Part::Strip(n) => Some(n), _ => None };
+                for i in (0..l.strips.len()).filter(|i| only.is_none_or(|n| n == *i)) {
+                    (state.pane.active_workspace() == i, ov.strip_focus == Some(i), strip_caption(state, i)).hash(&mut hs);
+                    (ov.rename_workspace == Some(i)).then_some(&ov.rename_text).hash(&mut hs);
                 }
-                ov.drag.is_some().hash(&mut hs);
-                // the miniatures: where every window is
-                for ws in state.windows.values() {
-                    (ws.id.0, ws.geometry.x, ws.geometry.y, ws.geometry.width, ws.geometry.height, ws.minimized, crate::windows::window_workspace(state, ws.id)).hash(&mut hs);
+                (only.is_none() && ov.hover == Some(OverviewHit::NewWorkspace)).hash(&mut hs);
+                strip_wallpaper(w, h).map(|p| std::sync::Arc::as_ptr(&p) as usize).hash(&mut hs);
+                // the miniatures: where every window is, in their order, and what each shows
+                for ws in stack.iter().filter_map(|id| state.windows.get(id)) {
+                    let on = crate::windows::window_workspace(state, ws.id);
+                    if ws.minimized || only.is_some_and(|n| n != on) {
+                        continue;
+                    }
+                    (ws.id.0, ws.geometry.x, ws.geometry.y, ws.geometry.width, ws.geometry.height, on).hash(&mut hs);
+                    (crate::window_opacity::for_window(state, ws.id).to_bits(), format!("{:?}", ws.protection)).hash(&mut hs);
+                    match minis {
+                        Some(m) => m.get(&ws.id).map(|e| e.0).hash(&mut hs),
+                        None => ws.client_seq.hash(&mut hs),
+                    }
                 }
             }
             Part::Search => ov.query.hash(&mut hs),
@@ -989,33 +1042,54 @@ pub fn pieces(state: &CompositorState, w: u32, h: u32, s: u32) -> Vec<Piece> {
                 if let Some(ws) = state.windows.get(&t.id) {
                     (&ws.title, &ws.app_id).hash(&mut hs);
                 }
-                (ov.hover == Some(OverviewHit::Window(t.id)), n == ov.picked.min(l.thumbs.len().saturating_sub(1)), ov.hover.is_none(), ov.keyboard_nav).hash(&mut hs);
+                let hovered = ov.hover == Some(OverviewHit::Window(t.id));
+                let on_window = ov.hover.is_some_and(|h| matches!(h, OverviewHit::Window(_)));
+                (hovered, ov.keyboard_nav && !on_window && n == ov.picked.min(l.thumbs.len().saturating_sub(1))).hash(&mut hs);
                 ov.drag.is_some_and(|(id, _)| id == t.id).hash(&mut hs);
             }
             _ => {}
         }
-        let mut px = vec![0u8; (rect.width * rect.height * 4) as usize];
-        draw_part(&mut px, rect.width, rect.height, state, s, (rect.x, rect.y), part, (w, h));
-        if part == Part::Strips {
-            // Geometry alone misses client damage, stacking changes and protection.
-            // Hash the small rendered strip image so the GPU reuploads exactly when it changes.
-            px.hash(&mut hs);
-        }
-        out.push(Piece { part, rect, px, key: hs.finish() });
+        out.push(PieceSpec { part, rect, key: hs.finish(), opacity });
     }
     // the dragged thumbnail: a card at the pointer (its picture is the window's snapshot on the CPU frame only)
     if let Some((id, (x, y))) = ov.drag {
         if let Some(t) = l.thumbs.iter().find(|t| t.id == id) {
             let (dw, dh) = ((t.rect.width * 3 / 5).max(8), (t.rect.height * 3 / 5).max(8));
             let rect = Rect { x: (x as i32 - dw as i32 / 2) * s as i32, y: (y as i32 - dh as i32 / 2) * s as i32, width: dw * s, height: dh * s };
-            let mut px = vec![0u8; (rect.width * rect.height * 4) as usize];
-            draw_part(&mut px, rect.width, rect.height, state, s, (rect.x, rect.y), Part::Drag, (w, h));
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            (rect.x, rect.y, rect.width, rect.height).hash(&mut hs);
-            out.push(Piece { part: Part::Drag, rect, px, key: hs.finish() });
+            // the same card wherever the pointer is
+            (common, rect.width, rect.height).hash(&mut hs);
+            out.push(PieceSpec { part: Part::Drag, rect, key: hs.finish(), opacity: 1.0 });
         }
     }
     out
+}
+
+/// The picture of one piece (premultiplied RGBA, `spec.rect`'s size) on a `frame` (w, h) at `s`, at full strength.
+pub fn draw_piece(state: &CompositorState, spec: &PieceSpec, frame: (u32, u32), s: u32, minis: Option<&Miniatures>) -> Vec<u8> {
+    let r = spec.rect;
+    let mut px = vec![0u8; (r.width * r.height * 4) as usize];
+    draw_part_with(&mut px, r.width, r.height, state, s, (r.x, r.y), spec.part, frame, true, minis);
+    px
+}
+
+/// Every piece with its picture (tests and tools: the GPU frame draws only the pictures whose key changed).
+pub fn pieces(state: &CompositorState, w: u32, h: u32, s: u32) -> Vec<Piece> {
+    use std::hash::{Hash, Hasher};
+    piece_specs(state, w, h, s, None)
+        .into_iter()
+        .map(|spec| {
+            let px = draw_piece(state, &spec, (w, h), s, None);
+            let mut key = spec.key;
+            if spec.part == Part::Strips {
+                // without the GPU frame's revisions the picture itself says whether it changed
+                let mut hs = std::collections::hash_map::DefaultHasher::new();
+                (spec.rect.x, spec.rect.y, &px).hash(&mut hs);
+                key = hs.finish();
+            }
+            Piece { part: spec.part, rect: spec.rect, px, key }
+        })
+        .collect()
 }
 
 /// The scrim's colour and strength now, for the GPU frame: premultiplied RGBA. (The flat scrim: Reduce transparency, or when the
@@ -1041,6 +1115,16 @@ thread_local! {
     static SCRIM_GLASS: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<u8>>)>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The desktop commit a scrim was made from: surface, commit, buffer, size, scale, dark, text colour.
+type ScrimOf = (u64, u64, usize, (u32, u32), u32, bool, String);
+
+thread_local! {
+    /// BL9951: the GPU frame's scrim: (what it was made from, its signature, the image).
+    static SCRIM_OF: std::cell::RefCell<Option<(ScrimOf, u64, std::sync::Arc<Vec<u8>>)>> = const { std::cell::RefCell::new(None) };
+    /// BL9951: the scrim being made ahead: for which desktop commit, since when that is the desktop, and where the image comes from.
+    static SCRIM_WARM: std::cell::RefCell<Option<(ScrimOf, Instant, Option<std::sync::mpsc::Receiver<Vec<u8>>>)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// BL2596 (docs/design/overview-strip.md sections 4 and 7): the overview scrim is the switcher overlay glass over the desktop: the
 /// desktop picture `src` (`w` x `h` RGBA, `s` physical px per logical px) blurred at the material's radius, at its saturation and grain,
 /// tinted at its alpha (0.64 dark, 0.70 light) in the theme's surface colour, and a 1 px perimeter line at its edge definition (0.10
@@ -1062,7 +1146,7 @@ pub fn scrim_glass(state: &CompositorState, src: &[u8], w: u32, h: u32, s: u32) 
     // becomes [78.8,108.8,168.8] (~70% chroma retention vs grey), preserving
     // measurable hue through the frosted glass. The previous [80,80,88] tint
     // produced charcoal backdrops that abandoned colour-bearing glass.
-    let tint_colour: [u8; 3] = if dark { [128, 128, 136] } else { [180, 180, 188] };
+    let tint_colour = scrim_tint(dark);
     let on = hex(&state.active_theme.colours.on_surface, [235, 235, 240]);
     let whole = Rect { x: 0, y: 0, width: w, height: h };
     let mut hs = std::collections::hash_map::DefaultHasher::new();
@@ -1071,6 +1155,14 @@ pub fn scrim_glass(state: &CompositorState, src: &[u8], w: u32, h: u32, s: u32) 
     if let Some(img) = SCRIM_GLASS.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == sig).map(|(_, i)| i.clone())) {
         return (sig, img);
     }
+    let img = std::sync::Arc::new(scrim_image(src, w, h, s, dark, tint_colour, on));
+    SCRIM_GLASS.with(|c| *c.borrow_mut() = Some((sig, img.clone())));
+    (sig, img)
+}
+
+/// The picture [`scrim_glass`] keeps: blur, saturation, grain, tint and edge.
+fn scrim_image(src: &[u8], w: u32, h: u32, s: u32, dark: bool, tint_colour: [u8; 3], on: [u8; 3]) -> Vec<u8> {
+    let whole = Rect { x: 0, y: 0, width: w, height: h };
     // BL9307 (astra47/overview-glass-material): use material.regular glass instead
     // of switcher so the overview backdrop transmits wallpaper colour with preserved
     // chroma per depth-text-glass.md §4.5. Regular: blur 44/35, sat 1.8/1.7,
@@ -1104,9 +1196,7 @@ pub fn scrim_glass(state: &CompositorState, src: &[u8], w: u32, h: u32, s: u32) 
             }
         }
     }
-    let img = std::sync::Arc::new(img);
-    SCRIM_GLASS.with(|c| *c.borrow_mut() = Some((sig, img.clone())));
-    (sig, img)
+    img
 }
 
 /// The GPU frame's scrim: the glass image of the desktop surface's own picture (the windows are not drawn, so it is what the CPU frame
@@ -1117,13 +1207,85 @@ pub fn scrim_glass_gpu(state: &CompositorState, size: (u32, u32), s: u32) -> Opt
     if state.display_modes.reduced_transparency {
         return None;
     }
+    let (of, wp) = scrim_of(state, size, s)?;
+    let alpha = pose(state, ov).alpha;
+    let held = || SCRIM_OF.with(|c| c.borrow().as_ref().filter(|(k, _, _)| *k == of).map(|(_, sig, img)| (*sig, img.clone())));
+    if let Some((sig, img)) = held() {
+        return Some((sig, img, alpha));
+    }
+    // being made in the background right now: the rest of that is less than all of it
+    if let Some(rx) = SCRIM_WARM.with(|w| w.borrow_mut().as_mut().filter(|w| w.0 == of).and_then(|w| w.2.take())) {
+        if let Ok(img) = rx.recv() {
+            keep_scrim(of.clone(), img);
+            return held().map(|(sig, img)| (sig, img, alpha));
+        }
+    }
+    let (sig, img) = scrim_glass(state, wp, size.0, size.1, s);
+    SCRIM_OF.with(|c| *c.borrow_mut() = Some((of, sig, img.clone())));
+    Some((sig, img, alpha))
+}
+
+/// What the scrim of an output of `size` is made from: the desktop surface's commit, and its pixels. None without a desktop of that size.
+fn scrim_of(state: &CompositorState, size: (u32, u32), s: u32) -> Option<(ScrimOf, &[u8])> {
     let desktop = state.shell_surfaces.values().find(|d| d.kind == crate::state::ShellKind::DesktopSurface && d.visible && d.client_pixels.is_some())?;
     let wp = desktop.client_pixels.as_ref()?;
     if (wp.width, wp.height) != size || wp.pixels.len() != (size.0 * size.1 * 4) as usize {
         return None;
     }
-    let (sig, img) = scrim_glass(state, &wp.pixels, size.0, size.1, s);
-    Some((sig, img, pose(state, ov).alpha))
+    // BL9951: known by the desktop's commit: hashing its 16 MB each frame to learn that it had not changed took longer than the frame
+    let of = (desktop.id.0, desktop.buffer_seq, wp.pixels.as_ptr() as usize, size, s, state.active_theme.variant == "dark", state.active_theme.colours.on_surface.clone());
+    Some((of, &wp.pixels))
+}
+
+fn keep_scrim(of: ScrimOf, img: Vec<u8>) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&of, "warm").hash(&mut h);
+    SCRIM_OF.with(|c| *c.borrow_mut() = Some((of, h.finish(), std::sync::Arc::new(img))));
+}
+
+/// BL9951: the scrim of the desktop as it is now, made on a thread of its own once the desktop has kept still for a second, so the first
+/// overview over a new wallpaper does not wait for its blur (184 ms at 2560 x 1600). Called with each desktop frame; costs a comparison.
+pub fn warm_scrim(state: &CompositorState, size: (u32, u32), s: u32) {
+    if state.overview.is_some() || state.display_modes.reduced_transparency {
+        return;
+    }
+    let Some((of, wp)) = scrim_of(state, size, s) else { return };
+    if SCRIM_OF.with(|c| c.borrow().as_ref().is_some_and(|(k, _, _)| *k == of)) {
+        return;
+    }
+    SCRIM_WARM.with(|w| {
+        let mut w = w.borrow_mut();
+        match w.as_mut() {
+            // one at a time, also when the desktop has changed since it was begun
+            Some((made, _, rx @ Some(_))) => match rx.as_ref().unwrap().try_recv() {
+                Ok(img) => {
+                    *rx = None;
+                    keep_scrim(made.clone(), img);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => *rx = None,
+            },
+            Some((k, since, rx)) if *k == of => {
+                if since.elapsed() >= std::time::Duration::from_secs(1) {
+                    let (tx, r) = std::sync::mpsc::channel();
+                    let (src, dark, tier) = (wp.to_vec(), of.5, super::glass::get_current_tier());
+                    let on = hex(&state.active_theme.colours.on_surface, [235, 235, 240]);
+                    let spawned = std::thread::Builder::new().name("overview-scrim".into()).spawn(move || {
+                        super::glass::set_current_tier(tier);
+                        let _ = tx.send(scrim_image(&src, size.0, size.1, s, dark, scrim_tint(dark), on));
+                    });
+                    *since = Instant::now();
+                    *rx = spawned.ok().map(|_| r);
+                }
+            }
+            _ => *w = Some((of, Instant::now(), None)),
+        }
+    });
+}
+
+fn scrim_tint(dark: bool) -> [u8; 3] {
+    if dark { [128, 128, 136] } else { [180, 180, 188] }
 }
 
 /// BL2106: the GPU tests draw the same fine text as the CPU's.
@@ -1147,6 +1309,21 @@ fn strip_wallpaper(w: u32, h: u32) -> Option<std::sync::Arc<Vec<u8>>> {
         return Some(wp);
     }
     super::cached_wallpaper_nowait(w, h).flatten()
+}
+
+/// BL9951: the wallpaper reduced to a strip's size, made once per picture and size: each empty workspace averaged all 16 MB of it again every
+/// time the strips were drawn.
+fn strip_tile(wp: &std::sync::Arc<Vec<u8>>, from: (u32, u32), to: (u32, u32)) -> std::sync::Arc<Vec<u8>> {
+    type Tile = (std::sync::Weak<Vec<u8>>, (u32, u32), std::sync::Arc<Vec<u8>>);
+    thread_local! {
+        static TILE: std::cell::RefCell<Option<Tile>> = const { std::cell::RefCell::new(None) };
+    }
+    let held = TILE.with(|t| t.borrow().as_ref().filter(|(of, size, _)| *size == to && of.upgrade().is_some_and(|of| std::sync::Arc::ptr_eq(&of, wp))).map(|t| t.2.clone()));
+    held.unwrap_or_else(|| {
+        let made = std::sync::Arc::new(super::switcher::area_reduce(wp, from.0, from.1, to.0, to.1));
+        TILE.with(|t| *t.borrow_mut() = Some((std::sync::Arc::downgrade(wp), to, made.clone())));
+        made
+    })
 }
 
 #[cfg(test)]
@@ -1241,9 +1418,15 @@ fn preview_backing(pixels: &mut [u8], w: u32, h: u32, frame: Rect, strip: Rect,
 
 /// `part` of the overview into `pixels`, a `w` x `h` piece of the `frame` whose top-left corner is at `origin` (physical px).
 fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32, origin: (i32, i32), part: Part, frame_size: (u32, u32)) {
+    draw_part_with(pixels, w, h, state, s, origin, part, frame_size, false, None);
+}
+
+/// [`draw_part`], at full strength whatever the zoom's fade when `settled`, and with the strips' window pictures from `minis` when given.
+#[allow(clippy::too_many_arguments)]
+fn draw_part_with(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32, origin: (i32, i32), part: Part, frame_size: (u32, u32), settled: bool, minis: Option<&Miniatures>) {
     let Some(ov) = state.overview.as_ref() else { return };
     let Some(l) = layout_now(state) else { return };
-    let pose = pose(state, ov);
+    let pose = if settled { Pose { spatial: 1.0, alpha: 1.0, thumb_alpha: 1.0 } } else { pose(state, ov) };
     let sf = s as f32;
     let sc = |r: Rect| Rect { x: r.x * s as i32 - origin.0, y: r.y * s as i32 - origin.1, width: r.width * s, height: r.height * s };
     let colours = &state.active_theme.colours;
@@ -1284,12 +1467,15 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
     }
 
     // the workspace strips, a miniature of each workspace's windows in them
-    if all || part == Part::Strips {
+    if all || matches!(part, Part::Strips | Part::Strip(_) | Part::Plus) {
         let active = state.pane.active_workspace();
         let (ow, oh) = state.output.logical_size();
         let dropping = ov.drag.is_some();
         let stack = crate::windows::stacking_order(state);
         for (i, strip) in l.strips.iter().enumerate() {
+            if part == Part::Plus || matches!(part, Part::Strip(n) if n != i) {
+                continue;
+            }
             let r = sc(*strip);
             let mut covered = vec![false; (r.width * r.height) as usize];
             let hovered = ov.hover == Some(OverviewHit::Strip(i));
@@ -1320,7 +1506,8 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
             if empty {
                 if let Some(wp) = strip_wallpaper(frame_size.0, frame_size.1) {
                     // BL9502: tightly packed wallpaper — stride = width * 4.
-                    super::switcher::blit_scaled_raw(pixels, w, h, &wp, frame_size.0, frame_size.1, frame_size.0 as usize * 4, r, 6.0 * sf, pose.alpha, Rect { x: 0, y: 0, width: w, height: h });
+                    let tile = strip_tile(&wp, frame_size, (r.width, r.height));
+                    super::switcher::blit_scaled_raw(pixels, w, h, &tile, r.width, r.height, r.width as usize * 4, r, 6.0 * sf, pose.alpha, Rect { x: 0, y: 0, width: w, height: h });
                     // the caption reads over a darker band, whatever the picture: one line high, since the tile is the 64 x STRIP_H of
                     // look-and-feel 2.1 (80 px since BL3993) (a two-line band, from the days of a larger tile, covered most of the wallpaper it was meant to show)
                     let (text, _) = strip_caption(state, i);
@@ -1349,7 +1536,10 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
 // BL548: draw the neutral frame fallback, then blit live client pixels
                 // into the clipped miniature rect when available so the strip
                 // reflects actual window content updated on damage.
-                let cp = super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview);
+                let cp = match minis {
+                    Some(m) => m.get(&ws.id).and_then(|e| e.1.clone()),
+                    None => super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview).map(std::sync::Arc::new),
+                };
                 // BL4273: unified windows have their title row inside the surface; no phantom strip.
                 let tb = crate::ssd::preview_title_strip(ws, true);
                 let tbh = ((tb as f32 * m.height as f32 / g.height.max(1) as f32).round() as u32).min(m.height);
@@ -1427,7 +1617,7 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
         }
         // BL2493 (overview-strip spec 5): the "+" tile: no border, no fill at rest (the hover fill under the pointer), an 18 px glyph
         // in the muted ink, full strength on hover
-        {
+        if !matches!(part, Part::Strip(_)) {
             let pr = sc(l.plus);
             let hovered = ov.hover == Some(OverviewHit::NewWorkspace);
             if hovered {
@@ -2583,6 +2773,68 @@ mod tests {
         hot_corner_tick(&mut s);
         assert!(is_open(&s), "opened from a closing one");
         hot_corner(&mut s, 300.0, 300.0);
+    }
+
+    /// BL9951: the corner that opened the overview does nothing more while the pointer rests or trembles there.
+    #[test]
+    fn bl9951_the_hot_corner_does_not_fire_again_until_the_pointer_has_left_it() {
+        let dwell = corner_dwell() + std::time::Duration::from_millis(30);
+        let mut s = desk();
+        let at = |s: &mut CompositorState, x: f64, y: f64| {
+            s.cursor_position = (x, y);
+            hot_corner(s, x, y);
+        };
+        at(&mut s, 0.0, 0.0);
+        std::thread::sleep(dwell);
+        tick(&mut s);
+        assert!(is_open(&s));
+        let opened = s.overview.as_ref().unwrap().opened;
+        // it trembles in and out of the corner's two pixels
+        for _ in 0..3 {
+            at(&mut s, 5.0, 3.0);
+            at(&mut s, 0.0, 1.0);
+            assert!(!corner_pending(&s), "no new dwell while the overview is up");
+        }
+        std::thread::sleep(dwell);
+        tick(&mut s);
+        assert_eq!(s.overview.as_ref().map(|o| (o.opened, o.closing)), Some((opened, None)), "still the same overview, not closing");
+        // closed (Escape) with the pointer still about the corner: it stays closed
+        s.overview = None;
+        at(&mut s, 10.0, 10.0);
+        at(&mut s, 0.0, 0.0);
+        std::thread::sleep(dwell);
+        tick(&mut s);
+        assert!(s.overview.is_none(), "a pointer that never left does not open it again");
+        // opened another way, the pointer going into the corner uses that visit up
+        at(&mut s, 300.0, 300.0);
+        open(&mut s);
+        at(&mut s, 0.0, 0.0);
+        s.overview = None;
+        std::thread::sleep(dwell);
+        tick(&mut s);
+        assert!(s.overview.is_none());
+        // a real new visit opens it
+        at(&mut s, 300.0, 300.0);
+        at(&mut s, 0.0, 0.0);
+        std::thread::sleep(dwell);
+        tick(&mut s);
+        assert!(is_open(&s));
+        at(&mut s, 300.0, 300.0);
+    }
+
+    /// BL9951: a pointer moving within the same place asks for no new picture of the overview.
+    #[test]
+    fn bl9951_the_pointer_alone_marks_nothing_changed() {
+        let mut s = desk();
+        open(&mut s);
+        let t = layout_now(&s).unwrap().thumbs[0].rect;
+        let (x, y) = ((t.x + 10) as f64, (t.y + 10) as f64);
+        pointer_moved(&mut s, x, y);
+        s.wayland_dirty = false;
+        pointer_moved(&mut s, x + 5.0, y + 3.0);
+        assert!(!s.wayland_dirty, "the same thumbnail is under the pointer");
+        pointer_moved(&mut s, 1.0, 400.0);
+        assert!(s.wayland_dirty, "leaving it takes its ring away");
     }
 
     #[test]

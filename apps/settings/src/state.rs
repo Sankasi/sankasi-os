@@ -141,6 +141,13 @@ pub struct SettingsState {
     /// control and announces it.
     pending_section: std::cell::RefCell<Option<&'static str>>,
     pending_focus: std::cell::RefCell<Option<&'static str>>,
+    /// BL9899: the Keyboard pane's open sheet (0 = the page, 1–3 the Keyboard Shortcuts, Input Sources and Text
+    /// Replacements sheets). It belongs to this state, not to the thread, so two windows and a test's own pane
+    /// never show one another's sheet.
+    keyboard_sheet: std::cell::Cell<u8>,
+    /// BL9899: the Keyboard pane's sheet the last frame actually drew (0 = the page), so the accessibility
+    /// tree speaks the chips of what is on screen and not of a sheet another pane's frame drew.
+    keyboard_sheet_drawn: std::cell::Cell<u8>,
     /// BL2101: a link that did not open: the window shows what is missing instead of a pane.
     link_failure: std::cell::RefCell<Option<crate::host::failure::PaneFailure>>,
     /// BL2070: where (as drawn) the section's heading was, until focus has moved to the first control below it.
@@ -260,6 +267,8 @@ impl SettingsState {
             highlight_option: None,
             pending_section: std::cell::RefCell::new(None),
             pending_focus: std::cell::RefCell::new(None),
+            keyboard_sheet: std::cell::Cell::new(0), // BL9899: the Keyboard pane opens on its page
+            keyboard_sheet_drawn: std::cell::Cell::new(0),
             link_failure: std::cell::RefCell::new(None),
             focus_request: std::cell::Cell::new(None),
             announcement: std::cell::RefCell::new(None),
@@ -289,7 +298,8 @@ impl SettingsState {
 
 /// BL225: Persist the current panel index to desktop.json.
     pub fn save_active_panel(&self) {
-        if !matches!(PANELS[self.active], Panel::Network) { crate::network::join::cancel(); }
+        // BL9883: Wi-Fi is its own pane, but it joins through the same credential editor, so it keeps the editor open too.
+        if !matches!(PANELS[self.active], Panel::Network | Panel::Wifi) { crate::network::join::cancel(); }
         if let Err(e) = crate::desktop_config::set_settings_last_panel(self.active) {
             log::warn!("BL225: failed to save active panel: {}", e);
         }
@@ -536,7 +546,7 @@ impl SettingsState {
     /// Route typed text to the active editor before the global search box.
     pub fn input_text(&mut self, text: &str) {
         for ch in text.chars() {
-            if matches!(PANELS[self.active], Panel::Network) && (crate::network::join::typing(ch) || crate::network::wired::typing(ch)) { continue; }
+            if matches!(PANELS[self.active], Panel::Network | Panel::Wifi) && (crate::network::join::typing(ch) || crate::network::wired::typing(ch)) { continue; }
             if matches!(PANELS[self.active], Panel::Startup) && crate::panels::startup::typing(ch) {
                 continue;
             }
@@ -550,6 +560,8 @@ impl SettingsState {
             if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_type(ch) { continue; }
             // BL5082: the Keyboard pane's focused key-repeat test field takes typing before the global search
             if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::repeat_test_type(ch) { continue; }
+            // BL9899: the Keyboard pane's Text Replacements sheet fields take typing before the global search
+            if matches!(PANELS[self.active], Panel::Keyboard) && self.keyboard_sheet.get() == 3 && crate::panels::keyboard::repl_typing(ch) { continue; }
             // BL4954: the Notifications history view's search takes typing while it is open
             if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() { crate::panels::notif_history_type(ch); continue; }
             if crate::panels::hostname_editing() { crate::panels::hostname_type(ch); }
@@ -559,12 +571,14 @@ impl SettingsState {
 
     /// While the device name is being edited the keys edit it: Backspace deletes, Return saves, Esc cancels. True when used.
     pub fn edit_key(&mut self, keycode: u32) -> bool {
-        if matches!(PANELS[self.active], Panel::Network) && (crate::network::join::key(keycode) || crate::network::wired::key(keycode)) { return true; }
+        if matches!(PANELS[self.active], Panel::Network | Panel::Wifi) && (crate::network::join::key(keycode) || crate::network::wired::key(keycode)) { return true; }
         if matches!(PANELS[self.active], Panel::Startup) && crate::panels::startup::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_key(keycode) { return true; }
         // BL5082: the repeat test field takes Backspace and Esc while focused
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::repeat_test_key(keycode) { return true; }
+        // BL9899: the Keyboard pane's Text Replacements sheet takes Backspace, Return and Escape
+        if matches!(PANELS[self.active], Panel::Keyboard) && self.keyboard_sheet.get() == 3 && crate::panels::keyboard::repl_key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Users) && (crate::panels::users_flow::key(keycode) || crate::panels::online_accounts::key(keycode)) { return true; }
         // BL4954: the Notifications history view's search takes Backspace while it is open
         if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() && keycode == 14 {
@@ -680,6 +694,22 @@ impl SettingsState {
     /// BL2070: the live status text (section announcement), if any.
     pub fn announcement(&self) -> Option<String> {
         self.announcement.borrow().clone()
+    }
+
+    /// BL9899: the Keyboard pane's sheet the last frame drew (0 = the page).
+    pub fn keyboard_sheet_drawn(&self) -> u8 {
+        self.keyboard_sheet_drawn.get()
+    }
+
+    /// BL9899: the Keyboard pane's sheet this state holds (0 = the page): the deep link that opens one
+    /// ("Shortcut" → Keyboard Shortcuts, "Input Sources" → the sources) or 0 to close it.
+    pub fn set_keyboard_sheet(&mut self, sheet: u8) {
+        if !matches!(PANELS.get(self.active), Some(Panel::Keyboard)) {
+            return;
+        }
+        self.keyboard_sheet.set(sheet);
+        // The thread's sheet is what the shipped pane draw reads; it follows the state's.
+        crate::panels::keyboard::set_sheet(sheet);
     }
 
     /// BL2070: the drawn y of the section heading whose first control should take focus (once).
@@ -1341,6 +1371,17 @@ impl SettingsState {
             });
         // BL1587: a pane that crashes shows its failure in its own detail area; the host and the other panes live on.
         let (active, focus) = (self.active, self.focus_index);
+        // BL9899: the Keyboard pane draws this state's sheet (None: its page); the sheet lives on the state, so
+        // leaving the pane or opening another one never shows a sheet another state left behind.
+        let keyboard_sheet = if matches!(PANELS[active], Panel::Keyboard) {
+            Some(crate::panels::keyboard::sheet_of(self.keyboard_sheet.get()))
+        } else {
+            None
+        };
+        if keyboard_sheet.is_none() {
+            // Not the Keyboard pane: no chips of this state's frame are on screen.
+            self.keyboard_sheet_drawn.set(0);
+        }
         // BL2823: restricted panes draw the permission-denied overlay instead of interactive controls when the
         // current user lacks administrator access. The pane's header remains visible above the overlay.
         if crate::panels::is_restricted_pane(PANELS[active]) {
@@ -1354,7 +1395,14 @@ impl SettingsState {
             // cards report their y in the frame's own coordinates (already shifted by the scroll offset), so the zone is where it is drawn
             let fade_zone_top_content = view_h_pre - footer_pre - EDGE_FADE_H;
             crate::panels::set_fade_zone_threshold(fade_zone_top_content);
-            crate::host::failure::draw_guarded(buf, theme, font, x, y, PANELS[active].label(), |b, f| PANELS[active].draw_with_focus(b, theme, f, x, y, w, focus));
+            crate::host::failure::draw_guarded(buf, theme, font, x, y, PANELS[active].label(), |b, f| {
+                let drawn = crate::panels::keyboard::with_sheet(keyboard_sheet, || {
+                    let drawn = PANELS[active].draw_with_focus(b, theme, f, x, y, w, focus);
+                    self.keyboard_sheet_drawn.set(self.keyboard_sheet.get());
+                    drawn
+                });
+                drawn
+            });
             crate::panels::draw_refusal(buf, theme, font, x + 4, w);
         }
         let view_h = buf.size().1 as i32;
@@ -1400,6 +1448,16 @@ impl SettingsState {
         // first control (the frame after a scroll, when the controls are where they will stay)
         let mut moved = false;
         let mut hold_section: Option<&'static str> = None;
+        // BL9899: the Keyboard pane's shortcut table lives in the Keyboard Shortcuts sheet; a deep link to its
+        // section opens the sheet on this state (and on the thread's sheet, which the next pane draw reads before
+        // this state's own) instead of scrolling to a heading.
+        if matches!(PANELS[self.active], Panel::Keyboard)
+            && self.keyboard_sheet.get() == 0
+            && self.pending_section.borrow().is_some_and(|s| s.eq_ignore_ascii_case("Shortcut"))
+        {
+            self.keyboard_sheet.set(1);
+            crate::panels::keyboard::set_sheet(1);
+        }
         if let Some(section) = self.pending_section.borrow_mut().take() {
             if let Some(top) = crate::panels::section_top(section) {
                 let want = (top - y).clamp(0, max);
@@ -1444,16 +1502,16 @@ impl SettingsState {
         let show_bar = max > 0;
         self.scrollbar_shown.set(show_bar);
         if show_bar {
-            // BL9605: glass overlay scrollbar — 4 px thumb inset 3 px from the
-            // pane's right edge. The vibrancy region is collected by the caller
-            // (main.rs draw path) and included in set_vibrancy so the compositor
-            // frosts the thumb area.
             let bw = buf.size().0 as i32;
             // BL3901: scrollbar track respects bottom_pad so thumb stays within padded area
             let track_h = view_h - 16 - bottom_inset;
             let thumb_h = (track_h * view_h / (view_h + max)).max(28);
             let thumb_y = 8 + (track_h - thumb_h) * self.scroll_y.get() / max;
-            let _scrollbar_region = sankasi_toolkit::controls::draw_glass_scrollbar(
+            // BL9849 (owner rule 15 Dec: no glass on window bodies): the content pane's overlay
+            // scrollbar is the SOLID thumb of the shared drawer — same 4 px pill geometry as the
+            // sidebar's (no layout change), but a solid theme ink instead of a MATERIAL_CARD
+            // vibrancy region, so it reads as a floating scroll thumb and never as a boundary rule.
+            sankasi_toolkit::controls::draw_solid_scrollbar(
                 buf, theme, bw, 8, track_h as u32, thumb_h as u32, thumb_y, 3,
             );
         }
@@ -1742,11 +1800,11 @@ mod tests {
     #[test]
     fn bl204_zero_widget_panel_ignores_tab() {
         let mut state = SettingsState::new();
-        // Navigate to Wallpaper (index 6, 0 widgets).
-        for _ in 0..6 {
+        // Navigate to Wallpaper (index 7, 0 widgets; BL9883: Wi-Fi took a sidebar row).
+        for _ in 0..7 {
             state.handle_key(0x50);
         }
-        assert_eq!(state.active_panel_index(), 6);
+        assert_eq!(state.active_panel_index(), 7);
         state.handle_key(0x0F); // Tab
         assert_eq!(state.focus_index, 0); // Unchanged
     }
@@ -2020,9 +2078,10 @@ mod tests {
     /// BL289: Searching for an option label returns a result with option_match set.
     #[test]
     fn bl289_search_finds_option_inside_panel() {
+        // BL9881 (owner/settings-mac-appearance-pane): the Appearance accent section is macOS's "Color".
         let results = SettingsState::search_panels("Accent Colour");
         assert!(
-            results.iter().any(|r| r.option_match == Some("Accent Colour")),
+            results.iter().any(|r| r.option_match == Some("Color")),
             "must find 'Accent Colour' as an option match in Appearance"
         );
     }
@@ -2203,21 +2262,29 @@ mod tests {
     /// on that section as an option match.
     #[test]
     fn bl4998_search_finds_every_appearance_control() {
+        // BL9881 (owner/settings-mac-appearance-pane): the sections are the macOS ones.
         for (query, section) in [
-            ("highlight colour", "Accent Colour"),
+            ("accent", "Color"),
+            ("multicolor", "Color"),
+            ("text highlight", "Text highlight color"),
             ("bigger text", "Text size"),
-            ("interface font", "UI font"),
-            ("code font", "Monospace font"),
-            ("animation", "Reduced motion"),
-            ("contrast", "High contrast"),
-            ("glass", "Reduce transparency"),
-            ("bigger text", "Large text"),
-            ("pointer", "Cursor size"),
+            ("interface font", "Fonts"),
+            ("code font", "Fonts"),
+            ("glass", "Liquid Glass"),
+            ("sidebar icon size", "Windows"),
         ] {
             let results = SettingsState::search_panels(query);
             assert!(
                 results.iter().any(|r| r.option_match == Some(section)),
                 "searching {query:?} must find the {section} control on Appearance"
+            );
+        }
+        // The accessibility controls that left the pane are answered by the Accessibility pane's vocabulary.
+        for query in ["animation", "contrast", "transparency", "pointer"] {
+            let results = SettingsState::search_panels(query);
+            assert!(
+                results.iter().any(|r| r.label == "Accessibility"),
+                "searching {query:?} must still land on Accessibility"
             );
         }
     }

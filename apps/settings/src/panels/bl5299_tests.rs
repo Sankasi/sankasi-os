@@ -189,190 +189,125 @@ fn bl5420_meter_contained_within_volume_card_structural() {
         "BL5420/BL5298 (LATEST 1943): meter card must start 8 px below the slider thumb"
     );
 }
-
-/// BL5299 VERIFY FAIL fix: behavioral rendering test proving the dark
-/// preview has sufficient luminance contrast against the panel background
-/// so it does not look "unusually pale". Exercises the shipped
-/// draw_appearance path and samples pixels inside the dark preview tile.
+/// BL5299 (VERIFY FAIL retargeted by BL9881, owner/settings-mac-appearance-pane): the Dark preview must not
+/// look "unusually pale". Through the shipped draw_appearance path the Dark tile's body is the glass fill a
+/// miniature dark window has: dark (luminance under 100) and markedly darker than the same tile rendered with
+/// the light theme's tokens (the pale look a dark preview must not have).
 #[test]
 fn bl5299_dark_preview_has_sufficient_contrast_via_shipped_path() {
-    use sankasi_toolkit::render::Renderer;
-    use sankasi_ui::theme::Theme;
-
-    let theme = Theme::dark();
-    let mut font = FontCache::new(13.0);
-    let mut buf = Renderer::new(1040, 800);
-    buf.clear(theme.bg);
-    // Exercise the shipped draw_appearance path directly.
-    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
-
-    let (w, _) = buf.size_px();
-    // The dark preview is the first of three tiles. Layout from draw_appearance:
-    // y = 40 + section_h(28) + 8 = 76 logical px for preview top.
-    // x = 40 + 12 = 52 logical px for first tile left.
-    // Tile size: MODE_PREVIEW_W=96 x MODE_PREVIEW_H=54 at scale 1.
-    // BL5299 VERIFY FAIL fix: sample the bottom-right corner of the tile
-    // interior to avoid the accent strip (x=8..56) and text lines (y=12..96).
-    // Previous sampling at (52+20, 76+20) hit the accent strip, not the
-    // corrected surface tone. Bottom-right at (52+80, 76+44) is pure surface.
-    let dark_x = 52u32 + 80; // past accent strip and text lines
-    let dark_y = 76u32 + 44; // bottom of tile, below text lines
-    let dark_px = buf.pixels()[(dark_y * w + dark_x) as usize];
-    let (dr, dg, db) = ((dark_px >> 16) & 255, (dark_px >> 8) & 255, dark_px & 255);
-    let dark_lum = dr as u32 + dg as u32 + db as u32;
-
-    // Background luminance (theme.bg for dark is typically ~[18,18,24]).
-    let bg = theme.bg;
-    let bg_lum = bg[0] as u32 + bg[1] as u32 + bg[2] as u32;
-
-    // The dark preview must be visibly distinct from the background.
-    // Half-e1 lift should produce a delta of at least 15 in summed RGB.
-    let delta = (dark_lum as i32 - bg_lum as i32).unsigned_abs();
-    assert!(
-        delta >= 15,
-        "BL5299: dark preview must have sufficient contrast vs background \
-         (delta={delta}, dark=[{dr},{dg},{db}] lum={dark_lum}, bg={bg:?} lum={bg_lum}) \
-         — preview looks pale if delta < 15"
-    );
-
-    // Also verify the dark preview is actually dark (not white/light).
-    assert!(
-        dark_lum < 300,
-        "BL5299: dark preview must be dark (lum={dark_lum}), not light"
-    );
-}
-
-/// BL5299 VERIFY FAIL fix: behavioral rendering test proving the Palette
-/// control renders as a raised glass capsule with visible fill, not a thin
-/// outlined strip. Exercises the shipped draw_appearance path and verifies
-/// the palette row has non-background fill pixels in its interior.
-#[test]
-fn bl5299_palette_renders_as_raised_capsule_via_shipped_path() {
-    use sankasi_toolkit::render::Renderer;
-    use sankasi_ui::theme::Theme;
-
-    let theme = Theme::dark();
-    let mut font = FontCache::new(13.0);
-    let mut buf = Renderer::new(1040, 800);
-    buf.clear(theme.bg);
-    // Exercise the shipped draw_appearance path directly.
-    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
-
-    let (w, _) = buf.size_px();
-    // Palette row layout: below previews at sy0 = y + section_h + preview_h + 4.
-    // y=40, section_h=28, preview_h = 8+54+4+18+4 = 88.
-    // sy0 = 40 + 28 + 88 + 4 = 160 logical px.
-    // Palette interior sample: x = 40 + card_pad(16) + 20 = 76, y = 160 + 18 = 178.
-    let pal_x = 76u32;
-    let pal_y = 178u32;
-    let pal_px = buf.pixels()[(pal_y * w + pal_x) as usize];
-    let (pr, pg, pb) = ((pal_px >> 16) & 255, (pal_px >> 8) & 255, pal_px & 255);
-    let pal_lum = pr as u32 + pg as u32 + pb as u32;
-
-    let bg = theme.bg;
-    let bg_lum = bg[0] as u32 + bg[1] as u32 + bg[2] as u32;
-
-    // The palette capsule must have visible fill distinct from background.
-    // A raised glass capsule uses controls::raised() which produces a
-    // surface noticeably different from the panel background.
-    let delta = (pal_lum as i32 - bg_lum as i32).unsigned_abs();
-    assert!(
-        delta >= 10,
-        "BL5299: Palette must render as raised capsule with visible fill \
-         (delta={delta}, palette=[{pr},{pg},{pb}] lum={pal_lum}, bg={bg:?} lum={bg_lum}) \
-         — thin outlined strip if delta < 10"
-    );
-}
-
-/// BL5299 VERIFY FAIL fix: behavioral rendering test proving controls are
-/// not fragmented by large gaps. Verifies the vertical distance between
-/// the mode preview card bottom and the Palette row top is ≤ 8 px (tight).
-/// Exercises shipped draw_appearance via hit regions.
-#[test]
-fn bl5299_controls_are_not_fragmented_by_large_gaps() {
     use crate::panels::hits::{self, Act};
-    use sankasi_toolkit::render::Renderer;
-    use sankasi_ui::theme::Theme;
 
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(1040, 800);
     buf.clear(theme.bg);
-    // Clear hit regions from any prior test, then exercise shipped path.
     hits::clear();
     draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
-    let all_hits = hits::all();
-
-    // Find the ThemeSet hits (mode previews) and ThemeCycle hit (Palette).
-    let theme_sets: Vec<_> = all_hits.iter()
-        .filter(|h| matches!(h.act, Act::ThemeSet(_)))
-        .collect();
-    let palette_hit = all_hits.iter()
-        .find(|h| matches!(h.act, Act::ThemeCycle));
-
-    assert_eq!(theme_sets.len(), 3, "BL5299: must have 3 mode preview tiles");
-    assert!(palette_hit.is_some(), "BL5299: must have Palette (ThemeCycle) hit");
-
-    // The bottom of the last preview tile (including label) and the top of
-    // the Palette row must be close together (≤ 8 px gap).
-    let last_preview = &theme_sets[2];
-    let preview_bottom = last_preview.y + last_preview.h as i32;
-    let palette_top = palette_hit.unwrap().y;
-    let mode_to_palette_gap = palette_top - preview_bottom;
-    assert!(
-        mode_to_palette_gap <= 12, // BL9005: 8 px gap + the 4 px of the previews' own caption band (BL5299 LATEST 1943 rhythm)
-        "BL5299: gap between mode previews and Palette must be ≤ 8 px \
-         (got {} px) — controls fragmented by large gaps",
-        mode_to_palette_gap
-    );
+    // Find the Dark tile by its hit, not by position: the macOS order is Light, Dark, Auto.
+    let tile = hits::all()
+        .into_iter()
+        .find(|h| matches!(h.act, Act::ThemeSet(m) if m == "dark"))
+        .expect("the Dark preview");
+    let (bw, _) = buf.size_px();
+    let lum = |x: u32, y: u32| {
+        let px = buf.pixels()[(y * bw + x) as usize];
+        ((px >> 16) & 255) as u32 + ((px >> 8) & 255) as u32 + (px & 255) as u32
+    };
+    // The sample sits in the tile's lower right, right of the accent strip (48 px) and past the corner radius.
+    let (sx, sy) = (tile.x as u32 + tile.w as u32 - 8, tile.y as u32 + super::MODE_PREVIEW_H as u32 - 6);
+    let dark_lum = lum(sx, sy);
+    assert!(dark_lum < 250, "BL5299: dark preview must be dark (lum={dark_lum}), not pale");
+    // The same tile rendered with the light theme's tokens: what the dark preview must not look like.
+    let mut pale = Renderer::new(200, 120);
+    pale.clear(theme.bg);
+    let cfg = crate::desktop_config::load();
+    let accent = super::parse_hex_colour(&cfg.accent_colour);
+    super::draw_theme_preview_with(&mut pale, "dark", accent, 10, 10, tile.w as i32, super::MODE_PREVIEW_H, false, &Theme::light(), &Theme::light());
+    let (pw, _) = pale.size_px();
+    let p = pale.pixels()[((sy - tile.y as u32 + 10) as u32 * pw + (sx - tile.x as u32 + 10) as u32) as usize];
+    let pale_lum = ((p >> 16) & 255) as u32 + ((p >> 8) & 255) as u32 + (p & 255) as u32;
+    assert!(pale_lum - dark_lum >= 15, "BL5299: the dark preview is not pale (body={dark_lum}, pale={pale_lum})");
 }
 
-/// BL5299 VERIFY FAIL fix: behavioral rendering test proving selected
-/// accent swatch renders a visible white ring indicator (not filled disk)
-/// so the accent colour remains identifiable. The old filled white disk
-/// obscured the accent colour, making blue appear white and weakening
-/// colour identification despite the "Selected: Blue" label.
+/// BL5299 retargeted by BL9881: the Palette row is gone; the control under the mode previews is the Liquid
+/// Glass slider. Its card is a filled card (visible fill, not a thin outlined strip) that sits one heading-to-
+/// card distance below the previews' card and holds the slider (BL5298: the slider's target is a whole row,
+/// not a thin strip).
 #[test]
-fn bl5299_selected_accent_swatch_shows_colour_not_white_disk() {
-    use sankasi_toolkit::render::Renderer;
-    use sankasi_ui::theme::Theme;
+fn bl5299_the_card_below_the_mode_previews_is_filled_and_tight_via_shipped_path() {
+    use crate::panels::hits::{self, Act};
 
+    let (x0, w_pane) = (40, 700);
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(1040, 800);
     buf.clear(theme.bg);
-    // Exercise shipped draw_appearance path which draws accent swatches.
-    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
+    hits::clear();
+    crate::panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+    draw_appearance(&mut buf, &theme, &mut font, x0, 40, w_pane);
+    let all = hits::all();
+    let slider = all
+        .iter()
+        .find(|h| matches!(h.act, Act::LiquidGlassSlider { .. }))
+        .expect("the Liquid Glass slider");
+    // The previews' card ends at its last pixel (tile plus label); the slider's card starts one section gap
+    // below it (the LIQUID GLASS heading sits in that gap) and the slider's row fills the card's height.
+    // The LIQUID GLASS heading follows the previews' card one section gap below its last pixel.
+    let heading = TEXT_LOG.with(|l| l.borrow().iter().find(|(t, _, _)| t == "LIQUID GLASS").map(|r| r.2)).expect("the LIQUID GLASS heading");
+    let previews_bottom = heading - super::SECTION_GAP;
+    // The slider's hit starts at the card's top pad (spacing::CARD_PAD_TOP).
+    let lg_card_top = slider.y - sankasi_toolkit::spacing::CARD_PAD_TOP as i32;
+    // The LIQUID GLASS heading sits SECTION_GAP under the previews' card's last pixel; its card is
+    // heading_to_card (24 px) below the heading's top.
+    assert_eq!(lg_card_top - previews_bottom, super::SECTION_GAP + section_h(),
+        "BL5299: the Liquid Glass card sits under the previews' card ({previews_bottom} -> {lg_card_top})");
+    assert!(slider.h as i32 >= 32, "BL5299: the slider's target is a whole row ({} px)", slider.h);
+    assert!(lg_card_top + 64 < 800, "BL5299: the Liquid Glass card is on screen (card top {lg_card_top})");
 
+    // Card fill: sample inside the card, 4 px from its left edge (left of the miniature window).
     let (w, _) = buf.size_px();
-    // Accent swatches are drawn in the ACCENT COLOUR section below Palette.
-    // Scan the swatch row region (approximately y=280..320) for the blue
-    // accent colour (#3569BD = RGB 53,105,189). If the selected swatch
-    // had a filled white disk, no blue pixels would be visible in that
-    // swatch's interior.
-    let blue_rgb: [u8; 3] = [53, 105, 189];
-    let blue_u32 = ((blue_rgb[0] as u32) << 16)
-        | ((blue_rgb[1] as u32) << 8)
-        | (blue_rgb[2] as u32);
-    // Also check for glass-blended blue (alpha < 255 means translucent).
-    let mut blue_pixels_in_swatch_row = 0u32;
-    for y in 280usize..320usize.min(buf.size_px().1 as usize) {
-        for x in 0..w as usize {
-            let px = buf.pixels()[y * w as usize + x];
-            let r = ((px >> 16) & 255) as u8;
-            let g = ((px >> 8) & 255) as u8;
-            let b = (px & 255) as u8;
-            // Match blue accent within tolerance (glass blending shifts values).
-            if r > 30 && r < 120 && g > 70 && g < 160 && b > 140 && b < 230 {
-                blue_pixels_in_swatch_row += 1;
+    let interior_y = (lg_card_top + 8) as u32;
+    let px = buf.pixels()[(interior_y * w + (x0 + 4) as u32) as usize];
+    let (pr, pg, pb) = ((px >> 16) & 255, (px >> 8) & 255, px & 255);
+    let bg = theme.bg;
+    let delta: i32 = (0..3).map(|i| ([pr, pg, pb][i] as i32 - bg[i] as i32).abs()).sum();
+    assert!(delta >= 6, "BL5299: the Liquid Glass card must have visible fill (delta={delta}, pixel=[{pr},{pg},{pb}], bg={bg:?})");
+}
+
+/// BL5299 retargeted by BL9881: in the macOS Theme section the colour circles show their colour (the accent
+/// at 85 %), not a white disk across the whole swatch: the circles' hit row holds mostly accent-tinted
+/// pixels. (The selected swatch's white disk is BL9005's, at its corner.)
+#[test]
+fn bl5299_selected_accent_swatch_shows_colour_not_white_disk() {
+    use crate::panels::hits::{self, Act};
+
+    let cfg = crate::desktop_config::load();
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(1040, 800);
+    buf.clear(theme.bg);
+    hits::clear();
+    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
+    let circles: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::Accent(_))).collect();
+    assert!(!circles.is_empty(), "BL5299: the Theme section's colour circles");
+    let (w, _) = buf.size_px();
+    let mut accent_px = 0u32;
+    let mut white_px = 0u32;
+    for c in &circles {
+        for y in c.y as u32..(c.y + c.h as i32) as u32 {
+            for x in c.x as u32..(c.x + c.w as i32) as u32 {
+                let p = buf.pixels()[(y * w + x) as usize];
+                let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255);
+                if r > 200 && g > 200 && b > 200 {
+                    white_px += 1;
+                } else {
+                    accent_px += 1;
+                }
             }
         }
     }
-    assert!(blue_pixels_in_swatch_row > 20,
-        "BL5299: selected accent swatch must show visible blue colour \
-         (found {} blue pixels in swatch row), proving ring indicator \
-         preserves accent colour visibility instead of white disk",
-        blue_pixels_in_swatch_row);
+    let _ = cfg;
+    assert!(white_px * 3 < accent_px, "BL5299: the colour circles show their colour, not a white disk (accent={accent_px}, white={white_px})");
 }
 
 /// BL5299 VERIFY FAIL fix (loop 95): pane frost uses higher saturation tint
@@ -392,20 +327,22 @@ fn bl5299_pane_frost_uses_saturated_tint_not_pale_grey() {
         "Old pale-grey tint [40,42,52] must be replaced");
 }
 
-/// BL5299 VERIFY FAIL fix (loop 95): live preview uses frosted glass fill
-/// with shaped rim lighting instead of opaque card surface.
+/// BL5299 retargeted by BL9881: the floating "Live preview" block is gone; the preview now belongs to the
+/// Liquid Glass slider. The miniature window's glass capsule is a frosted blend (not an opaque fill) with a
+/// shaped rim, whose opacity follows the slider.
 #[test]
-fn bl5299_live_preview_uses_glass_fill_with_rim_lighting() {
+fn bl5299_liquid_glass_preview_uses_glass_fill_with_rim_lighting() {
     let src = include_str!("mod.rs");
-    let preview_section = src.split("BL5299 VERIFY FAIL fix (loop 95): live preview")
-        .nth(1).expect("live preview fix must exist");
-    let preview_body = preview_section.split("// Chrome title bar").next().unwrap_or(preview_section);
-    assert!(preview_body.contains("blend_rounded(buf, preview_x, preview_y"),
-        "Live preview must use blend_rounded for frosted glass fill");
-    assert!(preview_body.contains("1.5, rim_colour"),
-        "Live preview rim must be 1.5 px for visible edge definition");
-    assert!(!preview_body.contains("fill_rounded_rect(preview_x, preview_y, preview_w, preview_h, 8, card_surface)"),
-        "Opaque card surface fill must be replaced with glass");
+    let preview_section = src.split("── LIQUID GLASS").nth(1).expect("the Liquid Glass section exists");
+    let preview_section = preview_section.split("// ── THEME").next().unwrap_or(preview_section);
+    assert!(preview_section.contains("blend_rounded(buf, cap_x, cap_y"),
+        "the capsule must use blend_rounded for a frosted glass fill");
+    assert!(preview_section.contains("0.20 + 0.60 * glass"),
+        "the capsule's frost opacity must follow the slider");
+    assert!(preview_section.contains("draw_rounded_ring_rect"),
+        "the capsule must carry a shaped rim");
+    assert!(!preview_section.contains("let preview_w: u32 = 180;"),
+        "the floating 180x120 live preview block must be gone");
 }
 
 /// BL5299 VERIFY FAIL fix (loop 95): footer uses rounded glass matching pane

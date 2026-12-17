@@ -12,7 +12,7 @@
 //! `KeyboardMonitor` is the model (what is taken, what is sent); the service is the D-Bus face the compositor's input path feeds.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 /// X11-style modifier mask bits of `KeyEvent.state`.
 pub mod mask {
@@ -138,7 +138,7 @@ impl KeyboardMonitor {
 #[derive(Clone, Default)]
 pub struct Shared {
     pub monitor: Arc<Mutex<KeyboardMonitor>>,
-    wake: Arc<(Mutex<bool>, Condvar)>,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 impl Shared {
@@ -149,11 +149,7 @@ impl Shared {
         let pending = !m.outbox.is_empty();
         drop(m);
         if pending {
-            let (lock, cv) = &*self.wake;
-            if let Ok(mut flag) = lock.lock() {
-                *flag = true;
-                cv.notify_one();
-            }
+            self.wake.notify_one();
         }
         v
     }
@@ -161,7 +157,16 @@ impl Shared {
     pub fn active(&self) -> bool {
         self.monitor.lock().map(|m| m.active()).unwrap_or(false)
     }
+
+    /// Waits until a key is to be sent, or until it is time to look whether a client left the bus. BL9951: it polled every 5 ms, and
+    /// those 200 wake-ups a second were a fifth of the idle compositor's CPU.
+    async fn due(&self) {
+        let _ = tokio::time::timeout(CLIENT_CHECK, self.wake.notified()).await;
+    }
 }
+
+/// How often the clients are checked for having left the bus.
+const CLIENT_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Manager {
     shared: Shared,
@@ -238,13 +243,13 @@ pub fn start() -> Shared {
             tracing::info!("a11y keyboard monitor: {NAME} is up");
             let mut last_check = std::time::Instant::now();
             loop {
-                // every 5 ms (an async sleep: the runtime also runs the bus's own tasks, which a blocking wait here would starve)
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                // (an async wait: the runtime also runs the bus's own tasks, which a blocking wait here would starve)
+                s.due().await;
                 let events = s.monitor.lock().map(|mut m| m.take_outbox()).unwrap_or_default();
                 for e in events {
                     let _ = conn.emit_signal(None::<&str>, PATH, IFACE, "KeyEvent", &(e.released, e.state, e.keysym, e.unichar, e.keycode)).await;
                 }
-                if last_check.elapsed() > std::time::Duration::from_secs(1) {
+                if last_check.elapsed() >= CLIENT_CHECK {
                     last_check = std::time::Instant::now();
                     let who = s.monitor.lock().map(|m| m.clients()).unwrap_or_default();
                     if !who.is_empty() {
@@ -284,6 +289,24 @@ mod tests {
 
     const INSERT: u32 = 0xff63;
     const A: u32 = 0x61;
+
+    /// BL9951: with nothing to send the sender sleeps until the next client check; a key wakes it at once, also one that came before it waited.
+    #[test]
+    fn bl9951_the_sender_sleeps_until_a_key_is_to_be_sent() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let s = Shared::default();
+            let t = std::time::Instant::now();
+            s.due().await;
+            assert!(t.elapsed() >= CLIENT_CHECK, "idle: woke after {:?}", t.elapsed());
+            s.monitor.lock().unwrap().watch(":1.5", true);
+            s.process(30, true, A, A, 0);
+            let t = std::time::Instant::now();
+            s.due().await;
+            assert!(t.elapsed() < CLIENT_CHECK / 4, "a key is sent at once: {:?}", t.elapsed());
+            assert_eq!(s.monitor.lock().unwrap().take_outbox().len(), 1);
+        });
+    }
 
     #[test]
     fn nothing_is_taken_and_nothing_sent_while_nobody_asked() {

@@ -1,6 +1,6 @@
 //! BL1702: About shows product release, base version and build as three labelled rows read from the installed package, and the
 //! processor card keeps its text inside at larger text sizes.
-use crate::panels::{AboutItem, ABOUT_LOG};
+use crate::panels::{toggle_build_identifier, build_identifier_open, AboutItem, ABOUT_LOG};
 use sankasi_toolkit::{render::Renderer, text::FontCache};
 use sankasi_ui::theme::Theme;
 use std::os::unix::fs::PermissionsExt;
@@ -34,6 +34,10 @@ fn release(items: &[AboutItem]) -> Option<String> {
 }
 
 fn rows(items: &[AboutItem]) -> Vec<(String, String)> {
+    rows_of(items)
+}
+
+fn rows_of(items: &[AboutItem]) -> Vec<(String, String)> {
     items.iter().filter_map(|i| match i { AboutItem::VersionRow(l, v) => Some((l.clone(), v.clone())), _ => None }).collect()
 }
 
@@ -67,7 +71,21 @@ fn bl1702_about_shows_one_version_row_with_technical_details_collapsed() {
     }).expect("the Technical details disclosure label");
     assert!(build_shown.contains("Technical details"), "disclosure label present: {}", build_shown);
     // BL5527 (newer than BL4733): the disclosure opens above the action buttons; either chevron is a disclosure
-    assert!(build_shown.starts_with('\u{25B8}') || build_shown.starts_with('\u{25BE}'), "disclosure chevron: {}", build_shown);
+    // BL5304 (loop #73): collapsed by default again — the summary line above already carries the full identity.
+    assert!(build_shown.starts_with('\u{25B8}'), "disclosure is collapsed: {}", build_shown);
+    // Opening it shows the base and the build, each once; the release is not a row.
+    assert!(!rows.iter().any(|(l, _)| l == "Product release"), "the release is the summary's own, not a row: {:?}", rows);
+    {
+        let before = build_identifier_open();
+        if !before { toggle_build_identifier(); }
+        let opened = draw(1.0, 640);
+        let open_rows = rows_of(&opened);
+        assert_eq!(open_rows.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["Base version", "Build"], "the details hold base and build: {:?}", open_rows);
+        assert!(open_rows.iter().all(|(v, _)| !v.contains("0.1.0")), "the release is not repeated: {:?}", open_rows);
+        let label = opened.iter().find_map(|i| match i { crate::panels::AboutItem::BuildShown(s) => Some(s.clone()), _ => None }).expect("disclosure");
+        assert!(label.starts_with('\u{25BE}'), "open chevron: {}", label);
+        if !before { toggle_build_identifier(); }
+    }
     crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
 }
 

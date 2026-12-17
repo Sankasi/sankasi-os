@@ -10,6 +10,8 @@ fn setup() -> SettingsState {
     dc::save(&dc::DesktopConfig::default()).unwrap();
     let mut state = SettingsState::new();
     state.set_active_panel(SettingsState::panel_from_env(Some("Keyboard")).unwrap());
+    // BL9899: the shortcut table is the Keyboard Shortcuts sheet; the state opens it.
+    state.set_keyboard_sheet(1);
     state
 }
 fn frame(theme: &Theme, now: Instant) -> Renderer {
@@ -17,6 +19,7 @@ fn frame(theme: &Theme, now: Instant) -> Renderer {
     let mut image = Renderer::new(1000, 2600);
     image.clear(theme.bg);
     hits::clear();
+    // BL9899: the frame draws the Keyboard Shortcuts sheet the setup asked the state for.
     keyboard::draw(&mut image, theme, &mut FontCache::new(13.0), 260, 20, 700);
     image
 }

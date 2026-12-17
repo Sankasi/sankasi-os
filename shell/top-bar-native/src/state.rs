@@ -527,6 +527,9 @@ pub struct State {
     pub clock_format: crate::bar::ClockFormat,
     /// BL5144: top bar clock display mode (time only, icon only, day+time).
     pub top_bar_clock_mode: crate::bar::TopBarClockMode,
+    /// BL9890: Settings > Appearance > Menu bar — whether the bar paints its own background, and how many recent items
+    /// the launcher keeps. Re-read from desktop.json on the clock timer, like the clock format.
+    pub menu_bar: crate::menu_bar_prefs::MenuBarPrefs,
 
     // SC5: per-output bar instances for multi-monitor support.
     // Keyed by WlOutput ObjectId; each output gets its own layer surface and scale.
@@ -1331,6 +1334,8 @@ impl State {
             clock_format: load_clock_format(),
             // BL5144: load top bar clock mode from user config on startup.
             top_bar_clock_mode: load_top_bar_clock_mode(),
+            // BL9890: the menu bar choices of Settings > Appearance.
+            menu_bar: crate::menu_bar_prefs::load(),
             outputs: HashMap::new(),
             primary_output: None,
             hub_workspaces: (1, 0),
@@ -1365,7 +1370,7 @@ hub_workspace_indices: vec![0],
             focused_app_exec: String::new(),
             focused_app_has_actions: false,
             app_menu_cache: Default::default(),
-            app_menu_reg: std::sync::Arc::new(crate::appmenu_registrar::AppMenuShared::default()),
+            app_menu_reg: crate::appmenu_registrar::AppMenuShared::new(),
             app_menu_sub: None,
             app_menu_at: None,
             app_menu_seen: 0,
@@ -3689,6 +3694,8 @@ impl State {
             d.night = self.cc_night.active_at_minute(now.hour() * 60 + now.minute());
         }
         d.night_k = if d.night { self.cc_night.temperature() as u32 } else { 0 };
+        // BL5604: night light running from its config keeps its tile on a machine without a backlight
+        d.cc_night_active = d.night;
         let dark = std::env::var_os("HOME").map(std::path::PathBuf::from)
             .and_then(|h| sankasi_ui::theme::platform_look_dark(&h));
         d.dark_mode = dark.unwrap_or(true);
@@ -3873,15 +3880,16 @@ impl State {
         self.popup_dirty = true;
     }
 
-    /// The Control Center layout now: with the expanded tile's detail rows (and the join and status rows).
+    /// BL5604: the Control Centre layout for `set`, the tiles the grid holds.
+    pub fn cc_layout_for(&self, set: &[crate::control_center::Tile]) -> crate::control_center::CcLayout {
+        crate::control_center::layout_hw_tiles(self.system.mpris_active, self.cc_detail_len(), self.system.battery_available, set)
+    }
+
     pub fn cc_layout(&self) -> crate::control_center::CcLayout {
         // BL4804: the machine's hardware shapes the layout — a section without
-        // its hardware is a compact status row, not a tall group.
-        let full = crate::control_center::layout_hw(
-            self.system.mpris_active,
-            self.cc_detail_len(),
-            self.system.battery_available,
-        );
+        // its hardware is a compact status row, not a tall group; BL5604: the tile set
+        // (a lone Night Light on a desktop, for instance) decides the grid's shape.
+        let full = self.cc_layout_for(&self.cc_data().tile_set());
         // BL5572: on a short output the panel fits the work area and the module stack scrolls inside it.
         match self.popup_output_logical_height() {
             Some(h) => full.fitted(crate::control_center::max_panel_height(h as f32), self.cc_scroll),
@@ -3893,8 +3901,7 @@ impl State {
     pub fn cc_wheel(&mut self, value: f64) {
         let Some(h) = self.popup_output_logical_height() else { return };
         let max_h = crate::control_center::max_panel_height(h as f32);
-        let full = crate::control_center::layout_hw(
-            self.system.mpris_active, self.cc_detail_len(), self.system.battery_available);
+        let full = self.cc_layout_for(&self.cc_data().tile_set());
         let next = (self.cc_scroll + value as f32).clamp(0.0, full.max_scroll(max_h));
         if (next - self.cc_scroll).abs() > f32::EPSILON {
             self.cc_scroll = next;
@@ -4588,12 +4595,7 @@ impl State {
         }
 
         let items = self.tray_state.items();
-        let sig: u64 = items.iter().fold(items.len() as u64, |h, i| {
-            use std::hash::{Hash, Hasher};
-            let mut s = std::collections::hash_map::DefaultHasher::new();
-            (&i.bus_name, &i.icon_name, &i.title, &i.status, i.pixmap.as_ref().map(|p| (p.0, p.1, p.2.len()))).hash(&mut s);
-            h.wrapping_mul(31).wrapping_add(s.finish())
-        });
+        let sig = crate::sni::items_signature(&items);
         let menu_seq = self.tray_state.menu().map(|m| m.0).unwrap_or(0);
         if (sig, menu_seq) != self.tray_seen {
             self.tray_seen = (sig, menu_seq);
@@ -5127,6 +5129,8 @@ impl State {
         let accepted = self.launch_from_launcher(tile, name, &cmd);
         if accepted {
             crate::launcher_grid::push_recent(&mut self.launcher_recents, app_id);
+            // BL9890: Settings decides how many recent items the shell keeps.
+            crate::menu_bar_prefs::limit_recents(&mut self.launcher_recents, self.menu_bar.recent_items);
             crate::frecency::record_launch(app_id);
             crate::launcher_grid::save_recents(&self.launcher_recents);
         }
@@ -5264,6 +5268,17 @@ impl State {
         let shelf = crate::launcher_grid::shelf_layout(pw as f32, ph as f32, items, recent.len())?;
         let n = shelf.tiles.len();
         Some((shelf, recent.into_iter().take(n).collect()))
+    }
+
+    /// BL9890: re-read Settings > Appearance > Menu bar from desktop.json; true when the bar must repaint or the
+    /// recent list must be trimmed.
+    pub fn apply_menu_bar_prefs(&mut self) -> bool {
+        let prefs = crate::menu_bar_prefs::load();
+        let changed = prefs != self.menu_bar;
+        self.menu_bar = prefs;
+        let before = self.launcher_recents.len();
+        crate::menu_bar_prefs::limit_recents(&mut self.launcher_recents, prefs.recent_items);
+        changed || self.launcher_recents.len() != before
     }
 
     /// BL1887: whether popup-local (x, y) is on the shelf header's "Clear recents".
@@ -5433,6 +5448,8 @@ impl State {
                 let cmd = crate::launcher_grid::strip_field_codes(&app.exec);
                 if !cmd.is_empty() {
                     crate::launcher_grid::push_recent(&mut self.launcher_recents, &app.app_id);
+                    // BL9890: the setting caps the list.
+                    crate::menu_bar_prefs::limit_recents(&mut self.launcher_recents, self.menu_bar.recent_items);
                     crate::frecency::record_launch(&app.app_id);
                     crate::launcher_grid::save_recents(&self.launcher_recents);
                     let name = app.name.clone();
@@ -5568,7 +5585,8 @@ impl State {
         // BL3420: pass calendar events so launcher search can match by title or attendee.
         let events = self.system.calendar_events.clone();
         let rows = crate::search_all::build_rows_with_events(&apps, &q, &self.launcher_panes, &files, &self.launcher_index_files, &events, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
-        self.launcher_search_list_h = Some(if rows.is_empty() { 80.0 } else { crate::search_all::list_height(&rows) });
+        // BL5618 (loop #22): the empty state's card is EMPTY_CARD_H tall; the old 80 px slot clipped it.
+        self.launcher_search_list_h = Some(if rows.is_empty() { crate::search_all::EMPTY_CARD_H } else { crate::search_all::list_height(&rows) });
         rows
     }
 

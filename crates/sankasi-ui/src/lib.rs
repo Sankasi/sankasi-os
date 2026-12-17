@@ -12,6 +12,8 @@ pub mod theme;
 pub mod font_scale;
 pub mod auto_theme;
 pub mod time_format;
+/// BL9956 (owner/no-glass-menus-and-bodies): the one central solid-material API.
+pub mod material;
 
 pub mod node {
     #[derive(Clone, Copy, Default, Debug, PartialEq)]

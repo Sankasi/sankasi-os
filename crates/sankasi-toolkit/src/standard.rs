@@ -119,9 +119,10 @@ pub fn switch_knob(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
     }
 }
 
-/// The knob centre's x offset in the 40 px track: 11 off, 29 on (18 px travel, 2 px end clearance).
+/// The knob centre's x offset in the track: the inset plus half the knob, then 16 px of travel (BL9882: the 38 px switch —
+/// 11 off, 27 on). The same place `controls::switch_knob_x` puts it.
 pub fn switch_knob_x(on: bool) -> i32 {
-    if on { 29 } else { 11 }
+    if on { 27 } else { 11 }
 }
 
 /// WCAG relative luminance of an sRGB colour.
@@ -190,7 +191,7 @@ mod tests {
     /// design B5: off and on differ in position (18 px) and colour; a disabled switch keeps its position with neutral colours.
     #[test]
     fn bl4446_switch_off_and_on_are_unmistakable() {
-        assert_eq!(switch_knob_x(true) - switch_knob_x(false), 18);
+        assert_eq!(switch_knob_x(true) - switch_knob_x(false), 16);
         for dark in [true, false] {
             assert_ne!(switch_track(true, true, dark), switch_track(false, true, dark));
             assert!(contrast(switch_knob(false, true, dark), switch_track(false, true, dark)) >= 3.0, "dark={dark}: off knob");

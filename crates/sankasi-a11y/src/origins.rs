@@ -17,6 +17,27 @@ pub struct WindowOrigin {
     pub w: u32,
     pub h: u32,
     pub focused: bool,
+    /// BL5321: the window's title bar on the screen (logical px): the rect a press must land in for the
+    /// window to be dragged. Absent for a window the compositor gives no title bar (chromeless). A reader
+    /// that grabs "28 px above the window" presses the wallpaper for one that draws its own row inside its
+    /// geometry (Files, Terminal, Settings, Store), so the registry names the bar instead of a guess.
+    pub titlebar: Option<TitleBar>,
+    /// BL5321: the snap zone the window is being dragged into, when the compositor is showing one (a drag
+    /// toward an edge). Absent when no preview is up: a reader that captures a drag can wait for this
+    /// instead of guessing when the preview appears on screen.
+    pub snap_preview: Option<String>,
+}
+
+/// A window's title bar as the registry gives it (logical px, screen coordinates).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleBar {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    /// the client draws that row inside its own area (a unified title row): the bar is inside `WindowOrigin`'s
+    /// x/y/w/h, and a point above them is not the title bar
+    pub unified: bool,
 }
 
 pub fn registry_path() -> Option<PathBuf> {
@@ -30,7 +51,16 @@ pub fn registry_path() -> Option<PathBuf> {
 pub fn to_json(windows: &[WindowOrigin]) -> String {
     let v: Vec<serde_json::Value> = windows
         .iter()
-        .map(|w| serde_json::json!({"app_id": w.app_id, "title": w.title, "x": w.x, "y": w.y, "w": w.w, "h": w.h, "focused": w.focused}))
+        .map(|w| {
+            let mut o = serde_json::json!({"app_id": w.app_id, "title": w.title, "x": w.x, "y": w.y, "w": w.w, "h": w.h, "focused": w.focused});
+            if let Some(z) = &w.snap_preview {
+                o["snap_preview"] = serde_json::Value::String(z.clone());
+            }
+            if let Some(tb) = &w.titlebar {
+                o["titlebar"] = serde_json::json!({"x": tb.x, "y": tb.y, "w": tb.w, "h": tb.h, "unified": tb.unified});
+            }
+            o
+        })
         .collect();
     serde_json::to_string(&serde_json::json!({ "windows": v })).unwrap_or_default()
 }
@@ -59,6 +89,14 @@ pub fn read(path: &Path) -> Vec<WindowOrigin> {
                     w: w["w"].as_u64().unwrap_or(0) as u32,
                     h: w["h"].as_u64().unwrap_or(0) as u32,
                     focused: w["focused"].as_bool().unwrap_or(false),
+                    snap_preview: w["snap_preview"].as_str().map(str::to_string),
+                    titlebar: w["titlebar"].as_object().map(|t| TitleBar {
+                        x: t["x"].as_i64().unwrap_or(0) as i32,
+                        y: t["y"].as_i64().unwrap_or(0) as i32,
+                        w: t["w"].as_u64().unwrap_or(0) as u32,
+                        h: t["h"].as_u64().unwrap_or(0) as u32,
+                        unified: t["unified"].as_bool().unwrap_or(false),
+                    }),
                 })
                 .collect()
         })

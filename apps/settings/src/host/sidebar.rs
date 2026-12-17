@@ -126,10 +126,13 @@ impl IntoIterator for PanelList {
 mod tests {
     use super::*;
 
-    const SIDEBAR_ORDER: [&str; 24] = [
-        "Display", "Network", "Bluetooth", "Sound", "Power", "Users", "Wallpaper", "Desktop & Dock", "Keyboard", "Appearance", "Mouse & Touchpad",
-        "Privacy & Security", "Biometrics", "Date & Time", "Region & Language", "About", "Accessibility", "Apps", "Default Apps", "Focus", "Notifications", "Printers",
-        "Startup", "Updates",
+    // BL9900: Trackpad, the macOS-style page beside the combined Mouse & Touchpad row
+    // BL9883: Wi-Fi is its own pane, beside Network in the Network section, after it.
+    const SIDEBAR_ORDER: [&str; 37] = [
+        "Display", "Wi-Fi", "Network", "Bluetooth", "Sound", "Power", "Users", "Wallpaper", "Desktop & Dock", "Keyboard", "Appearance", "Mouse & Touchpad", "Mouse", "Trackpad",
+        "Privacy & Security", "Lock Screen", "Biometrics", "Sankasi Assistant", "Date & Time", "Region & Language",
+        "About", "Accessibility", "AirDrop & Handoff", "Apps", "Autofill & Passwords", "Backups", "Default Apps", "Focus", "Notifications", "Printers", "Screen Time",
+        "Sharing", "Spotlight", "Startup", "Startup Disk", "Transfer & Reset", "Updates",
     ];
 
     fn fixture_dir(with_content: &[&str]) -> tempfile::TempDir {
@@ -149,7 +152,7 @@ mod tests {
         let mut sorted = labels.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 24, // BL9940: Desktop & Dock
+        assert_eq!(sorted.len(), 37, // BL9900: Trackpad; BL9940: Desktop & Dock; BL9891: Spotlight; BL9883: Wi-Fi
             // BL3526: the Biometrics pane, BL2780: Focus
              "every declared pane appears exactly once");
         let (set, refused) = load_set(&[]);

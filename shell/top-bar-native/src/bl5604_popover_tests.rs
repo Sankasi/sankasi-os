@@ -275,28 +275,30 @@ fn bl5607_section_headings_read_at_caption_size() {
     }
 }
 
-/// BL5604 test hook: the Airplane / Dark Mode circle tile: its label sits inside the 78 px tile (nothing is painted under it), the disc is
-/// white when on, and a dark glyph is drawn on it.
+/// BL5604 test hook: the Airplane / Dark Mode circle tile in the square cell (CELL wide): the caption stands inside the cell
+/// (nothing is painted under it) and the disc is white with a dark glyph when on.
 #[test]
 fn bl5604_circle_tile_label_is_inside_the_tile_and_the_on_disc_is_white() {
     for theme in themes() {
         for scale in SCALES {
-            let r = cc::Row2 { x: 12.0, y: 10.0, w: 150.0, h: cc::CIRCLE_H };
+            let r = cc::Row2 { x: 12.0, y: 10.0, w: cc::CELL, h: cc::CIRCLE_H };
             for on in [0.0f32, 1.0] {
                 let mut pm = backdrop(180.0, 10.0 + cc::CIRCLE_H + 24.0, scale);
                 let mut text = crate::text::TextRenderer::new(13.0);
                 draw_cc_circle_tile(&mut pm, &mut text, &theme, &r, "moon", "Dark Mode", on, theme.fg, scale);
                 let cx = r.x + r.w / 2.0;
-                let cy = r.y + cc::CIRCLE_D / 2.0 + 8.0;
+                let cy = r.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0;
                 if on > 0.5 {
                     assert!(luma(&pm, cx - cc::CIRCLE_D / 2.0 + 5.0, cy, scale) > 235.0, "the on disc is white");
+                    let dark = (((cx - 9.0) * scale) as u32..(((cx + 9.0) * scale) as u32))
+                        .flat_map(|x| (((cy - 9.0) * scale) as u32..((cy + 9.0) * scale) as u32).map(move |y| (x, y)))
+                        .filter(|&(x, y)| luma(&pm, x as f32, y as f32, 1.0) < 128.0).count();
+                    assert!(dark > 10, "the glyph on the white disc is dark: {dark} dark pixels");
                 }
-                // the label's ink: some in the band under the disc, none below the tile's bottom edge
+                // the caption's ink: in the band from its top to the cell's bottom, none below the cell
                 let ink_in = |y0: f32, y1: f32| (((r.x * scale) as u32)..(((r.x + r.w) * scale) as u32)).flat_map(|x| (((y0 * scale) as u32)..((y1 * scale) as u32)).map(move |y| (x, y)))
                     .filter(|&(x, y)| (pm.pixel(x, y).unwrap().red() as i32 - 128).abs() > 40).count();
-                // BL5604 LATEST: label offset increased from CIRCLE_D+8 to CIRCLE_D+10.
- // BL5604 LATEST loop #6: label offset increased to CIRCLE_D+14.
- assert!(ink_in(r.y + cc::CIRCLE_D + 14.0, r.y + cc::CIRCLE_H) > 10, "dark={} the label is drawn inside the tile", theme.dark);
+                assert!(ink_in(r.y + cc::CIRCLE_LABEL_TOP - 2.0, r.y + cc::CIRCLE_H) > 10, "dark={} scale={} the label is drawn inside the tile", theme.dark, scale);
                 assert_eq!(ink_in(r.y + cc::CIRCLE_H + 1.0, r.y + cc::CIRCLE_H + 24.0), 0, "nothing is painted under the tile (the label no longer escapes it)");
             }
         }
@@ -757,22 +759,13 @@ fn bl5604_circle_tile_caption_has_breathing_room_from_disc() {
     for theme in themes() {
         for scale in SCALES {
             let pad = 12.0f32;
-            let circle_w = cc::TILE_W;
+            // the square cell the compact-free grid gives a lone square tile (CELL wide, CIRCLE_H tall)
+            let circle_w = cc::CELL;
             let r = cc::Row2 { x: pad, y: 10.0, w: circle_w, h: cc::CIRCLE_H };
             let mut pm = backdrop(circle_w + 24.0, 10.0 + cc::CIRCLE_H + 24.0, scale);
             let mut text = crate::text::TextRenderer::new(13.0);
             draw_cc_circle_tile(&mut pm, &mut text, &theme, &r, "airplane", "Airplane", 0.0, theme.fg, scale);
 
-            // Scan for ink pixels in the label band (below the disc).
-            // The label should start at CIRCLE_D+10, not CIRCLE_D+8.
-            // BL5604 LATEST loop #6: caption offset increased to CIRCLE_D+14.
-            // BL9058 (newer): the disc moved up to CIRCLE_DISC_TOP and the caption follows 6 px under it (CIRCLE_LABEL_TOP); the band
-            // that must stay clear is the same 4 px just above the caption
- let old_offset_y = r.y + cc::CIRCLE_LABEL_TOP - 4.0;
-            let new_offset_y = r.y + cc::CIRCLE_LABEL_TOP;
-
-            // Count ink in the 2px band between old and new offset:
-            // if the label moved down, this band should have zero ink.
             let ink_in_band = |y0: f32, y1: f32| {
                 let mut count = 0u32;
                 for py in ((y0 * scale) as u32)..((y1 * scale) as u32) {
@@ -786,23 +779,13 @@ fn bl5604_circle_tile_caption_has_breathing_room_from_disc() {
                 count
             };
 
-            let gap_ink = ink_in_band(old_offset_y, new_offset_y);
-            let label_ink = ink_in_band(new_offset_y, r.y + cc::CIRCLE_H);
-
-            // BL5604: allow up to 10 ink pixels in the breathing-room band for subpixel AA
-            // artifacts from the disc ring; the key invariant is that the label starts
-            // at CIRCLE_D+14, not CIRCLE_D+8 or CIRCLE_D+10.
-            assert!(
-                gap_ink <= 10,
-                "dark={} caption must not start at CIRCLE_D+8 (old offset); \
-                 found {gap_ink} ink pixels in the breathing-room band (threshold 10)",
-                theme.dark
-            );
-            assert!(
-                label_ink > 5,
-                "dark={} caption must still be drawn at CIRCLE_D+10 (found {label_ink} ink pixels)",
-                theme.dark
-            );
+            // the caption stands at CIRCLE_LABEL_TOP: its band holds the caption's ink, the 4 px just above it stays
+            // clear of the disc, and nothing is painted under the cell
+            let caption_ink = ink_in_band(r.y + cc::CIRCLE_LABEL_TOP, r.y + cc::CIRCLE_H);
+            let gap_ink = ink_in_band(r.y + cc::CIRCLE_LABEL_TOP - 4.0, r.y + cc::CIRCLE_LABEL_TOP);
+            assert!(caption_ink > 5, "dark={} scale={} the caption is drawn in the cell, under the disc (found {caption_ink} ink pixels)", theme.dark, scale);
+            assert!(gap_ink <= 10, "dark={} the band above the caption is clear of the disc (found {gap_ink} ink pixels)", theme.dark);
+            assert!(ink_in_band(r.y + cc::CIRCLE_H + 1.0, r.y + cc::CIRCLE_H + 24.0) <= 2, "dark={} nothing is painted under the cell", theme.dark);
         }
     }
 
@@ -1031,6 +1014,133 @@ fn bl5604_circle_tiles_are_fully_contained_at_every_panel_placement() {
                         "BL5604: {:#?} tile height {} must contain the caption", cc::TILES[i], t.h);
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL5604 loop #66 (2026-12-16-0033, 2/5): "Output text truncates, the Ethernet
+// focus outline dominates" plus "nested grey tiles suppress saturated colour
+// bleed". Rendered through the shipped painters (cc_modules::draw_modules) on a
+// mid-grey backdrop, both themes, 1x and 1.5x. The slider fill is a80fcc2ff9's
+// luminous glass capsule (loop 59-66), not re-done here.
+// ---------------------------------------------------------------------------
+
+fn f3(c: [u8; 3]) -> [f32; 3] { [c[0] as f32, c[1] as f32, c[2] as f32] }
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn rgb_at(pm: &Pixmap, x: f32, y: f32, scale: f32) -> [f32; 3] {
+    let p = pm.pixel((x * scale) as u32, (y * scale) as u32).unwrap().demultiply();
+    [p.red() as f32, p.green() as f32, p.blue() as f32]
+}
+
+/// The output module's line is the device name without the audio stack's profile suffixes, and it fits the
+/// module's text column, so the capture's "Built-in Audi…" cannot happen; a name that still does not fit ends
+/// at a whole word.
+#[test]
+fn bl5604_loop66_output_line_is_not_truncated_mid_word() {
+    assert_eq!(cc::device_line("Built-in Audio Analog Stereo"), "Built-in Audio");
+    assert_eq!(cc::device_line("HDA Intel PCH Headphone Analog Stereo"), "HDA Intel PCH Headphone");
+    assert_eq!(cc::device_line("USB Headset Pro Audio"), "USB Headset");
+    assert_eq!(cc::device_line("  speakers   "), "speakers");
+    // The shipped name the Sound menu gives fits the Output module's subtitle column.
+    let layout = cc::layout(false);
+    let r = layout.output;
+    let col = r.w - cc::ROW_TEXT_X - 22.0;
+    let mut text = crate::text::TextRenderer::new(13.0);
+    text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
+    let line = cc::device_line("Built-in Audio Analog Stereo");
+    assert!(text.measure_width(&line) <= col, "the line '{line}' fits the module's {col:.0} px column");
+    // A name that still does not fit ends at a word boundary.
+    let long = "USB-C Dock Display Audio Controller Analog Stereo Output";
+    text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
+    let fitted = super::fit_to_word_tr(&mut text, long, col);
+    assert!(fitted.ends_with('\u{2026}'), "the long name is ellipsised: {fitted}");
+    let stem = fitted.trim_end_matches('\u{2026}');
+    assert!(long.starts_with(stem), "the ellipsis follows the words kept, never a cut one: {stem:?} of {long:?}");
+    assert!(stem.split_whitespace().count() >= 2, "more than one whole word is kept: {stem:?}");
+}
+
+/// The keyboard focus ring is a quiet 1 px ring with a soft accent wash, not the heavy 2 px opaque outline that
+/// made the focused Ethernet tile dominate the panel.
+#[test]
+fn bl5604_loop66_focus_ring_is_quiet_not_dominating() {
+    for theme in themes() {
+        for scale in SCALES {
+            let layout = cc::layout(false);
+            let data = cc::CcData { wifi_adapter: true, wifi_on: true, bt_available: true, bt_on: true, ..Default::default() };
+            let render = |selected: Option<usize>| {
+                let mut pm = backdrop(cc::WIDTH, layout.height, scale);
+                let mut text = crate::text::TextRenderer::new(13.0);
+                let look = super::cc_modules::Look { selected, ..Default::default() };
+                super::cc_modules::draw_modules(&mut pm, &mut text, &theme, &data, &layout, &look, scale);
+                pm
+            };
+            let plain = render(None);
+            let focused = render(Some(1)); // Tile::Bluetooth inside the connectivity group
+            let r = layout.tiles[1];
+            let k = (r.x + 4.0, r.y + 1.0, r.w - 8.0, r.h - 2.0);
+            // the ring runs along the focused rect's top edge, inside the panel
+            let fg = f3(theme.fg);
+            let mut max_ring = 0.0f32;
+            let mut seen = 0;
+            let (a, b) = ((k.0 + 6.0) as usize, (k.0 + k.2 - 6.0) as usize);
+            for i in (a..b).step_by(3) {
+                let fx = i as f32;
+                let a = rgb_at(&plain, fx, k.1 + 0.5, scale);
+                let b = rgb_at(&focused, fx, k.1 + 0.5, scale);
+                let d = dist(a, b);
+                if d > 4.0 {
+                    seen += 1;
+                    max_ring = max_ring.max(dist(b, fg));
+                }
+            }
+            assert!(seen > 3, "the focus ring is visible along the tile's top edge ({} samples changed)", seen);
+            // a 0.95 ring would sit within ~12 of fg over glass; 0.6 leaves at least a third of the way to the backdrop
+            assert!(max_ring > 25.0, "the ring is a real ring, not invisible ({max_ring:.0} from fg)");
+        }
+    }
+}
+
+/// An active tile bleeds its accent onto the glass around it: the halo sits between the disc and 4 px out, and
+/// an inactive tile has none.
+#[test]
+fn bl5604_loop66_active_tiles_bleed_accent_onto_the_glass() {
+    for theme in themes() {
+        for scale in SCALES {
+            let layout = cc::layout(false);
+            let accent = f3(theme.accent);
+            let render = |bt_on: bool, dark_on: bool| {
+                let data = cc::CcData { wifi_adapter: true, wifi_on: true, bt_available: true, bt_on, dark_mode: dark_on, night: false, ..Default::default() };
+                let mut pm = backdrop(cc::WIDTH, layout.height, scale);
+                let mut text = crate::text::TextRenderer::new(13.0);
+                super::cc_modules::draw_modules(&mut pm, &mut text, &theme, &data, &layout, &super::cc_modules::Look::default(), scale);
+                (pm, data)
+            };
+            // wide row: Bluetooth's disc (ROW_DISC_D 30) with a halo to +4 px
+            let (on, data_on) = render(true, false);
+            let (off, _) = render(false, false);
+            let r = layout.tiles[1];
+            let (cx, cy) = (r.x + 10.0 + cc::ROW_DISC_D / 2.0, r.y + r.h / 2.0);
+            let (hx, hy) = (cx + cc::ROW_DISC_D / 2.0 + 2.0, cy);
+            let on_px = rgb_at(&on, hx, hy, scale);
+            let off_px = rgb_at(&off, hx, hy, scale);
+            assert!(dist(on_px, off_px) > 6.0, "the halo shows beside an on disc: {on_px:?} vs {off_px:?}");
+            assert!(dist(on_px, accent) < dist(off_px, accent), "the halo moves the pixel toward the accent");
+            let _ = data_on;
+            // circle tile: Dark Mode's disc (CIRCLE_D 36) with a halo to +5 px
+            let (on2, _) = render(false, true);
+            let (off2, _) = render(false, false);
+            let r = layout.tiles[5];
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + cc::CIRCLE_DISC_TOP + cc::CIRCLE_D / 2.0);
+            let (hx, hy) = (cx + cc::CIRCLE_D / 2.0 + 3.0, cy);
+            let on_px = rgb_at(&on2, hx, hy, scale);
+            let off_px = rgb_at(&off2, hx, hy, scale);
+            assert!(dist(on_px, off_px) > 6.0, "the halo shows beside an on circle tile: {on_px:?} vs {off_px:?}");
+            assert!(dist(on_px, accent) < dist(off_px, accent), "the circle halo moves the pixel toward the accent");
         }
     }
 }

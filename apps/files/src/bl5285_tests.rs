@@ -39,18 +39,23 @@ mod tests {
         let sb = Sidebar::new();
         sb.draw(&mut buf, &theme, &mut font, &mut icons, 0, sidebar_w, None);
 
-        // Verify at least one row's worth of pixels is painted below the section header zone.
+        // Verify the first row's band (ry = 28 + 12 = 40, 28 px tall) is painted with row
+        // content. BL5291 (loop #39) re-derived: the old probe read a single line at y=40,
+        // which is the row's top spacing zone — it passed only while the removed Places-card
+        // fill covered it; the band scan below measures the row itself.
         let pixels = buf.pixels();
         let w = sidebar_w;
-        let row_y = 40u32; // well past section headers
         let bg_packed: u32 = ((theme.bg[0] as u32) << 16) | ((theme.bg[1] as u32) << 8) | (theme.bg[2] as u32);
         let mut has_content = false;
-        for x in 12..(w - 12) {
-            let idx = (row_y * w + x) as usize;
-            if idx < pixels.len() && pixels[idx] != bg_packed {
-                has_content = true;
-                break;
+        for y in 40..(40 + 28) {
+            for x in 12..(w - 12) {
+                let idx = (y * w + x) as usize;
+                if idx < pixels.len() && pixels[idx] != bg_packed {
+                    has_content = true;
+                    break;
+                }
             }
+            if has_content { break; }
         }
         assert!(has_content, "BL5285: sidebar must paint row content at 28 px geometry");
     }

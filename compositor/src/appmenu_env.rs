@@ -7,11 +7,9 @@
 //!   `GTK_MODULES` here so every child it starts (autostart entries, session restore, apps it launches) inherits it —
 //!   the same pattern BL179 uses for `QT_QPA_PLATFORMTHEME`. When the module is not installed the value is left alone
 //!   and the miss is logged: an unloadable module name would only slow every GTK app's start.
-//! - Qt: no package and no variable — qtbase itself owns `com.canonical.AppMenu.Registrar` support since 5.7:
-//!   `QGenericUnixTheme`/`QGnomeTheme` create a `QDBusMenuBar` when the registrar service is registered (checked once
-//!   when the app's first menu bar is created). The bar takes the name at session start, before any app, so Qt apps
-//!   launched afterwards export their menus. What would break it is a platform theme that does not create a menu bar
-//!   (qt5ct); `ship` logs which case the session is in.
+//! - Qt: no package and no variable. Qt itself hands its menu bar to `com.canonical.AppMenu.Registrar` when that name is owned as the app
+//!   makes its first menu bar, on Wayland too (checked with Qt 5.15 and 6.8: no platform theme, gnome, gtk3, and qt5ct). Its window number means
+//!   nothing on Wayland; the top bar tells the app by its process (appmenu_mgmt).
 //!
 //! The pure functions take their directories/values as arguments so the tests pin the logic without touching the
 //! session's environment.
@@ -28,7 +26,10 @@ const MODULE_FILES: [&str; 2] = ["libappmenu-gtk-module.so", "libappmenu-gtk3.so
 
 /// GTK's own module search roots (the `<root>/gtk-3.0/modules` dir): every system library dir and `$HOME/.local/lib`.
 pub fn gtk_module_roots() -> Vec<PathBuf> {
+    // Debian's multiarch directory first: the package installs there (PC5: /usr/lib/x86_64-linux-gnu/gtk-3.0/modules)
     let mut dirs: Vec<PathBuf> = vec![
+        format!("/usr/lib/{}-linux-gnu", std::env::consts::ARCH).into(),
+        "/usr/lib64".into(),
         "/usr/lib".into(),
         "/usr/lib32".into(),
         "/usr/local/lib".into(),
@@ -66,50 +67,96 @@ pub fn gtk_modules_with_appmenu(existing: Option<&str>) -> String {
     parts.join(":")
 }
 
-/// What `ship` did, for the log and the tests.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Shipped {
-    /// the module was found and `GTK_MODULES` now carries it
-    GtkModule(PathBuf),
-    /// the package is not installed; `GTK_MODULES` was left alone
-    GtkModuleMissing,
+/// `GTK_MODULES` for the apps of the session, from what it is now, and the module found. Without the module the value stays as it is.
+pub fn gtk_modules_for_session(existing: Option<&str>) -> (String, Option<PathBuf>) {
+    match appmenu_gtk_module_present(&gtk_module_roots()) {
+        Some(p) => (gtk_modules_with_appmenu(existing), Some(p)),
+        None => (existing.unwrap_or_default().to_string(), None),
+    }
 }
 
-/// The session environment BL9871 needs (call once after the first frame, with the other deferred start-up work):
-/// `GTK_MODULES` carries the appmenu GTK module when it is installed.
-pub fn ship() -> Shipped {
-    let found = appmenu_gtk_module_present(&gtk_module_roots());
-    let existing = std::env::var("GTK_MODULES").ok();
+fn registrations_file() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("sankasi/app-menu-registrations.json"))
+}
+
+/// The registrar while there is no bar: it only writes down who registered.
+struct KeptForTheBar(Option<PathBuf>);
+
+impl KeptForTheBar {
+    /// Take the window's old registration by `bus` out, and put the new one in.
+    fn note(&self, window: u32, bus: &str, path: Option<&str>) -> std::io::Result<()> {
+        let Some(file) = &self.0 else { return Ok(()) };
+        let mut rows: Vec<serde_json::Value> = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        rows.retain(|r| r["window"].as_u64() != Some(window as u64) || r["bus"].as_str() != Some(bus));
+        rows.extend(path.map(|path| serde_json::json!({"window": window, "bus": bus, "path": path})));
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = file.with_extension("held.tmp");
+        std::fs::write(&tmp, serde_json::Value::from(rows).to_string())?;
+        std::fs::rename(&tmp, file)
+    }
+}
+
+#[zbus::interface(name = "com.canonical.AppMenu.Registrar")]
+impl KeptForTheBar {
+    fn register_window(&self, window: u32, path: zbus::zvariant::ObjectPath<'_>, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let Some(bus) = header.sender() else { return Ok(()) };
+        self.note(window, bus.as_str(), Some(path.as_str())).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn unregister_window(&self, window: u32, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let Some(bus) = header.sender() else { return Ok(()) };
+        self.note(window, bus.as_str(), None).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+}
+
+/// Own `com.canonical.AppMenu.Registrar` whenever the top bar does not: the bar replaces this owner, and the bus gives the name back when the
+/// bar ends. appmenu-gtk-module (25.04) puts the menu bar GTK makes of an application's menu into that same menu when an app starts with no
+/// registrar on the bus, and the app dies of it. True when the name is held (or the bar has it already).
+///
+/// A Qt app registers its window once and takes the menu out of the window when the name is owned, so what is registered here is kept for the
+/// bar, in the file it starts from (`app-menu-registrations.json`, its appmenu_registrar).
+pub fn hold_registrar_name() -> bool {
+    use zbus::fdo::RequestNameFlags as F;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().name("appmenu-name".into()).spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        rt.block_on(async move {
+            let held = async {
+                let conn = zbus::Connection::session().await?;
+                conn.object_server().at("/com/canonical/AppMenu/Registrar", KeptForTheBar(registrations_file())).await?;
+                conn.request_name_with_flags("com.canonical.AppMenu.Registrar", F::AllowReplacement.into()).await?;
+                zbus::Result::Ok(conn)
+            };
+            match held.await {
+                Ok(_conn) => {
+                    let _ = tx.send(true);
+                    std::future::pending::<()>().await
+                }
+                Err(e) => tracing::warn!("BL9871: the menu registrar's name is not held: {e}"),
+            }
+        });
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
+}
+
+/// The session environment BL9871 needs (call once after the first frame, with the other deferred start-up work): `GTK_MODULES` carries
+/// the appmenu GTK module when it is installed. Returns the module found.
+pub fn ship() -> Option<PathBuf> {
+    let (value, found) = gtk_modules_for_session(std::env::var("GTK_MODULES").ok().as_deref());
     match &found {
+        Some(_) if !hold_registrar_name() => {
+            tracing::warn!("BL9871: no GTK_MODULES: with nobody owning the registrar's name GTK 3 apps would die at their start");
+            return None;
+        }
         Some(path) => {
-            let value = gtk_modules_with_appmenu(existing.as_deref());
             std::env::set_var("GTK_MODULES", &value);
             tracing::info!("BL9871: GTK_MODULES={value} ({} found), GTK3 apps export their menus to the bar", path.display());
-            Shipped::GtkModule(path.clone())
         }
-        None => {
-            tracing::warn!("BL9871: appmenu-gtk3-module is not installed; GTK3 apps keep their in-window menus (GTK_MODULES untouched)");
-            Shipped::GtkModuleMissing
-        }
+        None => tracing::warn!("BL9871: appmenu-gtk3-module is not installed; GTK3 apps keep their in-window menus (GTK_MODULES untouched)"),
     }
-}
-
-/// The Qt platform themes whose `createPlatformMenuBar` makes a `QDBusMenuBar` to the bar's registrar (qtbase:
-/// QGenericUnixTheme, QGnomeTheme, QKdeTheme). Anything else — qt5ct, gtk3, … — does not, so Qt apps under it keep
-/// their in-window menus.
-pub fn qt_theme_exports_menus(theme: &str) -> bool {
-    matches!(theme.trim().to_ascii_lowercase().as_str(), "" | "generic" | "gnome" | "kde")
-}
-
-/// Qt needs no environment (qtbase owns the registrar since 5.7); this only reports which case the session is in.
-pub fn qt_appmenu_note() -> &'static str {
-    let theme = std::env::var("QT_QPA_PLATFORMTHEME").unwrap_or_default();
-    if qt_theme_exports_menus(&theme) {
-        "BL9871: Qt apps export their menus to the bar's registrar (qtbase's QDBusMenuBar)"
-    } else {
-        tracing::debug!("BL9871: QT_QPA_PLATFORMTHEME={theme} does not create a QDBusMenuBar; Qt apps keep in-window menus");
-        "BL9871: the session's Qt platform theme does not export menus to the bar"
-    }
+    found
 }
 
 #[cfg(test)]
@@ -148,10 +195,17 @@ mod tests {
     }
 
     #[test]
-    fn bl9871_the_qt_note_names_the_dbusmenu_aware_themes() {
-        assert!(qt_theme_exports_menus(""), "no theme: the generic fallback");
-        assert!(qt_theme_exports_menus("gnome") && qt_theme_exports_menus("KDE") && qt_theme_exports_menus(" generic "));
-        assert!(!qt_theme_exports_menus("qt5ct"), "qt5ct does not create a menu bar");
-        assert!(!qt_theme_exports_menus("gtk3"));
+    fn bl9871_a_registration_without_a_bar_is_kept_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sankasi/app-menu-registrations.json");
+        let held = KeptForTheBar(Some(file.clone()));
+        let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        held.note(1, ":1.5", Some("/MenuBar/1")).unwrap();
+        held.note(1, ":1.6", Some("/MenuBar/1")).unwrap();
+        held.note(1, ":1.5", Some("/MenuBar/2")).unwrap();
+        // two Qt apps both call their first Wayland window 1
+        assert_eq!(read(), serde_json::json!([{"window": 1, "bus": ":1.6", "path": "/MenuBar/1"}, {"window": 1, "bus": ":1.5", "path": "/MenuBar/2"}]));
+        held.note(1, ":1.6", None).unwrap();
+        assert_eq!(read(), serde_json::json!([{"window": 1, "bus": ":1.5", "path": "/MenuBar/2"}]));
     }
 }

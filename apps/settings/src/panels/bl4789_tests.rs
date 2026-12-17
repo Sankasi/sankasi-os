@@ -1,33 +1,22 @@
-//! BL4789 (design loop 8, apps-shared-window-glass): a Settings card on the BL4477
-//! acrylic is the shared translucent backing (window_focus::BACKING_CARD), not the
-//! opaque page+e1 fill — the review's "large, pale card fills so they belong to the
-//! dark glass system". The compositor's acrylic keeps the wallpaper contribution
-//! (~38%, window_acrylic's BL4724 test) visible as blurred shapes and colour with
-//! underlying detail illegible; the app must stop repainting it opaque.
+//! BL4789, as BL9874 (owner, BL9956 "let's remove glass-styled menus and body") left it: a Settings card on the acrylic is the solid card
+//! material. The wallpaper no longer shows through it.
 use super::*;
 use sankasi_toolkit::render::Renderer;
-use sankasi_toolkit::window_focus::{self, CARD_TINT_ALPHA_DARK};
+use sankasi_toolkit::window_focus;
 use sankasi_ui::theme::Theme;
 
-/// BL5416: on the acrylic the card interior carries the card-specific glass
-/// backing (CARD_TINT_ALPHA_DARK = 0.42) per card-glass.md §1.1, not the old
-/// shared BACKING_CARD at 0.08 which produced muddy grey-brown frost.
-/// draw_card_e1 adds no opaque lift on the acrylic.
+/// On the acrylic the card is the opaque card material, and draw_card_e1 adds no lift to it.
 #[test]
-fn bl4789_card_is_the_shared_glass_backing_on_the_acrylic() {
+fn bl4789_card_is_the_solid_card_material_on_the_acrylic() {
     let theme = Theme::dark();
     let (mut black, mut white) = (Renderer::new(400, 300), Renderer::new(1, 1));
     let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |buf, t| {
         buf.clear(window_focus::root(t.token("bg").unwrap_or(t.bg), t));
         draw_card_e1(buf, t, 40, 40, 300, 200);
     });
-    let px = frame[(140 * 400 + 200) as usize];
-    let a = (px >> 24) as i32;
-    // BL5416: card uses CARD_TINT_ALPHA_DARK (0.42) per card-glass.md §1.1,
-    // not the old BACKING_CARD (0.08) which was too faint for proper glass.
-    let want = (CARD_TINT_ALPHA_DARK * 255.0).round() as i32;
-    assert!((a - want).abs() <= 4, "card backing alpha {a} vs card-glass spec {want}");
-    assert!(a < 255, "the card is translucent on the acrylic, not the opaque page+e1 fill");
+    let body = sankasi_toolkit::render::rgb_to_u32(sankasi_ui::material::Material::card(true).body);
+    assert_eq!(frame[140 * 400 + 200], 0xff00_0000 | body, "the card is opaque and the material's own colour");
+    assert_eq!(frame[20 * 400 + 200] >> 24, 0, "the window root around it is still the acrylic, so the card was drawn on glass");
 }
 
 /// Without the compositor's acrylic (no glass key) the card keeps the shipped

@@ -1,50 +1,53 @@
 # Search vocabulary for the appearance pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+# BL9881 (owner/settings-mac-appearance-pane): the sections are the macOS System Settings > Appearance groups —
+# Appearance (Light/Dark/Auto), Liquid Glass, Theme (Color, Text highlight color, Icon & widget style, Folder color),
+# Text size, Fonts, and Windows (Sidebar icon size).
 
 terms = ["theme", "style", "obsidian", "black", "dark", "light", "accent", "colour", "color", "font", "mode", "appearance"]
 
-# BL1811: Appearance mode covers Light/Dark/Auto preview selection.
+# BL1811: Appearance covers the Light/Dark/Auto preview selection (macOS calls the group "Appearance").
 [[section]]
-name = "Appearance mode"
-terms = ["mode", "dark", "light", "auto", "automatic", "night", "appearance"]
+name = "Appearance"
+terms = ["mode", "dark", "light", "auto", "automatic", "night", "appearance", "theme"]
 
-# BL1811: renamed from "Theme" to "Palette" to distinguish from "Appearance mode".
+# BL9881: the Liquid Glass intensity slider with its live preview.
 [[section]]
-name = "Palette"
-terms = ["palette", "theme", "style", "obsidian", "black", "colour scheme"]
+name = "Liquid Glass"
+terms = ["liquid glass", "glass", "translucency", "blur", "intensity", "vibrancy"]
 
+# BL9881: Theme > Color — the accent colour circles, Multicolor first.
 [[section]]
-name = "Accent Colour"
-terms = ["accent", "colour", "color", "highlight", "tint", "swatch"]
+name = "Color"
+terms = ["accent", "colour", "color", "multicolor", "swatch", "tint", "highlight colour"]
+
+# BL9881: Theme > Text highlight color.
+[[section]]
+name = "Text highlight color"
+terms = ["highlight", "selection", "text highlight", "highlight color", "highlight colour"]
+
+# BL9881: Theme > Icon & widget style (Default / Dark / Clear / Tinted).
+[[section]]
+name = "Icon & widget style"
+terms = ["icon", "widget", "style", "tinted", "clear"]
+
+# BL9881: Theme > Folder color.
+[[section]]
+name = "Folder color"
+terms = ["folder", "colour", "color", "finder"]
 
 [[section]]
 name = "Text size"
 terms = ["text", "font size", "bigger", "smaller", "readability", "scaling"]
 
 [[section]]
-name = "UI font"
-terms = ["interface font", "typeface", "family", "lettering"]
+name = "Fonts"
+terms = ["interface font", "typeface", "family", "lettering", "mono", "terminal font", "code font"]
 
+# BL9881: Windows > Sidebar icon size (Small / Medium / Large).
 [[section]]
-name = "Monospace font"
-terms = ["mono", "terminal font", "code font", "typeface", "family"]
+name = "Windows"
+terms = ["windows", "sidebar icon size", "sidebar", "icon size", "taskbar"]
 
-[[section]]
-name = "Reduced motion"
-terms = ["motion", "animation", "movement", "vestibular", "calm"]
-
-[[section]]
-name = "High contrast"
-terms = ["contrast", "accessibility", "vision", "bold borders"]
-
-[[section]]
-name = "Reduce transparency"
-terms = ["transparency", "glass", "blur", "opacity", "solid"]
-
-[[section]]
-name = "Large text"
-terms = ["large text", "bigger text", "readability", "accessibility"]
-
-[[section]]
-name = "Cursor size"
-terms = ["pointer", "mouse", "cursor", "bigger pointer"]
+# BL324 / BL4998: the Accessibility controls (Reduced motion, High contrast, Reduce transparency, Large text,
+# Cursor size, Screen reader) live in the Accessibility pane now; the Accessibility pane's own vocabulary answers them.

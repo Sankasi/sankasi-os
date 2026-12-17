@@ -487,6 +487,9 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     // rather than a dark disconnected band. Corner radius 12 px per spec.
     let footer_tint: [u8; 3] = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
     let footer_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+    // BL9874: no tinted band in the content area: on the shipped path the footer is the solid page
+    let solid = crate::panels::solid_card_material(theme).is_some();
+    let (footer_tint, footer_alpha) = if solid { (crate::content_body(theme), 1.0) } else { (footer_tint, footer_alpha) };
     let inset: i32 = 12;
     let band_x = left + inset;
     let band_w = ((right + 16).min(ww) - left).saturating_sub(2 * inset);
@@ -494,26 +497,8 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     let gutter = 8i32;
     let total_h = (FOOTER_H + gutter) as u32;
     sankasi_toolkit::glass::blend_rounded(buf, band_x, wh - FOOTER_H - gutter, band_w.max(0) as u32, total_h, 12, footer_tint, footer_alpha);
-    // Rim highlight on footer top edge matching card rim α 0.45/0.50 so the
-    // footer reads as frosted glass consistent with content cards.
-    // BL9430: rim spans the inset band_x..band_x+band_w range, not the
-    // full pane width, so the highlight aligns with the inset footer surface.
-    let rim_a: f32 = if theme.dark { 0.45 } else { 0.50 };
-    let rim_c = [255u8, 255, 255];
-    for rpx in band_x..(band_x + band_w) {
-        if rpx < 0 || rpx >= ww { continue; }
-        let idx = ((wh - FOOTER_H) as u32 * buf.size_px().0 + rpx as u32) as usize;
-        let pixels = buf.pixels_mut();
-        if idx < pixels.len() {
-            let dst = sankasi_toolkit::render::u32_to_rgb(pixels[idx]);
-            let blended = [
-                ((dst[0] as f32 + (rim_c[0] as f32 - dst[0] as f32) * rim_a).round() as u8),
-                ((dst[1] as f32 + (rim_c[1] as f32 - dst[1] as f32) * rim_a).round() as u8),
-                ((dst[2] as f32 + (rim_c[2] as f32 - dst[2] as f32) * rim_a).round() as u8),
-            ];
-            pixels[idx] = sankasi_toolkit::render::rgb_to_u32(blended);
-        }
-    }
+    // BL9879 (owner/settings-sidebar-stray-line): no rim line on the footer. The one drawn here indexed the physical pixels with logical
+    // coordinates, so at scale 2 it ran at half the height, from inside the sidebar's "Date & Time" row into the content.
     let lw = role_w(font, Role::Headline, RESET_LABEL);
     let (x, y, w, h) = footer_button_rect(right, wh, lw);
     let enabled = !crate::pane_reset::pending(pane_label).is_empty();
@@ -583,7 +568,8 @@ pub fn preview_window(canvas_x: i32, canvas_y: i32, scale: f32) -> (i32, i32, i3
 /// shows the identical final geometry without animation. Returns the y
 /// coordinate below the preview for subsequent layout.
 pub fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, reduced: bool) -> i32 {
-    let now = Instant::now();
+    // BL9874: the frame's clock: with its own, the two passes of a glass frame drew two moments of the animation and the window in it was see-through
+    let now = crate::panels::users_motion::now();
     let t0 = PREVIEW_T0.with(|t| match t.get() {
         Some(t0) if now.saturating_duration_since(PREVIEW_DRAWN.with(|d| d.get()).unwrap_or(now)) < Duration::from_millis(500) => t0,
         _ => {

@@ -52,6 +52,10 @@ pub struct ShortcutOverlay {
     pub announced: bool,
     /// The overlay was used up (the Customise link) while Super is still down: its release is not a Super tap either.
     pub consumed: bool,
+    /// BL9964: the overlay was shown by the Super+/ chord (`force_show`), not by the 300 ms Super hold:
+    /// it stays up until Escape or a shortcut, so the Super release that opened it must NOT start the
+    /// fade-out (the BL4903 contract: "shows at once and stays up until Escape or the next shortcut").
+    pub forced: bool,
     // BL3200: searchable index state.
     /// The current search query typed into the overlay's search field.
     pub search_query: String,
@@ -111,6 +115,13 @@ impl ShortcutOverlay {
     pub fn super_released(&mut self, now: Instant) -> bool {
         let showing = self.shown_at.is_some() || self.consumed;
         if self.shown_at.is_some() {
+            // BL9964: the Super+/ chord shows the overlay on purpose and it stays until Escape or a
+            // shortcut: the Super release that follows the chord does not start the fade-out.
+            if self.forced {
+                self.consumed = true;
+                self.down_at = None;
+                return showing;
+            }
             self.released_at.get_or_insert(now);
             self.down_at = None;
         } else {
@@ -121,8 +132,9 @@ impl ShortcutOverlay {
 
     /// BL4903: Super+/ asks for the overlay directly: it shows at once (no 300 ms hold) and stays up
     /// until Escape or the next shortcut. The hold state is cleared so its release is not a Super tap.
+    /// BL9964: `forced` marks the chord showing so `super_released` keeps it up.
     pub fn force_show(&mut self, now: Instant) {
-        *self = ShortcutOverlay { down_at: Some(now), shown_at: Some(now), down_key: 125, ..Default::default() };
+        *self = ShortcutOverlay { down_at: Some(now), shown_at: Some(now), down_key: 125, forced: true, ..Default::default() };
     }
 
     /// Close at once (the Customise link was used): the overlay is gone without the fade.
@@ -501,6 +513,36 @@ mod tests {
         let mut o2 = o.clone();
         o2.tick(up + Duration::from_millis(141));
         assert!(!o2.active());
+    }
+
+    /// BL9964 (review0714/invoked-overlays-blank): the Super+/ chord shows the overlay and it STAYS:
+    /// the Super release right after the chord must not start the fade-out (the BL4903 contract the
+    /// capture step relies on), and only Escape or a shortcut key closes it.
+    #[test]
+    fn bl9964_the_super_slash_chord_stays_up_after_super_is_released() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.force_show(t0);
+        assert!(o.active(), "the chord shows it at once");
+        // Super goes up 60 ms later (a tap): no fade-out may start.
+        assert!(o.super_released(t0 + Duration::from_millis(60)), "it was showing: the release is not a Super tap");
+        assert!(o.released_at.is_none(), "the chord's Super release does not fade it out");
+        // still fully visible well past any fade token
+        let later = t0 + Duration::from_millis(1500);
+        assert_eq!(o.opacity(later, false), 1.0, "the chord overlay stays fully visible");
+        assert!(!o.tick(later), "and the state never clears on its own");
+        assert!(o.active());
+        // Escape closes it, as documented
+        assert!(o.escape_pressed(later + Duration::from_millis(1)), "Escape closes the chord overlay");
+        let gone = later + Duration::from_millis(150);
+        assert_eq!(o.opacity(gone, false), 0.0, "the 140 ms exit runs after Escape");
+        // a new hold still fades on its release as before (the chord flag does not leak into the hold)
+        let mut h = ShortcutOverlay::default();
+        h.super_pressed(t0);
+        h.tick(t0 + HOLD);
+        assert!(!h.forced, "the hold is not a chord show");
+        assert!(h.super_released(t0 + Duration::from_secs(1)));
+        assert!(h.released_at.is_some(), "the hold fades on release");
     }
 
     #[test]

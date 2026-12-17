@@ -537,6 +537,7 @@ install -m644 "$IMAGE_DIR/systemd/system/sankasi-resume-hook.service" "$STG/usr/
 mkdir -p "$STG/usr/lib/sankasi"
 install -m755 "$IMAGE_DIR/systemd/resume-hook.sh" "$STG/usr/lib/sankasi/resume-hook.sh"
 install -m644 "$IMAGE_DIR/NetworkManager/20-sankasi-connectivity.conf" "$STG/etc/NetworkManager/conf.d/"
+install -m644 "$IMAGE_DIR/NetworkManager/10-sankasi-dns.conf" "$STG/etc/NetworkManager/conf.d/"
 
 
 cat > "$STG/etc/xdg/autostart/sankasi-update-checker.desktop" <<'AUTOSTART'

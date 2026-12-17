@@ -39,6 +39,8 @@ pub enum Act {
     /// BL3130: click on a storage mount list row to open detail popover.
     StorageDetail(usize),
     /// BL3130: close the storage detail popover.
+    /// BL9904 (Storage): the macOS-style storage summary card at the top of the pane (the root filesystem's mount).
+    StorageSummary,
     StoragePopoverClose,
     /// BL2133: restart the Network pane's worker after it stopped.
     NetworkRetry,
@@ -49,6 +51,12 @@ pub enum Act {
     WifiConnect(String),
     WifiDisconnect,
     WifiForget(String),
+    /// BL9883: a Wi-Fi row's overflow control — Forget that network.
+    WifiForgetRow(String),
+    /// BL9883: a Wi-Fi row's overflow control — join it through the Network pane's credential editor.
+    WifiRowSettings(String),
+    /// BL9883: a Wi-Fi row's overflow control — open or close that network's Details card.
+    WifiRowDetails(String),
     // BL3099: Proxy section — radio mode pick and manual field edits.
     /// Pick a proxy mode: 0 = None, 1 = Manual, 2 = Auto (PAC).
     ProxyMode(u8),
@@ -123,6 +131,13 @@ pub enum Act {
     ResetPermissions,
     /// BL1208: diagnostic data collection toggle in Privacy & Security pane.
     DiagnosticData,
+    /// BL9890: Settings > Appearance > Menu bar — the four cards and the two buttons of the section.
+    MenuBarAutoHide,
+    MenuBarBackground,
+    MenuBarRecent,
+    MenuBarSuggestions,
+    MenuBarAddControls,
+    MenuBarClockOptions,
     /// BL3299: the nth queued crash report: try again now, pause or resume, delete; and take the last delete back.
     DiagRetry(usize),
     DiagPause(usize),
@@ -170,6 +185,17 @@ pub enum Act {
     BarAppAdding,
     /// BL9940: keep this installed app in the bar.
     BarAppAdd(String),
+    /// BL9888 (Desktop & Dock): a dock toggle row — "auto_hide", "animate_opening", "show_indicators",
+    /// "show_suggested", "minimize_into_app_icon", "stage_manager" or "show_recent_apps_stage_manager".
+    DockToggle(&'static str),
+    /// BL9888: open or close a dock popup — "position", "minimized_animation", "titlebar_double_click" or "click_wallpaper".
+    DockPopupOpen(&'static str),
+    /// BL9888: pick an option word of a dock popup.
+    DockPopupPick(&'static str, String),
+    /// BL9888: a click at x on the "size" or "magnification" dock slider's track [track_x, track_x + track_w].
+    DockSlider { key: &'static str, track_x: i32, track_w: i32 },
+    /// BL9888: Desktop & Stage Manager "Show items" checkbox — true = On Desktop, false = In Stage Manager.
+    DockShowItem(bool),
     // Startup: show the GRUB menu at every start (polkit helper)
     BootMenu,
     // sliders: a click at x on the track [track_x, track_x + track_w]
@@ -196,6 +222,24 @@ pub enum Act {
     TestChannel(u8),
     // Appearance
     Accent(String),
+    /// BL9881: the Multicolor accent circle (Settings > Appearance > Theme > Color), first in the row.
+    AccentMulticolor,
+    /// BL9881: drag the Liquid Glass slider (0–100 %).
+    LiquidGlassSlider { track_x: i32, track_w: i32 },
+    /// BL9881: open or close the Text highlight colour popup.
+    TextHighlightPopup,
+    /// BL9881: pick a Text highlight colour from the popup.
+    TextHighlightPick(String),
+    /// BL9881: an Icon & widget style tile (default/dark/clear/tinted).
+    IconStyle(String),
+    /// BL9881: open or close the Folder colour popup.
+    FolderColorPopup,
+    /// BL9881: pick a Folder colour from the popup.
+    FolderColorPick(String),
+    /// BL9881: open or close the Sidebar icon size popup (Windows section).
+    SidebarIconSizePopup,
+    /// BL9881: pick a Sidebar icon size from the popup (small/medium/large).
+    SidebarIconSizePick(String),
     FontSizeCycle,
     /// BL4900: the undo toast's action for an appearance change.
     AppearanceUndo,
@@ -293,6 +337,39 @@ pub enum Act {
     /// BL9598 (astra57/keyboard-diagram-disclosure): toggle the 32 px "Keyboard preview"
     /// disclosure below the input sources; collapsed by default.
     ToggleKeyboardPreview,
+    // BL9899 (owner/settings-mac-keyboard): the macOS-shaped Keyboard page.
+    /// "Adjust keyboard brightness in low light".
+    KbdAutoBrightness,
+    /// The keyboard backlight level slider (0–100 % of the LED's range).
+    KbdBrightnessSlider { track_x: i32, track_w: i32 },
+    /// "Turn keyboard backlight off after inactivity" popup.
+    KbdBacklightInactivity,
+    /// "Press <globe> key to" popup.
+    KbdGlobeAction,
+    /// Keyboard navigation (Tab / Shift-Tab focus movement).
+    KbdNavigation,
+    /// The Dictation master switch.
+    DictationToggle,
+    /// Dictation Languages "Edit…" popup.
+    DictationLanguages,
+    /// Dictation Microphone source popup.
+    DictationMicrophone,
+    /// Dictation Shortcut popup.
+    DictationShortcut,
+    /// The Keyboard pane's sheet: 0 = none, 1 = Keyboard Shortcuts, 2 = Input Sources, 3 = Text Replacements.
+    KeyboardSheet(u8),
+    /// A popup row was chosen.
+    PopupPick(usize),
+    /// A click outside the open popup dismissed it.
+    PopupDismiss,
+    /// The Text Replacements sheet's "Replace" field.
+    ReplFromField,
+    /// The Text Replacements sheet's "With" field.
+    ReplToField,
+    /// Save the two Text Replacements fields as a pair.
+    ReplAdd,
+    /// Drop one saved text replacement.
+    ReplRemove(usize),
     // Wallpaper
     Wallpaper(String),
     /// the display the Wallpaper controls apply to (None: all displays)
@@ -425,6 +502,27 @@ pub enum Act {
     BatteryHelp,
     /// BL9886: a click on the backdrop closes an open Battery popup.
     BatteryPopupClose,
+    // BL9900 (owner/settings-mac-trackpad): the macOS-style Trackpad page.
+    /// BL9900: pick the Trackpad page's tab: 0 = Point & Click, 1 = Scroll & Zoom, 2 = More Gestures.
+    TrackpadTab(u8),
+    /// BL9900: a click on the Tracking speed track at `pct` percent (0 = Slow, 100 = Fast).
+    TrackpadTrackingSpeedPct(u8),
+    /// BL9900: a click on the Click track: 0 = Light, 1 = Medium, 2 = Firm.
+    TrackpadClickForce(u8),
+    /// BL9900: the Force Click and haptic feedback switch.
+    TrackpadForceClickToggle,
+    /// BL9900: cycle the Look up & data detectors trigger.
+    TrackpadLookupCycle,
+    /// BL9900: cycle the Secondary click trigger.
+    TrackpadSecondaryCycle,
+    /// BL9900: the Tap to click switch.
+    TrackpadTapToClickToggle,
+    /// BL9900: the Set Up Bluetooth Trackpad… button at the foot of the page.
+    TrackpadBluetoothSetup,
+    /// BL9900: the help button at the foot of the page.
+    TrackpadHelp,
+    /// BL9900: a click on the backdrop closes an open Trackpad pop-up.
+    TrackpadPopupClose,
     PowerProfileCycle,
     /// BL2564: select a specific power profile by daemon name.
     PowerProfileSelect(String),
@@ -518,6 +616,17 @@ pub enum Act {
     FocusTestNotification(String),
     // BL5145: Screen corners — cycle the top-right corner action (notifications / off).
     ScreenCornerTopRight,
+    // BL9891: Spotlight page — the search preferences and the history/quick-key actions.
+    /// Flip one search preference by key (search_prefs::toggle); the launcher search reads the file.
+    SpotlightToggle(&'static str),
+    /// "Reset Quick Keys…": restore the launcher's search chord to its default.
+    SpotlightResetQuickKeys,
+    /// "Delete Search History…": clear the persisted recent searches.
+    SpotlightDeleteHistory,
+    /// "About Search & Privacy…": the search privacy help link under Show Related Content.
+    SpotlightPrivacy,
+    /// The Files row's information button: expand or collapse the note on where files come from.
+    SpotlightFilesInfo,
 }
 
 #[derive(Clone, Debug)]
@@ -643,7 +752,7 @@ pub fn value_of(key: &str) -> Option<f64> {
 pub fn set_slider(key: &str, percent: f64) -> Result<String, String> {
     let hit = all().into_iter().find(|h| format!("{:?}", h.act) == key).ok_or("no such slider")?;
     let (track_x, track_w) = match &hit.act {
-        Act::Brightness { track_x, track_w } | Act::Volume { track_x, track_w } | Act::AppVolume { track_x, track_w, .. } | Act::InputVolume { track_x, track_w } | Act::SoundFxVolume { track_x, track_w } | Act::NlStrength { track_x, track_w } | Act::NlTemperature { track_x, track_w } | Act::AccessZoom { track_x, track_w } | Act::AccessSlowDelay { track_x, track_w } | Act::AccessTextScale { track_x, track_w } | Act::RepeatDelaySlider { track_x, track_w } | Act::RepeatRateSlider { track_x, track_w } | Act::WpIntervalSlider { track_x, track_w } => (*track_x, *track_w),
+        Act::Brightness { track_x, track_w } | Act::Volume { track_x, track_w } | Act::AppVolume { track_x, track_w, .. } | Act::InputVolume { track_x, track_w } | Act::SoundFxVolume { track_x, track_w } | Act::NlStrength { track_x, track_w } | Act::NlTemperature { track_x, track_w } | Act::AccessZoom { track_x, track_w } | Act::AccessSlowDelay { track_x, track_w } | Act::AccessTextScale { track_x, track_w } | Act::RepeatDelaySlider { track_x, track_w } | Act::RepeatRateSlider { track_x, track_w } | Act::WpIntervalSlider { track_x, track_w } | Act::DockSlider { track_x, track_w, .. } | Act::KbdBrightnessSlider { track_x, track_w } | Act::LiquidGlassSlider { track_x, track_w } => (*track_x, *track_w),
         _ => return Err("not a slider".into()),
     };
     let x = track_x + ((percent.clamp(0.0, 100.0) / 100.0) * track_w as f64).round() as i32;
@@ -921,6 +1030,15 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         // BL3130: storage pane click handlers.
         Act::StorageMount(_i) => Ok(String::new()),
+        // BL9904: the summary card names the volume and what it holds
+        Act::StorageSummary => {
+            let v = super::storage_summary::volume();
+            if v.total == 0 {
+                Ok(String::new())
+            } else {
+                Ok(format!("{}: {} of {} used", v.name, super::storage_summary::capacity(v.used), super::storage_summary::capacity(v.total)))
+            }
+        }
         Act::StorageDetail(i) => {
             super::STORAGE_POPOVER.with(|p| *p.borrow_mut() = Some(*i));
             Ok(String::new())
@@ -939,6 +1057,21 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::WifiConnect(ssid) => crate::network::connect_wifi(ssid, "").map(|_| format!("connecting {ssid}")).map_err(|e| e.to_string()),
         Act::WifiDisconnect => {
             crate::network::disconnect_wifi_result().map(|_| "Disconnecting Wi-Fi…".into()).map_err(|e|e.to_string())
+        }
+        // BL9883: the Wi-Fi row overflow's three items share the Network pane's own actions.
+        Act::WifiForgetRow(ssid) => perform(&Act::WifiForget(ssid.clone())).map(|m| format!("forgot {ssid}: {m}")),
+        Act::WifiRowSettings(ssid) => {
+            let msg = if crate::network::is_enterprise(ssid) {
+                perform(&Act::WifiJoin(ssid.clone()))?
+            } else {
+                crate::network::join::begin(ssid);
+                format!("Enter the password for {ssid}")
+            };
+            Ok(msg)
+        }
+        Act::WifiRowDetails(ssid) => {
+            let open = super::wifi_details_open(&ssid);
+            Ok(if open { format!("details of {ssid} open") } else { "details closed".into() })
         }
         Act::WifiForget(ssid) => crate::network::forget_network(ssid).map(|_| format!("forgot {ssid}")).map_err(|e| e.to_string()),
         // BL3099: Proxy mode radio pick — writes gsettings org.gnome.system.proxy mode.
@@ -1071,6 +1204,29 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::ClipboardHistory => dc::update(|c| c.clipboard_history = !c.clipboard_history).map(|_| "clipboard history toggled".into()),
         Act::ClipboardClear => crate::clipboard_ctl::send(&crate::clipboard_ctl::Command::Clear).map(|_| "clipboard history cleared".into()),
         // BL2698: open the "Learn more" help URL for a Settings pane via xdg-open.
+        // BL9891: the Spotlight page's switches, quick keys and search history.
+        Act::SpotlightToggle(key) => {
+            let now = crate::search_prefs::toggle(key)?;
+            Ok(format!("search preference {key} {}", if now { "on" } else { "off" }))
+        }
+        Act::SpotlightResetQuickKeys => {
+            // The live app-launch chords (Terminal, Files, Settings, Clipboard history, …)
+            // go back to the shared table's defaults, in one write.
+            dc::reset_app_quick_keys().map(|n| format!("{n} Quick Keys restored to their defaults"))
+        }
+        Act::SpotlightDeleteHistory => {
+            crate::recent_searches::clear();
+            Ok("Search history deleted".into())
+        }
+        Act::SpotlightFilesInfo => {
+            crate::panels::spotlight::toggle_files_info();
+            Ok("Files note".into())
+        }
+        Act::SpotlightPrivacy => {
+            let (url, _fallback) = crate::panels::settings_links::resolve_help_url("spotlight", &[]);
+            crate::external_open::xdg_open(&url).map_err(|e| format!("could not open help: {e}"))?;
+            Ok(format!("opened {url}"))
+        }
         Act::LearnMore(pane_id) => {
             let topics: Vec<&str> = crate::panels::settings_links::PANE_LINKS.iter().map(|l| l.topic).collect();
             let (url, _fallback) = crate::panels::settings_links::resolve_help_url(pane_id, &topics);
@@ -1209,6 +1365,11 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::BarAppRemove(id) => super::desktop_dock::remove(id),
         Act::BarAppAdding => { super::desktop_dock::toggle_adding(); Ok("Installed apps".into()) }
         Act::BarAppAdd(id) => super::desktop_dock::add(id),
+        Act::DockToggle(key) => super::desktop_dock::set_toggle(key),
+        Act::DockPopupOpen(key) => { super::desktop_dock::toggle_popup(key); Ok(format!("{key} list")) }
+        Act::DockPopupPick(key, word) => super::desktop_dock::set_popup(key, word.clone()),
+
+        Act::DockShowItem(on_desktop) => super::desktop_dock::set_show_item(*on_desktop),
         Act::Autostart(id) => {
             let on = crate::autostart::list().iter().find(|i| &i.id == id).map(|i| !i.enabled).unwrap_or(true);
             crate::autostart::set_enabled(id, on).map(|_| format!("autostart {id} {on}")).map_err(|e| e.to_string())
@@ -1240,7 +1401,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         // BL4964: play a channel test on the default output: 0 = left, 1 = right.
         Act::TestChannel(channel) => crate::sound_feedback::test_channel(*channel),
-        Act::Brightness { .. } | Act::Volume { .. } | Act::AppVolume { .. } | Act::InputVolume { .. } | Act::SoundFxVolume { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::WpIntervalSlider { .. } => Err("slider needs a position".into()),
+        Act::Brightness { .. } | Act::Volume { .. } | Act::AppVolume { .. } | Act::InputVolume { .. } | Act::SoundFxVolume { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::KbdBrightnessSlider { .. } | Act::WpIntervalSlider { .. } | Act::LiquidGlassSlider { .. } => Err("slider needs a position".into()),
         Act::SoundFx => {
             let (on, _) = crate::sound_effects::load();
             crate::sound_effects::set_enabled(!on).map(|_| format!("sound effects {}", !on))
@@ -1510,6 +1671,72 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         // BL5082: clicking the repeat test field focuses it; BL3380 key-hold repeat stays the compositor's wl_keyboard.repeat_info.
         Act::RepeatPreview { .. } => { set_repeat_test_focused(true); Ok("preview".into()) }
+        // BL9899: the macOS-shaped Keyboard page's controls.
+        Act::KbdAutoBrightness => {
+            let on = {
+                let cfg = dc::load();
+                !cfg.kbd_auto_brightness
+            };
+            dc::update(|c| c.kbd_auto_brightness = on)?;
+            Ok(format!("adjust keyboard brightness in low light {}", if on { "on" } else { "off" }))
+        }
+        Act::KbdBacklightInactivity => {
+            super::keyboard::open_popup(super::keyboard::PopupKind::BacklightInactivity);
+            Ok("backlight inactivity list opened".into())
+        }
+        Act::KbdGlobeAction => {
+            super::keyboard::open_popup(super::keyboard::PopupKind::GlobeAction);
+            Ok("globe key list opened".into())
+        }
+        Act::KbdNavigation => {
+            let on = {
+                let cfg = dc::load();
+                !cfg.kbd_navigation
+            };
+            dc::update(|c| c.kbd_navigation = on)?;
+            Ok(format!("keyboard navigation {}", if on { "on" } else { "off" }))
+        }
+        Act::DictationToggle => {
+            let on = {
+                let cfg = dc::load();
+                !cfg.dictation_enabled
+            };
+            dc::update(|c| c.dictation_enabled = on)?;
+            Ok(format!("dictation {}", if on { "on" } else { "off" }))
+        }
+        Act::DictationLanguages => {
+            super::keyboard::open_popup(super::keyboard::PopupKind::Language);
+            Ok("dictation languages list opened".into())
+        }
+        Act::DictationMicrophone => {
+            super::keyboard::open_popup(super::keyboard::PopupKind::Microphone);
+            Ok("microphone source list opened".into())
+        }
+        Act::DictationShortcut => {
+            super::keyboard::open_popup(super::keyboard::PopupKind::Shortcut);
+            Ok("dictation shortcut list opened".into())
+        }
+        Act::PopupPick(index) => super::keyboard::popup_pick(*index),
+        Act::PopupDismiss => {
+            super::keyboard::close_popup();
+            Ok("popup closed".into())
+        }
+        Act::KeyboardSheet(sheet) => {
+            super::keyboard::set_sheet(*sheet);
+            Ok(match sheet {
+                1 => "keyboard shortcuts sheet opened".into(),
+                2 => "input sources sheet opened".into(),
+                3 => "text replacements sheet opened".into(),
+                _ => "keyboard sheet closed".into(),
+            })
+        }
+        Act::ReplFromField | Act::ReplToField => {
+            let from = matches!(act, Act::ReplFromField);
+            super::keyboard::repl_focus(from);
+            Ok(if from { "replace field focused".into() } else { "with field focused".into() })
+        }
+        Act::ReplAdd => super::keyboard::repl_add(),
+        Act::ReplRemove(index) => super::keyboard::repl_remove(*index),
         Act::Wallpaper(name) => {
             crate::wallpaper_pane::apply_pick(&crate::wallpaper_pane::target(), name).map(|_| format!("wallpaper {name}"))
         }
@@ -1827,6 +2054,79 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::battery::close_popup();
             Ok(String::new())
         }
+        // BL9900 (owner/settings-mac-trackpad): the macOS-style Trackpad page controls.
+        Act::TrackpadTab(tab) => {
+            dc::update(|c| c.trackpad_tab = (*tab).min(2)).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "tab {}",
+                match *tab {
+                    1 => "Scroll & Zoom",
+                    2 => "More Gestures",
+                    _ => "Point & Click",
+                }
+            ))
+        }
+        Act::TrackpadTrackingSpeedPct(pct) => {
+            // The track spans the reference's Slow..Fast range: 0.1..3.0 like the touchpad sensitivity.
+            let sens = super::trackpad::speed_for_pct(*pct);
+            dc::set_touchpad_sensitivity(sens).map_err(|e| e.to_string())?;
+            Ok(format!("tracking speed {sens:.1}"))
+        }
+        Act::TrackpadClickForce(force) => {
+            dc::set_trackpad_click_force(*force).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "click {}",
+                match *force {
+                    0 => "Light",
+                    2 => "Firm",
+                    _ => "Medium",
+                }
+            ))
+        }
+        Act::TrackpadForceClickToggle => {
+            let cfg = dc::load();
+            let on = !cfg.trackpad_force_click_feedback;
+            dc::set_trackpad_force_click_feedback(on).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "force click and haptic feedback {}",
+                if on { "on" } else { "off" }
+            ))
+        }
+        Act::TrackpadLookupCycle => {
+            let next = dc::cycle_trackpad_lookup();
+            Ok(format!(
+                "look up: {}",
+                if next == 0 { "Force Click with One Finger" } else { "Click with One Finger" }
+            ))
+        }
+        Act::TrackpadSecondaryCycle => {
+            let next = dc::cycle_trackpad_secondary();
+            Ok(format!(
+                "secondary click: {}",
+                if next == 0 { "Click with Two Fingers" } else { "Click with Three Fingers" }
+            ))
+        }
+        Act::TrackpadTapToClickToggle => {
+            let cfg = dc::load();
+            let on = !cfg.tap_to_click;
+            dc::set_tap_to_click(on).map_err(|e| e.to_string())?;
+            Ok(format!("tap to click {}", if on { "on" } else { "off" }))
+        }
+        Act::TrackpadBluetoothSetup => {
+            super::request_pane("Bluetooth");
+            Ok("bluetooth".into())
+        }
+        Act::TrackpadHelp | Act::TrackpadPopupClose => {
+            match act {
+                Act::TrackpadHelp => {
+                    if let Some(h) = all().into_iter().find(|h| h.act == *act) {
+                        super::trackpad::open_help((h.x, h.y, h.w.max(0) as u32, h.h.max(0) as u32));
+                    }
+                }
+                _ => super::trackpad::close_help(),
+            }
+            Ok(String::new())
+        }
         Act::PowerProfileCycle => crate::power::cycle_power_profile().map(|p| format!("power profile {}", p.daemon_name())),
         // BL2564: select a specific power profile from the popover.
         Act::PowerProfileSelect(name) => {
@@ -1857,6 +2157,42 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::LidAcCycle => {
             let next = crate::power::next_lid_word(&dc::load().lid_close_action_ac);
             { let cfg = dc::load(); crate::power::apply_idle_lid_policy(cfg.suspend_timeout_secs, &cfg.lid_close_action, next).map(|_| format!("lid-ac {next}")) }
+        }
+        // BL9890: the Menu bar cards. The three popups open anchored on their row; the two switches and the
+        // "Clock Options…" choice write their key of desktop.json.
+        Act::MenuBarAutoHide => {
+            if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarAutoHide)) {
+                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::AutoHide, (h.x, h.y, h.w, h.h));
+            }
+            Ok(String::new())
+        }
+        Act::MenuBarRecent => {
+            if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarRecent)) {
+                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::Recent, (h.x, h.y, h.w, h.h));
+            }
+            Ok(String::new())
+        }
+        Act::MenuBarAddControls => {
+            if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarAddControls)) {
+                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::AddControls, (h.x, h.y, h.w, h.h));
+            }
+            Ok(String::new())
+        }
+        Act::MenuBarClockOptions => {
+            if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarClockOptions)) {
+                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::Clock, (h.x, h.y, h.w, h.h));
+            }
+            Ok(String::new())
+        }
+        Act::MenuBarBackground => {
+            let json = dc::desktop_json();
+            let on = !crate::panels::menu_bar::background_in(&json);
+            crate::panels::menu_bar::set_background(on).map(|_| format!("menu bar background {on}"))
+        }
+        Act::MenuBarSuggestions => {
+            let json = dc::desktop_json();
+            let on = !crate::panels::menu_bar::suggestions_in(&json);
+            crate::panels::menu_bar::set_suggestions(on).map(|_| format!("Control Gallery suggestions {on}"))
         }
         // BL3027: open lid close action dropdown (battery).
         Act::LidBatOpen => {
@@ -2012,6 +2348,39 @@ pub fn perform(act: &Act) -> Result<String, String> {
         // BL2475: test scan on a SANE device.
         Act::ScannerTest(name) => crate::scanner::test_scan(name).map(|p| format!("scan preview {}x{} @{}dpi from {}", p.width, p.height, p.dpi, name)),
         Act::Accent(hex) => crate::appearance_change::accent(hex),
+        // BL9881 (owner/settings-mac-appearance-pane): the macOS-style Appearance controls.
+        Act::AccentMulticolor => dc::set_accent_multicolor(true).map(|_| "accent multicolor".to_string()),
+        Act::TextHighlightPopup => {
+            let open = super::appearance_popup_toggle("text-highlight");
+            Ok(format!("text highlight popup {}", if open { "open" } else { "closed" }))
+        }
+        Act::TextHighlightPick(id) => {
+            // BL9881: picking an option closes the popup (macOS behaviour).
+            let r = dc::set_text_highlight_color(id);
+            super::appearance_popup_close();
+            r.map(|_| format!("text highlight {id}"))
+        }
+        Act::IconStyle(id) => dc::set_icon_widget_style(id).map(|_| format!("icon & widget style {id}")),
+        Act::FolderColorPopup => {
+            let open = super::appearance_popup_toggle("folder-color");
+            Ok(format!("folder colour popup {}", if open { "open" } else { "closed" }))
+        }
+        Act::FolderColorPick(id) => {
+            // BL9881: picking an option closes the popup (macOS behaviour).
+            let r = dc::set_folder_color(id);
+            super::appearance_popup_close();
+            r.map(|_| format!("folder colour {id}"))
+        }
+        Act::SidebarIconSizePopup => {
+            let open = super::appearance_popup_toggle("sidebar-icon-size");
+            Ok(format!("sidebar icon size popup {}", if open { "open" } else { "closed" }))
+        }
+        Act::SidebarIconSizePick(id) => {
+            // BL9881: picking an option closes the popup (macOS behaviour).
+            let r = dc::set_sidebar_icon_size(id);
+            super::appearance_popup_close();
+            r.map(|_| format!("sidebar icon size {id}"))
+        }
         Act::FontSizeCycle => {
             let next = next_after(&FONT_SIZE_STEPS, dc::load().font_size);
             crate::appearance_change::font_size(next)
@@ -2109,6 +2478,9 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::ScreenCornerTopRight => {
             dc::cycle_screen_corner_top_right().map(|v| format!("top-right corner {v}"))
         }
+        // BL9888: the dock rows (Desktop & Dock) in `perform` above.
+        // BL9888: a dock slider is moved by position, never by a bare perform.
+        Act::DockSlider { .. } => Err("slider needs a position".into()),
             };
     match &r {
         Ok(m) => crate::debug::log_on_change("settings-action", format!("action ok: {m}")),
@@ -2215,9 +2587,15 @@ pub fn perform_slider(act: &Act, x: i32) -> Result<String, String> {
         }
         // BL3107 (ranges per BL3380): key repeat delay slider, 100 to 1000 ms in steps of 50: the range the pane draws it over and
         // `set_keyboard_repeat_delay` keeps (it said 200 to 1000 here, so a click did not land where the thumb was drawn).
+        Act::DockSlider { key, track_x, track_w } => {
+            // five steps along the track, a click rounded to the nearest one
+            let step = (track_fraction(x, *track_x, *track_w) * 4.0).round() as u32;
+            super::desktop_dock::set_slider(key, step)
+        }
         Act::RepeatDelaySlider { track_x, track_w } => {
+            // BL9899: the capture's slider runs Long → Short, so further right is a shorter delay.
             let f = track_fraction(x, *track_x, *track_w);
-            let raw = 100.0 + f * 900.0;
+            let raw = 1000.0 - f * 900.0;
             let ms = ((raw / 50.0).round() as u32) * 50;
             let ms = ms.clamp(100, 1000);
             crate::desktop_config::set_keyboard_repeat_delay(ms).map(|_| format!("repeat delay {ms} ms"))
@@ -2229,11 +2607,28 @@ pub fn perform_slider(act: &Act, x: i32) -> Result<String, String> {
             let minutes = (1.0 + f * 59.0).round() as u32;
             crate::wallpaper_pane::apply_slideshow_interval(minutes).map(|_| format!("slideshow every {} min", crate::slideshow_folder::clamp_interval(minutes)))
         }
+        // BL9881: the Liquid Glass slider, 0–100 % across its track.
+        Act::LiquidGlassSlider { track_x, track_w } => {
+            let pct = (track_fraction(x, *track_x, *track_w) * 100.0).round() as u32;
+            crate::desktop_config::set_liquid_glass(pct).map(|_| format!("liquid glass {pct}%"))
+        }
         Act::RepeatRateSlider { track_x, track_w } => {
             let f = track_fraction(x, *track_x, *track_w);
             let raw = 1.0 + f * 39.0;
             let rate = (raw.round() as u32).clamp(1, 40);
             crate::desktop_config::set_keyboard_repeat_rate(rate).map(|_| format!("repeat rate {rate} chars/s"))
+        }
+        // BL9899: the keyboard backlight slider writes the machine's real LED class device, the same one the
+        // compositor's backlight keys drive; the percent is remembered for the next session.
+        Act::KbdBrightnessSlider { track_x, track_w } => {
+            let pct = (track_fraction(x, *track_x, *track_w) as u32).clamp(0, 100);
+            let Some(led) = crate::kbd::system_led() else {
+                return Err("this keyboard has no backlight".into());
+            };
+            let level = crate::kbd::brightness_percent(&led, pct);
+            crate::kbd::write_level(&led, level)?;
+            crate::desktop_config::update(|c| c.kbd_brightness_percent = pct)?;
+            Ok(format!("keyboard brightness {pct}%"))
         }
         Act::Volume { track_x, track_w } => {
             let pct = (track_fraction(x, *track_x, *track_w) * 100.0).round() as u8;
@@ -2266,8 +2661,8 @@ pub fn perform_slider(act: &Act, x: i32) -> Result<String, String> {
 /// Click entry used by `SettingsState::handle_click`: true when a control took the click.
 pub fn click(x: i32, y: i32) -> bool {
     match at(x, y) {
-        Some(act @ (Act::Brightness { .. } | Act::Volume { .. } | Act::AppVolume { .. } | Act::InputVolume { .. } | Act::SoundFxVolume { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::WpIntervalSlider { .. })) => {
-            if POINTER_PRESSED.with(|p| p.get()) && matches!(act, Act::Brightness { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::WpIntervalSlider { .. }) {
+        Some(act @ (Act::Brightness { .. } | Act::Volume { .. } | Act::AppVolume { .. } | Act::InputVolume { .. } | Act::SoundFxVolume { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::WpIntervalSlider { .. } | Act::DockSlider { .. } | Act::KbdBrightnessSlider { .. } | Act::LiquidGlassSlider { .. })) => {
+            if POINTER_PRESSED.with(|p| p.get()) && matches!(act, Act::Brightness { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::WpIntervalSlider { .. } | Act::DockSlider { .. } | Act::KbdBrightnessSlider { .. } | Act::LiquidGlassSlider { .. }) {
                 DISPLAY_DRAG.with(|d| *d.borrow_mut() = Some((act.clone(), x)));
             }
             let _ = perform_slider(&act, x);

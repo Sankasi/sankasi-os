@@ -36,7 +36,9 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, mut
     draw_text(buf, font, x, cy, "Night Light", theme.fg);
     draw_text(buf, font, x, cy + 20, "Warm the display colours to reduce blue light", muted);
     if schedule.is_empty() {
-        draw_toggle(buf, x + w - 52, cy + 2, cfg.night_light, theme);
+        // BL9882: the macOS 38 x 22 switch in the title row's toggle_slot (12 px inset, 40 px row)
+        let (tx, ty) = crate::panels::toggle_slot(x, w as u32, cy, 40);
+        draw_toggle(buf, tx, ty + 2, cfg.night_light, theme);
         hits::add(x, cy - 4, card_w, 40, Act::NightLight);
     } else {
         let note = if schedule == "custom" { "On a schedule" } else { "From sunset to sunrise" };

@@ -4,7 +4,7 @@ use super::*;
 use crate::network::{NetworkStatus, Snapshot};
 
 fn network(ssid: &str, strength: u8) -> crate::network::WifiNetwork {
-    crate::network::WifiNetwork { ssid: ssid.into(), signal_strength: strength, secured: true, connected: false }
+    crate::network::WifiNetwork { ssid: ssid.into(), signal_strength: strength, secured: true, connected: false, key_mgmt: 0 }
 }
 
 fn wired() -> Snapshot {

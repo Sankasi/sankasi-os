@@ -105,10 +105,18 @@ fn bl5072_users_unavailable_remove_still_shows_a_labelled_disabled_button_with_a
     assert!(rows.is_empty(), "the disabled Remove must not be clickable");
 }
 
-/// 3: the Appearance pane carries a helper under the Palette row.
+/// 3: BL9881 (owner/settings-mac-appearance-pane) replaced the Palette helper: the caption under the Theme
+/// colour circles names the selected colour, and the mode controls stay reachable.
 #[test]
-fn bl5072_appearance_explains_the_palette_against_light_mode() {
+fn bl9881_appearance_names_the_selected_colour_under_the_circles() {
     let theme = Theme::dark();
+    let colours = crate::desktop_config::available_accent_colours();
+    let (hex, name) = colours[0];
+    crate::desktop_config::update(|c| {
+        c.accent_colour = hex.to_string();
+        c.accent_multicolor = false;
+    })
+    .unwrap();
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(900, 1000);
     buf.clear(theme.bg);
@@ -116,8 +124,8 @@ fn bl5072_appearance_explains_the_palette_against_light_mode() {
     set_highlight(None);
     draw_appearance(&mut buf, &theme, &mut font, 24, 12, 840);
     let labels: Vec<String> = crate::panels::TEXT_LOG.with(|l| l.borrow().iter().map(|(t, _, _)| t.clone()).collect());
-    assert!(labels.iter().any(|t| t.contains("Palette sets the colour scheme for both modes") /* BL9005 (BL5299): the helper no longer names Light mode */),
-        "a helper explains the palette vs Light mode, got {:?}", labels.iter().filter(|t| t.contains("palette")).collect::<Vec<_>>());
+    assert!(labels.iter().any(|t| t == name),
+        "the caption names the selected colour {name}, got {labels:?}");
     // the mode controls stay reachable
     let controls = hits::all();
     for mode in ["dark", "light", "auto"] {

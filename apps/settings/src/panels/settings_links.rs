@@ -27,6 +27,8 @@ pub struct PaneLink {
 /// All known pane-to-topic mappings.
 pub const PANE_LINKS: &[PaneLink] = &[
     PaneLink { pane_id: "network", topic: "network", fallback_category: "Settings" },
+    // BL9883: Wi-Fi has its own pane; its Learn More opens the wireless help topic.
+    PaneLink { pane_id: "wifi", topic: "network", fallback_category: "Settings" },
     PaneLink { pane_id: "bluetooth", topic: "bluetooth", fallback_category: "Settings" },
     PaneLink { pane_id: "display", topic: "display-appearance", fallback_category: "Settings" },
     PaneLink { pane_id: "sound", topic: "sound", fallback_category: "Settings" },
@@ -36,6 +38,8 @@ pub const PANE_LINKS: &[PaneLink] = &[
     PaneLink { pane_id: "accessibility", topic: "screen-reader", fallback_category: "Accessibility" },
     PaneLink { pane_id: "appearance", topic: "display-appearance", fallback_category: "Settings" },
     PaneLink { pane_id: "notifications", topic: "notifications", fallback_category: "Settings" },
+    // BL9891: the Spotlight page's "About Search & Privacy…" link.
+    PaneLink { pane_id: "spotlight", topic: "search-privacy", fallback_category: "Settings" },
 ];
 
 /// Resolve the help URL for a given pane identifier.

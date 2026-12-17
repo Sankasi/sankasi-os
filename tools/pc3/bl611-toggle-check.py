@@ -19,23 +19,27 @@ def verify_switch(image, bounds, scale, on=None):
     the disabled veil cannot turn a rectangular block into a passing switch.
     """
     image = image.convert("RGB")
+    # BL9882: the macOS switch is 38 x 22 (was 40 x 22); the knob centre is 11 off, 27 on (16 px of travel).
     x, y, width, height = bounds
-    if width != 40 or height != 22 or not math.isfinite(scale) or scale <= 0:
-        raise ValueError("switch must be 40x22 logical pixels at a valid scale")
+    if width != 38 or height != 22 or not math.isfinite(scale) or scale <= 0:
+        raise ValueError("switch must be 38x22 logical pixels at a valid scale")
     left, top = math.floor(x * scale), math.floor(y * scale)
-    right, bottom = math.ceil((x + 40) * scale), math.ceil((y + 22) * scale)
+    right, bottom = math.ceil((x + 38) * scale), math.ceil((y + 22) * scale)
     if left < 0 or top < 0 or right > image.width or bottom > image.height:
         raise ValueError("switch is clipped or outside the screenshot")
     pixel = image.load()
     def sample(lx, ly):
-        return pixel[min(right - 1, max(left, round((x + lx) * scale))),
-                     min(bottom - 1, max(top, round((y + ly) * scale)))]
-    distance = lambda a, b: max(abs(c - d) for c, d in zip(a, b))
+        # the pixel centre: the same mapping as the classification loop below, else a sample can land off the feature
+        return pixel[min(right - 1, max(left, math.floor((x + lx) * scale))),
+                     min(bottom - 1, max(top, math.floor((y + ly) * scale)))]
+    def distance(a, b):
+        return max(abs(c - d) for c, d in zip(a, b))
     background = pixel[left, top]
     passing = []
     for state in [False, True] if on is None else [on]:
-        center = 29 if state else 11
-        knob, track = sample(center, 11), sample(8 if state else 32, 11)
+        center = 27 if state else 11
+        # the track is sampled where only track can be: the side away from the knob, clear of its 9 px radius
+        knob, track = sample(center, 11), sample(2 if state else 35, 11)
         if distance(knob, track) < 20 or distance(track, background) < 6:
             continue
         counts = [0, 0, 0]
@@ -43,7 +47,7 @@ def verify_switch(image, bounds, scale, on=None):
         for py in range(top, bottom):
             for px in range(left, right):
                 lx, ly = (px + .5) / scale - x, (py + .5) / scale - y
-                td = math.hypot(max(11 - lx, 0, lx - 29), ly - 11) - 11
+                td = math.hypot(max(11 - lx, 0, lx - 27), ly - 11) - 11
                 kd = math.hypot(lx - center, ly - 11) - 9
                 margin = .75 / scale
                 if kd < -margin:
@@ -62,21 +66,31 @@ def verify_switch(image, bounds, scale, on=None):
                             "knob": list(knob), "track": list(track),
                             "sample_counts": counts, "mismatched_pixels": errors})
     if len(passing) != 1:
-        raise ValueError("pixels do not show one unambiguous 40x22 capsule with an 18px circular knob")
+        raise ValueError("pixels do not show one unambiguous 38x22 capsule with an 18px circular knob")
     return passing[0]
 
 
 def locate_in_row(image, row, scale, on=None):
-    # Shared row contract: 12px right padding, a 40px switch. Determine y from
+    # Shared row contract (BL9882): 12px right padding, a 38px switch at toggle_slot. Determine y from
     # the actual pixels within the reported action bounds, not a screen guess.
     x, y, w, h = (row[k] for k in ("x", "y", "w", "h"))
     found = []
-    for sy in range(math.ceil(y), math.floor(y + h - 22) + 1):
+    # BL9882: toggle_slot puts the 38 px switch 12 px from the row's right edge, vertically centred in the row height
+    # (22, 40, 44 or 56). The row's own height is not always reported for the switch, so each candidate row height is
+    # tried, within 4 px of its centred position (a pane that kept a legacy offset), and exactly one may fit.
+    def fits(sy):
         try:
-            result = verify_switch(image, (x + w - 52, sy, 40, 22), scale, on)
+            return verify_switch(image, (x + w - 12 - 38, sy, 38, 22), scale, on)
         except ValueError:
+            return None
+    for row_h in (22, 40, 44, 56):
+        if row_h > h:
             continue
-        found.append(result)
+        centred = y + (row_h - 22) // 2
+        for sy in range(centred - 4, centred + 5):
+            result = fits(sy)
+            if result is not None:
+                found.append(result)
     if len(found) != 1:
         raise ValueError("no unique switch geometry inside its actual action row")
     return found[0]
@@ -152,7 +166,8 @@ def main():
                     row = {k: node[k] for k in ("x", "y", "w", "h")}
                     row["x"] += bounds["x"]
                     row["y"] += bounds["y"]
-                    minimum_height = 40 if key == "NightLight" else 56
+                    # the reported bounds are the action node's (Night Light's sit 4 px above its 40 px row, VRR's are its 56 px row)
+                    minimum_height = 36 if key == "NightLight" else 56
                     if row["h"] >= minimum_height and row["y"] >= bounds["y"] + 28 and row["y"] + row["h"] <= bounds["y"] + bounds["h"]:
                         rows[key] = row
             result = {}

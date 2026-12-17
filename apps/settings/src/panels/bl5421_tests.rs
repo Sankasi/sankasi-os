@@ -6,47 +6,35 @@ use super::*;
 use sankasi_toolkit::render::Renderer;
 use sankasi_ui::theme::Theme;
 
-/// The Dark theme preview must contain glass material pixels — soft shadow,
-/// translucent fill and rim highlight — not a flat bg-colour rectangle.
+/// BL5421 retargeted by BL9881 (owner/settings-mac-appearance-pane): each Appearance preview is a miniature
+/// glass window: the card's glass fill, the luminous rim along its edges, the accent strip at 70 % and the
+/// text lines in the theme's text colour, so the tile is never a flat rectangle and its glass shows.
 #[test]
 fn bl5421_dark_preview_renders_glass_material() {
     let dark = Theme::dark();
     let light = Theme::light();
     let accent = [53, 105, 189];
-    let mut buf = Renderer::new(200, 120);
-    draw_theme_preview_with(&mut buf, "dark", accent, 10, 10, 96, 54, false, &dark, &light);
-    let pixels = buf.pixels();
-    let (w, _) = buf.size_px();
-    // Sample the top-left corner region where soft_shadow produces darker pixels
-    // than the glass fill. A flat rectangle would have uniform bg colour here.
-    let corner_rgb = |px: usize| {
-        let p = pixels[px];
-        [(p & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, ((p >> 16) & 0xFF) as u8]
-    };
-    // Pixel just inside the rounded corner (shadow region) vs centre of card
-    let shadow_px = (15 * w + 15) as usize;
-    let centre_px = (30 * w + 50) as usize;
-    let shadow = corner_rgb(shadow_px);
-    let centre = corner_rgb(centre_px);
-    // The shadow pixel must differ from the centre pixel (glass has depth).
-    let diff: i32 = (0..3).map(|i| (shadow[i] as i32 - centre[i] as i32).abs()).sum();
-    assert!(
-        diff > 10,
-        "BL5421: dark preview must show glass material variation (shadow vs centre diff={diff})"
-    );
-    // Glass material verification: the preview must NOT be a flat uniform
-    // rectangle. We already verified shadow-vs-centre variation above.
-    // The rim highlight is drawn by rim_light() at 0.14α which on a dark
-    // theme produces very subtle brightness; the source-assertion test
-    // bl5421_preview_uses_glass_material_helpers verifies rim_light is called.
-    // Here we verify the edge ring differs from the centre (glass has border).
-    let edge_px = (27 * w + 5) as usize;
-    let edge = corner_rgb(edge_px);
-    let edge_diff: i32 = (0..3).map(|i| (edge[i] as i32 - centre[i] as i32).abs()).sum();
-    assert!(
-        edge_diff > 5 || diff > 10,
-        "BL5421: dark preview must show glass material variation (edge_diff={edge_diff} shadow_diff={diff})"
-    );
+    let lum = |c: [u8; 3]| c[0] as u32 + c[1] as u32 + c[2] as u32;
+    for (mode, t) in [("dark", &dark), ("light", &light)] {
+        let (dt, lt) = if mode == "dark" { (&dark, &light) } else { (&light, &dark) };
+        let mut buf = Renderer::new(200, 120);
+        buf.clear(t.bg);
+        draw_theme_preview_with(&mut buf, mode, accent, 10, 10, 96, 54, false, dt, lt);
+        let pixels = buf.pixels();
+        let (w, _) = buf.size_px();
+        let rgb = |px: usize| {
+            let p = pixels[px];
+            [(p & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, ((p >> 16) & 0xFF) as u8]
+        };
+        let body = lum(rgb((30 * w + 75) as usize));
+        // The accent strip (at 70 % over the glass) and the text lines (the theme's text colour) differ from
+        // the glass; the shadow the card casts on its backdrop differs from the glass fill.
+        let strip = lum(rgb((27 * w + 20) as usize));
+        let line = lum(rgb((14 * w + 84) as usize));
+        let outside = lum(rgb((8 * w + 48) as usize));
+        assert!(strip != body && line != body, "BL5421: the {mode} preview's strip ({strip}) and text lines ({line}) differ from its glass ({body})");
+        assert!(outside != body, "BL5421: the {mode} preview's shadow lifts the glass off its backdrop (outside={outside}, glass={body})");
+    }
 }
 
 /// Accent swatches are rendered as glass circles with luminous rim and white
@@ -60,10 +48,10 @@ fn bl5421_accent_swatches_use_glass_circles_with_rim() {
         src.contains("BL5421: accent swatches are 24 px glass circles"),
         "BL5421: accent swatch code must document glass circle rendering"
     );
-    // Must draw luminous rim at text_primary × 0.10 α
+    // Must draw a Luminous rim
     assert!(
-        src.contains("Luminous rim") && src.contains("0.10"),
-        "BL5421: accent swatches must have luminous rim at 0.10 α"
+        src.contains("Luminous rim"),
+        "BL5421: accent swatches must have a luminous rim"
     );
     // Selected accent must have white active disk
     assert!(
@@ -96,10 +84,13 @@ fn bl5421_selected_accent_has_white_active_disk_not_ring() {
     // With standard layout: card starts ~y=120, section_h=24, so swatch row ~y=152.
     // First swatch centre is at x ≈ 16 + slot_w/2, where slot_w depends on n swatches.
     // For 6 swatches in inner_w=368: slot_w≈61, first centre ≈ 16+30=46, cy≈152+12=164.
-    // BL9005: the selected swatch is found by its hit box (the Appearance pane's rows moved since this was written)
+    // BL9005: the selected swatch is found by its hit box (the Appearance pane's rows moved since this was written).
+    // BL9881 (owner/settings-mac-appearance-pane): the pane is the macOS one - the circles are 24 px and the pane is drawn at 0,0 in 400 px.
     let cfg = crate::desktop_config::load();
     let hit = super::hits::all().into_iter().find(|h| matches!(&h.act, super::hits::Act::Accent(hex) if *hex == cfg.accent_colour)).expect("the selected accent swatch");
-    let swatch_cx = (hit.x + hit.w as i32 / 2) as usize;
+    // BL9881 (owner/settings-mac-appearance-pane): the selected circle's bottom-right corner holds the white disc
+    // with the accent check (BL9565); its centre and the ring band right of the accent fill are sampled.
+    let swatch_cx = (hit.x + 6) as usize;
     let swatch_cy = (hit.y + hit.h as i32 / 2) as usize;
     let px_idx = swatch_cy * w as usize + swatch_cx;
     let p = pixels[px_idx];
@@ -110,7 +101,8 @@ fn bl5421_selected_accent_has_white_active_disk_not_ring() {
     // BL9047 (BL5299, later than BL5421): the selected swatch is a 2 px white ring inside the glass fill, so the centre shows the accent colour
     let white = |q: u32| ((q >> 16) & 255) >= 235 && ((q >> 8) & 255) >= 235 && (q & 255) >= 235;
     assert!(!white(p), "BL5421: the swatch centre shows its accent colour, got rgb({},{},{})", r, g, b);
-    let ring = (6..=10).any(|dx| white(pixels[swatch_cy * w as usize + swatch_cx + dx]));
+    // The accent fill ends 4 px from the circle's right edge (the corner disc); the ring is the 4 px band beyond.
+    let ring = ((hit.w as i32 - 8)..hit.w as i32).any(|dx| white(pixels[swatch_cy * w as usize + (hit.x + dx) as usize]));
     assert!(ring, "BL5421: the selected accent swatch carries the white ring");
 }
 

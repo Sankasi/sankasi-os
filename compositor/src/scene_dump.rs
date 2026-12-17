@@ -13,10 +13,10 @@ fn rect(r: Rect) -> Value {
 pub(crate) fn layer_material(kind: ShellKind, namespace: &str) -> &'static str {
     if kind == ShellKind::TopBar {
         "chrome"
-    } else if crate::shell::glass::is_glass(kind) && crate::shell::glass::bar_material(kind, namespace) {
-        "popover"
-    } else if crate::shell::glass::is_glass(kind) {
-        "glass"
+    } else if crate::shell::glass::frosts(kind, namespace) {
+        // BL9956: only the top bar and the dock may draw the blurred wallpaper, so only they carry a glass token.
+        // Every other shell surface is a solid `sankasi_ui::material` body.
+        if crate::shell::glass::bar_material(kind, namespace) { "popover" } else { "glass" }
     } else {
         "windowBackground"
     }

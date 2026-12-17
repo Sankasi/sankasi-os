@@ -1,6 +1,8 @@
 //! Library target for sankasi-top-bar-native, exposing public types for integration tests.
 
 pub mod bar;
+/// BL9890: the menu bar choices of Settings > Appearance (background, recent items) the bar itself applies.
+pub mod menu_bar_prefs;
 pub mod privacy;
 pub mod audio_devices;
 pub mod inspect_a11y;

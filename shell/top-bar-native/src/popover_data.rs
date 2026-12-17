@@ -629,7 +629,10 @@ pub const NOTIF_FOOTER_H: f32 = SECTION_GAP + NOTIF_HISTORY_H;
 pub fn notif_layout_in(apps: &[String], max_h: f32) -> NotifLayout {
     let list_top = notif_list_top();
     if apps.is_empty() {
-        return NotifLayout { rows: vec![], hidden: 0, list_top, height: list_top + NOTIF_EMPTY_H, view_bottom: list_top + NOTIF_EMPTY_H, content_h: 0.0, scroll: 0.0, max_scroll: 0.0 };
+        // BL9983: reserve the footer below the empty-state copy so History never
+        // paints over the headline or explanatory line.
+        let height = list_top + NOTIF_EMPTY_H + SECTION_GAP + NOTIF_HISTORY_H + NOTIF_BOTTOM_PAD;
+        return NotifLayout { rows: vec![], hidden: 0, list_top, height, view_bottom: height - NOTIF_BOTTOM_PAD, content_h: 0.0, scroll: 0.0, max_scroll: 0.0 };
     }
     let mut order: Vec<&str> = Vec::new();
     for a in apps {
@@ -1522,6 +1525,9 @@ pub struct PopupContent {
     pub battery_time: bool,
     /// Control Center: rows of the expanded tile's detail list (with its join and status rows).
     pub cc_detail_rows: usize,
+    /// BL5604: the tile set the machine's Control Centre grid holds (Focus, the square tiles it shows); a lone square tile
+    /// lays the grid out compactly. None: the full grid.
+    pub cc_tile_set: Option<Vec<crate::control_center::Tile>>,
     pub tray_menu_rows: usize,
     pub tray_menu_height: u32,
     pub tray_hidden: usize,
@@ -2251,7 +2257,8 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
             Some((w, h)) => (w.ceil() as u32, h.ceil() as u32),
             None => (kind.width(), kind.height()),
         },
-        PopupKind::ControlCentre => (kind.width(), crate::control_center::layout_hw(c.mpris, c.cc_detail_rows, c.battery).height as u32),
+        // BL5604: the grid's shape follows the tile set the machine shows
+        PopupKind::ControlCentre => (kind.width(), crate::control_center::layout_hw_tiles(c.mpris, c.cc_detail_rows, c.battery, c.cc_tile_set.as_deref().unwrap_or(&crate::control_center::TILES)).height as u32),
         // BL9860: the Tahoe battery menu's own layout (battery_menu.rs), the one the painter and the presses use
         PopupKind::BatteryMenu => (crate::battery_menu::W, crate::battery_menu::layout(0).height),
         _ => (kind.width(), kind.height()),
@@ -2636,8 +2643,8 @@ mod tests {
     #[test]
     fn bl1685_empty_notification_panel_is_compact_and_growth_follows_the_cards_up_to_70_percent() {
         let empty = notif_layout(&[]);
-        assert!(empty.height <= 280.0, "empty panel is {} px", empty.height);
-        assert_eq!(empty.height, notif_list_top() + NOTIF_EMPTY_H);
+        assert!(empty.height <= 360.0, "empty panel is {} px", empty.height);
+        assert_eq!(empty.height, notif_list_top() + NOTIF_EMPTY_H + SECTION_GAP + NOTIF_HISTORY_H + NOTIF_BOTTOM_PAD);
         assert_eq!(NOTIF_EMPTY_H, 110.0 + 16.0, "empty state content plus 16 px padding");
         let output_h = 1080;
         let cap = notif_max_h(output_h);

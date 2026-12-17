@@ -8,11 +8,12 @@ use crate::bl3337_defaults_reset::{UndoSnapshot, UNDO_TOAST_MS};
 use crate::desktop_config as dc;
 use std::cell::RefCell;
 
-/// The appearance fields an undo can restore, snapshotted before the change.
-type Snapshot = (String, String, u32);
+/// The appearance fields an undo can restore, snapshotted before the change. BL9881 added the Multicolor
+/// accent flag: picking a colour circle turns it off, so an undo must put it back.
+type Snapshot = (String, String, u32, bool);
 
 fn snap(c: &dc::DesktopConfig) -> Snapshot {
-    (c.theme_mode.clone(), c.accent_colour.clone(), c.font_size)
+    (c.theme_mode.clone(), c.accent_colour.clone(), c.font_size, c.accent_multicolor)
 }
 
 struct Undo {
@@ -101,14 +102,19 @@ pub fn tick(delta_ms: u64) -> bool {
 /// The toast's Undo: put every appearance setting that the change touched back through its own setter.
 pub fn undo_last() -> Result<String, String> {
     let before = UNDO.with(|u| u.borrow_mut().take()).ok_or("Nothing to undo")?.before;
-    let (mode, accent_hex, size) = (before.0.clone(), before.1.clone(), before.2);
+    let (mode, accent_hex, size, multicolor) = (before.0.clone(), before.1.clone(), before.2, before.3);
     let now = dc::load();
     let result = (|| {
         if now.theme_mode != mode {
             dc::set_theme_mode(&mode)?;
         }
-        if now.accent_colour != accent_hex {
+        if now.accent_colour != accent_hex || now.accent_multicolor != multicolor {
+            // BL9881: set_accent_colour turns Multicolor off, so the flag is put back afterwards when the
+            // change had it on (picking the wheel then Undo).
             dc::set_accent_colour(&accent_hex)?;
+            if multicolor && !now.accent_multicolor {
+                dc::set_accent_multicolor(true)?;
+            }
         }
         if now.font_size != size {
             dc::set_font_size(size)?;
@@ -155,6 +161,36 @@ mod tests {
         assert_eq!(dc::load().accent_colour, other);
         undo_last().unwrap();
         assert_eq!(dc::load().accent_colour, original);
+        assert!(!dc::load().accent_multicolor);
+    }
+
+    /// BL9881: the wheel is the selection; picking a colour circle (which turns the wheel off) and
+    /// Undo puts the wheel back, with the circle underneath untouched.
+    #[test]
+    fn bl9881_multicolor_is_restored_by_undo() {
+        reset();
+        let colours = dc::available_accent_colours();
+        let original = dc::load().accent_colour;
+        let other = colours.iter().map(|(h, _)| *h).find(|h| *h != original).expect("a second accent");
+        let _ = accent(other);
+        assert!(!dc::load().accent_multicolor, "the circle turned the wheel off");
+        // A new change starts from here: the wheel on with a circle underneath.
+        dc::set_accent_colour(&original).unwrap();
+        dc::set_accent_multicolor(true).unwrap();
+        let back = colours.iter().map(|(h, _)| *h).find(|h| *h != original).expect("a second accent");
+        let _ = accent(back);
+        undo_last().unwrap();
+        let cfg = dc::load();
+        assert_eq!(cfg.accent_colour, original);
+        assert!(cfg.accent_multicolor, "undo restores the wheel");
+        // And the other way round: an undo that turns the wheel off leaves it off.
+        dc::set_accent_colour(&original).unwrap();
+        let _ = accent(back);
+        undo_last().unwrap();
+        let cfg = dc::load();
+        assert_eq!(cfg.accent_colour, original);
+        assert!(!cfg.accent_multicolor, "the restored state had no wheel");
+        reset();
     }
 
     #[test]

@@ -294,6 +294,11 @@ pub fn split_line_suffix(token: &str) -> Option<(&str, u32)> {
 }
 
 impl TerminalState {
+    /// BL9984: Terminal is an opaque document surface; it never samples the
+    /// desktop backdrop for its body colour.
+    pub fn solid_body_colour(theme: &Theme) -> [u8; 3] {
+        if theme.dark { [43, 45, 54] } else { [255, 255, 255] }
+    }
     /// Create a new terminal state with the given dimensions.
     pub fn new(cols: usize, rows: usize, max_scrollback: usize) -> Self {
         let grid = vec![vec![Cell::default(); cols]; rows];
@@ -919,12 +924,10 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         }
     }
 
-    // BL9696: increased left inset from 3→4 cells for adequate inner padding
-    // so the prompt is not cramped against the card edge.
     /// Left text inset in cells — padding between window edge and first glyph column.
-    // BL9696: increased from 3→4 cells (~16 px at 15 px font) so the prompt
-    // has adequate breathing room inside the card gutter instead of hugging it.
-    pub const LEFT_INSET_CELLS: usize = 4;
+    // BL9984: one 8 px cell plus the glyph's own side bearing matches the
+    // approximately 10 px macOS Terminal content inset.
+    pub const LEFT_INSET_CELLS: usize = 1;
 
     /// Feed text into the terminal without appending a newline (for prompt seeding).
     /// The cursor remains after the last character written.
@@ -1186,16 +1189,101 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         target
     }
 
+    /// BL5292 (defect/11-terminal, loop #74, review 2026-12-15-1741 P0): the body is one dark glass material (Obsidian), declared chrome over the
+    /// whole window in `main.rs`, so the compositor blurs the backdrop behind the strip and the body alike. BL9810's solid black slab and its
+    /// separately rounded console inset are gone: there is no black inset and no wallpaper gutter inside the window. The body still carries a tinted
+    /// wash of its own so dense output stays readable (BL9036's band): `WASH_TOP` just under the strip, growing toward `WASH_BOTTOM` at the bottom
+    /// edge, toward `WASH_TINT`. The wash is a fill of the frame, not a per-cell repaint, so the body stays one surface.
+    /// BL5292 (loop #78, review 2026-12-16-0424 11-terminal): the top was 0.0 — the prompt row transmitted the backdrop almost
+    /// untouched and "the pale wash weakens blue prompt contrast", the wallpaper still competing with the output. The top is now
+    /// bl9036's calibrated 0.66 (the density that held 4.5:1 on the real capture) and the gradient continues to `WASH_BOTTOM`:
+    /// the body is bounded dark glass at every row, still transmitting ~34 % of the backdrop (BL4477's ~38 % rule).
+    pub const WASH_TOP: f32 = 0.66;
+    pub const WASH_BOTTOM: f32 = 0.74;
+    pub const WASH_TINT: [u8; 3] = [8, 9, 12];
+    /// The brightest backdrop the chrome material leaves of a wallpaper patch (bl9036, calibrated from the 2026-12-12-0545 capture).
+    pub const FROST: [u8; 3] = [248, 244, 236];
+    /// The body's wash share of the text shadow under a glyph (the glyph's own tone at 14 %, glyphs::draw_shadow on the glass body).
+    pub const GLASS_SHADOW_ALPHA: f32 = 0.14;
+
+    /// The body's wash alpha at logical row `y`, `top` the first body row and `bottom` the last: `WASH_TOP` at the top, `WASH_BOTTOM` at the bottom.
+    pub fn body_wash_alpha(y: i32, top: i32, bottom: i32) -> f32 {
+        let span = (bottom - top).max(1) as f32;
+        let t = ((y - top) as f32 / span).clamp(0.0, 1.0);
+        Self::WASH_TOP + (Self::WASH_BOTTOM - Self::WASH_TOP) * t
+    }
+
+    /// How opaque the body is at the bottom edge (1 = the solid slab of BL9810, < 1 = glass that still transmits the backdrop).
+    pub fn body_translucent() -> f32 {
+        1.0 - Self::WASH_BOTTOM
+    }
+
+    /// The body's wash over the brightest backdrop the chrome material leaves (bl9036's calibrated (248,244,236)) at the body row `y`: the worst
+    /// backdrop a glyph without its own background can sit on.
+    pub fn glass_ink_on(fg: [u8; 3], behind: [u8; 3]) -> [u8; 3] {
+        let white = [255u8, 255, 255];
+        let black = [0u8, 0, 0];
+        let target = if Self::contrast_under_shadow(white, behind) >= Self::contrast_under_shadow(black, behind) { white } else { black };
+        if fg == target {
+            // the ink already IS the contrasting extreme (white ink over white): moving it toward the same extreme changes nothing
+            return fg;
+        }
+        for step in 0..=20 {
+            let t = step as f32 / 20.0;
+            let c: [u8; 3] = std::array::from_fn(|k| (fg[k] as f32 + (target[k] as f32 - fg[k] as f32) * t).round() as u8);
+            if Self::contrast_on(c, behind) >= 4.5 {
+                return c;
+            }
+        }
+        target
+    }
+
+    /// The backdrop a glyph without its own background sits on at the body row `y` (logical px): the body's wash over [`Self::FROST`].
+    pub fn body_glass_at(y: i32, top: i32, bottom: i32) -> [u8; 3] {
+        Self::lay_wash(Self::FROST, y, top, bottom)
+    }
+
+    /// The frame clear `base` mixed toward the Obsidian tint at the body wash's share of row `y`: exactly the colour the frame painter fills
+    /// that row with (the same rounding), so a test can predict a painted pixel.
+    pub fn lay_wash(base: [u8; 3], y: i32, top: i32, bottom: i32) -> [u8; 3] {
+        let a = Self::body_wash_alpha(y, top, bottom);
+        let tint = Self::WASH_TINT;
+        // BL5292 (loop #78): the share is `a` on every channel — round IT in 1/255 steps so a painted row and a model of it agree exactly.
+        // The old form quantised `a * d` per channel, so the row came out `base + d^2 * a`: over a light base and the dark tint every row
+        // clamped to white (the loop-74 ink test's "[255, 255, 255]" dense bottom glass), and over a dark base the wash read lighter than
+        // the clear. Now: base + d * round(a * 255) / 255, the mix the comment always described.
+        let q = (a * 255.0).round() / 255.0;
+        std::array::from_fn(|k| {
+            let d = tint[k] as f32 - base[k] as f32;
+            (base[k] as f32 + d * q).round() as u8
+        })
+    }
+
+    /// BL5292 loop #74: the contrast a glyph has over the backdrop `behind` it on the glass body: the glyph's own tone at
+    /// [`Self::GLASS_SHADOW_ALPHA`] (glyphs::draw_shadow on the glass) blends under the ink, then the ink's contrast over that.
+    pub fn contrast_on(fg: [u8; 3], behind: [u8; 3]) -> f64 {
+        let light = 0.2126 * fg[0] as f64 + 0.7152 * fg[1] as f64 + 0.0722 * fg[2] as f64 > 128.0;
+        let tone = if light { 255.0 } else { 0.0 };
+        let a = Self::GLASS_SHADOW_ALPHA as f64;
+        let under: [u8; 3] = std::array::from_fn(|k| (behind[k] as f64 * (1.0 - a) + tone * a).round() as u8);
+        sankasi_ui::theme::contrast(fg, under) as f64
+    }
+
     pub fn draw_at(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x_offset: i32, y_offset: i32) {
         let (cell_w, cell_h) = (self.cell_w, self.cell_h);
         // BL3280: high contrast is the HC palette for a terminal: solid black, white text, whichever HC theme it is
         let hc = theme.hc;
-        let (fg_default, bg_default) = if hc { Self::hc_pair() } else { (Self::readable_default_fg(theme), theme.token("bg").unwrap_or(theme.bg)) };
+        let (fg_default, bg_default) = if hc { Self::hc_pair() } else { (Self::readable_default_fg(theme), Self::solid_body_colour(theme)) };
         if hc {
             buf.fill_rect(x_offset, y_offset, (self.cols as u32 + Self::LEFT_INSET_CELLS as u32) * cell_w, self.rows as u32 * cell_h, bg_default);
         }
 
         let inset_px = x_offset + (Self::LEFT_INSET_CELLS as u32 * cell_w) as i32;
+        // BL5292 loop #74: the body is one glass surface. A cell with its own background keeps it; a cell without one is left to the body's wash
+        // (the frame lays the body's wash once, never per cell), and its ink is judged against the backdrop actually under it: the cell's own
+        // background, else the body's worst glass at the cell's row (the Obsidian tint over the brightest frost the chrome leaves, bl9036's model).
+        // The wash spans the body from under the strip to the window's bottom edge, however far the grid reaches.
+        let (top, bottom) = if hc { (0, 1) } else { (crate::tabs::grid_top() as i32, crate::TERMINAL_CARD_BOTTOM) };
 
         let viewport_start = self.viewport_start();
         let highlights = self.drawn_highlights();
@@ -1223,6 +1311,8 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                 // BL392: wide characters occupy two cells; fill background for both.
                 let text = format!("{}{}", cell.ch, cell.suffix.as_deref().unwrap_or(""));
                 let cw = cluster_cell_width(&text).min(self.cols-c) as u32;
+                // BL5292 loop #74: the backdrop a glyph of this cell sits on — its own background, else the body's glass wash at its own row
+                let behind = if hc || cell.bg.is_some() { cell.bg.unwrap_or(bg_default) } else { Self::body_glass_at(ry + cell_h as i32 / 2, top, bottom) };
                 // BL3042: search match highlights use #FDE047 yellow. Current match
                 // is drawn at full opacity; non-current matches at 40% opacity so
                 // they remain visible but distinct. The colour is fixed per spec,
@@ -1283,9 +1373,11 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     let is_prompt_row = r == self.cursor.0;
                     let fg = if on_glass {
                         if is_prompt_row {
-                            theme.token("text_link_on_glass").unwrap_or_else(|| Self::glass_ink(theme, fg))
+                            theme.token("text_link_on_glass").unwrap_or_else(|| Self::glass_ink_on(fg, behind))
                         } else {
-                            Self::glass_ink(theme, fg)
+                            // BL5292 loop #74: the worst glass under this cell (the compositor's bright material through the body wash at the
+                            // cell's row, plus the shadow's highlight share) — not the solid body of BL9810
+                            Self::glass_ink_on(fg, behind)
                         }
                     } else { fg };
                     let rect = [buf.px(rx), buf.px(ry), buf.px(rx + (cell_w*cw) as i32), buf.px(ry + cell_h as i32)];
@@ -1298,10 +1390,10 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                         let d = buf.px(1).max(1);
                         if scale > 1.0 {
                             sankasi_toolkit::text::with_scaled_font_f(font, scale, |scaled| {
-                                crate::glyphs::draw_shadow(buf, scaled, &text, rect, row_y + scaled.ascent().round() as i32, tone, 0.14, d);
+                                crate::glyphs::draw_shadow(buf, scaled, &text, rect, row_y + scaled.ascent().round() as i32, tone, Self::GLASS_SHADOW_ALPHA, d);
                             });
                         } else {
-                            crate::glyphs::draw_shadow(buf, font, &text, rect, row_y + font.ascent().round() as i32, tone, 0.14, d);
+                            crate::glyphs::draw_shadow(buf, font, &text, rect, row_y + font.ascent().round() as i32, tone, Self::GLASS_SHADOW_ALPHA, d);
                         }
                     }
                     if scale > 1.0 {
@@ -1362,7 +1454,7 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     crate::glyphs::draw(buf, font, &text, rect, row_y + font.ascent().round() as i32, bg_default);
                 }
             }
-        } else if let Some(accent) = theme.token("accent").filter(|_| self.scroll_offset == 0 && self.cursor_visible) {
+        } else if let Some(accent) = theme.token("muted").filter(|_| self.scroll_offset == 0 && self.cursor_visible) {
             let cx = inset_px + (self.cursor.1 as u32 * cell_w) as i32;
             let cy = y_offset + (self.cursor.0 as u32 * cell_h) as i32;
             // BL9588: pane focus shape. The focused pane draws the filled shape
@@ -2180,6 +2272,7 @@ impl Perform for TerminalState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sankasi_ui::theme::Theme;
 
     #[test]
     fn put_char_advances_cursor() {
@@ -4938,6 +5031,8 @@ mod bl3230_tests {
 /// and use 8 px gap from canvas edge without changing canvas gutters.
 #[cfg(test)]
 mod bl9467_tests {
+    use super::*;
+    use sankasi_ui::theme::Theme;
     /// BL9467: Terminal struct has prompt_exit_codes field for correlating
     /// exit codes with prompt marks via OSC 133 D.
     #[test]
@@ -4990,13 +5085,11 @@ mod bl9467_tests {
             "BL9467: failure marker must use red-ish [215, 110, 123]");
     }
 
-    /// BL9467: LEFT_INSET_CELLS unchanged at 3 — marker gap does not
-    /// alter canvas gutters.
+    /// BL9984: content begins at the macOS-sized inset.
     #[test]
-    fn bl9467_left_inset_cells_unchanged() {
-        let src = include_str!("term.rs");
-        // BL9696: LEFT_INSET_CELLS increased from 3→4 for adequate inner padding.
-        assert!(src.contains("pub const LEFT_INSET_CELLS: usize = 4;"),
-            "BL9696: LEFT_INSET_CELLS must be 4 (adequate inner padding)");
+    fn bl9984_left_inset_is_about_ten_pixels() {
+        assert_eq!(TerminalState::LEFT_INSET_CELLS * 8, 8);
+        assert_eq!(TerminalState::solid_body_colour(&Theme::dark()), [43, 45, 54]);
+        assert_eq!(TerminalState::solid_body_colour(&Theme::light()), [255, 255, 255]);
     }
 }

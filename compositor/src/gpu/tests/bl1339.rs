@@ -5,8 +5,11 @@ use crate::shell::bl1339_tests as contract;
 #[serial_test::serial(gpu)]
 fn bl1339_gpu_and_fallback_decoration_measure_shared_frost_in_real_egl_frames() {
     // BL4415: the earlier chrome (the SANKASI_WINDOW_ACRYLIC=0 rollback); the acrylic's version follows
+    // BL9955: this contract pins the shipped clear glass; the mode default is now "solid".
+    crate::window_acrylic::set_glass_mode_for_test(Some("clear"));
     crate::window_acrylic::set_enabled_for_test(false);
     bl1339_gpu_body();
+    crate::window_acrylic::set_glass_mode_for_test(None);
 }
 
 /// BL4415 (window acrylic on, the shipped default): the GPU title bar has the acrylic's spread and flat response and is the CPU's within 3
@@ -14,9 +17,12 @@ fn bl1339_gpu_and_fallback_decoration_measure_shared_frost_in_real_egl_frames() 
 #[test]
 #[serial_test::serial(gpu)]
 fn bl4415_gpu_title_bar_measures_the_acrylic_in_real_egl_frames() {
+    // BL9955: this contract pins the shipped clear glass; the mode default is now "solid".
+    crate::window_acrylic::set_glass_mode_for_test(Some("clear"));
     crate::window_acrylic::set_enabled_for_test(true);
     bl1339_gpu_body();
     crate::window_acrylic::set_enabled_for_test(false);
+    crate::window_acrylic::set_glass_mode_for_test(None);
 }
 
 fn bl1339_gpu_body() {
@@ -76,6 +82,8 @@ fn bl1339_gpu_body() {
 #[test]
 #[serial_test::serial(gpu)]
 fn bl3822_the_dark_title_bar_is_the_chrome_glass_unlifted_and_keeps_text_4_5_to_1_over_bright_backdrops_on_both_paths() {
+    // BL9955: this contract pins the shipped clear glass; the mode default is now "solid".
+    crate::window_acrylic::set_glass_mode_for_test(Some("clear"));
     // BL4415: the earlier chrome (the SANKASI_WINDOW_ACRYLIC=0 rollback); bl4415_the_dark_title_bar_is_the_window_acrylic... is the shipped default
     crate::window_acrylic::set_enabled_for_test(false);
     use crate::state::{ClientBufferPixels, Rect};
@@ -129,6 +137,8 @@ fn bl3822_the_dark_title_bar_is_the_chrome_glass_unlifted_and_keeps_text_4_5_to_
             assert!((c[0] as i32) < plain - 8, "{path} scale {scale}: the clamp counted the window behind the bar ({c:?} against the plain {plain})");
         }
     }
+    crate::window_acrylic::set_glass_mode_for_test(None);
+
 }
 
 /// BL4415 (window acrylic on, the shipped default; docs/design/window-acrylic/spec.md "Thick frost"): the dark title bar is the window
@@ -139,6 +149,8 @@ fn bl3822_the_dark_title_bar_is_the_chrome_glass_unlifted_and_keeps_text_4_5_to_
 #[test]
 #[serial_test::serial(gpu)]
 fn bl4415_the_dark_title_bar_is_the_window_acrylic_and_keeps_text_4_5_to_1_over_bright_backdrops_on_both_paths() {
+    // BL9955: this contract pins the shipped clear glass; the mode default is now "solid".
+    crate::window_acrylic::set_glass_mode_for_test(Some("clear"));
     use crate::state::{ClientBufferPixels, Rect};
     crate::window_acrylic::set_enabled_for_test(true);
     let text = sankasi_ui::theme::hex(&crate::theme::Theme::default().colours.on_surface).unwrap_or([244, 246, 249]);
@@ -185,4 +197,5 @@ fn bl4415_the_dark_title_bar_is_the_window_acrylic_and_keeps_text_4_5_to_1_over_
         }
     }
     crate::window_acrylic::set_enabled_for_test(false);
+    crate::window_acrylic::set_glass_mode_for_test(None);
 }

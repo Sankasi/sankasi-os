@@ -23,8 +23,22 @@ const CHIP_GAP: i32 = 6;
 /// Padding inside the pane content area.
 const PAD: i32 = 16;
 
+#[cfg(test)]
+mod bl9895_tests {
+    #[test]
+    fn mac_focus_rows_match_required_order() {
+        assert_eq!(super::mac_focus_rows(), [
+            "Do Not Disturb", "Reduce Interruptions", "Share across devices",
+            "Focus status", "Permitted apps", "Add Focus…",
+        ]);
+    }
+}
+
 /// Draw the Focus pane: a list of modes with their allowed apps as toggleable chips.
 pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    draw_macos_focus(buf, theme, font, x, y, w);
+    return;
+    #[allow(unreachable_code)]
     let fg = theme.token("fg").unwrap_or(theme.fg);
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
@@ -105,6 +119,39 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     if let Some((mode_name, _)) = PICKER.with(|p| p.borrow().clone()) {
         draw_picker(buf, theme, font, x, cy, w, &mode_name);
     }
+}
+
+fn mac_focus_rows() -> [&'static str; 6] {
+    ["Do Not Disturb", "Reduce Interruptions", "Share across devices", "Focus status", "Permitted apps", "Add Focus…"]
+}
+
+fn draw_macos_focus(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    let cfg = load_config();
+    let card_w = w.saturating_sub(16);
+    let card_x = x + 8;
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let mut cy = y + 8;
+    super::draw_section_header_desc(buf, font, card_x, cy, "FOCUS", "Choose how notifications are silenced and which apps may interrupt you.", theme);
+    cy += super::section_h() + 24;
+    super::draw_solid_settings_card(buf, theme, card_x, cy, card_w, 88);
+    super::draw_text(buf, font, card_x + 16, cy + 18, "Do Not Disturb", theme.fg);
+    super::draw_text(buf, font, card_x + 16, cy + 54, "Reduce Interruptions", theme.fg);
+    super::draw_toggle(buf, card_x + card_w as i32 - 56, cy + 10, cfg.active_mode.as_deref() == Some("Do Not Disturb"), theme);
+    super::draw_toggle(buf, card_x + card_w as i32 - 56, cy + 46, false, theme);
+    hits::add(card_x, cy, card_w, 36, Act::Dnd);
+    cy += 112;
+    super::draw_solid_settings_card(buf, theme, card_x, cy, card_w, 52);
+    super::draw_text(buf, font, card_x + 16, cy + 18, "Share across devices", theme.fg);
+    super::draw_toggle(buf, card_x + card_w as i32 - 56, cy + 10, false, theme);
+    cy += 76;
+    super::draw_solid_settings_card(buf, theme, card_x, cy, card_w, 72);
+    super::draw_text(buf, font, card_x + 16, cy + 18, "Focus status", theme.fg);
+    super::draw_text(buf, font, card_x + card_w as i32 - 110, cy + 18, if cfg.active_mode.is_some() { "On" } else { "Off" }, muted);
+    super::draw_text(buf, font, card_x + 16, cy + 46, "Permitted apps can share that notifications are silenced.", muted);
+    cy += 96;
+    super::draw_text(buf, font, card_x + card_w as i32 - 100, cy + 18, "Add Focus…", theme.token("text_action").unwrap_or(theme.accent));
+    hits::add(card_x + card_w as i32 - 120, cy, 120, 36, Act::FocusAddApp("Work".into()));
+    super::note_bottom(cy + 48);
 }
 
 // ---------------------------------------------------------------------------

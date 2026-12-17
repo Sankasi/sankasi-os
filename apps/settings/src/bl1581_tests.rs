@@ -207,3 +207,123 @@ fn ink_runs_x(buf: &Renderer, y_start: i32, y_end: i32, x_start: u32, x_end: u32
     }
     (first, last)
 }
+
+// ---------------------------------------------------------------------------
+// BL5302 (defect/26-settings-power, loop #76): the sidebar's status words and the row label keep their own room.
+// The capture showed "Not connected" overprinting "Bluetooth" (the label ran the full 240 px row while the
+// right-aligned status was drawn over it), so the label is fit to the space LEFT of the status and the status is
+// drawn at most once per row, whole, inside the sidebar.
+// ---------------------------------------------------------------------------
+
+/// The sidebar rows with the network snapshot pinned to `snap` (no internet measured): (row label, status word,
+/// status width in px) as the shipped draw path rendered them.
+fn sidebar_rows_with(snap: crate::network::Snapshot) -> Vec<(String, String, u32)> {
+    crate::network::set_test_snapshot(Some(snap));
+    SIDEBAR_SUMMARIES.with(|s| s.borrow_mut().clear());
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(layout::sidebar_w() as u32, 800);
+    buf.clear(theme.bg);
+    draw_sidebar_layer(
+        &mut buf,
+        &theme,
+        &mut FontCache::new(13.0),
+        &mut IconCache::new(),
+        &SettingsState::new(),
+        None,
+        Instant::now(),
+        false,
+    );
+    let font = FontCache::new(13.0);
+    SIDEBAR_SUMMARIES
+        .with(|s| s.borrow().iter().map(|(l, w)| (l.clone(), w.clone(), font.measure(w) as u32)).collect::<Vec<_>>())
+}
+
+fn disconnected_snapshot() -> crate::network::Snapshot {
+    crate::network::Snapshot { adapter: true, available: true, ..Default::default() }
+}
+
+fn connected_snapshot() -> crate::network::Snapshot {
+    crate::network::Snapshot {
+        status: crate::network::NetworkStatus { wifi_enabled: true, connected_ssid: Some("home".into()), ..Default::default() },
+        adapter: true,
+        available: true,
+        ..Default::default()
+    }
+}
+
+/// Every status word is drawn exactly once per row, whole, right-aligned inside the sidebar, and every row's label
+/// is cut (with an ellipsis) rather than allowed to run under the status.
+#[test]
+fn bl5302_loop76_sidebar_status_is_drawn_once_clear_of_the_label() {
+    let sw = layout::sidebar_w() as u32;
+    let font = FontCache::new(13.0);
+    for (snap, expect) in [
+        (disconnected_snapshot(), "Not connected"),
+        (connected_snapshot(), "Connected"),
+    ] {
+        let rows = sidebar_rows_with(snap);
+        let net = rows.iter().find(|(l, _, _)| l == "Network").expect("Network row rendered");
+        let bt = rows.iter().find(|(l, _, _)| l == "Bluetooth").expect("Bluetooth row rendered");
+        assert_eq!((net.1.as_str(), bt.1.as_str()), (expect, "Off"), "the status words");
+        // one status per row: the Bluetooth word is never pushed out by a second copy (counted above)
+        assert_eq!(rows.iter().filter(|(l, _, _)| l == "Network").count(), 1);
+        // the word fits the sidebar whole and is right-aligned at the row's 12 px margin
+        // the label keeps its own room: the band left of the status, 8 px short of it, and the label reads whole in it
+        let band = sidebar_label_fit(sw as i32, crate::sidebar_text_x(0), net.2 as i32);
+        assert!(crate::sidebar_text_x(0) as i32 + band + 8 + net.2 as i32 <= sw as i32 - 12 + 1,
+            "label band {band} + 8 + status {} must stay inside the row", net.2);
+        assert_eq!(crate::panels::fit_row_text(&mut FontCache::new(13.0), "Bluetooth", band as u32), "Bluetooth",
+            "the label must still read whole in its band");
+    }
+}
+
+/// The status is never drawn over the label's ink: with the shipped sidebar and font, the "Not connected" status is
+/// drawn at x = 130 and the "Bluetooth" label's ink ends at x = 148 — a 17 px gap, no overlap (BL5302 loop #76).
+#[test]
+fn bl5302_loop76_rendered_network_status_sits_clear_of_the_label() {
+    let theme = Theme::dark();
+    let sw = layout::sidebar_w() as i32;
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(sw as u32, 800);
+    buf.clear(theme.bg);
+    crate::network::set_test_snapshot(Some(disconnected_snapshot()));
+    draw_sidebar_layer(
+        &mut buf,
+        &theme,
+        &mut font,
+        &mut IconCache::new(),
+        &SettingsState::new(),
+        None,
+        Instant::now(),
+        false,
+    );
+    let labels = SettingsState::new().panel_labels();
+    let i = labels.iter().position(|l| l.eq_ignore_ascii_case("Network")).expect("row exists");
+    let y = layout::sidebar_top() + (i as i32 * 36);
+    let status_w = font.measure("Not connected").ceil() as i32;
+    let status_x = sw - 12 - status_w;
+    let status_wd = sidebar_label_fit(sw, crate::sidebar_text_x(0), status_w);
+    let label = crate::panels::fit_row_text(&mut font, "Bluetooth", status_wd as u32);
+    assert_eq!(label, "Bluetooth", "the label must read whole at the shipped width");
+    let label_end = crate::sidebar_text_x(0) + font.measure(&label).ceil() as i32;
+    let (l_first, l_last) = ink_runs_x(&buf, y + 6, y + 30, crate::sidebar_text_x(0) as u32, status_x as u32, theme.bg);
+    assert!(l_first < l_last, "the Network label rendered no ink");
+    assert!(label_end < status_x,
+        "the label (ends {label_end}) must stop before the status at {status_x}");
+    assert!(l_last < status_x as u32,
+        "the label's rendered ink (last x {l_last}) must not reach the status band at {status_x}");
+}
+
+#[test]
+fn bl9966_bluetooth_sidebar_row_is_clear_in_light_and_dark() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let sw = layout::sidebar_w() as i32;
+        let tx = crate::sidebar_text_x(0);
+        let mut font = FontCache::new(13.0);
+        let summary_w = font.measure("Off").ceil() as i32;
+        let label_w = crate::sidebar_label_fit(sw, tx, summary_w);
+        assert!(tx + label_w + 8 <= sw - 12 - summary_w);
+        assert_eq!(crate::panels::fit_row_text(&mut font, "Bluetooth", label_w as u32), "Bluetooth");
+        let _ = render_sidebar(&theme);
+    }
+}

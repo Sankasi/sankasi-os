@@ -29,8 +29,13 @@ fn mime_label(mime: &str) -> String {
     crate::desktop_config::default_app_categories().iter().find(|(m, _)| m == &mime).map(|(_, l)| l.to_string()).unwrap_or_else(|| mime.to_string())
 }
 
-/// Role and accessible name of a pane control.
+/// Role and accessible name of a pane control, named by the action's key as the tree keys it (`format!("{act:?}")`).
 pub fn describe(act: &Act) -> (Role, String) {
+    describe_key(&format!("{act:?}"), act)
+}
+
+/// Role and accessible name of a pane control under its tree key.
+pub fn describe_key(key: &str, act: &Act) -> (Role, String) {
     match act {
         Act::TestSound => return (Role::Button, format!("{}{}", if crate::sound_feedback::playback()==crate::sound_feedback::Playback::Playing {"Test sound, playing. "} else {"Test sound. "},crate::sound_feedback::playback_text())),
         // BL4838: the wired status-card action names what it configures and what it does now, so it is actionable without context
@@ -82,6 +87,35 @@ pub fn describe(act: &Act) -> (Role, String) {
         Act::BarAppRemove(id) => return (Role::Button, format!("Remove {} from the bar", crate::panels::desktop_dock::name_of(id))),
         Act::BarAppAdding => return (Role::Button, if crate::panels::desktop_dock::adding() { "Close the list of apps" } else { "Add an app to the bar" }.into()),
         Act::BarAppAdd(id) => return (Role::Button, format!("Add {} to the bar", crate::panels::desktop_dock::name_of(id))),
+        // BL9888: the Desktop & Dock pane's rows are named for what they change
+        Act::DockToggle(key) => {
+            let on = crate::desktop_config::load().dock_on(key);
+            let name = crate::panels::desktop_dock::dock_toggle_label(key);
+            return (Role::Switch, format!("{name}, {}", if on { "on" } else { "off" }));
+        }
+        Act::DockPopupOpen(key) => {
+            let (name, value) = crate::panels::desktop_dock::dock_popup_name(key);
+            let open = crate::panels::dock_panel::open_popup() == Some(key);
+            return (Role::Button, format!("{name}: {value}{}", if open { ", list open" } else { ", choose" }));
+        }
+        Act::DockPopupPick(key, word) => {
+            let (name, _) = crate::panels::desktop_dock::dock_popup_name(key);
+            return (Role::Button, format!("{name}: {word}"));
+        }
+        Act::DockSlider { key, track_x: _, track_w: _ } => {
+            let (name, steps) = crate::panels::desktop_dock::dock_slider_name(key);
+            // the step the knob is drawn at: the percent of the value the tree sets by `set_value` (25 % per step), rounded
+            let pct = hits::value_of(key).unwrap_or(0.0);
+            let step = (pct / 25.0).round() as usize;
+            let word = steps.get(step).unwrap_or(&"?");
+            return (Role::Slider, format!("Dock {name}: {word}"));
+        }
+        Act::DockShowItem(on_desktop) => return (Role::Button, if *on_desktop { "Show desktop items On Desktop" } else { "Show desktop items In Stage Manager" }.into()),
+        // BL9904: the Storage summary card is named for the volume it reports on
+        Act::StorageSummary => {
+            let v = crate::panels::storage_summary::volume();
+            return (Role::Button, if v.total == 0 { "Storage".into() } else { format!("{}: {} of {} used", v.name, crate::panels::storage_summary::capacity(v.used), crate::panels::storage_summary::capacity(v.total)) });
+        }
         Act::StartupRemove(id) => return (Role::Button, format!("Remove {id} from startup applications")),
         _ => {}
     }
@@ -132,7 +166,7 @@ fn node(key: String, role: Role, name: String, r: Rect, focused: bool) -> Node {
 pub fn tree(state: &SettingsState, fm: &FocusManager) -> Tree {
     if crate::display_layout::pending() {
         let nodes = hits::all().into_iter().map(|h| {
-            let (role, name) = describe(&h.act);
+            let (role, name) = describe_key(&format!("{:?}", h.act), &h.act);
             let focused = (h.act == Act::DisplayKeep) == crate::display_layout::keep_focused();
             node(format!("{:?}", h.act), role, name,
                 Rect { x: h.x as f32, y: h.y as f32, w: h.w as f32, h: h.h as f32 }, focused)
@@ -162,9 +196,9 @@ pub fn tree(state: &SettingsState, fm: &FocusManager) -> Tree {
         nodes.push(n);
     }
     for h in hits::all() {
-        let (role, name) = describe(&h.act);
         let r = Rect { x: h.x as f32, y: h.y as f32, w: h.w as f32, h: h.h as f32 };
         let key = h.key();
+        let (role, name) = describe_key(&key, &h.act);
         if nodes.iter().any(|n| n.key == key) { continue; }
         let mut n = node(key.clone(), role, name, r, fm.focused_key() == Some(key.as_str()));
         n.text = startup_text(&key);
@@ -173,10 +207,18 @@ pub fn tree(state: &SettingsState, fm: &FocusManager) -> Tree {
                 n.value = Some(sankasi_a11y::ValueRange { current: p, min: 0.0, max: 100.0, step: 5.0 });
             }
         }
+        // BL9888: a dock slider moves one step at a time
+        if let Act::DockSlider { .. } = &h.act {
+            n.value = n.value.map(|v| sankasi_a11y::ValueRange { step: 25.0, ..v });
+        }
         nodes.push(n);
     }
     // BL1810: the Keyboard pane's layout chips are drawn, not registered as controls: each gets a node named in words
-    if matches!(crate::state::PANELS[state.active_panel_index()], crate::panels::Panel::Keyboard) {
+    // BL9899: the chips belong to the Keyboard pane's Input Sources sheet; they are spoken only while that
+    // sheet is the one drawn (state.keyboard_sheet_drawn), never over another pane's controls.
+    if matches!(crate::state::PANELS[state.active_panel_index()], crate::panels::Panel::Keyboard)
+        && state.keyboard_sheet_drawn() == 2
+    {
         for (x, y, w, h, code, on, name) in crate::panels::keyboard_chips_named() {
             let mut n = node(format!("layout-chip-{code}"), Role::Button, name, Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 }, false);
             n.selected = on;

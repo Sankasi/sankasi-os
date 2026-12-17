@@ -635,6 +635,14 @@ pub fn remove_fake_power() {
 // Public API
 // ---------------------------------------------------------------------------
 
+/// BL5302 (defect/26-settings-power, loop #76): whether THIS machine has a battery at all — the one answer the
+/// Power pane's every battery section asks. The charge state (UPower or sysfs) and the firmware's health report
+/// are read together: a battery whose charge state UPower never listed but whose firmware reports health still
+/// counts, and a machine that reports neither gets no battery sections rather than "Not available" rows.
+pub fn has_battery() -> bool {
+    get_battery_state().present || get_battery_health().present
+}
+
 /// Get current battery state from sysfs or fake backend.
 pub fn get_battery_state() -> BatteryState {
     let fake_result = FAKE_POWER.with(|f| {
@@ -708,7 +716,9 @@ pub struct BatteryHealth {
 }
 
 impl BatteryHealth {
-    fn absent() -> Self {
+    /// BL5302 loop #76: the health of a machine whose firmware reports no battery — the Power pane draws no health
+    /// section with it.
+    pub fn absent() -> Self {
         Self {
             present: false,
             design_capacity_uwh: 0,

@@ -248,24 +248,23 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
     let sc = |r: Rect| Rect { x: r.x * s - origin.0, y: r.y * s - origin.1, width: r.width * s as u32, height: r.height * s as u32 };
     let panel = sc(rect);
     let al = |v: f32| (v * alpha).round().clamp(0.0, 255.0) as u8;
-    if !reduced && backdrop {
-        let tint = super::SsdLook::for_state(state).shadow_tint;
-        if alpha >= 0.999 {
+    // BL9956/BL9971 (owner/no-glass-menus-and-bodies): the window menu and its submenu are a solid central material
+    // body (BL9956's `panel_material("winmenu")`, BL9971's `solid_surface` gate) — dark #2A2A2C, light #FFFFFF, drawn
+    // opaque with no frost of the frame under it and no wallpaper sampling, with the material's 1 px 8 % hairline and
+    // the e2 soft shadow of the status popovers for elevation (the row's "macOS-like soft shadows on floating surfaces").
+    {
+        let m = super::glass::panel_material("winmenu");
+        let mat = sankasi_ui::material::material(m, dark);
+        debug_assert!(!mat.is_glass(), "BL9956: the window menu is a solid material");
+        if backdrop && alpha >= 0.999 {
             // BL5091 (review 2026-12-09-1544): the menu is lighter — the e2 shadow of the status popovers, not e3
+            let tint = super::SsdLook::for_state(state).shadow_tint;
             super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, (radius * sf) as f64, 2, dark, sf as f64, tint, 1.0);
         }
-        frost_rr(pixels, w, h, panel, radius * sf, super::glass::popover_frost_blur() * s as u32, alpha);
-    }
-    // BL4867 (design, 33-window-menu): the glass popover panel again — the popover's tint over its frost — replacing BL4405's opaque
-    // fill, which read solid; Reduce transparency stays opaque.
-    let tint_alpha = if reduced { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dark).unwrap_or(1.0) };
-    fill_rr(pixels, w, h, panel, radius * sf, surface, al(tint_alpha * 255.0));
-    if reduced {
-        stroke_rr(pixels, w, h, panel, radius * sf, sf, hex(&c.outline, [90, 90, 100]), al(36.0));
-    } else {
-        // BL5591: the shared Liquid Glass edge (specular upper rim + lower inner shadow, the popover tokens) replaces BL1458's uniform 1 px
-        // edge_definition ring, so the menu wears the same edge as every glass surface.
-        super::glass::liquid_edge_rrect(pixels, w, h, (panel.x, panel.y, panel.width, panel.height), radius * sf, "popover", dark, alpha);
+        fill_rr(pixels, w, h, panel, radius * sf, mat.body, al(255.0));
+        if let Some(hair) = mat.hairline {
+            stroke_rr(pixels, w, h, panel, (radius - 0.5).max(0.0) * sf, sf, hair, al(mat.hairline_alpha));
+        }
     }
     // separators: 1 px border_subtle, 8 px in from the edges
     let subtle = role(dark, "border_subtle", "#2E3239", "#DDE0E5");
@@ -905,10 +904,12 @@ mod bl5306_tests {
             body.contains("!row.enabled") && body.contains("fill_rr"),
             "BL5306: disabled rows must apply fill_rr opacity wash for visual distinction"
         );
-        // The wash must use a semi-transparent dark overlay (alpha ~128 = 50%)
+        // The wash must be ~50% alpha: BL9204 draws the row's content at row_alpha (0.50), which is the same half
+        // (127.5) the old black overlay used.
         assert!(
-            body.contains("al(128.0)") || body.contains("al(127"),
-            "BL5306: disabled row wash must use ~50% alpha for clear but readable dimming"
+            body.contains("let row_alpha = if !row.enabled { 0.50 } else { 1.0 };")
+                && body.contains("al(row_alpha * 255.0)") && body.contains("al(128.0)") || body.contains("al(127"),
+            "BL5306: disabled rows must use ~50% alpha for clear but readable dimming"
         );
     }
 
@@ -991,25 +992,19 @@ mod bl9147_tests {
         let draw_end = src[draw_start..].find("\n/// ").or_else(|| src[draw_start..].find("\nfn "))
             .map(|i| draw_start + i).unwrap_or(src.len());
         let body = &src[draw_start..draw_end];
-        // Disabled wash must use al(128.0) = 50% opacity
-        assert!(body.contains("al(128.0)"),
-            "BL9147: disabled row wash must use al(128.0) for 50% opacity \
-             per card-glass §5.1");
+        // Disabled rows use 50% opacity: BL9204's row_alpha = 0.50 (al(row_alpha * 255.0) = 127.5), the same half as al(128.0).
+        assert!(body.contains("let row_alpha = if !row.enabled { 0.50 } else { 1.0 };")
+                && body.contains("al(row_alpha * 255.0)"),
+            "BL9147: disabled row wash must be 50% opacity per card-glass §5.1");
     }
 
-    /// BL9147 (fixes VERIFY FAIL): popover uses material.popover glass
-    /// treatment with liquid_edge_rrect for rim definition. Verifies
-    /// shipped code calls liquid_edge_rrect with "popover" material name.
+    /// BL9971 supersedes BL9147: the compositor-owned menu is a solid card,
+    /// so it must not invoke the glass edge or backdrop path.
     #[test]
-    fn bl9147_popover_uses_liquid_glass_edge() {
-        let src = include_str!("winmenu.rs");
-        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
-        let draw_end = src[draw_start..].find("\n/// ").or_else(|| src[draw_start..].find("\nfn "))
-            .map(|i| draw_start + i).unwrap_or(src.len());
-        let body = &src[draw_start..draw_end];
-        assert!(body.contains("liquid_edge_rrect") && body.contains("\"popover\""),
-            "BL9147: popover must use liquid_edge_rrect with \"popover\" material \
-             for rim α 0.10 definition per card-glass §1.1");
+    fn bl9971_popover_is_solid_without_backdrop_sampling() {
+        assert!(crate::shell::glass::solid_surface(crate::state::ShellKind::Launcher, "sankasi-window-menu"));
+        assert!(!crate::shell::glass::uses_wallpaper_backdrop(crate::state::ShellKind::Launcher, "sankasi-window-menu"));
+        assert_eq!(crate::shell::glass::surface_blur_radius(crate::state::ShellKind::Launcher, "sankasi-window-menu", 48), 0);
     }
 }
 

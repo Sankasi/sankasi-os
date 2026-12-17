@@ -38,11 +38,12 @@ pub fn width(h: f32) -> f32 {
     BOX.0 / BOX.1 * h
 }
 
-/// The box and the cone in one outline, half a corner radius inside their edge (it is filled and stroked).
+/// The box and the cone in one outline, half a corner radius inside their edge (it is filled and stroked). BL9950: the cone is as tall as
+/// the box: below 67 % the widest arc, the only part that was, is not drawn, and the speaker was 20 % shorter than its neighbours.
 fn body() -> Option<Path> {
     let mut p = PathBuilder::new();
-    p.move_to(1.0, 6.2);
-    for (x, y) in [(3.4, 6.2), (8.0, 2.6), (8.0, 13.4), (3.4, 9.8), (1.0, 9.8)] {
+    p.move_to(1.0, 5.5);
+    for (x, y) in [(3.4, 5.5), (8.0, 1.25), (8.0, 14.75), (3.4, 10.5), (1.0, 10.5)] {
         p.line_to(x, y);
     }
     p.close();

@@ -26,6 +26,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// BL5316 (loop #51): a test holds the compositor's motion speed down (a loaded session runs slower), so an open is still
+/// visibly opening well after 180 ms. Thread-local, test-only: `settings()` is unchanged for the compositor.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_MOTION_SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The settings the compositor animates under: OS Reduce Motion, battery saver and device capability fallback (MO45).
 /// Battery saver is detected via sysfs (`/sys/class/power_supply/*/status` == "Discharging" with low capacity, or
 /// `/sys/devices/system/cpu/cpufreq/policy*/scaling_governor` == "powersave"). Low-end GPU is detected when the
@@ -36,7 +43,20 @@ pub fn settings(state: &CompositorState) -> Settings {
     let low_end = detect_low_end_gpu(state);
     Settings {
         preset: sankasi_motion::Preset::Balanced,
-        speed: 1.0,
+        speed: {
+            // BL5316: a test holds the speed down (a loaded session runs slower), so an open is still visibly opening well
+            // after 180 ms; the compositor's own settings are unchanged
+            #[cfg(test)]
+            if crate::windows::motion::TEST_MOTION_SLOW.with(|f| f.get()) {
+                0.5
+            } else {
+                1.0
+            }
+            #[cfg(not(test))]
+            {
+                1.0
+            }
+        },
         os_reduce,
         battery_saver,
         low_end,
@@ -364,7 +384,8 @@ pub fn set_behaviour(state: &mut CompositorState, id: WindowId, b: Behaviour) {
 /// A motion's spring: where it is on its path (0 to 1) and how fast, as a closed form from the state it was started in.
 #[derive(Debug, Clone, Copy)]
 pub struct Drive {
-    spring: sankasi_motion::spring::Spring,
+    /// the spring on the path (BL5316: kept, so a retarget reverses on the same spring, not the interrupter's)
+    pub(super) spring: sankasi_motion::spring::Spring,
     from: sankasi_motion::spring::SpringState,
     target: f64,
     settle_s: f64,
@@ -396,6 +417,11 @@ impl Drive {
     /// How long the spring takes to settle, in milliseconds.
     pub fn settle_ms(&self) -> f64 {
         self.settle_s * 1000.0
+    }
+
+    /// The pose on screen at `now` (what the frame of that moment drew), arc included.
+    pub fn on_screen(&self, start: Instant, now: Instant) -> Pose {
+        self.pose(self.state(start, now).position)
     }
 
     /// The pose at path progress `p` (the arc included).
@@ -489,6 +515,45 @@ fn note_retarget(state: &mut CompositorState, id: WindowId, old: Option<&Motion>
     state.telemetry.retargeted(&format!("window.{}.opacity", id.0), old_v, new_v, now);
 }
 
+/// BL5316 (loop #51, review 2026-12-15-2228 41-motion-window-interrupted 2/5): the reversal of a motion `old` interrupted by
+/// `kind` at `now` - the spring state and the path the new drive runs - or None when there is nothing to reverse (not an
+/// inverse pair, the old one settled, or it ran no spring).
+///
+/// The retargeted motion walks the old one's path back, starting from the pose and the velocity on screen: the pose is the old
+/// drive's pose at `now` and the velocity its own velocity turned around.
+///
+/// An open interrupted by a close was reversed from the CLOSE's path (frame to 0.92, alpha to 0) rather than the open's (0.96,
+/// dy to frame). The two paths are not the same line: at the open's pose the close's progress read as 1 - progress p of the
+/// close's path sits at alpha 1 - 0.08p, which is 1 for every p up to 0.005 - so the retargeted close sat still at the pose it
+/// interrupted the open at, and only left when the spring was loose enough to move at all. The capture then showed the window
+/// settling before it went (the interrupted close read as settled at once when the old spring started past its target, which
+/// its crossing read as arrival), and the window vanished in one step. The reversal now runs on the path the interrupted motion
+/// was walking, which is the same line for every inverse pair, so a close cut short by an open - and the open it reverses back -
+/// go on exactly along the way they came.
+fn reversed_drive(
+    state: &CompositorState,
+    id: WindowId,
+    kind: Kind,
+    old: &Motion,
+    now: Instant,
+) -> Option<(sankasi_motion::spring::Spring, sankasi_motion::spring::SpringState, (Pose, Pose, f64))> {
+    let d = old.drive.as_ref()?;
+    let inverse = matches!(
+        (old.kind, kind),
+        (Kind::Open, Kind::Close) | (Kind::Close, Kind::Open) | (Kind::Minimize, Kind::Restore) | (Kind::Restore, Kind::Minimize)
+    );
+    if !inverse || d.done(old.start, now) {
+        return None;
+    }
+    // the old drive's own spring, walked back from the state it was in: (p, v) of the old path becomes (1 - p, -v)
+    let spring = d.spring;
+    let s = d.state(old.start, now);
+    // the old drive's endpoints: the interrupted motion's path, walked back (and the arc to the other side)
+    let path = (d.path.1, d.path.0, -d.path.2);
+    let from = sankasi_motion::spring::SpringState::new(1.0 - s.position, -s.velocity);
+    Some((spring, from, path))
+}
+
 /// BL1640 (docs/design/fluid.md sections 9, 10 and 12.3): the spring drive of a window's open, close, minimise or restore, or
 /// None when the plan is not the full spatial one (Reduce motion, Off) or the behaviour is `none`. The spring is the
 /// behaviour's token: document and utility `geometry.standard`, alert `geometry.emphasis`, minimise and restore
@@ -511,23 +576,15 @@ fn make_drive(
     }
     let spring = spring_of(state, id, kind)?;
     let (natural, to, arc) = endpoints(kind, FRect::from(frame), FRect::from(icon), FRect::from(frame));
-    let reversal = old.and_then(|o| {
-        let d = o.drive.as_ref()?;
-        // BL5316 (loop #49): (Close, Open) is an inverse pair like every other - a close
-        // interrupted by an open walks the close's path backwards - but it was missing
-        // from this list, so the retarget restarted from rest instead of reversing.
-        // start() already scales the duration for this pair; the spring now matches.
-        let inverse = matches!((o.kind, kind), (Kind::Open, Kind::Close) | (Kind::Close, Kind::Open) | (Kind::Minimize, Kind::Restore) | (Kind::Restore, Kind::Minimize));
-        if !inverse || d.done(o.start, now) {
-            return None;
-        }
-        let s = d.state(o.start, now);
-        // the same path walked backwards: the endpoints swap and so does the side of the arc
-        Some(((d.path.1, d.path.0, -d.path.2), sankasi_motion::spring::SpringState::new(1.0 - s.position, -s.velocity)))
-    });
+    // BL5316 (loop #49): an inverse pair still running reverses (a close interrupted by an open walks the close's path
+    // backwards, and loop #51: on the path it was interrupted on, from the pose and velocity on screen); a settled old one
+    // starts from the pose the interrupter was given.
+    let reversal = old.and_then(|o| reversed_drive(state, id, kind, o, now));
     let drive = match reversal {
-        Some((path, st)) => {
-            let mut d = Drive::new(spring, st, path);
+        // BL5316: on the interrupted motion's own spring and its own path walked back (the interrupter's spring would put the
+        // retarget on a different curve: an open interrupted by a close went on the quick close spring)
+        Some((reversed_spring, rev_from, rev_path)) => {
+            let mut d = Drive::new(reversed_spring, rev_from, rev_path);
             d.reversed = true;
             d
         }
@@ -811,11 +868,11 @@ pub fn snapshot(ws: &WindowState, scale: u32, look: &crate::shell::SsdLook) -> S
     snapshot_opacity(ws, scale, look, 1.0)
 }
 
-/// BL9807: where `snapshot_opacity(ws, scale, ..)` puts the client's pixels (snapshot pixels), and the rows of that place a GPU
-/// copy of the client's buffer may replace: those between the rounded corners, which the snapshot cuts. Only when the
+/// BL9807: where `snapshot_opacity(ws, scale, ..)` puts the client's pixels (snapshot pixels), and the parts of that place a GPU
+/// copy of the client's buffer may replace: all but the rounded corners, which the snapshot cuts. Only when the
 /// snapshot copies the buffer one to one (a buffer at the snapshot's scale filling the geometry, no destination size);
 /// None otherwise.
-pub fn snapshot_client_place(ws: &WindowState, scale: u32) -> Option<(crate::state::Rect, crate::state::Rect)> {
+pub fn snapshot_client_place(ws: &WindowState, scale: u32) -> Option<(crate::state::Rect, Vec<crate::state::Rect>)> {
     let s = scale.max(1);
     let cb = ws.client_pixels.as_ref()?;
     let (gw, gh) = (ws.geometry.width, ws.geometry.height);
@@ -837,8 +894,14 @@ pub fn snapshot_client_place(ws: &WindowState, scale: u32) -> Option<(crate::sta
     if top + bottom >= place.height {
         return None;
     }
-    let rows = crate::state::Rect { x: place.x, y: place.y + top as i32, width: place.width, height: place.height - top - bottom };
-    Some((place, rows))
+    // the rows between the corners, then the rows with corners, without these
+    let mut parts = vec![crate::state::Rect { x: place.x, y: place.y + top as i32, width: place.width, height: place.height - top - bottom }];
+    for (r, y) in [(top, place.y), (bottom, place.y + (place.height - bottom) as i32)] {
+        if r > 0 && 2 * r < place.width {
+            parts.push(crate::state::Rect { x: place.x + r as i32, y, width: place.width - 2 * r, height: r });
+        }
+    }
+    Some((place, parts))
 }
 
 pub fn snapshot_opacity(ws: &WindowState, scale: u32, look: &crate::shell::SsdLook, opacity: f64) -> Snapshot {
@@ -2583,7 +2646,9 @@ thread_local! {
 /// BL9531: bounding rects of all active ghosts, in physical pixels at scale `s`.
 /// Used by compose_cached to damage the regions ghosts occupied when they disappear.
 pub fn ghost_rects(state: &CompositorState, s: u32) -> Vec<Rect> {
-    let now = Instant::now();
+    // BL5316 (loop #61): the module's own clock, so a frame composed under a held clock is the frame of that instant
+    // (`now()` is `Instant::now()` unless a test holds it - the shipped frame is unchanged).
+    let now = now();
     let icon = dock_target(state);
     state.motion.ghosts.iter().filter_map(|m| {
         let v = sample(m, now, m.snap.frame, icon);
@@ -2609,7 +2674,10 @@ pub fn draw_windows(
     s: u32,
     with_clients: bool,
 ) {
-    let now = Instant::now();
+    // BL5316 (loop #61): the clock the motions are sampled against (`now`), not a fresh `Instant::now()`: a frame drawn
+    // under a held clock is the frame of that instant, which is what makes a composed frame of a transition testable.
+    // Unheld - every shipped frame - `now()` IS `Instant::now()`, so the compositor draws exactly what it drew before.
+    let now = now();
     let icon = dock_target(state);
     // BL4411: the windows' title bar is part of the acrylic pane, not a frosted pane of its own
     let look = crate::window_acrylic::window_look(crate::shell::SsdLook::for_state(state));
@@ -6053,8 +6121,26 @@ mod bl5316_tests {
     //! during an Open→Close reversal — not just endpoint states.
 
     use super::*;
+    use crate::state::ClientBufferPixels;
     use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
     use std::time::Duration;
+
+    /// BL5316 (loop #51): holds the compositor's motion speed down while it is alive, as a loaded session's is. It switches
+    /// the speed for this thread only (a guard of its own, so tests on one thread do not move another's open mid-flight).
+    pub(crate) struct SlowMotion {
+        prev: bool,
+    }
+    impl SlowMotion {
+        pub(crate) fn arm() -> SlowMotion {
+            let prev = TEST_MOTION_SLOW.with(|f| f.replace(true));
+            SlowMotion { prev }
+        }
+    }
+    impl Drop for SlowMotion {
+        fn drop(&mut self) {
+            TEST_MOTION_SLOW.with(|f| f.set(self.prev));
+        }
+    }
 
     /// Helper: create a minimal CompositorState with animations enabled.
     fn test_state() -> CompositorState {
@@ -6344,6 +6430,340 @@ mod bl5316_tests {
             "BL5316: interrupted close frame must produce visibly distinct pixels \
              from fully-open frame in shadow/edge region: {differing_pixels}/{sampled} \
              pixels differed (total_delta={total_delta})");
+    }
+    // ---- BL5316 (loop #51, review 2026-12-15-2228 41-motion-window-interrupted 2/5) ---------------------------------------
+
+    /// The frame a window of `id` is opened into (a Files-like document window: geometry plus the compositor's title bar).
+    const OPENED_FRAME: Rect = Rect { x: 400, y: 200, width: 400, height: 300 };
+
+    /// A state the compositor's: reduce motion off; a window with a patterned client buffer (so its pixels can be told apart from
+    /// the desktop's in a composed frame) and its open running.
+    fn interrupted_close_state(id: WindowId) -> CompositorState {
+        let mut st = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (1280, 720),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        st.display_modes.reduced_motion = false;
+        st.active_theme.motion.reduce_motion = false;
+        crate::windows::add_window(&mut st, id, "Files".into(), OPENED_FRAME, "org.test.files".into());
+        let sc = st.output.buffer_scale();
+        let (w, h) = ((OPENED_FRAME.width * sc) as usize, (OPENED_FRAME.height * sc) as usize);
+        let pixels: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                [((x * 7 + y) % 251) as u8, ((x + y * 3) % 251) as u8, 200u8, 255u8]
+            })
+            .collect();
+        st.windows.get_mut(&id).unwrap().client_pixels =
+            Some(ClientBufferPixels { width: w as u32, height: h as u32, scale: sc, pixels });
+        st
+    }
+
+    /// BL5316 (loop #61, review 2026-12-16-1741 screen 41 "the frame cannot establish whether an interruption continued
+    /// smoothly or restarted"): the interruption on the frame the compositor actually draws. The tour grabs a still of the
+    /// session's close (input/mod.rs CloseFocused -> main.rs's pending_close_windows pass: `window_closed` then the window
+    /// leaves `state.windows`), so this runs exactly that pass and composes the frames after it, on the shipped draw path
+    /// (compose_physical -> draw_windows -> the ghost). The clock is the module's own (`now`), so every composed frame is
+    /// the frame of one instant.
+    #[test]
+    fn bl5316_the_close_that_interrupts_an_open_is_drawn_from_the_pose_the_open_had() {
+        let id = WindowId(5316_103);
+        let mut st = interrupted_close_state(id);
+        let _clock = freeze_clock();
+        start(&mut st, id, Kind::Open);
+        tick_at(&mut st, now());
+        // the open is cut short 180 ms in, still opening
+        _clock.advance(Duration::from_millis(180));
+        tick_at(&mut st, now());
+        let open = st.motion.active.get(&id).cloned().expect("the open is running when it is cut short");
+        let v_open = sample(&open, now(), frame_of(&st.windows[&id]), dock_target(&st));
+        assert!(!v_open.done && v_open.opacity > 0.05 && v_open.opacity < 1.0,
+            "the open was still opening when it was cut short (alpha {:.3})", v_open.opacity);
+        let at_interrupt = compose_luma(&st);
+        let band_interrupt = shadow_band(&st);
+
+        // the session's close: the frame loop's pass, verbatim (main.rs pending_close_windows)
+        let ws = st.windows.get(&id).cloned().unwrap();
+        window_closed(&mut st, &ws);
+        st.windows.remove(&id);
+        assert_eq!(st.motion.ghosts.len(), 1, "the close leaves one closing ghost");
+        let ghost = st.motion.ghosts[0].clone();
+        assert!(ghost.drive.as_ref().map(|d| d.reversed) == Some(true), "(Open, Close) reverses");
+
+        // the ghost's first frame is the pose the open had on screen: geometry, opacity and shadow, none of it restarted
+        let v_first = sample(&ghost, now(), ghost.snap.frame, dock_target(&st));
+        assert!((v_first.opacity - v_open.opacity).abs() < 1e-6,
+            "the closing ghost starts at the opacity on screen ({:.3}), not at the open's {:.3} or at one",
+            v_first.opacity, v_open.opacity);
+        assert!((v_first.outline.w - v_open.outline.w).abs() < 1e-6 && (v_first.outline.h - v_open.outline.h).abs() < 1e-6,
+            "and at the geometry on screen ({:.1}x{:.1}), not at the frame ({:.1}x{:.1})",
+            v_first.outline.w, v_first.outline.h, OPENED_FRAME.width as f64, OPENED_FRAME.height as f64);
+        assert!((v_first.shadow - v_open.shadow).abs() < 1e-6, "the shadow carries on from the open's ({:.3})", v_first.shadow);
+
+        // every composed frame of the reversal differs from the last (it goes on, it does not sit still and cut), and the
+        // window is still on screen part way through it - the pixels a still capture can show
+        let luma = |ms: f64| { _clock.advance(Duration::from_secs_f64(ms / 1000.0)); compose_luma(&st) };
+        let desktop = { let mut bare = interrupted_close_state(WindowId(5316_104)); bare.windows.clear(); compose_luma(&bare) };
+        let band_now = shadow_band(&st);
+        let f0 = luma(0.0);
+        let (f16, f50, f120, f200) = (luma(16.0), luma(34.0), luma(70.0), luma(80.0));
+        for (what, a, b) in [("0->16 ms", f0, f16), ("16->50 ms", f16, f50), ("50->120 ms", f50, f120), ("120->200 ms", f120, f200)] {
+            assert!(a > b, "the window keeps going: the {what} frame dimmed ({a} -> {b})");
+            assert!(a - b > desktop / 200, "and by a visible step, not noise: {what} lost {} of the desktop's {desktop}", a - b);
+        }
+        assert!(f50 > desktop + (at_interrupt - desktop) / 4,
+            "part way through the reversal the window is still plainly on screen ({f50} against {at_interrupt} at the cut and {desktop} with none)");
+
+        // the shadow band just outside the window goes with it: the reversal is drawn, not faded in place
+        assert!(shadow_band(&st) < band_interrupt, "the shadow region dims through the reversal ({band_now} of {band_interrupt})");
+
+        // and it lands: once the reversal is over the frame is the desktop the window was never on
+        _clock.advance(Duration::from_millis(600));
+        tick_at(&mut st, now());
+        assert_eq!(compose_luma(&st), desktop, "after the reversal the window is gone and the desktop is bare again");
+    }
+
+    /// The luma of a composed frame over the window's rect plus a 32 px band of desktop around it (the window and its
+    /// shadow): what a still capture of the moment shows, bright while the window is on it and dark once it is gone.
+    fn compose_luma(st: &CompositorState) -> u64 {
+        let f = crate::shell::compose_physical(st, 1, false).expect("a composed frame");
+        let pw = st.output.physical_size.0 as usize;
+        let x0 = (OPENED_FRAME.x - 32).max(0) as usize;
+        let x1 = (OPENED_FRAME.x + OPENED_FRAME.width as i32 + 32) as usize;
+        let y0 = (OPENED_FRAME.y - 32).max(0) as usize;
+        let y1 = (OPENED_FRAME.y + OPENED_FRAME.height as i32 + 32) as usize;
+        let mut sum = 0u64;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = y * pw + x;
+                sum += f[i * 4] as u64 + f[i * 4 + 1] as u64 + f[i * 4 + 2] as u64;
+            }
+        }
+        sum
+    }
+
+    /// The luma of a 24 px strip of desktop along the window's left and right edges - just outside the window rect, where
+    /// its shadow lies. It goes down with the window's shadow, so it tells a shadow that fades from one that snaps.
+    fn shadow_band(st: &CompositorState) -> u64 {
+        let f = crate::shell::compose_physical(st, 1, false).expect("a composed frame");
+        let pw = st.output.physical_size.0 as usize;
+        let xs = [(OPENED_FRAME.x - 24) as usize, (OPENED_FRAME.x + OPENED_FRAME.width as i32) as usize];
+        let mut sum = 0u64;
+        for y in OPENED_FRAME.y as usize..(OPENED_FRAME.y + OPENED_FRAME.height as i32) as usize {
+            for &x in &xs {
+                let i = y * pw + x;
+                sum += f[i * 4] as u64 + f[i * 4 + 1] as u64 + f[i * 4 + 2] as u64;
+            }
+        }
+        sum
+    }
+
+    /// The luma sum of a composed frame over the window, its shadow and a margin of desktop: bright while the window is on
+    /// screen, dark once it is gone.
+    fn on_screen_luma(st: &CompositorState) -> u64 {
+        let f = crate::shell::compose_physical(st, 1, false).expect("a composed frame");
+        let pw = st.output.physical_size.0 as usize;
+        let mut sum = 0u64;
+        for y in 140..560usize {
+            for x in 340..860usize {
+                let i = y * pw + x;
+                sum += (f[i * 4] as u64) + (f[i * 4 + 1] as u64) + (f[i * 4 + 2] as u64);
+            }
+        }
+        sum
+    }
+
+    /// A window `ms` into its open, part way up (smaller than its frame and translucent), as the shipped `start()` left it.
+    fn mid_open(id: WindowId, ms: f64) -> (CompositorState, Pose) {
+        // the compositor's motion speed is held down, as a loaded session's is, for the state and the motion alike; the
+        // guard's state is checked here so a build that never arms it fails here, not in a number below
+        let _slow = SlowMotion::arm();
+        assert!(TEST_MOTION_SLOW.with(|f| f.get()), "the test must run with the compositor's motion held down");
+        let mut st = interrupted_close_state(id);
+        let _clock = freeze_clock();
+        let t0 = now();
+        start(&mut st, id, Kind::Open);
+        let t = t0 + Duration::from_secs_f64(ms / 1000.0);
+        tick_at(&mut st, t);
+        let v = sample(&st.motion.active[&id], t, frame_of(&st.windows[&id]), dock_target(&st));
+        assert!(!v.done && v.opacity > 0.05 && v.opacity < 1.0 && v.outline.w < OPENED_FRAME.width as f64,
+            "the open at {ms} ms must be part way (alpha {:.3}, w {:.1})", v.opacity, v.outline.w);
+        let pose = Pose::new(v.outline.x, v.outline.y, v.outline.w, v.outline.h, v.opacity);
+        (st, pose)
+    }
+
+    /// The pose of a reversal's path at its progress `p`.
+    fn path_at(path: &(Pose, Pose, f64), p: f64) -> Pose {
+        Pose::lerp(path.0, path.1, p)
+    }
+
+    /// BL5316 (loop #51): a close that interrupts an open reverses the OPEN's spring on the OPEN's path - the pose and the
+    /// velocity the open had, turned around - not the close's own path, whose progress sits at alpha 1 for the open's whole
+    /// pose. Before the fix the retargeted close held the pose it interrupted at (the close's progress was 1 there) and then
+    /// left on the close's spring alone.
+    #[test]
+    fn bl5316_close_interrupting_an_open_reverses_the_open_spring_on_its_path() {
+        let id = WindowId(5316_101);
+        // the compositor's motion held down (the test thread's own switch), as a loaded session's is: an open is still
+        // visibly opening well after 180 ms
+        let _slow = SlowMotion::arm();
+        let mut st = interrupted_close_state(id);
+        let _clock = freeze_clock();
+        let t0 = now();
+        start(&mut st, id, Kind::Open);
+        // the frame loop's close pass comes a frame later
+        let t_open = t0 + Duration::from_millis(181);
+        let open = st.motion.active[&id].clone();
+        let open_drive = open.drive.as_ref().unwrap();
+        let on_screen = open_drive.on_screen(open.start, t_open);
+        let s_open = open_drive.state(open.start, t_open);
+        let pose = Pose::new(on_screen.x, on_screen.y, on_screen.w, on_screen.h, on_screen.alpha);
+        assert!(!open_drive.done(open.start, t_open) && s_open.position > 0.5, "the open was part way up at 181 ms (p {:.3})", s_open.position);
+
+        // the reversal the shipped retarget builds (make_drive -> reversed_drive)
+        let mut plan = motion_plan("window.close", &settings(&st));
+        let drive = make_drive(&st, id, Kind::Close, &mut plan, Some(&open), Some(pose), frame_of(&st.windows[&id]), dock_target(&st), t_open)
+            .expect("an open interrupted by a close reverses");
+        assert!(drive.reversed, "(Open, Close) is an inverse pair: the close reverses the open");
+        let (spring, from, path) = (drive.spring, drive.from, drive.path);
+        assert_eq!(spring, open_drive.spring, "the reversal runs on the interrupted open's spring");
+        assert_eq!(path, (open_drive.path.1, open_drive.path.0, -open_drive.path.2), "the reversal walks the interrupted open's path back");
+        let settle_ms = spring.settling_time_from(from, 1.0, sankasi_motion::spring::SETTLE_BAND).max(0.0) * 1000.0;
+        assert!(settle_ms > 30.0, "the reversal runs on for its settle time ({settle_ms:.1} ms), it is not over at once");
+
+        // it starts at the pose on screen: the pose does not jump
+        let p0 = path_at(&path, from.position);
+        for (what, a, b) in [
+            ("x", pose.x, p0.x),
+            ("y", pose.y, p0.y),
+            ("w", pose.w, p0.w),
+            ("h", pose.h, p0.h),
+            ("alpha", pose.alpha, p0.alpha),
+        ] {
+            assert!((a - b).abs() < 1e-6, "the reversal starts at the pose on screen: {what} jumped from {a} to {b}");
+        }
+        assert!((p0.alpha - on_screen.alpha).abs() < 1e-6, "the pose on screen ({on_screen:?}) is the interrupted open's at 181 ms ({p0:?})");
+
+        // the velocity on screen, turned around: the open was moving up and in, the reversal goes on that way
+        assert!(s_open.velocity > 0.5 && from.velocity < -0.5, "the open's progress was rising ({:.2}/s), the reversal starts falling ({:.2}/s)", s_open.velocity, from.velocity);
+        let dt = Duration::from_millis(16);
+        let p1 = path_at(&path, spring.state_at(from, 1.0, dt.as_secs_f64()).position);
+        let rate_open = (on_screen.alpha - open_drive.on_screen(open.start, t_open - dt).alpha) / dt.as_secs_f64();
+        let rate_close = (p1.alpha - p0.alpha) / dt.as_secs_f64();
+        assert!(p1.alpha < p0.alpha && p1.w < p0.w, "one frame into the reversal the window kept going down and in: alpha {:.3} -> {:.3}, w {:.1} -> {:.1}", p0.alpha, p1.alpha, p0.w, p1.w);
+        assert!(rate_open > 1.0 && rate_close < 0.0 && rate_close > -rate_open, "the reversal carries the open's velocity, not a new fall from rest: opacity rate {:.1}/s was, {:.1}/s now", rate_open, rate_close);
+    }
+
+
+
+    /// The interrupted close of `st` at `t_close` (an open `ms` into its open, cut short there), as the frame loop's close pass
+    /// (main.rs) builds it: `window_closed()` takes the pose on screen, `make_drive` reverses it on the interrupted open's
+    /// spring and path, and the snapshot of the moment becomes the ghost.
+    fn interrupted_close_ghost(st: &mut CompositorState, id: WindowId, t_close: Instant) -> (Motion, Pose) {
+        let ws = st.windows.get(&id).unwrap().clone();
+        let open = st.motion.active.get(&id).cloned().expect("the open is still running");
+        let on_screen = open.drive.as_ref().unwrap().on_screen(open.start, t_close);
+        let pose = Pose::new(on_screen.x, on_screen.y, on_screen.w, on_screen.h, on_screen.alpha);
+        let base = crate::window_opacity::for_state_window(st, &ws);
+        let mut plan = motion_plan("window.close", &settings(st));
+        let mut drive = make_drive(st, id, Kind::Close, &mut plan, Some(&open), Some(pose), frame_of(&ws), dock_target(st), t_close);
+        let snap = Arc::new(snapshot_opacity(&ws, st.output.buffer_scale(), &crate::shell::SsdLook::for_state(st), base * pose.alpha));
+        let mut ghost = Motion {
+            kind: Kind::Close,
+            start: t_close,
+            reduced: plan.mode != sankasi_motion::Mode::Full,
+            snap,
+            plan,
+            from: Some(pose),
+            drive: drive.take(),
+            completion: None,
+        };
+        (ghost, pose)
+    }
+
+    /// BL5316 (loop #51, review 2026-12-15-2228 41-motion-window-interrupted 2/5): a close that interrupts an open is a
+    /// reversal, not a cut. The capture showed a settled window: the interrupted close judged itself settled at once and the
+    /// window vanished in one frame. The interrupted close (built by the frame loop's own close path through `make_drive`) now
+    /// runs on the OPEN's spring on the OPEN's path, from the pose and the velocity on screen: it starts where the open had
+    /// left it (no jump), goes on down and in from the open's own speed (it does not sit still), and is on screen for its
+    /// settle time - every 16 ms frame of the reversal differs, and a frame 120 ms in still shows the window part way out.
+    /// Before the fix the retarget went on the CLOSE's path, whose progress sits at alpha 1 for the open's whole pose, so the
+    /// close sat still and then left on the close's spring alone (and a spring that started past its target read as arrival:
+    /// settled at once).
+    #[test]
+    fn bl5316_an_interrupted_close_reverses_the_open_and_stays_on_screen_for_its_reversal() {
+        let id = WindowId(5316_102);
+        // the compositor's motion held down (the test thread's own switch), as a loaded session's is: an open is still
+        // visibly opening well after 180 ms
+        let _slow = SlowMotion::arm();
+        let mut st = interrupted_close_state(id);
+        let _clock = freeze_clock();
+        let t0 = now();
+        start(&mut st, id, Kind::Open);
+        // a frame later the close pass comes: the window is cut short 65 % into its open, still well on its way up
+        let t_close = t0 + Duration::from_millis(185);
+        let (ghost, pose) = interrupted_close_ghost(&mut st, id, t_close);
+        let drive = ghost.drive.as_ref().expect("the interrupted close runs on a spring");
+        assert!(drive.reversed, "(Open, Close) is an inverse pair: the close reverses the open");
+        let open = st.motion.active[&id].clone();
+        let open_spring = open.drive.as_ref().unwrap().spring;
+        let open_settle = open_spring.settling_time_from(open.drive.as_ref().unwrap().from, 1.0, sankasi_motion::spring::SETTLE_BAND).max(0.0) * 1000.0;
+        assert_eq!(drive.spring, open_spring, "the interrupted close runs on the interrupted open's spring");
+        assert_eq!(drive.path, (open.drive.as_ref().unwrap().path.1, open.drive.as_ref().unwrap().path.0, -open.drive.as_ref().unwrap().path.2), "it walks the interrupted open's path back");
+        // out of a part-way open the reversal runs on for a good while: a third of the open's settle at least, and never over
+        // at once (a settled window leaves at once, as the capture showed)
+        let open_settle = open_spring.settling_time() * 1000.0;
+        assert!(
+            drive.settle_ms() > open_settle / 3.0,
+            "the interrupted close runs on for {:.0} ms of the open's {:.0} ms settle: not over at once",
+            drive.settle_ms(), open_settle
+        );
+
+        // it starts at the pose on screen: the open's pose when it was cut short, smaller than its frame and still
+        // translucent, with no jump (the ghost's own clock starts at that instant)
+        let p0 = drive.pose(drive.state(ghost.start, t_close).position);
+        assert!(
+            p0.w < OPENED_FRAME.width as f64 && p0.w > OPENED_FRAME.width as f64 * 0.95 && p0.alpha > 0.01 && p0.alpha < 1.0,
+            "the ghost starts part way up ({p0:?}), between the open's frame and where it was at 180 ms ({pose:?})"
+        );
+        assert!(
+            (p0.alpha - pose.alpha).abs() < 1e-6 && (p0.w - pose.w).abs() < 1e-6 && (p0.y - pose.y).abs() < 1e-6,
+            "the ghost starts at the pose the open had on screen ({pose:?}), it does not jump"
+        );
+        let v_open = sample(&open, t_close, frame_of(&st.windows[&id]), dock_target(&st));
+        assert!(!v_open.done && (v_open.opacity - p0.alpha).abs() < 1e-6, "the open was still running when it was cut short (alpha {:.3})", p0.alpha);
+
+        // the reversal goes on from the open's speed: the open's progress was rising, so the window keeps going down and in
+        let s_open = open.drive.as_ref().unwrap().state(open.start, t_close);
+        let dt = Duration::from_millis(16);
+        let p1 = drive.pose(drive.state(ghost.start, t_close + dt).position);
+        let rate_open = (v_open.opacity - sample(&open, t_close - dt, frame_of(&st.windows[&id]), dock_target(&st)).opacity) / dt.as_secs_f64();
+        let rate_close = (p1.alpha - p0.alpha) / dt.as_secs_f64();
+        assert!(
+            rate_open > 1.0 && rate_close < 0.0 && rate_close > -rate_open && p1.w < p0.w,
+            "one frame into the reversal the window kept going down and in, not a new fall from rest: {:.1}/s was, {:.1}/s now, w {:.1} -> {:.1}",
+            rate_open, rate_close, p0.w, p1.w
+        );
+
+        // a visibly reversed, partial state on screen for the whole reversal: each 16 ms frame differs, and 120 ms in the window
+        // is still part way out - before the fix this frame was the end (the interrupted close was settled at once)
+        let at = |ms: f64| sample(&ghost, ghost.start + Duration::from_secs_f64(ms / 1000.0), ghost.snap.frame, dock_target(&st));
+        let (va, vb, vc) = (at(40.0), at(56.0), at(120.0));
+        assert!(vc.opacity > 0.02 && vc.opacity < p0.alpha, "at 120 ms the window is still on screen, part way out (alpha {:.3} of {:.3})", vc.opacity, p0.alpha);
+        assert!(vc.outline.w < p0.w, "and still shrinking ({:.1} of {:.1})", vc.outline.w, p0.w);
+        let frames = (40..120).step_by(4).map(|ms| at(ms as f64).opacity).collect::<Vec<_>>();
+        for w in frames.windows(2) {
+            assert!((w[0] - w[1]).abs() > 1e-3, "every frame of the reversal differs: {:.4} then {:.4}", w[0], w[1]);
+        }
+        assert!((va.opacity - vc.opacity).abs() > 0.05, "the reversal is visible: alpha {:.3} at 40 ms, {:.3} at 120 ms", va.opacity, vc.opacity);
+
+        // once the reversal settles the ghost is over: its sample is done and at no opacity
+        let done = at(drive.settle_ms() + 20.0);
+        assert!(done.done && done.opacity <= 0.003, "after the reversal ({:.0} ms) the window is gone (opacity {:.3})", drive.settle_ms(), done.opacity);
     }
 }
 

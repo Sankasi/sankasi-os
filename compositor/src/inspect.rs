@@ -222,6 +222,21 @@ fn rect(r: &crate::state::Rect) -> Value {
     json!({"x": r.x, "y": r.y, "w": r.width, "h": r.height})
 }
 
+/// BL5321: a window's title bar as the inspect report gives it: the rect a press must land in for the
+/// compositor (or the client) to begin a drag, and `unified` — whether the client draws that row inside its
+/// own geometry. `above` is the height of the strip the compositor draws over the window: 0 for a unified row
+/// (the row is inside `bounds`, and a point above `bounds` is not the title bar) and for a chromeless window.
+pub fn titlebar_json(ws: &crate::state::WindowState) -> Value {
+    let tb = crate::ssd::titlebar_rect(ws);
+    let unified = crate::ssd::unified(ws);
+    json!({
+        "rect": rect(&tb),
+        "unified": unified,
+        "above": if unified || !ws.chrome || ws.fullscreen { 0 } else { tb.height },
+        "centre": [tb.x + (tb.width as i32 / 2), tb.y + (tb.height as i32 / 2)],
+    })
+}
+
 /// A popup's output bounds: each popup's position is relative to its immediate parent's window geometry. A parent
 /// loop stops where it would, like main_of; a missing ancestor leaves the accumulated popup-relative bounds.
 fn popup_bounds(state: &CompositorState, s: &Surfaces, id: WindowId) -> crate::state::Rect {
@@ -419,6 +434,12 @@ pub fn report(state: &CompositorState, s: &Surfaces, b: Bounds, last: &mut Optio
                 "main": main.0,
                 "focused": state.focused_window == Some(*id),
                 "chrome": ws.chrome,
+                // BL5321: the title bar a press must land in to drag the window, and the snap preview the
+                // drag has lit so far. A capture script that guesses "28 px above the window" presses the
+                // wallpaper for a window that draws its own row inside its geometry (Files, Terminal, Settings,
+                // Store): no drag, no preview, and the capture scores the row as a missing feature.
+                "titlebar": titlebar_json(ws),
+                "snap_preview": ws.snap_preview.map(|p| format!("{:?}", p)),
                 "portal_sheet": state.portal_sheets.get(id).map(|sheet| json!({"parent":sheet.parent.0,"modal":sheet.modal})),
                 "input_blocked": crate::portal_sheets::blocked(state,*id),
                 "minimized": ws.minimized,

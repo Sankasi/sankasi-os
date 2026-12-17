@@ -14,7 +14,7 @@ const NM: &str = "org.freedesktop.NetworkManager";
 const ROOT: &str = "/org/freedesktop/NetworkManager";
 type Settings = HashMap<String, HashMap<String, OwnedValue>>;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub status: NetworkStatus,
     pub networks: Vec<WifiNetwork>,
@@ -335,8 +335,29 @@ struct Ap {
     path: OwnedObjectPath,
     device: OwnedObjectPath,
     network: WifiNetwork,
-    security: u32,
+    /// BL9883: the AP's key-management word (RsnFlags | WpaFlags).
+    key_mgmt: u32,
+    /// BL9883: the AP's Flags word (bit 1 = privacy).
+    flags: u32,
 }
+/// BL9883: the Wi-Fi facts (security bits per SSID, band, device types) of the last read, so the pane and the join
+/// dialog read one consistent view. The worker writes it; `super::wifi_data` decides what the pane shows.
+thread_local! { static CACHE: RefCell<Option<super::wifi_data::WifiInfo>> = const { RefCell::new(None) }; }
+
+/// BL9883: the Wi-Fi facts of the last read.
+pub fn wifi_info() -> super::wifi_data::WifiInfo {
+    CACHE.with(|c| c.borrow().clone()).unwrap_or_default()
+}
+
+/// BL9883: the band a channel frequency (MHz) belongs to.
+pub fn band_name(freq_mhz: u32) -> &'static str {
+    match freq_mhz {
+        0..2500 => "2.4 GHz",
+        2500..=5925 => "5 GHz",
+        _ => "6 GHz",
+    }
+}
+
 impl Backend {
     async fn devices(&self) -> zbus::Result<Vec<OwnedObjectPath>> {
         proxy(&self.connection, ROOT, NM)
@@ -411,18 +432,20 @@ impl Backend {
                 }
                 let signal = p.get_property::<u8>("Strength").await?.min(100);
                 let flags = p.get_property::<u32>("Flags").await?;
-                let security = p.get_property::<u32>("RsnFlags").await?
+                let key_mgmt = p.get_property::<u32>("RsnFlags").await?
                     | p.get_property::<u32>("WpaFlags").await?;
                 aps.push(Ap {
                     network: WifiNetwork {
                         ssid,
                         signal_strength: signal,
-                        secured: flags & 1 != 0 || security != 0,
+                        secured: flags & 1 != 0 || key_mgmt != 0,
                         connected: connected && active == path,
+                        key_mgmt,
                     },
                     device: device.clone(),
                     path,
-                    security,
+                    key_mgmt,
+                    flags,
                 });
             }
         }
@@ -482,12 +505,42 @@ impl Backend {
         if !snapshot.adapter {
             snapshot.status.wifi_enabled = false;
         }
-        for ap in self.access_points().await? {
+        // BL9883: the Wi-Fi pane's own facts — the devices' types (tethering), the access points' security bits, the
+        // connected network's band — read here on the worker, never during painting.
+        let mut key_mgmt = HashMap::new();
+        let mut devices = Vec::new();
+        for device in self.devices().await? {
+            let p = proxy(&self.connection, device.as_str(), "org.freedesktop.NetworkManager.Device").await?;
+            if let Ok(kind) = p.get_property::<u32>("DeviceType").await {
+                devices.push(kind);
+            }
+        }
+        let aps = self.access_points().await?;
+        let mut band = None;
+        for ap in aps.iter() {
+            // The strongest signal of an SSID decides how its protection is read.
+            key_mgmt
+                .entry(ap.network.ssid.clone())
+                .and_modify(|b: &mut u32| *b = (*b).max(ap.key_mgmt))
+                .or_insert(ap.key_mgmt);
+            if ap.network.connected && band.is_none() {
+                if let Ok(freq) = proxy(
+                    &self.connection,
+                    ap.path.as_str(),
+                    "org.freedesktop.NetworkManager.AccessPoint",
+                )
+                .await?
+                .get_property::<u32>("Frequency")
+                .await
+                {
+                    band = Some(band_name(freq));
+                }
+            }
             if ap.network.connected {
                 snapshot.status.connected_ssid = Some(ap.network.ssid.clone());
             }
             // KEY_MGMT_802_1X of NetworkManager's RSN and WPA flags
-            if ap.security & 0x200 != 0 && !snapshot.enterprise.contains(&ap.network.ssid) {
+            if ap.key_mgmt & 0x200 != 0 && !snapshot.enterprise.contains(&ap.network.ssid) {
                 snapshot.enterprise.push(ap.network.ssid.clone());
             }
             if let Some(old) = snapshot
@@ -496,8 +549,11 @@ impl Backend {
                 .find(|n| n.ssid == ap.network.ssid && n.secured == ap.network.secured)
             {
                 old.connected |= ap.network.connected;
+                old.key_mgmt = old.key_mgmt.max(ap.key_mgmt);
             } else {
-                snapshot.networks.push(ap.network);
+                let mut network = ap.network.clone();
+                network.key_mgmt = ap.key_mgmt;
+                snapshot.networks.push(network);
             }
         }
         snapshot.saved = self
@@ -508,8 +564,16 @@ impl Backend {
             .collect();
         snapshot.saved.sort();
         snapshot.saved.dedup();
+        let info = super::wifi_data::WifiInfo {
+            snap: snapshot.clone(),
+            key_mgmt,
+            band,
+            devices,
+        };
+        CACHE.with(|c| *c.borrow_mut() = Some(info));
         Ok(snapshot)
     }
+
     async fn disconnect_devices(&self) -> zbus::Result<()> {
         for device in self.devices().await? {
             let d = proxy(
@@ -621,7 +685,7 @@ impl Backend {
                             .or_default();
                         // Default to wpa-psk for any secured network; prefer sae only
                         // when the AP explicitly advertises it (0x400) without wpa-psk.
-                        let key_mgmt = if ap.security & 0x400 != 0 && ap.security & 0x100 == 0 {
+                        let key_mgmt = if ap.network.key_mgmt & 0x400 != 0 && ap.network.key_mgmt & 0x100 == 0 {
                             "sae"
                         } else {
                             "wpa-psk"
@@ -672,7 +736,7 @@ impl Backend {
                         // without wpa-psk (0x100). Previously, networks whose RSN/WPA
                         // flags did not include either bit were rejected even though
                         // they were WPA2/WPA3, producing no profile at all.
-                        let key_mgmt = if ap.security & 0x400 != 0 && ap.security & 0x100 == 0 {
+                        let key_mgmt = if ap.network.key_mgmt & 0x400 != 0 && ap.network.key_mgmt & 0x100 == 0 {
                             "sae"
                         } else {
                             "wpa-psk"

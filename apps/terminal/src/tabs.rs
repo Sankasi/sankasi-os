@@ -213,7 +213,8 @@ fn send_paste_bytes(state: &TerminalState, pty: Option<&PtySession>, text: &str)
 impl Tab {
     /// Create a new tab with default dimensions from config.
     pub fn new(config: &TermConfig) -> Self {
-        let cols = (config.width / 8).max(40) as usize;
+        // BL9984: reserve the one-cell content inset; the default frame is exactly 80 columns.
+        let cols = (config.width.saturating_sub(8) / 8).max(40) as usize;
         let rows = (crate::tabs::grid_height(config.height) / 18).max(10) as usize; // minus tab bar
         let mut state = TerminalState::new(cols, rows, config.scrollback_lines);
         // BL626: apply configurable paste confirmation threshold from terminal.json.
@@ -574,6 +575,14 @@ impl Tab {
         self.title.clone()
     }
 
+    /// BL9984: the single-session macOS title includes the working directory,
+    /// shell and live grid dimensions instead of the duplicated app name.
+    pub fn macos_title(&self) -> String {
+        let cwd = if !self.state.current_cwd.is_empty() { &self.state.current_cwd } else { &self.cwd };
+        let cwd = if cwd.is_empty() { "~" } else { cwd.as_str() };
+        format!("{cwd} — {} — {}×{}", self.title, self.state.cols, self.state.rows)
+    }
+
     /// BL4960: the working directory's basename for the tab title (None without one).
     pub fn cwd_basename(&self) -> Option<String> {
         let cwd = if !self.state.current_cwd.is_empty() { &self.state.current_cwd } else { &self.cwd };
@@ -844,11 +853,14 @@ struct IndicatorSlide {
 /// BL4108 (docs/design/terminal-redesign.md 1 and 2): the unified row is 36 px; a tab is 28 px tall, 120 to
 /// 240 px wide (180 preferred), 10 px of padding left and 28 right (the close button's room). BL9390: active tab is a white glass capsule with dark text; no underline.
 /// BL4922 (liquid-glass.md): the tab is a full capsule - radius = height / 2.
-/// BL9225 (fixes VERIFY FAIL): tab height increased from 28 to 36 px per
-/// spec; radius = height/2 = 18 for full pill geometry.
+/// BL9589 (astra57/terminal-tab-vertical-rhythm): the capsule is 28 px high, centred in the
+/// 36 px strip (TAB_TOP 4, 4 px clearance top and bottom), radius = height/2 = 14;
+/// BL9225's full-height 36 px tab superseded.
 pub const ROW_H: u32 = 36;
-pub const TAB_H: u32 = 36;
-pub const TAB_RADIUS: u32 = 18;
+pub const TAB_H: u32 = 28;
+pub const TAB_RADIUS: u32 = 14;
+/// BL9589: horizontal separation between adjacent tab capsules, logical px.
+pub const INTER_TAB_GUTTER_PX: i32 = 8;
 pub const MIN_TAB_W: u32 = 120;
 pub const TAB_MAX_W: u32 = 240;
 pub const TAB_PAD_L: u32 = 10;
@@ -1402,18 +1414,24 @@ impl TabManager {
     fn strip_geometry(&self, width: u32, inset: u32) -> (Vec<(i32, u32)>, f32, bool) {
         if self.tabs.is_empty() { return (Vec::new(), 0.0, false); }
         // the new-tab and split buttons keep the right end of the strip (BL1713); BL4108: the new-tab button follows the last tab
-        let base = width.saturating_sub(inset + 8 + strip_group_reserve(width) - STRIP_EDGE + NEW_TAB_RESERVE).max(1) as f32;
+        // BL9589 (astra57/terminal-tab-vertical-rhythm): the budget accounts for the
+        // inter-tab gutters AND keeps the group 8 px clear of the left-most control
+        // (Find sits at min(last + NEW_TAB_GAP, limit) - FIND_BTN - STRIP_BTN_GAP, so
+        // the content may reach at most limit - (FIND_BTN + STRIP_BTN_GAP) - 8).
+        let gutters = (self.tabs.len().saturating_sub(1) * INTER_TAB_GUTTER_PX as usize) as f32;
+        let limit = width as i32 - strip_group_reserve(width) as i32 - NEW_TAB_SIZE as i32;
+        let base = (limit - (FIND_BTN + STRIP_BTN_GAP) as i32 - 8 - inset as i32).max(1) as f32;
         let mut available = base;
-        let mut widths = self.tab_widths(available);
-        let overflow = widths.iter().sum::<f32>() > available + 0.5;
+        let mut widths = self.tab_widths(available - gutters);
+        let overflow = widths.iter().sum::<f32>() + gutters > available + 0.5;
         if overflow {
             available = (base - CHEVRON_RESERVE as f32).max(1.0);
-            widths = self.tab_widths(available);
+            widths = self.tab_widths(available - gutters);
         }
-        // BL9163 (astra38/terminal-tab-capsule-geometry): 4 px inter-tab gutter
-        // between capsule tabs, replacing the old 1 px hairline gap. The gutter
-        // provides visual separation consistent with the glass strip density.
-        const INTER_TAB_GUTTER: i32 = 4;
+        // BL9163 (astra38/terminal-tab-capsule-geometry): inter-tab gutter between
+        // capsule tabs. BL9589 (astra57/terminal-tab-vertical-rhythm): 8 px so the
+        // capsules no longer crowd each other or the strip's right-hand controls.
+        const INTER_TAB_GUTTER: i32 = INTER_TAB_GUTTER_PX;
         let mut x = inset as i32;
         let mut rects: Vec<_> = widths.iter().enumerate().map(|(i, w)| {
             let w = w.floor().max(1.0) as u32;

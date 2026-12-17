@@ -101,7 +101,8 @@ fn bl9258_selected_row_renders_visible_rim_via_shipped_path() {
         rim_bright);
 }
 
-/// BL9258-5: selected row fill alpha remains 0.18 dark / 0.14 light per spec.
+/// BL9258-5: selected row fill alpha. BL5291 (loop #39) re-derived: the single
+/// fill is 0.62 dark / 0.55 light so the active row reads without rules around it.
 #[test]
 fn bl9258_selected_fill_alpha_unchanged() {
     let src = include_str!("sidebar.rs");
@@ -110,7 +111,7 @@ fn bl9258_selected_fill_alpha_unchanged() {
     let after = &src[fn_start..];
     let fn_end = after[1..].find("\npub(crate) fn ").unwrap_or(after.len());
     let fn_body = &after[..fn_end];
-    // Fill alpha must still be 0.18 dark / 0.14 light per card-glass §4.4.
-    assert!(fn_body.contains("0.18") && fn_body.contains("0.14"),
-        "BL9258: selected fill alpha must remain 0.18/0.14 per card-glass §4.4");
+    // BL5291: the single fill alpha is 0.62 dark / 0.55 light.
+    assert!(fn_body.contains("0.62") && fn_body.contains("0.55"),
+        "BL5291: selected fill alpha must be 0.62/0.55 (the one readable fill)");
 }

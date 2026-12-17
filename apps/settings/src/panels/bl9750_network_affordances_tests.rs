@@ -15,8 +15,8 @@ mod tests {
         Snapshot {
             status: NetworkStatus { wifi_enabled: true, wired_connected: false, ..Default::default() },
             networks: vec![
-                WifiNetwork { ssid: "HomeNetwork".into(), signal_strength: 85, secured: false, connected: false },
-                WifiNetwork { ssid: "Office5G".into(), signal_strength: 62, secured: true, connected: true },
+                WifiNetwork { ssid: "HomeNetwork".into(), signal_strength: 85, secured: false, connected: false, key_mgmt: 0 },
+                WifiNetwork { ssid: "Office5G".into(), signal_strength: 62, secured: true, connected: true, key_mgmt: 0 },
             ],
             enterprise: vec![],
             ..Default::default()

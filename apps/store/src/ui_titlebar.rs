@@ -4,7 +4,8 @@
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
-use sankasi_toolkit::titlebar::{Buttons, Side};
+use sankasi_toolkit::titlebar::{self, Buttons, Side};
+use sankasi_toolkit::titlebar_toolbar::{self as tb, Kind, Spec};
 use sankasi_ui::theme::Theme;
 
 use crate::state::{StoreState, Tab};
@@ -79,6 +80,112 @@ pub fn action_at(state: &StoreState, width: u32, b: Buttons, x: i32, y: i32) -> 
     actions(state, width, b).into_iter().find(|(_, r)| crate::browse_model::in_rect(*r, x, y)).map(|(a, _)| a)
 }
 
+thread_local! {
+    /// BL9958: the side the compositor's buttons stand on (set from the window's `buttons` event).
+    static BUTTONS_SIDE: std::cell::Cell<Side> = const { std::cell::Cell::new(Side::Left) };
+    /// BL9958: the row laid out by the last frame (empty before the first one).
+    static ROW: std::cell::RefCell<Option<Row>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9958 (owner/unified-titlebar-toolbar): a row item placed by the toolkit's component: one of the page actions, or the
+/// view's name (text: a press on it is not a control).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemId {
+    Action(Action),
+    ViewName,
+}
+
+/// BL9958: a laid-out row: the items in order (id, x, width) and the content rectangle (x, w) clear of the traffic lights.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub items: Vec<(ItemId, i32, u32)>,
+    pub content: (i32, u32),
+}
+
+/// BL9958: what a press at (x, y) of the row does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// On the compositor's round buttons: not the app's.
+    Buttons,
+    /// On one of the page actions.
+    Action(Action),
+    /// On the view's name (text): the app moves the window.
+    Move,
+    /// Outside the row.
+    Outside,
+}
+
+/// BL9958: the buttons the row is laid out against: the side the compositor said, the room kept clear of the traffic
+/// lights, the 28 px row.
+fn buttons() -> Buttons {
+    Buttons { side: BUTTONS_SIDE.with(|c| c.get()), inset: 72, row_height: TITLE_H as u32 }
+}
+
+/// BL9958: the compositor said the round buttons stand at `side`.
+pub fn set_buttons_side(side: Side) {
+    BUTTONS_SIDE.with(|c| c.set(side));
+}
+
+/// BL9958: lay the row out by the component (kept for the presses of this frame) and return it: the view's name, then
+/// the page actions, each 8 px apart clear of the traffic lights; an item that does not fit is dropped.
+pub fn layout_row(state: &StoreState, width: u32, name_w: u32) -> Row {
+    let (b, width) = (buttons(), width);
+    let (view_x, _) = text_origins(b);
+    let mut specs: Vec<Spec> = Vec::new();
+    let mut ids: Vec<ItemId> = Vec::new();
+    if name_w > 0 && view_x >= b.inset as i32 {
+        specs.push(Spec { id: ids.len() as u32, kind: Kind::Text, width: name_w });
+        ids.push(ItemId::ViewName);
+    }
+    for (a, (_, _, w, _)) in actions(state, width, b).iter() {
+        specs.push(Spec { id: ids.len() as u32, kind: Kind::Control, width: (*w).max(0) as u32 });
+        ids.push(ItemId::Action(*a));
+    }
+    let row = tb::layout(b, width, &specs);
+    let placed: Vec<(ItemId, i32, u32)> = row
+        .items
+        .iter()
+        .filter_map(|it| ids.get(it.id as usize).map(|id| (*id, it.rect.0, it.rect.2)))
+        .collect();
+    let out = Row { items: placed, content: (row.content.0, row.content.2) };
+    ROW.with(|r| *r.borrow_mut() = Some(out.clone()));
+    out
+}
+
+/// BL9958: what a press at (x, y) of the row does: the last laid-out row's answer (the component's item under the
+/// pointer: an action, or the name or an empty part, which moves the window), the compositor's buttons, or a miss.
+pub fn row_press(state: &StoreState, width: u32, x: i32, y: i32) -> Press {
+    let b = buttons();
+    if y < 0 || y >= b.row_height as i32 {
+        return Press::Outside;
+    }
+    if titlebar::on_buttons(b, width, x, y) {
+        return Press::Buttons;
+    }
+    match ROW.with(|r| r.borrow().clone()) {
+        Some(row) => match row.items.iter().find(|(_, ix, iw)| x >= *ix && x < *ix + *iw as i32) {
+            Some((ItemId::Action(a), _, _)) => Press::Action(*a),
+            _ => Press::Move,
+        },
+        // No row laid out yet (before the first frame): the painted rects answer the action under the pointer.
+        None => match action_at(state, width, b, x, y) {
+            Some(a) => Press::Action(a),
+            None => Press::Move,
+        },
+    }
+}
+
+/// BL9958: whether the row may take a window move at (x, y): the view's name, an empty part of it, never the traffic
+/// lights or a page action.
+pub fn draggable(state: &StoreState, width: u32, x: i32, y: i32) -> bool {
+    row_press(state, width, x, y) == Press::Move
+}
+
+/// BL9958: the row laid out by the last frame (empty before the first one).
+pub fn last_row() -> Row {
+    ROW.with(|r| r.borrow().clone().unwrap_or_default())
+}
+
 /// Draw the row into the top `TITLE_H` px of `full`.
 pub fn draw(full: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, b: Buttons) {
     let (w, _) = full.size();
@@ -93,7 +200,12 @@ pub fn draw(full: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
     if !CHROME_APP_NAME.is_empty() {
         sankasi_toolkit::text::draw_text_baseline(full, font, app_x, 19, CHROME_APP_NAME, theme.mut_);
     }
-    sankasi_toolkit::text::draw_text_baseline(full, font, view_x, 19, view_name(state.active_tab), theme.fg);
+    let name = view_name(state.active_tab);
+    let name_w = font.measure(name).ceil() as u32;
+    // BL9958: the row (the view's name and the page actions) laid out by the toolkit's title bar + toolbar component,
+    // clear of the traffic lights and 8 px apart, for this frame's presses (row_press).
+    layout_row(state, w, name_w);
+    sankasi_toolkit::text::draw_text_baseline(full, font, view_x, 19, name, theme.fg);
     // the last-updated text is part of the Refresh group, on its left
     let updated = state.last_updated_label();
     let uw = font.measure(&updated).ceil() as i32;
@@ -117,6 +229,49 @@ pub fn draw(full: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL9958 (owner/unified-titlebar-toolbar): the row is the toolkit's title bar + toolbar component's: the view's name
+    /// and the page actions are its items, clear of the traffic lights and 8 px apart; a press is one of the page actions,
+    /// a window move (the name or an empty part), the compositor's buttons, or a miss.
+    #[test]
+    fn bl9958_the_row_is_the_toolkit_component_s_items_after_the_traffic_lights() {
+        let state = StoreState::new();
+        let (w, _) = (1200u32, 800u32);
+        let row = layout_row(&state, w, 80);
+        let acts = actions(&state, w, Buttons::default());
+        let ids: Vec<ItemId> = row.items.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(ids.first(), Some(&ItemId::ViewName), "the view's name is the first item");
+        for (a, _) in &acts {
+            assert!(ids.contains(&ItemId::Action(*a)), "{a:?} is an item of the row: {ids:?}");
+        }
+        for (id, x, width) in &row.items {
+            assert!(*x >= row.content.0, "{id:?} at {x} is under the traffic lights");
+            assert!(*x + *width as i32 <= w as i32, "{id:?} is inside the window");
+            assert!(*width > 0 || *id == ItemId::ViewName, "{id:?} has a width");
+        }
+        assert_eq!(row.content.0, 72, "the content starts after the traffic lights");
+    }
+
+    #[test]
+    fn bl9958_a_press_is_a_page_action_a_window_move_the_compositors_buttons_or_a_miss() {
+        let state = StoreState::new();
+        let (w, _) = (1200u32, 800u32);
+        let row = layout_row(&state, w, 80);
+        let refresh = row.items.iter().find(|(id, ..)| *id == ItemId::Action(Action::Refresh)).expect("Refresh is placed");
+        let (cx, cw) = row.content;
+        assert_eq!(row_press(&state, w, refresh.1 + refresh.2 as i32 / 2, 14), Press::Action(Action::Refresh));
+        assert!(!draggable(&state, w, refresh.1 + refresh.2 as i32 / 2, 14), "a page action is not a drag area");
+        // the view's name is text: a press on it moves the window
+        let name = row.items.iter().find(|(id, ..)| *id == ItemId::ViewName).unwrap();
+        assert_eq!(row_press(&state, w, name.1 + 2, 14), Press::Move);
+        // an empty part of the row moves the window
+        let free = (cx..cx + cw as i32).find(|x| !row.items.iter().any(|(_, ix, iw)| *x >= *ix && *x < *ix + *iw as i32));
+        if let Some(x) = free {
+            assert_eq!(row_press(&state, w, x, 14), Press::Move);
+        }
+        assert_eq!(row_press(&state, w, 20, 14), Press::Buttons, "over the traffic lights");
+        assert_eq!(row_press(&state, w, 600, TITLE_H as i32), Press::Outside, "below the row");
+    }
 
     #[test]
     fn text_clears_the_buttons_on_either_side() {

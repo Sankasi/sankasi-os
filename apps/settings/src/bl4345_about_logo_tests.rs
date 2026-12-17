@@ -34,10 +34,10 @@ fn bl4345_the_about_pane_shows_the_logo_centred_above_the_identity_card() {
 
 /// BL5200 (defect/28-settings-about): the About pane has tightened spacing —
 /// 8 px top gap, 56 px flat logo, 8 px logo-to-card gap (was 16+80+16=112 px;
-/// now 8+56+8=72 px). Technical details are open by default so the full build
-/// identity is visible without an extra click.
+/// now 8+56+8=72 px). BL5304 (loop #73): the full build identity is the card's own summary line;
+/// Technical details start collapsed and hold only what the summary does not (base, build).
 #[test]
-fn bl5200_about_pane_has_tight_logo_gap_and_open_technical_details() {
+fn bl5200_about_pane_has_tight_logo_gap_and_collapsed_technical_details() {
     for scale in [1.0f32, 2.0] {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
@@ -65,10 +65,8 @@ fn bl5200_about_pane_has_tight_logo_gap_and_open_technical_details() {
             has_card_ink,
             "BL5200/BL5236: scale {scale}: identity card must start within the compact gap zone (y 112-128 logical)"
         );
-        // Technical details are open by default: the Build row value should be
-        // visible. Scan for monospace-rendered text ink below the "Technical details"
-        // disclosure label. With BL5200's tighter layout the card starts at y+72,
-        // so metadata rows sit higher than before.
+        // BL5304: the card starts at y+72 and its summary line sits just below the title.
+        // Scan for text ink in that zone: the full build identity is there, once.
         let build_zone_y0 = (90.0 * k) as u32;
         let build_zone_y1 = (160.0 * k) as u32;
         let build_ink: usize = (build_zone_y0..build_zone_y1.min(buf.size_px().1))
@@ -85,7 +83,7 @@ fn bl5200_about_pane_has_tight_logo_gap_and_open_technical_details() {
             .sum();
         assert!(
             build_ink > 50,
-            "BL5200/BL5236: scale {scale}: Technical details must be open by default showing build identity ({build_ink} text px in build zone)"
+            "BL5200/BL5236/BL5304: scale {scale}: the identity card shows the build identity in its summary ({build_ink} text px in the zone)"
         );
     }
 }

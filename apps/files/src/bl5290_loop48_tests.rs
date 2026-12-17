@@ -23,6 +23,11 @@ fn bl5290_loop48_sidebar_rail_is_rounded_like_the_list_card() {
     );
 }
 
+/// BL5290 loop #48 asked for a contact shadow under the selected capsule; the review
+/// of 2026-12-16-0930 ("Home has excessive selection framing", "multiple rules and the
+/// weak Home selection") removed it again: the selection is ONE filled capsule, and the
+/// shadow under it read as a second rule along the row's bottom edge. BL5291 (loop #39)
+/// re-derived this test to pin the removal and the single fill.
 #[test]
 fn bl5290_loop48_selected_row_has_contact_shadow_depth() {
     let src = include_str!("sidebar.rs");
@@ -33,17 +38,13 @@ fn bl5290_loop48_selected_row_has_contact_shadow_depth() {
     let fn_end = after[1..].find("\npub(crate) fn ").unwrap_or(after.len());
     let body = &after[..fn_end];
     assert!(
-        body.contains("contact shadow"),
-        "selection must carry the BL5290 loop #48 contact-shadow depth cue"
+        !body.contains("fill_rect_alpha") && !body.contains("contact shadow"),
+        "BL5291: the selected row must carry no contact shadow (a rule along its bottom edge)"
     );
+    // The one fill reads as the active row: 0.62 dark / 0.55 light.
     assert!(
-        body.contains("fill_rect_alpha"),
-        "depth cue paints a soft shadow under the capsule"
-    );
-    // BL9193 fill alphas stay pinned at 0.18 dark / 0.14 light.
-    assert!(
-        body.contains("if theme.dark { 0.18 }"),
-        "fill alpha 0.18 dark must remain per card-glass §4.4"
+        body.contains("if theme.dark { 0.62 } else { 0.55 }"),
+        "BL5291: the single fill alpha 0.62/0.55 must remain"
     );
 }
 

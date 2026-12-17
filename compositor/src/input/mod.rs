@@ -505,14 +505,13 @@ pub enum SwipePhase {
 const DRAG_UNSNAP_PX: i32 = 8;
 
 /// Evdev codes of Ctrl, Shift, Alt and Super (left and right).
-/// Whether Ctrl+T / Ctrl+Tab are the compositor's tab keys for the focused window: a Chat window or one in a tab group.
-/// Any other app owns them (a terminal opens its own tab with Ctrl+Shift+T and switches with Ctrl+Tab; Ctrl+T is a
-/// shell's transpose): the compositor used to take them from every app, so the terminal never saw Ctrl+Shift+T and
-/// opened a launcher tab instead of its own.
+/// BL9957: whether Ctrl+T / Ctrl+Tab are the compositor's tab keys for the focused window: only a window that is
+/// actually in a frame of tabs (a Chat window standing on its own keeps them). Any other app owns them (a terminal
+/// opens its own tab with Ctrl+Shift+T and switches with Ctrl+Tab; Ctrl+T is a shell's transpose): the compositor
+/// used to take them from every app, and then from every Chat window.
 fn owns_tab_keys(state: &CompositorState) -> bool {
     let Some(fw) = state.focused_window else { return false };
-    state.windows.get(&fw).is_some_and(|ws| ws.app_id == "org.sankasi.chat")
-        || state.pane.tab_groups().group_of(fw.0).is_some()
+    state.pane.tab_groups().group_of(fw.0).is_some()
 }
 
 /// BL4304: the keys a removed keyboard still held down, sorted (modifiers included), forgotten as it goes: their releases are what the device could not send.
@@ -985,6 +984,16 @@ fn log_modal_state_under_overview_chord(state: &CompositorState) {
 /// Super shortcuts the compositor keeps even while an app or an overlay has the keyboard: Space (launcher),
 /// the arrows (snapping), A and N (the control centre and notification centre packages), Tab (the overview).
 fn compositor_super_key(keycode: u32) -> bool {
+    compositor_super_key_with(KeyModifiers { super_key: true, ..Default::default() }, keycode)
+}
+
+/// BL9957: of these, PageDown (109) and PageUp (104) with Super and Ctrl and no Shift — Super+Ctrl+Page*, the tab-cycle
+/// chord — go to the app unless the window is in a frame of tabs, so they are not Super's. Super+Ctrl+Shift+Page*
+/// (quarter-snap) and every other key stay the compositor's.
+fn compositor_super_key_with(mods: KeyModifiers, keycode: u32) -> bool {
+    if keycode == 109 || keycode == 104 {
+        return !(mods.ctrl && !mods.shift);
+    }
     // 53 slash: Super+/ gives the keys to the on-demand layer surface (the right dock's search box)
     // 140: C2 Super+Calc opens Calculator directly
     matches!(
@@ -3994,6 +4003,7 @@ impl InputSeat {
                         && keycode == 1
                         && pressed
                         && state.fullscreen_space_window.is_some()
+                        && !state.focused_window.is_some_and(|fw| state.client_fullscreen.contains(&fw))
                     {
                         // BL9700: Escape exits macOS fullscreen-in-Space (bar hidden, own Space).
                         crate::windows::exit_fullscreen_space(state);
@@ -4005,6 +4015,7 @@ impl InputSeat {
                             state.windows.get(&fw).is_some_and(|ws| ws.fullscreen)
                         })
                         && state.focus_space.fullscreen_windows.is_empty()
+                        && !state.focused_window.is_some_and(|fw| state.client_fullscreen.contains(&fw))
                     {
                         // BL402: Escape exits fullscreen entered by F11 (or any path that sets
                         // ws.fullscreen without populating focus_space.fullscreen_windows).
@@ -4026,6 +4037,7 @@ impl InputSeat {
                         && keycode == 1
                         && pressed
                         && !state.focus_space.fullscreen_windows.is_empty()
+                        && !state.focused_window.is_some_and(|fw| state.client_fullscreen.contains(&fw))
                     {
                         // TS15: Escape exits the first (oldest) Focus Space when no overlay is open.
                         // The window is restored to its origin workspace and geometry.
@@ -4203,8 +4215,9 @@ impl InputSeat {
                         && keycode == 20
                         && owns_tab_keys(state)
                     {
-                        // Ctrl+T: open a new tab in the focused window's group.
-                        // If Chat is focused, open another Chat; otherwise open the launcher.
+                        // BL9957: Ctrl+T: another window of the focused Chat's app becomes a tab of its frame.
+                        // Only a Chat window in a frame of tabs reaches here (owns_tab_keys); the app owns
+                        // Ctrl+T anywhere else.
                         if let Some(fw) = state.focused_window {
                             if let Some(ws) = state.windows.get(&fw) {
                                 let new_app = if ws.app_id == "org.sankasi.chat" {
@@ -4324,7 +4337,10 @@ impl InputSeat {
                         } else {
                             self.simulate_key_with_modifiers(keycode, mods_now, state);
                         }
-                    } else if to_client && mods_now.super_key && compositor_super_key(keycode) {
+                    } else if to_client
+                        && mods_now.super_key
+                        && compositor_super_key_with(mods_now, keycode)
+                    {
                         // the compositor's own Super shortcuts work while an app or an overlay has the
                         // keyboard (launcher, snapping, control centre, notifications); other Super chords
                         // reach the app
@@ -5053,12 +5069,16 @@ impl InputSeat {
                 info!(at = line!(), "input: left press returned early");
                 return state.focused_window;
             }
-            // the rim of a window's frame: an edge or corner resize grab, followed by follow_grabs until the button comes up
+            // the rim of a window's frame: an edge or corner resize grab, followed by follow_grabs until the button comes up.
+            // BL9953: a point held by a window's corners or edges is the window's (pointer_window), so the rim of a window
+            // with no surface of its own (Xwayland) is grabbed too: the press starts a resize anywhere in the band.
             if crate::shell::pointer_surface_at(state, cx as f64, cy as f64).is_none() {
                 if let Some((id, edges)) = crate::windows::resize_grab_at(state, cx, cy) {
                     crate::windows::set_focus(state, Some(id));
                     if let Some(ws) = state.windows.get(&id) {
                         self.resize = Some((id, edges, (self.cursor.x, self.cursor.y), ws.geometry));
+                        // the double arrow is on from the press, not from the next motion
+                        crate::seat::themed::set_rim_shape(crate::windows::rim_cursor_name(edges));
                         info!(window_id = id.0, edges, "input: window edge resize begin");
                     }
                     // resized by hand: it is no longer a tile (square corners and the zone are the tile's)
@@ -5956,7 +5976,9 @@ impl InputSeat {
                         return KeyAction::Dispatched(w);
                     }
                 }
-                if modifiers.ctrl && matches!(keycode, 109 | 104) {
+                // BL9957: Super+Ctrl+PageUp/PageDown cycle tabs only in a frame of tabs (Super+Ctrl+Page* never reaches
+                // an app then, see compositor_super_key_with); an ordinary window keeps the keys.
+                if modifiers.ctrl && matches!(keycode, 109 | 104) && state.pane.tab_groups().group_of(w.0).is_some() {
                     if let Some(next) = state.pane.tab_groups().cycle(w.0, keycode == 104) {
                         crate::windows::select_tab(state, WindowId(next));
                         return KeyAction::Dispatched(WindowId(next));
@@ -6348,6 +6370,16 @@ impl InputSeat {
                 self.simulate_pointer_button(272, false, state);
             }
         }
+        // BL9953: the rim cursor — over a window's resize rim the pointer is that edge's or corner's double arrow (the
+        // client's shape and the desktop arrow never flicker in and out at the rim), and it stays through the whole drag
+        let rim = match self.resize {
+            Some((_, edges, _, _)) => crate::windows::rim_cursor_name(edges),
+            None if state.overview.is_none() => {
+                crate::windows::rim_cursor_at(state, self.cursor.x as i32, self.cursor.y as i32)
+            }
+            None => None,
+        };
+        crate::seat::themed::set_rim_shape(rim);
         // the top-left hot corner opens the window overview; while it is up it follows the pointer
         crate::shell::overview::hot_corner(state, self.cursor.x, self.cursor.y);
         // BL5145: top-right hot corner on every monitor opens the notification centre; suppressed while dragging.
@@ -6367,17 +6399,11 @@ impl InputSeat {
                 .get(&id)
                 .is_some_and(|w| w.chrome && !w.fullscreen);
             let (dx, dy) = ((self.cursor.x - px) as i32, (self.cursor.y - py) as i32);
-            let r = crate::windows::resize_rect(state, g0, edges, dx, dy, chrome);
-            let r = state.windows.get(&id).map(|w| {
-                let mut constrained = crate::window_rules::constrain(&w.app_id, r);
-                if crate::window_rules::fixed_width(&w.app_id).is_some() {
-                    constrained.x = g0.x;
-                    if edges & crate::windows::EDGE_TOP != 0 {
-                        constrained.y = g0.y + g0.height as i32 - constrained.height as i32;
-                    }
-                }
-                constrained
-            }).unwrap_or(r);
+            // BL9953: the drag rect with the app's window rules (a fixed-width window keeps its width and slides)
+            let r = match state.windows.get(&id) {
+                Some(ws) => crate::windows::resize_drag_rect(state, ws, g0, edges, dx, dy, chrome),
+                None => crate::windows::resize_rect(state, g0, edges, dx, dy, chrome),
+            };
             if let Some(ws) = state.windows.get_mut(&id) {
                 if ws.geometry != r {
                     ws.geometry = r;
@@ -7810,6 +7836,10 @@ app_id: format!("com.test.window-{id}"),
         seat.handle_events(vec![key(125, true), key(53, true), key(53, false)], &mut state);
         assert!(state.shortcut_overlay.active(), "Super+/ shows the overlay at once");
         assert!(!state.pending_ondemand_focus, "the dock's search box is not the target any more");
+        // BL9964: the Super release right after the chord does not fade the overlay out (it stays until Escape)
+        assert!(state.shortcut_overlay.released_at.is_none(), "the chord's Super release keeps it up");
+        assert_eq!(state.shortcut_overlay.opacity(std::time::Instant::now() + std::time::Duration::from_millis(500), false), 1.0,
+            "500 ms after the chord (Super already up) it is fully visible");
         seat.handle_events(vec![key(1, true), key(1, false)], &mut state);
         assert!(state.shortcut_overlay.released_at.is_some(), "Escape starts the overlay's fade-out");
         assert!(!state.shortcut_overlay.held(), "the overlay no longer holds the keys");
@@ -10530,6 +10560,23 @@ app_id: format!("com.test.window-{id}"),
         assert!(!state.auto_hide_bars, "bars visible after Esc exit");
     }
 
+    /// BL9954: a client that asked for full screen itself (YouTube, F) leaves it itself: Escape reaches it. The compositor took the key
+    /// and shrank the window, and the page still was full screen inside it.
+    #[test]
+    fn bl9954_escape_is_the_clients_when_it_asked_for_full_screen() {
+        let mut state = CompositorState::new(test_output());
+        add_test_window(&mut state, 1, 120, 180, 700, 500);
+        state.pane.window_opened(WindowId(1).0, "com.test.app");
+        state.focused_window = Some(WindowId(1));
+        crate::windows::set_fullscreen(&mut state, WindowId(1), true).unwrap();
+        state.client_fullscreen.insert(WindowId(1));
+        let mut seat = InputSeat::new_test(1920, 1080);
+        let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
+        seat.handle_events(vec![key(1, true), key(1, false)], &mut state);
+        assert!(state.windows[&WindowId(1)].fullscreen, "the client says when it leaves");
+        assert!(state.pending_key_events.iter().any(|k| k.keycode == 1 && k.pressed && k.focused_window == Some(WindowId(1))), "and gets the key");
+    }
+
     #[test]
     fn bl402_f11_passes_through_when_no_focused_window() {
         let mut state = CompositorState::new(test_output());
@@ -12396,8 +12443,9 @@ app_id: format!("com.test.window-{id}"),
         assert!(st.pending_key_events.iter().all(|e| e.keycode != 30), "plain keys still go nowhere");
     }
 
-    /// Ctrl+Shift+T, Ctrl+T and Ctrl+Tab reach an ordinary app (a terminal): the compositor only takes them for Chat
-    /// windows and tab groups. (the test machine CA4: Ctrl+Shift+T never opened a terminal tab.)
+    /// Ctrl+Shift+T, Ctrl+T and Ctrl+Tab reach an ordinary app (a terminal): the compositor only takes them for a window
+    /// that is in a frame of tabs. (the test machine CA4: Ctrl+Shift+T never opened a terminal tab; BL9957: a Chat window standing
+    /// on its own keeps Ctrl+T and Ctrl+Tab.)
     #[test]
     fn ctrl_shift_t_and_ctrl_tab_reach_an_ordinary_app() {
         let mut st = CompositorState::new(test_output());
@@ -13145,6 +13193,8 @@ mod bl2992_tests;
 mod bl3372_bl3376_tests;
 #[cfg(test)]
 mod bl5321_trigger_tests;
+#[cfg(test)]
+mod bl5321_unified_tests;
 
 #[cfg(test)]
 #[path = "bl986_tests.rs"]

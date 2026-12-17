@@ -30,7 +30,7 @@ fn draw_at(width: u32) -> Vec<SoundItem> {
 
 #[test]
 fn bl1690_every_slider_sits_inside_its_card_with_room_to_spare() {
-    let reach = slider_reach();
+    let reach = slider_mac_reach;
     for width in [596u32, 460] {
         let items = draw_at(width);
         let card = |name: &str| items.iter().find_map(|i| match i { Card(n, x, y, w, h) if n == name => Some((*x, *y, *w, *h)), _ => None }).unwrap_or_else(|| panic!("card {name}"));
@@ -47,8 +47,10 @@ fn bl1690_every_slider_sits_inside_its_card_with_room_to_spare() {
             // the thumb stays within left..left+track_w (it is clamped to the track) and cy +- reach
             assert!(*left >= cx + pad, "{name} at width {width}: left {left} is closer than {pad} px to the card edge {cx}");
             assert!(left + track_w <= cx + cw - pad, "{name} at width {width}: right {} is closer than {pad} px to the card edge {}", left + track_w, cx + cw);
-            assert!(cy - reach >= cy_card + pad.min(SOUND_FX_PAD), "{name} at width {width}: top {} too close to card top {cy_card}", cy - reach);
-            assert!(cy + reach + pad <= cy_card + ch, "{name} at width {width}: bottom {} closer than {pad} px to the card bottom {}", cy + reach, cy_card + ch);
+            assert!(cy - reach(slider_ticks(name)) >= cy_card + pad.min(SOUND_FX_PAD), "{name} at width {width}: top {} too close to card top {cy_card}", cy - reach(slider_ticks(name)));
+            // BL9882: the macOS knob's reach sits its shadow ring's bottom at the pane's own 16 px padding
+            let knob = (sankasi_toolkit::controls::spec::slider_mac_thumb() / 2.0 + 1.0).ceil() as i32;
+            assert!(cy + knob + pad <= cy_card + ch, "{name} at width {width}: bottom {} closer than {pad} px to the card bottom {}", cy + knob, cy_card + ch);
             checked += 1;
         }
         assert!(checked >= 4, "volume, effects, microphone and an application slider were all drawn: {checked}");
@@ -57,7 +59,7 @@ fn bl1690_every_slider_sits_inside_its_card_with_room_to_spare() {
 
 #[test]
 fn bl1690_helper_text_is_clear_of_the_slider_above_it() {
-    let reach = slider_reach();
+    let reach = slider_mac_reach(slider_ticks("input"));
     for width in [596u32, 460] {
         let items = draw_at(width);
         let slider = items.iter().find_map(|i| match i { Slider(n, _, cy, _) if n == "input" => Some(*cy), _ => None }).unwrap();

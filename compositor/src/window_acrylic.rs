@@ -129,7 +129,7 @@ pub fn tokens(dark: bool) -> Tokens {
 /// focus_mix is 0.0 for fully unfocused and 1.0 for fully focused
 /// (from shadow_focus_mix, which uses the 200 ms standard ease).
 pub fn focus_tokens(dark: bool, focus_mix: f64) -> Tokens {
-    let mut t = tokens(dark);
+    let mut t = tokens_for(dark, &glass_mode());
     let p = focus_mix.clamp(0.0, 1.0) as f32;
     // BL5237: active rim interpolates 0.06→0.14 over 200 ms ease-out.
     // Unfocused windows get 0.06 α rim; focused get 0.14 α rim.
@@ -148,9 +148,59 @@ pub fn focus_tokens(dark: bool, focus_mix: f64) -> Tokens {
     t
 }
 
+// BL9955: the window-glass mode of desktop.json ("clear", "frosted" or "solid"; default "solid").
+// Re-read when the file changes, so switching Appearance applies live without restarting apps.
+#[cfg(test)]
+thread_local! {
+    static MODE_OVERRIDE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9955: a test pins the glass mode (the default is now "solid"; clear-glass tests ask for "clear").
+#[cfg(test)]
+pub fn set_glass_mode_for_test(mode: Option<&str>) {
+    MODE_OVERRIDE.with(|m| *m.borrow_mut() = mode.map(str::to_string));
+}
+
+pub fn glass_mode() -> String {
+    #[cfg(test)]
+    if let Some(m) = MODE_OVERRIDE.with(|m| m.borrow().clone()) {
+        return m;
+    }
+    static CACHE: std::sync::Mutex<(Option<std::time::SystemTime>, String)> = std::sync::Mutex::new((None, String::new()));
+    let Some(path) = crate::config::platform_files::desktop_settings_path() else {
+        return "solid".to_string();
+    };
+    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.0 != mtime || cache.1.is_empty() {
+        let mode = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|value| value.get("window_glass_mode").and_then(|m| m.as_str()).map(str::to_string))
+            .unwrap_or_else(|| "solid".to_string());
+        cache.0 = mtime;
+        cache.1 = mode;
+    }
+    cache.1.clone()
+}
+
+/// BL9955: the tokens for the configured mode. "solid" is the theme material the owner's sweep asks for:
+/// Light = light neutral, Dark = dark neutral, no wallpaper share in the body (accent stays on controls only).
+/// "clear" and "frosted" keep BL9714's bright frosted glass.
+pub fn tokens_for(dark: bool, mode: &str) -> Tokens {
+    let mut t = tokens(dark);
+    if mode == "solid" {
+        t.wallpaper = 0.0;
+        t.cloud_gain = 0.0;
+        let rgb = |r: f32, g: f32, b: f32| [r / 255.0, g / 255.0, b / 255.0];
+        t.tint = if dark { rgb(38.0, 40.0, 48.0) } else { rgb(248.0, 249.0, 252.0) };
+    }
+    t
+}
+
 pub fn active_tokens(dark: bool) -> Tokens {
     #[allow(unused_mut)]
-    let mut t = tokens(dark);
+    let mut t = tokens_for(dark, &glass_mode());
     // renders: BL4411_CAP=.27 tries another Azure luminance cap
     #[cfg(test)]
     if let Some(c) = std::env::var("BL4411_CAP").ok().and_then(|v| v.parse::<f32>().ok()) {
@@ -709,6 +759,32 @@ mod tests {
         assert!(d(ina) < d(act));
     }
 
+    /// BL9955: the solid mode is the theme material — the body shows no wallpaper hue (a red and a
+    /// blue backdrop give the same pixels) and carries the neutral tint of the theme.
+    #[test]
+    fn the_solid_mode_carries_no_wallpaper_hue() {
+        for dark in [true, false] {
+            let t = tokens_for(dark, "solid");
+            assert_eq!(t.wallpaper, 0.0, "dark={dark}: the solid body has no wallpaper share");
+            let a = shade([200, 40, 40], 0.0, 0.0, &t, 0.0);
+            let b = shade([40, 40, 200], 0.0, 0.0, &t, 0.0);
+            assert_eq!(a, b, "dark={dark}: red and blue wallpapers bleed into the solid body: {a:?} vs {b:?}");
+            let want: [f32; 3] = if dark { [38.0 / 255.0, 40.0 / 255.0, 48.0 / 255.0] } else { [248.0 / 255.0, 249.0 / 255.0, 252.0 / 255.0] };
+            assert_eq!(t.tint, want, "dark={dark}: the solid tint is the theme neutral");
+        }
+    }
+
+    /// BL9955: "clear" and "frosted" keep BL9714's bright frosted glass (55% wallpaper share).
+    #[test]
+    fn the_frosted_modes_keep_the_wallpaper_share() {
+        for mode in ["clear", "frosted"] {
+            for dark in [true, false] {
+                let t = tokens_for(dark, mode);
+                assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark} mode={mode}: BL9714's share is 55%");
+            }
+        }
+    }
+
     /// Spec tokens, so a drive-by edit shows in review.
     #[test]
     fn tokens_match_the_spec() {
@@ -1050,7 +1126,7 @@ mod bl4919_tests {
     /// show consistent frosting with no intermediate geometry artifacts.
     #[test]
     fn bl5533_transition_consistency_identical_glass_parameters() {
-        let base = tokens(true);
+        let base = tokens_for(true, &glass_mode());
 
         // Unfocused: blur 48 px, no wallpaper boost, rim 0.06 (BL5237)
         let unfocused = focus_tokens(true, 0.0);

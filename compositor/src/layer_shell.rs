@@ -149,7 +149,9 @@ pub fn set_layer_buffer_with_dest(
     if let Some(ss) = state.shell_surfaces.get(&id) {
         // Reduce transparency paints flat opaque fills (BL2254): no glass edge on those
         // BL5592: a hidden or empty surface gets no edge
-        if crate::shell::glass::is_glass(ss.kind) && ss.visible && pixels.width > 0 && pixels.height > 0 && !state.display_modes.reduced_transparency {
+        // BL9956: the glass edge is painted only on the surfaces that may show the blurred wallpaper (the top bar, the dock);
+        // a menu, popover or panel is a solid `sankasi_ui::material` body and gets no liquid edge.
+        if crate::shell::glass::frosts(ss.kind, &ss.namespace) && ss.visible && pixels.width > 0 && pixels.height > 0 && !state.display_modes.reduced_transparency {
             if let Some(name) = crate::shell::glass::material_of(ss.kind, &ss.namespace) {
                 let dark = crate::shell::SsdLook::for_state(state).dark;
                 let (w, h) = (pixels.width, pixels.height);

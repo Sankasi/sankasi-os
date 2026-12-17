@@ -432,6 +432,19 @@ const MATERIAL_CARD_TINT_DARK: [u8; 3] = [18, 18, 24];
 const MATERIAL_CARD_TINT_ALPHA: f32 = 0.42;
 /// BL5290 (loop #64): the dark list card is a dark reading surface (BL5315 called it "the black list"), not the solid #1e1e1e: the
 /// wallpaper is read through the card's frost, dimmed by the list's own tint, and the light filenames and metadata are tuned against it.
+/// BL5290 (loop #77, defect/10-files: "The dark, muddy content surface ... prevent a cohesive glass window"):
+/// the one glass veil of the window - the list card's own dark tint at its own alpha. main.rs blends the SAME veil
+/// over the sidebar rail and the status strip (and this painter over the list card), so sidebar, list background and
+/// status area read as ONE saturated glass surface instead of three different mattes. The light theme keeps its
+/// existing surfaces (its card already matches its model), as does the non-glass path.
+pub fn window_glass_veil(theme: &Theme) -> Option<([u8; 3], f32)> {
+    if theme.dark {
+        Some((list_card_tint_dark(theme), LIST_CARD_TINT_ALPHA_DARK))
+    } else {
+        None
+    }
+}
+
 pub fn dark_card_reading_surface(theme: &Theme, wallpaper: [u8; 3]) -> [u8; 3] {
     let mix = |base: u8, c: u8, a: f32| (base as f32 * (1.0 - a) + c as f32 * a).round() as u8;
     let material = [0, 1, 2].map(|k| mix(wallpaper[k], MATERIAL_CARD_TINT_DARK[k], MATERIAL_CARD_TINT_ALPHA));
@@ -439,7 +452,16 @@ pub fn dark_card_reading_surface(theme: &Theme, wallpaper: [u8; 3]) -> [u8; 3] {
     [0, 1, 2].map(|k| mix(material[k], tint[k], LIST_CARD_TINT_ALPHA_DARK))
 }
 
-/// BL5602: the composited card surface over `wallpaper` (what the ink is read against).
+/// BL5290 (loop #77): the list's selected-capsule body: the accent token at the selected token's own alpha
+/// (0.18 dark / 0.14 light, the sidebar capsule's alphas, card-glass §4.4) over the window's reading surface -
+/// never the opaque panel token (the muddy rectangle on the glass).
+pub fn selection_capsule_body(theme: &Theme, accent: [u8; 3]) -> [u8; 3] {
+    let reading = dark_card_reading_surface(theme, [0x9a, 0x9a, 0xa2]);
+    let sel_a: f32 = if theme.dark { 0.18 } else { 0.14 };
+    [0, 1, 2].map(|k| (reading[k] as f32 * (1.0 - sel_a) + accent[k] as f32 * sel_a).round() as u8)
+}
+
+
 /// BL5290 (loop #64): the list card is clear glass again, so the dark surface is the card material under the list's dark tint.
 pub fn glass_surface_over(theme: &Theme, wallpaper: [u8; 3]) -> [u8; 3] {
     let mix = |base: [u8; 3], c: [u8; 3], a: f32| -> [u8; 3] { [0, 1, 2].map(|k| (base[k] as f32 * (1.0 - a) + c[k] as f32 * a).round() as u8) };
@@ -558,6 +580,23 @@ pub fn metadata_widths(available: i32) -> (i32, i32, i32) {
 /// large empty area to their right.
 pub const LIST_MAX_W: i32 = 2400;
 
+/// BL5290 (loop #77): the metadata column widths for a pane of `available` px - the fixed defaults
+/// (metadata_widths_with) plus the spare width given to the informative columns: Modified first (a fuller
+/// timestamp, +64 px cap), then Type (+48 px cap), so a wide window widens what it can say instead of leaving
+/// a blank band after Modified. Name keeps its content-driven share (name_cell_w) regardless.
+pub fn responsive_metadata_widths(available: i32, visible: &[bool; 4], overrides: Option<&[i32; 3]>) -> (i32, i32, i32) {
+    let (size_w, type_w, modified_w) = metadata_widths_with(available, visible, overrides);
+    let used = size_w + type_w + modified_w;
+    let spare = (available - used).max(0);
+    // a column the fit dropped (hidden, or no room for it) stays zero - its width is the painter's skip guard and
+    // the BL1224/BL3806 graceful-hide contract; the spare widens only the admitted columns
+    let give_mod = if visible[3] && modified_w > 0 { spare.min(64) } else { 0 };
+    let modified_w = modified_w + give_mod;
+    let give_type = if visible[2] && type_w > 0 { (spare - give_mod).min(48) } else { 0 };
+    let type_w = type_w + give_type;
+    (size_w, type_w, modified_w)
+}
+
 pub fn list_columns_with(x_off: i32, width: i32, visible: &[bool; 4], overrides: Option<&[i32; 3]>) -> (i32, i32, i32, i32, i32) {
     let width = width.max(0);
     let (x_off, width) = if width > LIST_MAX_W { (x_off + (width - LIST_MAX_W) / 2, LIST_MAX_W) } else { (x_off, width) };
@@ -567,7 +606,7 @@ pub fn list_columns_with(x_off: i32, width: i32, visible: &[bool; 4], overrides:
     let name_w = name_cell_w(width);
     let meta_start = name_x + name_w + NAME_META_GAP;
     let available = (end - meta_start).max(0);
-    let (size_w, type_w, modified_w) = metadata_widths_with(available, visible, overrides);
+    let (size_w, type_w, modified_w) = responsive_metadata_widths(available, visible, overrides);
     let size_x = if size_w > 0 { meta_start } else { end };
     let type_x = if type_w > 0 { size_x + size_w } else { end };
     let mod_x = if modified_w > 0 { type_x + type_w } else { end };
@@ -1368,13 +1407,12 @@ impl ContentView {
         // (`card_tint_dark` at LIST_CARD_TINT_ALPHA_DARK) over the same card rect at that alpha, so the wallpaper still reads through
         // the frost (≈ 24 % of a bright wall survives the two layers) and the light ink stays tuned to the modeled surface. Light
         // theme already matches its model (0.48 tint) and stays untouched.
-        if theme.dark && view_frosted() {
-            let (cx, cy, cw, ch) = list_card_for_view(x_off, y_off, width, height);
-            if cw > 0 && ch > 0 {
-                sankasi_toolkit::glass::blend_rounded(
-                    buf, cx, cy, cw as u32, ch as u32, 12,
-                    list_card_tint_dark(theme), LIST_CARD_TINT_ALPHA_DARK,
-                );
+        if view_frosted() {
+            if let Some((tint, a)) = window_glass_veil(theme) {
+                let (cx, cy, cw, ch) = list_card_for_view(x_off, y_off, width, height);
+                if cw > 0 && ch > 0 {
+                    sankasi_toolkit::glass::blend_rounded(buf, cx, cy, cw as u32, ch as u32, 12, tint, a);
+                }
             }
         }
         // BL9663: clear stale truncation info; the list draw loop repopulates it.
@@ -1638,17 +1676,19 @@ impl ContentView {
                         // distinctly accented rather than neutral grey. The accent is mixed at
                         // 18 % opacity over whatever lies behind, then the opaque selected
                         // surface paints on top with its indicator bar.
+                        // BL5290 (loop #77: "Use one clear selection treatment"): the capsule's accent mixes over the
+                        // window's READING SURFACE (dark_card_reading_surface, the same number the ink is tuned
+                        // against), not the opaque panel token - the opaque patch was the muddy rectangle on the
+                        // glass. One treatment: the selected token's 0.18/0.14 alpha body over the surface, like the
+                        // sidebar's capsule (sidebar::draw_selected_row).
                         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
                         let sel_x = x_off + 8;
                         let sel_y = ry + 2;
                         let sel_w = (width as i32 - 16).max(0);
                         let sel_h = (row_h as i32 - 4).max(0);
                         let radius = sankasi_toolkit::controls::spec::radius("selection");
-                        buf.fill_rounded_rect(sel_x, sel_y, sel_w as u32, sel_h as u32, radius as u32, [
-                            ((accent[0] as u32 * 18 + theme.panel[0] as u32 * 237) / 255) as u8,
-                            ((accent[1] as u32 * 18 + theme.panel[1] as u32 * 237) / 255) as u8,
-                            ((accent[2] as u32 * 18 + theme.panel[2] as u32 * 237) / 255) as u8,
-                        ]);
+                        let sel_body = selection_capsule_body(theme, accent);
+                        buf.fill_rounded_rect(sel_x, sel_y, sel_w as u32, sel_h as u32, radius as u32, sel_body);
                         sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, sel_x, sel_y, sel_w, sel_h, radius);
                     }
                     if self.drop_target_index == Some(idx) && entry.is_dir {

@@ -162,13 +162,39 @@ pub fn apply(state: &mut CompositorState, req: &Request) -> bool {
     false
 }
 
-/// Where each window is on the screen (its client area), for the registry the apps' providers read.
+/// Where each window is on the screen (its client area), for the registry the apps' providers read. BL5321:
+/// and the rect of its title bar, so a reader (a capture script, a helper) presses the bar instead of guessing
+/// a strip above the window that is the wallpaper for a window drawing its own row inside it.
 pub fn registry(state: &CompositorState) -> Vec<WindowOrigin> {
     let mut v: Vec<WindowOrigin> = state
         .windows
         .values()
         .filter(|w| !w.minimized)
-        .map(|w| WindowOrigin { app_id: w.app_id.clone(), title: w.title.clone(), x: w.geometry.x, y: w.geometry.y, w: w.geometry.width, h: w.geometry.height, focused: state.focused_window == Some(w.id) })
+        .map(|w| {
+            let tb = crate::ssd::titlebar_rect(w);
+            let titlebar = if tb.height > 0 {
+                Some(sankasi_a11y::origins::TitleBar {
+                    x: tb.x,
+                    y: tb.y,
+                    w: tb.width,
+                    h: tb.height,
+                    unified: crate::ssd::unified(w),
+                })
+            } else {
+                None
+            };
+            WindowOrigin {
+                app_id: w.app_id.clone(),
+                title: w.title.clone(),
+                x: w.geometry.x,
+                y: w.geometry.y,
+                w: w.geometry.width,
+                h: w.geometry.height,
+                focused: state.focused_window == Some(w.id),
+                titlebar,
+                snap_preview: w.snap_preview.map(|p| format!("{:?}", p)),
+            }
+        })
         .collect();
     v.sort_by(|a, b| (a.app_id.as_str(), a.title.as_str(), a.x, a.y).cmp(&(b.app_id.as_str(), b.title.as_str(), b.x, b.y)));
     v

@@ -248,7 +248,7 @@ mod tests {
                         "{name} must have real foreground label ink at scale {scale}"
                     );
                 }
-                // Both sliders use the real shared pill painter, with accent fill and a white thumb.
+                // Both sliders use the real shared pill painter: the luminous glass fill (its white rim at the track's top), a white thumb.
                 for (group, fraction) in [(layout.volume, 0.5), (layout.brightness, 0.65)] {
                     let (x, w, y) = cc::slider_track(&group);
                     let at = |x: f32, y: f32| {
@@ -256,9 +256,11 @@ mod tests {
                             .unwrap()
                             .demultiply()
                     };
-                    let fill = at(x + w * 0.2, y);
-                    // BL5038: the Control Centre slider fill is the thick white glass fill, not the accent.
-                    assert_eq!([fill.red(), fill.green(), fill.blue()], [255; 3]);
+                    // BL5604: the value is a luminous glass capsule over the glass trough: brighter than the empty track
+                    let lum = |c: tiny_skia::ColorU8| 0.2126 * c.red() as f32 + 0.7152 * c.green() as f32 + 0.0722 * c.blue() as f32;
+                    let fill = lum(at(x + w * 0.2, y));
+                    let trough = lum(at(x + w * 0.95, y));
+                    assert!((fill - trough).abs() > 20.0, "the fill reads as filled against the trough: {fill:.0} vs {trough:.0}");
                     let thumb = at(x + w * fraction, y);
                     assert_eq!([thumb.red(), thumb.green(), thumb.blue()], [255; 3]);
                     assert!(group.y + group.h + cc::GAP <= layout.height);
@@ -324,13 +326,16 @@ mod tests {
         for pair in [layout.output, layout.brightness, layout.volume, layout.battery.unwrap()].windows(2) {
             assert!(pair[0].y + pair[0].h + cc::V_GAP <= pair[1].y, "sections overlap");
         }
-        // Only Volume and Brightness are sliders: pill track + thick white glass fill (BL5038) + white thumb.
+        // Only Volume and Brightness are sliders: pill track + luminous glass fill (BL5038, BL5604) + white thumb.
         for (g, fraction) in [(layout.volume, 0.7f32), (layout.brightness, 0.4f32)] {
             let (x, w, y) = cc::slider_track(&g);
             assert!(w > 40.0, "slider track must have real width");
             let at = |x: f32, y: f32| pm.pixel(x.round() as u32, y.round() as u32).unwrap().demultiply();
-            let fill = at(x + w * 0.1, y);
-            assert_eq!([fill.red(), fill.green(), fill.blue()], [255; 3]);
+            // BL5604: the value is a luminous glass capsule over the glass trough: brighter than the empty track
+            let lum = |c: tiny_skia::ColorU8| 0.2126 * c.red() as f32 + 0.7152 * c.green() as f32 + 0.0722 * c.blue() as f32;
+            let fill = lum(at(x + w * 0.1, y));
+            let trough = lum(at(x + w * 0.95, y));
+            assert!((fill - trough).abs() > 20.0, "the fill reads as filled against the trough: {fill:.0} vs {trough:.0}");
             let thumb = at(x + w * fraction, y);
             assert_eq!([thumb.red(), thumb.green(), thumb.blue()], [255; 3]);
         }

@@ -2493,6 +2493,41 @@ impl SurfaceTexture {
     }
 }
 
+/// BL9890: how deep (logical px) the strip at the top of an output is that brings the menu bar back.
+pub const MENU_BAR_REVEAL_PX: f64 = 8.0;
+
+/// BL9890: the "Automatically hide and show the menu bar" choice of Settings > Appearance > Menu bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuBarAutoHide {
+    /// The menu bar is always visible (the default).
+    #[default]
+    Off,
+    /// The menu bar hides until the pointer reaches the top of its output.
+    Always,
+    /// The menu bar hides while a window is fullscreen, and comes back with the pointer at the top.
+    FullScreen,
+}
+
+impl MenuBarAutoHide {
+    /// Parse the `menu_bar_auto_hide` string of desktop.json; anything else is [`MenuBarAutoHide::Off`].
+    pub fn from_config(s: &str) -> Self {
+        match s.trim() {
+            "always" => Self::Always,
+            "fullscreen" | "full_screen" | "in_full_screen" => Self::FullScreen,
+            _ => Self::Off,
+        }
+    }
+
+    /// The string this mode is written back as.
+    pub fn as_config_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Always => "always",
+            Self::FullScreen => "fullscreen",
+        }
+    }
+}
+
 /// Output/display configuration provided by the backend module.
 #[derive(Debug, Clone)]
 pub struct OutputConfig {
@@ -3431,6 +3466,10 @@ pub struct CompositorState {
     pub errors: crate::shell::errors::ErrorSurfaces,
     /// The window overview (Super+Tab, the top-left hot corner, a three-finger swipe up): every window as a live thumbnail.
     pub overview: Option<Overview>,
+    /// BL9954: the outputs whose top bar is off because a full-screen window fills them.
+    pub fullscreen_bar: crate::fullscreen_bar::FullscreenBar,
+    /// BL9954: the windows whose client asked for full screen itself (a video's button, F in YouTube): Escape is the client's.
+    pub client_fullscreen: std::collections::HashSet<WindowId>,
     /// BL9700: the window currently in its own macOS-style fullscreen Space (bar hidden, reveals at top edge).
     pub fullscreen_space_window: Option<WindowId>,
     /// BL9700: true when a window is in fullscreen-in-Space mode and the bar should auto-hide.
@@ -3538,6 +3577,12 @@ pub struct CompositorState {
     /// Loaded at startup and on config reload; used to resolve per-output
     /// blur radius and tint opacity during glass surface rendering.
     pub desktop_config: crate::config::platform_files::DesktopConfig,
+}
+
+impl Default for CompositorState {
+    fn default() -> Self {
+        CompositorState::new(OutputConfig::default())
+    }
 }
 
 /// One entry in the animation trace ring buffer. Recorded by the compositor's
@@ -4429,6 +4474,8 @@ window_menu: None,
             ime_popup: None,
             errors: Default::default(),
             overview: None,
+            fullscreen_bar: Default::default(),
+            client_fullscreen: Default::default(),
             fullscreen_space_window: None,
             bar_auto_hide: false,
             bar_reveal: false,
@@ -4544,10 +4591,57 @@ window_menu: None,
 
     /// BL2469: whether `ss` is the top bar of output `index` and that output's bar is switched off (not drawn, not hit there).
     pub fn bar_hidden_on_output(&self, ss: &ShellSurfaceState, index: usize) -> bool {
-        ss.kind == ShellKind::TopBar && {
-            let name = self.outputs.get(index).map(|o| o.config.name.as_str()).unwrap_or(self.output.name.as_str());
-            !self.bar_enabled_on(name)
+        if ss.kind != ShellKind::TopBar {
+            return false;
         }
+        let name = self.outputs.get(index).map(|o| o.config.name.as_str()).unwrap_or(self.output.name.as_str());
+        if !self.bar_enabled_on(name) || self.fullscreen_bar.hidden.contains(&index) {
+            return true;
+        }
+        // BL9890: Settings > Appearance > Menu bar > "Automatically hide and show the menu bar".
+        self.menu_bar_hidden(name, index)
+    }
+
+    /// BL9890: how the menu bar of output `index` is shown, from `menu_bar_auto_hide` in desktop.json.
+    ///
+    /// - `"off"` (the default): the bar is always there.
+    /// - `"always"`: the bar is hidden and comes back when the pointer reaches the top of its output (the reveal strip).
+    /// - `"fullscreen"`: as `"always"`, but only while a window is fullscreen on the desktop (`auto_hide_bars`).
+    pub fn menu_bar_auto_hide_mode(&self) -> MenuBarAutoHide {
+        MenuBarAutoHide::from_config(&self.desktop_config.menu_bar_auto_hide)
+    }
+
+    /// BL9890: whether the menu bar of output `index` is hidden right now because of the auto-hide setting (the pointer is not
+    /// in the reveal strip, and for `"fullscreen"` a window is fullscreen).
+    pub fn menu_bar_hidden(&self, _name: &str, index: usize) -> bool {
+        match self.menu_bar_auto_hide_mode() {
+            MenuBarAutoHide::Off => false,
+            MenuBarAutoHide::Always => !self.pointer_in_bar_reveal(index),
+            MenuBarAutoHide::FullScreen => self.auto_hide_bars && !self.pointer_in_bar_reveal(index),
+        }
+    }
+
+    /// BL9890: whether the pointer is in the reveal strip at the top of output `index` (the row the menu bar occupies,
+    /// [`MENU_BAR_REVEAL_PX`] deep). The pointer's position is in the global logical space, as is the output's.
+    pub fn pointer_in_bar_reveal(&self, index: usize) -> bool {
+        let Some(o) = self.outputs.get(index) else {
+            // No output table (a test state): the single output is the one the pointer is measured against.
+            return self.cursor_position.1 <= MENU_BAR_REVEAL_PX;
+        };
+        if !o.active {
+            return false;
+        }
+        let (ox, oy) = o.position;
+        // The pointer's position is in logical pixels; so is the output's width (its physical pixels over its scale).
+        let scale = if o.config.scale > 0.0 { o.config.scale } else { 1.0 };
+        let logical_w = o.config.physical_size.0 as f64 / scale;
+        let x = self.cursor_position.0;
+        let y = self.cursor_position.1;
+        y >= oy as f64
+            && y <= oy as f64 + MENU_BAR_REVEAL_PX
+            // a pointer left of the output or beyond its right edge is not asking for this output's bar
+            && x >= ox as f64
+            && x <= ox as f64 + logical_w
     }
 
     /// BL2469: take a new `bar_outputs`; true when it changed (the caller repaints every output).
@@ -4745,6 +4839,9 @@ window_menu: None,
             return false;
         }
         let idx = self.view_output.unwrap_or(0);
+        if ss.kind == ShellKind::TopBar && self.fullscreen_bar.hidden.contains(&idx) {
+            return false; // BL9954
+        }
         match &ss.output_id {
             Some(id) => id.0 == format!("sankasi-output-{idx}"),
             None => idx == self.desktop_primary_index() || ss.kind == ShellKind::Wallpaper,

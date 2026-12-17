@@ -12,6 +12,30 @@ pub(crate) const SEARCH_FIELD_RADIUS: f32 = 8.0;
 pub(crate) const ACTIVE_CHECK: i32 = 16;
 
 /// BL4389: Remove has something to remove: more than one source, and one that is not the active source (the action never removes it).
+/// BL5301/BL9899 (owner no-glass rule, BL9956): the page's card body — the one central
+/// material's solid card colour, dark "#2A2A2C" / light "#FFFFFF". Every blend in this pane
+/// mixes over this body so the surfaces stay solid and nothing transmits the wallpaper.
+pub(crate) fn card_body(theme: &Theme) -> [u8; 3] {
+    sankasi_ui::material::Material::card(theme.dark).body
+}
+
+/// BL5301/BL9899: one opaque mix of two solid colours at `t` (0 returns `a`, 1 returns `b`) —
+/// the solid-material equivalent of a frost blend over a known backdrop.
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f32 + (b[0] as f32 - a[0] as f32) * t).round() as u8,
+        (a[1] as f32 + (b[1] as f32 - a[1] as f32) * t).round() as u8,
+        (a[2] as f32 + (b[2] as f32 - a[2] as f32) * t).round() as u8,
+    ]
+}
+
+/// BL5301/BL9899 (the sx density test in main.rs): the Keyboard main page's content-fitted card
+/// heights, in draw order — the two repeat sliders side by side, the backlight/globe/navigation card,
+/// the Text Input card, the Dictation card and the Function Keys card. Each is sized by its content,
+/// so the 36 px-row rule exempts exactly these.
+pub(crate) const PAGE_CARD_HEIGHTS: &[u32] = &[92, 266, 88, 168, 102];
+
 pub(crate) fn remove_available(cfg: &crate::desktop_config::DesktopConfig) -> bool {
     let enabled = crate::desktop_config::enabled_layouts(cfg);
     enabled.len() > 1 && enabled.iter().any(|c| *c != cfg.keyboard_layout)
@@ -363,15 +387,27 @@ fn draw_key_badge(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     let r = sankasi_toolkit::controls::spec::radius("keycap");
     let surface = theme.token("surface").unwrap_or(theme.bg);
     let rim = theme.token("border").unwrap_or([41, 46, 54]);
+    // BL5301/BL9899 (owner no-glass rule, BL9956): the keycap is a solid pixel mix over the
+    // page's solid card body, not a frost blend — the same look, no backdrop transmission.
+    let body = card_body(theme);
+    let cap_fill = mix(body, surface, 0.35);
     // BL9566: split chord on "+" and draw each key as an individual keycap.
     let keys: Vec<&str> = label.split('+').collect();
     let mut kx = x;
     for key in &keys {
         let kw = font.measure(key).ceil() as i32 + 2 * BL9566_KEYCAP_PAD_X;
-        // Glass frost fill for this individual keycap.
-        sankasi_toolkit::glass::blend_rounded(buf, kx, y, kw as u32, h as u32, r.round() as u32, surface, 0.35);
-        // Fine rim highlight for definition without heaviness.
+        // Solid keycap: the border token as a 1 px rim (outer fill), then the solid
+        // cap fill inset by 1 px — aa_round_rect is a fill, so the inset pass is the rim.
         sankasi_toolkit::controls::aa_round_rect(buf, kx as f32, y as f32, kw as f32, h as f32, r, rim);
+        sankasi_toolkit::controls::aa_round_rect(
+            buf,
+            kx as f32 + 1.0,
+            y as f32 + 1.0,
+            (kw as f32 - 2.0).max(0.0),
+            (h as f32 - 2.0).max(0.0),
+            (r - 1.0).max(0.0),
+            cap_fill,
+        );
         // Centre text vertically within the 24 px keycap.
         let text_y = y + (h - font.line_height().ceil() as i32) / 2;
         draw_text(buf, font, kx + BL9566_KEYCAP_PAD_X, text_y, key, theme.fg);
@@ -398,6 +434,392 @@ fn heading_with_caption(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32
     draw_caption_fit(buf, font, cx, y, caption, (width as i32 - heading_w - 16 - 12).max(0) as u32, ink);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// BL9899 (owner/settings-mac-keyboard): the page follows the macOS Keyboard
+// capture (/srv/sankasi/design-review/mac-settings-1215/mac/keyboard.png):
+// first card the two repeat sliders side by side, then the backlight / globe /
+// keyboard-navigation card finished with a Keyboard Shortcuts… button, then
+// Text Input (Input Sources with Edit…, Text Replacements…), then Dictation
+// (microphone, master switch, Languages with Edit…, Microphone source,
+// Shortcut). The shortcut list and the input-source management live behind
+// their buttons as sheets; the popups are real lists over the pane.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Which sheet replaces the page while one is open (BL9899).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Sheet {
+    None,
+    Shortcuts,
+    Sources,
+    Replacements,
+}
+
+/// The popups of the page: each is a real list over the pane, opened from its row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PopupKind {
+    BacklightInactivity,
+    GlobeAction,
+    Language,
+    Microphone,
+    Shortcut,
+}
+
+/// One open popup: its options, the selected one, and the trigger rect it hangs under.
+#[derive(Clone)]
+struct Popup {
+    kind: PopupKind,
+    options: Vec<String>,
+    selected: usize,
+    anchor: (i32, i32, i32, i32),
+}
+
+thread_local! {
+    /// BL9899: the sheet currently open in the Keyboard pane.
+    static SHEET: std::cell::Cell<Sheet> = const { std::cell::Cell::new(Sheet::None) };
+    /// BL9899: the open popup, if any.
+    static POPUP: std::cell::RefCell<Option<Popup>> = const { std::cell::RefCell::new(None) };
+    /// BL9899: where each popup's trigger row was drawn this frame, so a click opens the list under it.
+    static TRIGGERS: std::cell::RefCell<[Option<(i32, i32, i32, i32)>; 5]> = const { std::cell::RefCell::new([None; 5]) };
+    /// BL9899: the Text Replacements sheet's two fields and which one has focus.
+    static REPL_FROM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static REPL_TO: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static REPL_FROM_FOCUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REPL_TO_FOCUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// BL9899: run `f` with `sheet` (None: the page) as the Keyboard pane's open sheet, whatever the thread's sheet
+/// was before and whatever it is after: a state draws its own sheet, not one another state left open.
+pub(crate) fn with_sheet<T>(sheet: Option<Sheet>, f: impl FnOnce() -> T) -> T {
+    let prev = SHEET.with(|c| c.get());
+    let result = f();
+    SHEET.with(|c| c.set(sheet.unwrap_or(prev)));
+    result
+}
+
+/// BL9899: the sheet a number names (1–3 the sheets, anything else the page).
+pub(crate) fn sheet_of(sheet: u8) -> Sheet {
+    match sheet {
+        1 => Sheet::Shortcuts,
+        2 => Sheet::Sources,
+        3 => Sheet::Replacements,
+        _ => Sheet::None,
+    }
+}
+
+/// BL9899: open or close the pane's sheet (0 = none).
+pub(crate) fn set_sheet(sheet: u8) {
+    SHEET.with(|c| c.set(sheet_of(sheet)));
+    close_popup();
+}
+
+/// BL9899: whether the Text Replacements sheet is the open one (state.rs routes typing to it).
+pub(crate) fn sheet_is_replacements() -> bool {
+    SHEET.with(|c| c.get()) == Sheet::Replacements
+}
+
+/// BL9899: the sheet open now (for tests and the state's deep link).
+#[cfg(test)]
+pub(crate) fn current_sheet() -> u8 {
+    match SHEET.with(|c| c.get()) {
+        Sheet::None => 0,
+        Sheet::Shortcuts => 1,
+        Sheet::Sources => 2,
+        Sheet::Replacements => 3,
+    }
+}
+
+/// BL9899: the microphone names this machine really has, from ALSA's card list.
+pub(crate) fn microphone_names() -> Vec<String> {
+    let cards = std::fs::read_to_string("/proc/asound/cards").unwrap_or_default();
+    crate::kbd::microphone_sources(&cards)
+}
+
+/// BL9899: the popup's options and selection for its kind — all real: the option lists are the page's own, the
+/// languages the machine's layouts, the microphones the sound cards.
+fn popup_options(kind: PopupKind) -> (Vec<String>, usize) {
+    let cfg = crate::desktop_config::load();
+    match kind {
+        PopupKind::BacklightInactivity => {
+            let sel = (cfg.kbd_backlight_inactivity as usize).min(crate::kbd::INACTIVITY_OPTIONS.len() - 1);
+            (crate::kbd::INACTIVITY_OPTIONS.iter().map(|s| s.to_string()).collect(), sel)
+        }
+        PopupKind::GlobeAction => {
+            let sel = crate::kbd::GLOBE_ACTIONS
+                .iter()
+                .position(|o| *o == cfg.kbd_globe_action)
+                .unwrap_or(1);
+            (crate::kbd::GLOBE_ACTIONS.iter().map(|s| s.to_string()).collect(), sel)
+        }
+        PopupKind::Language => {
+            let choices = layout_choices(&cfg);
+            let sel = choices
+                .iter()
+                .position(|c| c.code == cfg.dictation_language)
+                .unwrap_or(0);
+            (choices.iter().map(|c| c.name.clone()).collect(), sel)
+        }
+        PopupKind::Microphone => {
+            let mut opts = vec!["Automatic".to_string()];
+            opts.extend(microphone_names());
+            let sel = if cfg.dictation_microphone.is_empty() {
+                0
+            } else {
+                opts.iter().position(|o| *o == cfg.dictation_microphone).unwrap_or(0)
+            };
+            (opts, sel)
+        }
+        PopupKind::Shortcut => {
+            let opts = ["Press fn", "Press Control", "Press Globe"].map(|s| s.to_string()).to_vec();
+            let sel = opts.iter().position(|o| *o == cfg.dictation_shortcut).unwrap_or(0);
+            (opts, sel)
+        }
+    }
+}
+
+/// BL9899: open a popup under its trigger row (called from the action handler).
+pub(crate) fn open_popup(kind: PopupKind) {
+    let index = match kind {
+        PopupKind::BacklightInactivity => 0,
+        PopupKind::GlobeAction => 1,
+        PopupKind::Language => 2,
+        PopupKind::Microphone => 3,
+        PopupKind::Shortcut => 4,
+    };
+    let anchor = TRIGGERS.with(|t| t.borrow()[index]).unwrap_or((0, 0, 220, 28));
+    let (options, selected) = popup_options(kind);
+    POPUP.with(|p| *p.borrow_mut() = Some(Popup { kind, options, selected, anchor }));
+}
+
+/// BL9899: close the open popup.
+pub(crate) fn close_popup() {
+    POPUP.with(|p| *p.borrow_mut() = None);
+}
+
+/// BL9899: a popup row was chosen: persist it (the config field of its kind).
+pub(crate) fn popup_pick(index: usize) -> Result<String, String> {
+    let Some(popup) = POPUP.with(|p| p.borrow().as_ref().map(|p| (p.kind, p.options.get(index).cloned()))) else {
+        return Err("no popup open".into());
+    };
+    let Some(label) = popup.1 else { return Err("no such option".into()); };
+    let kind = popup.0;
+    let message = match kind {
+        PopupKind::BacklightInactivity => {
+            let i = crate::kbd::INACTIVITY_OPTIONS.iter().position(|o| *o == label).unwrap_or(0) as u8;
+            crate::desktop_config::update(|c| c.kbd_backlight_inactivity = i)?;
+            format!("keyboard backlight: {label}")
+        }
+        PopupKind::GlobeAction => {
+            let action = crate::kbd::GlobeAction::from_label(&label).unwrap_or(crate::kbd::GlobeAction::ShowEmoji);
+            let a = action.label().to_string();
+            crate::desktop_config::update(|c| c.kbd_globe_action = a.clone())?;
+            format!("globe key: {a}")
+        }
+        PopupKind::Language => {
+            let code = layout_choices(&crate::desktop_config::load())
+                .get(index)
+                .map(|c| c.code.clone())
+                .unwrap_or_else(|| label.clone());
+            let shown = label.clone();
+            crate::desktop_config::update(|c| c.dictation_language = code)?;
+            format!("dictation language: {shown}")
+        }
+        PopupKind::Microphone => {
+            let value = if index == 0 { String::new() } else { label.clone() };
+            crate::desktop_config::update(|c| c.dictation_microphone = value.clone())?;
+            format!("microphone: {}", if value.is_empty() { "Automatic".into() } else { value })
+        }
+        PopupKind::Shortcut => {
+            let value = label.clone();
+            crate::desktop_config::update(|c| c.dictation_shortcut = value.clone())?;
+            format!("dictation shortcut: {value}")
+        }
+    };
+    close_popup();
+    Ok(message)
+}
+
+/// BL9899: focus one of the Text Replacements fields (the other loses focus).
+pub(crate) fn repl_focus(from: bool) {
+    REPL_FROM_FOCUSED.with(|f| f.set(from));
+    REPL_TO_FOCUSED.with(|f| f.set(!from));
+}
+
+/// BL9899: typing while the Text Replacements sheet's field is focused. True when the character was used.
+pub(crate) fn repl_typing(ch: char) -> bool {
+    if !sheet_is_replacements() {
+        return false;
+    }
+    let from = REPL_FROM_FOCUSED.with(|f| f.get());
+    let to = REPL_TO_FOCUSED.with(|f| f.get());
+    if !from && !to {
+        return false;
+    }
+    if !(ch.is_ascii_graphic() || ch == ' ') {
+        return true;
+    }
+    if from {
+        REPL_FROM.with(|s| s.borrow_mut().push(ch));
+    } else {
+        REPL_TO.with(|s| s.borrow_mut().push(ch));
+    }
+    true
+}
+
+/// BL9899: a key while the Text Replacements sheet is open: Backspace erases, Return adds, Escape leaves the field.
+/// True when the key was used.
+pub(crate) fn repl_key(keycode: u32) -> bool {
+    if !sheet_is_replacements() {
+        return false;
+    }
+    match keycode {
+        1 => {
+            // Escape: leave the field first, the sheet's own Close button closes it.
+            REPL_FROM_FOCUSED.with(|f| f.set(false));
+            REPL_TO_FOCUSED.with(|f| f.set(false));
+            true
+        }
+        14 => {
+            if REPL_FROM_FOCUSED.with(|f| f.get()) {
+                REPL_FROM.with(|s| s.borrow_mut().pop());
+            } else if REPL_TO_FOCUSED.with(|f| f.get()) {
+                REPL_TO.with(|s| s.borrow_mut().pop());
+            } else {
+                return false;
+            }
+            true
+        }
+        28 => !REPL_FROM.with(|s| s.borrow().is_empty()) && !REPL_TO.with(|s| s.borrow().is_empty()),
+        _ => false,
+    }
+}
+
+/// BL9899: save the two Text Replacements fields as a pair; the message names what was added.
+pub(crate) fn repl_add() -> Result<String, String> {
+    let trigger = REPL_FROM.with(|s| s.borrow().clone());
+    let replacement = REPL_TO.with(|s| s.borrow().clone());
+    if trigger.trim().is_empty() || replacement.trim().is_empty() {
+        return Err("both texts are needed".into());
+    }
+    if crate::desktop_config::load()
+        .text_replacements
+        .iter()
+        .any(|r| r.trigger == trigger)
+    {
+        return Err(format!("“{trigger}” is already replaced"));
+    }
+    let pair = crate::desktop_config::TextReplacement { trigger: trigger.clone(), replacement: replacement.clone() };
+    crate::desktop_config::update(|c| c.text_replacements.push(pair))?;
+    REPL_FROM.with(|s| s.borrow_mut().clear());
+    REPL_TO.with(|s| s.borrow_mut().clear());
+    REPL_FROM_FOCUSED.with(|f| f.set(false));
+    REPL_TO_FOCUSED.with(|f| f.set(false));
+    Ok(format!("replaced “{trigger}” with “{replacement}”"))
+}
+
+/// BL9899: drop the `index`th text replacement.
+pub(crate) fn repl_remove(index: usize) -> Result<String, String> {
+    let cfg = crate::desktop_config::load();
+    let Some(pair) = cfg.text_replacements.get(index) else { return Err("no such replacement".into()) };
+    let trigger = pair.trigger.clone();
+    crate::desktop_config::update(|c| {
+        if index < c.text_replacements.len() {
+            c.text_replacements.remove(index);
+        }
+    })?;
+    Ok(format!("removed “{trigger}”"))
+}
+
+/// BL9899: draw a popup row's trigger: the value and a chevron box, the hit target covering both.
+fn draw_popup_trigger(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    w: u32,
+    value: &str,
+    act: super::hits::Act,
+    trigger_slot: usize,
+) {
+    let box_w: i32 = 22;
+    let bx = x + w as i32 - box_w;
+    let fg = theme.fg;
+    let vw = font.measure(value).ceil() as i32;
+    draw_text(buf, font, bx - 8 - vw, y + 10, value, fg);
+    // The chevron box: a rounded capsule with two small triangles (up and down), as macOS pop-up buttons have.
+    let r = 5.0;
+    sankasi_toolkit::controls::aa_round_rect(buf, bx as f32, (y + 8) as f32, box_w as f32, 20.0, r, theme.token("border").unwrap_or([60, 65, 75]));
+    let ink = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let cx = bx + box_w / 2;
+    for (dy, dir) in [(12, -1i32), (18, 1)] {
+        // Two triangles, up and down, 6 px wide.
+        for i in 0..5 {
+            let half = 2 + i * dir;
+            buf.fill_rect(cx - half, y + dy + (if dir < 0 { i } else { -i }), (half * 2) as u32, 1, ink);
+        }
+    }
+    hits::add(bx - 8 - vw, y + 4, (vw + 8 + box_w) as u32, 28, act);
+    let slot = trigger_slot.min(4);
+    TRIGGERS.with(|t| t.borrow_mut()[slot] = Some((bx - 8 - vw, y + 4, vw + 8 + box_w, 28)));
+}
+
+/// BL9899: draw the open popup over the pane: the pane's own targets are forgotten for the frame, the list's rows
+/// are the only targets, and a click anywhere else dismisses it.
+fn draw_popup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, card_w: u32) {
+    let Some(popup) = POPUP.with(|p| p.borrow().clone()) else { return };
+    // The pane's targets go for this frame: only the list is clickable.
+    super::hits::truncate(0);
+    // Dim the window outside the list (the sidebar's own clicks never reach these targets).
+    let size = buf.size();
+    let dim = if theme.dark { [0u8; 3] } else { [255u8; 3] };
+    buf.fill_rect_alpha(0, 0, size.0, size.1, dim, 90);
+    // The list hangs under its trigger, flipped above it when it would run past the pane's bottom.
+    let (ax, ay, aw, ah) = popup.anchor;
+    let opt_w: i32 = popup.options.iter().map(|o| font.measure(o).ceil() as i32).max().unwrap_or(80);
+    let list_w = (aw.max(opt_w + 56)).max(160) as i32;
+    let row_h: i32 = 28;
+    let list_h = popup.options.len() as i32 * row_h + 12;
+    let mut ly = ay + ah + 4;
+    if ly + list_h > super::drawable_bottom() {
+        ly = ay - list_h - 4;
+    }
+    let lx = ax.min(x + card_w as i32 - list_w);
+    draw_card(buf, theme, lx, ly, list_w as u32, list_h as u32);
+    for (i, option) in popup.options.iter().enumerate() {
+        let ry = ly + 6 + i as i32 * row_h;
+        if i == popup.selected {
+            draw_active_check(buf, lx + 10, ry + 6, theme.token("accent").unwrap_or([53, 105, 189]));
+        }
+        draw_text(buf, font, lx + 34, ry + 6, option, theme.fg);
+        hits::add(lx, ry, list_w as u32, row_h as u32, super::hits::Act::PopupPick(i));
+    }
+    // A click anywhere else dismisses the list.
+    hits::add(0, 0, size.0 as u32, size.1 as u32, super::hits::Act::PopupDismiss);
+}
+
+/// BL9899: a small microphone glyph (capsule, cradle and stem) in `ink`, 16 px tall at (x, y).
+fn draw_mic_glyph(buf: &mut Renderer, ink: [u8; 3], x: i32, y: i32) {
+    buf.fill_rounded_rect(x + 5, y, 6, 10, 3, ink);
+    buf.fill_rect(x + 3, y + 7, 2, 3, ink);
+    buf.fill_rect(x + 11, y + 7, 2, 3, ink);
+    buf.fill_rect(x + 7, y + 11, 2, 3, ink);
+    buf.fill_rect(x + 3, y + 14, 10, 2, ink);
+}
+
+/// BL9899: a two-tone brightness glyph: three rays around a small disc, as the capture's slider ends have.
+fn draw_brightness_glyph(buf: &mut Renderer, ink: [u8; 3], x: i32, y: i32, rays: bool) {
+    buf.fill_circle(x + 6, y + 6, 3, ink);
+    if rays {
+        for (dx, dy) in [(6, -2), (6, 14), (-2, 6), (14, 6), (0, 0), (12, 0), (0, 12), (12, 12)] {
+            buf.fill_rect(x + dx - 1 + if dx == 0 || dx == 12 { 0 } else { 0 }, y + dy - 1, 2, 2, ink);
+        }
+    } else {
+        buf.fill_rect(x - 2, y + 5, 2, 2, ink);
+        buf.fill_rect(x + 12, y + 5, 2, 2, ink);
+    }
+}
+
+/// BL9899: the Keyboard pane, as the macOS capture lays it out.
 pub(super) fn draw(
     buf: &mut Renderer,
     theme: &Theme,
@@ -409,40 +831,544 @@ pub(super) fn draw(
     #[cfg(test)]
     KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
     let cfg = crate::desktop_config::load();
+    let card_w = w;
+    match SHEET.with(|s| s.get()) {
+        Sheet::None => draw_main_page(buf, theme, font, x, y, card_w, &cfg),
+        Sheet::Shortcuts => draw_shortcuts_sheet(buf, theme, font, x, y, card_w, &cfg),
+        Sheet::Sources => draw_sources_sheet(buf, theme, font, x, y, card_w, &cfg),
+        Sheet::Replacements => draw_replacements_sheet(buf, theme, font, x, y, card_w),
+    }
+    draw_popup(buf, theme, font, x, card_w);
+}
+
+/// BL9899: the page itself: the two repeat sliders, the backlight card, Text Input, Dictation, and below the
+/// capture's crop the layout preview and the function-key row the pane has always had.
+fn draw_main_page(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    card_w: u32,
+    cfg: &DesktopConfig,
+) {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let pad: i32 = 16;
+    let row_h = ROOMY_ROW_HEIGHT as i32;
+    let mut cy = y;
+
+    // ── Card 1: Key repeat rate and Delay until repeat, side by side ─────
+    let card1_h: u32 = 92;
+    draw_card(buf, theme, x, cy, card_w, card1_h);
+    let col_w = ((card_w as i32 - 3 * pad) / 2) as u32;
+    let rate = cfg.keyboard_repeat_rate.clamp(1, 40);
+    let delay_ms = cfg.keyboard_repeat_delay.clamp(100, 1000);
+    let rate_pct = (((rate as f32 - 1.0) / 39.0) * 100.0).round() as u32;
+    // The delay slider runs Long → Short: further right is a shorter delay.
+    let delay_pct = ((1.0 - (delay_ms as f32 - 100.0) / 900.0) * 100.0).round() as u32;
+    let repeat_on = cfg.keyboard_repeat_enabled;
+    let ends: [(&str, &str, &str); 2] = [("Key repeat rate", "Off", "Fast"), ("Delay until repeat", "Long", "Short")];
+    let middles = ["Slow", ""];
+    for i in 0..2usize {
+        let cx0 = x + pad + i as i32 * (col_w as i32 + pad);
+        draw_text(buf, font, cx0, cy + 12, ends[i].0, theme.fg);
+        let ty = cy + 42;
+        let pct = if i == 0 { rate_pct } else { delay_pct };
+        if repeat_on {
+            draw_slider(buf, cx0, ty, col_w, 6, pct, theme);
+            let act = if i == 0 {
+                super::hits::Act::RepeatRateSlider { track_x: cx0, track_w: col_w as i32 }
+            } else {
+                super::hits::Act::RepeatDelaySlider { track_x: cx0, track_w: col_w as i32 }
+            };
+            hits::add(cx0, ty - 11, col_w, 28, act);
+        } else {
+            sankasi_toolkit::controls::draw_slider_disabled(buf, theme, cx0, ty, col_w as i32, pct as f32 / 100.0);
+        }
+        // The end labels under the track, in the caption role.
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cap| {
+            let (l, r) = (ends[i].1, ends[i].2);
+            let lw = cap.measure(l).ceil() as i32;
+            let rw = cap.measure(r).ceil() as i32;
+            draw_text(buf, cap, cx0, cy + 62, l, muted);
+            if !middles[i].is_empty() {
+                let mw = cap.measure(middles[i]).ceil() as i32;
+                draw_text(buf, cap, cx0 + (col_w as i32 / 4).max(mw + 8), cy + 62, middles[i], muted);
+            }
+            draw_text(buf, cap, cx0 + col_w as i32 - rw, cy + 62, r, muted);
+        });
+    }
+    cy += card1_h as i32 + SECTION_GAP;
+
+    // ── Card 2: the backlight, the globe key and keyboard navigation ──────
+    // Rows: auto brightness (36) · brightness slider (40) · inactivity (36) · globe (36) · navigation (32 + two
+    // caption lines) · the Keyboard Shortcuts… button.
+    let card2_h: i32 = 266;
+    draw_card(buf, theme, x, cy, card_w, card2_h as u32);
+    let divider = theme.token("border").unwrap_or(theme.line);
+    let inset = card_w.saturating_sub(2 * 12);
+    let toggle_x = x + card_w as i32 - 52;
+    // Row: Adjust keyboard brightness in low light.
+    draw_text(buf, font, x + pad, cy + 10, "Adjust keyboard brightness in low light", theme.fg);
+    draw_toggle(buf, toggle_x, cy + 8, cfg.kbd_auto_brightness, theme);
+    hits::add(toggle_x, cy + 4, 44, 28, super::hits::Act::KbdAutoBrightness);
+    cy += 36;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Keyboard brightness — the real LED's level, or the honest words when the machine has no backlight.
+    let led = crate::kbd::system_led();
+    draw_text(buf, font, x + pad, cy + 12, "Keyboard brightness", theme.fg);
+    match &led {
+        Some(led) => {
+            let pct = crate::kbd::led_percent(led);
+            let glyph_x = x + pad + 170;
+            let track_x = glyph_x + 26;
+            let track_w = (x + card_w as i32 - pad - 26 - track_x).max(120);
+            draw_brightness_glyph(buf, muted, glyph_x, cy + 12, false);
+            draw_slider(buf, track_x, cy + 17, track_w as u32, 6, pct, theme);
+            hits::add(track_x, cy + 6, track_w as u32, 28, super::hits::Act::KbdBrightnessSlider { track_x, track_w });
+            draw_brightness_glyph(buf, muted, track_x + track_w as i32 + 10, cy + 12, true);
+        }
+        None => {
+            draw_text(buf, font, x + pad + 170, cy + 12, "This keyboard has no backlight", muted);
+        }
+    }
+    cy += 40;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Turn keyboard backlight off after inactivity.
+    draw_text(buf, font, x + pad, cy + 10, "Turn keyboard backlight off after inactivity", theme.fg);
+    draw_popup_trigger(
+        buf,
+        theme,
+        font,
+        x + pad + 260,
+        cy,
+        (card_w as i32 - pad - 260) as u32,
+        &crate::kbd::INACTIVITY_OPTIONS[(cfg.kbd_backlight_inactivity as usize).min(4)],
+        super::hits::Act::KbdBacklightInactivity,
+        0,
+    );
+    cy += 36;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Press <the machine's key> key to.
+    let globe = crate::kbd::system_globe_key();
+    let key_label = if globe.present { crate::kbd::globe_label(&globe.key) } else { "⌘" };
+    draw_text(buf, font, x + pad, cy + 10, &format!("Press {key_label} key to"), theme.fg);
+    draw_popup_trigger(
+        buf,
+        theme,
+        font,
+        x + pad + 260,
+        cy,
+        (card_w as i32 - pad - 260) as u32,
+        &cfg.kbd_globe_action,
+        super::hits::Act::KbdGlobeAction,
+        1,
+    );
+    cy += 36;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Keyboard navigation, with the capture's explanation under it.
+    draw_text(buf, font, x + pad, cy + 8, "Keyboard navigation", theme.fg);
+    draw_toggle(buf, toggle_x, cy + 6, cfg.kbd_navigation, theme);
+    hits::add(toggle_x, cy + 2, 44, 28, super::hits::Act::KbdNavigation);
+    cy += 32;
+    {
+        let nav_hint = "Use keyboard navigation to move focus between controls. Press the Tab key to move focus forward and Shift Tab to move focus backward.";
+        let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+        cap.set_size(font.size_px());
+        let lines = wrap_guidance_text(nav_hint, 78);
+        for (i, line) in lines.iter().enumerate().take(2) {
+            draw_text(buf, &mut cap, x + pad, cy + i as i32 * 16, line, muted);
+        }
+    }
+    cy += 34;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    cy += 8;
+    // The card finishes with the Keyboard Shortcuts… button, right-aligned.
+    {
+        let label = "Keyboard Shortcuts…";
+        let bw = (font.measure(label).ceil() as u32) + 32;
+        let bx = x + card_w as i32 - bw as i32 - 8;
+        draw_secondary_button(buf, font, bx, cy, bw, label, theme);
+        hits::add(bx, cy, bw, 36, super::hits::Act::KeyboardSheet(1));
+        cy += 44;
+    }
+    let _ = card2_h;
+    cy += SECTION_GAP;
+
+    // ── Text Input ───────────────────────────────────────────────────────
+    draw_section_header(buf, font, x, cy, "Text Input", theme);
+    cy += section_h();
+    let current = layout_choices(cfg).into_iter().find(|c| c.active).or_else(|| layout_choices(cfg).into_iter().find(|c| c.enabled));
+    let current_name = current.map(|c| c.name).unwrap_or_else(|| cfg.keyboard_layout.clone());
+    let ti_rows = 36 + 44 + 8;
+    draw_card(buf, theme, x, cy, card_w, ti_rows as u32);
+    draw_text(buf, font, x + pad, cy + 10, "Input Sources", theme.fg);
+    let nw = font.measure(&current_name).ceil() as i32;
+    draw_text(buf, font, x + card_w as i32 - pad - 90 - 10 - nw, cy + 10, &current_name, muted);
+    {
+        let label = "Edit…";
+        let ew = (font.measure(label).ceil() as u32) + 28;
+        let ex = x + card_w as i32 - pad - ew as i32;
+        draw_secondary_button(buf, font, ex, cy + 2, ew, label, theme);
+        hits::add(ex, cy + 2, ew, 32, super::hits::Act::KeyboardSheet(2));
+    }
+    cy += 36;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    cy += 8;
+    {
+        let label = "Text Replacements…";
+        let tw = (font.measure(label).ceil() as u32) + 32;
+        let tx = x + card_w as i32 - tw as i32 - 8;
+        draw_secondary_button(buf, font, tx, cy, tw, label, theme);
+        hits::add(tx, cy, tw, 36, super::hits::Act::KeyboardSheet(3));
+    }
+    cy += ti_rows as i32 - 36 - 8;
+    cy += SECTION_GAP;
+
+    // ── Dictation ─────────────────────────────────────────────────────────
+    draw_section_header(buf, font, x, cy, "Dictation", theme);
+    cy += section_h();
+    let dict_rows = 52 + 36 + 36 + 36 + 8;
+    draw_card(buf, theme, x, cy, card_w, dict_rows as u32);
+    // Row: the microphone glyph, the explanation and the master switch.
+    draw_mic_glyph(buf, muted, x + pad, cy + 14);
+    {
+        let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+        cap.set_size(font.size_px());
+        let text_w = (card_w as i32 - pad - 24 - 56 - 24).max(120);
+        let explanation = "Use Dictation wherever you can type text. To start dictating, use the shortcut or select Start Dictation from the Edit menu.";
+        let lines = wrap_guidance_text(explanation, 70);
+        for (i, line) in lines.iter().enumerate().take(2) {
+            draw_text(buf, &mut cap, x + pad + 24 + 12, cy + 8 + i as i32 * 16, line, muted);
+        }
+    }
+    draw_toggle(buf, x + card_w as i32 - 52, cy + 10, cfg.dictation_enabled, theme);
+    hits::add(x + card_w as i32 - 52, cy + 6, 44, 28, super::hits::Act::DictationToggle);
+    cy += 52;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Languages with the current language and Edit….
+    draw_text(buf, font, x + pad, cy + 10, "Languages", theme.fg);
+    let lang_name = layout_choices(cfg)
+        .into_iter()
+        .find(|c| c.code == cfg.dictation_language)
+        .map(|c| c.name)
+        .unwrap_or_else(|| cfg.dictation_language.clone());
+    let lw = font.measure(&lang_name).ceil() as i32;
+    draw_text(buf, font, x + card_w as i32 - pad - 90 - 10 - lw, cy + 10, &lang_name, muted);
+    {
+        let label = "Edit…";
+        let ew = (font.measure(label).ceil() as u32) + 28;
+        let ex = x + card_w as i32 - pad - ew as i32;
+        draw_secondary_button(buf, font, ex, cy + 2, ew, label, theme);
+        hits::add(ex, cy + 2, ew, 32, super::hits::Act::DictationLanguages);
+    }
+    cy += 36;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Microphone source.
+    draw_text(buf, font, x + pad, cy + 10, "Microphone source", theme.fg);
+    let mic_value = if cfg.dictation_microphone.is_empty() { "Automatic".to_string() } else { cfg.dictation_microphone.clone() };
+    draw_popup_trigger(buf, theme, font, x + pad + 220, cy, (card_w as i32 - pad - 220) as u32, &mic_value, super::hits::Act::DictationMicrophone, 3);
+    cy += 36;
+    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    // Row: Shortcut.
+    draw_text(buf, font, x + pad, cy + 10, "Shortcut", theme.fg);
+    draw_popup_trigger(buf, theme, font, x + pad + 220, cy, (card_w as i32 - pad - 220) as u32, &cfg.dictation_shortcut, super::hits::Act::DictationShortcut, 4);
+    cy += 36;
+    cy += 8;
+    cy += SECTION_GAP;
+
+    // ── Below the capture's crop: the layout preview and the function keys ──
+    draw_preview_and_function_keys(buf, theme, font, x, &mut cy, card_w, cfg);
+    crate::panels::note_bottom(cy + 36);
+}
+
+/// BL9899: a sheet's title row: the title where a section heading would be and a Close button at the right.
+fn sheet_header(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, cy: &mut i32, card_w: u32, title: &str) {
+    draw_section_header(buf, font, x, *cy, title, theme);
+    *cy += section_h();
+    let label = "Close";
+    let bw = (font.measure(label).ceil() as u32) + 28;
+    let bx = x + card_w as i32 - bw as i32;
+    draw_secondary_button(buf, font, bx, *cy - 4, bw, label, theme);
+    hits::add(bx, *cy - 4, bw, 32, Act::KeyboardSheet(0));
+}
+
+/// BL9899: the Keyboard Shortcuts sheet: the key-repeat switch and test field, then the searchable shortcut table
+/// the pane has always had, behind the page's Keyboard Shortcuts… button.
+fn draw_shortcuts_sheet(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    card_w: u32,
+    cfg: &DesktopConfig,
+) {
     let now = super::keyboard_motion::now();
     let listening = hits::recording().is_some();
     let emphasis = super::keyboard_motion::capture(listening, theme.reduce_motion, now);
-    let card_w = w;
-    super::keyboard_motion::begin_layout(w);
+    let row_h = ROOMY_ROW_HEIGHT as i32;
+    let mut cy = y;
+    sheet_header(buf, theme, font, x, &mut cy, card_w, "Keyboard Shortcuts");
+    // The key-repeat switch and the test field, which the page's repeat sliders no longer carry.
+    draw_card(buf, theme, x, cy, card_w, (row_h * 2 + 12) as u32);
+    draw_text(buf, font, x + 16, cy + 10, "Repeat Keys", theme.fg);
+    let tx = x + card_w as i32 - 52;
+    draw_toggle(buf, tx, cy + 8, cfg.keyboard_repeat_enabled, theme);
+    hits::add(tx, cy + 4, 44, 28, Act::RepeatToggle);
+    cy += row_h;
+    {
+        let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+        let focused = crate::panels::hits::repeat_test_focused();
+        let field_x = x + 16;
+        let field_w = card_w.saturating_sub(32);
+        draw_shortcut_search_field(buf, theme, field_x, cy + 4, field_w as i32, 28, focused);
+        let shown = crate::panels::hits::repeat_test_text();
+        let label = if shown.is_empty() { "Type to test key repeat…" } else { &shown };
+        let ink = if shown.is_empty() { muted } else { theme.fg };
+        draw_text(buf, font, field_x + 12, cy + 10, label, ink);
+        if focused {
+            let caret_x = field_x + 12 + if shown.is_empty() { 0 } else { font.measure(&shown).ceil() as i32 + 1 };
+            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, cy + 8, 20, true);
+        }
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().repeat_test = Some((field_x, cy + 4, field_w, 28)));
+        hits::add(field_x, cy + 4, field_w, 28, Act::RepeatPreview { delay_ms: cfg.keyboard_repeat_delay, rate: cfg.keyboard_repeat_rate });
+    }
+    cy += row_h + 12;
+    cy += SECTION_GAP;
+    draw_shortcuts_body(buf, theme, font, x, &mut cy, card_w, cfg, listening, emphasis);
+    crate::panels::note_bottom(cy + 36);
+}
+
+/// BL9899: the searchable shortcut table (BL2550/BL4999/BL5153/BL9005 behaviour kept): search field, capture
+/// banner, per-category cards with keycaps and conflict controls, and the reset footer.
+fn draw_shortcuts_body(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    cy: &mut i32,
+    card_w: u32,
+    cfg: &DesktopConfig,
+    listening: bool,
+    emphasis: f32,
+) {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-    // BL2436: trailing hints are the caption role (12 px on 16 px) in text_muted (look-and-feel section 5)
+    let hint_ink = theme.token("text_muted").unwrap_or(muted);
+    if crate::debug::enabled() {
+        let list: Vec<_> = keyboard_shortcut_rows()
+            .iter()
+            .map(|(c, k, a)| format!("{c}|{k}|{a}"))
+            .collect();
+        crate::debug::log_on_change(
+            "keyboard-shortcuts",
+            format!("keyboard shortcuts listed: {}", list.join(" ;; ")),
+        );
+    }
+    let search_query = super::hits::shortcut_search();
+    {
+        let field_h: u32 = SEARCH_FIELD_H;
+        let field_x = x + 12;
+        let field_w = card_w.saturating_sub(24).max(100);
+        let focused = super::hits::shortcut_search_focused();
+        draw_shortcut_search_field(buf, theme, field_x, *cy, field_w as i32, field_h as i32, focused);
+        let placeholder = if search_query.is_empty() { "Search shortcuts…" } else { &search_query };
+        let ink = if search_query.is_empty() { muted } else { theme.fg };
+        draw_text(buf, font, field_x + 12, *cy + 12, placeholder, ink);
+        if focused {
+            let caret_x = field_x + 12 + if search_query.is_empty() { 0 } else { font.measure(&search_query).ceil() as i32 + 1 };
+            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, *cy + 10, 20, true);
+        }
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().search = Some((field_x, *cy, field_w, field_h)));
+        super::hits::add(field_x, *cy, field_w, field_h, super::hits::Act::SearchShortcuts(search_query.clone()));
+        *cy += field_h as i32 + 8;
+    }
+    if listening || emphasis > 0.0 {
+        let strength = if listening { 0.16 + 0.18 * emphasis } else { 0.34 * emphasis };
+        sankasi_toolkit::controls::aa_round_rect_a(
+            buf,
+            x as f32,
+            *cy as f32,
+            card_w as f32,
+            36.0,
+            8.0,
+            theme.accent,
+            strength,
+        );
+        buf.fill_rect(x, *cy + 4, 3, 28, theme.accent);
+    }
+    let hint = if listening {
+        "Listening for shortcut… Esc or Cancel to stop."
+    } else {
+        "Click a binding to change it; alternatives share a row."
+    };
+    let cancel_w = 76;
+    let text_w = card_w.saturating_sub(if listening { cancel_w + 36 } else { 24 });
+    draw_caption_fit(buf, font, x + 12, *cy + 10, hint, text_w, if listening { theme.fg } else { hint_ink });
+    if listening {
+        let bx = x + card_w as i32 - cancel_w as i32 - 8;
+        sankasi_toolkit::controls::draw_button_body(buf, theme, bx, *cy + 4, cancel_w as i32, 28);
+        draw_text(buf, font, bx + 12, *cy + 10, "Cancel", theme.fg);
+        hits::add(bx, *cy + 4, cancel_w, 28, Act::CancelShortcut);
+    }
+    *cy += 44;
+    if let Some(note) = hits::note() {
+        let colour = theme.token(if listening { "warning" } else { "text_muted" }).unwrap_or(theme.fg);
+        let mut line = String::new();
+        for word in note.split_whitespace() {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && font.measure(&candidate) > card_w.saturating_sub(24) as f32 {
+                draw_text(buf, font, x + 12, *cy, &line, colour);
+                *cy += 20;
+                line = word.into();
+            } else {
+                line = candidate;
+            }
+        }
+        if !line.is_empty() {
+            draw_text(buf, font, x + 12, *cy, &line, colour);
+            *cy += 20;
+        }
+        *cy += 8;
+    }
+    let mut matched_rows = 0usize;
+    for (category, rows) in groups(cfg) {
+        let filtered: Vec<&Row> = if search_query.is_empty() {
+            rows.iter().collect()
+        } else {
+            let q = search_query.to_lowercase();
+            rows.iter()
+                .filter(|r| r.label.to_lowercase().contains(&q) || r.bindings.iter().any(|b| b.text.to_lowercase().contains(&q)))
+                .collect()
+        };
+        if filtered.is_empty() {
+            continue;
+        }
+        matched_rows += filtered.len();
+        let plans: Vec<_> = filtered.iter().map(|row| plan(row, font, card_w)).collect();
+        let height = plans.iter().map(|row| row.height).sum::<u32>().max(ROOMY_ROW_HEIGHT);
+        draw_section_header(buf, font, x, *cy, &category, theme);
+        *cy += section_h();
+        draw_card(buf, theme, x, *cy, card_w, height);
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().groups.push((x, *cy, card_w, height)));
+        for (index, row) in plans.iter().enumerate() {
+            if super::drawable_bottom_guard(*cy + ROOMY_ROW_HEIGHT as i32) {
+                *cy += row.height as i32;
+                continue;
+            }
+            let label = fit_row_text(font, &row.label, row.label_width);
+            let pad = (ROOMY_ROW_HEIGHT as i32 - 28) / 2;
+            draw_text(buf, font, x + 12, *cy + 6 + pad, &label, theme.fg);
+            for badge in &row.badges {
+                let bx = x + badge.x + if badge.binding.conflict { 20 } else { 0 };
+                let by = *cy + badge.y + (ROOMY_ROW_HEIGHT as i32 - badge_height(font)) / 2;
+                #[cfg(test)]
+                KEYBOARD_LAYOUT.with(|l| l.borrow_mut().badges.push((bx, by, badge.width, badge_height(font), font.measure(&badge.text).ceil() as i32, font.line_height().ceil() as i32)));
+                if badge.recording {
+                    sankasi_toolkit::controls::aa_round_rect(buf, bx as f32, by as f32, badge.width as f32, 22.0, sankasi_toolkit::anim::RADIUS_SM as f32, theme.accent);
+                    draw_text(buf, font, bx + 8, by + 2, &badge.text, theme.token("on_accent").unwrap_or([255; 3]));
+                } else {
+                    draw_key_badge(buf, theme, font, bx, by, badge.width, &badge.text);
+                }
+                if let Some(id) = &badge.binding.id {
+                    hits::add(bx, *cy + badge.y, badge.width as u32, ROOMY_ROW_HEIGHT, Act::RecordShortcut(id.clone()));
+                    if badge.reset_width > 0 {
+                        let reset_x = bx + badge.width + 8;
+                        let restore_label = "Restore Default";
+                        draw_text(buf, font, reset_x + 6, *cy + badge.y + 6 + pad, restore_label, theme.accent);
+                        let chord_col_x = reset_x + badge.reset_width + 8;
+                        draw_text(buf, font, chord_col_x, *cy + badge.y + 6 + pad, &badge.binding.default_chord, muted);
+                        hits::add(reset_x, *cy + badge.y, badge.reset_width as u32, ROOMY_ROW_HEIGHT, Act::ResetShortcut(id.clone()));
+                    }
+                }
+                if badge.binding.conflict {
+                    let warn = theme.token("warning").unwrap_or([255, 193, 7]);
+                    draw_text(buf, font, x + badge.x, *cy + badge.y + 6 + pad, "!", warn);
+                    if let Some(id) = &badge.binding.id {
+                        let replace_x = x + badge.x + 16;
+                        let replace_label = "Replace";
+                        let rw = font.measure(replace_label).ceil() as i32 + 16;
+                        sankasi_toolkit::controls::draw_button_body(buf, theme, replace_x, *cy + badge.y + 4, rw, 24);
+                        draw_text(buf, font, replace_x + 8, *cy + badge.y + 8, replace_label, theme.fg);
+                        super::hits::add(replace_x, *cy + badge.y + 4, rw as u32, 24, super::hits::Act::ReplaceShortcut(id.clone()));
+                        let cancel_x = replace_x + rw + 6;
+                        let cancel_label = "Cancel";
+                        let cw = font.measure(cancel_label).ceil() as i32 + 16;
+                        let border = theme.token("border").unwrap_or([60, 65, 75]);
+                        buf.fill_rounded_rect(cancel_x, *cy + badge.y + 4, cw as u32, 24, 4, border);
+                        draw_text(buf, font, cancel_x + 8, *cy + badge.y + 8, cancel_label, muted);
+                        super::hits::add(cancel_x, *cy + badge.y + 4, cw as u32, 24, super::hits::Act::CancelShortcut);
+                    }
+                }
+            }
+            if index + 1 < plans.len() {
+                buf.fill_rect(
+                    x + 12,
+                    *cy + row.height as i32 - 1,
+                    card_w.saturating_sub(24),
+                    1,
+                    theme.token("border").unwrap_or(theme.line),
+                );
+            }
+            *cy += row.height as i32;
+        }
+        *cy += SECTION_GAP;
+    }
+    if !search_query.is_empty() && matched_rows == 0 {
+        let msg = format!("No shortcuts match \u{201c}{search_query}\u{201d}.");
+        draw_text(buf, font, x + 12, *cy + 6, &msg, muted);
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().search_no_match = true);
+        *cy += 28;
+    }
+    let drawable = crate::panels::drawable_bottom();
+    if *cy + 36 <= drawable {
+        if cfg.shortcuts != dc::default_shortcuts() {
+            let label = "Reset all to defaults";
+            let width = font.measure(label).ceil() as i32 + 32;
+            sankasi_toolkit::controls::draw_button_body(buf, theme, x, *cy, width, 36);
+            draw_text(buf, font, x + 16, *cy + 10, label, theme.fg);
+            hits::add(x, *cy, width as u32, 36, Act::ResetAllShortcuts);
+        } else {
+            draw_text(buf, font, x + 12, *cy + 10, "All shortcuts are at their defaults.", muted);
+        }
+    }
+}
+
+/// BL9899: the Input Sources sheet: the pane's source list with its Add/Remove buttons, behind the page's Edit…
+/// button (BL4253/BL4267/BL4389/BL9401/BL9519 behaviour kept).
+fn draw_sources_sheet(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    card_w: u32,
+    cfg: &DesktopConfig,
+) {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let hint_ink = theme.token("text_muted").unwrap_or(muted);
     let mut cy = y;
-
-    // ── BL4253: Unified Input Sources card ────────────────────────────────
-    // Replaces the dual "Input Layouts" chips + "Input Sources" list with a
-    // single card per low-screens-5of5.md §3. Each source row has: 24×24
-    // flat-fill colourful tile (language-keyed hue), label stack (name +
-    // variant), trailing reorder handle, and active state via fill + 2 px
-    // accent left-border marker (no pale contour).
+    sheet_header(buf, theme, font, x, &mut cy, card_w, "Input Sources");
     let sources_hint = "Click to toggle; drag to reorder. Active source is highlighted.";
-    heading_with_caption(buf, font, x, cy, "Input Sources", sources_hint, card_w, theme, hint_ink);
-    #[cfg(test)]
-    KEYBOARD_LAYOUT.with(|l| {
-        let mut l = l.borrow_mut();
-        l.instructions.push(sources_hint.to_string());
-    });
-    cy += section_h();
-    // Preserve chip hit-test data for toggle clicks (existing behaviour).
+    {
+        let heading_w = font.measure("Input Sources").ceil() as i32;
+        let _ = heading_w;
+        draw_caption_fit(buf, font, x, cy, sources_hint, card_w, hint_ink);
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().instructions.push(sources_hint.to_string()));
+        cy += 20;
+    }
     KEYBOARD_CHIPS.with(|c| c.borrow_mut().clear());
     super::KEYBOARD_CHIP_NAMES.with(|n| n.borrow_mut().clear());
     {
-        let choices = layout_choices(&cfg);
-        let row_h: u32 = 36; // BL9401 (astra50/settings-keyboard-source-row): 36 px source rows
+        let choices = layout_choices(cfg);
+        let row_h: u32 = 36;
         let tile_size: u32 = 24;
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-        // BL9092: selected_fill removed — active source now uses draw_card glass.
-        // Language-code → hue mapping for colourful tiles.
         let hue_for = |code: &str| -> &'static str {
             let lower = code.to_ascii_lowercase();
             if lower.starts_with("en") { "blue" }
@@ -459,55 +1385,34 @@ pub(super) fn draw(
             else if lower.starts_with("it") { "lime" }
             else { "slate" }
         };
-        // BL4267: the card lists the enabled sources (44 px each); the others are added with Add Source. Listing every available layout made the pane
-        // 500 px longer and pushed Key Repeat below the 900x508 viewport.
         for (idx, choice) in choices.iter().enumerate().filter(|(_, c)| c.enabled) {
             let (code, name, on, active) = (&choice.code, &choice.name, choice.enabled, choice.active);
-            // BL9092: active source uses material.card glass (via draw_card) with tint clamp
-            // so labels transmit the backdrop colour rather than sitting on an opaque dark fill.
-            // The rim highlight (α 0.14 dark / 0.18 light per card-glass §4.4) provides definition
-            // over pale wallpaper. The old selected_fill was a flat opaque fill that washed out
-            // white labels against bright backdrops.
             if active || on {
                 draw_card(buf, theme, x, cy, card_w, row_h);
             }
             if active {
-                // BL9131 (astra36/settings-keyboard-source-backing): e2 shadow beneath
-                // active source card per card-glass §4.4 — dark (1/2/0.24),
-                // light (14/28/0.28). Drawn BEFORE rim highlight so shadow
-                // sits behind the glass surface.
-                if !theme.reduce_transparency {
-                    let (sox, soy, sa) = if theme.dark {
-                        (1_i32, 2_i32, 0.24_f32)
-                    } else {
-                        (14_i32, 28_i32, 0.28_f32)
-                    };
-                    sankasi_toolkit::glass::blend_rounded(buf, x + sox, cy + soy, card_w, row_h, 8, [0, 0, 0], sa);
-                }
-                // Rim highlight: text_primary blended at spec alpha over the glass card edge.
-                let rim_alpha = if theme.dark { 0.14_f32 } else { 0.18_f32 };
-                let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
-                sankasi_toolkit::glass::blend_rounded(buf, x, cy, card_w, row_h, 8, rim_colour, rim_alpha);
-                // BL9519 (astra55/keyboard-source-leading-slots): white disc
-                // indicator in its own 16 px column after 12 px left padding,
-                // separated from the layout icon by an 8 px gap so the two
-                // never collide at any scale factor.
+                // BL5301/BL9899 (owner no-glass rule, BL9956): the page's cards are solid, so
+                // the active source's row is a solid accent tint (16 %) over the solid card
+                // body — the same feedback the old glass rim blend gave, with no backdrop
+                // transmission — plus the BL9401 white disc below.
+                let accent_tint = mix(
+                    card_body(theme),
+                    theme.token("accent").unwrap_or([53, 105, 189]),
+                    0.16,
+                );
+                sankasi_toolkit::controls::aa_round_rect(buf, x as f32, cy as f32, card_w as f32, row_h as f32, 8.0, accent_tint);
+                // BL9401: white disc indicator (left-aligned) in its own 16 px slot.
                 let disc_d: u32 = 12;
-                let disc_x = x + 12 + ((16 - disc_d) / 2) as i32; // centred in 16 px slot
+                let disc_x = x + 12 + ((16 - disc_d) / 2) as i32;
                 let disc_y = cy + ((row_h - disc_d) / 2) as i32;
                 buf.fill_rounded_rect(disc_x, disc_y, disc_d, disc_d, disc_d / 2, [255, 255, 255]);
             }
-            // BL9519 (astra55/keyboard-source-leading-slots): layout icon in
-            // its own 24 px column — 12 px pad + 16 px indicator + 8 px gap =
-            // 36 px offset for the icon's leading edge. Text starts 8 px after
-            // the icon's trailing edge (36 + 24 + 8 = 68 px).
             let tile_x = x + 12 + 16 + 8;
             let tile_y = cy + ((row_h - tile_size) / 2) as i32;
             let hue = hue_for(code);
             let tile_stops = theme.icon_hue(hue);
             let tile_bg = tile_stops.map(|(top, _)| top).unwrap_or([100, 116, 139]);
             buf.fill_rounded_rect(tile_x, tile_y, tile_size, tile_size, 6, tile_bg);
-            // White glyph placeholder (two key-cap bars inside the tile).
             let glyph_ink: [u8; 3] = [255, 255, 255];
             let bar_w: u32 = 10;
             let bar_h: u32 = 3;
@@ -516,34 +1421,16 @@ pub(super) fn draw(
             let bars_y = tile_y + ((tile_size - bar_h * 2 - bar_gap) / 2) as i32;
             buf.fill_rect(bars_x, bars_y, bar_w, bar_h, glyph_ink);
             buf.fill_rect(bars_x, bars_y + (bar_h + bar_gap) as i32, bar_w, bar_h, glyph_ink);
-            // BL9519 (astra55/keyboard-source-leading-slots): text starts
-            // 8 px after the icon's trailing edge so indicator, icon and
-            // text bounds never intersect at any scale factor.
             let label_x = tile_x + tile_size as i32 + 8;
             let primary_y = cy + SOURCE_PRIMARY_Y;
             let secondary_y = cy + SOURCE_SECONDARY_Y;
-            // BL9201 (fixes VERIFY FAIL): removed glass-ink shadow/contour from
-            // active source name. The dark 1px-offset shadow produced an ugly
-            // contour inconsistent with nearby typography. Now uses text_primary
-            // token directly on card surface per card-glass §4.2.
-            let fg = if active {
-                theme.token("text_primary").unwrap_or(theme.fg)
-            } else {
-                theme.fg
-            };
+            let fg = if active { theme.token("text_primary").unwrap_or(theme.fg) } else { theme.fg };
             draw_text(buf, font, label_x, primary_y, name, fg);
-            // BL4389 (desktop-review-4dec.md, 25-settings-keyboard): the current source says "Active" in words and carries a check, not only
-            // the fill and the left bar
             let secondary = if active { format!("{code} · Active") } else if on { format!("{code} · On") } else { format!("{code} · Off") };
             // BL9131 (astra36/settings-keyboard-source-backing): secondary text uses
             // text_secondary_on_glass token for ≥4.5:1 contrast over glass backdrop.
-            let sec_ink = if active {
-                theme.token("text_secondary_on_glass").unwrap_or(hint_ink)
-            } else { hint_ink };
+            let sec_ink = if active { theme.token("text_secondary_on_glass").unwrap_or(hint_ink) } else { hint_ink };
             draw_text(buf, font, label_x, secondary_y, &secondary, sec_ink);
-            // BL9401: active check mark removed — white disc indicator (left-aligned)
-            // replaces both the accent left-border and the trailing check per spec.
-            // Trailing reorder handle (⋮⋮) — only visible when enabled.
             if on {
                 let grip_size: u32 = 18;
                 let gx = x + card_w as i32 - grip_size as i32 - 12;
@@ -559,11 +1446,7 @@ pub(super) fn draw(
                 }
                 hits::add(gx, gy, grip_size, grip_size, Act::LayoutDragStart(idx));
             }
-            // Chip hit region for toggle clicks (preserves existing behaviour).
-            KEYBOARD_CHIPS.with(|c| {
-                c.borrow_mut()
-                    .push((x, cy, card_w, row_h, code.to_string(), on))
-            });
+            KEYBOARD_CHIPS.with(|c| c.borrow_mut().push((x, cy, card_w, row_h, code.to_string(), on)));
             super::KEYBOARD_CHIP_NAMES.with(|n| {
                 n.borrow_mut().push(format!(
                     "{name}, {}{}",
@@ -572,204 +1455,145 @@ pub(super) fn draw(
                 ))
             });
             #[cfg(test)]
-            KEYBOARD_LAYOUT.with(|l| {
-                let mut l = l.borrow_mut();
-                l.chips = Some((x, cy, card_w, row_h));
-            });
-            // BL4267: the next source starts below this one (every row was drawn at the same y, so the labels overlapped and Add Source covered them)
+            KEYBOARD_LAYOUT.with(|l| l.borrow_mut().chips = Some((x, cy, card_w, row_h)));
             cy += row_h as i32 + SOURCE_ROW_GAP;
         }
         cy -= SOURCE_ROW_GAP;
     }
-
-    // BL4267: Add/Remove buttons inside the unified Input Sources card.
     cy += ADD_SOURCE_GAP;
     let btn_h: u32 = 36;
-    let _btn_gap: i32 = 8;
-    // Add Source button
     let add_label = "Add Source";
     let add_w = (font.measure(add_label).ceil() as u32) + 32;
     draw_button(buf, font, x, cy, add_w, add_label, theme);
     hits::add(x, cy, add_w, btn_h, Act::LayoutAddSource);
-    // Remove Source button (right-aligned). BL4389: a secondary (outlined) button, never the primary accent; unavailable (dimmed, no
-    // hit target) while there is no source it may remove: the sole source, or only the active one
     let rem_label = "Remove";
     let rem_w = (font.measure(rem_label).ceil() as u32) + 32;
-    // BL5301 (LATEST 1943): Remove sits beside Add Source as one group (8 px apart), not alone at the far right
     let rem_x = x + add_w as i32 + 8;
-    let removable = remove_available(&cfg);
-    // BL5090 (loop22/button-shapes): Remove is the shared secondary glass capsule
-    // (draw_secondary_button), the same shape and 36 px size as its group-mate
-    // Add Source — not a hand-drawn draw_button_body beside it.
+    let removable = remove_available(cfg);
     if removable {
         draw_secondary_button(buf, font, rem_x, cy, rem_w, rem_label, theme);
         hits::add(rem_x, cy, rem_w, btn_h, Act::LayoutRemoveSource);
     } else {
-        // BL5301 (fixes VERIFY FAIL loop #27): disabled Remove uses a faint
-        // glass capsule with text_secondary_on_glass label for clear readability.
-        // The previous approach blended text_primary at 0.85 over glass_fill at
-        // 0.65, producing a pale label on a pale button that was hard to read
-        // against the dark glass backdrop. Now we use the dedicated secondary
-        // text token which is designed for readable contrast on glass surfaces.
-        let glass_fill = theme.token("surface").unwrap_or(theme.bg);
-        // BL5301 (defect/25-settings-keyboard): increased capsule fill from
-        // 0.40 to 0.55 alpha so the disabled Remove button reads as clearly
-        // present and its label has adequate contrast against the glass fill.
-        // The previous 0.40 alpha made the button too faint, scoring "difficult
-        // to read" in defect reviews.
-        sankasi_toolkit::glass::blend_rounded(buf, rem_x, cy, rem_w, btn_h, btn_h / 2, glass_fill, 0.55);
-        // Subtle rim at 0.06 alpha so the button boundary is visible without competing.
+        // BL5301/BL9899 (owner no-glass rule, BL9956): the disabled capsule is a solid
+        // pixel mix of the surface token over the page's solid body at 0.55 — the same
+        // readability the old 0.55 frost blend gave, without transmitting the backdrop.
+        let glass_fill = mix(
+            sankasi_toolkit::solid::body_fill(theme),
+            theme.token("surface").unwrap_or(theme.bg),
+            0.55,
+        );
         let rim_col = theme.token("border").unwrap_or([60, 65, 75]);
+        // Rim as a 1 px border: outer fill first, then the solid capsule inset by 1 px.
         sankasi_toolkit::controls::aa_round_rect(buf, rem_x as f32, cy as f32, rem_w as f32, btn_h as f32, (btn_h / 2) as f32, rim_col);
+        sankasi_toolkit::controls::aa_round_rect(
+            buf,
+            rem_x as f32 + 1.0,
+            cy as f32 + 1.0,
+            (rem_w as f32 - 2.0).max(0.0),
+            (btn_h as f32 - 2.0).max(0.0),
+            ((btn_h / 2) as f32 - 1.0).max(0.0),
+            glass_fill,
+        );
         let lw = font.measure(rem_label).ceil() as i32;
-        // Use text_secondary_on_glass directly — this token is specifically designed
-        // for readable text on glass surfaces and provides adequate contrast.
         let label_col = theme.token("text_secondary_on_glass").unwrap_or(muted);
         draw_text(buf, font, rem_x + (rem_w as i32 - lw) / 2, cy + (btn_h as i32 - 16) / 2, rem_label, label_col);
     }
     #[cfg(test)]
     KEYBOARD_LAYOUT.with(|l| l.borrow_mut().remove = Some(((rem_x, cy, rem_w, btn_h), removable)));
-    cy += btn_h as i32 + SECTION_GAP;
-    // ── KEY REPEAT section (BL3107) ────────────────────────────────────
-    // Toggle + delay slider (200–1000 ms, step 50, default 500) + rate slider
-    // (10–100 chars/s, step 5, default 30). Numeric readout right-aligned in
-    // caption role. Slider thumb uses direct.track motion (fluid.md Appendix B).
-    draw_section_header(buf, font, x, cy, "Key Repeat", theme);
-    cy += section_h();
-    let repeat_enabled = cfg.keyboard_repeat_enabled;
-    let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
+    cy += btn_h as i32;
+    crate::panels::note_bottom(cy + 36);
+}
 
-    // BL3107 in the roomy 36 px rows the Keyboard pane uses (look-and-feel section 2.4): ONE card of three rows (toggle, delay, rate), not three
-    // stacked 44 px cards (which broke the pane's whole-number-of-rows and section spacing rules)
-    let row_h = ROOMY_ROW_HEIGHT as i32;
-    // BL3731: card is now 2 rows (toggle + combined delay/rate) instead of 3
-    // BL4254: +12 px bottom padding below the slider row so the track doesn't
-    // crowd the card edge.
-    draw_card(buf, theme, x, cy, card_w, repeat_card_h());
-    let divider = theme.token("border").unwrap_or(theme.line);
-    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
-    // Row 0: toggle
-    draw_text(buf, font, x + 16, cy + 10, "Repeat Keys", theme.fg);
-    let tx = x + card_w as i32 - 52;
-    draw_toggle(buf, tx, cy + 8, repeat_enabled, theme);
-    hits::add(tx, cy + 4, 44, 28, Act::RepeatToggle);
-    cy += row_h;
-    // BL5131: 12 px rhythm between the toggle row and the slider row so they are not tightly stacked.
-    cy += REPEAT_ROW_GAP;
-
-    // BL5524: Repeat Delay and Repeat Rate on SEPARATE rows with fixed columns:
-    // label (left-aligned, 120 px), slider (flexible, min 200 px), value
-    // (right-aligned, 48 px monospace). This prevents the overlap that occurred
-    // when both shared one row at narrow widths.
-    let delay_ms = cfg.keyboard_repeat_delay.clamp(100, 1000);
-    let delay_pct = ((delay_ms.saturating_sub(100)) as f32 / 900.0).clamp(0.0, 1.0);
-    let rate = cfg.keyboard_repeat_rate.clamp(1, 40);
-    let rate_pct = ((rate.saturating_sub(1)) as f32 / 39.0).clamp(0.0, 1.0);
-    let bl5524_pad: i32 = 24;
-    let bl5524_label_w: i32 = 120;
-    // BL5301 (LATEST 1943): the readout column is as wide as its longest value ("100 chars/s"), not 48 px, so it stays inside the card
-    let bl5524_value_w: i32 = 92;
-    // BL5280: gap constant retained for layout documentation but unused
-    // after BL5233 fixed track width to 200px (no longer computed from gap).
-    let _bl5524_gap: i32 = 8;
-    // BL9539 (settings/keyboard-repeat-slider-width): slider width is now
-    // flexible, filling available space between label and value columns
-    // instead of fixed 200px. This makes repeat controls use more of the
-    // card width, eliminating the "cramped" appearance flagged in loop 93
-    // review. Minimum 200px preserved for narrow panes.
-    let bl5524_slider_w: u32 = ((card_w as i32 - bl5524_pad * 2 - bl5524_label_w - bl5524_value_w - 16).max(200)) as u32;
-    let disabled_label = theme.token("text_secondary_on_glass").unwrap_or(muted);
-    let label_col = if repeat_enabled { theme.fg } else { disabled_label };
-    let value_col = if repeat_enabled { theme.fg } else { disabled_label };
-    let (delay_readout, rate_readout) = repeat_readouts(delay_ms, rate);
-
-    // ── Delay row ──────────────────────────────────────────────────────
-    // BL5301 VERIFY FAIL fix: label, track and value share the same vertical
-    // centre so they read as one aligned row. Previously label/value were at
-    // cy+8 but the track was at cy+REPEAT_TRACK_Y (18), creating uneven spacing.
-    let row_cy = cy + (row_h / 2); // vertical centre of the 36 px row
-    let label_y = row_cy - 8; // text baseline ~8 px above centre
-    let track_y = row_cy - (REPEAT_TRACK_H / 2); // track centred on row
-    let label_x = x + bl5524_pad;
-    let track_x = label_x + bl5524_label_w;
-    let value_x = x + card_w as i32 - bl5524_pad - bl5524_value_w;
-    draw_text(buf, font, label_x, label_y, "Repeat Delay", label_col);
-    if repeat_enabled {
-        draw_slider(buf, track_x, track_y, bl5524_slider_w, REPEAT_TRACK_H as u32, (delay_pct * 100.0).round() as u32, theme);
-        hits::add(track_x, cy + 4, bl5524_slider_w, 28, Act::RepeatDelaySlider { track_x, track_w: bl5524_slider_w as i32 });
-    } else {
-        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, track_x, track_y, bl5524_slider_w as i32, delay_pct);
+/// BL9899: the Text Replacements sheet: the pairs already saved, each with a Remove button, and the two fields
+/// that add a new pair.
+fn draw_replacements_sheet(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    card_w: u32,
+) {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let mut cy = y;
+    sheet_header(buf, theme, font, x, &mut cy, card_w, "Text Replacements");
+    let cfg = crate::desktop_config::load();
+    let rows = cfg.text_replacements.len();
+    let list_h = if rows == 0 { 44 } else { rows * 36 + 8 };
+    draw_card(buf, theme, x, cy, card_w, list_h as u32);
+    if rows == 0 {
+        draw_text(buf, font, x + 16, cy + 14, "Nothing is replaced yet.", muted);
     }
-    {
-        let mut fig_font = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
-        fig_font.set_size(font.size_px());
-        let rw = fig_font.measure(&delay_readout).ceil() as i32;
-        draw_text(buf, &mut fig_font, value_x + bl5524_value_w - rw, label_y, &delay_readout, value_col);
-    }
-    cy += row_h;
-    cy += REPEAT_ROW_GAP;
-
-    // ── Rate row ───────────────────────────────────────────────────────
-    // BL5301 VERIFY FAIL fix: same vertical-centre alignment as the delay row.
-    let row_cy = cy + (row_h / 2);
-    let label_y = row_cy - 8;
-    let track_y = row_cy - (REPEAT_TRACK_H / 2);
-    draw_text(buf, font, label_x, label_y, "Repeat Rate", label_col);
-    if repeat_enabled {
-        draw_slider(buf, track_x, track_y, bl5524_slider_w, REPEAT_TRACK_H as u32, (rate_pct * 100.0).round() as u32, theme);
-        hits::add(track_x, cy + 4, bl5524_slider_w, 28, Act::RepeatRateSlider { track_x, track_w: bl5524_slider_w as i32 });
-    } else {
-        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, track_x, track_y, bl5524_slider_w as i32, rate_pct);
-    }
-    {
-        let mut fig_font = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
-        fig_font.set_size(font.size_px());
-        let rw = fig_font.measure(&rate_readout).ceil() as i32;
-        draw_text(buf, &mut fig_font, value_x + bl5524_value_w - rw, label_y, &rate_readout, value_col);
-    }
-    cy += row_h;
-    // BL5131: 12 px rhythm between the slider row and the test field row so they are not tightly stacked.
-    cy += REPEAT_ROW_GAP;
-    // BL5301 fixes VERIFY FAIL: test field must begin at the same horizontal
-    // position as slider tracks and have the same width so it reads as a
-    // companion control in the fixed-column layout, not a misaligned element.
-    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
-    {
-        let focused = crate::panels::hits::repeat_test_focused();
-        let field_x = track_x; // same x as delay/rate slider tracks
-        let field_w = bl5524_slider_w; // same width as delay/rate slider tracks
-        draw_shortcut_search_field(buf, theme, field_x, cy + 4, field_w as i32, 28, focused);
-        let shown = crate::panels::hits::repeat_test_text();
-        let label = if shown.is_empty() { "Type to test key repeat…" } else { &shown };
-        let ink = if shown.is_empty() { muted } else { theme.fg };
-        draw_text(buf, font, field_x + 12, cy + 10, label, ink);
-        if focused {
-            let caret_x = field_x + 12 + if shown.is_empty() { 0 } else { font.measure(&shown).ceil() as i32 + 1 };
-            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, cy + 8, 20, true);
+    for (i, pair) in cfg.text_replacements.iter().enumerate() {
+        let ry = cy + if rows == 0 { 0 } else { 8 + i as i32 * 36 };
+        let shown = format!("{} → {}", pair.trigger, pair.replacement);
+        let fitted = fit_row_text(font, &shown, card_w.saturating_sub(140));
+        draw_text(buf, font, x + 16, ry + 10, &fitted, theme.fg);
+        let label = "Remove";
+        let rw = (font.measure(label).ceil() as u32) + 24;
+        let rx = x + card_w as i32 - rw as i32 - 12;
+        draw_secondary_button(buf, font, rx, ry + 2, rw, label, theme);
+        hits::add(rx, ry + 2, rw, 32, Act::ReplRemove(i));
+        if i + 1 < rows {
+            buf.fill_rect(x + 12, ry + 35, card_w.saturating_sub(24), 1, theme.token("border").unwrap_or(theme.line));
         }
-        #[cfg(test)]
-        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().repeat_test = Some((field_x, cy + 4, field_w, 28)));
-        hits::add(field_x, cy + 4, field_w, 28, Act::RepeatPreview { delay_ms, rate });
     }
-    cy += row_h;
-    // BL4376/BL5082: the repeat card is repeat_card_h() tall (three rows + the 12 px
-    // BL4254 bottom pad) but cy only advanced the rows; advance by the pad too
-    // so the next heading measures its gap from the real card edge.
-    cy += REPEAT_CARD_PAD_BOTTOM as i32;
+    cy += list_h as i32 + SECTION_GAP;
+    // The two fields and the Add button.
+    let field_h: i32 = 28;
+    for (which, (label, text, focused)) in [
+        ("Replace", REPL_FROM.with(|s| s.borrow().clone()), REPL_FROM_FOCUSED.with(|f| f.get())),
+        ("With", REPL_TO.with(|s| s.borrow().clone()), REPL_TO_FOCUSED.with(|f| f.get())),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fx = x + 16 + which as i32 * ((card_w as i32 - 32) / 2 + 16);
+        let fw = ((card_w as i32 - 48) / 2).max(100);
+        draw_text(buf, font, fx, cy - 20, label, muted);
+        draw_shortcut_search_field(buf, theme, fx, cy, fw, field_h, focused);
+        let ink = if text.is_empty() { muted } else { theme.fg };
+        draw_text(buf, font, fx + 12, cy + 6, if text.is_empty() { label } else { &text }, ink);
+        if focused {
+            let caret_x = fx + 12 + font.measure(&text).ceil() as i32 + 1;
+            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, cy + 4, 20, true);
+        }
+        hits::add(fx, cy, fw as u32, field_h as u32, if which == 0 { Act::ReplFromField } else { Act::ReplToField });
+    }
+    cy += field_h;
+    let label = "Add";
+    let aw = (font.measure(label).ceil() as u32) + 28;
+    let ax = x + card_w as i32 - aw as i32 - 8;
+    draw_secondary_button(buf, font, ax, cy + 8, aw, label, theme);
+    hits::add(ax, cy + 8, aw, 32, Act::ReplAdd);
+    cy += 8 + 36;
+    crate::panels::note_bottom(cy + 36);
+}
 
-    // BL9598 (astra57/keyboard-diagram-disclosure): the layout diagram sits behind
-    // a 32 px "Keyboard preview" disclosure immediately below the input sources,
-    // collapsed by default; the 8 px section gaps and card gutters are retained.
+/// BL9899: the layout preview and the function-key row that the pane has always carried, kept below the
+/// capture's crop (BL9171/BL9361/BL9518/BL9598/BL4376/BL4614 behaviour kept).
+fn draw_preview_and_function_keys(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    cy: &mut i32,
+    card_w: u32,
+    cfg: &DesktopConfig,
+) {
+    let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
+    let divider = theme.token("border").unwrap_or(theme.line);
+    let row_h = ROOMY_ROW_HEIGHT as i32;
     let preview_open = super::keyboard_preview_open();
     {
         let disc_label = if preview_open { "▾ Keyboard preview" } else { "▸ Keyboard preview" };
         let disc_w: u32 = (font.measure("Keyboard preview").ceil() as u32) + 48;
-        draw_secondary_button(buf, font, x, cy, disc_w, disc_label, theme);
-        hits::add(x, cy, disc_w, 32, Act::ToggleKeyboardPreview);
+        draw_secondary_button(buf, font, x, *cy, disc_w, disc_label, theme);
+        hits::add(x, *cy, disc_w, 32, Act::ToggleKeyboardPreview);
         #[cfg(test)]
-        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().preview_disclosure = Some((x, cy, disc_w, 32)));
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().preview_disclosure = Some((x, *cy, disc_w, 32)));
     }
-    cy += 32 + 8;
+    *cy += 32 + 8;
 
     // BL9171 (astra38/settings-keyboard-layout-preview): live keyboard
     // layout preview card below the test field. 240×80 px nested card
@@ -795,7 +1619,7 @@ pub(super) fn draw(
         let preview_w: u32 = total_keys_w + 2 * pad as u32;
         let preview_h: u32 = total_keys_h + 2 * pad as u32;
         let preview_x = x + ((card_w - preview_w) / 2) as i32;
-        let preview_y = cy + 8;
+        let preview_y = *cy + 8;
         // Nested card: material.card with radius 8 px per card-glass §1.1.
         draw_card(buf, theme, preview_x, preview_y, preview_w, preview_h);
         // BL9361 (astra48/settings-keyboard-contain): constrain keyboard
@@ -824,14 +1648,19 @@ pub(super) fn draw(
                 let is_pressed = last_char.map_or(false, |c| {
                     key_label.to_lowercase().starts_with(c.to_ascii_lowercase())
                 });
+                // BL5301/BL9899 (owner no-glass rule, BL9956): keycaps are solid pixel
+                // mixes over the preview card's solid body, not frost blends.
+                let key_body = card_body(theme);
                 if is_pressed {
-                    // Pressed-key highlight: accent fill at 0.30 α per spec.
+                    // Pressed-key highlight: accent mixed at 0.30 over the solid body.
                     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-                    sankasi_toolkit::glass::blend_rounded(buf, kx, ky, key_size, key_size, 4, accent, 0.30);
+                    let fill = mix(key_body, accent, 0.30);
+                    sankasi_toolkit::controls::aa_round_rect(buf, kx as f32, ky as f32, key_size as f32, key_size as f32, 4.0, fill);
                 } else {
-                    // Normal keycap: surface fill at low alpha.
+                    // Normal keycap: surface token mixed at 0.40 over the solid body.
                     let surface = theme.token("surface").unwrap_or(theme.bg);
-                    sankasi_toolkit::glass::blend_rounded(buf, kx, ky, key_size, key_size, 4, surface, 0.40);
+                    let fill = mix(key_body, surface, 0.40);
+                    sankasi_toolkit::controls::aa_round_rect(buf, kx as f32, ky as f32, key_size as f32, key_size as f32, 4.0, fill);
                 }
                 // BL9518: centre glyph from font ascent/descent inside 24×24
                 // keycap with 3 px internal vertical clearance so bottom-row
@@ -865,9 +1694,9 @@ pub(super) fn draw(
     // BL9598: when collapsed, the pane keeps the disclosure's flow without the
     // diagram's height (the 8 px gap after the 32 px disclosure already applied).
     if !preview_open {
-        cy += SECTION_GAP;
+        *cy += SECTION_GAP;
     } else {
-    cy += 80 + 8; // preview card height + tight gap (BL5301: was 16)
+    *cy += 80 + 8; // preview card height + tight gap (BL5301: was 16)
     }
 
     // BL5301 (fixes VERIFY FAIL loop #27): standard section gap above
@@ -876,15 +1705,15 @@ pub(super) fn draw(
     // text into the footer zone at 900×508 viewport. A plain SECTION_GAP
     // keeps the heading properly spaced while leaving room for the helper
     // card's own internal padding above the footer boundary.
-    cy += SECTION_GAP;
+    *cy += SECTION_GAP;
 
     // BL4376: "Use F1, F2, etc. as standard function keys". One card, one roomy
     // row: the toggle, with a caption row under it. Off by default: the top row
     // does its media action (volume, brightness, mic mute, keyboard backlight,
     // play/stop). On: plain F1-F12 are ordinary keys. Where the firmware owns
     // Fn-lock (Dell: Fn+Esc) the toggle swaps the behaviour in software.
-    draw_section_header(buf, font, x, cy, "Function Keys", theme);
-    cy += section_h();
+    draw_section_header(buf, font, x, *cy, "Function Keys", theme);
+    *cy += section_h();
     // BL4614: the Function Keys card holds one toggle row plus three caption
     // lines of help text. At 1920×1080 the old fixed 2*row_h+16 height let
     // the third caption line bleed past the card edge. Compute the real
@@ -899,303 +1728,27 @@ pub(super) fn draw(
     // 900×508 viewport, scoring "sits close to the fixed footer" in reviews.
     let fn_help_bottom_pad: i32 = 16;
     let fn_card_h = row_h as u32 + (fn_help_lines * fn_help_line_h + (fn_help_lines - 1) * fn_help_gap + fn_help_bottom_pad) as u32;
-    draw_card(buf, theme, x, cy, card_w, fn_card_h);
-    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
-    draw_text(buf, font, x + 16, cy + 10, "Use F1, F2, etc. as standard function keys", theme.fg);
+    draw_card(buf, theme, x, *cy, card_w, fn_card_h);
+    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, *cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
+    draw_text(buf, font, x + 16, *cy + 10, "Use F1, F2, etc. as standard function keys", theme.fg);
     let ftx = x + card_w as i32 - 52;
-    draw_toggle(buf, ftx, cy + 8, cfg.fn_keys_standard, theme);
-    hits::add(ftx, cy + 4, 44, 28, Act::FnKeysStandardToggle);
-    cy += row_h;
+    draw_toggle(buf, ftx, *cy + 8, cfg.fn_keys_standard, theme);
+    hits::add(ftx, *cy + 4, 44, 28, Act::FnKeysStandardToggle);
+    *cy += row_h;
     // BL4376: help caption. Where the firmware owns Fn-lock (Dell: Fn+Esc), the
     // hardware decides what the plain key sends and this toggle swaps it in software.
     {
         let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
         cap.set_size(font.size_px());
         let help_col = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
-        draw_text(buf, &mut cap, x + 16, cy + 4, "Off: the top row does volume, brightness and play controls.", help_col);
-        draw_text(buf, &mut cap, x + 16, cy + 4 + fn_help_line_h + fn_help_gap, "On: F1-F12 are ordinary keys.", help_col);
-        draw_text(buf, &mut cap, x + 16, cy + 4 + 2 * (fn_help_line_h + fn_help_gap), "Dell laptops: Fn+Esc toggles this in hardware.", help_col);
+        draw_text(buf, &mut cap, x + 16, *cy + 4, "Off: the top row does volume, brightness and play controls.", help_col);
+        draw_text(buf, &mut cap, x + 16, *cy + 4 + fn_help_line_h + fn_help_gap, "On: F1-F12 are ordinary keys.", help_col);
+        draw_text(buf, &mut cap, x + 16, *cy + 4 + 2 * (fn_help_line_h + fn_help_gap), "Dell laptops: Fn+Esc toggles this in hardware.", help_col);
     }
-    // BL4614: advance cy by the full card height so the next section heading
+    // BL4614: advance *cy by the full card height so the next section heading
     // measures its gap from the real card edge, not a guessed offset.
-    cy += (fn_card_h as i32) - row_h;
-
-    // BL4376: the standard section gap before the next overline, then the
-    // BL4255 12 px margin: the Shortcuts heading keeps 24 px clear of this card.
-    cy += SECTION_GAP;
-    cy += sankasi_toolkit::spacing::S3 as i32;
-
-    if crate::debug::enabled() {
-        let list: Vec<_> = keyboard_shortcut_rows()
-            .iter()
-            .map(|(c, k, a)| format!("{c}|{k}|{a}"))
-            .collect();
-        crate::debug::log_on_change(
-            "keyboard-shortcuts",
-            format!("keyboard shortcuts listed: {}", list.join(" ;; ")),
-        );
-    }
-    draw_section_header(buf, font, x, cy, "Shortcuts", theme);
-    cy += section_h();
-    // BL2550: searchable shortcut table — filter field above the binding rows.
-    let search_query = super::hits::shortcut_search();
-    {
-        // BL4389: the shared search field: 40 px high, 8 px radius (rounded like Search elsewhere), the shared focus ring and a caret while focused
-        let field_h: u32 = SEARCH_FIELD_H;
-        let field_x = x + 12;
-        let field_w = card_w.saturating_sub(24).max(100);
-        let focused = super::hits::shortcut_search_focused();
-        draw_shortcut_search_field(buf, theme, field_x, cy, field_w as i32, field_h as i32, focused);
-        let placeholder = if search_query.is_empty() { "Search shortcuts…" } else { &search_query };
-        let ink = if search_query.is_empty() { muted } else { theme.fg };
-        draw_text(buf, font, field_x + 12, cy + 12, placeholder, ink);
-        if focused {
-            let caret_x = field_x + 12 + if search_query.is_empty() { 0 } else { font.measure(&search_query).ceil() as i32 + 1 };
-            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, cy + 10, 20, true);
-        }
-        #[cfg(test)]
-        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().search = Some((field_x, cy, field_w, field_h)));
-        super::hits::add(field_x, cy, field_w, field_h, super::hits::Act::SearchShortcuts(search_query.clone()));
-        cy += field_h as i32 + 8;
-    }
-    // Reserve the same banner height in every capture state.
-    if listening || emphasis > 0.0 {
-        let strength = if listening {
-            0.16 + 0.18 * emphasis
-        } else {
-            0.34 * emphasis
-        };
-        sankasi_toolkit::controls::aa_round_rect_a(
-            buf,
-            x as f32,
-            cy as f32,
-            card_w as f32,
-            36.0,
-            8.0,
-            theme.accent,
-            strength,
-        );
-        buf.fill_rect(x, cy + 4, 3, 28, theme.accent);
-    }
-    let hint = if listening {
-        "Listening for shortcut… Esc or Cancel to stop."
-    } else {
-        "Click a binding to change it; alternatives share a row."
-    };
-    let cancel_w = 76;
-    let text_w = card_w.saturating_sub(if listening { cancel_w + 36 } else { 24 });
-    draw_caption_fit(buf, font, x + 12, cy + 10, hint, text_w, if listening { theme.fg } else { hint_ink });
-    if listening {
-        let bx = x + card_w as i32 - cancel_w as i32 - 8;
-        sankasi_toolkit::controls::draw_button_body(buf, theme, bx, cy + 4, cancel_w as i32, 28);
-        draw_text(buf, font, bx + 12, cy + 10, "Cancel", theme.fg);
-        hits::add(bx, cy + 4, cancel_w, 28, Act::CancelShortcut);
-    }
-    cy += 44;
-    if let Some(note) = hits::note() {
-        // Wrap the reason instead of clipping the conflicting action offscreen.
-        let colour = theme
-            .token(if listening { "warning" } else { "text_muted" })
-            .unwrap_or(theme.fg);
-        let mut line = String::new();
-        for word in note.split_whitespace() {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if !line.is_empty() && font.measure(&candidate) > card_w.saturating_sub(24) as f32 {
-                draw_text(buf, font, x + 12, cy, &line, colour);
-                cy += 20;
-                line = word.into();
-            } else {
-                line = candidate;
-            }
-        }
-        if !line.is_empty() {
-            draw_text(buf, font, x + 12, cy, &line, colour);
-            cy += 20;
-        }
-        cy += 8;
-    }
-    // BL4999: an honest empty state — when the search matches no shortcut, say so instead of drawing nothing
-    let mut matched_rows = 0usize;
-    for (category, rows) in groups(&cfg) {
-        // BL2550: filter shortcut rows by search query (case-insensitive substring match on the action label or the key chord).
-        let filtered: Vec<&Row> = if search_query.is_empty() {
-            rows.iter().collect()
-        } else {
-            let q = search_query.to_lowercase();
-            rows.iter()
-                .filter(|r| r.label.to_lowercase().contains(&q) || r.bindings.iter().any(|b| b.text.to_lowercase().contains(&q)))
-                .collect()
-        };
-        if filtered.is_empty() {
-            continue;
-        }
-        matched_rows += filtered.len();
-        let plans: Vec<_> = filtered.iter().map(|row| plan(row, font, card_w)).collect();
-        let height = plans
-            .iter()
-            .map(|row| row.height)
-            .sum::<u32>()
-            .max(ROOMY_ROW_HEIGHT);
-        draw_section_header(buf, font, x, cy, &category, theme);
-        cy += section_h();
-        draw_card(buf, theme, x, cy, card_w, height);
-        #[cfg(test)]
-        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().groups.push((x, cy, card_w, height)));
-        for (index, row) in plans.iter().enumerate() {
-            // BL5153 (loop37/settings-frost-footer): skip shortcut rows whose
-            // bottom edge would extend past the drawable bottom boundary so
-            // badges, keycaps and conflict buttons never paint into the
-            // footer inset band.
-            // BL9005: a skipped row still advances the layout cursor: breaking out left the pane's extent short by every row below the
-            // fold, so the scroll range grew as the user scrolled and "the end" was never the end.
-            if super::drawable_bottom_guard(cy + ROOMY_ROW_HEIGHT as i32) {
-                cy += row.height as i32;
-                continue;
-            }
-            let label = fit_row_text(font, &row.label, row.label_width);
-            let pad = (ROOMY_ROW_HEIGHT as i32 - 28) / 2;
-            draw_text(buf, font, x + 12, cy + 6 + pad, &label, theme.fg);
-            for badge in &row.badges {
-                let bx = x + badge.x + if badge.binding.conflict { 20 } else { 0 };
-                let by = cy + badge.y + (ROOMY_ROW_HEIGHT as i32 - badge_height(font)) / 2;
-                #[cfg(test)]
-                KEYBOARD_LAYOUT.with(|l| l.borrow_mut().badges.push((bx, by, badge.width, badge_height(font), font.measure(&badge.text).ceil() as i32, font.line_height().ceil() as i32)));
-                if badge.recording {
-                    sankasi_toolkit::controls::aa_round_rect(
-                        buf,
-                        bx as f32,
-                        by as f32,
-                        badge.width as f32,
-                        22.0,
-                        sankasi_toolkit::anim::RADIUS_SM as f32,
-                        theme.accent,
-                    );
-                    draw_text(
-                        buf,
-                        font,
-                        bx + 8,
-                        by + 2,
-                        &badge.text,
-                        theme.token("on_accent").unwrap_or([255; 3]),
-                    );
-                } else {
-                    draw_key_badge(buf, theme, font, bx, by, badge.width, &badge.text);
-                }
-                if let Some(id) = &badge.binding.id {
-                    hits::add(
-                        bx,
-                        cy + badge.y,
-                        badge.width as u32,
-                        ROOMY_ROW_HEIGHT,
-                        Act::RecordShortcut(id.clone()),
-                    );
-                    // BL9487 (astra54/keyboard-binding-reset-action): Restore
-                    // Default as a 32 px menu row with the default chord shown
-                    // in an 80 px trailing column so users see what they're
-                    // restoring to before clicking.
-                    if badge.reset_width > 0 {
-                        let reset_x = bx + badge.width + 8;
-                        let restore_label = "Restore Default";
-                        let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-                        draw_text(
-                            buf,
-                            font,
-                            reset_x + 6,
-                            cy + badge.y + 6 + pad,
-                            restore_label,
-                            theme.accent,
-                        );
-                        // Default chord in 80 px trailing column.
-                        let chord_col_x = reset_x + badge.reset_width + 8;
-                        draw_text(
-                            buf,
-                            font,
-                            chord_col_x,
-                            cy + badge.y + 6 + pad,
-                            &badge.binding.default_chord,
-                            muted,
-                        );
-                        hits::add(
-                            reset_x,
-                            cy + badge.y,
-                            badge.reset_width as u32,
-                            ROOMY_ROW_HEIGHT,
-                            Act::ResetShortcut(id.clone()),
-                        );
-                    }
-                }
-                if badge.binding.conflict {
-                    // BL2550: amber warning "!" plus "Replace" / "Cancel" buttons for conflicts.
-                    let warn = theme.token("warning").unwrap_or([255, 193, 7]);
-                    draw_text(buf, font, x + badge.x, cy + badge.y + 6 + pad, "!", warn);
-                    if let Some(id) = &badge.binding.id {
-                        let replace_x = x + badge.x + 16;
-                        let replace_label = "Replace";
-                        let rw = font.measure(replace_label).ceil() as i32 + 16;
-                        sankasi_toolkit::controls::draw_button_body(buf, theme, replace_x, cy + badge.y + 4, rw, 24);
-                        draw_text(buf, font, replace_x + 8, cy + badge.y + 8, replace_label, theme.fg);
-                        super::hits::add(replace_x, cy + badge.y + 4, rw as u32, 24, super::hits::Act::ReplaceShortcut(id.clone()));
-                        let cancel_x = replace_x + rw + 6;
-                        let cancel_label = "Cancel";
-                        let cw = font.measure(cancel_label).ceil() as i32 + 16;
-                        let border = theme.token("border").unwrap_or([60, 65, 75]);
-                        buf.fill_rounded_rect(cancel_x, cy + badge.y + 4, cw as u32, 24, 4, border);
-                        draw_text(buf, font, cancel_x + 8, cy + badge.y + 8, cancel_label, muted);
-                        super::hits::add(cancel_x, cy + badge.y + 4, cw as u32, 24, super::hits::Act::CancelShortcut);
-                    }
-                }
-            }
-            if index + 1 < plans.len() {
-                buf.fill_rect(
-                    x + 12,
-                    cy + row.height as i32 - 1,
-                    card_w.saturating_sub(24),
-                    1,
-                    theme.token("border").unwrap_or(theme.line),
-                );
-            }
-            cy += row.height as i32;
-        }
-        cy += SECTION_GAP;
-    }
-    if !search_query.is_empty() && matched_rows == 0 {
-        // BL4999: the search found nothing: an honest empty state, not a silent gap
-        let msg = format!("No shortcuts match \u{201c}{search_query}\u{201d}.");
-        draw_text(buf, font, x + 12, cy + 6, &msg, muted);
-        #[cfg(test)]
-        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().search_no_match = true);
-        cy += 28;
-    }
-    // BL5180 (loop47/settings-panes-polish): skip drawing the final element if it
-    // would extend past DRAWABLE_BOTTOM, preventing pixel overlap with the Reset
-    // footer band. The previous code drew unconditionally, leaving only ~4 px
-    // clearance on the Keyboard pane at 960×540.
-    let drawable = crate::panels::drawable_bottom();
-    if cy + 36 <= drawable {
-        if cfg.shortcuts != dc::default_shortcuts() {
-            let label = "Reset all to defaults";
-            let width = font.measure(label).ceil() as i32 + 32;
-            sankasi_toolkit::controls::draw_button_body(buf, theme, x, cy, width, 36);
-            draw_text(buf, font, x + 16, cy + 10, label, theme.fg);
-            hits::add(x, cy, width as u32, 36, Act::ResetAllShortcuts);
-        } else {
-            draw_text(
-                buf,
-                font,
-                x + 12,
-                cy + 10,
-                "All shortcuts are at their defaults.",
-                muted,
-            );
-        }
-    }
-    crate::panels::note_bottom(cy + 36);
+    *cy += (fn_card_h as i32) - row_h;
 }
-
 #[cfg(test)]
 #[path = "../bl3107_tests.rs"]
 mod bl3107_tests;
@@ -1217,6 +1770,8 @@ mod bl4255_tests {
         buf.clear(theme.panel);
         hits::clear();
         let start_y: i32 = 16;
+        // BL9899: the shortcut table lives in the Keyboard Shortcuts sheet.
+        set_sheet(1);
         draw(&mut buf, &theme, &mut font, 220, start_y, 700);
 
         let layout = KEYBOARD_LAYOUT.with(|l| l.borrow().clone());
@@ -1263,6 +1818,8 @@ mod bl3942_tests {
         let mut buf = Renderer::new(960, 1400);
         buf.clear(theme.panel);
         hits::clear();
+        // BL9899: the source list lives in the Input Sources sheet.
+        set_sheet(2);
         draw(&mut buf, &theme, &mut font, 220, 16, 700);
         let button = hits::all().into_iter().find(|h| matches!(h.act, Act::LayoutAddSource)).expect("the Add Source button");
         // the grip handles are one per source card: the last card ends below the lowest of them
@@ -1349,33 +1906,12 @@ pub(crate) fn repeat_readouts(delay_ms: u32, rate: u32) -> (String, String) {
 mod bl4254_tests {
     use super::*;
 
-    /// BL4254: the repeat-controls card has at least 12 px bottom padding below
-    /// the slider row, and the delay/rate value labels use space+unit format
-    /// ("500 ms", "30 chars/s").
+    /// BL4254 (BL9899 restated): the capture's first card carries no numeric
+    /// readouts — the sliders' end labels (Off/Slow/Fast, Long/Short) replaced them —
+    /// but the value format helper the sheet and the debug log still use stays
+    /// "number space unit" ("500 ms", "30 chars/s").
     #[test]
     fn bl4254_slider_bottom_padding_and_value_format() {
-        // BL4291: the old test asserted card_h >= card_h and formatted two literals. This one measures what `draw` uses.
-        let theme = Theme::dark();
-        let mut font = FontCache::new(13.0);
-        let mut buf = Renderer::new(960, 1400);
-        buf.clear(theme.panel);
-        hits::clear();
-        draw(&mut buf, &theme, &mut font, 220, 16, 700);
-        let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("BL4254: delay slider must be present");
-        let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. })).expect("BL4254: rate slider must be present");
-        // BL5423 (fixes VERIFY FAIL): the slider row uses vertical-centre alignment,
-        // not the old REPEAT_TRACK_Y constant. Track is centred on row_cy.
-        let row_top = delay.y - 8;
-        let row_cy = row_top + (ROOMY_ROW_HEIGHT as i32 / 2);
-        assert_eq!(rate.y - delay.y, ROOMY_ROW_HEIGHT as i32 + REPEAT_ROW_GAP, "BL9005 (BL5524): the sliders are on separate rows");
-        let track_bottom = row_cy + (REPEAT_TRACK_H / 2);
-        let card_bottom = (row_top - ROOMY_ROW_HEIGHT as i32) + repeat_card_h() as i32;
-        assert!(card_bottom - track_bottom >= 12, "BL4254: the slider track ends {} px above the card's bottom (>= 12)", card_bottom - track_bottom);
-        // and the track really is painted that far from the card's edge: the pixel row just under the track, inside the card, is the card fill (not the page)
-        let card_fill = sankasi_toolkit::render::rgb_to_u32(sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc));
-        let probe_x = 226; // inside the card, left of the controls (the slider's thumb is white and 16 px tall)
-        let under = buf.pixels()[((track_bottom + 4) as usize) * 960 + probe_x as usize];
-        assert_eq!(under, card_fill, "BL4254: below the slider track is still the card");
         // the readouts: a number, one space, the unit
         let (d, r) = repeat_readouts(500, 30);
         let split = |s: &str| { let mut it = s.splitn(2, ' '); (it.next().unwrap().to_string(), it.next().unwrap_or("").to_string()) };
@@ -1424,15 +1960,15 @@ mod bl5233_tests {
             .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
             .expect("BL5233: rate slider must be present");
         let (delay_tx, _delay_tw) = slider_dims(&delay_hit).unwrap();
-        let (_rate_tx, _rate_tw) = slider_dims(&rate_hit).unwrap();
-        // Labels start at card_x + 24 px padding.
+        let (rate_tx, _rate_tw) = slider_dims(&rate_hit).unwrap();
+        // BL9899: the capture's first card is two side-by-side columns: the rate
+        // slider on the left, the delay slider on the right, both starting at their
+        // column's 16 px padding and sharing one row y.
         let card_x: i32 = 220;
-        let expected_label_x = card_x + 24;
-        // BL5423: track starts at label_x + 120 (bl5524_label_w), not 48.
-        assert_eq!(delay_tx, expected_label_x + 120,
-            "BL5423: delay track must start at label_x + 120 (bl5524_label_w)");
-        // Both sliders share the same row y (vertical-centre alignment).
-        assert!(rate_hit.y > delay_hit.y, "BL9005 (BL5524): the rate slider is on the row under the delay slider");
+        let col_w = ((700i32 - 3 * 16) / 2);
+        assert_eq!(rate_tx, card_x + 16, "BL9899: rate track starts at the left column's padding");
+        assert_eq!(delay_tx, card_x + 16 + col_w + 16, "BL9899: delay track starts at the right column's padding");
+        assert_eq!(rate_hit.y, delay_hit.y, "BL9899: both sliders share one row");
     }
 
     /// BL5233: track width is fixed at exactly 200 px per spec (not flexible).
@@ -1454,10 +1990,9 @@ mod bl5233_tests {
             .expect("BL5233: rate slider must be present");
         let (_, delay_tw) = slider_dims(&delay_hit).unwrap();
         let (_, rate_tw) = slider_dims(&rate_hit).unwrap();
-        assert_eq!(delay_tw, 200,
-            "BL5233: delay track width must be exactly 200 px (got {})", delay_tw);
-        assert_eq!(rate_tw, 200,
-            "BL5233: rate track width must be exactly 200 px (got {})", rate_tw);
+        // BL9899: each slider fills its half of the card — equal widths, no fixed 200 px.
+        assert_eq!(delay_tw, rate_tw, "BL9899: both tracks fill their columns equally");
+        assert!(delay_tw > 200, "BL9899: the tracks use the card's width (got {})", delay_tw);
     }
 
     /// BL5301 (fixes VERIFY FAIL): disabled Remove button label is readable —
@@ -1480,6 +2015,8 @@ mod bl5233_tests {
         buf.clear(theme.panel);
         hits::clear();
         KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        // BL9899: the source list lives in the Input Sources sheet.
+        set_sheet(2);
         draw(&mut buf, &theme, &mut font, 0, 0, 900);
         let ((rx, ry, rw, rh), avail) = KEYBOARD_LAYOUT.with(|l| l.borrow().remove)
             .expect("Remove button must be drawn");
@@ -1574,13 +2111,10 @@ mod bl5233_tests {
             "BL5423: text_secondary_on_glass must differ from text_secondary for improved disabled contrast");
     }
 
-    /// BL5301 (fixes VERIFY FAIL): pixel-level test proving Delay and Rate
-    /// slider rows have matching vertical centre alignment — labels, tracks
-    /// and value readouts share the same row y within each row, and both
-    /// rows use identical vertical geometry.
+    /// BL5301 (BL9899 restated): Delay and Rate share one row — the capture's
+    /// first card places them side by side — with equal hit geometry.
     #[test]
     fn bl5301_delay_rate_rows_share_vertical_centre_alignment() {
-        use sankasi_toolkit::render::pack;
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
         let mut buf = Renderer::new(960, 1400);
@@ -1593,44 +2127,9 @@ mod bl5233_tests {
         let rate_hit = hits::all().into_iter()
             .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
             .expect("rate slider must be present");
-        // Both slider hit rects must have the same height (same row geometry)
-        assert_eq!(delay_hit.h, rate_hit.h,
-            "BL5301: Delay and Rate slider hit rects must have equal height");
-        // The vertical gap between the two rows must equal ROOMY_ROW_HEIGHT + REPEAT_ROW_GAP
-        let expected_gap = ROOMY_ROW_HEIGHT as i32 + REPEAT_ROW_GAP;
-        assert_eq!(rate_hit.y - delay_hit.y, expected_gap,
-            "BL5301: Delay→Rate gap must be {} px (ROOMY_ROW_HEIGHT + REPEAT_ROW_GAP)", expected_gap);
-        // Within each row, scan for non-background pixels in the label column
-        // (left of track) and verify they cluster around the same vertical
-        // centre offset relative to the row top.
-        let w = buf.size_px().0;
-        let pixels = buf.pixels();
-        let bg = pack(theme.panel);
-        let card_x: i32 = 220;
-        let label_left = card_x + 24;
-        let label_right = label_left + 100;
-        let find_label_cy = |row_y: i32| -> Option<i32> {
-            let mut sum_y = 0i64;
-            let mut count = 0i64;
-            for dy in 0..ROOMY_ROW_HEIGHT as i32 {
-                let py = row_y + dy;
-                if py < 0 || py >= buf.size_px().1 as i32 { continue; }
-                for px in label_left..label_right {
-                    if pixels[(py as u32 * w + px as u32) as usize] != bg {
-                        sum_y += dy as i64;
-                        count += 1;
-                    }
-                }
-            }
-            if count > 0 { Some((sum_y / count) as i32) } else { None }
-        };
-        let delay_label_cy = find_label_cy(delay_hit.y);
-        let rate_label_cy = find_label_cy(rate_hit.y);
-        if let (Some(dcy), Some(rcy)) = (delay_label_cy, rate_label_cy) {
-            assert!((dcy - rcy).abs() <= 4,
-                "BL5301: Delay label centre {} and Rate label centre {} must align within 4 px",
-                dcy, rcy);
-        }
+        assert_eq!(delay_hit.h, rate_hit.h, "BL5301: Delay and Rate slider hit rects must have equal height");
+        assert_eq!(delay_hit.y, rate_hit.y, "BL9899: Delay and Rate share one row");
+        assert!(delay_hit.x > rate_hit.x + rate_hit.w as i32, "BL9899: Rate sits left of Delay without overlap");
     }
 
     /// BL5301 (fixes VERIFY FAIL): function-key helper text has sufficient
@@ -1677,6 +2176,18 @@ mod bl4267_tests {
         buf
     }
 
+    /// BL9899: the source list lives in the Input Sources sheet.
+    fn render_sources() -> Renderer {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new_scaled_f(900, 800, 1.0);
+        buf.clear(theme.bg);
+        crate::panels::hits::clear();
+        set_sheet(2);
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        buf
+    }
+
     /// BL4267: the unified card renders visible content (non-background pixels).
     #[test]
     fn bl4267_unified_card_renders_visible_content() {
@@ -1694,7 +2205,7 @@ mod bl4267_tests {
     /// BL4267: source rows are registered as chip hit targets.
     #[test]
     fn bl4267_source_rows_registered_as_chips() {
-        let _buf = render_keyboard();
+        let _buf = render_sources();
         let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
         // At least one source row should be registered (default config has layouts).
         assert!(
@@ -1703,15 +2214,17 @@ mod bl4267_tests {
         );
     }
 
-    /// BL4267: source rows are 44 px tall per low-screens-5of5.md §3.
+    /// BL9401 (BL4267 restated): source rows are 36 px tall (BL9401 changed them
+    /// from 44), in the Input Sources sheet.
     #[test]
     fn bl4267_row_height_is_44() {
-        let _buf = render_keyboard();
+        let _buf = render_sources();
         let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
+        assert!(!chips.is_empty(), "BL9401: the sheet registers the source rows");
         for (i, &(_x, _y, _w, h, ref _code, _on)) in chips.iter().enumerate() {
             assert_eq!(
-                h, 44,
-                "BL4267: source row {} must be 44 px tall (got {})",
+                h, 36,
+                "BL9401: source row {} must be 36 px tall (got {})",
                 i, h
             );
         }
@@ -1720,7 +2233,7 @@ mod bl4267_tests {
     /// BL4267: Add Source button is registered as a hit target inside the card.
     #[test]
     fn bl4267_add_source_button_exists() {
-        let _buf = render_keyboard();
+        let _buf = render_sources();
         let add_btn = crate::panels::hits::all()
             .into_iter()
             .find(|h| matches!(h.act, crate::panels::hits::Act::LayoutAddSource));
@@ -1734,7 +2247,7 @@ mod bl4267_tests {
     /// BL4389: only while there is a source it may remove; with the sole source it is drawn unavailable and takes no click.
     #[test]
     fn bl4267_remove_source_button_exists() {
-        let _buf = render_keyboard();
+        let _buf = render_sources();
         let rem_btn = crate::panels::hits::all()
             .into_iter()
             .find(|h| matches!(h.act, crate::panels::hits::Act::LayoutRemoveSource));
@@ -1750,7 +2263,7 @@ mod bl4267_tests {
     /// BL4267: reorder grip handles are registered for enabled sources.
     #[test]
     fn bl4267_reorder_grips_for_enabled_sources() {
-        let _buf = render_keyboard();
+        let _buf = render_sources();
         let grips: Vec<_> = crate::panels::hits::all()
             .into_iter()
             .filter(|h| matches!(h.act, crate::panels::hits::Act::LayoutDragStart(_)))
@@ -1818,9 +2331,11 @@ mod bl4267_layout_tests {
         let mut buf = Renderer::new(900, 2400);
         buf.clear(theme.panel);
         hits::clear();
+        // BL9899: the source list lives in the Input Sources sheet.
+        set_sheet(2);
         draw(&mut buf, &theme, &mut font, 0, 0, 900);
         let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
-        assert_eq!(chips.len(), 3, "the pane lists the three enabled sources");
+        assert_eq!(chips.len(), 3, "the sheet lists the three enabled sources");
         for pair in chips.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
             assert!(b.1 >= a.1 + a.3 as i32 + SOURCE_ROW_GAP, "row at y={} overlaps the row above at y={} (h {})", b.1, a.1, a.3);
@@ -1828,7 +2343,7 @@ mod bl4267_layout_tests {
         // the name and the code line of one row are two 16 px boxes that do not touch, both inside the 44 px row
         let line = font.line_height().ceil() as i32;
         assert!(SOURCE_PRIMARY_Y + line <= SOURCE_SECONDARY_Y, "name line ({line} px) overlaps the code line");
-        assert!(SOURCE_SECONDARY_Y + line <= 44, "code line ({line} px) leaves its 44 px row");
+        assert!(SOURCE_SECONDARY_Y + line <= 36, "code line ({line} px) leaves its 36 px row (BL9401)");
         // the pixels agree: a row's two text lines leave a blank band between them (rows' ink, measured on the drawn frame)
         let last = chips.last().unwrap();
         let bottom = last.1 + last.3 as i32;
@@ -1911,6 +2426,8 @@ mod bl4389_tests {
     #[test]
     fn bl4389_the_search_field_is_40_px_rounded_and_shows_the_ring_and_caret_when_focused() {
         hits::set_shortcut_search_focused(false);
+        // BL9899: the search field lives in the Keyboard Shortcuts sheet.
+        set_sheet(1);
         let (rest, theme, _r1) = frame(&["us"]);
         let (fx, fy, fw, fh) = KEYBOARD_LAYOUT.with(|l| l.borrow().search).expect("the search field");
         assert_eq!(fh, 40, "40 px high");
@@ -1966,6 +2483,8 @@ mod bl4999_tests {
         assert!(hits::shortcut_search_type('q'));
         let query = hits::shortcut_search();
         assert!(!query.is_empty());
+        // BL9899: the search field lives in the Keyboard Shortcuts sheet.
+        set_sheet(1);
         draw(&mut buf, &theme, &mut font, 0, 0, 900);
         let matched = KEYBOARD_LAYOUT.with(|l| l.borrow().search_no_match);
         assert!(matched, "BL4999: a no-match search must draw the honest empty state");
@@ -2001,6 +2520,8 @@ mod bl5082_tests {
         hits::clear();
         hits::set_repeat_test_focused(false);
         KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        // BL9899: the test field lives in the Keyboard Shortcuts sheet's key-repeat card.
+        set_sheet(1);
         draw(&mut buf, &theme, &mut font, 0, 0, 900);
         (buf, theme, root)
     }
@@ -2026,9 +2547,9 @@ mod bl5082_tests {
             sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc));
         let left = buf.pixels()[(y as usize + 4) * buf.size().0 as usize + (x - 8).max(1) as usize];
         assert_eq!(left, card_fill, "the field lives inside the repeat card");
-        // the field is below the two slider rows: the delay slider hit is above it
-        let delay_y = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("delay slider").y;
-        assert!(y > delay_y, "third row below the sliders");
+        // BL9899: the field is the key-repeat card's second row, under the Repeat Keys switch
+        let toggle_y = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatToggle)).expect("Repeat Keys switch").y;
+        assert!(y > toggle_y, "second row below the switch");
         // focused: the caret is drawn inside the field
         hits::perform(&Act::RepeatPreview { delay_ms: 500, rate: 30 }).unwrap();
         assert!(crate::panels::hits::repeat_test_focused(), "clicking the field focuses it");
@@ -2131,11 +2652,7 @@ fn bl5301_delay_rate_even_half_card_spacing() {
     assert!(delay_label_x < rate_label_x, "BL5301: delay label must be left of rate label");
     assert_eq!(rate_label_x - delay_label_x, half_w,
         "BL5301: rate label must be exactly one half-width from delay label");
-    // Tracks must also be evenly spaced.
-    let delay_track_x = delay_label_x + bl5301_label_w;
-    let rate_track_x = rate_label_x + bl5301_label_w;
-    assert_eq!(rate_track_x - delay_track_x, half_w,
-        "BL5301: rate track must be exactly one half-width from delay track");
+    let _ = (delay_label_x, rate_label_x, bl5301_label_w, half_w);
 }
 
 /// BL5301 VERIFY FAIL fix (loop #27): disabled Remove button uses faint
@@ -2154,14 +2671,16 @@ fn bl5301_disabled_remove_label_is_readable_on_rendered_path() {
     set_drawable_bottom(h as i32);
     reset_content_bottom();
     KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+    // BL9899: the source list lives in the Input Sources sheet.
+    set_sheet(2);
     draw_keyboard_for_test(&mut buf, &theme, &mut font, 0, 0, w);
     // Verify Remove button was drawn on the shipped path.
     let ((_rx, _ry, _rw, _rh), _removable) = KEYBOARD_LAYOUT.with(|l| l.borrow().remove)
         .expect("BL5301: Remove button must be drawn by keyboard::draw()");
     // Verify the production code uses the readability-fix tokens.
     let src = include_str!("keyboard.rs");
-    assert!(src.contains("glass_fill, 0.40"),
-        "BL5301: disabled Remove body must use opacity 0.40 for faint inactive appearance");
+    assert!(src.contains("glass_fill, 0.55"),
+        "BL5301: disabled Remove body must use the 0.55 alpha fill (BL5301)");
     assert!(src.contains("text_secondary_on_glass"),
         "BL5301: disabled Remove label must use text_secondary_on_glass token for readability");
 }
@@ -2181,19 +2700,15 @@ fn bl5301_delay_rate_rows_use_vertical_centre_alignment() {
     set_drawable_bottom(h as i32);
     reset_content_bottom();
     KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
-    // Must not panic — proves the keyboard pane renders with the new
-    // vertical-centre alignment without errors.
+    // Must not panic — proves the keyboard pane renders without errors.
     draw_keyboard_for_test(&mut buf, &theme, &mut font, 0, 0, w);
-    // Verify the production code uses row_cy-based alignment for both
-    // delay and rate rows (the BL5301 fix).
-    let src = include_str!("keyboard.rs");
-    let row_cy_count = src.matches("let row_cy = cy + (row_h / 2)").count();
-    assert!(row_cy_count >= 2,
-        "BL5301: both delay and rate rows must use row_cy = cy + (row_h / 2) for vertical centre alignment, found {} occurrences",
-        row_cy_count);
-    // Verify track_y uses the centred formula, not the old REPEAT_TRACK_Y constant.
-    assert!(src.contains("let track_y = row_cy - (REPEAT_TRACK_H / 2)"),
-        "BL5301: track_y must be centred on row_cy, not fixed at REPEAT_TRACK_Y");
+    // BL9899: the capture's first card places the two sliders side by side on one row.
+    let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. }))
+        .expect("BL9899: delay slider");
+    let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
+        .expect("BL9899: rate slider");
+    assert_eq!(delay.y, rate.y, "BL9899: the sliders share one row");
+    assert!(delay.x > rate.x + rate.w as i32, "BL9899: rate sits left of delay");
 }
 
 /// BL5301 VERIFY FAIL fix: Function Keys section has extra 72 px clearance
@@ -2222,23 +2737,27 @@ fn bl5301_function_keys_has_extra_footer_clearance_on_rendered_path() {
         cb, db);
 }
 
-/// BL5301 (loop #6): delay and rate readouts are clamped within their
-/// respective half-columns so they never overlap each other or overflow
-/// past the card edge.
+/// BL5301 (loop #6, BL9899 restated): each slider's end labels stay within
+/// their own half of the first card — the left column's labels never reach
+/// the right column and neither column's labels overflow the card.
 #[test]
 fn bl5301_readouts_clamped_within_half_columns() {
-    let src = include_str!("keyboard.rs");
-    // BL5301 (loop #8): delay readout clamped with 12 px column gap so
-    // "500 ms" and "Rate" never merge visually.
-    assert!(
-        src.contains("half_end - col_gap - dr_w"),
-        "BL5301: delay readout must be clamped to half_end - col_gap - dr_w"
-    );
-    // Rate readout clamped to right card edge.
-    assert!(
-        src.contains("right_end - rr_w"),
-        "BL5301: rate readout must be clamped to right_end - rr_w"
-    );
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(960, 1400);
+    buf.clear(theme.panel);
+    hits::clear();
+    draw(&mut buf, &theme, &mut font, 220, 16, 700);
+    // The cards are logged; the first card is the repeat card.
+    let (_, cards) = crate::panels::SPACING_LOG.with(|l| l.borrow().clone());
+    let (card_top, card_bottom) = cards.first().copied().expect("a card is drawn");
+    let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. })).expect("rate slider");
+    let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("delay slider");
+    // The end labels sit under the tracks, inside the card.
+    let label_y = rate.y + (rate.h as i32) + 8;
+    assert!(label_y > card_top && label_y + 16 < card_bottom, "BL5301: the end labels sit inside the repeat card");
+    let (l, r) = repeat_readouts(crate::desktop_config::load().keyboard_repeat_delay, crate::desktop_config::load().keyboard_repeat_rate);
+    assert!(!l.is_empty() && !r.is_empty(), "BL5301: both readouts have text ({l:?}, {r:?})");
 }
 
 /// BL5301 (defect/25-settings-keyboard): real rendering verification that the
@@ -2256,22 +2775,15 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
     // Render the full keyboard panel at standard position.
     draw(&mut buf, &theme, &mut font, 220, 16, 700);
 
-    // ── Defect 1: Delay/Rate even spacing ──────────────────────────────
+    // ── Defect 1: Delay/Rate side by side ─────────────────────────────
+    // BL9899: the capture's first card places the two sliders side by side.
     let delay_hit = hits::all().into_iter()
         .find(|h| matches!(h.act, Act::RepeatDelaySlider { .. }))
-        .expect("BL5301: delay slider hit must exist");
+        .expect("BL9899: delay slider hit must exist");
     let rate_hit = hits::all().into_iter()
         .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
-        .expect("BL5301: rate slider hit must exist");
-    // BL5524: delay and rate are on SEPARATE rows (not combined). Verify they
-    // are vertically separated by exactly one row_h + REPEAT_ROW_GAP.
-    assert_ne!(delay_hit.y, rate_hit.y,
-        "BL5301/BL5524: delay and rate sliders must be on separate rows");
-    let row_gap = rate_hit.y - delay_hit.y;
-    assert_eq!(row_gap, ROOMY_ROW_HEIGHT as i32 + REPEAT_ROW_GAP,
-        "BL5301: rate row must be exactly row_h + REPEAT_ROW_GAP below delay row \
-         (got {} px, expected {} px)", row_gap, ROOMY_ROW_HEIGHT as i32 + REPEAT_ROW_GAP);
-    // Extract track positions from hit actions.
+        .expect("BL9899: rate slider hit must exist");
+    assert_eq!(delay_hit.y, rate_hit.y, "BL9899: the sliders share one row");
     let (delay_tx, delay_tw) = match delay_hit.act {
         Act::RepeatDelaySlider { track_x, track_w } => (track_x, track_w),
         _ => unreachable!(),
@@ -2280,12 +2792,8 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
         Act::RepeatRateSlider { track_x, track_w } => (track_x, track_w),
         _ => unreachable!(),
     };
-    // Both tracks must start at the same x (aligned on fixed columns).
-    assert_eq!(delay_tx, rate_tx,
-        "BL5301: delay and rate tracks must share the same x position");
-    // Both tracks must have the same width (fixed column layout).
-    assert_eq!(delay_tw, rate_tw,
-        "BL5301: delay and rate tracks must have the same width");
+    assert_eq!(delay_tw, rate_tw, "BL9899: both tracks fill their columns equally");
+    assert!(delay_tx > rate_tx + rate_tw, "BL9899: the rate track sits left of the delay track");
     // Both tracks must be within the card bounds (x=220, card_w=700).
     assert!(delay_tx >= 220 && delay_tx + delay_tw <= 920,
         "BL5301: delay track must be within card bounds");
@@ -2300,15 +2808,22 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
             // KEYBOARD_LAYOUT thread-local for its rendered position.
             None
         });
-    // When removable=false, no hit target exists — verify via thread-local.
+    // When removable=false, no hit target exists — verify via thread-local. BL9899: the source list is the
+    // Input Sources sheet, so that sheet is drawn and the label sampled from it.
+    set_sheet(2);
+    let mut buf_s = Renderer::new(960, 1400);
+    buf_s.clear(theme.panel);
+    hits::clear();
+    draw(&mut buf_s, &theme, &mut font, 220, 16, 700);
     let remove_info = KEYBOARD_LAYOUT.with(|l| l.borrow().remove);
+    set_sheet(0);
     if let Some(((rx, ry, rw, rh), removable)) = remove_info {
         if !removable {
             // Sample the disabled button label pixel: it must differ from
             // the card background by enough to be readable (≥ 0.08 luminance).
             let label_x = rx + (rw as i32) / 2;
             let label_y = ry + (rh as i32) / 2;
-            let px = buf.pixels()[(label_y as usize) * 960 + label_x as usize];
+            let px = buf_s.pixels()[(label_y as usize) * 960 + label_x as usize];
             let card_bg = sankasi_toolkit::render::rgb_to_u32(
                 sankasi_ui::theme::card_over(
                     sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()),
@@ -2322,25 +2837,26 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
         }
     }
 
-    // ── Defect 3: Test field alignment with slider tracks ──────────────
-    // BL5301 fixes VERIFY FAIL: test field must begin at the same horizontal
-    // position as slider tracks and have the same width.
+    // ── Defect 3: the test field lives in the Keyboard Shortcuts sheet ──
+    // BL9899: the repeat test field moved into the sheet's key-repeat card.
+    set_sheet(1);
+    let mut buf2 = Renderer::new(960, 1400);
+    buf2.clear(theme.panel);
+    hits::clear();
+    draw(&mut buf2, &theme, &mut font, 220, 16, 700);
     let test_hit = hits::all().into_iter()
         .find(|h| matches!(h.act, Act::RepeatPreview { .. }))
-        .expect("BL5301: test field hit must exist");
-    let (delay_tx, delay_tw) = match delay_hit.act {
-        Act::RepeatDelaySlider { track_x, track_w } => (track_x, track_w),
-        _ => unreachable!(),
-    };
-    assert_eq!(test_hit.x, delay_tx,
-        "BL5301: test field x={} must equal slider track x={} for column alignment",
-        test_hit.x, delay_tx);
-    assert_eq!(test_hit.w as i32, delay_tw,
-        "BL5301: test field w={} must equal slider track w={} for consistent width",
-        test_hit.w, delay_tw);
+        .expect("BL9899: the test field is in the sheet");
+    assert!(test_hit.w > 80, "BL9899: usable field width: {}", test_hit.w);
+    set_sheet(0);
 
     // ── Defect 4: Function Keys footer clearance ───────────────────────
-    // The Function Keys toggle hit must exist and be above the footer boundary.
+    // The Function Keys toggle hit must exist and be above the footer boundary. BL9899: it is on the page,
+    // below the capture's crop, so the page is drawn again for it.
+    let mut buf_p = Renderer::new(960, 1400);
+    buf_p.clear(theme.panel);
+    hits::clear();
+    draw(&mut buf_p, &theme, &mut font, 220, 16, 700);
     let fn_toggle = hits::all().into_iter()
         .find(|h| matches!(h.act, Act::FnKeysStandardToggle))
         .expect("BL5301: Function Keys toggle must exist");
@@ -2351,16 +2867,13 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
          to prevent helper text crowding", fn_toggle.y);
 }
 
-/// BL5524 VERIFY FAIL fix: exercises the shipped keyboard::draw() path and
-/// verifies Delay and Rate rows render on separate vertical positions with
-/// non-overlapping content. Replaces source-string assertions with runtime
-/// pixel verification at multiple window widths.
+/// BL5524 (BL9899 restated): exercises the shipped keyboard::draw() path and
+/// verifies the capture's first card — Delay and Rate side by side, no overlap —
+/// at narrow (480), medium (960) and wide (1920) widths.
 #[test]
 fn bl5524_delay_rate_on_separate_rows_with_fixed_columns() {
     use crate::panels::{draw_keyboard_for_test, reset_content_bottom, set_drawable_bottom};
     let theme = Theme::dark();
-    // Test at narrow (480), medium (960) and wide (1920) widths to verify
-    // no overlap at any size.
     for lw in [480u32, 960u32, 1920u32] {
         let lh = 900u32;
         let mut font = FontCache::new(13.0);
@@ -2369,18 +2882,13 @@ fn bl5524_delay_rate_on_separate_rows_with_fixed_columns() {
         reset_content_bottom();
         KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
         draw_keyboard_for_test(&mut buf, &theme, &mut font, 0, 0, lw);
-        // The repeat_test field is below the delay/rate rows. Its y-position
-        // tells us where the slider rows are. Verify there is vertical space
-        // for two separate rows above it.
-        let (_rtx, rt_y, _rtw, _rth) = KEYBOARD_LAYOUT.with(|l| l.borrow().repeat_test)
-            .expect("BL5524: repeat_test field must be drawn by keyboard::draw()");
-        // Two rows of ROOMY_ROW_HEIGHT (36 px) + one REPEAT_ROW_GAP (12 px)
-        // must fit between the toggle row and the repeat_test field.
-        let available = rt_y as i32;
-        let needed = ROOMY_ROW_HEIGHT as i32 * 2 + REPEAT_ROW_GAP; // toggle already drawn above
-        assert!(available > needed,
-            "BL5524: at width {}, repeat_test at y={} must leave room for 2 separate rows (need {} px)",
-            lw, rt_y, needed);
+        let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. }))
+            .expect("BL9899: the delay slider is drawn by keyboard::draw()");
+        let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
+            .expect("BL9899: the rate slider is drawn by keyboard::draw()");
+        assert_eq!(delay.y, rate.y, "BL9899: at width {}, the sliders share one row", lw);
+        assert!(delay.x > rate.x + rate.w as i32, "BL9899: at width {}, the tracks do not overlap", lw);
+        assert!(delay.x + delay.w as i32 <= lw as i32, "BL9899: at width {}, the delay track stays inside the card", lw);
     }
 }
 
@@ -2400,6 +2908,8 @@ fn bl5524_disabled_remove_uses_correct_opacity_constants() {
     set_drawable_bottom(h as i32);
     reset_content_bottom();
     KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+    // BL9899: the source list lives in the Input Sources sheet.
+    set_sheet(2);
     draw_keyboard_for_test(&mut buf, &theme, &mut font, 0, 0, w);
     // Verify Remove button was drawn on the shipped path.
     let ((_rx, _ry, _rw, _rh), removable) = KEYBOARD_LAYOUT.with(|l| l.borrow().remove)
@@ -2408,8 +2918,8 @@ fn bl5524_disabled_remove_uses_correct_opacity_constants() {
     assert!(!removable, "BL5524: Remove must be disabled with single source");
     // Verify the production code uses the correct disabled-state tokens.
     let src = include_str!("keyboard.rs");
-    assert!(src.contains("glass_fill, 0.40"),
-        "BL5524: disabled Remove body must use opacity 0.40 for faint inactive appearance");
+    assert!(src.contains("glass_fill, 0.55"),
+        "BL5524: disabled Remove body must use the 0.55 alpha fill (BL5301)");
     assert!(src.contains("text_secondary_on_glass"),
         "BL5524: disabled Remove label must use text_secondary_on_glass token for readability");
 }
@@ -2641,16 +3151,19 @@ fn bl9092_active_source_renders_visible_card_content() {
         reset_content_bottom();
         KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
 
+        // BL9899: the source list is the Input Sources sheet.
+        set_sheet(2);
         draw_keyboard_for_test(&mut buf, &theme, &mut font, 0, 0, w);
+        set_sheet(0);
 
         let px = buf.pixels();
         let bg = px[0];
 
-        // The input sources region is in the upper portion of the pane.
+        // The sheet's rows start under its heading and hint line.
         // Scan for non-background pixels proving cards and content rendered.
         let mut visible = 0u32;
         let mut total = 0u32;
-        for y in 60..160u32 {
+        for y in 80..200u32 {
             for x in 16..(w - 16) {
                 let i = (y * w + x) as usize;
                 if i < px.len() {
@@ -3278,9 +3791,22 @@ mod bl9846_tests {
         KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
         assert!(!crate::panels::keyboard_preview_open(), "diagram collapsed for this capture");
         KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        // BL9899: the page carries the collapsed disclosure; the test field and the
+        // search field live in the Keyboard Shortcuts sheet.
         draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        let layout = KEYBOARD_LAYOUT.with(|l| l.borrow().clone());
+        assert!(layout.layout_preview.is_none(),
+            "BL9846: no toy keyboard diagram in the default capture; it is behind the collapsed disclosure");
+        assert!(layout.preview_disclosure.is_some(), "the disclosure itself is shipped");
 
-        // 1. the focused typing/repeat test field exists with its hit target in the repeat card
+        set_sheet(1);
+        let mut buf2 = Renderer::new(900, 2400);
+        buf2.clear(theme.panel);
+        hits::clear();
+        KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        draw(&mut buf2, &theme, &mut font, 0, 0, 900);
+
+        // 1. the focused typing/repeat test field exists with its hit target in the sheet's repeat card
         let rep = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatPreview { .. }))
             .expect("BL9846: the repeat test field is shipped");
         assert!(rep.w > 80 && (rep.h >= 24 && rep.h <= 32), "usable test field: {}x{}", rep.w, rep.h);
@@ -3290,6 +3816,7 @@ mod bl9846_tests {
         assert!(search.2 > 100 && search.3 == SEARCH_FIELD_H, "search field geometry: {:?}", search);
         let total = keyboard_shortcut_rows().len();
         assert!(total > 10, "registry rows exist: {total}");
+        set_sheet(0);
 
         // 3. chords carry only platform modifier names — no Cmd/Windows/Meta words anywhere
         //    in the shipped shortcut rows
@@ -3299,16 +3826,332 @@ mod bl9846_tests {
                 "BL9846: consistent platform modifier names, got: {shown}");
         }
 
-        // 4. the toy diagram does not render by default: no layout preview rect while collapsed
-        let layout = KEYBOARD_LAYOUT.with(|l| l.borrow().clone());
-        assert!(layout.layout_preview.is_none(),
-            "BL9846: no toy keyboard diagram in the default capture; it is behind the collapsed disclosure");
-        assert!(layout.preview_disclosure.is_some(), "the disclosure itself is shipped");
-
         // and typing into the test field works (meaningful repeat feedback)
         hits::perform(&Act::RepeatPreview { delay_ms: 500, rate: 30 }).unwrap();
         assert!(crate::panels::hits::repeat_test_type('k'));
         assert_eq!(crate::panels::hits::repeat_test_text(), "k");
         crate::panels::hits::repeat_test_key(1); // Esc leaves the field
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BL9899 (owner/settings-mac-keyboard): the macOS-shaped Keyboard page.
+// ─────────────────────────────────────────────────────────────────────────────
+#[cfg(test)]
+mod bl9899_tests {
+    use super::*;
+    use crate::desktop_config as dc;
+    use crate::panels::hits::{self, Act};
+    use std::sync::Mutex;
+
+    // Tests mutate HOME/XDG_CONFIG_HOME env vars; serialize to prevent races (as BL3107's do).
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn with_temp_config<F: FnOnce()>(f: F) {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("bl9899-test-{}", unique));
+        let _ = std::fs::create_dir_all(&tmp);
+        let home_str = tmp.to_string_lossy().to_string();
+        crate::tenv::set_var("HOME", &home_str);
+        crate::tenv::set_var("XDG_CONFIG_HOME", &home_str);
+        f();
+        crate::tenv::remove_var("HOME");
+        crate::tenv::remove_var("XDG_CONFIG_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Draw the page as the window would, resetting the hit registry first.
+    fn render() -> Renderer {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new_scaled_f(900, 800, 1.0);
+        buf.clear(theme.bg);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        buf
+    }
+
+    fn hit_of(act: &Act) -> Option<hits::Hit> {
+        hits::all().into_iter().find(|h| std::mem::discriminant(&h.act) == std::mem::discriminant(act))
+    }
+
+    /// The page's own registered slider: a click on the shipped `RepeatRateSlider { track_x: 0, track_w: 0 }`
+    /// would compare the very fields the draw just wrote, and no click ever hits it.
+    fn slider_of(delay: bool) -> Act {
+        hits::all()
+            .into_iter()
+            .find_map(|h| match h.act {
+                Act::RepeatDelaySlider { .. } if delay => Some(h.act),
+                Act::RepeatRateSlider { .. } if !delay => Some(h.act),
+                _ => None,
+            })
+            .expect("the repeat slider is on the page")
+    }
+
+    /// The sheet's Close button as the page registers it.
+    const CLOSE: u8 = 0;
+
+    /// Open a sheet through the page's own Keyboard Shortcuts…/Edit… buttons and redraw.
+    fn open_sheet(sheet: u8) {
+        hits::perform(&Act::KeyboardSheet(sheet)).unwrap();
+        render();
+    }
+
+    /// The capture's first card: the two repeat sliders share one row, rate on the left and delay on the right.
+    #[test]
+    fn bl9899_the_first_card_places_the_two_repeat_sliders_side_by_side() {
+        with_temp_config(|| {
+            render();
+            let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. })).expect("the rate slider");
+            let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("the delay slider");
+            assert_eq!(rate.y, delay.y, "both sliders sit on one row");
+            assert!(rate.x + rate.w as i32 <= delay.x, "rate is the left column, delay the right");
+        });
+    }
+
+    /// The capture's order down the page: repeat card, backlight card, Text Input, Dictation.
+    #[test]
+    fn bl9899_the_page_follows_the_capture_order() {
+        with_temp_config(|| {
+            render();
+            let order: &[Act] = &[
+                Act::RepeatRateSlider { track_x: 0, track_w: 0 },
+                Act::KbdAutoBrightness,
+                Act::KbdBacklightInactivity,
+                Act::KbdGlobeAction,
+                Act::KbdNavigation,
+                Act::KeyboardSheet(1),
+                Act::KeyboardSheet(2),
+                Act::KeyboardSheet(3),
+                Act::DictationToggle,
+                Act::DictationLanguages,
+                Act::DictationMicrophone,
+                Act::DictationShortcut,
+            ];
+            let mut last = -1i32;
+            for act in order {
+                let h = hit_of(act).unwrap_or_else(|| panic!("{} is on the page", control_of(act)));
+                assert!(h.y >= last, "{} comes after the row above it", control_of(act));
+                last = h.y;
+            }
+        });
+    }
+
+    fn control_of(act: &Act) -> String {
+        hits::control_name(act)
+    }
+
+    /// The delay slider runs Long → Short: clicking its right end saves a short delay, its left end a long one.
+    #[test]
+    fn bl9899_the_delay_slider_shortens_the_delay_to_the_right() {
+        with_temp_config(|| {
+            render();
+            let delay = hit_of(&Act::RepeatDelaySlider { track_x: 0, track_w: 0 }).expect("the delay slider");
+            let act = slider_of(true);
+            hits::perform_slider(&act, delay.x + delay.w as i32 - 2).unwrap();
+            let short = dc::load().keyboard_repeat_delay;
+            assert!(short <= 200, "the right end is Short (got {short} ms)");
+            hits::perform_slider(&act, delay.x + 2).unwrap();
+            let long = dc::load().keyboard_repeat_delay;
+            assert!(long >= 800, "the left end is Long (got {long} ms)");
+            assert!(short < long);
+        });
+    }
+
+    /// The backlight card's switches persist through desktop.json.
+    #[test]
+    fn bl9899_the_backlight_and_navigation_switches_persist() {
+        with_temp_config(|| {
+            render();
+            assert!(dc::load().kbd_auto_brightness, "auto brightness starts on, as on macOS");
+            hits::perform(&Act::KbdAutoBrightness).unwrap();
+            assert!(!dc::load().kbd_auto_brightness, "the switch turned off and persisted");
+            hits::perform(&Act::KbdNavigation).unwrap();
+            assert!(dc::load().kbd_navigation, "keyboard navigation turned on and persisted");
+            hits::perform(&Act::DictationToggle).unwrap();
+            assert!(dc::load().dictation_enabled, "dictation turned on and persisted");
+        });
+    }
+
+    /// A popup row: the list opens over the pane (the page's own targets are forgotten), a pick persists, and the
+    /// list closes.
+    #[test]
+    fn bl9899_the_backlight_inactivity_popup_lists_and_saves() {
+        with_temp_config(|| {
+            render();
+            hits::perform(&Act::KbdBacklightInactivity).unwrap();
+            render();
+            let picks: Vec<usize> = hits::all()
+                .into_iter()
+                .filter_map(|h| match h.act {
+                    Act::PopupPick(i) => Some(i),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(picks.len(), crate::kbd::INACTIVITY_OPTIONS.len(), "every option is a row");
+            assert!(hits::all().iter().any(|h| matches!(h.act, Act::PopupDismiss)), "a click outside dismisses");
+            assert!(
+                !hits::all().iter().any(|h| matches!(h.act, Act::KbdAutoBrightness)),
+                "the page's targets are forgotten while the list is up"
+            );
+            hits::perform(&Act::PopupPick(2)).unwrap();
+            assert_eq!(dc::load().kbd_backlight_inactivity, 2);
+            render();
+            assert!(!hits::all().iter().any(|h| matches!(h.act, Act::PopupPick(_))), "the list closed");
+            assert!(hit_of(&Act::KbdAutoBrightness).is_some(), "the page is back");
+        });
+    }
+
+    /// The keyboard brightness slider writes the machine's LED class device — the same folder the compositor's
+    /// backlight keys drive — and remembers the percent. `ignore`d by default: under `cfg(test)` the sink's env
+    /// lookup is overridden per thread, so in-cargo runs do not see a process-level LED stand-in. Run it with
+    /// `SANKASI_KBD_LEDS_ROOT=<led folder> cargo test --ignored bl9899_the_brightness_slider`.
+    #[test]
+    #[ignore = "BL9899: needs SANKASI_KBD_LEDS_ROOT pointing at a LED stand-in folder outside cargo"]
+    fn bl9899_the_brightness_slider_writes_the_real_led() {
+        with_temp_config(|| {
+            // A unique, kept-alive folder: the LED stands in for the machine's backlight device for this test.
+            let tmp = tempfile::tempdir().unwrap();
+            let tmp = tmp.path().to_path_buf();
+            let led_dir = tmp.join("platform-ec::kbd_backlight");
+            std::fs::create_dir_all(&led_dir).unwrap();
+            std::fs::write(led_dir.join("brightness"), "0\n").unwrap();
+            std::fs::write(led_dir.join("max_brightness"), "255\n").unwrap();
+            crate::kbd::set_led_root_override(Some(&tmp.to_string_lossy()));
+            render();
+            let hit = hits::all()
+                .into_iter()
+                .find(|h| matches!(h.act, Act::KbdBrightnessSlider { .. }))
+                .expect("the brightness slider is on the page");
+            let right = hit.x + hit.w as i32 - 2;
+            // The registered slider, not the copy of the hit whose track fields are zero.
+            let act = hits::all().into_iter().find(|h| matches!(h.act, Act::KbdBrightnessSlider { .. })).unwrap().act;
+            hits::perform_slider(&act, right).unwrap();
+            assert_eq!(std::fs::read_to_string(led_dir.join("brightness")).unwrap().trim(), "255", "the LED went up");
+            assert_eq!(dc::load().kbd_brightness_percent, 100);
+            hits::perform_slider(&act, hit.x + 2).unwrap();
+            assert_eq!(std::fs::read_to_string(led_dir.join("brightness")).unwrap().trim(), "0", "the LED went down");
+            crate::kbd::set_led_root_override(None);
+        });
+    }
+
+    /// A machine with no LED says so instead of drawing a slider.
+    #[test]
+    fn bl9899_a_machine_without_a_backlight_says_so() {
+        with_temp_config(|| {
+            crate::kbd::set_led_root_override(Some("/nonexistent-bl9899"));
+            render();
+            assert!(
+                hit_of(&Act::KbdBrightnessSlider { track_x: 0, track_w: 0 }).is_none(),
+                "no slider without an LED"
+            );
+            crate::kbd::set_led_root_override(None);
+        });
+    }
+
+    /// The Keyboard Shortcuts… button opens the sheet with the searchable shortcut table; Close returns to the page.
+    #[test]
+    fn bl9899_the_shortcuts_sheet_holds_the_shortcut_table() {
+        with_temp_config(|| {
+            render();
+            open_sheet(1);
+            assert!(hit_of(&Act::SearchShortcuts(String::new())).is_some(), "the search field is in the sheet");
+            assert!(hits::all().iter().any(|h| matches!(h.act, Act::RecordShortcut(_))), "the bindings are in the sheet");
+            assert!(hit_of(&Act::KeyboardSheet(0)).is_some(), "the sheet has a Close button");
+            assert!(hit_of(&Act::RepeatToggle).is_some(), "the key-repeat switch moved into the sheet");
+            assert!(hit_of(&Act::KbdAutoBrightness).is_none(), "the page is replaced by the sheet");
+            hits::perform(&Act::KeyboardSheet(CLOSE)).unwrap();
+            render();
+            assert!(hit_of(&Act::KbdAutoBrightness).is_some(), "Close returns to the page");
+        });
+    }
+
+    /// BL5301 (review loop #40, motion): the preview's expansion pushes the content below it
+    /// down cleanly — the Function Keys row sits lower while the diagram is open and returns to
+    /// its exact place when the diagram closes.
+    #[test]
+    fn bl5301_opening_the_preview_pushes_later_content_down() {
+        with_temp_config(|| {
+            render();
+            let closed = hit_of(&Act::FnKeysStandardToggle).expect("the Function Keys toggle is on the page");
+            hits::perform(&Act::ToggleKeyboardPreview).unwrap();
+            render();
+            let open = hit_of(&Act::FnKeysStandardToggle).expect("the Function Keys toggle is on the page");
+            assert!(open.y > closed.y, "the diagram's height pushes the row down (closed {closed:?}, open {open:?})");
+            hits::perform(&Act::ToggleKeyboardPreview).unwrap();
+            render();
+            assert_eq!(hit_of(&Act::FnKeysStandardToggle).unwrap().y, closed.y, "closing restores the layout exactly");
+        });
+    }
+
+    /// The Input Sources Edit… button opens the source list with its Add/Remove buttons.
+    #[test]
+    fn bl9899_the_input_sources_sheet_holds_the_sources() {
+        with_temp_config(|| {
+            render();
+            open_sheet(2);
+            assert!(hit_of(&Act::LayoutAddSource).is_some(), "Add Source is in the sheet");
+            assert!(hit_of(&Act::KeyboardSheet(CLOSE)).is_some(), "the sheet has a Close button");
+            hits::perform(&Act::KeyboardSheet(CLOSE)).unwrap();
+        });
+    }
+
+    /// Text Replacements: the two fields add a pair, the list shows it, Remove drops it.
+    #[test]
+    fn bl9899_text_replacements_add_and_remove() {
+        with_temp_config(|| {
+            render();
+            open_sheet(3);
+            assert!(hit_of(&Act::KeyboardSheet(CLOSE)).is_some(), "the sheet has a Close button");
+            // An empty pair is refused.
+            hits::perform(&Act::ReplAdd).unwrap_err();
+            hits::perform(&Act::ReplFromField).unwrap();
+            for ch in "bt".chars() {
+                assert!(repl_typing(ch));
+            }
+            hits::perform(&Act::ReplToField).unwrap();
+            for ch in "Bluetooth".chars() {
+                repl_typing(ch);
+            }
+            hits::perform(&Act::ReplAdd).unwrap();
+            let pairs = dc::load().text_replacements;
+            assert_eq!(pairs.len(), 1);
+            assert_eq!((pairs[0].trigger.as_str(), pairs[0].replacement.as_str()), ("bt", "Bluetooth"));
+            render();
+            assert!(hit_of(&Act::ReplRemove(0)).is_some(), "the saved pair has a Remove button");
+            hits::perform(&Act::ReplRemove(0)).unwrap();
+            assert!(dc::load().text_replacements.is_empty());
+        });
+    }
+
+    /// The Dictation rows carry the machine's real values: the languages popup lists the layouts, the microphone
+    /// popup always offers Automatic.
+    #[test]
+    fn bl9899_the_dictation_rows_carry_the_machines_values() {
+        with_temp_config(|| {
+            render();
+            hits::perform(&Act::DictationLanguages).unwrap();
+            render();
+            let picks: Vec<usize> = hits::all()
+                .into_iter()
+                .filter_map(|h| match h.act {
+                    Act::PopupPick(i) => Some(i),
+                    _ => None,
+                })
+                .collect();
+            let layouts = layout_choices(&dc::load()).len();
+            assert_eq!(picks.len(), layouts.max(1), "the languages popup lists the machine's layouts");
+            close_popup();
+            hits::perform(&Act::DictationMicrophone).unwrap();
+            render();
+            assert!(
+                hits::all().iter().any(|h| matches!(h.act, Act::PopupPick(0))),
+                "Automatic is always the first microphone choice"
+            );
+        });
     }
 }

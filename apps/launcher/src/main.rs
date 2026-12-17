@@ -12,6 +12,10 @@ use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 use std::path::PathBuf;
 
 mod a11y;
+/// BL9891: the Spotlight page's search preferences (~/.config/sankasi/search.json).
+mod search_prefs;
+#[cfg(test)]
+mod bl9891_tests;
 #[cfg(test)]
 mod bl4904_tests;
 #[cfg(test)]
@@ -1627,21 +1631,28 @@ pub fn search_all_results(
     let q = query.trim();
     let mut results: Vec<ActionResult> = Vec::new();
 
-    // Calculator first — only when the query is a valid expression.
-    if let Some(calc) = try_calc(q) {
-        results.push(ActionResult::Calculator(calc));
+    // BL9891: the Spotlight page's switches gate every section, read fresh so the
+    // search follows a Settings change without restarting the launcher.
+    let prefs = search_prefs::load();
+
+    // Calculator first — only when the query is a valid expression, and only while
+    // "Show Related Content" is on (quick answers are the related content).
+    if prefs.show_related_content {
+        if let Some(calc) = try_calc(q) {
+            results.push(ActionResult::Calculator(calc));
+        }
     }
 
-    // Apps — reuse existing ranked search.
-    if !q.is_empty() {
+    // Apps — reuse existing ranked search (gated by "Results from System > Apps").
+    if !q.is_empty() && prefs.results_apps {
         let ranked = filter_apps_ranked(apps, q);
         for app in ranked.visible.iter().take(MAX_ACTION_RESULTS - results.len()) {
             results.push(ActionResult::App((*app).clone()));
         }
     }
 
-    // Settings panels.
-    if !q.is_empty() && results.len() < MAX_ACTION_RESULTS {
+    // Settings panels — the Spotlight page's "Menu Items" rows.
+    if !q.is_empty() && prefs.results_menu_items && results.len() < MAX_ACTION_RESULTS {
         let panels = settings_panels::search_settings_panels(q);
         let remaining = (MAX_ACTION_RESULTS - results.len()).min(MAX_SETTINGS_RESULTS_IN_LIST);
         for panel in panels.into_iter().take(remaining) {
@@ -1653,16 +1664,37 @@ pub fn search_all_results(
     // In production the TrackerIndex queries tracker-miner via D-Bus/SparQL;
     // here we construct a default (empty) index so the code path is exercised
     // even when the service is not running. Tests populate the index directly.
-    if !q.is_empty() && results.len() < MAX_ACTION_RESULTS {
+    // Gated by "Results from System > Files", and folder matches drop out when
+    // "Results from System > Folders" is off.
+    if !q.is_empty() && prefs.results_files && results.len() < MAX_ACTION_RESULTS {
         let index = bl3418_file_search::TrackerIndex::default();
         let files = index.search(q);
         let remaining = (MAX_ACTION_RESULTS - results.len()).min(MAX_FILE_RESULTS_IN_LIST);
         for file in files.into_iter().take(remaining) {
+            if !prefs.results_folders && looks_like_folder(&file.path) {
+                continue;
+            }
             results.push(ActionResult::File(file));
         }
     }
 
     results
+}
+
+/// BL9891: whether a result path reads as a folder (the Spotlight page's Folders switch):
+/// a trailing separator, or a final segment with no extension. Pure and testable.
+pub fn looks_like_folder(path: &str) -> bool {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return true;
+    }
+    if path.ends_with('/') {
+        return true;
+    }
+    match trimmed.rsplit_once('/') {
+        Some((_, last)) => !last.contains('.'),
+        None => !trimmed.contains('.'),
+    }
 }
 
 /// BL5184: count how many results belong to a given section.
@@ -3991,7 +4023,12 @@ fn draw_frame_with_opacity(
     for (page_i, app) in matches[bl9510_page_start..bl9510_page_end].iter().enumerate() {
         let i = bl9510_page_start + page_i;
         let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, if sectioned { recent_count } else { 0 }, bl9510_apps_per_page.min(matches.len() - bl9510_page_start), page_i, inner_w);
-        if ty + tile_h as i32 > limit_y {
+        // BL9986: fit based on the actual icon + caption stack, not the
+        // rounded tile container's extra breathing room. The old tile_h guard
+        // skipped the final partial-row tile even though its caption fit above
+        // the footer.
+        let caption_bottom = ty + 12 + icon_size as i32 + 4 + 16;
+        if caption_bottom > limit_y {
             break;
         }
         let is_selected = i == selected;

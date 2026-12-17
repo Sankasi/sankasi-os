@@ -342,7 +342,7 @@ fn label(text: &mut crate::text::TextRenderer, pm: &mut Pixmap, theme: &Theme, p
         let mut paint = Paint::default();
         paint.anti_alias = true;
         paint.set_color(Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], LABEL_BODY_ALPHA));
-        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pm.fill_path(&path, &paint, FillRule::Winding, Transform::from_scale(scale, scale), None);
     }
     crate::draw::draw_text_centred_weight_tr(text, pm, cx - bw / 2.0, y, bw, h, &pic.label, theme.fg, scale,
         cosmic_text::Weight::SEMIBOLD);

@@ -1933,7 +1933,8 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     // --- Unlock card dimensions ---
     // BL4387: the content column is the 360 px card less its 32 px sides
     let card_w = (crate::session::lock_switch::FIELD_W * k).min(w as f32);
-    let card_top = cy - 40.0 * k;
+    // BL9995c: macOS places the identity group low on the lock screen.
+    let card_top = (h as f32 * 0.72 - 88.0 * k).max(cy - 40.0 * k);
     let card_left = cx - card_w / 2.0;
 
     // --- Avatar: an anti-aliased disc with a 2 px accent ring ---
@@ -1948,7 +1949,7 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     let extra = crate::session::lock_switch::AVATAR_EXTRA * k;
     let avatar_rect = (cx - avatar_r, avatar_cy - avatar_r, avatar_diameter, avatar_diameter);
     // BL5600: a glass circle with the liquid edge from the shared painter
-    sankasi_toolkit::login_glass::glass_disc(&mut px, w, h, k_raw, avatar_rect, sankasi_toolkit::login_glass::tint_for(&state.active_user, false), false);
+    sankasi_toolkit::login_glass::glass_disc_opaque(&mut px, w, h, k_raw, avatar_rect, sankasi_toolkit::login_glass::tint_for(&state.active_user, false), false);
     // BL2714: the account's picture (~/.face, else the AccountsService icon: the default avatar chosen at creation), cut to the disc; the
     // initial only when there is none. BL5141: the fallback disc gets a proper surface fill (not just the border ring) so it reads as a
     // premium avatar placeholder rather than a blank circle.
@@ -1977,7 +1978,7 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     // with the password capsule. The 96 px offset accounts for the 120 px avatar (radius 60) plus spacing.
     // BL9013: the name on a frosted pill: over a bright wallpaper its leading letters were lost (loop 64)
     let _ = (&line, card_w, text_primary);
-    sankasi_toolkit::login_glass::label_pill(&mut px, w, h, k_raw, &who, 20.0 * k, 600, cx, card_top + 96.0 * k + extra - 4.0 * k);
+    sankasi_toolkit::login_glass::label_pill_opaque(&mut px, w, h, k_raw, &who, 20.0 * k, 600, cx, card_top + 96.0 * k + extra - 4.0 * k);
 
     // --- BL5142 (slack/login-premium): Glass password capsule with inline arrow button ---
     // The premium design replaces the flat field + separate Unlock button with a single
@@ -2009,7 +2010,7 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     // (blur 52 px, tint 0.195 dark, rim α 0.10). The capsule is the dominant element;
     // when locked out it uses reduced strength via the generic frost_capsule instead.
     if locked_out {
-        sankasi_toolkit::login_glass::frost_capsule(&mut px, w, h, k_raw, capsule_rect, 0.55);
+        sankasi_toolkit::login_glass::frost_capsule_opaque(&mut px, w, h, k_raw, capsule_rect, 0.55);
     } else {
         sankasi_toolkit::login_glass::lock_card_capsule(&mut px, w, h, k_raw, capsule_rect);
     }
@@ -2062,7 +2063,9 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     let arrow_btn_cy = capsule_rect.1 + capsule_rect.3 / 2.0;
     let arrow_btn_rect = (arrow_btn_cx - arrow_btn_r, arrow_btn_cy - arrow_btn_r, arrow_size, arrow_size);
     // Button background: accent colour circle.
-    sankasi_toolkit::login_glass::arrow_button(&mut px, w, h, k_raw, arrow_btn_rect, n > 0);
+    if n > 0 {
+        sankasi_toolkit::login_glass::arrow_button(&mut px, w, h, k_raw, arrow_btn_rect, true);
+    }
     let _ = (arrow_btn_r, accent);
     // BL5307: proper right-pointing arrow glyph using the shared vector icon
     // renderer instead of the old crude triangle rasterisation that produced an
@@ -2110,7 +2113,7 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         let logout_x = cx - logout_w / 2.0;
         // BL5600: a small frosted capsule; the label keeps the danger colour
         let _ = logout_r;
-        sankasi_toolkit::login_glass::frost_capsule(&mut px, w, h, k, (logout_x, logout_y, logout_w, logout_h), 0.9);
+        sankasi_toolkit::login_glass::frost_capsule_opaque(&mut px, w, h, k, (logout_x, logout_y, logout_w, logout_h), 0.9);
         let logout_label = "Log Out";
         let tw = lock_text_w(logout_label, 13.0 * k, 500.0);
         let lx = cx - tw / 2.0;
@@ -2119,7 +2122,7 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         let note_y = logout_y + logout_h + 8.0 * k;
         let note = "Switch User keeps your session locked.";
         let _ = (&line, card_w, text_secondary);
-        sankasi_toolkit::login_glass::label_pill(&mut px, w, h, k_raw, note, 11.0 * k, 400, cx, note_y - 2.2 * k);
+        sankasi_toolkit::login_glass::label_pill_opaque(&mut px, w, h, k_raw, note, 11.0 * k, 400, cx, note_y - 2.2 * k);
     }
 
     // --- Caps Lock mark (shell-micro-visuals 4.1, BL1859; BL9494) ---
@@ -3354,8 +3357,10 @@ fn compose_with_overlay_kept(
     // BL5173: force_frost only applies when the surface has visible content
     // (has_coverage). A hidden panel with a fully-transparent buffer must not
     // produce a ghost frost rect.
+    // BL9956: only the top bar (and the dock) may draw the blurred wallpaper; every other shell surface is a solid
+    // `sankasi_ui::material` body, so no frost is prepared under it at all (the GPU saving the row asked for).
     let blur =
-        (glass_on && glass::is_glass(ss.kind) && (glass::has_translucency(&cb.pixels) || (glass::has_coverage(&cb.pixels) && glass::force_frost(ss.kind, &ss.namespace)))).then(|| {
+        (glass_on && glass::frosts(ss.kind, &ss.namespace) && (glass::has_translucency(&cb.pixels) || (glass::has_coverage(&cb.pixels) && glass::force_frost(ss.kind, &ss.namespace)))).then(|| {
             let b = cb.scale.max(1);
             let area = Rect {
                 x: ss.geometry.x * s as i32,
@@ -4245,14 +4250,15 @@ fn blit_layer_client(
 // BL5173 (loop43/ghost-frost-rect): a closed panel may still commit buffers
     // with valid geometry but fully transparent content (all alpha=0). Require
     // has_coverage() so that only buffers with at least one visible pixel get frost.
-    let is_shell_force = glass::has_coverage(&cb.pixels) && glass::force_frost(ss.kind, &ss.namespace);
-    let cb = if !glass_on && glass::is_glass(ss.kind) && (glass::has_translucency(&cb.pixels) || is_shell_force) {
+    // BL9956: frost eligibility is `glass::frosts` — the top bar and the dock only; BL9971's `solid_surface` is covered by it.
+    let is_shell_force = glass::has_coverage(&cb.pixels) && glass::frosts(ss.kind, &ss.namespace) && glass::force_frost(ss.kind, &ss.namespace);
+    let cb = if !glass_on && glass::frosts(ss.kind, &ss.namespace) && (glass::has_translucency(&cb.pixels) || is_shell_force) {
         solid = crate::state::ClientBufferPixels { width: cb.width, height: cb.height, scale: cb.scale, pixels: glass::opaque_copy(&cb.pixels) };
         &solid
     } else {
         cb
     };
-    let glassy = glass_on && glass::is_glass(ss.kind) && (glass::has_translucency(&cb.pixels) || is_shell_force);
+    let glassy = glass_on && glass::frosts(ss.kind, &ss.namespace) && (glass::has_translucency(&cb.pixels) || is_shell_force);
     let too_deep = glassy && glass::push_glass_level(area) > glass::MAX_BLUR_DEPTH;
     if !glassy || too_deep {
         // Frost eligibility is not elevation: a fully opaque floating panel
@@ -6753,6 +6759,8 @@ mod bl5322_tests;
 mod bl5433_tests;
 #[cfg(test)]
 mod bl5321_composed_tests;
+#[cfg(test)]
+mod bl9964_tests;
 #[cfg(test)]
 #[path = "bl5068_tests.rs"]
 mod bl5068_tests;

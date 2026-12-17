@@ -36,6 +36,9 @@ pub fn differs_by_ink(a: Option<PremultipliedColorU8>, b: Option<PremultipliedCo
     }
 }
 
+/// The height of Inter's capitals and lining figures, in ems.
+const INTER_CAP_HEIGHT: f32 = 0.727;
+
 pub struct TextRenderer {
     pub font_system: FontSystem,
     pub swash_cache: SwashCache,
@@ -245,9 +248,8 @@ impl TextRenderer {
         if self.tabular_digits.as_ref().is_none_or(|digits| digits[0].font_size != self.metrics.font_size) {
             let digits = ('0'..='9').map(|ch| {
                 let text = ch.to_string();
-                // BL9365 (astra48/desktop-bar-height): clock digits use semibold
-                // weight per spec for improved legibility at 13 px on the top bar.
-                let buffer = self.shape_line_weight(&text, cosmic_text::Weight::SEMIBOLD);
+                // BL9952 (owner): medium, the weight of the menu bar's text (semibold stood out from the tray)
+                let buffer = self.shape_line_weight(&text, cosmic_text::Weight::MEDIUM);
                 let mut glyph = buffer.layout_runs().next().unwrap().glyphs[0].clone();
                 let shaped = self.font_system.db().with_face_data(glyph.font_id, |data, index| {
                     let face = rustybuzz::Face::from_slice(data, index).expect("bundled Inter face");
@@ -356,7 +358,8 @@ impl TextRenderer {
         }
     }
 
-    /// §1.3 clock typography is independent of the configurable body font size.
+    /// §1.3 clock typography is independent of the configurable body font size. BL9952: the digits' middle is the rect's, as the tray's
+    /// glyphs' is (placed by an ascent of 80 % the text stood about a pixel high).
     pub fn draw_clock_centred(&mut self, pm: &mut Pixmap, text: &str,
         rect: (f32, f32, f32, f32), color: Rgb, scale: f32) {
         let body = self.metrics;
@@ -364,7 +367,7 @@ impl TextRenderer {
         let (x,y,w,h) = rect;
         let tw = self.measure_line(text);
         let ox = ((x + (w-tw)/2.0)*scale).round() as i32;
-        let oy = ((y + (h-13.0)/2.0 + 13.0*0.8)*scale).round() as i32;
+        let oy = ((y + h/2.0 + 13.0*INTER_CAP_HEIGHT/2.0)*scale).round() as i32;
         self.draw_tabular_scaled(pm, text, ox, oy, color, scale);
         self.metrics = body;
     }
@@ -612,8 +615,7 @@ mod bl1323_tests {
 
     #[test]
     fn bl1323_clock_selects_real_tabular_lining_glyphs_and_native_advances() {
-        // BL9365: clock digits now use SEMIBOLD; load Inter-SemiBold as the oracle face.
-        let bytes = include_bytes!("../../../crates/sankasi-toolkit/fonts/Inter-SemiBold.ttf");
+        let bytes = include_bytes!("../../../crates/sankasi-toolkit/fonts/Inter-Medium.ttf");
         let face = rustybuzz::Face::from_slice(bytes, 0).unwrap();
         let mut input = rustybuzz::UnicodeBuffer::new();
         input.push_str("0123456789");
@@ -625,8 +627,7 @@ mod bl1323_tests {
         let mut advance: Option<f32> = None;
         for (i, ch) in ('0'..='9').enumerate() {
             let glyph = text.tabular_digit(ch);
-            // BL9365: clock digits now use SEMIBOLD; compare against MEDIUM proportional.
-            let normal = text.shape_line_weight(&ch.to_string(), cosmic_text::Weight::SEMIBOLD);
+            let normal = text.shape_line_weight(&ch.to_string(), cosmic_text::Weight::MEDIUM);
             let normal = normal.layout_runs().next().unwrap().glyphs[0].glyph_id;
             changed |= normal != glyph.glyph_id;
             assert_eq!(glyph.glyph_id as u32, expected.glyph_infos()[i].glyph_id, "{ch}");
@@ -650,8 +651,7 @@ mod bl1323_tests {
             let mut text = TextRenderer::new(13.0);
             let mut clock_one = Pixmap::new(320, 80).unwrap();
             text.draw_tabular_scaled(&mut clock_one, "1", 8, 30, [255; 3], scale);
-            // BL9365: clock digits now use SEMIBOLD; compare tabular vs proportional at same weight.
-            let normal = text.shape_line_weight("1", cosmic_text::Weight::SEMIBOLD);
+            let normal = text.shape_line_weight("1", cosmic_text::Weight::MEDIUM);
             let width = normal.layout_runs().flat_map(|r| r.glyphs.iter()).map(|g| g.x + g.w).fold(0.0_f32, f32::max);
             let cell = text.measure_tabular("1");
             let mut padded_one = Pixmap::new(320, 80).unwrap();

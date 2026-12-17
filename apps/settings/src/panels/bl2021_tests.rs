@@ -11,8 +11,11 @@ fn bl2021_a_layout_row_starts_with_the_language_name_and_pills_flow_within_card(
     TEXT_LOG.with(|l| l.borrow_mut().clear());
     let mut buf = Renderer::new(1000, 900);
     buf.clear(theme.bg);
-    // a width with three tracks: the layouts do not fill the last row
+    // a width with three tracks: the layouts do not fill the last row. BL9899: the layout rows are the
+    // Input Sources sheet, which the state opens here for the draw.
+    s.set_keyboard_sheet(2);
     s.draw_active_panel(&mut buf, &theme, &mut FontCache::new(13.0), 272, 16, 520);
+    s.set_keyboard_sheet(0);
     let texts: Vec<String> = TEXT_LOG.with(|l| l.borrow().iter().map(|(t, _, _)| t.clone()).collect());
     let chips = keyboard_chips_named();
     assert!(!chips.is_empty(), "BL4267: the card lists the enabled sources (the others come with Add Source)");

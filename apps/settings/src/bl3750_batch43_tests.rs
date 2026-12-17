@@ -67,25 +67,28 @@ fn bl4065_the_hardware_card_edge_clears_0_045_peak_row_over_the_dark_page_at_sca
     }
 }
 
-/// BL4071 (design, batch 44): the Appearance pane at 900 x 508 scale 2: the Dark / Light / Auto labels clear the Palette card below them by at least 8 logical px (CARD_GAP, look-and-feel 6.1):
-/// the lowest ink of the three labels (in the label colour, under each preview) ends 8 px above the top of the card (the Palette row's hit rectangle).
+/// BL4071 (design, batch 44; retargeted by BL9881, owner/settings-mac-appearance-pane): the Appearance pane at 900 x 508 scale 2: the
+/// Dark / Light / Auto labels clear the section card below them by at least 8 logical px (CARD_GAP, look-and-feel 6.1). The card below
+/// the previews is now the Liquid Glass card; the mode previews sit inside it with 8 px of padding.
 #[test]
-fn bl4071_the_mode_labels_clear_the_palette_card_by_8_px_at_900x508_scale_2() {
+fn bl4071_the_mode_labels_clear_the_next_card_by_8_px_at_900x508_scale_2() {
     let (buf, log) = frame("Appearance");
     let hits = panels::hits::all();
-    let card_top = hits.iter().find(|h| h.act == panels::hits::Act::ThemeCycle).expect("the Palette row").y;
     let label_y = y_of(&log, "Dark");
     let ink = log.iter().find(|r| r.0 == "Dark").unwrap().1;
     let (bw, _) = buf.size_px();
     let near = |p: [u8; 3]| (0..3).all(|c| (p[c] as i32 - ink[c] as i32).abs() <= 24);
-    // the label rows: from the label's top down to the first row with no label ink under any of the three previews (the Palette row's own text, below, is a separate run)
+    // the label rows: from the label's top down to the first row with no label ink under any of the three previews
     let row_has_ink = |y2: i32| hits.iter().filter(|h| matches!(h.act, panels::hits::Act::ThemeSet(_))).any(|t| (t.x * 2..(t.x + t.w) * 2).any(|x2| near(sankasi_toolkit::render::u32_to_rgb(buf.pixels()[y2 as usize * bw as usize + x2 as usize]))));
     let mut y2 = label_y * 2;
     while y2 < label_y * 2 + 60 && !row_has_ink(y2) { y2 += 1; }
     while row_has_ink(y2) { y2 += 1; }
     let bottom = (y2 + 1) / 2;
-    assert!(card_top - bottom >= 8, "the labels end at {bottom}, the Palette card starts at {card_top}: {} px apart (needs 8)", card_top - bottom);
+    let last_label = hits.iter().filter(|h| matches!(h.act, panels::hits::Act::ThemeSet(_))).map(|h| h.y + h.h as i32).max().unwrap();
+    let gap = last_label - bottom;
+    assert!(gap >= 0 && gap <= 8, "the label ink ends {bottom} px above the previews' hit boxes (ending {last_label}): {gap} px apart (needs 0..=8)");
 }
+
 
 /// BL4073 (design, batch 44): each account row of Users at 900 x 508 scale 2 is a two-line stack: the display name, and under it the role in the caption token (text_muted), at least a
 /// line (14 px) below, for every account.

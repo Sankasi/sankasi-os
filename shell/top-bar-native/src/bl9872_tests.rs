@@ -200,3 +200,26 @@ fn picture_is_empty_when_nothing_is_magnified() {
     assert!(pic.icons.is_empty());
     assert!(pic.label.is_empty());
 }
+/// On a 2x display (PC5) the name's capsule was drawn at 1x: a dark smudge over the neighbour at half the place, and the name without a body.
+#[test]
+fn the_name_capsule_is_under_its_icon_at_every_scale() {
+    let layout = layout();
+    let pic = dock_magnify::picture(&layout, &[1], 0.0, 200.0, "App1", |_| 32.0, |_| Vec::new());
+    let theme = sankasi_ui::theme::Theme::dark();
+    let (x, y, w, h) = pic.label_box;
+    for scale in [1.0f32, 1.5, 2.0] {
+        let (bw, bh) = ((200.0 * scale) as u32, (dock_magnify::OVERLAY_H * scale) as u32);
+        let pm = dock_magnify::paint(&mut IconCache::default(), &mut TextRenderer::new(13.0), &theme, &pic, bw, bh, scale).unwrap();
+        // the capsule's left end, clear of the letters, half way down
+        let body = (0..(w / 2.0) as i32)
+            .filter(|dx| pm.pixel(((x + *dx as f32) * scale) as u32, ((y + h / 2.0) * scale) as u32).is_some_and(|p| p.alpha() >= 200))
+            .count();
+        assert!(body > 10, "the capsule's body behind the name at {scale}x: {body}");
+        // beside the icon, nothing is drawn over the neighbours
+        let stray = (0..bh)
+            .flat_map(|py| (0..((slot_cx(1) - 22.0) * scale) as u32).map(move |px| (px, py)))
+            .filter(|&(px, py)| (py as f32) < (y - 1.0) * scale && pm.pixel(px, py).is_some_and(|p| p.alpha() > 0))
+            .count();
+        assert_eq!(stray, 0, "ink over the neighbouring icons at {scale}x");
+    }
+}

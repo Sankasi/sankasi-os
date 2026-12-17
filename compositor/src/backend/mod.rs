@@ -2675,7 +2675,12 @@ impl BackendHandle {
 
     /// Whether the next present composes a frame.
     pub fn is_dirty(&self) -> bool {
-        self.dirty || self.cursor_dirty || self.check_due()
+        self.dirty || self.cursor_dirty || self.check_due() || self.overview_due()
+    }
+
+    /// BL9951: a thumbnail of the open overview has newer content that the refresh limit put off, and its time has come.
+    fn overview_due(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|g| g.overview_due())
     }
 
     /// The CG2 self-check is waiting and its time has come: the next pass draws (and checks) even if nothing changed.
@@ -3190,7 +3195,7 @@ impl BackendHandle {
         let primary_powered = self.hotplug.names.first().is_none_or(|name|
             crate::session::power_mgr::output_powered(state, name));
         if self.drm_outputs.iter().any(|o| o.modeset_pending) { self.dirty = true; }
-        if self.check_due() {
+        if self.check_due() || self.overview_due() {
             self.dirty = true;
         }
         // OR20: the phases of this pass, filled in below where the frame is composed and presented

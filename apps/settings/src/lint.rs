@@ -343,8 +343,8 @@ pub mod order_lint {
         let sorted: Vec<_> = o.sections.iter().filter(|s| s.sorted).collect();
         if sorted.len() != 1 {
             problems.push(format!("{} sorted sections, section 5 specifies exactly 1", sorted.len()));
-        } else if sorted[0].panes.len() != 9 { // BL3717: Focus joined the sorted section (coordinator decision)
-            problems.push(format!("the sorted section \"{}\" holds {} panes, section 5 specifies 9", sorted[0].name, sorted[0].panes.len()));
+        } else if sorted[0].panes.len() != 17 { // BL3717: Focus joined the sorted section; BL9891: Spotlight joined it (coordinator decisions)
+            problems.push(format!("the sorted section \"{}\" holds {} panes, section 5 specifies 17", sorted[0].name, sorted[0].panes.len()));
         }
         problems
     }
@@ -364,7 +364,7 @@ mod bl1727_tests {
         let two = "[[section]]\nname = \"A\"\nsorted = true\npanes = [\"about\", \"updates\"]\n";
         let msgs = check(two);
         assert!(msgs.iter().any(|m| m.contains("holds 2 panes")), "{msgs:?}");
-        assert!(msgs.iter().any(|m| m.contains("section 5 specifies 9")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m.contains("section 5 specifies 17")), "{msgs:?}");
         let none = "[[section]]\nname = \"A\"\npanes = []\n";
         assert!(check(none).iter().any(|m| m.contains("0 sorted sections")));
     }

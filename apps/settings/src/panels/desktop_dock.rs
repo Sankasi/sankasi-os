@@ -143,3 +143,107 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     draw_text(buf, font, x + 12, cy, &hint, muted);
     note_bottom(cy + lh);
 }
+// ---------------------------------------------------------------------------
+// BL9888: the dock's own choices (desktop.json "dock"): the handlers behind the Desktop & Dock pane's rows
+// (apps/settings/src/panels/dock_panel.rs draws them).
+// ---------------------------------------------------------------------------
+
+/// The dock's choices as saved (the defaults when desktop.json has none).
+pub(crate) fn dock() -> crate::desktop_config::DockConfig {
+    crate::desktop_config::load().dock
+}
+
+/// Save the dock's choices in desktop.json; saving the whole config keeps the file's other keys (the bar pins, shortcuts).
+fn save_dock(cfg: crate::desktop_config::DockConfig) -> Result<(), String> {
+    let mut full = crate::desktop_config::load();
+    full.dock = cfg;
+    crate::desktop_config::save(&full)
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// Flip the switch `key` (Desktop & Dock); the new state in words.
+pub(crate) fn set_toggle(key: &'static str) -> Result<String, String> {
+    let mut cfg = dock();
+    let label = match key {
+        "auto_hide" => { cfg.auto_hide = !cfg.auto_hide; format!("Automatically hide and show the Dock {}", on_off(cfg.auto_hide)) }
+        "animate_opening" => { cfg.animate_opening = !cfg.animate_opening; format!("Animate opening applications {}", on_off(cfg.animate_opening)) }
+        "show_indicators" => { cfg.show_indicators = !cfg.show_indicators; format!("Show indicators for open applications {}", on_off(cfg.show_indicators)) }
+        "show_suggested" => { cfg.show_suggested = !cfg.show_suggested; format!("Show suggested and recent apps in Dock {}", on_off(cfg.show_suggested)) }
+        "minimize_into_app_icon" => { cfg.minimize_into_app_icon = !cfg.minimize_into_app_icon; format!("Minimize windows into application icon {}", on_off(cfg.minimize_into_app_icon)) }
+        "stage_manager" => { cfg.stage_manager = !cfg.stage_manager; format!("Stage Manager {}", on_off(cfg.stage_manager)) }
+        "show_recent_apps_stage_manager" => { cfg.show_recent_apps_stage_manager = !cfg.show_recent_apps_stage_manager; format!("Show recent apps in Stage Manager {}", on_off(cfg.show_recent_apps_stage_manager)) }
+        other => return Err(format!("Unknown dock setting {other}")),
+    };
+    save_dock(cfg).map(|_| label)
+}
+
+/// Open `key`'s popup list (a second click closes it).
+pub(crate) fn toggle_popup(key: &'static str) {
+    let open = super::dock_panel::open_popup() == Some(key);
+    super::dock_panel::set_open(if open { None } else { Some(key) });
+}
+
+/// Pick `word` (lower-case) in `key`'s popup; the list closes.
+pub(crate) fn set_popup(key: &'static str, word: String) -> Result<String, String> {
+    let word = word.trim().to_lowercase().replace(' ', "_");
+    let words = super::dock_panel::option_words(key).ok_or_else(|| format!("Unknown dock popup {key}"))?;
+    if !words.contains(&word.as_str()) {
+        return Err(format!("Unknown option {word} for {key}"));
+    }
+    let mut cfg = dock();
+    match key {
+        "position" => cfg.position = word.clone(),
+        "minimized_animation" => cfg.minimized_animation = word.clone(),
+        "titlebar_double_click" => cfg.titlebar_double_click = word.clone(),
+        "click_wallpaper" => cfg.click_wallpaper = word.clone(),
+        _ => return Err(format!("Unknown dock popup {key}")),
+    }
+    super::dock_panel::set_open(None);
+    save_dock(cfg).map(|_| format!("{key} {word}"))
+}
+
+/// The Size or Magnification slider at step `step` (0..4).
+pub(crate) fn set_slider(key: &'static str, step: u32) -> Result<String, String> {
+    if step > 4 {
+        return Err(format!("Step {step} is off the {key} slider"));
+    }
+    let mut cfg = dock();
+    let label = match key {
+        "size" => { cfg.size = step; format!("Dock size {}", super::dock_panel::SIZE_WORDS[step as usize]) }
+        "magnification" => { cfg.magnification = step; format!("Dock magnification {}", super::dock_panel::MAG_WORDS[step as usize]) }
+        other => return Err(format!("Unknown {other} slider")),
+    };
+    save_dock(cfg).map(|_| label)
+}
+
+/// Desktop & Stage Manager > Show items: tick On Desktop (true) or In Stage Manager (false).
+pub(crate) fn set_show_item(on_desktop: bool) -> Result<String, String> {
+    let mut cfg = dock();
+    let label = if on_desktop {
+        cfg.show_items_on_desktop = true;
+        "Show desktop items On Desktop".into()
+    } else {
+        cfg.show_items_in_stage_manager = true;
+        "Show desktop items In Stage Manager".into()
+    };
+    save_dock(cfg).map(|_| label)
+}
+
+/// A popup row's name and the value it shows (accessible name).
+pub(crate) fn dock_popup_name(key: &str) -> (String, String) {
+    let (name, value) = super::dock_panel::popup_value(key, &dock());
+    (name.to_string(), super::dock_panel::title(&value))
+}
+
+/// The name of a slider and the word shown at each of its steps (accessible name).
+pub(crate) fn dock_slider_name(key: &str) -> (&'static str, &'static [&'static str]) {
+    super::dock_panel::slider_words(key)
+}
+
+/// The name a switch row is called (accessible name).
+pub(crate) fn dock_toggle_label(key: &str) -> String {
+    super::dock_panel::toggle_row_label(key)
+}

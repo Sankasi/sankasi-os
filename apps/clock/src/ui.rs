@@ -320,7 +320,9 @@ impl ClockUi {
         }
         // BL4938 (Liquid Glass owner reference): the 1 px inner rim light around the window edge on glass
         // — brightest at the top, soft inner shadow along the bottom. The opaque path keeps its plain border.
-        if sankasi_toolkit::window_focus::glass_key().is_some() {
+        // BL9929: the card rims are the single continuous surface boundary;
+        // a second window-wide stroke creates doubled edges and corner fragments.
+        if false && sankasi_toolkit::window_focus::glass_key().is_some() {
             sankasi_toolkit::controls::draw_glass_rim(buf, 0, 0, w as u32, h as u32, tok(theme, "raised"), tok(theme, "border"));
         }
     }

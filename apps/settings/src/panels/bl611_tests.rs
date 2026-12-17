@@ -1,5 +1,6 @@
 //! BL611: observe the real Display pane, including its registered actions.
 use super::*;
+use sankasi_toolkit::controls::{SWITCH_H, SWITCH_W};
 use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
 
 fn publish(runtime: &std::path::Path, on: bool, capable: bool) {
@@ -50,16 +51,17 @@ fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disa
         sankasi_toolkit::standard::switch_knob(on, true, theme.dark)
     };
     let mut checked = [0usize; 3];
-    for py in (y as f32 * scale).floor() as i32..((y + 22) as f32 * scale).ceil() as i32 {
-        for px in (x as f32 * scale).floor() as i32..((x + 40) as f32 * scale).ceil() as i32 {
+    for py in (y as f32 * scale).floor() as i32..((y + SWITCH_H) as f32 * scale).ceil() as i32 {
+            for px in (x as f32 * scale).floor() as i32..((x + SWITCH_W) as f32 * scale).ceil() as i32 {
             assert!(px >= 0 && py >= 0 && px < w as i32 && py < h as i32);
             let (lx, ly) = (
                 (px as f32 + 0.5) / scale - x as f32,
                 (py as f32 + 0.5) / scale - y as f32,
             );
-            let dx = (11.0 - lx).max(0.0).max(lx - 29.0);
+            // BL9882: the 38 x 22 track, knob centres 11 (off) and 27 (on)
+            let dx = (11.0 - lx).max(0.0).max(lx - 27.0);
             let track_distance = dx.hypot(ly - 11.0) - 11.0;
-            let knob_distance = (lx - if on { 29.0 } else { 11.0 }).hypot(ly - 11.0) - 9.0;
+            let knob_distance = (lx - if on { 27.0 } else { 11.0 }).hypot(ly - 11.0) - 9.0;
             let margin = 0.6 / scale;
             let (kind, expected) = if knob_distance < -margin {
                 (0, rgb_to_u32(knob))
@@ -74,7 +76,7 @@ fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disa
             assert!(u32_to_rgb(actual).iter().zip(u32_to_rgb(expected)).all(|(a,b)|a.abs_diff(b)<=1),
                 "switch shape/colour at ({lx:.2},{ly:.2}), scale={scale}, on={on}, disabled={disabled}: {actual:06x} vs {expected:06x}");
             checked[kind] += 1;
-        }
+            }
     }
     assert!(
         checked[0] > 100 && checked[1] > 50 && checked[2] > 10,
@@ -83,7 +85,7 @@ fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disa
 }
 
 #[test]
-fn bl611_actual_night_light_and_vrr_are_40x22_pills_with_18px_circular_knobs_at_every_scale() {
+fn bl611_actual_night_light_and_vrr_are_38x22_pills_with_18px_circular_knobs_at_every_scale() {
     let runtime = tempfile::tempdir().unwrap();
     crate::tenv::set_var("XDG_RUNTIME_DIR", runtime.path());
     for mut theme in [Theme::dark(), Theme::light()] {
@@ -102,9 +104,12 @@ fn bl611_actual_night_light_and_vrr_are_40x22_pills_with_18px_circular_knobs_at_
                     .iter()
                     .find(|hit| hit.act == Act::VrrOutput("HDMI-A-1".into()))
                     .unwrap();
+                // BL9882: the switch sits where the pane puts it - the row's toggle_slot (12 px inset, vertically centred):
+                // Night Light's 40 px row is the block's own hit (the card hit sits 4 px above it), the VRR card is 56 px high
+                let (nx, ny) = (night.x + night.w - 12, night.y - 4);
                 let positions = [
-                    ("night-light", night.x + night.w - 52, night.y + 6),
-                    ("vrr", vrr.x + vrr.w - 52, vrr.y + (vrr.h - 22) / 2),
+                    ("night-light", nx - SWITCH_W, ny + (40 - SWITCH_H) / 2),
+                    ("vrr", vrr.x + vrr.w - 12 - SWITCH_W, vrr.y + (56 - SWITCH_H) / 2),
                 ];
                 for &(name, x, y) in &positions {
                     if name == "night-light" && !on {
@@ -119,7 +124,7 @@ fn bl611_actual_night_light_and_vrr_are_40x22_pills_with_18px_circular_knobs_at_
                         Act::VrrOutput("HDMI-A-1".into())
                     };
                     assert_eq!(
-                        hits::at(x + 20, y + 11),
+                        hits::at(x + SWITCH_W / 2, y + SWITCH_H / 2),
                         Some(expected),
                         "click the actual painted switch, not a guessed row"
                     );
@@ -200,7 +205,7 @@ fn bl611_unavailable_vrr_keeps_the_same_pill_geometry_without_an_action() {
                 .into_iter()
                 .find(|hit| hit.act == Act::VrrOutput("HDMI-A-1".into()))
                 .unwrap();
-            let (x, y) = (row.x + row.w - 52, row.y + (row.h - 22) / 2);
+            let (x, y) = (row.x + row.w - 12 - SWITCH_W, row.y + (56 - SWITCH_H) / 2);
             publish(runtime.path(), false, false);
             let frame = render(&theme, scale);
             assert_switch(&frame, &theme, x, y, false, true);

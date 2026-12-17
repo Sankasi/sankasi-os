@@ -20,7 +20,9 @@ fn bl2379_the_selected_accent_swatch_is_ringed_in_the_two_stroke_focus_ring() {
     draw_appearance(&mut buf, &theme, &mut FontCache::new(13.0), 272, 36, 640);
     let cfg = crate::desktop_config::load();
     let swatch = hits::all().into_iter().find(|h| matches!(&h.act, Act::Accent(hex) if *hex == cfg.accent_colour)).expect("the selected swatch");
-    let (cx, cy) = (swatch.x + swatch.w / 2, swatch.y + swatch.h / 2);
+    // BL9881 (owner/settings-mac-appearance-pane): the selected circle carries the white disc with the accent check at its
+    // bottom-right corner, so the circle's centre is no longer the sample; the left edge of the circle shows the accent.
+    let (cx, cy) = (swatch.x + 4, swatch.y + swatch.h / 2);
     let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(&theme).expect("the stock theme has the two-stroke ring");
     let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
     // BL3753/BL4066/BL4446: verify both ring bands exist around the swatch.

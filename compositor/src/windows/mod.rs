@@ -313,47 +313,175 @@ pub const EDGE_LEFT: u32 = 4;
 pub const EDGE_RIGHT: u32 = 8;
 
 /// How far outside a window's frame, and inside it (never across the title bar's top), a press starts an edge or corner resize.
+/// BL9953 (owner: "resize cursors flicker/missing and edge grabs unreliable, especially Xwayland windows and corners"): the band
+/// outside the frame is 6 px on every side, the corners are 14 x 14 px squares around the four frame corners (GRIP_IN into the
+/// frame), and the corners win over the edges wherever they overlap.
 pub const GRIP_OUT: i32 = 6;
 pub const GRIP_IN: i32 = 4;
+/// The corner square: GRIP_IN inside the frame and GRIP_CORNER_OUT outside it (14 x 14 in total).
+pub const GRIP_CORNER_OUT: i32 = 10;
 
-/// The window and the edges (`EDGE_*` bits) a press at (x, y) grabs for a resize: the topmost drawn window with a compositor-drawn
-/// frame whose rim (GRIP_OUT outside the frame to GRIP_IN inside it) holds the point. A point inside a window's body, or on a
-/// maximized, fullscreen or minimised window, grabs nothing (the window has it).
+/// The resize edges under a point on a window's frame: 0 when the point is in the window's body or off its frame; at a
+/// frame corner both of its edges (the 14 x 14 px square around the corner wins over the edges); on an edge, that edge
+/// (GRIP_OUT outside the frame to GRIP_IN inside; the top edge is grabbed outside the frame only, inside is the title bar).
+pub fn resize_edges_on(ws: &WindowState, x: i32, y: i32) -> u32 {
+    let g = motion::frame_of(ws);
+    let (l, t, r, b) = (g.x, g.y, g.x + g.width as i32, g.y + g.height as i32);
+    // The corners win over the edges. A corner's square is the 14 x 14 px one at the frame corner: 4 px inside the
+    // frame and 10 px outside it along both of its sides (-GRIP_CORNER_OUT..GRIP_IN, 14 px), so its far corner ends
+    // one px past where the 6 px edge band reaches on the diagonal. A point in the square takes both of its edges
+    // whatever the edges alone would say: the cursor over a corner never flickers to an edge's arrow.
+    // the side distance runs from 4 px inside the frame (-GRIP_IN) to GRIP_IN + GRIP_CORNER_OUT outside it: a 14 x 14 px
+    // square on each side of the frame corner
+    let in_square = |v: i32, c: i32, away: i32| {
+        let d = (v - c) * away;
+        (d >= -GRIP_IN) && (d <= GRIP_IN + GRIP_CORNER_OUT)
+    };
+    if in_square(x, l, 1) && in_square(y, t, 1) {
+        return EDGE_TOP | EDGE_LEFT;
+    }
+    if in_square(x, r, -1) && in_square(y, t, 1) {
+        return EDGE_TOP | EDGE_RIGHT;
+    }
+    if in_square(x, l, 1) && in_square(y, b, -1) {
+        return EDGE_BOTTOM | EDGE_LEFT;
+    }
+    if in_square(x, r, -1) && in_square(y, b, -1) {
+        return EDGE_BOTTOM | EDGE_RIGHT;
+    }
+    let mut edges = 0;
+    if x >= l - GRIP_OUT && x < l + GRIP_IN {
+        edges |= EDGE_LEFT;
+    }
+    if x >= r - GRIP_IN && x <= r + GRIP_OUT {
+        edges |= EDGE_RIGHT;
+    }
+    if y >= t - GRIP_OUT && y < t {
+        edges |= EDGE_TOP; // outside the top edge only: inside is the title bar
+    }
+    if y >= b - GRIP_IN && y <= b + GRIP_OUT {
+        edges |= EDGE_BOTTOM;
+    }
+    edges
+}
+
+/// The window and the edges (`EDGE_*` bits) a press at (x, y) grabs for a resize: the topmost window whose frame's corners or
+/// edges hold the point. A window with no surface of its own (an X11 window's frame, say) is skipped only where a client
+/// surface drawn above the windows covers the point; a point on a maximized, fullscreen or minimised window, or inside a
+/// window's body, grabs nothing (the window has it).
 pub fn resize_grab_at(state: &CompositorState, x: i32, y: i32) -> Option<(WindowId, u32)> {
-    for id in visible_stacking_order(state).into_iter().rev() {
+    resize_grab_for(state, x, y, visible_stacking_order(state))
+}
+
+/// The same as [`resize_grab_at`] over a stacking order (topmost last) whose membership is already decided.
+pub fn resize_grab_for(
+    state: &CompositorState,
+    x: i32,
+    y: i32,
+    order: Vec<WindowId>,
+) -> Option<(WindowId, u32)> {
+    let surf = crate::shell::pointer_surface_at(state, x as f64, y as f64);
+    for id in order.into_iter().rev() {
         let Some(ws) = state.windows.get(&id) else { continue };
         if ws.minimized || ws.desktop_plane {
             continue;
         }
         let g = motion::frame_of(ws);
         let (l, t, r, b) = (g.x, g.y, g.x + g.width as i32, g.y + g.height as i32);
-        if x < l - GRIP_OUT || x >= r + GRIP_OUT || y < t - GRIP_OUT || y >= b + GRIP_OUT {
+        // past the corner squares (GRIP_CORNER_OUT px out from the frame corner) nothing is a grab
+        let reach = GRIP_CORNER_OUT;
+        if x < l - reach || x >= r + reach || y < t - reach || y >= b + reach {
             continue;
         }
-        if crate::portal_sheets::blocked(state, id) { return None; }
-        if !(ws.chrome || crate::ssd::unified(ws)) || ws.maximized || ws.fullscreen {
+        // the body is the window's: only its rim (edges and corners) is grabbed
+        if resize_edges_on(ws, x, y) == 0 {
+            continue;
+        }
+        // a sheet the pointer is on keeps the press; a window with no surface of its own is not hidden by one it shares with
+        // its parent
+        if ws.client_pixels.is_none() && surf.is_some() {
+            return None; // no surface of its own (an X11 frame): a layer surface above the windows covers the press
+        }
+        let resizable = ws.chrome || crate::ssd::unified(ws);
+        if !resizable || ws.maximized || ws.fullscreen {
             return None;
         }
-        let mut edges = 0;
-        if x < l + GRIP_IN {
-            edges |= EDGE_LEFT;
+        let edges = resize_edges_on(ws, x, y);
+        if edges != 0 {
+            return Some((id, edges));
         }
-        if x >= r - GRIP_IN {
-            edges |= EDGE_RIGHT;
-        }
-        if y < t {
-            edges |= EDGE_TOP; // outside the top edge only: inside is the title bar
-        }
-        if y >= b - GRIP_IN {
-            edges |= EDGE_BOTTOM;
-        }
-        // above the frame's top corners, sideways: a corner needs the top edge too
-        if edges & (EDGE_LEFT | EDGE_RIGHT) != 0 && y < t {
-            edges |= EDGE_TOP;
-        }
-        return (edges != 0).then_some((id, edges));
     }
     None
+}
+
+/// The window a press at (x, y) is over for input: the topmost window under the point, else (BL9953) the window whose resize
+/// corners or edges the point holds, so the rim a pointer sitting on never reads as the desktop or the bar behind it (the
+/// pointer would flicker between the resize cursor and the arrow, and a press there would move or maximise that window).
+pub fn pointer_window(state: &CompositorState, x: i32, y: i32) -> Option<WindowId> {
+    if crate::shell::pointer_surface_at(state, x as f64, y as f64).is_some() {
+        return None;
+    }
+    window_at_point(state, x, y).or_else(|| resize_grab_at(state, x, y).map(|(id, _)| id))
+}
+
+/// BL9953: the XCursor name of the double arrow a set of resize edges asks for (`ew-resize`, `ns-resize`,
+/// `nwse-resize`, `nesw-resize`); None for an empty or impossible set.
+pub fn rim_cursor_name(edges: u32) -> Option<&'static str> {
+    let v = edges & (EDGE_TOP | EDGE_BOTTOM);
+    let h = edges & (EDGE_LEFT | EDGE_RIGHT);
+    if h == 0 {
+        return (v != 0).then_some("ns-resize");
+    }
+    if v == 0 {
+        return Some("ew-resize");
+    }
+    // a corner: the diagonal it draws
+    Some(if (edges & EDGE_TOP != 0) == (edges & EDGE_LEFT != 0) {
+        "nwse-resize"
+    } else {
+        "nesw-resize"
+    })
+}
+
+/// BL9953: the pointer's shape over a point: the resize double arrow of the window rim's edge or corner under the point
+/// (the same grab a press there starts, so the cursor and the press never disagree), else None — the client's shape or
+/// the default arrow. A point a client surface above the windows covers is the client's (its shape shows).
+pub fn rim_cursor_at(state: &CompositorState, x: i32, y: i32) -> Option<&'static str> {
+    if crate::shell::pointer_surface_at(state, x as f64, y as f64).is_some() {
+        return None;
+    }
+    resize_grab_at(state, x, y).and_then(|(_, edges)| rim_cursor_name(edges))
+}
+
+/// The rect an interactive drag produces for a window: [`resize_rect`] with the app's window rules applied — a
+/// fixed-width window (Settings) keeps its width, and only the edge grabbed stays on its side: the window's other
+/// edge moves with it (BL9953: dragging Settings' edge used to pin both the grabbed edge and the width, so the grab
+/// did nothing).
+pub fn resize_drag_rect(
+    state: &CompositorState,
+    ws: &WindowState,
+    g0: Rect,
+    edges: u32,
+    dx: i32,
+    dy: i32,
+    chrome: bool,
+) -> Rect {
+    let mut r = resize_rect(state, g0, edges, dx, dy, chrome);
+    let fixed = crate::window_rules::fixed_width(&ws.app_id).is_some();
+    if fixed {
+        r.width = crate::window_rules::constrain(&ws.app_id, r).width;
+    }
+    if (edges & EDGE_LEFT != 0) != (edges & EDGE_RIGHT != 0) {
+        // a horizontal grab from one side: the grabbed edge follows the pointer; with a fixed width the window keeps
+        // its whole and slides (left edge: the right edge moves with it; right edge: nothing can move, it is the width)
+        r.x = if edges & EDGE_LEFT != 0 { r.x } else { g0.x };
+    }
+    if fixed && edges & EDGE_TOP != 0 && edges & EDGE_BOTTOM == 0 {
+        r.y = g0.y + g0.height as i32 - r.height as i32; // the bottom stays
+    } else if fixed && edges & EDGE_BOTTOM != 0 && edges & EDGE_TOP == 0 {
+        r.y = g0.y; // the top stays
+    }
+    r
 }
 
 /// An interactive resize: the client geometry `g0` with the `edges` moved by (dx, dy) logical px, kept inside the
@@ -1845,12 +1973,30 @@ pub fn select_tab(state: &mut CompositorState, id: WindowId) {
     set_focus(state, Some(id));
 }
 
-/// `dragged` becomes a tab of `target`'s frame and is the one shown.
+/// `dragged` becomes a tab of `target`'s frame and is the one shown. BL9957: only windows of one app become tabs of
+/// each other (macOS: a window has tabs only when the person merges windows of the same app); a drop of one app onto
+/// another leaves both as the ordinary windows they are.
 pub fn tab_windows(state: &mut CompositorState, target: WindowId, dragged: WindowId) {
     if target == dragged
         || !state.windows.contains_key(&target)
         || !state.windows.contains_key(&dragged)
     {
+        return;
+    }
+    // BL9957: the two must be the same app, and the app must be known
+    let (target_app, dragged_app) = {
+        let (t, d) = (
+            &state.windows[&target].app_id,
+            &state.windows[&dragged].app_id,
+        );
+        (t.clone(), d.clone())
+    };
+    if dragged_app.is_empty() || target_app != dragged_app {
+        info!(
+            target_app = %target_app,
+            dragged_app = %dragged_app,
+            "BL9957: windows of different apps stay separate windows, not tabs"
+        );
         return;
     }
     // the frame is the target's, so the group starts with the target shown
@@ -2416,6 +2562,7 @@ pub fn set_fullscreen(state: &mut CompositorState, id: WindowId, fullscreen: boo
             ws.geometry = saved;
         }
         ws.fullscreen = false;
+        state.client_fullscreen.remove(&id);
         state.auto_hide_bars = false;
         // BL9870: the screen goes back with the window; it stayed on the full screen desktop, which was empty now, and the window was gone
         if let Some(space) = space {
@@ -3935,18 +4082,6 @@ pub fn window_at_point(state: &CompositorState, x: i32, y: i32) -> Option<Window
     None
 }
 
-/// The window the pointer is over for input: none where a client layer surface above the windows (the launcher, a
-/// panel, a notification) covers the point, as the screen draws it (owner PC, 7 Nov: with an app window behind the
-/// launcher a click on a tile went to that window and did nothing in the launcher, while Enter opened the app). The
-/// same rule as the delivery to clients (shell::pointer_surface_at), for the compositor's own focus, title bar
-/// buttons and drags: a click on the launcher never focuses, drags or closes the window behind it.
-pub fn pointer_window(state: &CompositorState, x: i32, y: i32) -> Option<WindowId> {
-    if crate::shell::pointer_surface_at(state, x as f64, y as f64).is_some() {
-        return None;
-    }
-    window_at_point(state, x, y)
-}
-
 /// What the windows look like on screen, as a hash: their order, places, focus and states, the window motions and
 /// ghosts, the window switcher. The backend composes a whole frame when it changes (owner PC, 7 Nov: a click raised
 /// a window but no frame was drawn, so the screen kept the old order and the next click on the X that looked on
@@ -4119,6 +4254,10 @@ mod bl2416_tests;
 #[cfg(test)]
 #[path = "bl5310_tests.rs"]
 mod bl5310_tests;
+
+#[cfg(test)]
+#[path = "bl9957_tests.rs"]
+mod bl9957_tests;
 
 #[cfg(test)]
 mod collection_tests;
@@ -8079,5 +8218,243 @@ mod bl2529_tests {
                 i
             );
         }
+    }
+}
+
+/// BL9953 (owner: "resize cursors flicker/missing and edge grabs unreliable, especially Xwayland windows and corners"):
+/// the compositor owns a 6 px band outside every frame edge and 14 x 14 px corners; a press anywhere in them resizes, the
+/// corners win, the pointer over the rim is the rim's double arrow (never the desktop or the bar behind it), and a press
+/// there starts the resize.
+#[cfg(test)]
+mod bl9953_resize_band_tests {
+    use super::*;
+    use crate::state::{OutputConfig, Rect, WindowId};
+
+    const TB: i32 = crate::ssd::TITLEBAR_HEIGHT as i32;
+
+    fn state() -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "HEADLESS-1".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        s.home_work_area = None;
+        s
+    }
+
+    /// A native window with the compositor's frame at (x, y) - frame, w x h (the client's geometry).
+    fn native(s: &mut CompositorState, id: u64, frame: (i32, i32, u32, u32)) -> WindowId {
+        let id = WindowId(id);
+        let (x, y, w, h) = frame;
+        add_window(s, id, "T".into(), Rect { x, y: y + TB, width: w, height: h - TB as u32 }, String::new());
+        let ws = s.windows.get_mut(&id).unwrap();
+        ws.chrome = true;
+        ws.geometry = Rect { x, y: y + TB, width: w, height: h - TB as u32 }; // add_window cascades a new window
+        id
+    }
+
+    fn edges(s: &CompositorState, x: i32, y: i32) -> u32 {
+        resize_grab_at(s, x, y).map(|(_, e)| e).unwrap_or(0)
+    }
+
+    /// The frame of a native window at (400, 300), 500 x 360 (client 500 x 332 under a 28 px title bar).
+    fn at() -> (CompositorState, WindowId) {
+        let mut s = state();
+        let id = native(&mut s, 1, (400, 300, 500, 360));
+        (s, id)
+    }
+
+    const L: i32 = 400;
+    const T: i32 = 300;
+    const R: i32 = 900;
+    const B: i32 = 660;
+
+    #[test]
+    fn the_six_px_band_outside_every_edge_resizes() {
+        let (s, _) = at();
+        // the frame is (L, T) - (R, B): the outside band is 6 px on every side, the inside band 4 px into the frame
+        let left = (L - GRIP_OUT..L + GRIP_IN).map(|x| (x, 480, EDGE_LEFT)).collect::<Vec<_>>();
+        let right = (R - GRIP_IN..=R + GRIP_OUT).map(|x| (x, 480, EDGE_RIGHT)).collect::<Vec<_>>();
+        let top = (T - GRIP_OUT..T).map(|y| (650, y, EDGE_TOP)).collect::<Vec<_>>();
+        let bottom = (B - GRIP_IN..=B + GRIP_OUT).map(|y| (650, y, EDGE_BOTTOM)).collect::<Vec<_>>();
+        let pts = [left, right, top, bottom].into_iter().flatten().collect::<Vec<_>>();
+        let bad = pts.iter()
+            .filter(|(x, y, w)| edges(&s, *x, *y) != *w)
+            .map(|(x, y, w)| format!("({x}, {y}) wants {w} got {}", edges(&s, *x, *y)))
+            .collect::<Vec<_>>();
+        assert!(bad.is_empty(), "the bands: {} of {} points off: {}", bad.len(), pts.len(), bad.join(", "));
+        // the corners: the 14 x 14 px square at each frame corner, every point of it both of its edges
+        for d in -GRIP_OUT..=GRIP_IN + GRIP_CORNER_OUT {
+            let e = edges(&s, L + d, T + d);
+            assert_eq!(e, EDGE_TOP | EDGE_LEFT, "top-left corner at {d}, {d}");
+        }
+        // the band is exactly 6 px outside: 7 px out is nothing
+        assert_eq!(resize_grab_at(&s, L - GRIP_OUT - 1, 480), None);
+        assert_eq!(resize_grab_at(&s, R + GRIP_OUT + 1, 480), None);
+        assert_eq!(resize_grab_at(&s, 650, T - GRIP_OUT - 1), None);
+        assert_eq!(resize_grab_at(&s, 650, B + GRIP_OUT + 1), None);
+    }
+
+    /// A panel above the windows covers the top of the screen; a window whose frame reaches up under it (Electron
+    /// apps such as Claude and Slack on PC5) is still grabbed from its left, right and bottom rims, and the press is
+    /// the panel's only where the panel is drawn.
+    #[test]
+    fn a_window_under_a_panel_is_resized_from_the_rim_it_shows() {
+        use crate::state::{ClientBufferPixels, ShellKind, ShellSurfaceId};
+        let (mut s, id) = at();
+        // the launcher panel: the top 360 px of the screen, opaque
+        let (pw, ph) = (1920u32, 360u32);
+        let panel = Rect { x: 0, y: 0, width: pw, height: ph };
+        crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(7), ShellKind::Launcher, panel, crate::shell::ABOVE_WINDOWS, 0, None, "launcher".into());
+        let mut px = vec![30u8; (pw * ph * 4) as usize];
+        for p in px.chunks_exact_mut(4) {
+            p.copy_from_slice(&[40, 44, 50, 255]);
+        }
+        crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(7), ClientBufferPixels { width: pw, height: ph, scale: 1, pixels: px });
+        // under the panel: the press is the panel's
+        assert!(crate::shell::pointer_surface_at(&s, 650.0, 310.0).is_some());
+        assert_eq!(resize_grab_at(&s, 650, 310), None);
+        assert_eq!(pointer_window(&s, 650, 310), None);
+        // the part of the frame the panel leaves visible (the bottom edge, the lower corners) is grabbed
+        assert_eq!(resize_grab_at(&s, 650, B + 3), Some((id, EDGE_BOTTOM)));
+        assert_eq!(resize_grab_at(&s, L - 3, 480), Some((id, EDGE_LEFT)));
+        assert_eq!(resize_grab_at(&s, L - 5, B + 5), Some((id, EDGE_BOTTOM | EDGE_LEFT)), "bottom-left corner square");
+        assert_eq!(resize_grab_at(&s, R + 5, B + 5), Some((id, EDGE_BOTTOM | EDGE_RIGHT)), "bottom-right corner square");
+        assert_eq!(resize_grab_at(&s, 650, B + 15), None, "beyond the corner reach of the bottom band");
+        // a pointer on that rim is the window's: its double arrow, not the panel behind
+        assert_eq!(pointer_window(&s, 650, B + 3), Some(id));
+    }
+
+    #[test]
+    fn a_press_anywhere_in_the_band_or_corner_is_the_window_under_it() {
+        let (s, id) = at();
+        // the body, the title bar's middle: not a resize
+        assert_eq!(resize_grab_at(&s, 650, 480), None);
+        assert_eq!(window_at_point(&s, 650, 480), Some(id));
+        assert_eq!(s.windows.get(&id).map(|w| (w.geometry, w.chrome, w.minimized)), Some((Rect { x: L, y: T + TB, width: 500, height: 332 }, true, false)));
+        assert_eq!(resize_grab_at(&s, L - 3, 480), Some((id, EDGE_LEFT)), "grab");
+        // the rim: the window itself is what the pointer is over (no flicker onto the desktop or the bar behind)
+        for p in [(L - 3, 480), (R + 3, 480), (650, B + 3), (R + 7, T - 5), (L - 5, B + 5)] {
+            assert_eq!(pointer_window(&s, p.0, p.1), Some(id), "pointer at {p:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_with_no_surface_of_its_own_is_grabbed_from_its_frame() {
+        let mut s = state();
+        let id = native(&mut s, 2, (300, 250, 400, 300));
+        s.windows.get_mut(&id).unwrap().client_pixels = None; // an X11 window's frame: the compositor draws it, no surface hit-tests
+        let g = motion::frame_of(&s.windows[&id]);
+        assert_eq!(resize_grab_at(&s, g.x - 3, 400), Some((id, EDGE_LEFT)));
+        let (r, b) = (g.x + g.width as i32, g.y + g.height as i32);
+        assert_eq!(resize_grab_at(&s, r + 3, b + 3), Some((id, EDGE_RIGHT | EDGE_BOTTOM)));
+        assert_eq!(pointer_window(&s, r + 5, 400), Some(id));
+    }
+
+    #[test]
+    fn maximised_fullscreen_and_minimised_windows_are_not_resized() {
+        let mut s = state();
+        let id = native(&mut s, 3, (400, 300, 500, 360));
+        s.windows.get_mut(&id).unwrap().maximized = true;
+        assert_eq!(resize_grab_at(&s, R + 3, 480), None);
+        let (mut s, id) = at();
+        s.windows.get_mut(&id).unwrap().fullscreen = true;
+        assert_eq!(resize_grab_at(&s, 650, B + 3), None);
+        let (mut s, id) = at();
+        s.windows.get_mut(&id).unwrap().minimized = true;
+        assert_eq!(resize_grab_at(&s, L - 3, 480), None);
+    }
+
+    #[test]
+    fn the_topmost_window_under_a_corner_is_the_one_that_resizes() {
+        let mut s = state();
+        let lower = native(&mut s, 4, (400, 300, 500, 360));
+        let upper = native(&mut s, 5, (500, 350, 500, 360)); // frame (500, 350) - (1000, 710)
+        set_focus(&mut s, Some(lower));
+        set_focus(&mut s, Some(upper));
+        // the lower window's corners, clear of the upper one: the lower's
+        assert_eq!(resize_grab_at(&s, 897, 297), Some((lower, EDGE_TOP | EDGE_RIGHT)));
+        assert_eq!(resize_grab_at(&s, 397, 297), Some((lower, EDGE_TOP | EDGE_LEFT)));
+        // inside the upper window's body: no resize (the upper window has the point)
+        assert_eq!(resize_grab_at(&s, 700, 500), None);
+        // the upper window's own bottom-right corner: the upper's
+        assert_eq!(resize_grab_at(&s, 1003, 713), Some((upper, EDGE_BOTTOM | EDGE_RIGHT)));
+    }
+
+    /// The drag a press in the band produces: a corner grab grows both edges, a side grab only its own.
+    #[test]
+    fn a_corner_grab_moves_both_edges_and_keeps_the_min_size() {
+        let s = state();
+        let g0 = Rect { x: L, y: T, width: 500, height: 360 };
+        let r = resize_rect(&s, g0, EDGE_BOTTOM | EDGE_RIGHT, 40, 20, true);
+        assert_eq!((r.x, r.y, r.width, r.height), (L, T, 540, 380));
+        let r = resize_rect(&s, g0, EDGE_LEFT | EDGE_TOP, -1000, -1000, true);
+        let wa = work_area(&s);
+        assert!(r.width >= MIN_WINDOW_WIDTH && r.height >= MIN_WINDOW_HEIGHT, "{r:?}");
+        assert!(r.x >= wa.x && r.y >= wa.y, "{r:?}");
+        let r = resize_rect(&s, g0, EDGE_LEFT, 30, 0, true);
+        assert_eq!((r.x, r.width), (L + 30, 470), "left edge only");
+    }
+
+    /// BL9953: a fixed-width window is dragged from the edge grabbed (Settings): the width stays; from the left edge the
+    /// window slides (its right edge moves with it), from the right edge nothing can move.
+    fn drag_fixed(edges: u32, dx: i32) -> Rect {
+        let mut s = state();
+        let id = native(&mut s, 6, (500, 300, 900, 600));
+        s.windows.get_mut(&id).unwrap().app_id = "sankasi-settings".into();
+        let ws = &s.windows[&id];
+        resize_drag_rect(&s, ws, ws.geometry, edges, dx, 0, true)
+    }
+
+    #[test]
+    fn a_fixed_width_window_keeps_its_width_and_slides_from_the_grabbed_side() {
+        let g0 = Rect { x: 500, y: 328, width: 900, height: 572 };
+        let r = drag_fixed(EDGE_RIGHT, 60);
+        assert_eq!(r, g0, "the right edge cannot move a fixed width");
+        let r = drag_fixed(EDGE_RIGHT, -1000);
+        assert_eq!(r.x, 500, "shrunk past the minimum: the left edge stays");
+        let r = drag_fixed(EDGE_LEFT, 40);
+        assert_eq!(r.x, g0.x + 40, "the left edge follows the pointer");
+        assert_eq!(r.width, 900, "the width stays");
+        assert_eq!(r.x + r.width as i32, g0.x + 40 + 900, "the right edge moves with the window");
+        // vertically too: the top edge of a fixed-width window keeps the bottom where it was
+        let r = drag_fixed_top(EDGE_TOP, -1000);
+        assert_eq!(r.y + r.height as i32, g0.y + g0.height as i32, "the bottom stays");
+    }
+
+    fn drag_fixed_top(edges: u32, dy: i32) -> Rect {
+        let mut s = state();
+        let id = native(&mut s, 7, (500, 300, 900, 600));
+        s.windows.get_mut(&id).unwrap().app_id = "sankasi-settings".into();
+        let ws = &s.windows[&id];
+        resize_drag_rect(&s, ws, ws.geometry, edges, 0, dy, true)
+    }
+
+    /// BL9953: the pointer's shape over the rim — crossing an edge, the cursor changes from the arrow to the double
+    /// arrow exactly once and stays it through the whole band (the row's test: "pointer motion across each edge/corner
+    /// -> exactly one cursor change": no flicker back to the arrow inside the band), and the corners ask for the
+    /// diagonals.
+    #[test]
+    fn a_sweep_across_an_edge_changes_the_cursor_once() {
+        let (s, _) = at();
+        // the left edge: the band is d = -6 .. +3, all of it the horizontal double arrow, never the arrow between
+        for d in -GRIP_OUT..GRIP_IN {
+            assert_eq!(rim_cursor_at(&s, L + d, 480), Some("ew-resize"), "left band at {d}");
+        }
+        assert_eq!(rim_cursor_at(&s, L - GRIP_OUT - 1, 480), None, "outside the band: the arrow");
+        assert_eq!(rim_cursor_at(&s, L + GRIP_IN, 480), None, "the window's body is the window's");
+        // the top edge: the vertical double arrow, the same once-only change
+        for d in -GRIP_OUT..0 {
+            assert_eq!(rim_cursor_at(&s, 650, T + d), Some("ns-resize"), "top band at {d}");
+        }
+        assert_eq!(rim_cursor_at(&s, 650, T - GRIP_OUT - 1), None);
+        // the corners: the diagonals, each corner its own
+        assert_eq!(rim_cursor_at(&s, L - 3, T - 3), Some("nwse-resize"));
+        assert_eq!(rim_cursor_at(&s, R + 3, T - 3), Some("nesw-resize"));
+        assert_eq!(rim_cursor_at(&s, L - 3, B + 3), Some("nesw-resize"));
+        assert_eq!(rim_cursor_at(&s, R + 3, B + 3), Some("nwse-resize"));
     }
 }

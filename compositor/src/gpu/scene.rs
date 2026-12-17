@@ -1396,9 +1396,9 @@ impl Scene {
     /// BL2106: give layer `id`'s texture its mip chain (the layer must be uploaded): a preview drawn smaller than the window then
     /// samples the averaged level, as the CPU's area filter does. Call after each upload of a snapshot that is drawn reduced.
     /// BL9807: draw the premultiplied texture `tex` over `place` (pixels of layer `id`'s own texture), replacing what is there
-    /// but only inside `part`, then make the layer's mip chain again: a thumbnail's content refreshed on the GPU, with no
+    /// but only inside `parts`, then make the layer's mip chain again: a thumbnail's content refreshed on the GPU, with no
     /// read back to the CPU and no upload. Leaves no framebuffer bound.
-    pub fn draw_into_layer(&mut self, gl: &glow::Context, id: u64, tex: glow::Texture, place: Rect, part: Rect) -> Result<()> {
+    pub fn draw_into_layer(&mut self, gl: &glow::Context, id: u64, tex: glow::Texture, place: Rect, parts: &[Rect]) -> Result<()> {
         let (target, (w, h)) = match self.layer_tex.get(&id) {
             Some(t) => (t.tex, t.size),
             None => return Err(anyhow::Error::new(MissingLayer(id))),
@@ -1411,7 +1411,9 @@ impl Scene {
             if complete {
                 gl.viewport(0, 0, w as i32, h as i32);
                 gl.disable(glow::SCISSOR_TEST);
-                self.draw_texture_part(gl, tex, place, part, Blend::Opaque, (w, h))?;
+                for part in parts {
+                    self.draw_texture_part(gl, tex, place, *part, Blend::Opaque, (w, h))?;
+                }
             }
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.delete_framebuffer(fb);
@@ -1422,6 +1424,69 @@ impl Scene {
         }
         self.mipmap_layer(gl, id);
         Ok(())
+    }
+
+    /// BL9951: layer `id`'s image reduced to `dw` x `dh` by the GPU and read back (premultiplied RGBA), without the `pad` pixels around
+    /// it: a window's small picture for the overview's strips, without its 16 MB crossing to the CPU. None when it cannot be drawn.
+    pub fn reduce_layer(&mut self, gl: &glow::Context, id: u64, pad: u32, (dw, dh): (u32, u32)) -> Option<Vec<u8>> {
+        let (tex, src) = self.layer_tex.get(&id).map(|t| (t.tex, t.size))?;
+        let (iw, ih) = (src.0.checked_sub(2 * pad)?, src.1.checked_sub(2 * pad)?);
+        if iw == 0 || ih == 0 || dw == 0 || dh == 0 {
+            return None;
+        }
+        let (kx, ky) = (dw as f32 / iw as f32, dh as f32 / ih as f32);
+        // the whole image placed so that what is inside the pad fills the target
+        let place = [-(pad as f32) * kx, -(pad as f32) * ky, src.0 as f32 * kx, src.1 as f32 * ky];
+        let area = Self::wants_area(src, place) && self.area_ready(gl);
+        let p = if area { self.area? } else { self.image };
+        let mut out = vec![0u8; (dw * dh * 4) as usize];
+        unsafe {
+            let target = gl.create_texture().ok()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(target));
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, dw as i32, dh as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+            for k in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, glow::NEAREST as i32);
+            }
+            let Ok(fb) = gl.create_framebuffer() else {
+                gl.delete_texture(target);
+                return None;
+            };
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(target), 0);
+            let complete = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            if complete {
+                gl.viewport(0, 0, dw as i32, dh as i32);
+                gl.disable(glow::SCISSOR_TEST);
+                gl.disable(glow::BLEND);
+                gl.color_mask(true, true, true, true);
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+                gl.use_program(Some(p));
+                bind_quad(gl, p);
+                set4(gl, p, "u_rect", [0.0, 0.0, dw as f32, dh as f32]);
+                set4(gl, p, "u_img_rect", place);
+                set2(gl, p, "u_size", [dw as f32, dh as f32]);
+                if area {
+                    set2(gl, p, "u_tex", [src.0 as f32, src.1 as f32]);
+                }
+                gl.uniform_1_f32(gl.get_uniform_location(p, "u_fade").as_ref(), 0.0);
+                gl.uniform_1_f32(gl.get_uniform_location(p, "u_neutral").as_ref(), 0.0);
+                bind_tex(gl, p, "u_img", 0, tex);
+                let (min, mag) = match (area, self.mipped.contains(&tex)) {
+                    (true, _) => (glow::NEAREST, glow::NEAREST),
+                    (false, true) => (glow::LINEAR_MIPMAP_LINEAR, glow::LINEAR),
+                    (false, false) => (glow::LINEAR, glow::LINEAR),
+                };
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, min as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, mag as i32);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                gl.read_pixels(0, 0, dw as i32, dh as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut out)));
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(fb);
+            gl.delete_texture(target);
+            complete.then_some(out)
+        }
     }
 
     pub fn mipmap_layer(&mut self, gl: &glow::Context, id: u64) {

@@ -397,6 +397,58 @@ pub fn is_glass(kind: ShellKind) -> bool {
     )
 }
 
+/// design review 15 Dec 2026 (BL9956/BL9971): menus, popovers, Control Centre and
+/// the launcher are opaque solid surfaces.  Keep this policy centralized so
+/// CPU, GPU and damage paths cannot accidentally sample the wallpaper.
+pub fn solid_surface(kind: ShellKind, namespace: &str) -> bool {
+    matches!(kind, ShellKind::ControlCentre | ShellKind::Launcher)
+        || namespace == "sankasi-notifications"
+        || namespace == "sankasi-toast"
+}
+
+/// BL9956 (owner/no-glass-menus-and-bodies, 15 Dec 2026: "let's remove glass-styled menus and body"): the ONE answer to
+/// "may this shell surface show the blurred wallpaper?". Glass stays only on the top bar and on an app sidebar; every other
+/// shell surface — the launcher, the status popovers (Wi-Fi, Sound, Battery, Control Centre, the calendar), the Notification
+/// Centre, the toasts, a window body — is a SOLID [`sankasi_ui::material`] body and must never draw the frost. The dock keeps
+/// its glass: it is the bar's persistent chrome, not a menu, popover or body (the owner's exception list names the top bar and
+/// the sidebars, and the dock is neither — see the row's note).
+///
+/// This is the gate every blur path reads (the CPU overlay frame in `shell/mod.rs`, the GPU scene, the wallpaper-backdrop
+/// choice and `force_frost`), so a surface can only be frosted here. It is stricter than BL9971's [`solid_surface`]: both
+/// answers are used, and a surface that passes either never frosts.
+pub fn shows_blur(kind: ShellKind, _namespace: &str) -> bool {
+    matches!(kind, ShellKind::TopBar | ShellKind::Dock) && !solid_surface(kind, _namespace)
+}
+
+/// BL9956: the shell surface may draw the blurred wallpaper — the bar's glass, and nothing else. Use this in place of
+/// [`is_glass`] wherever the question is "blur the backdrop under this surface?".
+pub fn frosts(kind: ShellKind, namespace: &str) -> bool {
+    shows_blur(kind, namespace) && is_glass(kind)
+}
+
+/// BL9956: the central [`sankasi_ui::material`] kind of a shell surface that may NOT draw the blurred wallpaper — a window body
+/// is the solid window material; every other such shell surface (launcher, the status popovers, the Control Centre, the
+/// Notification Centre, the toasts, a desktop surface) is a solid card/popover body. Only used where the surface is drawn or
+/// reported, never to decide blur (that is [`frosts`]).
+pub fn solid_surface_kind(kind: ShellKind, namespace: &str) -> sankasi_ui::material::SurfaceKind {
+    use sankasi_ui::material::SurfaceKind;
+    if kind == ShellKind::DesktopSurface {
+        SurfaceKind::Window
+    } else {
+        SurfaceKind::Popover
+    }
+}
+
+/// BL9956: the central [`sankasi_ui::material`] kind of a panel a compositor-owned surface (the window menu and its submenu,
+/// a dialog, the tile picker, a Snap Assist slot) is drawn as. Every one is solid and floating; the names are kept only so
+/// the call sites read as before.
+pub fn panel_material(name: &str) -> sankasi_ui::material::SurfaceKind {
+    match name {
+        "winmenu" | "dialog" | "picker" | "snap-assist" => sankasi_ui::material::SurfaceKind::Menu,
+        other => panic!("BL9956: unknown panel material {other}"),
+    }
+}
+
 /// BL760: the surfaces drawn in the bar's glass material (the strong blur and saturation boost): the top bar and its popovers
 /// (hub, app menu, Wi-Fi, volume, power, user, calendar, notifications, launcher: the `sankasi-*` Overlay surfaces). Popovers
 /// used the plain 16 px blur and read as the warm wallpaper under a thin tint, not as Obsidian glass.
@@ -413,6 +465,13 @@ pub fn bar_material(kind: ShellKind, namespace: &str) -> bool {
 /// This is distinct from `bar_material`: the launcher IS a bar material (for blur radius
 /// and saturation) but must NOT blur the live frame.
 pub fn uses_wallpaper_backdrop(kind: ShellKind, namespace: &str) -> bool {
+    // BL9956: nothing but the top bar (and the dock) blurs a backdrop at all, so nothing else routes to one.
+    if !shows_blur(kind, namespace) {
+        return false;
+    }
+    if solid_surface(kind, namespace) {
+        return false;
+    }
     // BL5127: the calendar popover must blur the live desktop scene (including
     // windows like Files behind it), not the cached wallpaper-only backdrop.
     // Without this exclusion, Files dates remain sharply readable through the
@@ -437,6 +496,13 @@ pub fn uses_wallpaper_backdrop(kind: ShellKind, namespace: &str) -> bool {
 /// bodies (DesktopSurface, Dock) still rely on has_translucency() since their glass
 /// effect depends on the client actually drawing translucent pixels.
 pub fn force_frost(kind: ShellKind, namespace: &str) -> bool {
+    // BL9956: a surface that may not show the blurred wallpaper is never force-frosted.
+    if !shows_blur(kind, namespace) {
+        return false;
+    }
+    if solid_surface(kind, namespace) {
+        return false;
+    }
     // BL5127: the calendar popover must NOT be force_frost — it needs to blur
     // the live desktop scene (including windows like Files behind it), not just
     // the wallpaper-only backdrop cache. Without this exclusion, Files dates
@@ -457,6 +523,9 @@ pub fn force_frost(kind: ShellKind, namespace: &str) -> bool {
 /// BL1316 gives permanent top-bar chrome its own exact token radius; the
 /// legacy bar material continues to supply the stronger popover frost.
 pub fn surface_blur_radius(kind: ShellKind, namespace: &str, output_radius: u32) -> u32 {
+    if solid_surface(kind, namespace) || !shows_blur(kind, namespace) {
+        return 0;
+    }
     // docs/design/depth-text-glass.md section 4.1: each material has its own radius (chrome 16, popover and notification 20, launcher 24);
     // the generic output radius is for the glass kinds that have no material of their own (the dock, the Home surface)
     match material_of(kind, namespace) {
@@ -6266,5 +6335,104 @@ mod bl9744_tests {
         let td = t["material"]["card"]["tint_alpha"]["dark"].as_f64().unwrap();
         let tl = t["material"]["card"]["tint_alpha"]["light"].as_f64().unwrap();
         assert!(td <= 0.32 && tl <= 0.40, "BL9151 cap intact: {td}/{tl}");
+    }
+}
+
+#[cfg(test)]
+mod bl9971_solid_surface_tests {
+    use super::*;
+
+    #[test]
+    fn bl9971_menu_popovers_control_centre_and_launcher_never_sample_backdrop() {
+        for (kind, namespace) in [
+            (ShellKind::Launcher, "sankasi-window-menu"),
+            (ShellKind::Launcher, "sankasi-wifi-menu"),
+            (ShellKind::Launcher, "sankasi-volume-menu"),
+            (ShellKind::Launcher, "sankasi-battery-menu"),
+            (ShellKind::ControlCentre, "sankasi-control-centre"),
+            (ShellKind::Launcher, "sankasi-launcher"),
+        ] {
+            assert!(solid_surface(kind, namespace), "BL9971: {namespace} must be solid");
+            assert!(!uses_wallpaper_backdrop(kind, namespace), "BL9971: {namespace} must not sample backdrop");
+            assert!(!force_frost(kind, namespace), "BL9971: {namespace} must not frost");
+            assert_eq!(surface_blur_radius(kind, namespace, 48), 0, "BL9971: {namespace} blur disabled");
+        }
+    }
+}
+
+/// BL9956 (owner/no-glass-menus-and-bodies): no menu, popover, panel or body draws the blurred wallpaper.
+#[cfg(test)]
+mod bl9956_tests {
+    use super::*;
+    use crate::state::ShellKind;
+    use sankasi_ui::material::{material, SurfaceKind};
+
+    /// The shell surfaces the owner's decision names: menus, context menus, popovers (Wi-Fi, Sound, Battery, Control
+    /// Centre, Notification Centre, calendar), the launcher panel, dialogs, sheets, the OSD, window bodies, cards, tabs
+    /// and list backgrounds — each with a namespace the top bar really maps it to.
+    const NO_GLASS_SURFACES: &[(ShellKind, &str, SurfaceKind)] = &[
+        (ShellKind::Launcher, "sankasi-launcher", SurfaceKind::Popover),
+        (ShellKind::Launcher, "sankasi-wifi-menu", SurfaceKind::Popover),
+        (ShellKind::Launcher, "sankasi-volume-menu", SurfaceKind::Popover),
+        (ShellKind::Launcher, "sankasi-battery-menu", SurfaceKind::Popover),
+        (ShellKind::Launcher, "sankasi-user-menu", SurfaceKind::Popover),
+        (ShellKind::Launcher, "sankasi-calendar", SurfaceKind::Popover),
+        (ShellKind::Launcher, "sankasi-hub-menu", SurfaceKind::Menu),
+        (ShellKind::Launcher, "sankasi-window-menu", SurfaceKind::Menu),
+        (ShellKind::ControlCentre, "sankasi-control-centre", SurfaceKind::Popover),
+        (ShellKind::ControlCentre, "sankasi-calendar", SurfaceKind::Popover),
+        (ShellKind::ControlCentre, "org.sankasi.notification-centre", SurfaceKind::Popover),
+        (ShellKind::Toast, "sankasi-toast", SurfaceKind::Card),
+        (ShellKind::Toast, "sankasi-notifications", SurfaceKind::Card),
+        // A window/desktop body: the body is solid too.
+        (ShellKind::DesktopSurface, "", SurfaceKind::Window),
+    ];
+
+    /// BL9956: a menu, popover or body must never draw the blurred wallpaper. Every frost decision — the CPU overlay
+    /// frame, the GPU scene, the wallpaper-backdrop choice and the force-frost override — answers false for it, and the
+    /// central material API answers that its surface is not glass.
+    #[test]
+    fn bl9956_no_menu_popover_or_body_draws_the_blurred_wallpaper() {
+        for dark in [true, false] {
+            set_dark(dark);
+            for &(kind, ns, surface) in NO_GLASS_SURFACES {
+                let where_ = format!("{kind:?} ({ns})");
+                assert!(!frosts(kind, ns), "BL9956: {where_} must not frost — no blur under a menu, popover or body");
+                assert!(!force_frost(kind, ns), "BL9956: {where_} must not be force-frosted");
+                assert!(
+                    !uses_wallpaper_backdrop(kind, ns),
+                    "BL9956: {where_} must not take a wallpaper backdrop"
+                );
+                assert_eq!(surface_blur_radius(kind, ns, 48), 0, "BL9956: {where_} has no blur radius");
+                assert!(
+                    !material(surface, dark).is_glass(),
+                    "BL9956: {where_} is {surface:?}, a solid material in mode dark={dark}"
+                );
+            }
+        }
+        set_dark(true);
+    }
+
+    /// BL9956: the exception — the top bar keeps its glass, and so does the dock's persistent chrome.
+    #[test]
+    fn bl9956_the_top_bar_and_dock_keep_their_glass() {
+        assert!(shows_blur(ShellKind::TopBar, ""), "the top bar stays glass");
+        assert!(frosts(ShellKind::TopBar, ""), "the top bar still frosts");
+        assert!(force_frost(ShellKind::TopBar, ""), "the top bar still force-frosts");
+        assert!(shows_blur(ShellKind::Dock, ""), "the dock's persistent chrome stays glass");
+    }
+
+    /// BL9956: the compositor-owned panels (the window menu, a dialog, the tile picker, a Snap Assist slot) are drawn
+    /// as the solid Menu material in both themes, never glass.
+    #[test]
+    fn bl9956_the_compositor_owned_panels_are_solid_menus() {
+        for name in ["winmenu", "dialog", "picker", "snap-assist"] {
+            let kind = panel_material(name);
+            assert_eq!(kind, SurfaceKind::Menu);
+            for dark in [true, false] {
+                assert!(!material(kind, dark).is_glass(), "BL9956: the {name} panel is solid in dark={dark}");
+                assert!(material(kind, dark).shadow, "BL9956: the {name} panel floats on a soft shadow");
+            }
+        }
     }
 }

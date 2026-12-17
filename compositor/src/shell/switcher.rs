@@ -90,6 +90,49 @@ fn without_os_suffix(title: &str) -> &str {
     }
 }
 
+/// BL9863: the separators a title may join the app's name to the rest with.
+const APP_SEPARATORS: [&str; 6] = [" \u{2014} ", " \u{2013} ", " - ", " \u{b7} ", " | ", ": "];
+
+/// BL9863: one line of a title with the application's name taken off the front or the back where it only repeats the app ("Files -
+/// Sankasi OS" for Files, "Terminal: bash" for Terminal): the redundant prefix or suffix and the separator with it are removed, and
+/// nothing else. A name inside the text stays, as do user, folder and session details.
+fn without_app_name(text: &str, app: &str) -> String {
+    if app.is_empty() {
+        return text.trim().to_string();
+    }
+    // by characters and case-insensitive, so a name beside a dash or a middle dot never cuts a character; repeated until none is left
+    let eq = |a: &[char], b: &[char]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_lowercase().eq(y.to_lowercase()));
+    let app_chars: Vec<char> = app.chars().collect();
+    let mut t: Vec<char> = text.trim().chars().collect();
+    loop {
+        let n = t.len();
+        let mut cut: Option<Vec<char>> = None;
+        if n >= app_chars.len() && eq(&t[..app_chars.len()], &app_chars) {
+            for sep in APP_SEPARATORS {
+                let s: Vec<char> = sep.chars().collect();
+                if n >= app_chars.len() + s.len() && eq(&t[app_chars.len()..app_chars.len() + s.len()], &s) {
+                    let rest: Vec<char> = t[app_chars.len() + s.len()..].iter().copied().skip_while(|c| c.is_whitespace()).collect();
+                    cut = Some(rest);
+                }
+            }
+        }
+        if cut.is_none() && n > app_chars.len() && eq(&t[n - app_chars.len()..], &app_chars) {
+            for sep in APP_SEPARATORS {
+                let s: Vec<char> = sep.chars().collect();
+                if n >= app_chars.len() + s.len() && eq(&t[n - app_chars.len() - s.len()..n - app_chars.len()], &s) {
+                    let head: Vec<char> = t[..n - app_chars.len() - s.len()].iter().rev().copied().skip_while(|c| c.is_whitespace()).collect();
+                    cut = Some(head.into_iter().rev().collect());
+                }
+            }
+        }
+        match cut {
+            Some(next) => t = next,
+            None => break,
+        }
+    }
+    t.into_iter().collect()
+}
+
 const DOCUMENT_EXTENSIONS: [&str; 26] = [
     ".txt", ".md", ".pdf", ".png", ".svg", ".odt", ".docx", ".xlsx", ".html", ".json", ".yaml", ".yml", ".toml", ".conf", ".log", ".py", ".js",
     ".ts", ".c", ".cpp", ".h", ".rs", ".go", ".java", ".sh", ".jpg",
@@ -100,13 +143,17 @@ const DOCUMENT_EXTENSIONS: [&str; 26] = [
 /// name when the title is just that (rule 3, no app name after it), else the title without the OS suffix (rule 4). The app name follows it
 /// (" · Files") except for rule 3. A window with a subtitle (Settings over About) is captioned by the subtitle. Pure: the same title
 /// always gives the same caption.
+/// BL9863: before composing, an app's name that only repeats the app is normalised off the front or the back of the title
+/// ([`without_app_name`]), so a tile never says the app's name twice ("Files: Files", "Terminal: Terminal: bash").
 pub fn caption(title: &str, app_id: &str) -> (String, Option<String>) {
     let app = friendly_app_name(app_id);
     let (first, subtitle) = crate::shell::title_lines(title);
     let subtitle = subtitle.map(without_os_suffix).filter(|s| !s.is_empty() && *s != "Sankasi OS");
-    let mut t = subtitle.unwrap_or_else(|| without_os_suffix(first));
+    let t = subtitle.unwrap_or_else(|| without_os_suffix(first));
+    // the redundant app name, taken off whichever part the caption shows
+    let mut t = if app.is_empty() { t.to_string() } else { without_app_name(t, &app) };
     if t == "Sankasi OS" {
-        t = "";
+        t = String::new();
     }
     if t.is_empty() {
         return (if app.is_empty() { "Window".to_string() } else { app }, None);
@@ -114,35 +161,14 @@ pub fn caption(title: &str, app_id: &str) -> (String, Option<String>) {
     let lower = t.to_lowercase();
     // rule 1: a path or a document file name
     if t.contains('/') || DOCUMENT_EXTENSIONS.iter().any(|e| lower.ends_with(e)) {
-        let base = t.trim_end_matches('/').rsplit('/').next().filter(|b| !b.is_empty()).unwrap_or(t);
+        let base = t.trim_end_matches('/').rsplit('/').next().filter(|b| !b.is_empty()).unwrap_or(&t);
         return (base.to_string(), (!app.is_empty()).then_some(app));
     }
-    // rule 2: the app's name and a separator before the rest ("Files - Documents")
-    if !app.is_empty() && lower.starts_with(&app.to_lowercase()) {
-        let rest = &t[app.len()..];
-        for sep in [" \u{2014} ", " - ", " \u{b7} ", ": ", " \u{2013} ", " | "] {
-            if let Some(r) = rest.strip_prefix(sep).map(str::trim).filter(|r| !r.is_empty()) {
-                return (r.to_string(), Some(app));
-            }
-        }
-    }
-    // rule 2b (BL2491): the app's name and a separator after the rest ("Documents \u{2014} Files"): the rest is the primary label
-    if !app.is_empty() && lower.ends_with(&app.to_lowercase()) && t.len() > app.len() {
-        let head = &t[..t.len() - app.len()];
-        for sep in [" \u{2014} ", " - ", " \u{b7} ", " \u{2013} ", " | ", ": "] {
-            if let Some(r) = head.strip_suffix(sep).map(str::trim).filter(|r| !r.is_empty()) {
-                return (r.to_string(), Some(app));
-            }
-        }
-    }
-    // BL4033: even when the title matches the app name, return the app as
-    // secondary so caption_layout produces "App: App" per A2.1 — this keeps
-    // the format consistent and makes two windows of one app distinguishable
-    // when their titles differ (e.g. "Terminal: bash" vs "Terminal: zsh").
+    // BL4033: the title is the app's name (or was "App: App" once normalised above): caption_layout shows it once.
     if t.eq_ignore_ascii_case(&app) {
-        return (t.to_string(), (!app.is_empty()).then_some(app));
+        return (t.to_string(), None);
     }
-    // rule 4: as it is
+    // rule 4: as it is (rules 2 and 2b are the normalisation above, which also strips a repeated name)
     (t.to_string(), (!app.is_empty()).then_some(app))
 }
 
@@ -1135,7 +1161,9 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
     let slide = pill_progress(state, sw)
         .filter(|p| *p < 1.0)
         .and_then(|p| Some((p, at(sw.from)?, at(sw.index)?)));
-    let reduced = state.display_modes.reduced_transparency;
+    // BL9988: Light Alt+Tab is a clean near-white sheet; only Dark uses the
+    // wallpaper frost treatment.
+    let reduced = state.display_modes.reduced_transparency || !state.windows_dark;
     // elevation: the layered e4 shadow in the theme's darkened surface tint (never black); none with Reduce transparency.
     // depth-text-glass-rev1.md section 4.2 keeps it ("the switcher's e4 shadow is correct for lift ... no shadow change is required"): BL4031 removed
     // this call to cure a fringe outside the rounded corners, which was the GPU image's (cured since by BL4076, which clears every pixel outside the
@@ -2515,8 +2543,8 @@ mod tests {
             assert_eq!(caption(t, "org.sankasi.files"), ("Documents".to_string(), Some("Files".to_string())), "{t}");
         }
         assert_eq!(caption("Documents \u{2014} Files \u{2014} Sankasi OS", "org.sankasi.files").0, "Documents");
-        // BL4033: rule 3 now returns the app as secondary so caption_layout produces "App: App".
-        assert_eq!(caption("Files", "org.sankasi.files"), ("Files".to_string(), Some("Files".to_string())), "BL4033: rule 3 returns app as secondary");
+        // BL9863: a title that is the app's name alone has no secondary: the tile shows it once (caption_layout), never "Files: Files".
+        assert_eq!(caption("Files", "org.sankasi.files"), ("Files".to_string(), None), "BL9863: the app's name is shown once");
         // BL4033: caption_layout now returns "App: title" inline (no separate secondary).
         let (shown, app) = caption_layout("Documents", Some("Files"), 268.0, 13.0);
         assert!(shown.starts_with("Files: "), "BL4033: caption must start with 'App: ': got {shown}");
@@ -2852,8 +2880,8 @@ mod tests {
         assert_eq!(caption("Files \u{2014} Documents", "org.sankasi.files"), ("Documents".to_string(), Some("Files".to_string())), "rule 2");
         assert_eq!(caption("/home/robin/notes/todo.md", "org.sankasi.editor"), ("todo.md".to_string(), Some("Editor".to_string())), "rule 1");
         assert_eq!(caption("report.pdf \u{2014} Sankasi OS", "org.sankasi.viewer"), ("report.pdf".to_string(), Some("Viewer".to_string())));
-        // BL4033: rule 3 now returns the app as secondary so caption_layout produces "App: App".
-        assert_eq!(caption("Terminal", "sankasi-terminal"), ("Terminal".to_string(), Some("Terminal".to_string())), "BL4033: rule 3 returns app as secondary");
+        // BL9863: a title that is the app's name alone has no secondary: the tile shows it once.
+        assert_eq!(caption("Terminal", "sankasi-terminal"), ("Terminal".to_string(), None), "BL9863: the app's name is shown once");
         assert_eq!(caption("Settings\nAbout", "sankasi-settings"), ("About".to_string(), Some("Settings".to_string())));
         assert_eq!(caption("About", "sankasi-settings"), ("About".to_string(), Some("Settings".to_string())), "rule 4");
         // 12 and 5: two Files windows read "Documents · Files" and "Downloads · Files"; only identical primaries get a number
@@ -3057,6 +3085,94 @@ mod tests {
         let (c2, _) = caption_layout("zsh", Some("Terminal"), 268.0, 13.0);
         assert!(c2.starts_with("Terminal: "), "BL4126: second distinct title must keep prefix: got '{c2}'");
         assert_ne!(c1, c2, "BL4126: two distinct titles must be distinguishable");
+    }
+
+    /// BL9863 (pc5audit/repeated-app-title): Files and Terminal, activated with the titles the shipped apps give them (Files opens
+    /// "Files - Sankasi OS"; the Terminal sets "Terminal" for a fresh tab and "Terminal: <shell>" once a shell runs), with custom and
+    /// repeated titles: the switcher says the app's name once per tile, keeps the user, folder and session text, and the shipped
+    /// painter at 2x inks every tile's caption.
+    #[test]
+    fn bl9863_files_and_terminal_tiles_say_the_app_name_once_at_2x() {
+        use super::bl1706_tests::state_with;
+        let scale = 2u32;
+        // the label of one window's tile and the width of the ink its caption draws in the tile's caption band at `scale`
+        fn tile(state: CompositorState, title: &str, app: &str, scale: u32) -> (String, i32) {
+            let mut own = state;
+            let (w, h) = (1920 * scale, 1080 * scale);
+            let sw = own.switcher.as_ref().unwrap();
+            let (_, cards, _) = layout_state(&own, sw, 1920, 1080);
+            let (primary, friendly) = captions(&own, &sw.order)[0].clone();
+            let label = caption_layout(&primary, friendly.as_deref(), 268.0, 13.0).0;
+            let m = metrics(1080);
+            let card = cards[0];
+            // the caption band, right of the 24 px tile slot and its 8 px gap (BL4091)
+            let x0 = (card.x + m.inset as i32 + 24 + 8) * scale as i32;
+            let x1 = (card.x + m.card_w as i32 - m.inset as i32) * scale as i32;
+            let y0 = (card.y + card.height as i32 - (m.card_h - m.inset - m.thumb_h) as i32) * scale as i32;
+            let y1 = (card.y + card.height as i32) * scale as i32 - 3 * scale as i32;
+            // the label is the only thing drawn from the theme: black and white frames differ only in the caption
+            let mut ink = |c: &str| {
+                let mut f = vec![96u8; w as usize * h as usize * 4];
+                for p in f.chunks_exact_mut(4) { p[3] = 255; }
+                own.active_theme = { let mut t = own.active_theme.clone(); t.colours.on_surface = c.into(); t };
+                draw(&mut f, w, h, &own, scale);
+                f
+            };
+            let black = ink("#000000");
+            let white = ink("#FFFFFF");
+            let mut hi = -1;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y as u32 * w + x as u32) * 4) as usize;
+                    if white[i].abs_diff(black[i]) > 100 {
+                        hi = hi.max(x - x0 + 1);
+                    }
+                }
+            }
+            // the window carries the title and the app id the app's switcher entry had
+            let ws = own.windows.values().next().unwrap();
+            assert_eq!((ws.title.as_str(), ws.app_id.as_str()), (title, app), "BL9863: {title:?} for {app}");
+            (label, hi)
+        }
+        let shown = |title: &str, app: &str| tile(state_with(&[(1, (1600, 900), title, app)]), title, app, scale).0;
+        for (title, app, kept) in [
+            // Files: default, custom, and the repeated forms
+            ("Files - Sankasi OS", "sankasi-files", ""),
+            ("Files", "sankasi-files", ""),
+            ("robin — Files", "sankasi-files", "robin"),
+            ("Files: robin — Files", "sankasi-files", "robin"),
+            ("Files: Files: robin", "sankasi-files", "robin"),
+            ("Documents", "sankasi-files", "Documents"),
+            // Terminal: fresh tab, default, custom, repeated
+            ("Terminal", "sankasi-terminal", ""),
+            ("Terminal - Sankasi OS", "sankasi-terminal", ""),
+            ("Terminal: robin — bash", "sankasi-terminal", "robin — bash"),
+            ("Terminal: Terminal: bash", "sankasi-terminal", "bash"),
+            ("Terminal — build", "sankasi-terminal", "build"),
+        ] {
+            let (label, ink) = tile(state_with(&[(1, (1600, 900), title, app)]), title, app, scale);
+            let app = friendly_app_name(app);
+            assert!(label.eq_ignore_ascii_case(&app) || label.contains(&app), "BL9863: {title:?} ({app}) shows {label:?}, without the app's name");
+            assert!(label.matches(app.as_str()).count() <= 1, "BL9863: {title:?} shows {label:?}: the app's name must appear once");
+            if !kept.is_empty() {
+                assert!(label.contains(kept), "BL9863: {title:?} must keep {kept:?}: shows {label:?}");
+            }
+            assert!(ink > 0, "BL9863: {title:?} drew no caption ink at 2x");
+        }
+        // the words of the default, the custom and the repeated titles
+        assert_eq!(shown("Files - Sankasi OS", "sankasi-files"), "Files");
+        assert_eq!(shown("robin — Files", "sankasi-files"), "Files: robin");
+        assert_eq!(shown("Files: Files: robin", "sankasi-files"), "Files: robin");
+        assert_eq!(shown("Terminal", "sankasi-terminal"), "Terminal");
+        assert_eq!(shown("Terminal: robin — bash", "sankasi-terminal"), "Terminal: robin — bash");
+        assert_eq!(shown("Terminal: Terminal: bash", "sankasi-terminal"), "Terminal: bash");
+        // drawn: the repeated Files title says more than "Files" and inks wider; a fresh tab inks like the default title
+        let files_default = tile(state_with(&[(1, (1600, 900), "Files - Sankasi OS", "sankasi-files")]), "Files - Sankasi OS", "sankasi-files", scale).1;
+        let files_repeated = tile(state_with(&[(1, (1600, 900), "Files: Files: robin", "sankasi-files")]), "Files: Files: robin", "sankasi-files", scale).1;
+        let term_default = tile(state_with(&[(1, (1600, 900), "Terminal - Sankasi OS", "sankasi-terminal")]), "Terminal - Sankasi OS", "sankasi-terminal", scale).1;
+        let term_fresh = tile(state_with(&[(1, (1600, 900), "Terminal", "sankasi-terminal")]), "Terminal", "sankasi-terminal", scale).1;
+        assert!(files_repeated > files_default, "BL9863: 'Files: robin' draws more ink than 'Files': {files_repeated} vs {files_default}");
+        assert_eq!(term_default, term_fresh, "BL9863: a fresh tab draws the same 'Terminal' as the default title");
     }
 
     /// BL4126: render/pixel test at 900×508 verifying same-name window shows
@@ -3987,8 +4103,9 @@ mod tests {
         let caps = captions(&s, &order);
         assert_eq!(caps[0], ("About".to_string(), Some("Settings".to_string())));
         assert_eq!(caps[1], ("Users".to_string(), Some("Settings".to_string())));
-        assert_eq!(caps[2], ("Settings".to_string(), Some("Settings".to_string())), "BL4033: a window titled with the app's name is captioned App: App");
-        assert_eq!(caps[3], ("Files".to_string(), Some("Files".to_string())), "BL4033: App: App");
+        // BL9863: a window titled with the app's name is captioned with it once, no secondary
+        assert_eq!(caps[2], ("Settings".to_string(), None), "BL9863: a window titled with the app's name shows it once");
+        assert_eq!(caps[3], ("Files".to_string(), None), "BL9863: the app's name shows once");
         let mut seen = std::collections::HashSet::new();
         for c in &caps {
             assert!(seen.insert(c.0.clone()), "duplicate caption: {c:?}");

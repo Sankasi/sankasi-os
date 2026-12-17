@@ -451,6 +451,12 @@ pub fn ensure_started() -> bool {
     })
 }
 
+/// BL9904: whether the pane is still collecting the filesystems and the home (the capture's initial "Calculating…"
+/// state): true from the first draw until the scan's answer is in.
+pub fn calculating() -> bool {
+    STATE.with(|s| s.borrow().scan.is_none())
+}
+
 /// The Downloads folder (what "Old downloads" opens).
 pub fn home_downloads() -> Option<PathBuf> {
     layout().map(|l| l.home.join("Downloads"))

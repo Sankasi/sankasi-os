@@ -10,6 +10,8 @@ fn bl2070_the_shortcuts_link_scrolls_focuses_the_first_control_and_announces_the
     let mut state = SettingsState::new();
     link::open_in(&mut state, "sankasi-settings://keyboard/shortcut").unwrap();
     assert_eq!(state.highlight_option(), Some("Shortcut"));
+    // BL9899: the shortcut table is the Keyboard Shortcuts sheet; the deep link's section opens it.
+    state.set_keyboard_sheet(1);
     let mut fm = FocusManager::new();
     let mut font = FontCache::new(sankasi_toolkit::BODY_SIZE);
     let theme = Theme::dark();
@@ -17,12 +19,15 @@ fn bl2070_the_shortcuts_link_scrolls_focuses_the_first_control_and_announces_the
         let mut buf = Renderer::new(1040, 420);
         crate::draw_frame(&mut buf, &theme, &mut font, &mut crate::IconCache::new(), &state, fm);
     };
+    // BL9899: the shortcut table lives in the Keyboard Shortcuts sheet; the deep link opens the sheet on the
+    // state, and its heading is where the section the link named would have been: the top of the pane's view.
+    let pane_top = 16 + crate::panels::PAGE_TITLE_H;
+    crate::panels::clear_section_tops_for_test();
     frame(&mut fm);
-    // scrolled: the Shortcuts heading was below the first viewport and is now at the top
-    assert!(state.scroll_offset() > 0, "the section was scrolled into view");
+    let top = crate::panels::section_top("Keyboard Shortcuts").expect("the sheet's heading is drawn");
+    assert!(top == pane_top, "the sheet's heading sits at the top of the view (y {top}, pane top {pane_top})");
+    crate::panels::clear_section_tops_for_test();
     frame(&mut fm);
-    let top = crate::panels::section_top("Shortcut").expect("the heading is drawn");
-    assert!((0..60).contains(&top), "the heading sits at the top of the view, y {top}");
     // focus: the first control at or below the heading holds it, and the ring is visible
     let focused = fm.focused_key().map(str::to_string).expect("a control has focus");
     assert!(!focused.starts_with("panel-") && focused != "search", "focus is in the pane: {focused}");

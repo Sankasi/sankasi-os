@@ -28,6 +28,12 @@ mod bl5303c_tests;
 #[cfg(test)]
 mod bl9022_tests;
 #[cfg(test)]
+mod bl9879_tests;
+#[cfg(test)]
+mod bl9849_tests;
+#[cfg(test)]
+mod bl9874_tests;
+#[cfg(test)]
 mod bl9028_tests;
 #[cfg(test)]
 mod bl9650_tests;
@@ -41,6 +47,8 @@ mod bl994_tests;
 #[cfg(test)]
 mod bl2907_tests;
 mod a11y_tree;
+#[path = "kbd.rs"]
+mod kbd;
 #[cfg(test)]
 mod bl3436_a11y_e2e;
 mod bl3480_a11y_e2e;
@@ -153,6 +161,8 @@ mod bl2288_tests;
 mod bl2191_tests;
 #[cfg(test)]
 mod bl2275_tests;
+#[cfg(test)]
+mod bl9853_tests;
 #[cfg(test)]
 mod bl2273_tests;
 #[cfg(test)]
@@ -291,6 +301,10 @@ mod bl1839_tests;
 #[cfg(test)]
 mod bl9940_tests;
 #[cfg(test)]
+mod bl9888_tests;
+#[cfg(test)]
+mod bl9904_storage_pane;
+#[cfg(test)]
 mod bl1838_tests;
 #[cfg(test)]
 mod bl1582_tests;
@@ -316,6 +330,8 @@ mod bl1990_tests;
 mod geoclue_ctl;
 mod sshd_ctl;
 mod recent_searches;
+/// BL9891: the Spotlight page's search preferences (~/.config/sankasi/search.json).
+mod search_prefs;
 mod search_index;
 mod search_view;
 /// BL3294: Search results keyboard navigation — listbox pattern, arrow wrapping, Enter/Escape.
@@ -613,7 +629,8 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             reset_tick = now;
         }
         let updates_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Updates));
-        let network_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Network));
+        // BL9883: Wi-Fi is its own pane, but the wireless snapshot serves both panes.
+        let network_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Network | panels::Panel::Wifi));
         let network_changed = crate::network::poll(network_visible);
         // BL2271: BlueZ's answers reach the Bluetooth pane while it is showing
         let bluetooth_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Bluetooth));
@@ -642,7 +659,7 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
         let about_animating = about_visible && ((about_pending && !theme.reduce_motion) || about_updates::with(|flow| flow.animating(std::time::Instant::now())) || panels::copied_pending(std::time::Instant::now()));
         // while a row hover is easing, wake every frame; otherwise block until something happens
         let wallpaper_animating = matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Wallpaper)) && wallpaper_motion::pending();
-        let animating = bio_changed || bio_animating || sankasi_toolkit::window_focus::animating(std::time::Instant::now()) || crate::panels::spec3_animating(std::time::Instant::now()) || crate::panels::links_animating(std::time::Instant::now()) || datetime_changed || datetime_typing || wallpaper_animating || crate::panels::highlight_animating() || bluetooth_changed || printers_changed || printers_pulse || about_changed || os_update_changed || about_animating || display_changed || crate::panels::arrange_flash_pending() || wallpaper_pane::add_pending() || wallpaper_pane::folder_pending() || system_info::thumbnails_pending() || row_hover.animating(std::time::Instant::now()) || crate::panels::controls_animating(std::time::Instant::now()) || pane_fade.animating(std::time::Instant::now()) || theme_fade.animating(std::time::Instant::now());
+        let animating = bio_changed || bio_animating || sankasi_toolkit::window_focus::animating(std::time::Instant::now()) || crate::panels::spec3_animating(std::time::Instant::now()) || crate::panels::links_animating(std::time::Instant::now()) || datetime_changed || datetime_typing || wallpaper_animating || crate::panels::highlight_animating() || bluetooth_changed || printers_changed || printers_pulse || about_changed || os_update_changed || about_animating || display_changed || crate::panels::arrange_flash_pending() || wallpaper_pane::add_pending() || wallpaper_pane::folder_pending() || system_info::thumbnails_pending() || (matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Storage)) && crate::storage_scan::calculating()) || row_hover.animating(std::time::Instant::now()) || crate::panels::controls_animating(std::time::Instant::now()) || pane_fade.animating(std::time::Instant::now()) || theme_fade.animating(std::time::Instant::now());
         let animating = animating || layout::sidebar_bar_animating(std::time::Instant::now());
         let animating = animating || (network_visible && crate::panels::network_motion::animating(std::time::Instant::now()));
         let mut a11y_fds = vec![a11y.wake_fd()];
@@ -801,6 +818,17 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                 }
                 WindowEvent::TextInput { text } if panels::refresh_dropdown::is_open() => {
                     if panels::refresh_dropdown::text(text) {
+                        needs_redraw = true;
+                    }
+                }
+                // BL9890: the Menu bar popups take every key and typed text while one is up.
+                WindowEvent::Key { keycode, pressed: true, .. } if panels::menu_bar::is_open() => {
+                    if panels::menu_bar::key(*keycode) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::TextInput { text } if panels::menu_bar::is_open() => {
+                    if panels::menu_bar::text(text) {
                         needs_redraw = true;
                     }
                 }
@@ -1065,6 +1093,10 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                     if panels::refresh_dropdown::hover(pointer_x, pointer_y) {
                         needs_redraw = true;
                     }
+                    // BL9890: Menu bar popup hover.
+                    if panels::menu_bar::hover(pointer_x, pointer_y) {
+                        needs_redraw = true;
+                    }
                     display_layout::pointer_moved(pointer_x, pointer_y);
                     if state.pointer_move(pointer_x, pointer_y) {
                         needs_redraw = true;
@@ -1122,6 +1154,12 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                     // BL9889: a row of the refresh-rate list chooses, anywhere else closes it.
                     if *pressed && *button == 0x110 && panels::refresh_dropdown::is_open() {
                         panels::refresh_dropdown::click(pointer_x, pointer_y - layout::offset_y());
+                        needs_redraw = true;
+                        continue;
+                    }
+                    // BL9890: a click while a Menu bar popup is up chooses a row or closes it.
+                    if *pressed && *button == 0x110 && panels::menu_bar::is_open() {
+                        panels::menu_bar::click(pointer_x, pointer_y - layout::offset_y());
                         needs_redraw = true;
                         continue;
                     }
@@ -1280,9 +1318,7 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             theme_fade.apply(transition::ThemeId::from(&theme), renderer.pixels_mut(), theme.reduce_motion, now);
             if !display_layout::pending() { pane_fade.apply(key, renderer.pixels_mut(), pw, side_px, theme.reduce_motion, now); }
             let (_, _lh) = renderer.size();
-            // BL5164 VERIFY FAIL fix: drain per-card vibrancy regions accumulated by
-            // draw_card() during the pane draw pass above. Each card registered its
-            // own MATERIAL_CARD region so gutters between cards stay clear glass.
+            // BL5164: the vibrancy regions the pane asked for. BL9874: the cards are solid, so no card asks for one.
             let card_regions = panels::drain_card_regions();
             if !card_regions.is_empty() {
                 window.set_vibrancy(&card_regions);
@@ -1439,6 +1475,12 @@ pub(crate) fn sidebar_label_fit(sidebar_w: i32, text_x: i32, summary_w: i32) -> 
     (sidebar_w - 12 - summary_w - if summary_w > 0 { 8 } else { 0 } - text_x).max(0)
 }
 
+/// BL5302 (defect/26-settings-power, loop #76): the one room a sidebar row gives its label — the text x of the row —
+/// so the label's fit and the status word's placement in draw_sidebar_layer are the same measurement.
+pub(crate) fn sidebar_text_x(_row: usize) -> i32 {
+    20 + tile_icons::TILE_PX as i32 + 8
+}
+
 pub(crate) fn draw_sidebar_layer(
     buf: &mut Renderer,
     theme: &Theme,
@@ -1583,7 +1625,8 @@ pub(crate) fn draw_sidebar_layer(
         }
 
         // Label text: always normal foreground (never dark-on-dark).
-        let tx = icon_x + icon_size as i32 + 8;
+        // BL5302 loop #76: one room for the label (the status word's band is measured against the same x).
+        let tx = sidebar_text_x(i);
         let baseline_y = baseline_for_row(font, y, row_h);
         // BL1581: optional short state summary (spec §5.3) — right-aligned in
         // the row, muted colour. The pane supplies the text; no controls here.
@@ -1707,11 +1750,9 @@ pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &
     // keeps it calmer than the page while still translucent, no per-surface copy.
     // BL9022: the band holds the description line too (title_band_h), so the subtitle no longer hangs in the bare gutter under the row
     let band_h = title_band_h(state) as u32;
-    if let Some(band) = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_BAND) {
-        buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, band);
-    } else if sankasi_toolkit::window_focus::glass_key().is_none() {
-        buf.fill_rect(240, 0, bw.saturating_sub(240), layout::ROW_H as u32, surf);
-    }
+    // BL9973: the title band is a readability-critical surface. Keep it solid in
+    // both appearances so dark title/description ink never sits on wallpaper glass.
+    buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, surf);
     let title = if state.is_searching() { "Search results" } else { PANELS[state.active_panel_index()].label() };
     let fg = theme.token("fg_strong").unwrap_or(theme.fg);
     // the pane's title: 20 px semibold in the strongest text colour, the page heading now that the large title is in the row
@@ -1734,6 +1775,16 @@ pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &
     // BL3900: the "Learn more" link, outside the title font: 13 px label, then the 16 px external-link glyph after the measured width
     if !state.is_searching() {
         draw_learn_more(buf, theme);
+    }
+}
+
+#[cfg(test)]
+mod bl9973_tests {
+    #[test]
+    fn title_band_uses_solid_window_surface_in_both_appearances() {
+        let s = include_str!("main.rs");
+        let b = &s[s.find("pub(crate) fn draw_title_row_content").unwrap()..];
+        assert!(b.contains("buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, surf)"));
     }
 }
 
@@ -1797,9 +1848,16 @@ pub(crate) fn paint_unified(
     // BL5042: the title row's sidebar half stays the tint gradient on the opaque path only; on
     // glass the sidebar layer's shared backing (draw_sidebar_layer) already covers it.
     if !glass {
-        for y in 0..layout::ROW_H {
-            let c = sidebar_tint_at(panel_bg, y, h);
-            buf.fill_rect(0, y, 240, 1, c);
+        if theme.dark {
+            for y in 0..layout::ROW_H {
+                let c = sidebar_tint_at(panel_bg, y, h);
+                buf.fill_rect(0, y, 240, 1, c);
+            }
+        } else {
+            // BL9992: Light's title band is one continuous near-white window
+            // surface across the sidebar and content; the old sidebar tint left
+            // a dark slab behind Search and the window buttons.
+            buf.fill_rect(0, 0, 240, layout::ROW_H as u32, theme.token("window").unwrap_or(theme.bg));
         }
     }
     draw_title_row_sidebar(buf, theme, font, state, glass);
@@ -1809,6 +1867,16 @@ pub(crate) fn paint_unified(
         let (x,y,w,h) = layout::search_field();
         sankasi_toolkit::focus::draw_focus_ring_themed(buf,x as f32,y as f32,w as f32,h as f32,
             sankasi_toolkit::controls::spec::radius("control"), theme);
+    }
+}
+
+/// BL9874 / BL9970: the solid body of the content area: BL9956's window material (#1E1E1E / #F5F5F5) on the shipped path, so the white light
+/// cards stand out from it; the opaque path and high contrast keep the body they had.
+pub(crate) fn content_body(theme: &Theme) -> [u8; 3] {
+    if crate::panels::glass_pass_key().is_some() && !theme.hc {
+        sankasi_ui::material::Material::window(theme.dark).body
+    } else {
+        sankasi_toolkit::solid::body_fill(theme)
     }
 }
 
@@ -1852,14 +1920,17 @@ fn draw_frame_hover(
         // dark/light body from the shared toolkit appearance tokens - no
         // wallpaper shows through, no glass tint on the content area (glass
         // stays only in the sidebar/title chrome).
-        let plane = sankasi_toolkit::solid::body_fill(theme);
-        buf.fill_rect(side as i32, 0, bw.saturating_sub(side), bh, plane);
+        // BL9970: `fill_rect` turns a page-sized fill in a window role colour into the glass key, and light's #FFFFFF is such a role, so the
+        // light page was see-through. A solid body is never the page of the glass: `fill_rounded_rect` paints the colour it is given.
+        buf.fill_rounded_rect(side as i32, 0, bw.saturating_sub(side), bh, 0, content_body(theme));
     }
     let _sidebar_w: u32 = layout::sidebar_w() as u32;
     let _panel_bg = theme.token("sidebar").unwrap_or(theme.side);
     note_keyboard_focus(focus_mgr);
     // BL4411: in a glass pass the sidebar is drawn on the acrylic, like the rest of the window
     draw_sidebar_layer(buf, theme, font, icons, state, hover, now, sankasi_toolkit::window_focus::glass_key().is_some());
+    // BL9874: from here on everything is content, and the content area has no glass
+    let _solid = crate::panels::SolidContent::begin();
 
     // Content area: right of sidebar.
     // BL279 finding #3: symmetric 32 px page margins per spec §6.
@@ -1920,7 +1991,7 @@ fn draw_frame_hover(
         let sidebar_w = (crate::layout::sidebar_w() as f32 * k).round() as u32;
         let (pw, buf_h_px) = buf.size_px();
         // BL9811/BL9812: the footer band matches the solid body, not a glass tint.
-        let bg = sankasi_toolkit::solid::content(theme);
+        let bg = content_body(theme);
         let bg_packed = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
         let px = buf.pixels_mut();
         for y in band_top..band_end.min(buf_h_px) {
@@ -1944,6 +2015,8 @@ fn draw_frame_hover(
         panels::lid_dropdown::draw(buf, theme);
         // BL9889: the refresh-rate list drawn last, over the pane.
         panels::refresh_dropdown::draw(buf, theme);
+        // BL9890: the Menu bar popups drawn last, over the pane.
+        panels::menu_bar::draw(buf, theme);
         // BL2780: the focus app picker is drawn last, over everything.
         if panels::focus_pane::picker::is_open() {
             panels::focus_pane::picker::draw(buf, theme, font);
@@ -1966,6 +2039,8 @@ fn draw_frame_hover(
         panels::lid_dropdown::draw(buf, theme);
         // BL9889: the refresh-rate list drawn last, over the pane.
         panels::refresh_dropdown::draw(buf, theme);
+        // BL9890: the Menu bar popups drawn last, over the pane.
+        panels::menu_bar::draw(buf, theme);
         // BL2780: the focus app picker is drawn last, over everything.
         if panels::focus_pane::picker::is_open() {
             panels::focus_pane::picker::draw(buf, theme, font);
@@ -2157,7 +2232,7 @@ mod tests {
         let state = SettingsState::new();
         let labels = state.panel_labels();
         // Panel count grows as new panels are added; update this when adding a panel.
-        assert_eq!(labels.len(), 24, "Settings must have all 24 panels (Desktop & Dock joined with BL9940, Region & Language joined with BL1844, Biometrics with BL3526, Focus with BL2780)");
+        assert_eq!(labels.len(), 36, "Settings must have all 36 panels (Trackpad with BL9900, Desktop & Dock with BL9940, Region & Language with BL1844, Biometrics with BL3526, Focus with BL2780, the BL9896-BL9969 panes, Spotlight with BL9891)");
         assert!(labels.iter().any(|l| l.contains("Display")));
         assert!(labels.iter().any(|l| l.contains("Network")));
         assert!(labels.iter().any(|l| l.contains("Bluetooth")));
@@ -2168,6 +2243,7 @@ mod tests {
         assert!(labels.iter().any(|l| l.contains("Keyboard")));
         assert!(labels.iter().any(|l| l.contains("Appearance")));
         assert!(labels.iter().any(|l| l.contains("Mouse & Touchpad")));
+        assert!(labels.iter().any(|l| *l == "Trackpad"), "BL9900: the Trackpad page is its own panel beside Mouse & Touchpad");
         assert!(labels.iter().any(|l| l.contains("Date & Time")));
         assert!(labels.iter().any(|l| l.contains("Notifications")));
         assert!(labels.iter().any(|l| l.contains("Privacy")));
@@ -2991,25 +3067,30 @@ mod tests {
         assert_eq!(crate::panels::humanize_action("lock"), "Lock");
     }
 
-    /// Appearance: accent swatches are circles: a swatch's bounding-box corner shows the card, its centre the colour.
+    /// Appearance: the Theme colour circles are circles (BL9881, macOS System Settings > Appearance): the drawn
+    /// circle's centre and its upper-left quarter are the swatch's own colour, its bounding-box corner shows the card.
+    /// The selected swatch keeps its check disc at the bottom-right, so the sample points avoid it.
     #[test]
     fn sx_accent_swatches_are_round() {
-        let theme = Theme::dark();
         let panel = pane_index(|p| matches!(p, Panel::Appearance));
         let buf = render_pane(1040, 900, panel);
-        // BL9005 (BL5231/BL5421, later than SX): swatches are glass circles with a white disk, so their face is no longer one exact colour;
-        // the circle is proven from the hit box: its corner shows the card, its centre does not.
-        let _ = (theme, &buf);
+        let d = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum::<i32>();
         let hits = crate::panels::hits::all();
         let sw: Vec<_> = hits.iter().filter(|h| matches!(h.act, crate::panels::hits::Act::Accent(_))).collect();
         assert!(!sw.is_empty(), "no accent swatch hit");
+        let card = rgb_at(&buf, sw[0].x - 4, sw[0].y + sw[0].h / 2);
         let mut round = 0;
         for h in &sw {
+            let hex = match &h.act {
+                crate::panels::hits::Act::Accent(hex) => hex.clone(),
+                _ => unreachable!(),
+            };
+            let want = crate::panels::parse_hex_colour(&hex);
+            let (cx, cy) = (h.x + h.w / 2, h.y + h.h / 2);
+            let centre = rgb_at(&buf, cx, cy);
+            let quarter = rgb_at(&buf, cx - 7, cy - 7);
             let corner = rgb_at(&buf, h.x + 1, h.y + 1);
-            let outside = rgb_at(&buf, h.x - 2, h.y + 1);
-            let centre = rgb_at(&buf, h.x + h.w as i32 / 2, h.y + h.h as i32 / 2);
-            let d = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum::<i32>();
-            if d(corner, outside) < 24 && d(centre, corner) > 40 { round += 1; }
+            if d(centre, want) < 60 && d(quarter, want) < 60 && d(corner, card) < 24 { round += 1; }
         }
         assert!(round * 2 > sw.len(), "no round swatch found ({round} of {})", sw.len());
     }
@@ -3431,7 +3512,10 @@ mod tests {
     }
 
     /// Appearance: three live theme previews (Dark, Light, Auto): their pixels are the real themes (the dark one is dark, the
-    /// light one light, Auto is split), the selected one has the accent ring, and a click picks the theme.
+    /// Appearance: three live theme previews (Light, Dark, Auto in the macOS order): their pixels are the real
+    /// themes (the light one is light, the dark one dark, Auto is split dark over light), and a click picks the
+    /// theme. BL9881 (owner/settings-mac-appearance-pane) retargeted the sample points to the macOS order and to
+    /// the preview tile itself (the hits span the tile plus the label).
     #[test]
     fn sx_appearance_has_live_theme_previews() {
         let mut state = SettingsState::new();
@@ -3444,25 +3528,24 @@ mod tests {
         let mut fm = FocusManager::new();
         draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
         let thumbs: Vec<_> = crate::panels::hits::all().into_iter().filter(|h| matches!(h.act, crate::panels::hits::Act::ThemeSet(_))).collect();
-        assert_eq!(thumbs.len(), 3, "dark, light, auto");
+        assert_eq!(thumbs.len(), 3, "light, dark, auto");
         let lum = |c: [u8; 3]| c[0] as u32 + c[1] as u32 + c[2] as u32;
-        // BL3751 / BL4037: previews shrank from 120 to 80 px; sample at mid-height instead of y+82.
-        let sample = |h: &crate::panels::hits::Hit, fx: i32| rgb_at(&buf, h.x + fx, h.y + crate::panels::PREVIEW_H / 2);
-        let dark = sample(&thumbs[0], 6);
-        let light = sample(&thumbs[1], 6);
+        let by_mode = |id: &str| thumbs.iter().find(|h| matches!(h.act, crate::panels::hits::Act::ThemeSet(m) if m == id)).expect("a preview");
+        // The tile's body right of the accent strip (48 px), where each preview shows the theme it picks.
+        let mid = |h: &crate::panels::hits::Hit| rgb_at(&buf, h.x + h.w - 10, h.y + crate::panels::MODE_PREVIEW_H - 10);
+        let light = mid(by_mode("light"));
+        let dark = mid(by_mode("dark"));
         assert!(lum(light) > lum(dark) + 100, "the light preview is lighter: {light:?} vs {dark:?}");
-        // BL3751 / BL4037: Auto is now a horizontal split (dark top, light bottom), not left/right.
-        // Sample near the top and bottom of the Auto preview tile.
-        // BL4423: the pane draws its previews 54 px tall (design bl4423-sizes); sample inside that tile
-        let preview_h = crate::panels::MODE_PREVIEW_H;
-        let at_top = rgb_at(&buf, thumbs[2].x + 6, thumbs[2].y + 12);
-        let at_bottom = rgb_at(&buf, thumbs[2].x + 6, thumbs[2].y + preview_h - 12);
+        // BL3751 / BL4037: Auto is a horizontal split (dark top, light bottom); sample inside the tile.
+        let auto = by_mode("auto");
+        let at_top = rgb_at(&buf, auto.x + auto.w - 10, auto.y + 8);
+        let at_bottom = rgb_at(&buf, auto.x + auto.w - 10, auto.y + crate::panels::MODE_PREVIEW_H - 8);
         assert!(lum(at_bottom) > lum(at_top) + 100, "auto splits dark top | light bottom: {at_top:?} | {at_bottom:?}");
         // rounded: the corner pixel of a preview is the card, not the preview
         let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
-        assert_eq!(rgb_at(&buf, thumbs[1].x, thumbs[1].y), card, "rounded corner (the unselected preview)");
+        assert_eq!(rgb_at(&buf, by_mode("light").x, by_mode("light").y), card, "rounded corner (the unselected preview)");
         // a click on the Light preview writes theme_mode = light
-        let l = &thumbs[1];
+        let l = by_mode("light");
         state.handle_click(l.x + l.w / 2, l.y + 40);
         assert_eq!(crate::desktop_config::load().theme_mode, "light");
     }
@@ -3472,7 +3555,10 @@ mod tests {
     #[test]
     fn sx_keyboard_has_one_shortcut_list() {
         let panel = pane_index(|p| matches!(p, Panel::Keyboard));
+        // BL9899: the one shortcut list is the Keyboard Shortcuts sheet, opened from the page's button.
+        crate::panels::keyboard::set_sheet(1);
         let _ = render_pane(1040, 3200, panel);
+        crate::panels::keyboard::set_sheet(0);
         let rec: Vec<String> = crate::panels::hits::all().into_iter().filter_map(|h| match h.act { crate::panels::hits::Act::RecordShortcut(a) => Some(a), _ => None }).collect();
         assert!(!rec.is_empty(), "editable shortcuts are listed");
         let mut seen = std::collections::HashSet::new();
@@ -3489,9 +3575,11 @@ mod tests {
     }
 
     /// Appearance: the text size is worded as standard/custom (not a bare "11 px") and the on/off accessibility rows have
-    /// real switches.
+    /// Appearance: the text size is worded as standard/custom (not a bare "11 px") and the row draws a live
+    /// sample at the size. The accessibility switches moved to the Accessibility pane (BL9881,
+    /// owner/settings-mac-appearance-pane), covered by sx_accessibility_pane_hosts_the_accessibility_switches.
     #[test]
-    fn sx_appearance_text_size_wording_and_accessibility_switches() {
+    fn sx_appearance_text_size_wording_has_a_live_sample() {
         // BL2791: discrete step labels
         assert_eq!(crate::panels::font_size_label(12), "Small (12 px)");
         assert_eq!(crate::panels::font_size_label(13), "Medium (13 px)");
@@ -3500,16 +3588,38 @@ mod tests {
         assert_eq!(crate::panels::font_size_label(11), "11 px (custom)");
         let panel = pane_index(|p| matches!(p, Panel::Appearance));
         let buf = render_pane(1040, 1500, panel);
+        let row = crate::panels::hits::all().into_iter().find(|h| h.act == crate::panels::hits::Act::FontSizeCycle).expect("the Text size row");
+        let card = Theme::dark().token("raised").unwrap();
+        // the live "Aa" sample sits near the row's right end (left of the chevron): ink that differs from the card
+        let mut ink = 0;
+        for y in row.y..row.y + 28 { for x in (row.x + row.w - 60)..(row.x + row.w - 22) { if rgb_at(&buf, x, y) != card { ink += 1; } } }
+        assert!(ink > 100, "the live text sample is drawn in the row ({ink} px)");
+    }
+
+    /// BL9881 (owner/settings-mac-appearance-pane): the accessibility switches (Large text, Reduce transparency,
+    /// plus the ones that were already there) are switches in the Accessibility pane and are gone from Appearance;
+    /// the macOS Appearance pane has no accessibility block.
+    #[test]
+    fn sx_accessibility_pane_hosts_the_accessibility_switches() {
         use crate::panels::hits::Act;
+        let acts = [Act::ReduceMotion, Act::HighContrast, Act::ReduceTransparency, Act::LargeText, Act::ScreenReader];
+        let panel = pane_index(|p| matches!(p, Panel::Accessibility));
+        let buf = render_pane(1040, 1500, panel);
         let hits = crate::panels::hits::all();
-        for act in [Act::ReduceMotion, Act::HighContrast, Act::ReduceTransparency, Act::LargeText, Act::ScreenReader] {
-            let h = hits.iter().find(|h| h.act == act).unwrap_or_else(|| panic!("{act:?} row"));
+        for act in &acts {
+            let h = hits.iter().find(|h| h.act == *act).unwrap_or_else(|| panic!("{act:?} row"));
             // the switch sits at the right end of the row: its knob/track pixels differ from the card colour
             let (tx, ty) = crate::panels::toggle_slot(h.x, h.w as u32, h.y, 28);
             let card = Theme::dark().token("raised").unwrap();
             let mut ink = 0;
             for y in ty..ty + 22 { for x in tx..tx + 40 { if rgb_at(&buf, x, y) != card { ink += 1; } } }
             assert!(ink > 300, "{act:?}: no switch drawn ({ink} px)");
+        }
+        // The Appearance pane no longer draws any of them.
+        let panel = pane_index(|p| matches!(p, Panel::Appearance));
+        render_pane(1040, 1500, panel);
+        for act in &acts {
+            assert!(!crate::panels::hits::all().iter().any(|h| h.act == *act), "{act:?} is gone from Appearance");
         }
     }
 
@@ -3937,6 +4047,8 @@ mod tests {
         for (name, pick) in [
             ("Display", pane_index_opt(|p| matches!(p, Panel::Display))),
             ("Network", pane_index_opt(|p| matches!(p, Panel::Network))),
+            // BL9883: Wi-Fi with its own pane.
+            ("Wi-Fi", pane_index_opt(|p| matches!(p, Panel::Wifi))),
             ("Sound", pane_index_opt(|p| matches!(p, Panel::Sound))),
             ("Appearance", pane_index_opt(|p| matches!(p, Panel::Appearance))),
             ("Keyboard", pane_index_opt(|p| matches!(p, Panel::Keyboard))),
@@ -4053,8 +4165,9 @@ mod tests {
                     }
                 }
             }
-            // Keyboard: the shortcut groups follow each other at exactly the gap; Accessibility: its two sections
-            assert!(exact >= if name == "Keyboard" { 3 } else { 1 }, "{name}: only {exact} section gaps are exactly 24 px");
+            // BL9899: the capture's Keyboard page carries two section headings (Text Input, Dictation),
+            // each exactly one section gap below the card above it; Accessibility keeps its one.
+            assert!(exact >= if name == "Keyboard" { 2 } else { 1 }, "{name}: only {exact} section gaps are exactly 24 px");
         }
     }
 
@@ -4069,6 +4182,8 @@ mod tests {
         let all_panels: Vec<(&str, fn(&Panel) -> bool)> = vec![
             ("Display", |p| matches!(p, Panel::Display)),
             ("Network", |p| matches!(p, Panel::Network)),
+            // BL9883: Wi-Fi with its own pane.
+            ("Wi-Fi", |p| matches!(p, Panel::Wifi)),
             ("Bluetooth", |p| matches!(p, Panel::Bluetooth)),
             ("Sound", |p| matches!(p, Panel::Sound)),
             ("Power", |p| matches!(p, Panel::Power)),
@@ -5067,6 +5182,11 @@ mod bl2567_tests;
 #[cfg(test)]
 mod bl9886_power_pane;
 #[cfg(test)]
+mod bl9900_tests;
+/// BL9967: the Trackpad card's row separators and rounded outline.
+#[cfg(test)]
+mod bl9967_tests;
+#[cfg(test)]
 mod bl2577_tests;
 #[cfg(test)]
 mod bl2550_tests;
@@ -5487,93 +5607,50 @@ mod bl9086_tests;
 /// logic without calling draw_card().
 #[cfg(test)]
 mod bl5164_tests {
-    use sankasi_toolkit::vibrancy::MATERIAL_CARD;
 
-    /// Presentation-path test: draw_card() registers individual card regions
-    /// via the CARD_REGIONS thread-local, and drain_card_regions() returns
-    /// them as separate entries with gaps (gutters) between them.
+    /// BL5164, as BL9874 (owner, BL9956: no glass on cards) left it: three cards drawn in a glass pass are three solid
+    /// bodies with the page between them, and none of them is a frost region.
     #[test]
-    fn bl5164_draw_card_registers_individual_regions_with_gutters() {
-        // Enable glass mode so draw_card() registers regions.
-        sankasi_toolkit::window_focus::set_glass_key(Some([0; 3]));
+    fn bl5164_cards_are_separate_solid_bodies_with_gutters_and_no_regions() {
         let theme = sankasi_ui::theme::Theme::dark();
         let mut buf = sankasi_toolkit::render::Renderer::new(800, 600);
-
-        // Clear any stale regions from prior tests on this thread.
         crate::panels::clear_card_regions();
-
-        // Draw three cards with 16 px gutters between them (the real layout pattern).
-        let card_w = 360u32;
-        let card_h = 120u32;
-        let gutter = 16i32;
-        let x0 = 200i32;
-        let y0 = 16i32;
-        crate::panels::draw_card(&mut buf, &theme, x0, y0, card_w, card_h);
-        crate::panels::draw_card(&mut buf, &theme, x0, y0 + card_h as i32 + gutter, card_w, card_h);
-        crate::panels::draw_card(&mut buf, &theme, x0, y0 + (card_h as i32 + gutter) * 2, card_w, card_h);
-
-        // Drain the accumulated regions — this is what main.rs does after pane drawing.
-        let regions = crate::panels::drain_card_regions();
-
-        // Must have exactly 3 separate card regions, not 1 monolithic region.
-        assert_eq!(regions.len(), 3,
-            "BL5164: draw_card must register one region per card, got {} regions", regions.len());
-
-        // All regions must be MATERIAL_CARD.
-        for (i, r) in regions.iter().enumerate() {
-            assert_eq!(r.4, MATERIAL_CARD,
-                "BL5164: region {} must be MATERIAL_CARD, got {}", i, r.4);
+        let page = [1u8, 2, 3];
+        buf.clear(page);
+        sankasi_toolkit::window_focus::set_glass_key(Some([0; 3]));
+        // Three cards with 16 px gutters between them (the real layout pattern).
+        let (card_w, card_h, gutter, x0, y0) = (360u32, 120u32, 16i32, 200i32, 16i32);
+        for i in 0..3 {
+            crate::panels::draw_card(&mut buf, &theme, x0, y0 + (card_h as i32 + gutter) * i, card_w, card_h);
         }
-
-        // Each region must match the card dimensions passed to draw_card().
-        for (i, r) in regions.iter().enumerate() {
-            assert_eq!(r.2, card_w, "BL5164: region {} width must be {}", i, card_w);
-            assert_eq!(r.3, card_h, "BL5164: region {} height must be {}", i, card_h);
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        assert!(crate::panels::drain_card_regions().is_empty(), "BL5164: a solid card registers no frost region");
+        let at = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * 800 + x) as usize]);
+        let body = sankasi_ui::material::Material::card(true).body;
+        for i in 0..3 {
+            let top = y0 + (card_h as i32 + gutter) * i;
+            assert_eq!(at(x0 + 180, top + 60), body, "BL5164: card {i} is the solid card material");
+            for y in top + card_h as i32..top + card_h as i32 + gutter {
+                assert_eq!(at(x0 + 180, y), page, "BL5164: the gutter under card {i} is the page, row {y}");
+            }
         }
-
-        // Gutters: consecutive cards must NOT overlap or touch — there must be
-        // a gap between each pair (the clear glass gutter).
-        for w in regions.windows(2) {
-            let top_bottom = w[0].1 + w[0].3 as i32;
-            let next_top = w[1].1;
-            assert!(next_top > top_bottom,
-                "BL5164: cards must have a gutter between them, but card bottom {} >= next top {}",
-                top_bottom, next_top);
-            let gap = next_top - top_bottom;
-            assert_eq!(gap, gutter,
-                "BL5164: gutter must be {} px, got {} px", gutter, gap);
-        }
-
-        // Verify no monolithic region covers all three cards.
-        let total_span = regions.last().unwrap().1 + regions.last().unwrap().3 as i32
-            - regions.first().unwrap().1;
-        let sum_of_heights: i32 = regions.iter().map(|r| r.3 as i32).sum();
-        assert!(total_span > sum_of_heights,
-            "BL5164: total span ({}) must exceed sum of card heights ({}) due to gutters",
-            total_span, sum_of_heights);
     }
 
-    /// Presentation-path test: clear_card_regions() resets accumulation so
-    /// each frame starts fresh (no stale regions from prior frames).
+    /// BL5164: no frame leaves a card region behind for the window, however many cards it drew (BL9874: there are none to leave).
     #[test]
-    fn bl5164_clear_resets_accumulation_between_frames() {
-        sankasi_toolkit::window_focus::set_glass_key(Some([0; 3]));
+    fn bl5164_no_region_is_left_after_any_frame() {
         let theme = sankasi_ui::theme::Theme::dark();
         let mut buf = sankasi_toolkit::render::Renderer::new(800, 600);
-
-        // Frame 1: draw one card, drain it.
-        crate::panels::clear_card_regions();
-        crate::panels::draw_card(&mut buf, &theme, 16, 16, 200, 100);
-        let frame1 = crate::panels::drain_card_regions();
-        assert_eq!(frame1.len(), 1, "BL5164: frame 1 must have 1 card region");
-
-        // Frame 2: clear, draw two cards, drain.
-        crate::panels::clear_card_regions();
-        crate::panels::draw_card(&mut buf, &theme, 16, 16, 200, 100);
-        crate::panels::draw_card(&mut buf, &theme, 16, 132, 200, 100);
-        let frame2 = crate::panels::drain_card_regions();
-        assert_eq!(frame2.len(), 2,
-            "BL5164: frame 2 must have 2 card regions (not 3 from cumulative leak)");
+        sankasi_toolkit::window_focus::set_glass_key(Some([0; 3]));
+        for cards in 1..=3 {
+            crate::panels::clear_card_regions();
+            for i in 0..cards {
+                crate::panels::draw_card(&mut buf, &theme, 16, 16 + 116 * i, 200, 100);
+            }
+            let left = crate::panels::drain_card_regions();
+            assert!(left.is_empty(), "BL5164: a frame of {cards} cards left {left:?}");
+        }
+        sankasi_toolkit::window_focus::set_glass_key(None);
     }
 }
 

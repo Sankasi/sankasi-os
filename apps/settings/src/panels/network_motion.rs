@@ -47,6 +47,18 @@ fn area(buf: &Renderer, x: i32, y: i32, w: u32, h: i32) -> (Vec<usize>, (i32, i3
         .collect();
     (indices, (l, r, t, b, pw))
 }
+/// BL9883: a frosted card of the Wi-Fi pane — the Network pane's card-glass recipe (card-glass §1.1: a tint
+/// blended over the content at `alpha` and a uniform rim), with the pane's own registered bottom.
+pub(crate) fn card(buf: &mut Renderer, theme: &sankasi_ui::theme::Theme, x: i32, y: i32, w: u32, h: u32, tint: [u8; 3], alpha: f32) {
+    crate::panels::note_bottom(y + h as i32);
+    crate::panels::note_content_in_fade(y, y + h as i32);
+    sankasi_toolkit::glass::blend_rounded(buf, x, y, w, h, 12, tint, alpha);
+    let (rim, rim_alpha) = if theme.dark { ([255u8, 255, 255], 0.45f32) } else { ([255u8, 255, 255], 0.50) };
+    sankasi_toolkit::glass::uniform_rim(buf, x, y, w, h, 12, rim, rim_alpha);
+    #[cfg(test)]
+    crate::panels::SPACING_LOG.with(|l| l.borrow_mut().1.push((y, y + h as i32)));
+}
+
 pub(crate) fn crossfade(
     buf: &mut Renderer,
     name: &'static str,
@@ -66,7 +78,7 @@ pub(crate) fn crossfade(
         // BL4419: Settings over the acrylic draws every frame three times (normal, then on black and on white, the pair giving the alpha). One
         // shared fade per area saw a new target on every pass and replayed the previous passs pixels: the black pass showed the white ones,
         // so the derived frame had white slabs, unreadable text and white corners. Each pass keeps its own fade on the same clock.
-        let key = (name, sankasi_toolkit::window_focus::glass_key());
+        let key = (name, super::glass_pass_key());
         let fade = all.entry(key).or_insert_with(|| Fade {
             shape,
             from: target.clone(),

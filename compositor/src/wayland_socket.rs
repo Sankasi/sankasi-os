@@ -507,6 +507,8 @@ pub(crate) mod server {
         pub x11_resize_requests: std::collections::HashMap<crate::state::WindowId, (u32, u32)>,
         /// BL664: what the compositor last told each managed X11 window (frame, maximised, fullscreen), so only a change is sent.
         pub x11_sent: std::collections::HashMap<crate::state::WindowId, (crate::state::Rect, bool, bool)>,
+        /// BL9954: an X11 window's full-screen state (_NET_WM_STATE_FULLSCREEN), what it asked and what must be applied.
+        pub x11_fs: crate::x11_fullscreen::X11FullScreen,
         /// SC6: the X11 window last told it is the active one (_NET_WM_STATE_FOCUSED, raised in the X stacking order).
         pub x11_active: Option<crate::state::WindowId>,
         /// BL3288: background app throttling
@@ -836,6 +838,8 @@ pub(crate) mod server {
         pub vibrancy_mgmt: crate::vibrancy_mgmt::State,
         // BL4413: org_kde_kwin_blur protocol state for third-party app glass body.
         pub blur_behind_mgmt: crate::blur_behind_mgmt::State,
+        /// BL9871: the menus the windows announce (org_kde_kwin_appmenu, gtk_shell1)
+        pub appmenu_mgmt: crate::appmenu_mgmt::State,
         /// BL1758: who composites each window's scene (composition_mgmt.rs), the windows declared static, and the commits each window made
         pub composition_mgmt: crate::composition_mgmt::State,
         pub server_composed: std::collections::HashSet<crate::state::WindowId>,
@@ -1227,6 +1231,7 @@ pub(crate) mod server {
             crate::vibrancy_mgmt::create_global(dh);
             // BL4413: org_kde_kwin_blur for third-party app glass body.
             crate::blur_behind_mgmt::create_global(dh);
+            crate::appmenu_mgmt::create_global(dh);
             crate::composition_mgmt::create_global(dh);
             crate::titlebar_mgmt::create_global(dh);
             crate::theme_gen::create_global(dh);
@@ -1390,6 +1395,7 @@ pub(crate) mod server {
                 pending_minimize: Vec::new(),
                 // BL9657 (compositor/activation-raise): X11 _NET_ACTIVE_WINDOW queue.
                 pending_x11_activates: Vec::new(),
+                x11_fs: crate::x11_fullscreen::X11FullScreen::default(),
                 pending_app_ids: std::collections::HashMap::new(),
                 pending_bound: std::collections::HashMap::new(),
                 pending_titles: std::collections::HashMap::new(),
@@ -1473,6 +1479,7 @@ pub(crate) mod server {
                 vibrancy_mgmt: Default::default(),
                 // BL4413: org_kde_kwin_blur protocol state for third-party app glass body.
                 blur_behind_mgmt: Default::default(),
+                appmenu_mgmt: Default::default(),
                 composition_mgmt: Default::default(),
                 server_composed: Default::default(),
                 commit_count: Default::default(),
@@ -6719,6 +6726,7 @@ pub(crate) mod server {
                 self.x11_or_moves.remove(&id);
                 self.x11_resize_requests.remove(&id);
                 self.x11_sent.remove(&id);
+                self.x11_fs.forget(id);
                 if self.x11_active == Some(id) {
                     self.x11_active = None;
                 }
@@ -6746,6 +6754,32 @@ pub(crate) mod server {
         }
     }
     smithay::delegate_xwayland_shell!(WaylandServerState);
+
+    /// BL9954: the X11 full-screen requests of Xwayland clients (Chrome, YouTube).
+    impl WaylandServerState {
+    /// BL9954: queue one full-screen request of an X11 window for the drain.
+    fn x11_fs_note(&mut self, window: &smithay::xwayland::X11Surface, enter: bool) {
+        let outcome = self.x11_fs.note_request(
+            self.x11_id_of(window),
+            window.is_override_redirect(),
+            enter,
+        );
+        debug!(window = window.window_id(), ?outcome, "BL9954: X11 full-screen request");
+    }
+
+    /// BL9954: apply the full-screen X11 clients asked for, on the compositor state (`sync_x11_windows` then configures
+    /// the X window and tells the client its `_NET_WM_STATE`).
+    pub fn drain_x11_fullscreen(&mut self, state: &mut crate::state::CompositorState) {
+        for id in self.x11_fs.drain(state) {
+            let (x, y, w, h) = {
+                let g = state.windows[&id].geometry;
+                (g.x, g.y, g.width, g.height)
+            };
+            info!(window_id = id.0, x, y, w, h, fullscreen = state.windows[&id].fullscreen, "BL9954: X11 full screen applied");
+            state.wayland_dirty = true;
+        }
+    }
+    }
 
     impl smithay::xwayland::XwmHandler for WaylandServerState {
         fn xwm_state(&mut self, _xwm: smithay::xwayland::xwm::XwmId) -> &mut smithay::xwayland::X11Wm {
@@ -6780,6 +6814,11 @@ pub(crate) mod server {
                     id
                 }
             };
+            // BL9954: a client that maps with _NET_WM_STATE_FULLSCREEN set (a video player started full screen) asked
+            // nothing; it is full screen from its first buffer.
+            if window.is_fullscreen() {
+                self.x11_fs.note_mapped(id, true);
+            }
             if let Some(wl) = window.wl_surface() {
                 self.register_x11(id, &window, &wl);
             }
@@ -6865,6 +6904,25 @@ pub(crate) mod server {
                     },
                 );
             }
+        }
+
+        /// BL9954: an X11 client (Chrome, YouTube) set `_NET_WM_STATE_FULLSCREEN`: queued for the drain, which applies it
+        /// where the compositor state is (`drain_x11_fullscreen`). The window manager decoded the message.
+        fn fullscreen_request(
+            &mut self,
+            _xwm: smithay::xwayland::xwm::XwmId,
+            window: smithay::xwayland::X11Surface,
+        ) {
+            self.x11_fs_note(&window, true);
+        }
+
+        /// BL9954: an X11 client removed `_NET_WM_STATE_FULLSCREEN` (Esc, F11 in the app): it goes back where it was.
+        fn unfullscreen_request(
+            &mut self,
+            _xwm: smithay::xwayland::xwm::XwmId,
+            window: smithay::xwayland::X11Surface,
+        ) {
+            self.x11_fs_note(&window, false);
         }
 
         fn allow_selection_access(&mut self, _xwm: smithay::xwayland::xwm::XwmId, _selection: SelectionTarget) -> bool {
@@ -7497,6 +7555,9 @@ pub(crate) mod server {
                 }
                 if let Some(new) = focus.and_then(|f| self.state.x11_surfaces.get(&f)) {
                     let _ = new.set_activated(true);
+                    // BL9954: and the X server's input focus: without it a window that opened or came forward by itself looked focused,
+                    // and the keys went to the X11 window clicked last
+                    let _ = new.take_input_focus();
                     if let Some(xwm) = self.state.xwm.as_mut() {
                         let _ = xwm.raise_window(new);
                     }
@@ -8688,6 +8749,24 @@ pub(crate) mod server {
         /// Sizes the compositor tells clients (an interactive resize; `resizing` while it goes on).
         pub fn send_configures(&mut self, state: &mut crate::state::CompositorState) {
             use wayland_protocols::xdg::shell::server::xdg_toplevel;
+            // BL9954: a window the compositor put in or out of full screen (F11, the green button, the client's own request) is told so
+            // with the size it has now
+            for (id, t) in &self.state.toplevel_surfaces {
+                let Some(ws) = state.windows.get(id) else { continue };
+                if self.state.pending_fullscreen.contains_key(id) {
+                    continue;
+                }
+                let told = t.with_pending_state(|st| {
+                    let told = st.states.contains(xdg_toplevel::State::Fullscreen);
+                    if told != ws.fullscreen {
+                        if ws.fullscreen { st.states.set(xdg_toplevel::State::Fullscreen) } else { st.states.unset(xdg_toplevel::State::Fullscreen) };
+                    }
+                    told
+                });
+                if told != ws.fullscreen && !state.pending_configure.iter().any(|c| c.0 == *id) {
+                    state.pending_configure.push((*id, ws.geometry.width, ws.geometry.height, false));
+                }
+            }
             for (wid, w, h, resizing) in std::mem::take(&mut state.pending_configure) {
                 // BL169-diag: log every pending_configure entry before sending,
                 // with the window's current maximized state, so we can identify
@@ -8732,6 +8811,8 @@ pub(crate) mod server {
             for wid in std::mem::take(&mut self.state.dialog_hint_checks) {
                 self.state.open_parentless_dialog(state, wid);
             }
+            // BL9954: an X11 client (Chrome, YouTube) asked for full screen through _NET_WM_STATE
+            self.state.drain_x11_fullscreen(state);
             // BL1889: which output the pointer is on (logical coordinates), for a launcher that is opened without naming one
             let (cx, cy) = state.cursor_position;
             if let Some(i) = state.outputs.iter().position(|o| {
@@ -9562,14 +9643,18 @@ pub(crate) mod server {
                 // BL176: apply pending fullscreen state from xdg_toplevel.set_fullscreen.
                 // Sets ws.fullscreen and auto_hide_bars so the top bar is hidden.
                 if let Some(fs) = self.state.pending_fullscreen.remove(&window_id) {
-                    if let Some(ws) = state.windows.get_mut(&window_id) {
-                        ws.fullscreen = fs;
-                        info!(
-                            window_id = window_id.0,
-                            fullscreen = fs,
-                            "BL176: applied pending_fullscreen to WindowState"
-                        );
+                    // BL9954: the way F11 goes, so that leaving puts the window back where it was; the greeter's own screen has no Spaces
+                    if state.greeter_mode || crate::windows::set_fullscreen(state, window_id, fs).is_err() {
+                        if let Some(ws) = state.windows.get_mut(&window_id) {
+                            ws.fullscreen = fs;
+                        }
                     }
+                    if fs {
+                        state.client_fullscreen.insert(window_id);
+                    } else {
+                        self.state.pending_geometries.remove(&window_id);
+                    }
+                    info!(window_id = window_id.0, fullscreen = fs, "BL176: applied pending_fullscreen to WindowState");
                     // Update auto_hide_bars: hide when any window is fullscreen.
                     let any_fullscreen = state.windows.values().any(|w| w.fullscreen);
                     state.auto_hide_bars = any_fullscreen;
@@ -11221,6 +11306,8 @@ impl WaylandSocket {
                 wd.state.vibrancy_mgmt.apply(state, &surfaces);
                 // BL4413: apply org_kde_kwin_blur commits for third-party app glass body.
                 wd.state.blur_behind_mgmt.apply(state, &surfaces);
+                let dh = wd.state.display_handle.clone();
+                wd.state.appmenu_mgmt.publish(state, &surfaces, &dh);
                 wd.state.titlebar_mgmt.apply(state, &surfaces);
             }
             // DK5: a window the dock brought forward (its More grid, its stack, a tile) takes the keyboard back from
@@ -15016,6 +15103,105 @@ mod tests {
         );
     }
 
+    /// BL9953 (owner: "resize window icons are unreliable", worst on Xwayland windows): a pointer sweeping across an
+    /// X11 window's edges and corners changes the drawn shape exactly once per crossing, never flickers back to the
+    /// arrow inside the band, and a press 6 px outside the frame corner resizes the X client.
+    #[test]
+    fn bl9953_an_x11_windows_rim_changes_the_cursor_once_and_resizes_from_the_band() {
+        use crate::input::InputSeat;
+        use crate::seat::themed::{Shape, set_client_shape};
+        use crate::windows::{GRIP_CORNER_OUT, GRIP_IN, GRIP_OUT, resize_grab_at, rim_cursor_at, rim_cursor_name};
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::*;
+        let Some((mut wd, mut state, n)) = x11_desk() else { return };
+        let (conn, sn) = x11rb::rust_connection::RustConnection::connect(Some(&format!(":{n}"))).unwrap();
+        let screen = conn.setup().roots[sn].clone();
+        let win = x11_window(&conn, &screen, (50, 60, 400, 300), false, screen.white_pixel);
+        let is_x11 = |id: &crate::state::WindowId| crate::xwayland::is_x11_window(*id);
+        assert!(x11_pump(&mut wd, &mut state, |_, s| s.windows.iter().any(|(id, w)| is_x11(id) && w.client_pixels.is_some())));
+        let id = *state.windows.keys().find(|id| is_x11(id)).unwrap();
+        let mut seat = InputSeat::new_test(1920, 1080);
+        // the X client's own shape (it drew a text caret over its window): the rim wins over it, the body back to it
+        set_client_shape(Shape::Named("text".into()));
+        let g0 = state.windows[&id].geometry;
+        let (fl, ft, fr, fb) = (g0.x, g0.y, g0.x + g0.width as i32, g0.y + g0.height as i32);
+        let my = (ft + fb) / 2;
+        // move the pointer to a point (the seat's cursor, the input handler's own steps)
+        macro_rules! go {
+            ($x:expr, $y:expr) => {{
+                let (x, y) = ($x, $y);
+                seat.simulate_pointer_motion(x as f64 - seat.cursor.x, y as f64 - seat.cursor.y, &mut state);
+            }};
+        }
+        // the shape the compositor draws now: the rim's double arrow over the client's shape (the input handler's step)
+        macro_rules! drawn {
+            () => {{
+                let (x, y) = (seat.cursor.x as i32, seat.cursor.y as i32);
+                crate::seat::themed::set_rim_shape(rim_cursor_at(&state, x, y));
+                crate::seat::themed::current_name(false)
+            }};
+        }
+        // 1. the sweep across the left edge: the first point of the band takes the horizontal double arrow (not the
+        // client's text caret), it is held through the whole band, and the crossing changes the shape exactly twice:
+        // text -> ew-resize -> text
+        go!(fl - GRIP_OUT - 40, my);
+        let mut seen: Vec<String> = Vec::new();
+        for d in -GRIP_OUT..GRIP_IN {
+            let name = drawn!();
+            assert_eq!(name, "ew-resize", "left band at {d}");
+            if seen.last().map(String::as_str) != Some("ew-resize") {
+                seen.push(name);
+            }
+        }
+        go!(fl + 10, my);
+        seen.push(drawn!());
+        go!(fl - GRIP_OUT - 40, my);
+        seen.push(drawn!());
+        assert_eq!(seen, ["text", "ew-resize", "text"], "the sweep changed the shape {seen:?}");
+        // 2. a corner: approached from below-right across its corner, the first point on the 14 x 14 px square takes
+        // the diagonal, held over the whole square: one change for the crossing
+        let (cx, cy) = (fr + GRIP_CORNER_OUT, fb + GRIP_CORNER_OUT);
+        go!(cx + 40, cy + 40);
+        let want = rim_cursor_name(crate::windows::EDGE_BOTTOM | crate::windows::EDGE_RIGHT).unwrap().to_string();
+        let mut seen = vec![drawn!()];
+        for d in (0..=GRIP_CORNER_OUT).rev() {
+            go!(cx - d, cy - d);
+            let name = drawn!();
+            assert_eq!(name, want, "bottom-right corner at ({}, {})", cx - d, cy - d);
+            if seen.last().map(String::as_str) != Some(want.as_str()) {
+                seen.push(name);
+            }
+        }
+        assert_eq!(seen, ["text".to_string(), want.clone()], "the corner crossing: {seen:?}");
+        // 3. a press 6 px outside the bottom-right corner (outside the frame, in the band) resizes the X client
+        let band = (fr + GRIP_OUT, fb + GRIP_OUT);
+        go!(band.0, band.1);
+        assert!(
+            matches!(resize_grab_at(&state, band.0, band.1), Some((g, e)) if g == id && e & crate::windows::EDGE_RIGHT != 0 && e & crate::windows::EDGE_BOTTOM != 0),
+            "the band just outside the frame corner grabs both edges"
+        );
+        assert_eq!(drawn!(), "nwse-resize");
+        seat.simulate_pointer_button(272, true, &mut state);
+        assert_eq!(drawn!(), "nwse-resize", "the double arrow is on from the press");
+        go!(band.0 + 40, band.1 + 30);
+        let dragged = state.windows[&id].geometry;
+        assert!(
+            dragged.width >= g0.width + 40 && dragged.height >= g0.height + 30 && dragged.x == g0.x && dragged.y == g0.y,
+            "the drag from the corner grew the frame to {dragged:?} from {g0:?}"
+        );
+        seat.simulate_pointer_button(272, false, &mut state);
+        let want_w = (g0.width as i32 + 40) as u16;
+        let want_h = (g0.height as i32 + 30) as u16;
+        assert!(
+            x11_pump(&mut wd, &mut state, |_, _| {
+                let r = conn.get_geometry(win).unwrap().reply().ok();
+                r.is_some_and(|r| r.width == want_w && r.height == want_h)
+            }),
+            "the X client was not resized from a press in the band outside its corner"
+        );
+        set_client_shape(Shape::Default);
+    }
+
     /// BL664: the compositor's resize, maximise and snap reach an X11 window as configure requests (position, size,
     /// _NET_WM_STATE), and an X11 client's own resize is granted and followed by the compositor window.
     #[test]
@@ -16648,6 +16834,10 @@ mod bl9870;
 #[cfg(all(test, feature = "wayland"))]
 #[path = "wayland_socket_bl9947.rs"]
 mod bl9947;
+
+#[cfg(all(test, feature = "wayland"))]
+#[path = "wayland_socket_bl9954.rs"]
+mod bl9954;
 
 #[cfg(all(test, feature = "wayland"))]
 #[path = "window_rules/bl1363_tests.rs"]

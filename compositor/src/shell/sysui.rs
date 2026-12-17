@@ -261,9 +261,12 @@ fn panel(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect, state: &Composito
 pub(super) fn glass_panel_r(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect, radius: u32, state: &CompositorState, alpha: f32) {
     let dk = dark(state);
     let rad = radius * s;
-    let tint_a = if state.display_modes.reduced_transparency { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dk).unwrap_or(0.68) as f32 };
+    // BL9988: shortcut help is a macOS-style solid light overlay, not a grey
+    // wallpaper frost. Dark retains the existing material treatment.
+    let light_solid = !dk;
+    let tint_a = if state.display_modes.reduced_transparency || light_solid { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dk).unwrap_or(0.68) as f32 };
     let tint = token(state, "popover");
-    if !state.display_modes.reduced_transparency {
+    if !state.display_modes.reduced_transparency && !light_solid {
         // BL5096: the popover frost's effective blur (doubled radius) defeats text legibility underneath
         let (clip, blurred) = super::glass::blurred_region(pixels, w, h, crate::state::Rect { x: r.0 as i32, y: r.1 as i32, width: r.2, height: r.3 }, (super::glass::popover_frost_blur() * s).max(1));
         let mut v = blurred.to_vec();
@@ -282,7 +285,7 @@ pub(super) fn glass_panel_r(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect
             }
         }
     } else {
-        round(pixels, w, h, r, rad, tint, alpha);
+        round(pixels, w, h, r, rad, if light_solid { [245, 245, 247] } else { tint }, alpha);
     }
     let on = token(state, "text_primary");
     // the 1 px border at 40 % opacity, then the perimeter edge

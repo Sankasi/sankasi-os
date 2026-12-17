@@ -15,7 +15,10 @@ fn bl2436_keyboard_hints_use_the_caption_role_in_text_muted() {
         buf.clear(theme.bg);
         TEXT_LOG.with(|l| l.borrow_mut().clear());
         hits::clear();
+        // BL9899: the hint is in the Keyboard Shortcuts sheet.
+        keyboard::set_sheet(1);
         keyboard::draw(&mut buf, &theme, &mut FontCache::new(13.0), 272, 36, 700);
+        keyboard::set_sheet(0);
         let hint = "Click a binding to change it; alternatives share a row.";
         assert_eq!(ink_of(hint), theme.token("text_muted").unwrap(), "the hint is text_muted");
         // the width the hint was laid out at is the caption role (12 px), narrower than the same words at body 13 px

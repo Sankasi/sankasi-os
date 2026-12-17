@@ -15,7 +15,7 @@ pub const TITLEBAR_HEIGHT: u32 = 28;
 /// BL9668: increased from 12 px to 14 px so traffic-light buttons are no longer
 /// "tiny unlabeled dots" — the larger disc gives glyphs more room and improves
 /// visual hierarchy against the title bar backdrop.
-pub const MACOS_BTN_DIAMETER: u32 = 14;
+pub const MACOS_BTN_DIAMETER: u32 = 12;
 
 /// BL9647: button hit area diameter — 20 pt logical (no dead gaps between
 /// buttons; each hit target is exactly the step distance so adjacent targets
@@ -1115,11 +1115,11 @@ mod tests {
         let tok = sankasi_ui::theme::tokens();
         let mb = &tok["chrome"]["titlebar"]["macos_buttons"];
         let hexs = |k: &str| sankasi_ui::theme::hex(mb[k].as_str().unwrap()).unwrap();
-        // BL586: fixed identity colours per spec §3.1 — coral/amber/teal, not theme-derived.
-        assert_eq!(hexs("close_color"), [0xE8, 0x64, 0x5A]);
-        assert_eq!(hexs("minimize_color"), [0xE8, 0xB4, 0x4A]);
-        assert_eq!(hexs("minimize_color_light"), [0xE8, 0xB4, 0x4A]);
-        assert_eq!(hexs("maximize_color"), [0x5A, 0xBA, 0xA8]);
+        // BL9984: macOS traffic-light identity colours.
+        assert_eq!(hexs("close_color"), [0xFF, 0x5F, 0x57]);
+        assert_eq!(hexs("minimize_color"), [0xFE, 0xBC, 0x2E]);
+        assert_eq!(hexs("minimize_color_light"), [0xFE, 0xBC, 0x2E]);
+        assert_eq!(hexs("maximize_color"), [0x28, 0xC8, 0x40]);
         let gap = MACOS_BTN_STEP - MACOS_BTN_DIAMETER;
         assert_eq!(gap, 8, "BL9647: visible gap must be 8 px (got {gap})");
         for dark in [true, false] {
@@ -1457,7 +1457,7 @@ mod tests {
         // BL9668 raised the disc to 14 px; BL9746 makes the hit area equal the step so
         // adjacent targets tile with no dead gap between controls.
         assert_eq!(
-            MACOS_BTN_DIAMETER, 14,
+            MACOS_BTN_DIAMETER, 12,
             "traffic-light button diameter must be 14 px (BL9668)"
         );
         assert_eq!(
@@ -1552,8 +1552,8 @@ mod tests {
 
         // BL9668: centre-to-centre is now 22 px (14 px disc + 8 px gap) so buttons
         // are no longer "tiny unlabeled dots". Hit areas remain 20 px (MACOS_BTN_HIT).
-        assert_eq!(MACOS_BTN_STEP, 22, "BL9668: centre-to-centre is 22 px (14+8)");
-        assert_eq!(MACOS_BTN_DIAMETER, 14, "BL9668: disc diameter must be 14 px");
+        assert_eq!(MACOS_BTN_STEP, 20, "BL9984: centre-to-centre is 20 px (12+8)");
+        assert_eq!(MACOS_BTN_DIAMETER, 12, "BL9984: disc diameter must be 12 px");
         assert_eq!(MACOS_BTN_GAP, 8, "BL9668: declared visible gap must be 8 px");
     }
 

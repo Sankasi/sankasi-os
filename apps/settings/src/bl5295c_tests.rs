@@ -186,12 +186,18 @@ fn bl5297_network_groups_do_not_intersect() {
 /// BL5301: the Delay and Rate readouts share one right-aligned column inside the card, and Remove sits beside Add Source.
 #[test]
 fn bl5301_keyboard_readouts_share_a_right_aligned_column() {
+    // BL9899: the capture's first card replaced the numeric readouts with the end
+    // labels (Off/Slow/Fast, Long/Short); the source list's Add/Remove live in the
+    // Input Sources sheet. Both are checked here at every size.
     let (_, kb) = panes()[5];
     for (w, h, s) in SIZES {
         let boxes = boxes_of(kb, w, h, s, true);
-        let ms = boxes.iter().find(|b| b.0.ends_with(" ms")).expect("delay readout");
-        let rate = boxes.iter().find(|b| b.0.ends_with("chars/s")).expect("rate readout");
-        assert!(((ms.1 + ms.3) - (rate.1 + rate.3)).abs() <= 1, "{w}: both readouts end on the same x ({} vs {})", ms.1 + ms.3, rate.1 + rate.3);
+        for label in ["Key repeat rate", "Delay until repeat", "Off", "Slow", "Fast", "Long", "Short"] {
+            assert!(boxes.iter().any(|b| b.0 == label), "{w}: the first card carries {label:?}");
+        }
+        crate::panels::keyboard::set_sheet(2);
+        let boxes = boxes_of(kb, w, h, s, true);
+        crate::panels::keyboard::set_sheet(0);
         let add = boxes.iter().find(|b| b.0 == "Add Source").expect("Add Source");
         let rem = boxes.iter().find(|b| b.0 == "Remove").expect("Remove");
         assert!(rem.1 > add.1 && rem.1 - (add.1 + add.3) < 60, "{w}: Remove is next to Add Source ({} after {})", rem.1, add.1 + add.3);

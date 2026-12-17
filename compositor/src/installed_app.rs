@@ -205,10 +205,12 @@ fn build_index(dirs: &[PathBuf]) -> HashMap<String, (PathBuf, serde_json::Value)
     map
 }
 
-type CacheEntry = (Vec<(PathBuf, Stamp, usize)>, HashMap<String, (PathBuf, serde_json::Value)>);
+type Index = HashMap<String, (PathBuf, serde_json::Value)>;
+type CacheEntry = (Vec<(PathBuf, Stamp, usize)>, std::sync::Arc<Index>);
 static CACHE: Mutex<Option<CacheEntry>> = Mutex::new(None);
 
-fn index_for(override_dirs: &[PathBuf]) -> HashMap<String, (PathBuf, serde_json::Value)> {
+/// BL9951: every caller shares the one index (each look-up copied it, with every app's manifest, several times a second while idle).
+fn index_for(override_dirs: &[PathBuf]) -> std::sync::Arc<Index> {
     let dirs = search_dirs(override_dirs);
     let stamps = dir_stamps(&dirs);
     if let Ok(mut guard) = CACHE.lock() {
@@ -217,13 +219,13 @@ fn index_for(override_dirs: &[PathBuf]) -> HashMap<String, (PathBuf, serde_json:
                 return map.clone();
             }
         }
-        let map = build_index(&dirs);
+        let map = std::sync::Arc::new(build_index(&dirs));
         if override_dirs.is_empty() {
             *guard = Some((stamps, map.clone()));
         }
         map
     } else {
-        build_index(&dirs)
+        std::sync::Arc::new(build_index(&dirs))
     }
 }
 
@@ -246,7 +248,7 @@ pub fn known_in(app_id: &str, _uid: u32, packages: &Path) -> Known {
             })
             .unwrap_or(false);
     let index = if has_desktop {
-        build_index(&[packages.to_path_buf()])
+        std::sync::Arc::new(build_index(&[packages.to_path_buf()]))
     } else {
         index_for(&[])
     };
@@ -301,21 +303,21 @@ fn app_id_by_name_in(name: &str, _uid: u32, _packages: &std::path::Path) -> Opti
     let index = if override_dirs.is_empty() {
         index_for(&[])
     } else {
-        build_index(&override_dirs)
+        std::sync::Arc::new(build_index(&override_dirs))
     };
     let normalized = name.trim().to_lowercase();
     if normalized.is_empty() {
         return None;
     }
     // Exact match on Name first.
-    for (stem, (_path, manifest)) in &index {
+    for (stem, (_path, manifest)) in index.iter() {
         if manifest["name"].as_str().map(|n| n.to_lowercase()) == Some(normalized.clone()) {
             return Some(stem.clone());
         }
     }
     // Word-boundary substring fallback (same logic as the old implementation).
     let mut best: Option<(usize, String)> = None;
-    for (stem, (_path, manifest)) in &index {
+    for (stem, (_path, manifest)) in index.iter() {
         if let Some(app_name) = manifest["name"].as_str() {
             let app_name_lower = app_name.to_lowercase();
             if contains_word_boundary(&normalized, &app_name_lower) {
@@ -378,6 +380,12 @@ pub fn all_apps() -> Vec<(String, String, String, String)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bl9951_look_ups_share_one_index() {
+        // (another test may add an app between the two)
+        assert!((0..5).any(|_| std::sync::Arc::ptr_eq(&index_for(&[]), &index_for(&[]))));
+    }
 
     /// Helper: write a `.desktop` file into `dir` with the given stem and fields.
     fn write_desktop(dir: &Path, stem: &str, fields: &[(&str, &str)]) {

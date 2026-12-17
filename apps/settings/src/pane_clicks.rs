@@ -561,37 +561,63 @@ fn resolution_stepping_and_mode_parsing() {
 
 #[test]
 fn appearance_controls_write_desktop_json() {
+    // BL9881 (owner/settings-mac-appearance-pane): the pane follows the macOS structure — mode
+    // thumbnails, Liquid Glass, Theme (colour circles, popups, icon style), Windows, text size, fonts.
     let mut s = open("Appearance");
     let before = crate::desktop_config::load();
-    assert!(click(&mut s, &Act::ThemeCycle));
-    assert_ne!(crate::desktop_config::load().theme_mode, before.theme_mode);
+    // the mode thumbnails set the mode directly (no Palette cycle row any more)
+    let target = if before.theme_mode == "light" { "dark" } else { "light" };
+    assert!(click(&mut s, &Act::ThemeSet(target)));
+    assert_eq!(crate::desktop_config::load().theme_mode, target);
     redraw(&s);
-    // an accent swatch other than the current one
-    let swatch = hits::all().into_iter().find_map(|h| match h.act {
-        Act::Accent(hex) if hex != before.accent_colour => Some(hex),
+    // an accent swatch other than the current one, and the one under the pointer at its centre (BL9881: the
+    // circles are adjacent, and the hit test lets the nearest drawn control win over a neighbour's padding)
+    let hits = hits::all();
+    let swatch = hits.iter().find_map(|h| match &h.act {
+        Act::Accent(hex) if hex != &before.accent_colour => Some(hex.clone()),
         _ => None,
     }).expect("accent swatches");
+    let h = hits.iter().find(|h| matches!(h.act, Act::Accent(ref x) if *x == swatch)).expect("the swatch's target");
+    let under = hits::at(h.x + h.w / 2, h.y + h.h / 2).expect("the swatch's centre is a target");
+    assert!(matches!(under, Act::Accent(ref x) if *x == swatch), "the swatch's centre hits {under:?}, not Accent({swatch})");
     assert!(click(&mut s, &Act::Accent(swatch.clone())));
     assert_eq!(crate::desktop_config::load().accent_colour, swatch);
+    // the Multicolor wheel is the first circle in the row
+    redraw(&s);
+    assert!(click(&mut s, &Act::AccentMulticolor));
+    assert!(crate::desktop_config::load().accent_multicolor);
+    // the Liquid Glass slider writes the percentage at the click position
+    redraw(&s);
+    let slider = hits::all().into_iter().find(|h| matches!(h.act, Act::LiquidGlassSlider { .. })).expect("the glass slider");
+    s.handle_click(slider.x + slider.w / 2, slider.y + slider.h / 2);
+    assert_eq!(crate::desktop_config::load().liquid_glass, 50, "the middle of the track is 50%");
+    // the Text highlight popup opens, offers the colours and a pick persists one
+    redraw(&s);
+    assert!(click(&mut s, &Act::TextHighlightPopup));
+    redraw(&s);
+    let pick = hits::all().into_iter().find(|h| matches!(h.act, Act::TextHighlightPick(ref s) if s == "blue"));
+    assert!(pick.is_some(), "the open popup lists the colours: {:?}", hits::all().iter().map(|h| format!("{:?}", h.act)).collect::<Vec<_>>());
+    assert!(click(&mut s, &Act::TextHighlightPick("blue".to_string())));
+    assert_eq!(crate::desktop_config::load().text_highlight_color, "blue");
+    // the icon & widget style tiles
+    redraw(&s);
+    assert!(click(&mut s, &Act::IconStyle("dark".to_string())));
+    assert_eq!(crate::desktop_config::load().icon_widget_style, "dark");
+    // the Folder colour popup and the Windows sidebar icon size popup
+    redraw(&s);
+    assert!(click(&mut s, &Act::FolderColorPopup));
+    redraw(&s);
+    assert!(click(&mut s, &Act::FolderColorPick("green".to_string())));
+    assert_eq!(crate::desktop_config::load().folder_color, "green");
+    redraw(&s);
+    assert!(click(&mut s, &Act::SidebarIconSizePopup));
+    redraw(&s);
+    assert!(click(&mut s, &Act::SidebarIconSizePick("large".to_string())));
+    assert_eq!(crate::desktop_config::load().sidebar_icon_size, "large");
+    // text size and the font rows stay
     redraw(&s);
     assert!(click(&mut s, &Act::FontSizeCycle));
     assert_ne!(crate::desktop_config::load().font_size, before.font_size);
-    redraw(&s);
-    assert!(click(&mut s, &Act::HighContrast));
-    assert_eq!(crate::desktop_config::load().increased_contrast, !before.increased_contrast);
-    redraw(&s);
-    assert!(click(&mut s, &Act::ReduceTransparency));
-    assert_eq!(crate::desktop_config::load().reduce_transparency, !before.reduce_transparency);
-    redraw(&s);
-    assert!(click(&mut s, &Act::LargeText));
-    assert_eq!(crate::desktop_config::load().large_text, !before.large_text);
-    redraw(&s);
-    assert!(click(&mut s, &Act::CursorSize));
-    assert_ne!(crate::desktop_config::load().cursor_size, before.cursor_size);
-    redraw(&s);
-    assert!(click(&mut s, &Act::ScreenReader));
-    assert_eq!(crate::desktop_config::load().screen_reader, !before.screen_reader);
-    // font rows: registered; they step through the installed families when fc-list reports any
     redraw(&s);
     assert!(hits::centre_of(&Act::UiFontCycle).is_some() && hits::centre_of(&Act::MonoFontCycle).is_some());
     if !crate::desktop_config::installed_font_families(false).is_empty() {
@@ -602,9 +628,43 @@ fn appearance_controls_write_desktop_json() {
 }
 
 #[test]
+fn accessibility_pane_toggles_write_desktop_json() {
+    // BL9881 moved these toggles out of the Appearance pane's duplicate block.
+    let mut s = open("Accessibility");
+    let before = crate::desktop_config::load();
+    assert!(click(&mut s, &Act::HighContrast));
+    assert_eq!(crate::desktop_config::load().increased_contrast, !before.increased_contrast);
+    redraw(&s);
+    assert!(click(&mut s, &Act::ReduceTransparency));
+    assert_eq!(crate::desktop_config::load().reduce_transparency, !before.reduce_transparency);
+    redraw(&s);
+    assert!(click(&mut s, &Act::LargeText));
+    assert_eq!(crate::desktop_config::load().large_text, !before.large_text);
+    redraw(&s);
+    assert!(click(&mut s, &Act::ScreenReader));
+    assert_eq!(crate::desktop_config::load().screen_reader, !before.screen_reader);
+    redraw(&s);
+    assert!(click(&mut s, &Act::ReduceMotion));
+    assert_eq!(crate::desktop_config::load().reduce_motion, !before.reduce_motion);
+}
+
+#[test]
 fn keyboard_repeat_rows_set_the_rate_and_delay_from_their_sliders() {
     // BL3107: the cycle rows became a toggle and two sliders; a click on a slider's track sets the value at that position
     let mut s = open("Keyboard");
+    // BL9899: the two sliders are the capture's first card, on the Keyboard page (drawn with repeat on).
+    {
+        let mut cfg = crate::desktop_config::load();
+        cfg.keyboard_repeat_enabled = true;
+        crate::desktop_config::save(&cfg).unwrap();
+    }
+    redraw(&s);
+    // centre_of matches the act structurally (its track fields are the drawn track's), so the
+    // "is it on the page" check matches on the discriminant only.
+    assert!(
+        hits::all().into_iter().any(|h| matches!(h.act, Act::RepeatRateSlider { .. })),
+        "the rate slider is on the page"
+    );
     let before = crate::desktop_config::load();
     let slider_at = |s: &mut SettingsState, delay: bool, frac: f64| {
         let h = hits::all().into_iter().find(|h| if delay { matches!(h.act, Act::RepeatDelaySlider { .. }) } else { matches!(h.act, Act::RepeatRateSlider { .. }) }).expect("the slider is drawn (repeat is on)");
@@ -614,9 +674,14 @@ fn keyboard_repeat_rows_set_the_rate_and_delay_from_their_sliders() {
     let r = crate::desktop_config::load().keyboard_repeat_rate;
     assert!(r > before.keyboard_repeat_rate && (1..=40).contains(&r), "rate {r}");
     redraw(&s);
+    // BL9899: the capture's Delay slider runs Long → Short, so the left end of the track is the long end (1000 ms).
     slider_at(&mut s, true, 0.0);
     let d = crate::desktop_config::load().keyboard_repeat_delay;
-    assert!(d < before.keyboard_repeat_delay && (100..=1000).contains(&d) && d % 50 == 0, "delay {d}");
+    assert!(d == 1000 && d > before.keyboard_repeat_delay && (100..=1000).contains(&d) && d % 50 == 0, "delay {d}");
+    redraw(&s);
+    slider_at(&mut s, true, 1.0);
+    let d = crate::desktop_config::load().keyboard_repeat_delay;
+    assert!(d == 100 && d < before.keyboard_repeat_delay && (100..=1000).contains(&d) && d % 50 == 0, "delay {d}");
 }
 
 #[test]
@@ -820,6 +885,9 @@ fn buttons_use_the_md_radius() {
 #[test]
 fn record_mode_binds_a_pressed_combination_and_the_compositor_reads_it() {
     let mut s = open("Keyboard");
+    // BL9899: the shortcut table is the Keyboard Shortcuts sheet; the state opens it.
+    s.set_keyboard_sheet(1);
+    redraw(&s);
     assert!(click(&mut s, &Act::RecordShortcut("terminal".into())), "the Terminal row is a control");
     assert_eq!(hits::recording().as_deref(), Some("terminal"));
     redraw(&s);
@@ -846,6 +914,9 @@ fn record_mode_binds_a_pressed_combination_and_the_compositor_reads_it() {
 #[test]
 fn record_mode_refuses_clashes_and_bare_keys_names_the_reason_and_escape_cancels() {
     let mut s = open("Keyboard");
+    // BL9899: the shortcut table is the Keyboard Shortcuts sheet; the state opens it.
+    s.set_keyboard_sheet(1);
+    redraw(&s);
     assert!(click(&mut s, &Act::RecordShortcut("terminal".into())));
     // Super+L is the lock chord
     assert!(hits::record_key(38, false, false, false, true));
@@ -874,6 +945,8 @@ fn reset_all_shortcuts_restores_every_default() {
     crate::desktop_config::rebind_shortcut("files", 59, true, false, false, true).unwrap();
     crate::desktop_config::rebind_shortcut("lock", 60, true, false, false, true).unwrap();
     // BL9005 (BL5524): the Keyboard pane is longer than the 1600 px redraw frame (Delay and Rate are separate rows), so draw it tall
+    // BL9899: Reset All lives in the Keyboard Shortcuts sheet; the state opens it.
+    s.set_keyboard_sheet(1);
     {
         let theme = Theme::dark();
         let mut buf = Renderer::new(1280, 4000);
@@ -899,7 +972,8 @@ fn power_on_a_desktop_has_no_battery_lid_or_warning_rows() {
 
 #[test]
 fn appearance_reduce_motion_switch_writes_desktop_json() {
-    let mut s = open("Appearance");
+    // BL9881 (owner/settings-mac-appearance-pane): the motion switch lives in the Accessibility pane now.
+    let mut s = open("Accessibility");
     let before = crate::desktop_config::load();
     assert!(click(&mut s, &Act::ReduceMotion));
     assert_eq!(crate::desktop_config::load().reduce_motion, !before.reduce_motion);
@@ -1394,4 +1468,20 @@ fn bl3708_the_power_button_row_steps_the_action_and_writes_desktop_json() {
     }
     assert_eq!(crate::desktop_config::power_button_label("shutdown"), "Shut down");
     assert_eq!(crate::desktop_config::power_button_label("nonsense"), "Ask");
+}
+
+/// The pane called `label` drawn in glass mode (a key set, as the window draws it), drained of its card regions and returned.
+/// `open` draws through `draw_active_panel`, the path that drains; this checks what the pane left for the window.
+pub(crate) fn glass_regions(label: &str) -> Vec<(i32, i32, u32, u32, u32)> {
+    let mut state = SettingsState::new();
+    state.jump_to_panel(SettingsState::panel_from_env(Some(label)).unwrap_or_else(|| panic!("no pane {label}")));
+    sankasi_toolkit::window_focus::set_glass_key(Some([0u8, 0, 0]));
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(1280, 1600);
+    buf.clear([0, 0, 0]);
+    hits::clear();
+    state.draw_active_panel(&mut buf, &Theme::dark(), &mut font, 272, 16, 1280 - 240 - 64);
+    let regions = crate::panels::drain_card_regions();
+    sankasi_toolkit::window_focus::set_glass_key(None);
+    regions
 }

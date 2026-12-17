@@ -80,8 +80,8 @@ pub(crate) fn draw_open_calendar(pm: &mut Pixmap, text: &mut crate::text::TextRe
     // material.calendar_popover tokens uniformly — tint_alpha 0.28 uniform
     // and rim_light 0.10 uniform per §4.5 for luminous glass enclosure.
     let dark = theme.dark;
-    let tint = theme.token("surface_elevated").unwrap_or(theme.panel);
-    let alpha = crate::draw::material_value("calendar_popover", "tint_alpha", dark, 0.28);
+    let tint = if dark { theme.token("surface_elevated").unwrap_or(theme.panel) } else { [255, 255, 255] };
+    let alpha = if dark { crate::draw::material_value("calendar_popover", "tint_alpha", dark, 0.28) } else { 1.0 };
     // BL9342: e1 shadow under the capsule, before its glass
     draw_footer_e1_shadow(pm, dark, x, y, w, h, r, scale);
     fill_rounded_rect(pm, x, y, w, h, r, tint, alpha, scale);
@@ -548,6 +548,9 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
             // active-circle per owner preference instead of blue accent disc,
             // matching the liquid-glass active-state treatment used elsewhere.
             fill_circle(pixmap, cx + cell_w / 2.0, cy + row_h_cal / 2.0, 12.0, [255, 255, 255], 1.0, scale);
+            if !theme.dark {
+                ring_rounded_rect(pixmap, cx + cell_w / 2.0 - 12.0, cy + row_h_cal / 2.0 - 12.0, 24.0, 24.0, 12.0, 1.0, [80, 84, 96], 1.0, scale);
+            }
             // Dark text on white disc for contrast; use text_primary which is
             // dark in light theme and light in dark theme — but on white disc
             // we always need dark ink regardless of theme.
@@ -704,6 +707,20 @@ mod bl5319_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bl9993_light_calendar_action_is_opaque_and_today_has_contrast() {
+        let theme = sankasi_ui::theme::Theme::light();
+        let mut pm = Pixmap::new(240, 48).unwrap();
+        pm.fill(Color::from_rgba8(245, 245, 247, 255));
+        let mut text = crate::text::TextRenderer::new(13.0);
+        draw_open_calendar(&mut pm, &mut text, &theme, (8.0, 8.0, 224.0, 32.0), false, 1.0);
+        let white = (20..220).flat_map(|x| (10..18).map(move |y| (x, y))).any(|(x, y)| {
+            let p = pm.pixel(x, y).unwrap();
+            [p.red(), p.green(), p.blue()] == [255, 255, 255]
+        });
+        assert!(white, "BL9993: Light action card must be solid white");
+    }
 
     fn assert_copy(
         pm: &Pixmap,
@@ -934,6 +951,10 @@ mod bl3996_tests;
 #[cfg(test)]
 #[path = "bl4953_tests.rs"]
 mod bl4953_tests;
+
+#[cfg(test)]
+#[path = "bl9964_calendar_tests.rs"]
+mod bl9964_calendar_tests;
 
 #[cfg(test)]
 #[path = "bl9156_tests.rs"]

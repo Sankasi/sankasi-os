@@ -101,6 +101,8 @@ mod bar;
 // BL9872: dock-style hover magnification of the app icons and the layer-shell overlay it draws into.
 mod dock_magnify;
 mod dock_overlay;
+/// BL9890: the menu bar choices of Settings > Appearance the bar applies.
+mod menu_bar_prefs;
 mod network_tooltip;
 mod network_tooltip_surface;
 mod inspect_a11y;
@@ -311,6 +313,7 @@ fn main() -> Result<()> {
     info!("BL107: SNI watcher spawned");
 
     // BL9871: own com.canonical.AppMenu.Registrar so Chromium/Electron apps export their real menus to the bar.
+    state.app_menu_reg = crate::appmenu_registrar::AppMenuShared::of_session();
     crate::appmenu_registrar::spawn(state.app_menu_reg.clone());
     info!("BL9871: app menu registrar spawned");
 
@@ -529,6 +532,11 @@ fn main() -> Result<()> {
         let wanted = crate::state::load_clock_format();
         if wanted != state.clock_format {
             state.clock_format = wanted;
+            state.dirty = true;
+        }
+        // BL9890: Settings > Appearance > Menu bar writes desktop.json: the bar's background and the number of recent
+        // items follow it on the same tick as the clock format.
+        if state.apply_menu_bar_prefs() {
             state.dirty = true;
         }
         // BL2152: the calendar's week starts on the day Region & Language says
@@ -927,6 +935,10 @@ mod bl1813_tests;
 #[cfg(test)]
 mod bl2302_tests;
 pub mod appmenu_registrar;
+pub mod gtk_menus;
+pub mod tray_art;
+#[cfg(test)]
+mod bl9950_tests;
 
 #[cfg(test)]
 mod bl9871_tests;

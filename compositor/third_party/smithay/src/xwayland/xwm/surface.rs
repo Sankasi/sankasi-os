@@ -567,6 +567,26 @@ impl X11Surface {
         Ok(())
     }
 
+    /// Sankasi (BL9954): give this window the X server's input focus, the ICCCM way its input model asks for, for a compositor whose seat
+    /// focuses the window's `wl_surface` rather than the `X11Surface` (the `KeyboardTarget` below does it for those that do).
+    pub fn take_input_focus(&self) -> Result<(), ConnectionError> {
+        let (set_input_focus, send_take_focus) = match self.input_mode() {
+            InputMode::None => return Ok(()),
+            InputMode::Passive => (true, false),
+            InputMode::LocallyActive => (true, true),
+            InputMode::GloballyActive => (false, true),
+        };
+        let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
+        if set_input_focus {
+            conn.set_input_focus(InputFocus::NONE, self.window, x11rb::CURRENT_TIME)?;
+        }
+        if send_take_focus {
+            let event = ClientMessageEvent::new(32, self.window, self.atoms.WM_PROTOCOLS, [self.atoms.WM_TAKE_FOCUS, x11rb::CURRENT_TIME, 0, 0, 0]);
+            conn.send_event(false, self.window, EventMask::NO_EVENT, event)?;
+        }
+        conn.flush()
+    }
+
     /// Returns the reported window type of the underlying X11 window if set.
     ///
     /// Windows without a window type set should be considered to be of type `Normal` for

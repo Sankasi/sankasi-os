@@ -242,10 +242,11 @@ colour = "accent"
         PaneSet::parse(src).expect_err("declaration must be refused")
     }
 
+    /// BL9883: Wi-Fi is declared as its own pane with a vocabulary the deep links can read.
     #[test]
-    fn loads_23_valid_builtin_declarations() {
+    fn loads_37_valid_builtin_declarations() {
         let set = PaneSet::builtin();
-        assert_eq!(set.len(), 24); // BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus
+        assert_eq!(set.len(), 37); // BL9900: Trackpad; BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus, BL9896-BL9969 panes; BL9891: Spotlight; BL9883: Wi-Fi
         for d in set.panes() {
             assert!(panel_for(&d.id).is_some(), "declaration {} binds to no pane", d.id);
         }
@@ -303,10 +304,12 @@ colour = "accent"
     }
 
     #[test]
-    fn builtin_panes_keep_their_21_labels_and_icons() {
+    fn builtin_panes_keep_their_labels_and_icons() {
         let expected = [
             ("display", "Display", "desktop"),
             ("network", "Network", "wifi"),
+            // BL9883: Wi-Fi with its own pane.
+            ("wifi", "Wi-Fi", "wifi"),
             ("bluetooth", "Bluetooth", "bluetooth"),
             ("sound", "Sound", "volume-high"),
             ("power", "Power", "battery-full"),
@@ -315,9 +318,20 @@ colour = "accent"
             ("keyboard", "Keyboard", "keyboard"),
             ("appearance", "Appearance", "palette"),
             ("mouse-touchpad", "Mouse & Touchpad", "mouse"),
+            ("mouse", "Mouse", "mouse"),
+            ("trackpad", "Trackpad", "mouse"),
             ("date-time", "Date & Time", "clock"),
             ("notifications", "Notifications", "bell"),
             ("privacy-security", "Privacy & Security", "shield"),
+            ("sankasi-assistant", "Sankasi Assistant", "key"),
+            ("screen-time", "Screen Time", "clock"),
+            ("airdrop-handoff", "AirDrop & Handoff", "share"),
+            ("autofill-passwords", "Autofill & Passwords", "key"),
+            ("sharing", "Sharing", "share"),
+            ("backups", "Backups", "key"),
+            ("startup-disk", "Startup Disk", "settings"),
+            ("transfer-reset", "Transfer & Reset", "settings"),
+            ("lock-screen", "Lock Screen", "lock"),
             ("default-apps", "Default Apps", "settings"),
             ("apps", "Apps", "shopping-bag"),
             ("startup", "Startup", "play"),
@@ -327,10 +341,9 @@ colour = "accent"
             ("accessibility", "Accessibility", "accessibility"),
             ("about", "About", "info"),
             ("updates", "Updates", "refresh"),
-            // BL3526
             ("biometrics", "Biometrics", "fingerprint"),
-            // BL2780 (it has no section in sidebar-order.toml yet, so the host puts it in the catch-all)
             ("focus", "Focus", "moon"),
+            ("spotlight", "Spotlight", "search"),
         ];
         let set = PaneSet::builtin();
         assert_eq!(set.len(), expected.len());

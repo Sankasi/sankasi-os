@@ -5,9 +5,13 @@ use crate::panels::Panel;
 
 /// Every built-in pane implementation, and the identity it is bound to. This binds a declaration to the code that
 /// renders it; everything else about the pane (symbol, vocabulary, roam, colour) comes from the declaration.
-pub const BUILTIN_BINDINGS: [(&str, Panel); 24] = [
+// BL9900: the Trackpad pane joined the built-in bindings as its own destination, split out of the combined Mouse & Touchpad row.
+// BL9883: the Wi-Fi pane joined as its own destination.
+pub const BUILTIN_BINDINGS: [(&str, Panel); 37] = [
     ("display", Panel::Display),
     ("network", Panel::Network),
+    // BL9883: Wi-Fi with its own pane.
+    ("wifi", Panel::Wifi),
     ("bluetooth", Panel::Bluetooth),
     ("sound", Panel::Sound),
     ("power", Panel::Power),
@@ -16,6 +20,8 @@ pub const BUILTIN_BINDINGS: [(&str, Panel); 24] = [
     ("keyboard", Panel::Keyboard),
     ("appearance", Panel::Appearance),
     ("mouse-touchpad", Panel::MouseTouchpad),
+    ("mouse", Panel::Mouse),
+    ("trackpad", Panel::Trackpad),
     ("date-time", Panel::DateTime),
     ("notifications", Panel::Notifications),
     ("privacy-security", Panel::PrivacySecurity),
@@ -31,6 +37,17 @@ pub const BUILTIN_BINDINGS: [(&str, Panel); 24] = [
     ("biometrics", Panel::Biometrics),
     // BL2780: Focus mode allowed-apps editor pane.
     ("focus", Panel::Focus),
+    ("sankasi-assistant", Panel::SankasiAssistant),
+    ("screen-time", Panel::ScreenTime),
+    ("airdrop-handoff", Panel::AirDropHandoff),
+    ("autofill-passwords", Panel::AutofillPasswords),
+    ("sharing", Panel::Sharing),
+    ("backups", Panel::Backups),
+    ("startup-disk", Panel::StartupDisk),
+    ("transfer-reset", Panel::TransferReset),
+    ("lock-screen", Panel::LockScreen),
+    // BL9891: the Spotlight page (owner/settings-mac-spotlight).
+    ("spotlight", Panel::Spotlight),
 ];
 
 /// The built-in pane implementation bound to `id`, if any.

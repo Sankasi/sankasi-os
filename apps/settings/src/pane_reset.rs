@@ -52,6 +52,13 @@ pub fn settings_of(pane_label: &str) -> Vec<Setting> {
             cfg_setting!("Double-click delay", "double_click_delay_ms", double_click_delay_ms),
             cfg_setting!("Touchpad sensitivity", "touchpad_sensitivity", touchpad_sensitivity),
         ],
+        // BL9900: the Trackpad page beside it; Touchpad sensitivity stays with Mouse & Touchpad, which writes the same key.
+        "Trackpad" => vec![
+            cfg_setting!("Click pressure", "trackpad_click_force", trackpad_click_force),
+            cfg_setting!("Force Click and haptic feedback", "trackpad_force_click_feedback", trackpad_force_click_feedback),
+            cfg_setting!("Look up & data detectors", "trackpad_lookup_mode", trackpad_lookup_mode),
+            cfg_setting!("Secondary click", "trackpad_secondary_click", trackpad_secondary_click),
+        ],
         "Keyboard" => vec![
             cfg_setting!("Key repeat", "keyboard_repeat_enabled", keyboard_repeat_enabled),
             cfg_setting!("Repeat delay", "keyboard_repeat_delay", keyboard_repeat_delay),

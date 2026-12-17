@@ -445,9 +445,15 @@ pub struct DesktopConfig {
     /// No frosted glass (blur) behind translucent panels and overlays. Default false.
     #[serde(default)]
     pub reduce_transparency: bool,
-    /// BL5147: window glass mode — "clear" (default), "frosted" or "solid". Applied live to window bodies and chrome.
+    /// BL5147: window glass mode — "clear", "frosted" or "solid" (default since BL9955: solid, the theme material).
+    /// Applied live to window bodies and chrome.
     #[serde(default = "default_window_glass_mode")]
     pub window_glass_mode: String,
+    /// BL9890: how the menu bar (top bar) is shown: "off" (default, always visible), "always" (hidden until the pointer reaches
+    /// the top of its output) or "fullscreen" (hidden while a window is fullscreen, shown again when the pointer reaches the top).
+    /// Written by Settings > Appearance > Menu bar.
+    #[serde(default)]
+    pub menu_bar_auto_hide: String,
     /// Diagnostic raw capture for platform services and installed grim (BL1337).
     /// Default false. Ordinary apps always require the portal consent prompt.
     #[serde(default)]
@@ -684,6 +690,10 @@ pub struct DesktopConfig {
     /// 5-minute background suspension.
     #[serde(default)]
     pub background_whitelist: Vec<String>,
+    /// BL9888: Settings > Desktop & Dock — the dock's own choices (owner reference: the macOS Desktop & Dock page).
+    /// The top bar reads `dock.show_indicators`.
+    #[serde(default)]
+    pub dock: DockConfig,
 }
 
 /// Night light schedule modes.
@@ -1096,9 +1106,10 @@ fn default_true() -> bool {
     true
 }
 
-/// BL5147: default window glass mode is "clear" (light blur, thin tint, wallpaper visible).
+/// BL9955 (design review 15 Dec): the default is "solid" — the theme material (Light = light neutral, Dark =
+/// dark neutral, no wallpaper hue in bodies). BL5147's "clear" and BL9714's "frosted" remain available.
 fn default_window_glass_mode() -> String {
-    "clear".to_string()
+    "solid".to_string()
 }
 
 /// BL3: default idle lock timeout is 5 minutes (300 seconds). Zero = Never.
@@ -1150,6 +1161,11 @@ fn default_night_light_strength() -> f32 {
     1.0
 }
 
+/// BL9890: the menu bar is visible unless the person asked for it to hide.
+fn default_menu_bar_auto_hide() -> String {
+    "off".to_string()
+}
+
 fn default_fit_mode() -> String {
     "fill".to_string()
 }
@@ -1162,6 +1178,85 @@ fn default_keyboard_repeat_rate() -> u32 {
 /// BL78: default keyboard repeat delay is 200 ms (Linux standard).
 fn default_keyboard_repeat_delay() -> u32 {
     200
+}
+
+/// BL9888: the dock's choices in desktop.json under "dock" (Settings > Desktop & Dock). Mirrored by
+/// apps/settings/src/desktop_config.rs::DockConfig; the two must stay in sync.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DockConfig {
+    /// Dock icon size: 0 (smallest) to 4 (largest), default 2. Settings > Desktop & Dock > Size.
+    #[serde(default = "default_dock_size")]
+    pub size: u32,
+    /// Dock magnification: 0 = Off, 1 to 4 increasing; default 0 (Off).
+    #[serde(default)]
+    pub magnification: u32,
+    /// Dock position on screen: "left", "bottom" (default) or "right".
+    #[serde(default = "default_dock_position")]
+    pub position: String,
+    /// Minimized window animation: "genie" (default), "scale" or "none".
+    #[serde(default = "default_dock_genie")]
+    pub minimized_animation: String,
+    /// Window title bar double-click action: "zoom" (default), "minimize" or "show_desktop".
+    #[serde(default = "default_dock_zoom")]
+    pub titlebar_double_click: String,
+    /// Minimize windows into the application's dock icon.
+    #[serde(default)]
+    pub minimize_into_app_icon: bool,
+    /// Automatically hide and show the dock.
+    #[serde(default)]
+    pub auto_hide: bool,
+    /// Animate opening applications.
+    #[serde(default = "default_true")]
+    pub animate_opening: bool,
+    /// Show indicators for open applications (the top bar's running dots).
+    #[serde(default = "default_true")]
+    pub show_indicators: bool,
+    /// Show suggested and recent apps in the dock.
+    #[serde(default = "default_true")]
+    pub show_suggested: bool,
+    /// Desktop & Stage Manager: show desktop items On Desktop.
+    #[serde(default = "default_true")]
+    pub show_items_on_desktop: bool,
+    /// Desktop & Stage Manager: show desktop items In Stage Manager.
+    #[serde(default = "default_true")]
+    pub show_items_in_stage_manager: bool,
+    /// Click wallpaper to show desktop: "always" (default) or "stage_manager_only".
+    #[serde(default = "default_dock_always")]
+    pub click_wallpaper: String,
+    /// Stage Manager (the supported Sankasi window-grouping equivalent): recent windows arranged into a single strip.
+    #[serde(default)]
+    pub stage_manager: bool,
+    /// Show recent apps in Stage Manager.
+    #[serde(default = "default_true")]
+    pub show_recent_apps_stage_manager: bool,
+}
+
+fn default_dock_size() -> u32 { 2 }
+fn default_dock_position() -> String { "bottom".to_string() }
+fn default_dock_genie() -> String { "genie".to_string() }
+fn default_dock_zoom() -> String { "zoom".to_string() }
+fn default_dock_always() -> String { "always".to_string() }
+
+impl Default for DockConfig {
+    fn default() -> Self {
+        Self {
+            size: default_dock_size(),
+            magnification: 0,
+            position: default_dock_position(),
+            minimized_animation: default_dock_genie(),
+            titlebar_double_click: default_dock_zoom(),
+            minimize_into_app_icon: false,
+            auto_hide: false,
+            animate_opening: default_true(),
+            show_indicators: default_true(),
+            show_suggested: default_true(),
+            show_items_on_desktop: default_true(),
+            show_items_in_stage_manager: default_true(),
+            click_wallpaper: default_dock_always(),
+            stage_manager: false,
+            show_recent_apps_stage_manager: default_true(),
+        }
+    }
 }
 
 impl Default for DesktopConfig {
@@ -1177,6 +1272,7 @@ impl Default for DesktopConfig {
             trackpad_gestures: TrackpadGestures::default(),
             reduce_transparency: false,
             window_glass_mode: default_window_glass_mode(),
+            menu_bar_auto_hide: default_menu_bar_auto_hide(),
             allow_user_screencopy: false,
             increased_contrast: false,
             night_light: false,
@@ -1248,6 +1344,8 @@ wallpaper_per_output: std::collections::HashMap::new(),
             window_opacity_per_app: std::collections::HashMap::new(),
             // BL2846: apps whitelisted from background suspension (Settings > Battery).
             background_whitelist: Vec::new(),
+            // BL9888: the dock's choices (Settings > Desktop & Dock).
+            dock: DockConfig::default(),
         }
     }
 }

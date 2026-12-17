@@ -131,6 +131,9 @@ mod bl5290_loop48_tests;
 #[cfg(test)]
 mod bl5290_loop64_tests;
 #[cfg(test)]
+#[path = "bl5290_loop77_tests.rs"]
+mod bl5290_loop77_tests;
+#[cfg(test)]
 mod bl2161_tests;
 mod layout;
 mod ops;
@@ -503,6 +506,7 @@ use sankasi_appui::contextual_help::{ContextualHelpPane, HelpSection};
 use crate::model::FileModel;
 use crate::sidebar::Sidebar;
 use crate::toolbar::Toolbar;
+use sankasi_toolkit::titlebar_toolbar as titlebar;
 use crate::view::ContentView;
 
 /// The start path (BL2709): a folder given on the command line opens that folder; otherwise Files opens the Home folder
@@ -1380,14 +1384,15 @@ fn main() {
                             needs_redraw = true;
                         }
                     }
-                    // Unified title row: a press on an empty part of it (not on a toolbar control, not on the compositor's
-                    // buttons) moves the window; a double press toggles maximise.
-                    if *pressed && *button == 0x110 && layout::unified() && pointer.1 < 28 && model.active_dialog.is_none()
-                        && controls::at(pointer.0, pointer.1).is_none()
+                    // BL9958 unified title row: the toolkit's title bar + toolbar component answers a press in the row:
+                    // on the compositor's buttons it is not ours; on a control of the row (not registered while a dialog
+                    // is up, so its buttons are not under it) the control's own press path runs below; an empty part of
+                    // the row arms a window move, and a second press within 500 ms toggles maximise.
+                    if *pressed && *button == 0x110 && layout::unified() && pointer.1 < window.titlebar_buttons().row_height as i32
+                        && model.active_dialog.is_none()
                     {
-                        let b = window.titlebar_buttons();
-                        let ww = renderer.size().0;
-                        if !sankasi_toolkit::titlebar::on_buttons(b, ww, pointer.0, pointer.1) {
+                        let control = controls::at(pointer.0, pointer.1).is_some();
+                        if title_row_hit(pointer.0, pointer.1) == RowHit::Move && !control {
                             let now = std::time::Instant::now();
                             let double = title_click.map(|t| now.duration_since(t).as_millis() < 500).unwrap_or(false);
                             title_click = if double { None } else { Some(now) };
@@ -1888,6 +1893,76 @@ fn sync_model_selection(model: &mut FileModel, content: &ContentView) {
             }
         }
     }
+}
+
+/// BL9958 (owner/unified-titlebar-toolbar): what a press in the window's one title row does, as the toolkit's
+/// `titlebar_toolbar` component answers it for Files: the compositor's buttons, one of the row's controls, a window move,
+/// or a miss outside the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowHit {
+    Buttons,
+    Item,
+    Move,
+    Outside,
+}
+
+thread_local! {
+    /// BL9958: the row laid out by the last frame (the controls Files registered in it, placed by the component).
+    static TITLE_ROW: std::cell::RefCell<Option<titlebar::Row>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9958: the row of `items` (each control's x and width, as registered in the row's content) placed by the component in a
+/// row `width` px wide, kept for the presses of this frame. Items that do not fit are dropped by the component, so a press
+/// never reaches a control that is not drawn.
+fn layout_title_row(items: &[(i32, i32)], width: u32) {
+    let (buttons, _) = layout::title_buttons();
+    let specs: Vec<titlebar::Spec> = items
+        .iter()
+        .map(|(x, w)| titlebar::Spec { id: *x as u32, kind: titlebar::Kind::Control, width: *w as u32 })
+        .collect();
+    let row = titlebar::layout(buttons, width, &specs);
+    TITLE_ROW.with(|r| *r.borrow_mut() = Some(row));
+}
+
+/// BL9958: what a press at (x, y) of the window does in the title row: the component's answer against the row of the last
+/// drawn frame (or of `items` laid out now, for the tests).
+pub fn title_row_press(x: i32, y: i32, items: Option<&[(i32, i32)]>) -> RowHit {
+    let (buttons, width) = layout::title_buttons();
+    let row = match items {
+        Some(items) => {
+            let specs: Vec<titlebar::Spec> = items
+                .iter()
+                .map(|(x, w)| titlebar::Spec { id: *x as u32, kind: titlebar::Kind::Control, width: *w as u32 })
+                .collect();
+            titlebar::layout(buttons, width, &specs)
+        }
+        None => match TITLE_ROW.with(|r| r.borrow().clone()) {
+            Some(row) => row,
+            // No row laid out yet (before the first frame): only the compositor's buttons answer.
+            None => {
+                if sankasi_toolkit::titlebar::on_buttons(buttons, width, x, y) {
+                    return RowHit::Buttons;
+                }
+                return RowHit::Outside;
+            }
+        },
+    };
+    match titlebar::press(&row, buttons, width, x, y) {
+        titlebar::Press::Buttons => RowHit::Buttons,
+        titlebar::Press::Item(_) => RowHit::Item,
+        titlebar::Press::Move => RowHit::Move,
+        titlebar::Press::Outside => RowHit::Outside,
+    }
+}
+
+/// BL9958: what a press at (x, y) of the window does in the title row (the row of the last drawn frame).
+pub fn title_row_hit(x: i32, y: i32) -> RowHit {
+    title_row_press(x, y, None)
+}
+
+/// BL9958: whether the title row may take a window move at (x, y): an empty part of it, never the traffic lights or a control.
+pub fn title_row_draggable(x: i32, y: i32) -> bool {
+    title_row_hit(x, y) == RowHit::Move
 }
 
 /// Whether the pointer has moved far enough from an armed title-row press (more than 4 px) to start a window move. A press
@@ -3169,6 +3244,23 @@ fn draw_frame(
     // shows saturated frost consistent with depth-text-glass §4.5 sidebar material.
     let sidebar_bg = theme.token("sidebar").unwrap_or(theme.side);
     let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    // BL5290 (loop #77, defect/10-files: "The dark, muddy content surface and rectangular sidebar prevent a cohesive
+    // glass window"): on the glass pass the sidebar rail and the status strip take the SAME veil as the list card
+    // (view::window_glass_veil - the list card's dark tint at its own alpha), blended over their rects, so sidebar,
+    // list background and status area read as ONE saturated glass surface. The light theme and the high-contrast
+    // mode keep their existing surfaces.
+    if glass && !theme.hc {
+        if let Some((tint, a)) = crate::view::window_glass_veil(theme) {
+            let rail_h = h.saturating_sub(sidebar_top).saturating_sub(statusbar_h);
+            if rail_h > 0 {
+                sankasi_toolkit::glass::blend_rounded(buf, 0, sidebar_top as i32, sidebar_w, rail_h, 12, tint, a);
+            }
+            if w > 0 && statusbar_h > 0 {
+                let strip_y = h.saturating_sub(statusbar_h);
+                sankasi_toolkit::glass::blend_rounded(buf, 0, strip_y as i32, w, statusbar_h, 12, tint, a);
+            }
+        }
+    }
     if !glass && !theme.hc {
         let sidebar_tint: [u8; 3] = if theme.dark { [45, 48, 58] } else { [215, 218, 225] };
         let sidebar_alpha: f32 = if theme.dark { 0.40 } else { 0.403 };
@@ -3283,6 +3375,7 @@ fn draw_frame(
         // refresh is in progress (within 2 s of refresh_start).
         model.refresh_start.map_or(false, |t| t.elapsed().as_secs() < 2),
     );
+    layout_title_row(&layout::title_controls(), w);
 
     // BL4249: inline recovery pill below the toolbar and the strips: 32 px, sm radius, accent fill at 12 % alpha, trailing dismiss x. Dismissal fades it out over
     // 140 ms while the reserved height shrinks in lockstep, so the content below slides up with it (its top edge moves, the scroll offset and selection do not).
@@ -3675,6 +3768,112 @@ pub(crate) fn draw_hc_borders(buf: &mut Renderer, theme: &Theme) {
         buf.fill_rect(x, y + hit.h - 2, w, 2, ink);
         buf.fill_rect(x, y, 2, h, ink);
         buf.fill_rect(x + hit.w - 2, y, 2, h, ink);
+    }
+}
+
+#[cfg(test)]
+mod bl9958_tests {
+    //! BL9958 (owner/unified-titlebar-toolbar): Files' one title row. The traffic lights are inset, the toolbar's controls
+    //! sit in the same row clear of them, a press on an empty part of the row moves the window and a double press toggles
+    //! maximise: the toolkit's `titlebar_toolbar` component answers all of it.
+
+    use super::*;
+    use crate::layout;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_toolkit::titlebar::{Buttons, Side};
+    use sankasi_toolkit::titlebar_toolbar::{self as titlebar, ITEM_GAP};
+    use sankasi_ui::theme::Theme;
+
+    /// Draw a frame at `win_w`, with the compositor's buttons `inset` px wide on the left, and return the row's content.
+    fn drawn_row(win_w: u32, inset: u32) -> (i32, i32, u32, u32) {
+        layout::set_unified(true);
+        layout::set_titlebar_buttons(Buttons { side: Side::Left, inset, row_height: layout::TITLE_H as u32 });
+        layout::set_window_w(win_w);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        let mut buf = Renderer::new(win_w, 700);
+        let (model, sidebar, toolbar, content) = (FileModel::new(), Sidebar::new(), Toolbar::new(), ContentView::new());
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &model, &sidebar, &toolbar, &content);
+        layout::title_content()
+    }
+
+    fn reset() {
+        layout::set_unified(false);
+        layout::set_window_w(0);
+        controls::clear();
+    }
+
+    #[test]
+    fn bl9958_files_has_one_top_row_with_the_toolbar_clear_of_the_traffic_lights() {
+        let content = drawn_row(1440, 72);
+        let hits = controls::all();
+        let row: Vec<_> = hits.iter().filter(|h| h.y < layout::TITLE_H).collect();
+        assert!(!row.is_empty(), "the toolbar is in the title row");
+        for h in &row {
+            assert!(h.x >= content.0, "{:?} at x={} is under the traffic lights (content starts at {})", h.act, h.x, content.0);
+        }
+        // Nothing above the toolbar: no separate title band the app draws.
+        assert!(row.iter().all(|h| h.y >= 0), "one row only");
+        reset();
+    }
+
+    #[test]
+    fn bl9958_a_press_on_a_control_is_the_controls_and_on_the_empty_row_moves_the_window() {
+        let (cx, _, cw, _) = drawn_row(1440, 72);
+        let all = controls::all();
+        // In this frame a test window at the start of the history has no Back; Up is always there.
+        let up = all.iter().find(|h| matches!(h.act, controls::Act::Up)).expect("Up is registered");
+        let mid = (up.x + up.w / 2, up.y + up.h / 2);
+        let items = layout::title_controls();
+        assert!(items.contains(&(up.x, up.w)), "Up at ({}, {}) is a control of the row: {:?}", up.x, up.w, items);
+        assert_eq!(title_row_hit(mid.0, mid.1), RowHit::Item, "the press is Up's, as a control of the row");
+        assert!(!title_row_draggable(mid.0, mid.1));
+        // An empty stretch of the row right of the controls moves the window.
+        let ex = cx + cw as i32 - 40;
+        assert_eq!(title_row_hit(ex, 14), RowHit::Move);
+        assert!(title_row_draggable(ex, 14));
+        reset();
+    }
+
+    #[test]
+    fn bl9958_the_corner_is_the_compositors_buttons_and_below_the_row_is_nothing() {
+        let (cx, _, cw, ch) = drawn_row(1440, 72);
+        assert!(cx > 0, "the content starts after the lights");
+        assert_eq!(ch, layout::TITLE_H as u32);
+        assert_eq!(title_row_hit(20, 14), RowHit::Buttons, "over the traffic lights");
+        assert_eq!(title_row_hit(cx as i32 + 10, layout::TITLE_H as i32), RowHit::Outside, "below the row");
+        reset();
+    }
+
+    #[test]
+    fn bl9958_the_component_places_the_row_items_eight_px_apart_after_the_lights() {
+        // The row the component lays out for the controls registered at x = 96, 144 and 212 (a 40 px, a 60 px and a
+        // 1 px wide item, the component's 8 px gaps between them).
+        layout::set_titlebar_buttons(Buttons { side: Side::Left, inset: 96, row_height: titlebar::ROW_H });
+        layout::set_window_w(1000);
+        layout_title_row(&[(96, 40), (144, 60), (212, 1)], 1000);
+        let row = TITLE_ROW.with(|r| r.borrow().clone().expect("a row was laid out"));
+        assert_eq!(row.items.len(), 3);
+        let (a, c) = (row.items[0].rect, row.items[1].rect);
+        assert_eq!(a.0, 96, "the first control sits where it was registered, after the traffic lights");
+        assert_eq!(c.0 - (a.0 + a.2 as i32), ITEM_GAP as i32, "the items are 8 px apart");
+        let press = |x: i32, y: i32| title_row_press(x, y, Some(&[(96i32, 40), (144, 60), (212, 1)]));
+        assert_eq!(press(a.0 + 5, 14), RowHit::Item, "on the first control");
+        assert_eq!(press(a.0 + a.2 as i32 + 4, 14), RowHit::Move, "in the gap between two controls");
+        assert_eq!(press(10, 14), RowHit::Buttons, "over the traffic lights");
+        reset();
+    }
+
+    #[test]
+    fn bl9958_before_the_first_frame_only_the_compositors_buttons_answer() {
+        TITLE_ROW.with(|r| *r.borrow_mut() = None);
+        layout::set_titlebar_buttons(Buttons { side: Side::Left, inset: 72, row_height: layout::TITLE_H as u32 });
+        layout::set_window_w(1200);
+        assert_eq!(title_row_hit(20, 14), RowHit::Buttons);
+        assert_eq!(title_row_hit(300, 14), RowHit::Outside, "no row is laid out yet");
+        reset();
     }
 }
 
@@ -5589,6 +5788,9 @@ mod bl5128_tests;
 #[path = "bl5061_tests.rs"]
 mod bl5061_tests;
 #[cfg(test)]
+#[path = "bl5291_tests.rs"]
+mod bl5291_tests;
+#[cfg(test)]
 #[path = "bl9427_tests.rs"]
 mod bl9427_tests;
 
@@ -5609,6 +5811,7 @@ pub(crate) fn px_near(a: u32, b: u32, tol: i32) -> bool {
 mod bl5290_groups_tests;
 #[cfg(test)]
 mod bl9040_tests;
+mod bl5291_loop46_tests;
 #[cfg(test)]
 mod bl9020_tests;
 #[cfg(test)]
@@ -6287,8 +6490,10 @@ mod bl5290_reopen_tests {
         );
     }
 
-    /// BL5290 (VERIFY FAIL fix): selection alpha increased from 0.18/0.14
-    /// to 0.28/0.22 so home selection reads as substantial capsule.
+    /// BL5290 (VERIFY FAIL fix): selection alpha deepened so the home selection reads
+    /// as a substantial capsule. BL5291 (loop #39) re-derived: the one fill is
+    /// 0.62 dark / 0.55 light — the review's "weak Home selection" fixed by the fill
+    /// alone, with the rim and contact shadow removed.
     #[test]
     fn bl5290_selection_alpha_is_deepened() {
         let src = include_str!("sidebar.rs");
@@ -6297,8 +6502,8 @@ mod bl5290_reopen_tests {
         let fn_end = rest.find("\npub").unwrap_or(rest.len());
         let fn_body = &rest[..fn_end];
         assert!(
-            fn_body.contains("0.28") && fn_body.contains("0.22"),
-            "BL5290: selection alpha must be 0.28/0.22 (was 0.18/0.14)"
+            fn_body.contains("0.62") && fn_body.contains("0.55"),
+            "BL5291: selection alpha must be 0.62/0.55 (the one readable fill)"
         );
     }
 

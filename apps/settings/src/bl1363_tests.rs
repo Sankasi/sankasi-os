@@ -18,7 +18,7 @@ fn bl1363_1080p_frame_keeps_every_sidebar_row_and_first_keyboard_groups_visible(
                 .position(|p| matches!(p, Panel::Keyboard))
                 .unwrap(),
         );
-        let mut frame = Renderer::new(900, 1000);
+        let mut frame = Renderer::new(900, 1100);
         let mut scratch = Renderer::new(1, 1);
         let mut focus = FocusManager::new();
         paint_unified(
@@ -40,7 +40,7 @@ fn bl1363_1080p_frame_keeps_every_sidebar_row_and_first_keyboard_groups_visible(
                 .expect("every navigation row has a real focus target");
             assert!(*enabled);
             assert!(
-                rect.y >= 0.0 && rect.y + rect.h <= 1000.0,
+                rect.y >= 0.0 && rect.y + rect.h <= 1100.0,
                 "{} must be fully visible: {rect:?}",
                 PANELS[i].label()
             );

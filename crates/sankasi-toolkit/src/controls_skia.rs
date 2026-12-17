@@ -43,7 +43,7 @@ pub fn round_rect_path(scale: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> Op
     pb.finish()
 }
 
-fn fill_circle(pm: &mut Pixmap, scale: f32, cx: f32, cy: f32, r: f32, c: [u8; 3], alpha: f32) {
+pub fn fill_circle(pm: &mut Pixmap, scale: f32, cx: f32, cy: f32, r: f32, c: [u8; 3], alpha: f32) {
     fill_round_rect(pm, scale, cx - r, cy - r, r * 2.0, r * 2.0, r, c, alpha);
 }
 
@@ -65,7 +65,7 @@ pub fn draw_switch(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, t
     fill_circle(pm, scale, x + inset + knob / 2.0 + travel * t, y + h / 2.0, knob / 2.0, mix(knob_off, knob_on, t), 1.0);
 }
 
-/// The slider (track `w` wide at `(x, y)`, `spec::slider_track` high; thumb `spec::slider_thumb`), `value` 0..1. Returns the thumb centre x.
+/// BL9882: the slider (track `w` wide at `(x, y)`, `spec::slider_track` high; thumb `spec::slider_thumb`), `value` 0..1. Returns the thumb centre x.
 pub fn draw_slider(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, w: f32, value: f32) -> f32 {
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let track = mix(crate::controls::raised(theme), theme.fg, 0.16);

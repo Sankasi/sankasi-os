@@ -59,6 +59,13 @@ fn bl4111_the_overflow_chevron_is_drawn_once() {
     assert!(a as f32 <= b as f32 * 1.15, "the chevron button has {a} ink px, the icon alone {b}: a second glyph is drawn over it");
 }
 
+/// BL5292 loop #74: the frame's wash as the presented frame shows it — the frame clear (the root clear is the key in a glass pass) mixed toward the
+/// Obsidian tint at the body wash's share of logical row `y` (scale `k`).
+fn wash_px(theme: &Theme, y: i32, bottom: i32) -> [u8; 3] {
+    let canvas = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), theme);
+    crate::term::TerminalState::lay_wash(canvas, y, crate::tabs::grid_top() as i32, bottom)
+}
+
 /// BL4113: the footer is gone: with the status strip removed the grid reaches the bottom of the window and the last rows of the frame are the canvas, not a strip.
 #[test]
 fn bl4113_the_bottom_rows_of_the_frame_are_the_canvas() {
@@ -68,12 +75,15 @@ fn bl4113_the_bottom_rows_of_the_frame_are_the_canvas() {
     draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now() + Duration::from_secs(1));
     let (w, h) = buf.size_px();
     let canvas = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), &theme);
-    let body = crate::term::TerminalState::body_solid(&theme);
-    // BL9810: the bottom 12 px gutter is the canvas; above it sits the SOLID body card
-    for y in [h as i32 - 1, h as i32 - 12] {
-        assert_eq!(at(&buf, w as i32 / 2, y), canvas, "row {y} from the top is the canvas gutter");
+    // BL5292 loop #78: the wash covers the CARD rect — from under the strip to the card's bottom edge — and stops there; the owner's
+    // clear-gutter design (BL9041, design card-glass §2.1) stays clear glass in the bottom 12 px. The dense end of the gradient wash
+    // reaches the card's bottom edge (logical 495 of the 900 x 508 window).
+    let bottom = crate::TERMINAL_CARD_BOTTOM; // the gradient's reference bottom (BL5292 loop #74)
+    for ly in [h as i32 - 60, h as i32 - 30] {
+        assert_eq!(at(&buf, w as i32 / 2, ly), wash_px(&theme, ly / 2, bottom), "logical row {} is the body's glass to the card's bottom edge", ly / 2);
     }
-    assert_eq!(at(&buf, w as i32 / 2, h as i32 - 30), body, "row -30 is the solid body card");
+    // the gutter row above the enclosure's bottom shadow: the owner's clear glass, not the wash
+    assert_eq!(at(&buf, w as i32 / 2, h as i32 - 12), canvas, "logical row 502 is the owner's clear gutter (BL9041, design §2.1)");
 }
 
 /// BL4117 vs addendum 4: the grid's default background (ANSI slot 0) and the canvas around it are one colour: no visible rectangle where the grid stops (the left padding is the canvas fill, the
@@ -85,7 +95,8 @@ fn bl4117_the_palette_background_is_the_canvas_colour() {
         let mut buf = Renderer::new_scaled(900, 508, 2);
         draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now() + Duration::from_secs(1));
         let cell = at(&buf, 600, 600);
-        // BL9810: an empty cell is the SOLID body colour; the gutter beside it stays the canvas
-        assert_eq!(cell, crate::term::TerminalState::body_solid(&theme), "dark={}: an empty cell is the solid body", theme.dark);
+        // BL5292 loop #74: an empty cell is the frame's wash at its own row (the body is glass, not a black inset): the frame clear mixed
+        // toward the Obsidian tint at the body wash's share of that row
+        assert_eq!(cell, wash_px(&theme, 600 / 2, crate::TERMINAL_CARD_BOTTOM), "dark={}: an empty cell is the body wash at its row, {cell:?}", theme.dark);
     }
 }

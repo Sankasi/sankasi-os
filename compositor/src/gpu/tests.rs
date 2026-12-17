@@ -46,6 +46,7 @@ mod bl9807;
 mod bl2351;
 mod bl9946;
 mod bl9946_blink;
+mod bl9951;
 mod bl9872;
 mod bl5203;
 mod bl1871;

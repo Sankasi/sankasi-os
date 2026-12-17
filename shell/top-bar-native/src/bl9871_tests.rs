@@ -278,7 +278,7 @@ fn bl9871_the_model_of_an_exported_menu() {
 #[ignore = "needs a real app on a private bus and X server"]
 async fn bl9871_the_menus_of_a_real_app() {
     let app = std::env::var("BL9871_REAL").unwrap();
-    let shared = AppMenuShared::new();
+    let shared = AppMenuShared::of_session();
     let (srv, bus) = (shared.clone(), zbus::Connection::session().await.unwrap());
     tokio::spawn(async move {
         let _ = serve(bus, srv).await;
@@ -287,10 +287,184 @@ async fn bl9871_the_menus_of_a_real_app() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let (_, entries) = shared.of_app(&app).unwrap();
     assert_eq!(shared.of_app("sankasi-files"), None);
+    // BL9871_CLICK: the first item of the first menu
+    if std::env::var_os("BL9871_CLICK").is_some() {
+        let (w, e) = shared.of_app(&app).unwrap();
+        assert!(shared.click(w, e[0].children[0].id));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     for g in dbus_to_model(&entries, None).groups {
         println!("REAL {}:", g.title);
         for i in g.items {
             println!("REAL   {}", if i.separator { "-".into() } else { format!("{}{} [{}] {}", if i.enabled { "" } else { "(off) " }, i.label, i.shortcut.unwrap_or_default(), i.command) });
         }
     }
+}
+
+/// A GTK app's exports by GLib itself (no display): `plain`: as appmenu-gtk-module, with nothing named to the compositor.
+const GIO_APP: &str = r#"
+import sys
+from gi.repository import Gio, GLib
+plain = sys.argv[1] == "plain"
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+p, w = ("unity", "unity") if plain else ("app", "win")
+app, win = Gio.SimpleActionGroup(), Gio.SimpleActionGroup()
+def add(g, a):
+    a.connect("activate", lambda a, t: (print("ACTIVATED", a.get_name(), t and t.unpack(), flush=True), a.get_state() is not None and a.set_state(t or GLib.Variant("b", not a.get_state().unpack()))))
+    g.add_action(a)
+add(win, Gio.SimpleAction.new("open", None))
+add(win, Gio.SimpleAction.new_stateful("wrap", None, GLib.Variant("b", False)))
+add(win if plain else app, Gio.SimpleAction.new_stateful("size", GLib.VariantType("s"), GLib.Variant("s", "big")))
+bar, file, view, sizes = Gio.Menu(), Gio.Menu(), Gio.Menu(), Gio.Menu()
+o = Gio.MenuItem.new("_Open", w + ".open"); o.set_attribute_value("accel", GLib.Variant("s", "<Primary>o")); file.append_item(o)
+view.append("_Wrap", w + ".wrap")
+sizes.append("Small", p + ".size::small"); sizes.append("Big", p + ".size::big")
+view.append_section(None, sizes)
+bar.append_submenu("_File", file); bar.append_submenu("_View", view)
+m = "/org/appmenu/gtk/window/menus/menubar/0" if plain else "/org/example/menus/menubar"
+bus.export_menu_model(m, bar)
+bus.export_action_group(m if plain else "/org/example/window/1", win)
+bus.export_action_group("/org/example", app)
+print("NAME", bus.get_unique_name(), flush=True)
+def more():
+    bar.append_submenu("_Late", file); return False
+Gio.bus_own_name_on_connection(bus, "org.example.Ready", 0, None, None)
+sig = bus.signal_subscribe(None, "org.example", "More", None, None, 0, lambda *a: more())
+GLib.MainLoop().run()
+"#;
+
+#[tokio::test]
+async fn bl9871_a_gtk_apps_menus_show_and_do_what_they_say() {
+    for kind in ["application", "plain"] {
+        gtk_app(kind).await;
+    }
+}
+
+async fn gtk_app(kind: &str) {
+    let Some((_bus, addr)) = private_bus() else { return eprintln!("skipped: no dbus-daemon") };
+    let app = Command::new("python3").args(["-c", GIO_APP, kind]).env("DBUS_SESSION_BUS_ADDRESS", &addr).stdout(Stdio::piped()).spawn();
+    let Ok(mut app) = app else { return eprintln!("skipped: no python3") };
+    let (pid, out) = (app.id(), app.stdout.take().unwrap());
+    let _app = Kill(app);
+    let mut out = std::io::BufRead::lines(std::io::BufReader::new(out));
+    let Some(Ok(name)) = out.next() else { return eprintln!("skipped: no GLib for Python") };
+    let name = name.strip_prefix("NAME ").unwrap().to_string();
+    let said = Arc::new(Mutex::new(Vec::<String>::new()));
+    let s = said.clone();
+    std::thread::spawn(move || out.map_while(Result::ok).for_each(|l| s.lock().unwrap().push(l)));
+
+    let dir = tempfile::tempdir().unwrap();
+    let window = |extra: serde_json::Value| {
+        let mut w = serde_json::json!({"id": 7, "app_id": "org.example", "pid": pid, "focused": true});
+        w.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let tmp = dir.path().join("window-menus.tmp");
+        std::fs::write(&tmp, serde_json::json!({"windows": [w]}).to_string()).unwrap();
+        std::fs::rename(&tmp, dir.path().join("window-menus.json")).unwrap();
+    };
+    let shared = AppMenuShared::with_dir(Some(dir.path().into()));
+    let bar = zbus::connection::Builder::address(addr.as_str()).unwrap().build().await.unwrap();
+    let srv = shared.clone();
+    tokio::spawn(async move { let _ = serve(bar, srv).await; });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(shared.of_app("org.example"), None);
+    // the compositor writes the file while the bar runs
+    window(if kind == "plain" { serde_json::json!({"gtk_unnamed": true}) } else {
+        serde_json::json!({"gtk": {"bus": name, "menubar": "/org/example/menus/menubar", "app": "/org/example", "window": "/org/example/window/1"}})
+    });
+    assert!(wait_for(|| shared.of_app("org.example").is_some(), WAIT).await, "{kind}: the menu is read");
+    assert_eq!(shared.of_app("org.other"), None);
+    let read = || { let (k, e) = shared.of_app("org.example").unwrap(); (k, e.clone(), dbus_to_model(&e, None)) };
+    let (key, e, m) = read();
+    assert_eq!(m.groups.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["File", "View"], "{kind}");
+    assert_eq!(m.groups[0].items[0].shortcut.as_deref(), Some("Ctrl+O"));
+    let view: Vec<_> = e[1].children.iter().map(|r| (r.label.as_str(), r.enabled, r.checked)).collect();
+    assert_eq!(view, [("Wrap", true, false), ("", false, false), ("Small", true, false), ("Big", true, true)], "{kind}");
+
+    let did = |what: &str| { let w = format!("ACTIVATED {what}"); let said = said.clone(); move || said.lock().unwrap().contains(&w) };
+    assert!(shared.click(key, e[0].children[0].id));
+    assert!(wait_for(did("open None"), WAIT).await, "{kind}: {:?}", said.lock().unwrap());
+    assert!(shared.click(key, e[1].children[2].id));
+    assert!(wait_for(did("size small"), WAIT).await, "{kind}: {:?}", said.lock().unwrap());
+    // the app's new state shows
+    assert!(wait_for(|| read().1[1].children[2].checked, WAIT).await, "{kind}: Small is on now");
+    assert!(!read().1[1].children[3].checked);
+    let other = zbus::connection::Builder::address(addr.as_str()).unwrap().build().await.unwrap();
+    other.emit_signal(None::<&str>, "/x", "org.example", "More", &()).await.unwrap();
+    assert!(wait_for(|| read().2.groups.len() == 3, WAIT).await, "{kind}: the app added a menu");
+
+    // the window closed
+    let tmp = dir.path().join("w.tmp");
+    std::fs::write(&tmp, r#"{"windows": []}"#).unwrap();
+    std::fs::rename(&tmp, dir.path().join("window-menus.json")).unwrap();
+    assert!(wait_for(|| shared.of_app("org.example").is_none(), WAIT).await, "{kind}: its menu is gone");
+}
+
+/// Qt on Wayland: the registrar's window number says nothing and the executable may be python3; its process says which window it has. A bar
+/// that starts again still has the menu, and the name is taken from the compositor, which holds it in between.
+#[tokio::test]
+async fn bl9871_a_registration_goes_by_its_process_and_outlives_the_bar() {
+    let Some((_bus, addr)) = private_bus() else { return eprintln!("skipped: no dbus-daemon") };
+    let connect = || async { zbus::connection::Builder::address(addr.as_str()).unwrap().build().await.unwrap() };
+    let compositor = connect().await;
+    compositor.request_name_with_flags(REGISTRAR_NAME, zbus::fdo::RequestNameFlags::AllowReplacement.into()).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("window-menus.json"), serde_json::json!({"windows": [{"id": 3, "app_id": "org.qt.App", "pid": std::process::id(), "focused": true}]}).to_string()).unwrap();
+    let app = connect().await;
+    let (clicks, asked, label) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new("Save")));
+    app.object_server().at(MENU_PATH, FakeMenu { clicks: clicks.clone(), asked, save: label }).await.unwrap();
+    for round in 0..2 {
+        let shared = AppMenuShared::with_dir(Some(dir.path().into()));
+        let (bar, srv) = (connect().await, shared.clone());
+        let me = bar.unique_name().unwrap().to_string();
+        let conn = bar.clone();
+        let task = tokio::spawn(async move { let _ = serve(bar, srv).await; });
+        let dbus = zbus::fdo::DBusProxy::new(&app).await.unwrap();
+        let owner = || async { dbus.get_name_owner(REGISTRAR_NAME.try_into().unwrap()).await.unwrap().to_string() };
+        for _ in 0..100 {
+            if owner().await == me { break }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(owner().await, me, "the bar has the name");
+        if round == 0 {
+            assert!(register(&app, 1).await);
+        }
+        assert!(wait_for(|| shared.of_app("org.qt.App").is_some(), WAIT).await, "round {round}");
+        let (key, _) = shared.of_app("org.qt.App").unwrap();
+        clicks.lock().unwrap().clear();
+        assert!(shared.click(key, 2));
+        assert!(wait_for(|| clicks.lock().unwrap().contains(&2), WAIT).await, "round {round}");
+        // the bar ends: the compositor has the name at once
+        task.abort();
+        let _ = conn.close().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(owner().await, compositor.unique_name().unwrap().to_string());
+    }
+}
+
+/// Found in the full suite: an X server that takes the connection and never answers held up the task that serves every menu, for good.
+#[tokio::test]
+async fn bl9871_an_x_server_that_never_answers_does_not_hold_up_the_menus() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("X7");
+    let _silent = std::os::unix::net::UnixListener::bind(&at).unwrap();
+    let t0 = Instant::now();
+    let name = at.to_str().unwrap().to_string();
+    let beats = async {
+        let mut n = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            n += 1;
+            if n == 25 { break n }
+        }
+    };
+    let (answer, n) = tokio::join!(
+        crate::appmenu_registrar::x11(move || {
+        // (a plain read, as x11rb's: given a path it goes to the real display 0)
+        let mut s = std::os::unix::net::UnixStream::connect(name).unwrap();
+        std::io::Read::read(&mut s, &mut [0u8; 8]).is_ok()
+    }), async { (beats.await, t0.elapsed()) });
+    assert_eq!(answer, None, "it gives up");
+    assert!(t0.elapsed() >= Duration::from_millis(900), "the server was there and silent, not refused: {:?}", t0.elapsed());
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    assert!(n.1 < Duration::from_millis(900), "the rest of the task ran meanwhile: {:?}", n.1);
 }

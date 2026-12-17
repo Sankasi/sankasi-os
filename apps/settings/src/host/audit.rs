@@ -117,7 +117,7 @@ mod tests {
             }
         }
         assert!(found.is_empty(), "pane registry violations:\n{}", found.iter().map(|x| format!("  {} / {}: {}", x.pane, x.field, x.why)).collect::<Vec<_>>().join("\n"));
-        assert_eq!(set.len(), 24, "the audit ran over every built-in pane (BL9940 added Desktop & Dock, BL3526 added Biometrics, BL2780 Focus)");
+        assert_eq!(set.len(), 36, "the audit ran over every built-in pane (BL9900 added Trackpad, BL9940 added Desktop & Dock, BL3526 added Biometrics, BL2780 Focus, BL9891 Spotlight, plus the BL9896-BL9969 panes)");
     }
 
     /// A fixture pane with an unclassified key, an icon file, no vocabulary and a duplicate section anchor: each fails by name.

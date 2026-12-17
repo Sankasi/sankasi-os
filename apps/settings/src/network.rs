@@ -6,22 +6,26 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 mod live;
+pub mod wifi_data;
 pub mod diagnostics;
 pub mod join;
 pub mod vpn_proxy;
 pub mod wired;
-pub use live::{Snapshot, poll};
+pub use live::{poll, Snapshot};
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
 /// A discovered Wi-Fi network.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct WifiNetwork {
     pub ssid: String,
     pub signal_strength: u8, // 0-100
     pub secured: bool,
     pub connected: bool,
+    /// BL9883: NetworkManager's AccessPoint key-management word (`RsnFlags | WpaFlags`, the key bits only:
+    /// WPA-PSK 0x100, 802.1X 0x200, WPA3-SAE 0x400), for the security warning (SecLevel). 0 where unknown.
+    pub key_mgmt: u32,
 }
 
 /// Current wired/wireless connection status.
@@ -109,24 +113,28 @@ impl FakeNetworkManager {
                 signal_strength: 85,
                 secured: true,
                 connected: false,
+                key_mgmt: 0x100,
             },
             WifiNetwork {
                 ssid: "GuestWiFi".into(),
                 signal_strength: 62,
                 secured: false,
                 connected: false,
+                key_mgmt: 0,
             },
             WifiNetwork {
                 ssid: "Office5G".into(),
                 signal_strength: 45,
                 secured: true,
                 connected: false,
+                key_mgmt: 0,
             },
             WifiNetwork {
                 ssid: "CafeFree".into(),
                 signal_strength: 30,
                 secured: false,
                 connected: false,
+                key_mgmt: 0,
             },
         ];
 
@@ -591,6 +599,7 @@ mod tests {
             signal_strength: 75,
             secured: true,
             connected: false,
+            key_mgmt: 0,
         };
         let json = serde_json::to_string(&net).expect("serialize");
         let back: WifiNetwork = serde_json::from_str(&json).expect("deserialize");
@@ -871,7 +880,25 @@ pub fn state_word(s: &Snapshot) -> &'static str {
 
 /// BL2559: whether joining `ssid` asks for 802.1X: the enterprise dialog, not a password line.
 pub fn is_enterprise(ssid: &str) -> bool {
-    pane_snapshot().enterprise.iter().any(|s| s == ssid)
+    wifi_data().enterprise_contains(ssid)
+}
+
+thread_local! { static TEST_WIFI: std::cell::RefCell<Option<wifi_data::WifiInfo>> = const { std::cell::RefCell::new(None) }; }
+/// Pin the Wi-Fi view a test's pane sees (the same view the worker's cache would hold): the snapshot, the security
+/// bits and the devices all at once, so the pane, the sidebar row and the join dialog never read two snapshots
+/// of the same paint.
+#[cfg(test)]
+pub fn set_test_wifi_info(info: Option<wifi_data::WifiInfo>) {
+    TEST_WIFI.with(|t| *t.borrow_mut() = info);
+}
+
+/// BL9883: the Wi-Fi pane's facts for this paint: a test's pinned view, else the last read the worker cached.
+pub fn wifi_data() -> wifi_data::WifiInfo {
+    #[cfg(test)]
+    if let Some(i) = TEST_WIFI.with(|t| t.borrow().clone()) {
+        return i;
+    }
+    live::wifi_info()
 }
 
 thread_local! { static DIALOG_PROGRAM: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) }; }

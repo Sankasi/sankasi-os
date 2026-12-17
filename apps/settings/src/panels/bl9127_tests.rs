@@ -132,6 +132,7 @@ fn bl9731_all_network_rows_drawn_with_rhythm_and_bottom_padding() {
             signal_strength: 90 - i as u8,
             secured: i % 2 == 0,
             connected: i == 0,
+            key_mgmt: 0,
         })
         .collect();
     let snapshot = crate::network::Snapshot {

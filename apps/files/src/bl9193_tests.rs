@@ -1,7 +1,11 @@
 //! BL9193 (astra40/files-sidebar-selection-capsule): selected row uses `selected`
-//! token fill α 0.18 dark over card surface + rim α boost to 0.14 per card-glass
-//! §4.4; capsule radius matches row height/2. Verified by source inspection of
-//! the shipped draw_selected_row path and pixel-level rendering tests.
+//! token fill over the sidebar surface; capsule radius matches row height/2.
+//! Verified by source inspection of the shipped draw_selected_row path and
+//! pixel-level rendering tests.
+//! BL5291 (loop #39, review 2026-12-16-0930: "Home has excessive selection framing",
+//! "multiple rules and the weak Home selection"): the capsule's 1 px rim (α 0.14) is
+//! gone — ONE filled treatment, no rules around the row — and the fill is strong
+//! enough to read as the active row (0.62 dark / 0.55 light), not a wash.
 
 use crate::sidebar::{draw_selected_row, STANDARD_ROW_H};
 use sankasi_toolkit::render::Renderer;
@@ -22,10 +26,10 @@ fn bl9193_fill_alpha_is_018_dark_in_source() {
     }
     assert!(fn_end > 0, "draw_selected_row must have matching braces");
     let fn_body = &after[..fn_end];
-    // BL9193: sel_alpha dark branch must be 0.18 (not 0.28 from BL5290).
+    // BL5291: the single fill reads as the active row: 0.62 dark / 0.55 light.
     assert!(
-        fn_body.contains("if theme.dark { 0.18 }"),
-        "BL9193: draw_selected_row must use fill alpha 0.18 dark per card-glass §4.4"
+        fn_body.contains("if theme.dark { 0.62 } else { 0.55 }"),
+        "BL5291: draw_selected_row must use the single readable fill alpha 0.62/0.55"
     );
 }
 
@@ -44,10 +48,10 @@ fn bl9193_rim_alpha_is_014_dark_in_source() {
     }
     assert!(fn_end > 0, "draw_selected_row must have matching braces");
     let fn_body = &after[..fn_end];
-    // BL9193: rim_alpha dark branch must be 0.14.
+    // BL5291: no rim — the review removed the rules framing the selected row.
     assert!(
-        fn_body.contains("let rim_alpha: f32 = if theme.dark { 0.14 }"),
-        "BL9193: draw_selected_row must use rim alpha 0.14 dark per card-glass §4.4"
+        !fn_body.contains("rim"),
+        "BL5291: draw_selected_row must draw no rim (the rules around the row are removed)"
     );
 }
 

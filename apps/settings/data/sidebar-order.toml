@@ -14,7 +14,8 @@ panes = ["display"]
 
 [[section]]
 name = "Network"
-panes = ["network"]
+# BL9883: Wi-Fi is its own pane, beside Network in the Network section, after it.
+panes = ["network", "wifi"]
 
 [[section]]
 name = "Devices"
@@ -30,11 +31,11 @@ panes = ["users"]
 
 [[section]]
 name = "Personalisation"
-panes = ["wallpaper", "desktop-dock", "keyboard", "appearance", "fonts", "mouse-touchpad"]
+panes = ["wallpaper", "desktop-dock", "keyboard", "appearance", "fonts", "mouse-touchpad", "mouse", "trackpad"]
 
 [[section]]
 name = "Privacy"
-panes = ["privacy-security", "biometrics"]
+panes = ["privacy-security", "lock-screen", "biometrics", "sankasi-assistant"]
 
 [[section]]
 name = "Date and time"
@@ -44,4 +45,4 @@ panes = ["date-time", "region-language"]
 [[section]]
 name = "Apps and system"
 sorted = true
-panes = ["notifications", "default-apps", "apps", "startup", "printers", "accessibility", "about", "updates", "focus"]  # BL3717: Focus, coordinator decision (next to notifications; the section sorts itself)
+panes = ["notifications", "screen-time", "airdrop-handoff", "autofill-passwords", "sharing", "backups", "startup-disk", "transfer-reset", "default-apps", "apps", "startup", "printers", "accessibility", "about", "updates", "focus", "spotlight"]  # BL3717: Focus, coordinator decision (next to notifications; the section sorts itself). BL9891: Spotlight joins the sorted section

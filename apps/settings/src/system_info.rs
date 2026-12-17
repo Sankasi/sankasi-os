@@ -643,6 +643,32 @@ pub fn set_fake_cpu_for_tests(name: Option<&str>) {
     FAKE_CPU.with(|c| *c.borrow_mut() = name.map(str::to_string));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// BL9853: the `lspci -nn` text the graphics rows resolve from (None: the real `lspci`).
+    static FAKE_LSPCI: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9853: Tests: the `lspci -nn` text About resolves the graphics rows from (None: the real `lspci`).
+#[cfg(test)]
+pub fn set_fake_lspci_for_tests(text: Option<&str>) {
+    FAKE_LSPCI.with(|c| *c.borrow_mut() = text.map(str::to_string));
+}
+
+/// BL9853: the `lspci -nn` text this process reads (the test fixture when one is set, else the real command).
+fn lspci_nn_text() -> Option<String> {
+    #[cfg(test)]
+    if let Some(fake) = FAKE_LSPCI.with(|c| c.borrow().clone()) {
+        return Some(fake);
+    }
+    Command::new("lspci")
+        .arg("-nn")
+        .env("LC_ALL", "C")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// CPU model name from /proc/cpuinfo, or "Unknown CPU" on failure.
 pub fn cpu_model() -> String {
     #[cfg(test)]
@@ -843,11 +869,13 @@ pub fn gpu_from_lspci(text: &str) -> Option<String> {
         .find_map(|l| l.split(": ").last().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string))
 }
 
-/// A GPU as a person reads it: `lspci` text without the PCI ids, revision and codename, the vendor short ("NVIDIA", "AMD",
-/// "Intel"), the marketing name in brackets preferred. Pure.
-/// "NVIDIA Corporation TU104 [GeForce RTX 2060] (rev a1)" -> "NVIDIA GeForce RTX 2060";
-/// "ASPEED Technology, Inc. ASPEED Graphics Family (rev 41)" -> "ASPEED Graphics Family".
-pub fn friendly_gpu(raw: &str) -> String {
+/// BL9853: one canonical model name for a detected graphics device: `lspci` text without the PCI ids, revision and
+/// codename, and - when `pci.ids` lists several marketing names for the one silicon - that device's single most
+/// specific model name with its vendor short in front. Pure.
+/// "Advanced Micro Devices, Inc. [AMD/ATI] Strix Halo [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S
+/// Graphics] [1002:1900] (rev c1)" -> "AMD Radeon 8060S Graphics";
+/// "NVIDIA Corporation TU104 [GeForce RTX 2060] [10de:1f08] (rev a1)" -> "NVIDIA GeForce RTX 2060".
+pub fn canonical_gpu_name(raw: &str) -> String {
     let mut t = raw.to_string();
     // drop "[10de:1f08]" ids and "(rev xx)" / "(Desktop 9 Series)" parentheticals
     let strip = |s: &str, open: char, close: char, pred: &dyn Fn(&str) -> bool| -> String {
@@ -883,8 +911,13 @@ pub fn friendly_gpu(raw: &str) -> String {
         ""
     };
     let bracket = t.rsplit_once('[').and_then(|(_, r)| r.split_once(']')).map(|(m, _)| m.trim().to_string()).filter(|m| !m.is_empty() && !m.starts_with("AMD/ATI"));
+    // BL9853: the bracketed marketing name leads when there is one, reduced to that device's single most specific
+    // model name; the vendor is not said twice when the name already carries it ("Intel Corporation Meteor Lake-P
+    // [Intel Arc Graphics]", "... [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S Graphics]" ->
+    // "AMD Radeon 8060S Graphics").
     if let (false, Some(m)) = (vendor.is_empty(), bracket) {
-        return format!("{vendor} {m}");
+        let m = most_specific_marketing_name(&m);
+        return if m.starts_with(vendor) { m } else { format!("{vendor} {m}") };
     }
     let mut out = t;
     for junk in [" Corporation", " Technology, Inc.", " Technology Inc.", ", Inc.", " Inc.", " Co., Ltd."] {
@@ -900,6 +933,169 @@ pub fn friendly_gpu(raw: &str) -> String {
     }
     let out = words.join(" ");
     if out.is_empty() { "Graphics".to_string() } else { out }
+}
+
+/// BL5304 (defect/28-settings-about, loop #72): the processor name as the About pane shows it — the marketing name
+/// with the vendor's legal marks dropped, and the clock speed spelled "3.00 GHz" (a space before the unit), so the
+/// line reads like the Graphics tile beside it.
+pub fn tidy_cpu_model(raw: &str) -> String {
+    // The legal marks the vendor prints ("Intel(R) Core(TM) i7") are not part of the name a person reads.
+    let mut out = raw.to_string();
+    for mark in ["(R)", "(TM)", "(C)", "\u{a0}", "\u{ae}", "\u{2122}"] {
+        let cleaned: String = out.split(mark).collect::<Vec<_>>().join(" ");
+        out = cleaned;
+    }
+    // "CPU @ 3.00GHz" -> "CPU @ 3.00 GHz": a space between a number and the "GHz" unit that follows it. The last
+    // "GHz" in the name that follows a number is the clock speed; a name without one is shown unchanged.
+    if let Some(g) = out.rfind("GHz") {
+        let number = &out[..g];
+        let number_ends_in_digits = number.rsplit(' ').next().is_some_and(|last| {
+            last.chars().all(|c| c.is_ascii_digit() || c == '.') && last.chars().any(|c| c.is_ascii_digit())
+        });
+        if number_ends_in_digits {
+            out = format!("{} GHz{}", number, &out[g + 3..]);
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// BL9853: the one marketing name for a device whose `pci.ids` name lists several ("Radeon Graphics / Radeon 8050S
+/// Graphics / Radeon 8060S Graphics"): the last one that names a model (holds a digit), else the last one. The
+/// generic leading entries are the same silicon under its family name, not separate products. A model alternation
+/// written without spaces ("Radeon RX 6600/6600 XT/6600M") is one name and is left whole.
+fn most_specific_marketing_name(list: &str) -> String {
+    let parts: Vec<&str> = list.split(" / ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    let chosen = parts.iter().rev().find(|p| p.chars().any(|c| c.is_ascii_digit())).copied().or_else(|| parts.last().copied());
+    chosen.unwrap_or(list).trim().to_string()
+}
+
+/// BL9853: every graphics device in `lspci -nn` text, each as one canonical name, distinct, in bus order.
+pub fn gpu_devices_from_lspci(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let is_gpu = line.contains("VGA") || line.contains("3D") || line.contains("Display");
+        if !is_gpu {
+            continue;
+        }
+        let raw = match line.split_once(": ") {
+            Some((_, rest)) => rest.trim(),
+            None => continue,
+        };
+        let name = canonical_gpu_name(raw);
+        if name.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// BL9853: the graphics devices on this machine, one canonical name each, in bus order; ["Unknown GPU"] when none
+/// can be resolved. Genuinely separate devices come back as separate entries, never joined into one value.
+pub fn gpu_names() -> Vec<String> {
+    // lspci ran (even when it lists no display device): its reading is the answer, aliases resolved to one name.
+    if let Some(text) = lspci_nn_text() {
+        let devices = gpu_devices_from_lspci(&text);
+        return if devices.is_empty() { vec!["Unknown GPU".to_string()] } else { devices };
+    }
+    // no lspci on this host: resolve each DRM card through sysfs and pci.ids instead
+    match gpu_devices_from_sysfs() {
+        Some(devices) if !devices.is_empty() => devices,
+        _ => vec!["Unknown GPU".to_string()],
+    }
+}
+
+/// BL9853: the graphics devices from DRM/sysfs alone, one canonical name per card, distinct, in card order.
+pub fn gpu_devices_from_sysfs() -> Option<Vec<String>> {
+    let mut cards: Vec<_> = fs::read_dir("/sys/class/drm").ok()?.flatten().filter(|e| {
+        let n = e.file_name();
+        let n = n.to_string_lossy();
+        n.starts_with("card") && !n.contains('-')
+    }).collect();
+    cards.sort_by_key(|e| e.file_name());
+    let mut out: Vec<String> = Vec::new();
+    for card in cards {
+        let uevent = match fs::read_to_string(card.path().join("device/uevent")) {
+            Ok(u) => u,
+            Err(_) => continue,
+        };
+        let (vendor, device) = match pci_id_from_uevent(&uevent) {
+            Some(id) => id,
+            None => continue,
+        };
+        let name = match Command::new("lspci").arg("-nn").arg("-d").arg(format!("{vendor}:{device}")).env("LC_ALL", "C").output() {
+            Ok(output) => gpu_devices_from_lspci(&String::from_utf8_lossy(&output.stdout)).into_iter().next(),
+            Err(_) => None,
+        };
+        let name = name.or_else(|| {
+            ["/usr/share/misc/pci.ids", "/usr/share/hwdata/pci.ids"].iter().filter_map(|p| fs::read_to_string(p).ok())
+                .find_map(|ids| gpu_name_from_pci_ids(&ids, &vendor, &device))
+                .map(|n| canonical_gpu_name(&n))
+        });
+        if let Some(name) = name.filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("Unknown GPU")) {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(&name)) {
+                out.push(name);
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// BL9853: the About pane's hardware rows, caption over value: Processor, one row per detected graphics device
+/// ("Graphics", "Graphics 2", ...), then Memory, Storage, Kernel, Uptime. Each graphics value is that device's one
+/// canonical model name.
+pub fn hardware_cells() -> Vec<(&'static str, String)> {
+    let mut cells: Vec<(&'static str, String)> = Vec::with_capacity(6);
+    cells.push(("Processor", tidy_cpu_model(&cpu_model())));
+    let gpus = gpu_names();
+    for (i, name) in gpus.iter().enumerate() {
+        let caption: &'static str = match i {
+            0 => "Graphics",
+            1 => "Graphics 2",
+            2 => "Graphics 3",
+            _ => "Graphics",
+        };
+        cells.push((caption, name.clone()));
+    }
+    cells.push(("Memory", total_ram()));
+    cells.push(("Storage", disk_usage()));
+    cells.push(("Kernel", kernel_version()));
+    cells.push(("Uptime", uptime()));
+    cells
+}
+
+/// BL9853: the About hardware grid's rows as groups of cell indices. Cells are ordered Processor, one per graphics
+/// device ("Graphics", "Graphics 2", ...), Memory, Storage, Kernel, Uptime. With one graphics device the rows are the
+/// pairs Processor + Graphics, Memory + Storage, Kernel + Uptime; with a second, Processor takes a full-width row
+/// above a row holding both device cards, so the two read as two devices. Pure.
+pub fn hardware_row_groups(total: usize, gpus: usize) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    if total == 0 {
+        return groups;
+    }
+    if gpus >= 2 {
+        // Processor alone, then every graphics device together, then the rest in pairs
+        groups.push(vec![0]);
+        let gpu_start = 1;
+        groups.push((gpu_start..gpu_start + gpus).collect());
+        let rest: Vec<usize> = (gpu_start + gpus..total).collect();
+        let mut i = 0;
+        while i < rest.len() {
+            let end = (i + 2).min(rest.len());
+            groups.push(rest[i..end].to_vec());
+            i = end;
+        }
+        return groups;
+    }
+    let mut i = 0;
+    while i < total {
+        let end = (i + 2).min(total);
+        groups.push((i..end).collect());
+        i = end;
+    }
+    groups
 }
 
 /// Total RAM in human-readable form (e.g. "16 GiB"), or "Unknown" when /proc/meminfo cannot be read.
@@ -918,20 +1114,35 @@ pub fn total_ram_from(meminfo: &str) -> Option<String> {
     Some(if mib >= 1024 { format!("{} GiB", mib / 1024) } else { format!("{} MiB", mib) })
 }
 
-/// Root filesystem disk usage as "used / total" (e.g. "45 GiB / 120 GiB"), or "Unknown" on failure.
+/// Root filesystem disk usage as "M GiB total, N GiB free, K GiB used" (e.g. "120 GiB total, 45 GiB free, 75 GiB used"),
+/// or "Unknown" on failure.
+///
+/// BL9854: the About card used to show "N / M", two unlabelled numbers; every value now says what it is.
+/// Semantics from `statvfs` of `/`, the same calls `df` makes: `total = f_blocks * f_frsize` (the filesystem size);
+/// `avail = f_bavail * f_frsize` (free for unprivileged users, `df`'s Available); `used = total - avail` (everything
+/// not free for users: used blocks plus the root reserve). Values are GiB (1024^3), rounded to whole GiB as before.
 pub fn disk_usage() -> String {
+ storage_line_from_statvfs(c"/".as_ptr())
+}
+
+/// BL9854: the label line for the filesystem at `path`, or "Unknown" when it cannot be read.
+pub fn storage_line_from_statvfs(path: *const std::ffi::c_char) -> String {
  let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
- let rc = unsafe { libc::statvfs(c"/".as_ptr(), &mut stat) };
- if rc == 0 {
- let block_size = stat.f_frsize as u64;
- let total = stat.f_blocks * block_size;
- let avail = stat.f_bavail * block_size;
- let used = total - avail;
- let fmt_gb = |bytes: u64| format!("{:.0} GiB", bytes as f64 / 1_073_741_824.0);
- format!("{} / {}", fmt_gb(used), fmt_gb(total))
- } else {
- "Unknown".into()
+ if unsafe { libc::statvfs(path, &mut stat) } != 0 {
+ return "Unknown".into();
  }
+ let bs = stat.f_frsize as u64;
+ let total = (stat.f_blocks as u64) * bs;
+ let avail = (stat.f_bavail as u64) * bs;
+ let used = total.saturating_sub(avail);
+ storage_line(total, avail, used)
+}
+
+/// BL9854: the label line for a filesystem of `total` bytes with `avail` free for users and `used` not free for
+/// them. Public so the wording is tested without a host filesystem.
+pub fn storage_line(total: u64, avail: u64, used: u64) -> String {
+ let fmt_gib = |bytes: u64| format!("{:.0} GiB", bytes as f64 / 1_073_741_824.0);
+ format!("{} total, {} free, {} used", fmt_gib(total), fmt_gib(avail), fmt_gib(used))
 }
 
 /// Directories searched for wallpapers: `SANKASI_WALLPAPER_DIR` alone when set (custom images, tests), else the installed set
@@ -1485,8 +1696,8 @@ mod tests {
     fn disk_usage_is_nonempty() {
         let d = disk_usage();
         assert!(!d.is_empty(), "disk usage must not be empty");
-        // Should contain "/" separator or be "—"
-        assert!(d.contains('/') || d == "Unknown", "disk '{}' has unexpected format", d);
+        // BL9854: labelled "N GiB total, M GiB free, K GiB used", or "Unknown"
+        assert!(d == "Unknown" || (d.ends_with(" GiB used") && d.split(", ").count() == 3 && d.split(", ").all(|p| p.ends_with(" GiB"))), "disk '{}' has unexpected format", d);
     }
 
     #[test]
@@ -2263,6 +2474,22 @@ mod tests {
         }
     }
 
+    /// BL5304 (loop #72): the About processor tile shows the name without legal marks and a space before GHz.
+    #[test]
+    fn bl5304_tidy_cpu_model_reads_like_a_product_name() {
+        assert_eq!(
+            tidy_cpu_model("Intel(R) Core(TM) i7-9700F CPU @ 3.00GHz"),
+            "Intel Core i7-9700F CPU @ 3.00 GHz"
+        );
+        assert_eq!(tidy_cpu_model("AMD Ryzen\u{ae} 7 5800X"), "AMD Ryzen 7 5800X");
+        // Already tidy: unchanged.
+        assert_eq!(tidy_cpu_model("Intel Core i5-1240P"), "Intel Core i5-1240P");
+        // GHz mid-string is spaced; "Hz" alone and GHz without a number are not invented.
+        assert_eq!(tidy_cpu_model("Xeon E GHz Edition"), "Xeon E GHz Edition");
+        assert_eq!(tidy_cpu_model("Unknown CPU"), "Unknown CPU");
+        assert_eq!(tidy_cpu_model(""), "");
+    }
+
     /// BL487: format_system_info includes all required fields and never panics.
     #[test]
     fn bl487_format_system_info_contains_all_fields() {
@@ -2285,13 +2512,13 @@ mod tests {
     }
 
     #[test]
-    fn friendly_gpu_reads_like_a_product_name() {
-        assert_eq!(friendly_gpu("NVIDIA Corporation TU104 [GeForce RTX 2060] [10de:1f08] (rev a1)"), "NVIDIA GeForce RTX 2060");
-        assert_eq!(friendly_gpu("Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600/6600 XT/6600M] [1002:73ff] (rev c1)"), "AMD Radeon RX 6600/6600 XT/6600M");
-        assert_eq!(friendly_gpu("Intel Corporation UHD Graphics 630 (Desktop 9 Series) [8086:3e98] (rev 02)"), "Intel UHD Graphics 630");
-        assert_eq!(friendly_gpu("ASPEED Technology, Inc. ASPEED Graphics Family [1a03:2000] (rev 41)"), "ASPEED Graphics Family");
-        assert_eq!(friendly_gpu("Unknown GPU"), "Unknown GPU");
-        assert_eq!(friendly_gpu(""), "Graphics");
+    fn canonical_gpu_name_reads_like_a_product_name() {
+        assert_eq!(canonical_gpu_name("NVIDIA Corporation TU104 [GeForce RTX 2060] [10de:1f08] (rev a1)"), "NVIDIA GeForce RTX 2060");
+        assert_eq!(canonical_gpu_name("Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600/6600 XT/6600M] [1002:73ff] (rev c1)"), "AMD Radeon RX 6600/6600 XT/6600M");
+        assert_eq!(canonical_gpu_name("Intel Corporation UHD Graphics 630 (Desktop 9 Series) [8086:3e98] (rev 02)"), "Intel UHD Graphics 630");
+        assert_eq!(canonical_gpu_name("ASPEED Technology, Inc. ASPEED Graphics Family [1a03:2000] (rev 41)"), "ASPEED Graphics Family");
+        assert_eq!(canonical_gpu_name("Unknown GPU"), "Unknown GPU");
+        assert_eq!(canonical_gpu_name(""), "Graphics");
     }
 
     /// BL4974: the PCI id is read from a device uevent text.

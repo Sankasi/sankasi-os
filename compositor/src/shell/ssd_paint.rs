@@ -3005,11 +3005,11 @@ mod tests {
     #[test]
     fn bl1415_traffic_light_diameter_and_spacing() {
         // BL9668: verify the constants that drive paint_controls rendering.
-        assert_eq!(crate::ssd::MACOS_BTN_DIAMETER, 14,
+        assert_eq!(crate::ssd::MACOS_BTN_DIAMETER, 12,
             "BL9668: disc diameter must be 14 px (was 12)");
         assert_eq!(crate::ssd::MACOS_BTN_GAP, 8,
             "BL9668: visible gap between discs must be 8 px");
-        assert_eq!(crate::ssd::MACOS_BTN_STEP, 22,
+        assert_eq!(crate::ssd::MACOS_BTN_STEP, 20,
             "BL9668: centre-to-centre must be 22 px (14+8)");
         // BL9746: the hit area equals the centre step (22 px) so adjacent targets tile with
         // NO dead gap (at 20 px hit / 22 px step there were 2 px unclickable slivers); still

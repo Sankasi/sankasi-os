@@ -170,11 +170,11 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_sorted_section_holds_nine_panes_and_renders_alphabetically() {
+    fn the_shipped_sorted_section_holds_seventeen_panes_and_renders_alphabetically() {
         let o = Ordering::builtin();
         assert_eq!(o.sections.len(), 9, "nine sections");
         assert_eq!(o.sections.iter().filter(|s| s.sorted).count(), 1, "exactly one sorted section");
-        assert_eq!(o.sections.iter().find(|s| s.sorted).unwrap().panes.len(), 9, "holding nine panes (BL3717: Focus joined it, coordinator decision)");
+        assert_eq!(o.sections.iter().find(|s| s.sorted).unwrap().panes.len(), 17, "holding seventeen panes (BL3717: Focus joined it; BL9891: Spotlight, coordinator decisions)");
         let set = PaneSet::builtin();
         let laid = o.lay_out(&set, &title_of);
         let sorted = laid.iter().find(|s| o.sections.iter().any(|x| x.sorted && x.name == s.name)).unwrap();
@@ -199,7 +199,8 @@ mod tests {
         let set = PaneSet::builtin();
         let order = Ordering::builtin().visible_order(&set, &title_of);
         let pos = |id: &str| order.iter().position(|x| x == id).unwrap();
-        assert!(pos("mouse-touchpad") + 1 == pos("privacy-security") && pos("privacy-security") + 1 == pos("biometrics") && pos("biometrics") + 1 == pos("date-time"));
+        // BL9900: Trackpad sits beside Mouse & Touchpad at the end of Personalisation, before Privacy.
+        assert!(pos("mouse-touchpad") + 2 == pos("trackpad") && pos("trackpad") + 1 == pos("privacy-security") && pos("privacy-security") + 1 == pos("lock-screen") && pos("lock-screen") + 1 == pos("biometrics") && pos("biometrics") + 1 == pos("sankasi-assistant") && pos("sankasi-assistant") + 1 == pos("date-time"));
     }
 
     #[test]

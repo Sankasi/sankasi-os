@@ -339,11 +339,8 @@ impl Default for TermConfig {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
         Self {
             font_family: String::new(),
-            // BL9696: increased default font size from 13→15 px so the prompt
-            // is readable against the translucent terminal body surface.
-            // BL9765 (pc5audit/terminal-text-contrast): raise the default further
-            // (16→17 px) — the audited prompt still read tiny on the glass body.
-            font_size: 17.0,
+            // BL9984: match macOS Terminal's 13 pt monospace default.
+            font_size: 18.0,
             font_weight: "regular".into(),
             antialiasing: "grayscale".into(),
             scrollback_lines: 10_000,
@@ -352,13 +349,15 @@ impl Default for TermConfig {
             cursor_style: CursorStyle::default(),
             cursor_blink: true,
             copy_on_select: false,
-            width: 1180,
-            height: 760,
+            // BL9984: 80 columns × 24 rows at the default cell metrics, with
+            // the unified title row and content padding included.
+            width: 648,
+            height: 464,
             shell,
             keybindings: Vec::new(), // empty = use default_keybindings() at lookup time
             ssh_hosts: Vec::new(),
 paste_confirm_lines: 2,
-            line_height: 1.0,
+            line_height: 1.2,
             scrollbar: true,
             session_rail: "hidden".into(),
             login_shell: false,
@@ -1012,11 +1011,11 @@ mod tests {
     #[test]
     fn bl4915_a_normal_saved_frame_is_kept_exactly() {
         let mut cfg = TermConfig::default();
-        assert_eq!(cfg.width, 1180);
-        assert_eq!(cfg.height, 760);
+        assert_eq!(cfg.width, 648);
+        assert_eq!(cfg.height, 464);
         cfg.clamp_sensible_frame();
-        assert_eq!(cfg.width, 1180, "a sensible saved frame must not be touched");
-        assert_eq!(cfg.height, 760);
+        assert_eq!(cfg.width, 648, "a sensible saved frame must not be touched");
+        assert_eq!(cfg.height, 464);
         // a deliberately small-but-readable frame the user saved stays too
         cfg.width = 900;
         cfg.height = 600;
@@ -3177,6 +3176,14 @@ mod bl3228_tests {
         let effective = resolve_ligature_font(&cfg.font_family);
         assert_eq!(effective, "JetBrains Mono",
             "BL3228: resolution still returns fallback even when disabled");
+    }
+
+    #[test]
+    fn bl9984_defaults_match_macos_terminal_metrics() {
+        let cfg = TermConfig::default();
+        assert_eq!(cfg.font_size, 18.0, "BL9984: macOS-sized monospace default at 2x capture scale");
+        assert_eq!(cfg.line_height, 1.2, "BL9984: macOS line spacing");
+        assert!(cfg.cursor_blink, "BL9984: cursor must blink by default");
     }
 }
 

@@ -76,7 +76,7 @@ fn bl4037_the_auto_preview_is_a_horizontal_split_with_a_divider_at_scale_2() {
 fn bl4038_the_keyboard_repeat_rows_are_above_the_footer_clearance_at_900x508() {
     let (_, log) = shipped("Keyboard", 0);
     let limit = controls_limit();
-    for label in ["Repeat Delay", "Repeat Rate"] { // BL9005: BL5524 labels
+    for label in ["Key repeat rate", "Delay until repeat"] { // BL9899: the capture's first-card labels
         let y = y_of(&log, label);
         assert!(y >= 0, "BL3731: {label} must be present in the render log");
         let bottom = y + ROW_H;

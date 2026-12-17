@@ -347,6 +347,9 @@ mod tests {
         // Feed prompt text into the active tab so it renders on the canvas.
         let tab = tabs.active_tab_mut();
             tab.feed_line("$ ");
+        // BL5292 loop #74: the prompt now sits at the first text row, just under the strip (BL9810's solid body hid it)
+        let rows = tab.state.rows;
+        tab.state.cursor = (rows.saturating_sub(1), 0);
 
         // Call the SHIPPED draw_frame_hover — this clears with window_canvas,
         // applies glass_tint wash, draws tab strip, chrome, and cell content.
@@ -387,7 +390,16 @@ mod tests {
 
         // PROOF 2: Prompt contrast — find the "$" glyph pixels and verify
         // ≥ 4.5:1 WCAG contrast against the canvas wash background.
-        let bg_px = u32_to_rgb(pixels[((tab_h + 100) as usize * bw as usize + 100)]);
+        // BL5292 loop #74: the body is a gradient glass wash, so the backdrop beside the prompt is the darkest pixel of the prompt's own rows
+        // (the worst backdrop for a light prompt ink), taken past the prompt's 3-cell left inset (the "$" lives there)
+        let inset = (crate::term::TerminalState::LEFT_INSET_CELLS as u32 * 8).max(24);
+        let prompt_y_start = tab_h + 4; // the first row starts at the 8 px inset under the strip (the old +30 skipped it)
+        let prompt_y_end = tab_h + 40;
+        let bg_px = (prompt_y_start..prompt_y_end.min(h))
+            .flat_map(|y| (inset..120u32).map(move |x| (y, x)))
+            .map(|(y, x)| u32_to_rgb(pixels[(y as usize * bw as usize + x as usize)]))
+            .min_by_key(|c| c[0] as i32 + c[1] as i32 + c[2] as i32)
+            .unwrap_or([0, 0, 0]);
         let relative_luminance = |c: [u8; 3]| -> f64 {
             let linearize = |v: u8| -> f64 {
                 let s = v as f64 / 255.0;
@@ -400,8 +412,6 @@ mod tests {
         // Scan the prompt region for the brightest non-bg pixel (glyph interior).
         let mut best_text_px = None;
         let mut best_delta = 0i32;
-        let prompt_y_start = tab_h + 4; // the first row starts at the 8 px inset under the strip (the old +30 skipped it)
-        let prompt_y_end = tab_h + 40;
         for py in prompt_y_start..prompt_y_end.min(h) {
             for px_x in 20..120u32 {
                 let idx = py as usize * bw as usize + px_x as usize;
@@ -410,7 +420,8 @@ mod tests {
                     // the block cursor is the accent fill, not text: it is skipped (it was the sampled "text" at 3.18:1)
                     let acc = theme.token("accent").unwrap_or(theme.accent);
                     if (0..3).all(|c| (px[c] as i32 - acc[c] as i32).abs() < 16) { continue; }
-                    let delta: i32 = (0..3).map(|c| (px[c] as i32 - bg_px[c] as i32).abs()).max().unwrap_or(0);
+                    // BL5292 loop #74: the prompt ink is the theme's light text over the dark wash; the farthest pixel in that direction
+                    let delta: i32 = (0..3).map(|c| (px[c] as i32 - bg_px[c] as i32).max(0)).max().unwrap_or(0);
                     if delta > best_delta {
                         best_delta = delta;
                         best_text_px = Some(px);

@@ -851,17 +851,19 @@ pub(crate) fn draw_medium_card(
     // Frosted card surface
     crate::design::card_surface(buf, theme, x, y, w, h, None, 1);
 
-    // Screenshot zone (top 140px, rounded top corners per §5.2.2)
+    // Screenshot zone (top 120px, rounded top corners per §5.2.2)
     let ss_h = bm::V3_MEDIUM_SCREENSHOT_H;
     if let Some(shot) = app.gallery_screenshots().first() {
         if let Some(rc) = crate::ui_gallery::image_of_background(state, &shot.url, 220) {
             let (iw, ih, rgba) = &*rc;
-            // Fill the screenshot zone, cropping to fit
-            let scale = f32::max(w as f32 / *iw as f32, ss_h as f32 / *ih as f32);
-            let dw = (*iw as f32 * scale) as u32;
-            let dh = (*ih as f32 * scale) as u32;
+            // BL9963 (review 2026-12-16-0714, loop 145): "no clipped art" — the screenshot is drawn with
+            // contain (the whole image, centred in the zone), never cropped to fill it. The old cover
+            // scale (f32::max) cut the top and bottom of every wide screenshot.
+            let scale = f32::min(w as f32 / *iw as f32, ss_h as f32 / *ih as f32);
+            let dw = (*iw as f32 * scale).max(1.0) as u32;
+            let dh = (*ih as f32 * scale).max(1.0) as u32;
             let dx = x + (w - dw as i32) / 2;
-            let dy = y;
+            let dy = y + (ss_h - dh as i32) / 2;
             crate::ui_browse::blit_rgba_fit(buf, dx, dy, dw, dh, *iw, *ih, rgba);
         }
     } else {
@@ -919,8 +921,18 @@ pub(crate) fn draw_medium_card(
     // generic packaging terminology. Replaces meaningful_summary() which
     // only matched exact generic phrases and leaked jargon through.
     let (btn_x, btn_y, btn_w, btn_h) = bm::v3_medium_button_rect(x, y);
+    // BL9963: a summary the app has none of, or that the jargon filter empties, must not leave the
+    // description zone blank — the card falls back to a plain availability line (the grid card's BL9823
+    // rule) so every medium card carries name + summary + labelled action.
+    let meta = crate::browse_model::CardMeta::of(app);
+    let summary = crate::ui_browse::plain_summary(&app.summary);
+    let summary: std::borrow::Cow<'_, str> = if summary.is_empty() {
+        std::borrow::Cow::Owned(format!("Available to install from {}.", meta.source))
+    } else {
+        summary
+    };
     // BL9693: description also needs contrast tuning against card surface.
-    let desc_lines = wrap_text(font, &crate::ui_browse::plain_summary(&app.summary), w - pad * 2, 2);
+    let desc_lines = wrap_text(font, &summary, w - pad * 2, 2);
     for (li, line) in desc_lines.iter().enumerate() {
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body,
             font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, x + pad, meta_y + 26 + li as i32 * 20, line, text_primary));
@@ -931,7 +943,7 @@ pub(crate) fn draw_medium_card(
     // Hierarchy: Title2 name > Body description > Caption source badge.
     // BL5415: also replaces raw "Metapackage" origin text with user-facing
     // category label via origin_display_name (already sanitised in CardMeta).
-    let meta = crate::browse_model::CardMeta::of(app);
+    // (BL9963: `meta` is built above, next to the description fallback.)
     let source = ellipsize_to_width(font, &meta.source, (btn_x - x - pad - 8).max(40));
     let src_y = btn_y + (btn_h - 16) / 2;
     // BL9693: tune secondary text contrast against card surface too.
@@ -3566,5 +3578,122 @@ mod bl9323_tests {
             };
             assert!(set.contains_key(glyph), "BL9323: {n} resolves to a real icon ({glyph})");
         }
+    }
+}
+
+#[cfg(test)]
+mod bl9963_tests {
+    use super::*;
+    use crate::store_core::{AppInfo, AppSource};
+    use sankasi_toolkit::render::{u32_to_rgb, Renderer};
+    use sankasi_ui::theme::Theme;
+    use std::time::Instant;
+
+    fn card_app(name: &str, summary: &str) -> AppInfo {
+        AppInfo {
+            id: format!("com.example.bl9963{name}"),
+            name: name.to_string(),
+            summary: summary.to_string(),
+            icon: None,
+            source: AppSource::Deb,
+            origin: "sankasi-main".to_string(),
+            package_name: format!("bl9963-{name}"),
+            ..AppInfo::default()
+        }
+    }
+
+    /// The card's interior surface colour over the page bg (the shipped compositing helper,
+    /// the same one bl5516's pixel test trusts): an ink pixel is one that differs from it.
+    fn surface(theme: &Theme) -> [u8; 3] {
+        crate::design::card_fill(theme)
+    }
+
+    fn ink(px: [u8; 3], surf: [u8; 3]) -> bool {
+        (0..3).map(|c| (px[c] as i32 - surf[c] as i32).abs()).sum::<i32>() > 24
+    }
+
+    /// BL9963 (review 2026-12-16-0714, loop 145): every grid card carries its name (Title3 beside the icon),
+    /// a summary line and the labelled Install / Open action inside the card — measured on the shipped
+    /// draw_card_at path in Light and Dark. A summary the app has none of falls back to the availability
+    /// line, so the summary band is never blank.
+    #[test]
+    fn bl9963_every_grid_card_keeps_name_summary_and_labelled_action() {
+        let summaries = ["A useful application for daily tasks", ""];
+        for theme in [Theme::dark(), Theme::light()] {
+            let bg = theme.token("bg").unwrap_or(theme.bg);
+            let surf = surface(&theme);
+            for summary in summaries {
+                let app = card_app("Grid", summary);
+                let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+                let state = crate::state::StoreState::new_for_test();
+                let mut buf = Renderer::new(1200, 300);
+                buf.clear(bg);
+                let (cx, cy, cw, ch) = crate::browse_model::card_rect_t(0, 1200, 0);
+                crate::ui_browse::draw_card_at(&mut buf, &theme, &mut font, &state, &app, 0, 0, 1200, 0.0, Instant::now());
+                let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, 0);
+                let px = |x: i32, y: i32| u32_to_rgb(buf.pixels()[(y as u32 * buf.size().0 + x as u32) as usize]);
+                let count = |x0: i32, y0: i32, x1: i32, y1: i32| -> usize {
+                    (x0..x1).flat_map(|x| (y0..y1).map(move |y| px(x, y))).filter(|c| ink(*c, surf)).count()
+                };
+                let (tag, n, s, a) = (summary.is_empty(),
+                    count(cx + 76, cy + 2, cx + cw - 6, cy + 56),
+                    count(cx + 12, cy + 64, bx - 8, (by - 2).max(cy + 66)),
+                    count(bx + 2, by + 2, bx + bw - 2, by + bh - 2));
+                assert!(n > 30, "BL9963[{tag}]: the grid card's name is missing ({n} ink px)");
+                assert!(s > 30, "BL9963[{tag}]: the grid card's summary is missing ({s} ink px)");
+                assert!(a > 100, "BL9963[{tag}]: the grid card's labelled action is missing ({a} px)");
+            }
+        }
+    }
+
+    /// BL9963: every Discover medium card keeps its name, a summary line and the labelled action in the
+    /// metadata zone, Light and Dark. A summary emptied by the jargon filter (or absent) falls back to the
+    /// availability line, so the description band below the name is never blank.
+    #[test]
+    fn bl9963_every_medium_card_keeps_name_summary_and_labelled_action() {
+        let summaries = ["A useful application for daily tasks", ""];
+        let (cw, ch) = (bm::V3_MEDIUM_CARD_W, bm::V3_MEDIUM_CARD_H);
+        let ss_h = bm::V3_MEDIUM_SCREENSHOT_H;
+        for theme in [Theme::dark(), Theme::light()] {
+            let bg = theme.token("bg").unwrap_or(theme.bg);
+            let surf = surface(&theme);
+            for summary in summaries {
+                let app = card_app("Medium", summary);
+                let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+                let state = crate::state::StoreState::new_for_test();
+                let mut buf = Renderer::new(300, 360);
+                buf.clear(bg);
+                draw_medium_card(&mut buf, &theme, &mut font, &state, &app, 20, 20, cw, ch, Instant::now());
+                let (bx, by, bw, bh) = bm::v3_medium_button_rect(20, 20);
+                let px = |x: i32, y: i32| u32_to_rgb(buf.pixels()[(y as u32 * buf.size().0 + x as u32) as usize]);
+                let count = |x0: i32, y0: i32, x1: i32, y1: i32| -> usize {
+                    (x0..x1).flat_map(|x| (y0..y1).map(move |y| px(x, y))).filter(|c| ink(*c, surf)).count()
+                };
+                let (tag, n, s, a) = (summary.is_empty(),
+                    count(20 + 12, 20 + ss_h + 12, 20 + cw - 12, 20 + ss_h + 12 + 26),
+                    count(20 + 12, 20 + ss_h + 12 + 26, bx - 8, 20 + ss_h + 12 + 58),
+                    count(bx + 2, by + 2, bx + bw - 2, by + bh - 2));
+                assert!(n > 30, "BL9963 medium[{tag}]: the card's name is missing ({n} ink px)");
+                assert!(s > 20, "BL9963 medium[{tag}]: the card's summary is missing ({s} ink px)");
+                assert!(a > 100, "BL9963 medium[{tag}]: the card's labelled action is missing ({a} px)");
+            }
+        }
+    }
+
+    /// BL9963: the medium card's screenshot is drawn with contain (the whole image, centred in the zone),
+    /// never cropped to fill it, and its description falls back to the availability line when the summary
+    /// is empty or filtered away.
+    #[test]
+    fn bl9963_medium_card_art_is_contained_and_summary_falls_back() {
+        let src = include_str!("v3_discover.rs");
+        let fn_start = src.find("pub(crate) fn draw_medium_card(").expect("draw_medium_card must exist");
+        let fn_end = src[fn_start..].find("\n// ─── Category Tiles").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("f32::min(w as f32 / *iw as f32, ss_h as f32 / *ih as f32)"),
+            "BL9963: the medium card's artwork must be contain-scaled (f32::min), not cropped to fill");
+        assert!(!body.contains("f32::max(w as f32 / *iw as f32, ss_h as f32 / *ih as f32)"),
+            "BL9963: the medium card's cover crop must be gone");
+        assert!(body.contains("Available to install from"),
+            "BL9963: the medium card's summary must fall back to the availability line");
     }
 }

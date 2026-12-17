@@ -619,6 +619,8 @@ fn dropping_a_window_on_a_title_bar_makes_tabs_and_a_tab_click_shows_it() {
     let mut s = state();
     let a = window(&mut s, 1, true);
     let b = window(&mut s, 2, true);
+    // BL9957: only windows of one app become tabs of each other, so both are this app here
+    s.windows.get_mut(&b).unwrap().app_id = "com.test.app1".into();
     // b sits elsewhere
     s.windows.get_mut(&b).unwrap().geometry = Rect {
         x: 700,
@@ -734,6 +736,8 @@ fn window_keys_tile_thirds_cycle_tabs_and_untab() {
     let mut s = state();
     let a = window(&mut s, 1, true);
     let b = window(&mut s, 2, true);
+    // BL9957: only windows of one app become tabs of each other, so both are this app here
+    s.windows.get_mut(&b).unwrap().app_id = "com.test.app1".into();
     set_focus(&mut s, Some(a));
     let seat = InputSeat::new_test(1920, 1080);
     let sup_shift = KeyModifiers {

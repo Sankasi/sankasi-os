@@ -117,20 +117,21 @@ mod bl3107_tests {
     fn bl3107_repeat_delay_slider_action_computes_stepped_value() {
         with_temp_config(|| {
             dc::set_keyboard_repeat_delay(500).unwrap();
-            // Simulate drag at start of track (track_x=400, track_w=200) → should give 100 ms (BL3380).
+            // BL9899: the capture's slider runs Long → Short, so the start of the track is the long end.
+            // Simulate drag at start of track (track_x=400, track_w=200) → 1000 ms.
             let result = hits::perform_slider(&Act::RepeatDelaySlider { track_x: 400, track_w: 200 }, 400);
             assert!(result.is_ok(), "BL3107: delay slider at start must succeed: {:?}", result);
-            assert_eq!(dc::load().keyboard_repeat_delay, 100, "BL3380: slider at start must give 100 ms");
+            assert_eq!(dc::load().keyboard_repeat_delay, 1000, "BL9899: slider at start (Long) must give 1000 ms");
 
-            // Simulate drag at end of track → should give 1000 ms.
+            // Simulate drag at end of track → 100 ms.
             let result = hits::perform_slider(&Act::RepeatDelaySlider { track_x: 400, track_w: 200 }, 600);
             assert!(result.is_ok(), "BL3107: delay slider at end must succeed: {:?}", result);
-            assert_eq!(dc::load().keyboard_repeat_delay, 1000, "BL3107: slider at end must give 1000 ms");
+            assert_eq!(dc::load().keyboard_repeat_delay, 100, "BL9899: slider at end (Short) must give 100 ms");
 
-            // Simulate drag at 22.2% (300 ms target): 400 + 0.2222 * 200 = 444 → raw = 100 + 0.2222*900 = 300.
+            // Simulate drag at 22.2%: 400 + 0.2222 * 200 = 444 → raw = 1000 - 0.2222*900 = 800.
             let result = hits::perform_slider(&Act::RepeatDelaySlider { track_x: 400, track_w: 200 }, 444);
-            assert!(result.is_ok(), "BL3107: delay slider at 300 ms position must succeed");
-            assert_eq!(dc::load().keyboard_repeat_delay, 300, "BL3380: slider at 22% must give 300 ms");
+            assert!(result.is_ok(), "BL3107: delay slider at 800 ms position must succeed");
+            assert_eq!(dc::load().keyboard_repeat_delay, 800, "BL9899: slider at 22% must give 800 ms");
         });
     }
 

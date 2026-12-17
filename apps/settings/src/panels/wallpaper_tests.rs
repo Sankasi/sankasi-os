@@ -59,7 +59,7 @@ fn bl1229_render_at_fixed_900_keeps_photo_tabs_and_gallery_separate() {
                     // own the left column and Add photo sits in the right controls
                     // column, so they are separated horizontally; a stacked narrow
                     // pane keeps the gallery below the controls (vertical separation).
-                    let two_col = width >= 640;
+                    let two_col = width >= super::STACKED_BELOW;
                     for tab in &tabs {
                         if two_col {
                             assert!(tab.x + tab.w <= add.x || add.x + add.w <= tab.x,
@@ -984,7 +984,7 @@ fn bl5086_preview_and_desktop_agree_on_the_wallpaper_state() {
         // BL5300 (loop #40): the preview heads the right controls column in the
         // two-column layout (left column = gallery); a stacked narrow pane puts it
         // at the pane's left edge. It fills that column's width, capped at 720.
-        let stacked = 596 < 640;
+        let stacked = 596 < super::STACKED_BELOW;
         let col_w = if stacked { 596 } else { (596i32 * 32 / 100).clamp(320, 420) };
         let card_x = if stacked { 0 } else { col_w + 16 };
         let pw = (596 - card_x).min(720);
@@ -1644,4 +1644,85 @@ fn bl5300_loop61_preview_hero_height_is_capped_so_controls_start_in_view() {
     let tail = &src[site..site + 300];
     assert!(tail.contains("draw_preview(buf"),
         "BL5300: the capped height must be the height the shipped draw_preview call uses");
+}
+
+// BL5300 (loop #77, review 2026-12-16-0033, 24-settings-wallpaper 2/5): the capture
+// showed the counted categories below every control with no thumbnails in the
+// visible area, and the preview's relationship to the desktop left unexplained.
+// the test machine's Settings window is ~892 px logical, whose content column (~628 px) fell
+// under the old 640 px stacked threshold; the pane stacked and the gallery went
+// below the fold. The two-column layout now reaches down to STACKED_BELOW.
+
+/// The gallery's counted tabs and the first thumbnail row are inside the initial
+/// viewport at the test machine's pane width — the shipped draw_content path, pixel-level hits.
+#[test]
+fn bl5300_loop77_gallery_visible_in_first_viewport_at_pc3_pane_width() {
+    let dir = fixture();
+    let entries = wp::entries();
+    // no collection is chosen: the grid follows the applied wallpaper's
+    // collection, so no global selection leaks to the other tests
+    let mut theme = Theme::dark();
+    theme.reduce_motion = true;
+    // the test machine's content column: window 892 px logical => sidebar 240 + 2 * 12 margins
+    let width: i32 = 892 - 240 - 24; // 628
+    let height: i32 = 1000;
+    let mut frame = Renderer::new_scaled_f((width + 280) as u32, height as u32, 2.0);
+    let mut font = FontCache::new(13.0);
+    frame.clear(theme.bg);
+    hits::clear();
+    // one draw is enough: the dissolve blends pixels, the hit table is the same
+    draw_content(&mut frame, &theme, &mut font, 272, 60, width as u32, 0, "", &entries);
+    let all = hits::all();
+    let tabs: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28).collect();
+    assert_eq!(tabs.len(), 3, "the three counted collections are present");
+    // the tab strip owns the TOP of the pane (two-column layout), not the bottom
+    assert!(tabs.iter().all(|t| t.y <= 60 + 8),
+        "the counted categories start at the top of the pane, got {:?}", tabs.iter().map(|t| t.y).collect::<Vec<_>>());
+    let add = all.iter().find(|h| matches!(h.act, Act::WpAddPhoto)).unwrap();
+    assert!(add.y > tabs[0].y + tabs[0].h,
+        "the categories are above the controls, not below them (loop #77 had them below)");
+    // the first thumbnail row sits entirely inside the initial viewport
+    let tiles: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+    assert!(!tiles.is_empty(), "the gallery shows thumbnails");
+    let first_row_bottom = tiles.iter().map(|t| t.y + t.h as i32).min().unwrap();
+    assert!(first_row_bottom <= height - 32,
+        "the first thumbnail row is inside the first viewport (bottom {first_row_bottom} of {height})");
+    // and stays in the gallery's own column, clear of the controls column
+    // (hit rects carry the grid's ±4 px padding)
+    for t in &tiles {
+        assert!(t.x + 4 >= 272 && t.x + t.w as i32 - 4 <= 272 + 320 + 8,
+            "thumbnails stay in the gallery column (got {:?})", t);
+    }
+    // discriminates the old stacked behaviour: at a pane below STACKED_BELOW the
+    // layout still stacks and the categories sit below the controls
+    let mut frame2 = Renderer::new_scaled_f((540 + 280) as u32, height as u32, 2.0);
+    frame2.clear(theme.bg);
+    hits::clear();
+    draw_content(&mut frame2, &theme, &mut font, 272, 60, 540, 0, "", &entries);
+    let all2 = hits::all();
+    let tabs2: Vec<_> = all2.iter().filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28).collect();
+    let add2 = all2.iter().find(|h| matches!(h.act, Act::WpAddPhoto)).unwrap();
+    assert!(tabs2.iter().all(|t| t.y > add2.y),
+        "a pane narrower than STACKED_BELOW still stacks (categories below the controls) — the test discriminates");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The preview/desktop relationship is stated in both badge states (loop #77:
+/// "the relationship is unexplained"), through the shipped draw_content path.
+#[test]
+fn bl5300_loop77_relation_note_explains_preview_desktop_relationship() {
+    // the pure chooser the shipped path calls
+    assert_eq!(relation_note(true, false, "Sankasi ribbon dark").as_deref(),
+        Some("The desktop is showing this picture: Sankasi ribbon dark."));
+    let note = relation_note(false, true, "Sankasi ribbon dark").unwrap();
+    assert!(note.contains("diagnostic test wallpaper") && note.contains("press Apply"),
+        "the diagnostic state says so and gives the action: {note}");
+    let note = relation_note(false, false, "Sankasi ribbon dark").unwrap();
+    assert!(note.contains("press Apply"), "{note}");
+    assert_eq!(relation_note(true, false, ""), None, "no name, no note");
+    // the shipped path uses the chooser for both states (not only the old
+    // not-applied branch)
+    let src = std::fs::read_to_string("src/panels/wallpaper.rs").unwrap();
+    assert!(src.contains("if let Some(relation_note) = relation_note(is_applied, wp::test_backdrop_active(), &name)"),
+        "draw_content draws the relation note from relation_note(is_applied, ...)");
 }

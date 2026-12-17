@@ -3,7 +3,26 @@
 
 # BL5007: macOS-parity polish pass - search keywords so Settings search finds every control
 # on the Accessibility page, not just the Motor group. Section names are the drawn section headers.
-terms = ["accessibility", "a11y", "screen reader", "zoom", "magnify", "larger text", "text size", "cursor size", "pointer", "high contrast", "reduce motion", "animation", "visual alerts", "flash screen", "mono audio", "hearing", "sticky keys", "slow keys", "bounce keys", "keyboard", "on-screen keyboard", "osk", "sign-in", "login screen", "vision", "motor"]
+# BL9881 (owner/settings-mac-appearance-pane): Large text, Reduce transparency, Reduced motion, High contrast and
+# Cursor size left the Appearance pane's duplicate block for this pane; the vocabulary answers their old queries here.
+terms = ["accessibility", "a11y", "screen reader", "zoom", "magnify", "larger text", "text size", "cursor size", "pointer", "high contrast", "reduce motion", "reduced motion", "animation", "visual alerts", "flash screen", "mono audio", "hearing", "sticky keys", "slow keys", "bounce keys", "keyboard", "on-screen keyboard", "osk", "sign-in", "login screen", "vision", "motor", "large text", "bigger text", "transparency", "reduce transparency"]
+
+# BL9881: the toggles that moved out of the Appearance pane answer their own queries.
+[[section]]
+name = "Large text"
+terms = ["large text", "bigger text", "readability", "accessibility"]
+
+[[section]]
+name = "Cursor size"
+terms = ["pointer", "mouse", "cursor", "bigger pointer"]
+
+[[section]]
+name = "Reduce transparency"
+terms = ["transparency", "solid", "opacity", "blur"]
+
+[[section]]
+name = "Reduced motion"
+terms = ["motion", "animation", "movement", "vestibular", "calm"]
 
 [[section]]
 name = "Vision"

@@ -11,12 +11,13 @@ fn px(b: &Renderer, x: i32, y: i32) -> [u8; 3] {
 #[test]
 fn bl1695_the_two_titles_are_distinct() {
     let theme = Theme::dark();
-    // the two group names are distinct in the drawn pane
+    // BL9881: the group names are now the macOS ones — "APPEARANCE" (the mode previews) and
+    // "LIQUID GLASS" (the intensity slider) — and the mode previews are no longer labelled "Palette".
     TEXT_LOG.with(|l| l.borrow_mut().clear());
     let mut pane = Renderer::new(900, 900);
     pane.clear(theme.bg);
     draw_appearance(&mut pane, &theme, &mut FontCache::new(13.0), 272, 16, 596);
     let texts: Vec<String> = TEXT_LOG.with(|l| l.borrow().iter().map(|(t, _, _)| t.clone()).collect());
-    assert!(texts.iter().any(|t| t == "Appearance mode") && texts.iter().any(|t| t == "Palette"), "{texts:?}");
-    assert!(!texts.iter().any(|t| t.eq_ignore_ascii_case("theme")), "THEME no longer labels the mode previews");
+    assert!(texts.iter().any(|t| t == "APPEARANCE") && texts.iter().any(|t| t == "LIQUID GLASS"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Palette"), "the mode previews are no longer the Palette control");
 }

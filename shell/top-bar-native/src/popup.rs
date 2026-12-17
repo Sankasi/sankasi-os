@@ -498,6 +498,8 @@ let output = self.clicked_output_slot();
             cal_events: self.calendar_agenda().len(),
             cal_action: self.calendar_app.is_some(),
             cc_detail_rows: self.cc_detail_len(),
+            // BL5604: the same tile set the grid is laid out from
+            cc_tile_set: Some(self.cc_data().tile_set()),
             tray_menu_rows: self.tray_menu_rows().len(),
             tray_menu_height: crate::sni::menu_layout(&self.tray_menu_rows()).height as u32,
             tray_hidden: self.layout.hidden_tray.len(),

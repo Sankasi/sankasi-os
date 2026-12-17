@@ -15,6 +15,30 @@ fn config() -> tempfile::TempDir {
     root
 }
 fn frame(theme: &Theme) -> Renderer {
+    // BL9899: this test's subject is the shortcut table, which lives in the pane's Keyboard Shortcuts sheet.
+    frame_shortcuts(theme)
+}
+
+/// The Keyboard pane with a sheet open (BL9899), drawn as the pane's own draw() draws it.
+fn frame_with_sheet(theme: &Theme, sheet: u8) -> Renderer {
+    crate::panels::keyboard::set_sheet(sheet);
+    let image = frame_sheet(theme);
+    crate::panels::keyboard::set_sheet(0);
+    image
+}
+
+/// The Keyboard Shortcuts sheet (BL9899): the shortcut table and the key-repeat switch.
+fn frame_shortcuts(theme: &Theme) -> Renderer {
+    frame_with_sheet(theme, 1)
+}
+
+/// The Input Sources sheet (BL9899): the layout rows with Add Source and Remove.
+fn frame_sources(theme: &Theme) -> Renderer {
+    frame_with_sheet(theme, 2)
+}
+
+/// The Keyboard pane with whichever sheet is open, as the window draws it.
+fn frame_sheet(theme: &Theme) -> Renderer {
     let mut image = Renderer::new(1000, 2800);
     image.clear(theme.bg);
     hits::clear();
@@ -56,6 +80,7 @@ fn label_occurrences(image: &Renderer, text: &str, theme: &Theme) -> usize {
 fn bl1250_terminal_action_is_painted_once_with_both_bindings_retained() {
     let _root = config();
     let theme = Theme::dark();
+    // BL9899: the shortcut rows live in the Keyboard Shortcuts sheet (frame() opens it).
     let image = frame(&theme);
     assert_eq!(
         label_occurrences(&image, "Launch terminal", &theme),
@@ -69,13 +94,15 @@ fn bl1250_terminal_action_is_painted_once_with_both_bindings_retained() {
 #[test]
 fn bl1250_layout_chips_start_without_a_duplicate_enabled_layouts_card() {
     let _root = config();
-    let _image = frame(&Theme::dark());
+    // BL9899: the chips are the Input Sources sheet's rows.
+    let _image = frame_sources(&Theme::dark());
     KEYBOARD_CHIPS.with(|chips| {
         let chips = chips.borrow();
         // BL3752: chips are drawn; exact Y varies with pill flow layout.
         assert!(!chips.is_empty(), "layout chips must be drawn");
         let min_y = chips.iter().map(|c| c.1).min().unwrap();
-        assert!(min_y >= 20 + section_h(), "chips start after the section heading");
+        // BL9899: the sheet's heading sits at y, then its hint line, then the rows.
+        assert!(min_y >= 20 + section_h() + 20, "chips start after the sheet's heading");
         for code in ["us", "de"] {
             assert_eq!(chips.iter().filter(|c| c.4 == code).count(), 1);
         }
@@ -260,6 +287,9 @@ fn bl1250_layout_picker_preserves_enabled_order_custom_codes_and_real_toggle_act
     );
     assert!(choices[0].active && choices[0].enabled);
     assert_eq!(choices.iter().filter(|c| c.code == "us").count(), 1);
+    // BL9899: the layout rows live in the Input Sources sheet; the focus items are read from a
+    // frame with that sheet drawn (the main page only shows the current layout behind Edit…).
+    let _ = frame_sources(&theme);
     let names = extra_focus_items(Panel::Keyboard);
     assert!(names
         .iter()
@@ -286,6 +316,8 @@ fn bl1250_controls_fit_narrow_and_wide_panes_in_both_themes_and_scales() {
                 let mut image = Renderer::new_scaled_f(width + 300, 2800, scale);
                 image.clear(theme.bg);
                 hits::clear();
+                // BL9899: the shortcut rows are in the Keyboard Shortcuts sheet, as the pane's button opens it.
+                crate::panels::keyboard::set_sheet(1);
                 draw_keyboard(
                     &mut image,
                     &theme,
@@ -294,6 +326,7 @@ fn bl1250_controls_fit_narrow_and_wide_panes_in_both_themes_and_scales() {
                     20,
                     width,
                 );
+                crate::panels::keyboard::set_sheet(0);
                 let all = hits::all();
                 let shortcuts: Vec<_> = all
                     .iter()
@@ -308,6 +341,10 @@ fn bl1250_controls_fit_narrow_and_wide_panes_in_both_themes_and_scales() {
                     assert!(hit.y + (hit.h as i32) < 2800);
                 }
                 KEYBOARD_CHIPS.with(|chips| {
+                    // BL9899: the layout rows are the Input Sources sheet.
+                    crate::panels::keyboard::set_sheet(2);
+                    draw_keyboard(&mut image, &theme, &mut FontCache::new(13.0), 260, 20, width);
+                    crate::panels::keyboard::set_sheet(0);
                     let chips = chips.borrow();
                     assert_eq!(chips.len(), dc::enabled_layouts(&dc::load()).len(), "BL4267: one row per enabled source");
                     for &(x, _, w, _, _, _) in chips.iter() {
@@ -346,11 +383,15 @@ mod bl1347_support;
 #[test]
 fn bl1347_settings_keyboard_secondary_action_uses_selected_pixels() {
  let _root=config();let mut cfg=dc::load();cfg.shortcuts.iter_mut().find(|s| s.action=="terminal").unwrap().key=59;dc::save(&cfg).unwrap();
+ // BL9899: Reset All lives in the Keyboard Shortcuts sheet.
  for t in [Theme::dark(),Theme::light()] {
-  let _=frame(&t);
+  let _=frame_shortcuts(&t);
   let r=hits::all().into_iter().find(|h| matches!(h.act,hits::Act::ResetAllShortcuts)).unwrap();
   let mut font=FontCache::new(13.0);
   bl1347_support::exercise(if t.dark {"settings-dark"} else {"settings-light"},&t,(r.x,r.y,r.w,r.h),(1000,2800),
-   |b| {hits::clear();draw_keyboard(b,&t,&mut font,260,20,700);});
+   // BL9899: the rect comes from the Keyboard Shortcuts sheet's frame, so the exercise's repaint
+   // must draw that sheet open too — the main page has no Reset All button at that rect.
+   |b| {hits::clear();crate::panels::keyboard::set_sheet(1);draw_keyboard(b,&t,&mut font,260,20,700);crate::panels::keyboard::set_sheet(0);});
  }
+ crate::panels::keyboard::set_sheet(0);
 }

@@ -191,6 +191,34 @@ pub fn reset_all_shortcuts() -> Result<(), String> {
     Ok(())
 }
 
+/// BL9891 (owner/settings-mac-spotlight): the Spotlight page's "Reset Quick Keys…": restore the
+/// default chords of the live app-launch actions the search targets (the LIVE_ACTIONS of the shared
+/// table's Apps category) to their defaults, in one load/save. Returns how many were restored.
+pub fn reset_app_quick_keys() -> Result<usize, String> {
+    let live_apps: Vec<&'static str> = sankasi_shortcuts::LIVE_ACTIONS
+        .iter()
+        .copied()
+        .filter(|a| {
+            sankasi_shortcuts::SHORTCUTS
+                .iter()
+                .any(|sc| sc.action_id == *a && sc.category == sankasi_shortcuts::ShortcutCategory::Apps)
+        })
+        .collect();
+    let defaults = default_shortcuts();
+    let mut cfg = load();
+    let mut restored = 0;
+    for s in cfg.shortcuts.iter_mut() {
+        if live_apps.contains(&s.action.as_str()) {
+            if let Some(d) = defaults.iter().find(|d| d.action == s.action) {
+                *s = d.clone();
+                restored += 1;
+            }
+        }
+    }
+    save(&cfg)?;
+    Ok(restored)
+}
+
 /// BL2550: Replace a conflicting shortcut binding — remove any existing binding
 /// that uses the same key combination, then bind `action` to it. Unlike
 /// `rebind_shortcut` which rejects conflicts, this resolves them by unbinding
@@ -249,6 +277,13 @@ impl Default for DndScheduleCfg {
     }
 }
 
+/// BL9899: one text replacement: typing `trigger` replaces it with `replacement`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct TextReplacement {
+    pub trigger: String,
+    pub replacement: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopConfig {
     #[serde(default = "default_display_scale")]
@@ -281,6 +316,22 @@ pub struct DesktopConfig {
     /// BL2626: touchpad sensitivity (0.1–3.0, step 0.1, default 1.0).
     #[serde(default = "default_touchpad_sensitivity")]
     pub touchpad_sensitivity: f64,
+    /// BL9900: the Trackpad page's open tab: 0 = Point & Click (default), 1 = Scroll & Zoom, 2 = More Gestures.
+    /// Kept here, not only in the page, so a page the owner left on another tab reopens on it.
+    #[serde(default)]
+    pub trackpad_tab: u8,
+    /// BL9900: the click pressure on the Trackpad page: 0 = Light, 1 = Medium (default), 2 = Firm.
+    #[serde(default)]
+    pub trackpad_click_force: u8,
+    /// BL9900: Force Click and haptic feedback on the Trackpad page (default on, as on macOS).
+    #[serde(default = "default_true")]
+    pub trackpad_force_click_feedback: bool,
+    /// BL9900: what triggers Look up & data detectors: 0 = Force Click with One Finger (default), 1 = Click with One Finger.
+    #[serde(default)]
+    pub trackpad_lookup_mode: u8,
+    /// BL9900: the secondary click trigger: 0 = Click with Two Fingers (default), 1 = Click with Three Fingers.
+    #[serde(default)]
+    pub trackpad_secondary_click: u8,
     #[serde(default)]
     pub reduce_transparency: bool,
     #[serde(default)]
@@ -458,6 +509,24 @@ pub struct DesktopConfig {
     /// BL178: monospace font family name (for Terminal and code editors).
     #[serde(default = "default_monospace_font_family")]
     pub monospace_font_family: String,
+    /// BL9881: the macOS "Liquid Glass" intensity (0–100, default 50). Settings > Appearance > Liquid Glass.
+    #[serde(default = "default_liquid_glass")]
+    pub liquid_glass: u32,
+    /// BL9881: the macOS Multicolor accent circle (Settings > Appearance > Theme > Color) is the selected accent.
+    #[serde(default)]
+    pub accent_multicolor: bool,
+    /// BL9881: the text highlight colour id (Settings > Appearance > Theme > Text highlight color); "automatic" by default.
+    #[serde(default = "default_text_highlight_color")]
+    pub text_highlight_color: String,
+    /// BL9881: the icon & widget style id (Settings > Appearance > Theme): "default", "dark", "clear" or "tinted".
+    #[serde(default = "default_icon_widget_style")]
+    pub icon_widget_style: String,
+    /// BL9881: the folder colour id (Settings > Appearance > Theme > Folder color); "automatic" by default.
+    #[serde(default = "default_folder_color")]
+    pub folder_color: String,
+    /// BL9881: the sidebar icon size id (Settings > Appearance > Windows): "small", "medium" (default) or "large".
+    #[serde(default = "default_sidebar_icon_size")]
+    pub sidebar_icon_size: String,
     /// BL3 Privacy: lock the session when the system suspends. Default true.
     #[serde(default = "default_true")]
     pub lock_on_suspend: bool,
@@ -536,6 +605,10 @@ pub struct DesktopConfig {
     /// desktop.json so the user's choices survive reboots.
     #[serde(default)]
     pub background_whitelist: Vec<String>,
+    /// BL9888: Settings > Desktop & Dock — the dock's own choices (owner reference: the macOS Desktop & Dock page).
+    /// Mirrored by compositor/src/config/platform_files.rs::DockConfig; the top bar reads `dock.show_indicators`.
+    #[serde(default)]
+    pub dock: DockConfig,
     /// BL550: Action when power button is pressed. One of "suspend", "shutdown",
     /// "ask". Default "ask". Written to logind.conf drop-in.
     #[serde(default = "default_power_button_action")]
@@ -598,6 +671,36 @@ pub settings_last_panel: usize,
     /// BL9886: the usage graph range on the Battery page: 0 = Last 24 Hours (default), 1 = Last 10 Days.
     #[serde(default)]
     pub battery_usage_range: u8,
+    /// BL9899: "Adjust keyboard brightness in low light" on the Keyboard page (default on, as on macOS).
+    #[serde(default = "default_kbd_auto_brightness")]
+    pub kbd_auto_brightness: bool,
+    /// BL9899: the keyboard backlight level in percent (0–100); default off.
+    #[serde(default)]
+    pub kbd_brightness_percent: u32,
+    /// BL9899: "Turn keyboard backlight off after inactivity": an index into `kbd::INACTIVITY_OPTIONS` (0 = Never).
+    #[serde(default)]
+    pub kbd_backlight_inactivity: u8,
+    /// BL9899: "Press globe key to": a `kbd::GlobeAction` label; default "Show Emoji & Symbols".
+    #[serde(default = "default_kbd_globe_action")]
+    pub kbd_globe_action: String,
+    /// BL9899: Keyboard navigation (full keyboard access with Tab / Shift-Tab), default off.
+    #[serde(default)]
+    pub kbd_navigation: bool,
+    /// BL9899: Dictation on/off (default off).
+    #[serde(default)]
+    pub dictation_enabled: bool,
+    /// BL9899: the Dictation language (a locale code); default "en_US".
+    #[serde(default = "default_dictation_language")]
+    pub dictation_language: String,
+    /// BL9899: the microphone the Dictation listens to; empty = the default source.
+    #[serde(default)]
+    pub dictation_microphone: String,
+    /// BL9899: the Dictation shortcut label ("Press fn" and friends).
+    #[serde(default = "default_dictation_shortcut")]
+    pub dictation_shortcut: String,
+    /// BL9899: text replacements ("to this" for "that"), edited on the Keyboard page.
+    #[serde(default)]
+    pub text_replacements: Vec<TextReplacement>,
     /// BL2629: the NTP server the clock is kept right with.
     #[serde(default = "default_ntp_server")]
     pub ntp_server: String,
@@ -801,16 +904,134 @@ fn default_font_size() -> u32 { 13 }
 fn default_ui_font_family() -> String { "Inter".into() }
 /// BL178: default monospace font family — DejaVu Sans Mono is widely available.
 fn default_monospace_font_family() -> String { "DejaVu Sans Mono".into() }
+// BL9881: defaults of the macOS-style Appearance settings.
+fn default_liquid_glass() -> u32 { 50 }
+fn default_text_highlight_color() -> String { "automatic".into() }
+fn default_icon_widget_style() -> String { "default".into() }
+fn default_folder_color() -> String { "automatic".into() }
+fn default_sidebar_icon_size() -> String { "medium".into() }
 /// BL3107: default keyboard repeat rate is 30 chars/sec.
 fn default_keyboard_repeat_rate() -> u32 { 30 }
 /// BL3107: default keyboard repeat delay is 500 ms.
 fn default_keyboard_repeat_delay() -> u32 { 500 }
+/// BL9899: keyboard brightness follows the light by default, as on macOS.
+fn default_kbd_auto_brightness() -> bool { true }
+/// BL9899: the globe key opens the emoji & symbols picker by default.
+fn default_kbd_globe_action() -> String { "Show Emoji & Symbols".into() }
+/// BL9899: Dictation listens in English (United States) until told otherwise.
+fn default_dictation_language() -> String { "en_US".into() }
+/// BL9899: Dictation starts on the fn key, as on macOS.
+fn default_dictation_shortcut() -> String { "Press fn".into() }
 fn default_session_restore() -> bool { false }
 /// BL305: automatic security updates default to enabled so fresh installs are
 /// patched against CVEs without user intervention.
 fn default_auto_security_updates() -> bool { true }
 /// BL324: default cursor size multiplier is 1 (normal).
 fn default_cursor_size() -> u32 { 1 }
+
+/// BL9888: whether the dock switch `key` is on (for the accessibility tree).
+impl DesktopConfig {
+    pub fn dock_on(&self, key: &str) -> bool {
+        match key {
+            "auto_hide" => self.dock.auto_hide,
+            "animate_opening" => self.dock.animate_opening,
+            "show_indicators" => self.dock.show_indicators,
+            "show_suggested" => self.dock.show_suggested,
+            "minimize_into_app_icon" => self.dock.minimize_into_app_icon,
+            "stage_manager" => self.dock.stage_manager,
+            _ => self.dock.show_recent_apps_stage_manager,
+        }
+    }
+
+    /// BL9888: the value saved for a dock slider "size" or "magnification" (None when no "dock" block is saved).
+    pub fn dock_value(&self, key: &str) -> Option<i64> {
+        let path = config_path();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+        match key {
+            "size" => v["dock"]["size"].as_i64(),
+            "magnification" => v["dock"]["magnification"].as_i64(),
+            _ => None,
+        }
+    }
+}
+
+/// BL9888: the dock's choices in desktop.json under "dock". Mirror of compositor/src/config/platform_files.rs::DockConfig.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DockConfig {
+    /// Dock icon size: 0 (smallest) to 4 (largest), default 2.
+    #[serde(default = "default_dock_size")]
+    pub size: u32,
+    /// Dock magnification: 0 = Off, 1 to 4 increasing; default 0 (Off).
+    #[serde(default)]
+    pub magnification: u32,
+    /// Dock position on screen: "left", "bottom" (default) or "right".
+    #[serde(default = "default_dock_position")]
+    pub position: String,
+    /// Minimized window animation: "genie" (default), "scale" or "none".
+    #[serde(default = "default_dock_genie")]
+    pub minimized_animation: String,
+    /// Window title bar double-click action: "zoom" (default), "minimize" or "show_desktop".
+    #[serde(default = "default_dock_zoom")]
+    pub titlebar_double_click: String,
+    /// Minimize windows into the application's dock icon.
+    #[serde(default)]
+    pub minimize_into_app_icon: bool,
+    /// Automatically hide and show the dock.
+    #[serde(default)]
+    pub auto_hide: bool,
+    /// Animate opening applications.
+    #[serde(default = "default_true")]
+    pub animate_opening: bool,
+    /// Show indicators for open applications (the top bar's running dots).
+    #[serde(default = "default_true")]
+    pub show_indicators: bool,
+    /// Show suggested and recent apps in the dock.
+    #[serde(default = "default_true")]
+    pub show_suggested: bool,
+    /// Desktop & Stage Manager: show desktop items On Desktop.
+    #[serde(default = "default_true")]
+    pub show_items_on_desktop: bool,
+    /// Desktop & Stage Manager: show desktop items In Stage Manager.
+    #[serde(default = "default_true")]
+    pub show_items_in_stage_manager: bool,
+    /// Click wallpaper to show desktop: "always" (default) or "stage_manager_only".
+    #[serde(default = "default_dock_always")]
+    pub click_wallpaper: String,
+    /// Stage Manager (the supported Sankasi window-grouping equivalent): recent windows arranged into a single strip.
+    #[serde(default)]
+    pub stage_manager: bool,
+    /// Show recent apps in Stage Manager.
+    #[serde(default = "default_true")]
+    pub show_recent_apps_stage_manager: bool,
+}
+
+fn default_dock_size() -> u32 { 2 }
+fn default_dock_position() -> String { "bottom".to_string() }
+fn default_dock_genie() -> String { "genie".to_string() }
+fn default_dock_zoom() -> String { "zoom".to_string() }
+fn default_dock_always() -> String { "always".to_string() }
+
+impl Default for DockConfig {
+    fn default() -> Self {
+        Self {
+            size: default_dock_size(),
+            magnification: 0,
+            position: default_dock_position(),
+            minimized_animation: default_dock_genie(),
+            titlebar_double_click: default_dock_zoom(),
+            minimize_into_app_icon: false,
+            auto_hide: false,
+            animate_opening: default_true(),
+            show_indicators: default_true(),
+            show_suggested: default_true(),
+            show_items_on_desktop: default_true(),
+            show_items_in_stage_manager: default_true(),
+            click_wallpaper: default_dock_always(),
+            stage_manager: false,
+            show_recent_apps_stage_manager: default_true(),
+        }
+    }
+}
 
 impl Default for DesktopConfig {
     fn default() -> Self {
@@ -826,6 +1047,11 @@ impl Default for DesktopConfig {
             three_finger_tap: true,
             double_click_delay_ms: default_double_click_delay_ms(),
             touchpad_sensitivity: default_touchpad_sensitivity(),
+            trackpad_tab: 0, // BL9900: the Trackpad page opens on Point & Click
+            trackpad_click_force: 1, // BL9900: the click pressure opens at Medium
+            trackpad_force_click_feedback: true, // BL9900: Force Click and haptic feedback defaults on
+            trackpad_lookup_mode: 0, // BL9900: Look up triggers with a Force Click
+            trackpad_secondary_click: 0, // BL9900: the secondary click is a two-finger click
             reduce_transparency: false,
             increased_contrast: false,
             night_light: false,
@@ -878,6 +1104,16 @@ impl Default for DesktopConfig {
             show_battery_percentage: false,
             low_power_mode: 0, // BL9886: Low Power Mode defaults to Never
             battery_usage_range: 0, // BL9886: the usage graph opens on Last 24 Hours
+            kbd_auto_brightness: default_kbd_auto_brightness(),
+            kbd_brightness_percent: 0, // BL9899: the backlight starts off
+            kbd_backlight_inactivity: 0, // BL9899: Never
+            kbd_globe_action: default_kbd_globe_action(),
+            kbd_navigation: false,
+            dictation_enabled: false,
+            dictation_language: default_dictation_language(),
+            dictation_microphone: String::new(),
+            dictation_shortcut: default_dictation_shortcut(),
+            text_replacements: Vec::new(),
             show_date_in_bar: false, // BL9772: owner default OFF — the bar clock shows the time only
             notification_apps: std::collections::HashMap::new(),
             notification_app_options: std::collections::HashMap::new(),
@@ -886,6 +1122,12 @@ impl Default for DesktopConfig {
             font_size: default_font_size(),
             ui_font_family: default_ui_font_family(),
             monospace_font_family: default_monospace_font_family(),
+            liquid_glass: default_liquid_glass(),
+            accent_multicolor: false,
+            text_highlight_color: default_text_highlight_color(),
+            icon_widget_style: default_icon_widget_style(),
+            folder_color: default_folder_color(),
+            sidebar_icon_size: default_sidebar_icon_size(),
             lock_on_suspend: true,
             show_notifications_on_lock_screen: false,
             lock_screen_notifications: String::new(),
@@ -923,6 +1165,8 @@ impl Default for DesktopConfig {
             clock_format: default_clock_format(),
             clock_custom: String::new(),
             ntp_server: default_ntp_server(),
+            // BL9888: the dock's choices (Settings > Desktop & Dock).
+            dock: DockConfig::default(),
         }
     }
 }
@@ -1770,6 +2014,17 @@ pub fn with_top_key(json: &str, key: &str, value: serde_json::Value) -> Result<S
 
 pub(crate) fn config_path_for_layout() -> std::path::PathBuf { config_path() }
 
+/// BL9890: desktop.json as a value (an empty object when the file is missing or unreadable).
+pub fn desktop_json() -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(&fs::read_to_string(config_path()).unwrap_or_default()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// BL9890: write one top-level key of desktop.json, keeping every other key (the compositor and the top bar read the
+/// same file and own keys this struct does not know).
+pub fn set_top_key(key: &str, value: serde_json::Value) -> Result<(), String> {
+    edit_desktop_json(|j| with_top_key(j, key, value))
+}
+
 fn edit_desktop_json(f: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
     let path = config_path();
     if let Some(parent) = path.parent() {
@@ -2494,8 +2749,103 @@ pub fn available_idle_lock_timeouts() -> Vec<(&'static str, u64)> {
 pub fn set_accent_colour(hex: &str) -> Result<(), String> {
     let mut cfg = load();
     cfg.accent_colour = hex.to_string();
+    // BL9881: picking a colour circle turns the Multicolor circle off (the two selections are exclusive).
+    cfg.accent_multicolor = false;
     save(&cfg)?;
     Ok(())
+}
+
+/// BL9881: set the Liquid Glass intensity (0–100, clamped) live. Writes desktop.json.
+pub fn set_liquid_glass(pct: u32) -> Result<(), String> {
+    let mut cfg = load();
+    cfg.liquid_glass = pct.clamp(0, 100);
+    save(&cfg)
+}
+
+/// BL9881: choose the accent: the Multicolor circle on, or a hex colour (which turns Multicolor off).
+pub fn set_accent_multicolor(on: bool) -> Result<(), String> {
+    let mut cfg = load();
+    cfg.accent_multicolor = on;
+    save(&cfg)
+}
+
+/// BL9881: the Text highlight colour choices (id, label, dot colour), macOS order.
+pub fn text_highlight_colors() -> Vec<(&'static str, &'static str, [u8; 3])> {
+    vec![
+        ("automatic", "Automatic", [236, 172, 224]),
+        ("graphite", "Graphite", [118, 118, 128]),
+        ("red", "Red", [255, 69, 58]),
+        ("orange", "Orange", [255, 159, 10]),
+        ("yellow", "Yellow", [255, 214, 10]),
+        ("green", "Green", [48, 209, 88]),
+        ("blue", "Blue", [10, 132, 255]),
+        ("purple", "Purple", [175, 82, 222]),
+        ("pink", "Pink", [255, 55, 95]),
+    ]
+}
+
+/// BL9881: the Icon & widget style choices (id, label), macOS order.
+pub fn icon_widget_styles() -> Vec<(&'static str, &'static str)> {
+    vec![("default", "Default"), ("dark", "Dark"), ("clear", "Clear"), ("tinted", "Tinted")]
+}
+
+/// BL9881: the Folder colour choices (id, label, dot colour), macOS order.
+pub fn folder_colors() -> Vec<(&'static str, &'static str, [u8; 3])> {
+    vec![
+        ("automatic", "Automatic", [10, 132, 255]),
+        ("blue", "Blue", [10, 132, 255]),
+        ("purple", "Purple", [175, 82, 222]),
+        ("pink", "Pink", [255, 55, 95]),
+        ("red", "Red", [255, 69, 58]),
+        ("orange", "Orange", [255, 159, 10]),
+        ("yellow", "Yellow", [255, 214, 10]),
+        ("green", "Green", [48, 209, 88]),
+    ]
+}
+
+/// BL9881: the Sidebar icon size choices (id, label).
+pub fn sidebar_icon_sizes() -> Vec<(&'static str, &'static str)> {
+    vec![("small", "Small"), ("medium", "Medium"), ("large", "Large")]
+}
+
+/// BL9881: set the Text highlight colour (an id of `text_highlight_colors`) live.
+pub fn set_text_highlight_color(id: &str) -> Result<(), String> {
+    if !text_highlight_colors().iter().any(|(k, _, _)| *k == id) {
+        return Err(format!("unknown text highlight colour {id}"));
+    }
+    let mut cfg = load();
+    cfg.text_highlight_color = id.to_string();
+    save(&cfg)
+}
+
+/// BL9881: set the icon & widget style (an id of `icon_widget_styles`) live.
+pub fn set_icon_widget_style(id: &str) -> Result<(), String> {
+    if !icon_widget_styles().iter().any(|(k, _)| *k == id) {
+        return Err(format!("unknown icon & widget style {id}"));
+    }
+    let mut cfg = load();
+    cfg.icon_widget_style = id.to_string();
+    save(&cfg)
+}
+
+/// BL9881: set the folder colour (an id of `folder_colors`) live.
+pub fn set_folder_color(id: &str) -> Result<(), String> {
+    if !folder_colors().iter().any(|(k, _, _)| *k == id) {
+        return Err(format!("unknown folder colour {id}"));
+    }
+    let mut cfg = load();
+    cfg.folder_color = id.to_string();
+    save(&cfg)
+}
+
+/// BL9881: set the sidebar icon size (an id of `sidebar_icon_sizes`) live.
+pub fn set_sidebar_icon_size(id: &str) -> Result<(), String> {
+    if !sidebar_icon_sizes().iter().any(|(k, _)| *k == id) {
+        return Err(format!("unknown sidebar icon size {id}"));
+    }
+    let mut cfg = load();
+    cfg.sidebar_icon_size = id.to_string();
+    save(&cfg)
 }
 
 /// Set the interface font size live. Writes desktop.json and sends SIGUSR1.
@@ -2799,6 +3149,45 @@ pub fn set_touchpad_sensitivity(sensitivity: f64) -> Result<(), String> {
     let mut cfg = load();
     cfg.touchpad_sensitivity = sensitivity.clamp(0.1, 3.0);
     save(&cfg)
+}
+
+/// BL9900: the Trackpad page's open tab (0 = Point & Click, 1 = Scroll & Zoom, 2 = More Gestures).
+pub fn set_trackpad_tab(tab: u8) -> Result<(), String> {
+    let mut cfg = load();
+    cfg.trackpad_tab = tab.min(2);
+    save(&cfg)
+}
+
+/// BL9900: the click pressure (0 = Light, 1 = Medium, 2 = Firm).
+pub fn set_trackpad_click_force(force: u8) -> Result<(), String> {
+    let mut cfg = load();
+    cfg.trackpad_click_force = force.min(2);
+    save(&cfg)
+}
+
+/// BL9900: Force Click and haptic feedback on or off.
+pub fn set_trackpad_force_click_feedback(on: bool) -> Result<(), String> {
+    let mut cfg = load();
+    cfg.trackpad_force_click_feedback = on;
+    save(&cfg)
+}
+
+/// BL9900: cycle the Look up & data detectors trigger (Force Click with One Finger <-> Click with One Finger).
+pub fn cycle_trackpad_lookup() -> u8 {
+    let mut cfg = load();
+    cfg.trackpad_lookup_mode = (cfg.trackpad_lookup_mode + 1) % 2;
+    let next = cfg.trackpad_lookup_mode;
+    save(&cfg).ok();
+    next
+}
+
+/// BL9900: cycle the secondary click trigger (Click with Two Fingers <-> Click with Three Fingers).
+pub fn cycle_trackpad_secondary() -> u8 {
+    let mut cfg = load();
+    cfg.trackpad_secondary_click = (cfg.trackpad_secondary_click + 1) % 2;
+    let next = cfg.trackpad_secondary_click;
+    save(&cfg).ok();
+    next
 }
 
 /// BL421: Set screen lock delay in seconds (0 = never). Persists to

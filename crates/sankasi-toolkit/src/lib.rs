@@ -36,6 +36,8 @@ pub mod touch;
 pub mod transition;
 pub mod vibrancy;
 pub mod titlebar;
+/// BL9958: one title bar + toolbar for every Sankasi app.
+pub mod titlebar_toolbar;
 pub mod theme_gen;
 pub mod render;
 pub mod text;
@@ -67,6 +69,8 @@ mod bl4410_widget_tests;
 mod bl4520_tests;
 #[cfg(test)]
 mod bl9791_tests;
+#[cfg(test)]
+mod bl9849_tests;
 /// Immediate per-renderer pressed-state capture shared by native applications.
 pub mod press;
 /// Shared desktop pointer-target sizing and overlap resolution (§6).

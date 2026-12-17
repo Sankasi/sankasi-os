@@ -27,13 +27,14 @@ fn bl2552_disk_usage_uses_statvfs() {
     );
 }
 
-/// BL2552: disk_usage formats output in GiB with "used / total" pattern.
+/// BL2552: disk_usage formats output in GiB; BL9854 labels all three values: "N GiB total, M GiB free, K GiB used".
 #[test]
 fn bl2552_disk_usage_formats_gib() {
     let src = include_str!("../src/system_info.rs");
+    // BL9854: both values labelled
     assert!(
-        src.contains("GiB") && src.contains("{} / {}"),
-        "system_info.rs disk_usage must format as 'X GiB / Y GiB'"
+        src.contains("total, {} free, {} used"),
+        "system_info.rs disk_usage must format as 'N GiB total, M GiB free, K GiB used' (BL9854)"
     );
 }
 

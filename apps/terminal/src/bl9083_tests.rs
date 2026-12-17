@@ -95,21 +95,22 @@ fn bl9083_prompt_protected_by_glass_ink() {
 #[test]
 fn bl9083_card_declares_chrome_vibrancy() {
     let src = include_str!("main.rs");
+    // BL5292 loop #74: the body card declares MATERIAL_CHROME again (it was solid under BL9810), so header and body share one frost
     assert!(
-        src.contains("set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)])"),
-        "BL9083/BL9810: only the title bar declares MATERIAL_CHROME; the body card is solid"
+        src.contains("(bx, by, bw, bh, sankasi_toolkit::vibrancy::MATERIAL_CHROME)"),
+        "BL9083/BL5292 loop #74: the body card declares MATERIAL_CHROME"
     );
 }
 // ── BL9225 (astra41/terminal-tab-material) ──────────────────────────────
 
-/// BL9225 (fixes VERIFY FAIL): TAB_H is 36 px per spec for proper glass
-/// capsule geometry with radius = height/2 = 18.
+/// BL9225 raised TAB_H to 36 px; BL9589 (astra57/terminal-tab-vertical-rhythm)
+/// superseded that: the capsule is 28 px, centred in the 36 px strip, radius = height/2 = 14.
 #[test]
 fn bl9225_tab_height_is_36px() {
-    assert_eq!(crate::tabs::TAB_H, 36,
-        "BL9225: TAB_H must be 36 px per spec");
-    assert_eq!(crate::tabs::TAB_RADIUS, 18,
-        "BL9225: TAB_RADIUS must be height/2 = 18 for full pill geometry");
+    assert_eq!(crate::tabs::TAB_H, 28,
+        "BL9589: TAB_H is 28 px, centred in the 36 px strip (supersedes BL9225)");
+    assert_eq!(crate::tabs::TAB_RADIUS, 14,
+        "BL9589: TAB_RADIUS is height/2 = 14 for full pill geometry");
 }
 
 /// BL9354 (astra48/terminal-toolbar-contrast): active tab indicator is an
@@ -192,10 +193,11 @@ fn bl9390_active_tab_is_white_glass_capsule_with_dark_text() {
         "BL9390: must not draw accent underline indicator");
     // Tab constants verify spec compliance
     let tabs_src = include_str!("tabs.rs");
-    assert!(tabs_src.contains("pub const TAB_H: u32 = 36;"),
-        "BL9390: TAB_H must be 36 px");
-    assert!(tabs_src.contains("pub const TAB_RADIUS: u32 = 18;"),
-        "BL9390: TAB_RADIUS must be 18 (height/2 for pill shape)");
+    // BL9589 re-pins BL9390's constants: the capsule is 28 px in the 36 px strip.
+    assert!(tabs_src.contains("pub const TAB_H: u32 = 28;"),
+        "BL9390/BL9589: TAB_H must be 28 px");
+    assert!(tabs_src.contains("pub const TAB_RADIUS: u32 = 14;"),
+        "BL9390/BL9589: TAB_RADIUS must be 14 (height/2 for pill shape)");
     assert!(tabs_src.contains("pub const MIN_TAB_W: u32 = 120;"),
         "BL9390: MIN_TAB_W must be ≥ 80 px (actual: 120)");
     // BL9764 supersedes the 4 px gutter: the new-tab gap clears the Find button

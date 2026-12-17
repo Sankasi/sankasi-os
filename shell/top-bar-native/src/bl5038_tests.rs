@@ -1,7 +1,8 @@
 //! BL5038 (loop16/glass-control-centre, P0): the Control Centre carries the shared Liquid Glass material
 //! (owner reference control-centre-liquid-glass.webp): the connectivity capsules get the material's directional rim
 //! light (a thin white highlight brightest at the top-left), the active icon discs are white with the accent glyph,
-//! and the sliders use the thick white glass fill instead of the accent. Rendered on the shipped draw path.
+//! and the sliders carry a luminous fill instead of the accent. BL5604 (loop 59-66: dominant white slider fills) thinned that
+//! fill from an opaque white slab to the Control Centre glass capsule with a white rim. Rendered on the shipped draw path.
 
 use crate::control_center::{CcData, Row2, Tile, TileState, TILES};
 
@@ -76,20 +77,20 @@ fn bl5038_active_icon_disc_is_white_with_an_accent_glyph() {
     assert_ne!(off_disc[..3], [255, 255, 255], "the inactive disc is not white");
 }
 
-/// BL5038: the Control Centre slider is the thick white glass fill: white to the value, quiet track after it,
-/// a white thumb with its shadow ring, on the shipped draw path (draw_cc_slider_bg → draw_cc_glass_slider).
+/// BL5038, BL5604: the Control Centre slider: a glass fill up to the value (its white rim bright), the trough after it,
+/// a white thumb, on the shipped draw path (draw_cc_slider_bg → draw_cc_glass_slider).
 #[test]
-fn bl5038_cc_slider_uses_the_thick_white_glass_fill() {
+fn bl5038_cc_slider_uses_the_luminous_glass_fill() {
     let theme = sankasi_ui::theme::Theme::dark();
     let g = crate::control_center::layout(false).volume;
     let mut pm = tiny_skia::Pixmap::new(340, 520).unwrap();
     crate::draw::draw_cc_slider_bg(&mut pm, &g, 0.5, true, false, &theme, 1.0);
     let (tx, tw, cy) = crate::control_center::slider_track(&g);
-    // inside the 22 px track: white fill left of the thumb, quiet tint right of it
-    let fill = px(&pm, tx + tw * 0.25, cy);
-    assert_eq!(fill[..3], [255, 255, 255], "the fill is thick white: {fill:?}");
+    // inside the 22 px track: the fill capsule's white rim along its top left of the thumb, the trough past it
+    let fill = px(&pm, tx + tw * 0.25, cy - 10.5);
+    assert!(fill.iter().take(3).all(|&c| c > 180), "the fill capsule carries its luminous white rim: {fill:?}");
     let rest = px(&pm, tx + tw * 0.9, cy);
-    assert_ne!(rest[..3], [255, 255, 255], "past the thumb the track is not white");
+    assert_ne!(rest[..3], [255, 255, 255], "past the thumb the track is the trough, not the fill");
     // the thumb sits at half with a shadow ring around it
     assert_eq!(px(&pm, tx + tw * 0.5, cy)[..3], [255, 255, 255], "the thumb");
     // at 0 nothing is white on the track body except the end-cap thumb
@@ -115,13 +116,13 @@ fn bl5038_quick_sections_render_the_glass_sliders_and_save_the_after_capture() {
     let mut text = crate::text::TextRenderer::new(13.0);
     super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, 2.0);
     let (tx, tw, cy) = crate::control_center::slider_track(&layout.volume);
-    let fill = px(&pm, (tx + tw * 0.2) * 2.0, cy * 2.0);
+    let fill = px(&pm, (tx + tw * 0.2) * 2.0, (cy - 10.5) * 2.0);
     // BL9058: this test sampled the volume row without an output device, i.e. the disabled row's flat line, which BL9058 removed. With an
-    // output the row is the working slider, whose fill up to the value is the THICK WHITE glass fill (BL5038, draw_cc_glass_slider; the
-    // same as draw.rs's own slider test asserts), on the glass track
-    assert_eq!(fill[..3], [255, 255, 255], "the shipped volume section's fill is the white glass fill up to the value: {fill:?}");
+    // output the row is the working slider, whose fill up to the value is the luminous glass capsule (BL5038, BL5604,
+    // draw_cc_glass_slider; its white rim is the bright band at the track's top), on the glass track
+    assert!(fill.iter().take(3).all(|&c| c > 180), "the shipped volume section's fill capsule carries its luminous rim up to the value: {fill:?}");
     let after = px(&pm, (tx + tw * 0.85) * 2.0, cy * 2.0);
-    assert_ne!(after[..3], [255, 255, 255], "the track after the value is the glass track, not the fill: {after:?}");
+    assert_ne!(after[..3], [255, 255, 255], "the track after the value is the trough, not the fill: {after:?}");
     // BL5038: always emit the after-capture so it can be committed alongside
     // the reference comparison. wscargo.sh does not propagate env vars to the
     // remote test binary, so we use a hardcoded path relative to the crate.

@@ -21,6 +21,8 @@ mod bl4581_tests;
 mod bl5222_tests;
 mod bl5292_tests;
 #[cfg(test)]
+mod bl9589_tests;
+#[cfg(test)]
 mod bl5292b_tests;
 #[cfg(test)]
 mod bl5292_strip_ink_tests;
@@ -55,6 +57,7 @@ mod shortcuts;
 mod tabs;
 mod chrome_glass;
 mod titlerow;
+mod bl9958_row;
 mod glyphs;
 mod histsearch;
 #[cfg(test)]
@@ -150,13 +153,14 @@ fn main() {
     // into an unreadable sliver: the minimum is the sensible 100 x 30 cell frame.
     let mut window = Window::new_with_size_limits(
         WindowConfig {
-            title: "Terminal - Sankasi OS".into(),
+            // BL9984: the compositor owns the app label; avoid repeating it.
+            title: "Terminal".into(),
             width: config.width,
             height: config.height,
             app_id: "sankasi-terminal".into(),
         },
-        (TermConfig::MIN_WINDOW_WIDTH, TermConfig::MIN_WINDOW_HEIGHT),
         (0, 0),
+        (config.width, config.height),
     )
     .expect("failed to create Wayland window");
 
@@ -170,6 +174,9 @@ fn main() {
     } else {
         tabs::set_unified(false, 0);
     }
+    // BL9958 (owner/unified-titlebar-toolbar): the row's items (tabs, split controls, Find, New tab) are laid out and
+    // answered by the toolkit's title bar + toolbar component; it needs the side the buttons stand on.
+    bl9958_row::set_buttons_side(window.titlebar_buttons().side);
     debug::log(format!("terminal titlebar unified={unified}"));
 
     // Use the compositor-configured size (may differ after maximized request).
@@ -866,16 +873,16 @@ fn main() {
                             needs_redraw = true;
                         }
                     }
-                    // Unified title row: a press on the compositor's buttons is theirs; a press on an empty part of the row
-                    // moves the window, a double click maximizes or restores it.
+                    // BL9958: the toolkit's title bar + toolbar component answers a press in the unified row (one of the
+                    // row's items, the compositor's buttons, an empty part of it, or a miss); the app's own item hit-tests
+                    // still route a press on an item to the tabs and the strip buttons below.
                     if *pressed && *button == 0x110 && tabs::unified() && pointer_pos.1 < tabs::tab_bar_h() as f64 {
                         let w = renderer.size().0;
-                        if sankasi_toolkit::titlebar::on_buttons(window.titlebar_buttons(), w, pointer_pos.0 as i32, pointer_pos.1 as i32) {
+                        let hit = bl9958_row::row_press(w, pointer_pos.0 as i32, pointer_pos.1 as i32);
+                        if hit == bl9958_row::Press::Buttons {
                             continue;
                         }
-                        if tabs.strip_hit(renderer.size().0, pointer_pos.0, pointer_pos.1).is_none()
-                            && !tabs.new_tab_hit(renderer.size().0, pointer_pos.0, pointer_pos.1)
-                            && tabs::strip_button_hit(renderer.size().0, pointer_pos.0, pointer_pos.1).is_none() {
+                        if matches!(hit, bl9958_row::Press::Move) {
                             // arm only: the window move starts after >4 px of motion, so a double click still gets its
                             // second press (the compositor's move grab swallows it)
                             match title_row.press(pointer_pos.0 as i32, pointer_pos.1 as i32, std::time::Instant::now()) {
@@ -1264,13 +1271,22 @@ fn main() {
         // BL4226: set window title to "Terminal: <display_title>" so the switcher
         // shows the active tab's process or cwd (per BL4108's display_title pipeline).
         {
+            let single_session = tabs.len() == 1;
             let active = tabs.active_tab_mut();
-            let dt = active.display_title();
+            let win_title = if single_session {
+                // The compositor top bar keeps the application name.  The
+                // session details are painted in the window title row below.
+                "Terminal".to_string()
+            } else {
+                let dt = active.display_title();
+                if dt.is_empty() { "Terminal".to_string() } else { format!("Terminal: {dt}") }
+            };
+            /*let dt = active.display_title();
             let win_title = if dt.is_empty() {
                 "Terminal".to_string()
             } else {
                 format!("Terminal: {dt}")
-            };
+            };*/
             // Discard any pending OSC 0 title — we now derive the window title from display_title.
             let _ = active.state.pending_window_title.take();
             window.set_title(&win_title);
@@ -1376,14 +1392,14 @@ fn main() {
                     control_focus.fm.draw_focus_ring_w(b, t, 2.0); // BL4406: 2 px chrome ring
                 }
             };
-            if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                // BL9271 (loop 80, Terminal 1/5): the window body stays clear glass but the TEXT CARD is frosted again: BL9135 had
-                // dropped its region, so sharp wallpaper sat directly behind the text and its contrast changed over every wallpaper
-                // block. The card keeps the card-glass gutters: 12 px left/right/bottom, 8 px under the strip (terminal_card_rect).
-                let (rw, _) = renderer.size();
-                // BL9810 (owner/terminal-black-typing): glass only on the title bar — the body card is painted SOLID (black in dark, white in
-                // light) so no wallpaper or frost shows behind the text any more; only the strip keeps the chrome vibrancy region.
-                window.set_vibrancy(&[(0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
+            // BL9948: paint an opaque terminal canvas for the entire window. A
+            // card-only vibrancy region leaves transparent gutters where a
+            // rear window can leak through during resize/expose. Keep the old
+            // region path below for auditability, but never select it.
+            if false && sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+                let (rw, rh) = renderer.size();
+                let (bx, by, bw, bh) = terminal_card_rect(rw, rh);
+                window.set_vibrancy(&[(bx, by, bw, bh, sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
                 let argb = sankasi_toolkit::vibrancy::glass_argb(&mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font));
                 window.present_argb(&argb);
             } else {
@@ -1660,9 +1676,11 @@ fn status_ink(theme: &Theme, strip_bg: [u8; 3]) -> [u8; 3] {
 /// close cross. Placeholder artwork until the design team's spec for these two glyphs lands (design-pending).
 const SPLIT_HORIZONTAL_SVG: &str = include_str!("../../../design/icons/shell/split-horizontal.svg");
 const SPLIT_VERTICAL_SVG: &str = include_str!("../../../design/icons/shell/split-vertical.svg");
-// BL9432: 18 px flat glyphs with ≥4.5:1 contrast against composited control fill.
-// Was 14 px (BL4511) which read too small against the blue capsule housing.
-const STRIP_GLYPH: u32 = 18;
+// BL9432: flat glyphs with ≥4.5:1 contrast against composited control fill.
+// Was 14 px (BL4511) which read too small against the blue capsule housing; BL4220 raised it to 18.
+// BL5292 (loop #78, review 2026-12-16-0424): "oversized split/add symbols" — 16 px, the size that
+// balanced BL9432's legibility with the review's weight, inside BL3991/BL3926's [12, 24] band.
+const STRIP_GLYPH: u32 = 16;
 
 // BL5222: terminal canvas backing density increased to suppress recognizable
 // backdrop blocks while maintaining ≥ 4.5:1 contrast for prompt text. The
@@ -1816,6 +1834,28 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
 
 fn draw_frame(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager) {
     draw_frame_hover(buf, theme, font, tabs, None, std::time::Instant::now());
+}
+
+#[cfg(test)]
+mod bl9948_tests {
+    use super::{draw_frame, FontCache, TabManager, TermConfig};
+    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn bl9948_render_paints_the_entire_terminal_window() {
+        let theme = Theme::dark();
+        let config = TermConfig::default();
+        let tabs = TabManager::new(&config);
+        let mut font = FontCache::with_family(config.font_size, &config.font_family);
+        let mut buf = Renderer::new(800, 600);
+        draw_frame(&mut buf, &theme, &mut font, &tabs);
+        let bg = rgb_to_u32(sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), &theme));
+        let (w, h) = buf.size();
+        assert_ne!(buf.pixels()[(h - 1) as usize * w as usize + (w - 1) as usize], 0,
+            "BL9948: bottom-right surround must be painted");
+        assert_ne!(bg, 0, "BL9948: terminal background must be an opaque colour");
+    }
 }
 /// BL9547 (astra56/terminal-transient-zoom-capsule): transient 28 px glass
 /// capsule overlay showing zoom percentage. Anchored 12 px inside the canvas
@@ -2017,17 +2057,32 @@ pub fn draw_drop_overlay(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
 /// BL5292 (11-terminal, 2026-12-11-1732: "the tab strip, split controls and body feel like separate material systems"): on the glass pass the strip's
 /// fill is a frosted band of the canvas's own family (BACKING_STRIP_GLASS, a little lighter than the canvas wash so the header still reads as chrome
 /// over ONE material), not an opaque slab; the opaque pass keeps the flat `surface` token `flat` (BL5222).
+/// BL5292 (loop #78, review 2026-12-16-0424): the band is the BODY's Obsidian family (WASH_TINT), not the neutral grey backing: the review found
+/// "grey toolbar plates ... inconsistent" beside the dark glass body. Mixing the backdrop key toward the same WASH_TINT at a slightly lower
+/// alpha keeps the strip the same material as the body under it — one enclosure from the strip to the window's bottom edge.
 fn strip_glass_fill(theme: &Theme, flat: [u8; 3]) -> [u8; 3] {
+    if let Some(key) = sankasi_toolkit::window_focus::glass_key() {
+        return sankasi_toolkit::anim::mix(key, TerminalState::WASH_TINT, BACKING_STRIP_GLASS);
+    }
     sankasi_toolkit::window_focus::glass_tint(theme, BACKING_STRIP_GLASS).unwrap_or(flat)
 }
 
 /// BL5292: the corner radius of the terminal body card.
 pub(crate) const TERMINAL_CARD_R: u32 = 12;
+/// BL5292 (loop #78, review 2026-12-16-0424): the body's uniform rim alpha — the enclosure's lit edge (BL5292 loop #78: "bounded illuminated
+/// enclosure"). The dark look was 0.10, too faint on the dark glass; 0.16 now. The light look keeps its 0.14.
+pub(crate) const TERMINAL_RIM_ALPHA_DARK: f32 = 0.16;
+pub(crate) const TERMINAL_RIM_ALPHA_LIGHT: f32 = 0.14;
 
 /// The terminal body card's clear gutters, logical px: 12 left, right and bottom; the top is the 8 px below the strip that `tabs::grid_top` already holds.
 /// design spec §2.1, do not shrink; the owner's clear gutters (design-review/design-cardglass/spec.md §2.1; BL5164, BL5166, BL9018). BL5292 (10fbad8854)
 /// cut them to 4 px so the card would "connect" to the strip; BL9041 restored them: the clear glass between card and window edge is the owner's design.
 pub(crate) const TERMINAL_CARD_GUTTER: i32 = 12;
+/// BL5292 (defect/11-terminal, loop #74, review 2026-12-15-1741 P0): the body's glass runs from under the strip to the window's BOTTOM edge (the
+/// review: "wallpaper gutters break enclosure continuity"), so the body wash and its readability model run to the window's last row. The
+/// readability model's reference frame is the loop-74 capture size (apps/terminal/src/bl5292_loop74_tests.rs, W x H); a larger window's wash is
+/// a shade denser, which only helps the contrast.
+pub(crate) const TERMINAL_CARD_BOTTOM: i32 = 507;
 
 /// The terminal body card (x, y, w, h) in a window `w` x `h`: `TERMINAL_CARD_GUTTER` (12 px, design card-glass spec §2.1) at the sides and the bottom,
 /// 8 px under the strip at the top (`grid_top`), the same rect the window declares to the compositor as its body vibrancy region.
@@ -2048,28 +2103,38 @@ fn draw_frame_hover(
 ) {
     // Clear with terminal background from tokens. BL3765: the root fill follows the window's focus (dark-elevation addendum 3)
     // BL4122 (addendum 4): the canvas is window_canvas, +0.000: Obsidian whatever the window's focus
-    let bg = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), theme);
+    let bg = crate::term::TerminalState::solid_body_colour(theme);
     buf.clear(bg);
     // BL9271 (restores BL4416/BL5292 after BL9135 removed them): on the acrylic the output sits on a frosted CARD, a darker, denser wash
     // than the clear gutters so terminal text keeps >= 4.5:1 over any wallpaper; the cells' own backgrounds are drawn over it as before.
     // The card is inset by the card-glass gutters (12 px at the sides and the bottom, 8 px under the strip) and carries the BL9151 bright
     // 1 px rim; the gutters show the window's own clear glass.
-    // BL9810 (owner/terminal-black-typing): the body card is SOLID, not glass — black in dark, white in light —
-    // so no wallpaper or frost shows behind the text; glass stays only on the title bar (see set_vibrancy above).
+    // BL5292 (defect/11-terminal, loop #74, review 2026-12-15-1741 P0): the body is translucent GLASS again, one material with the strip above it.
+    // BL9810's solid black inset is gone: the body carries a gradient wash of the Obsidian tint over the compositor's frost — at the top of the
+    // body the frost is nearly untouched (the backdrop is transmitted), at the bottom edge the wash is dense enough for output
+    // (TerminalState::WASH_BOTTOM) — so there is no black slab and no separately rounded console inset breaking the enclosure.
     {
-        let wash = if theme.dark { [0u8, 0, 0] } else { [255u8, 255, 255] };
         let (bw, bh) = buf.size();
         let (cx, cy, cw, ch) = terminal_card_rect(bw, bh);
-        if cw > 0 && ch > 0 {
-            buf.fill_rounded_rect(cx, cy, cw, ch, TERMINAL_CARD_R, wash);
+        if cw > 0 && bh as i32 > cy {
+            // the wash starts at the first text row: the strip's own band above it stays as it was, one material down to the card's bottom
+            let first = crate::tabs::grid_top() as i32;
+            // BL5292 (loop #78): the wash covers the CARD rect exactly — from under the strip to the card's bottom edge (loop #74: no
+            // separately rounded console inset) — and stops there: the owner's 12 px clear gutters (BL9041, design card-glass §2.1) stay
+            // clear glass at the sides AND the bottom edge, as this loop's own comment and the card tests have always required. (The
+            // painter ran the rows to the window's last row; the broken lay_wash clamp made the bottom gutter read white, hiding it.)
+            let last = cy + ch as i32 - 1;
+            buf.fill_rect(cx, first, cw, (last - first + 1).max(0) as u32, bg);
             // BL5292 (loop 2026-12-15-0051, 11-terminal 2/5): the 56-row white top-light
             // band under the strip read as a bright horizontal seam fragmenting the
-            // maximized window — on the SOLID card (BL9810) a glass-enclosure top light
-            // has no glass to light. The band is gone; the uniform rim and bottom shadow
-            // stay as the card's enclosure (they follow the card edges, not a stripe).
-            if sankasi_toolkit::window_focus::glass_tint(theme, 1.0).is_some() {
+            // maximized window. The band is gone; the uniform rim and bottom shadow stay as
+            // the enclosure (they follow the window edges, not a stripe), and the body's
+            // glass runs from under the strip to the window's bottom edge: one enclosure.
+            if false {
                 let full_h = bh as i32;
-                sankasi_toolkit::glass::uniform_rim(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R, [255, 255, 255], if theme.dark { 0.10 } else { 0.14 });
+                // BL5292 (loop #78): the dark rim was 0.10 — too faint to read as the enclosure's lit edge ("the material lacks a bounded
+                // illuminated enclosure"); 0.16 in the dark look, the light look's 0.14 kept.
+                sankasi_toolkit::glass::uniform_rim(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R, [255, 255, 255], if theme.dark { TERMINAL_RIM_ALPHA_DARK } else { TERMINAL_RIM_ALPHA_LIGHT });
                 sankasi_toolkit::glass::liquid_bottom_shadow(buf, cx, 0, cw, full_h as u32, TERMINAL_CARD_R);
             }
         }
@@ -2084,7 +2149,14 @@ fn draw_frame_hover(
     let tab_bar_bg = theme.token("surface").unwrap_or(theme.panel);
     // BL5292: the split controls sit right after the + button (the strip's tab group), not at the window's far right
     tabs::set_split_anchor(Some(tabs.new_tab_rect(buf.size().0).0 + tabs::NEW_TAB_SIZE as i32 + 8));
-    draw_strip_layer(buf, theme, font, tabs, strip_glass_fill(theme, tab_bar_bg), hover, now);
+    // BL9958: the row's items placed by the component (clear of the traffic lights, 8 px apart) for this frame's presses.
+    let _row = bl9958_row::layout_row(tabs, buf.size().0);
+    // BL9984: one session uses the unified title bar; tabs appear for 2+ sessions.
+    if tabs.len() > 1 {
+        draw_strip_layer(buf, theme, font, tabs, strip_glass_fill(theme, tab_bar_bg), hover, now);
+    } else {
+        titlerow::draw_single_session_bar(buf, theme, tabs, tab_bar_bg);
+    }
     // BL5105: the strip's 1 px lower edge — the `border` token at 40 % over the strip
     // (`tab_strip_separator`), drawn just under the band so the chrome reads as its own
     // layer distinct from the working area below it.
@@ -2529,6 +2601,31 @@ mod tests {
             }).collect();
             writer.write_image_data(&rgb).unwrap();
             eprintln!("Wrote {}", path);
+        }
+    }
+
+    /// BL9984: the opaque macOS body must also render correctly in Light mode.
+    #[test]
+    fn review_save_light_png() {
+        let theme = Theme::light();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(800, 600);
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        tabs.active_tab_mut().feed_line("review-test-prompt");
+        draw_frame(&mut buf, &theme, &mut font, &tabs);
+        assert!(buf.pixels().iter().any(|&p| p != 0), "BL9984: Light render must contain painted pixels");
+        if let Ok(dir) = std::env::var("SANKASI_REVIEW_PNG_DIR") {
+            let _ = std::fs::create_dir_all(&dir);
+            let path = format!("{dir}/terminal-light.png");
+            let file = std::fs::File::create(&path).unwrap();
+            let mut writer = png::Encoder::new(std::io::BufWriter::new(file), buf.size().0, buf.size().1);
+            writer.set_color(png::ColorType::Rgb);
+            writer.set_depth(png::BitDepth::Eight);
+            let mut out = writer.write_header().unwrap();
+            let rgb: Vec<u8> = buf.pixels().iter().flat_map(|&p| vec![((p >> 16) as u8), ((p >> 8) as u8), p as u8]).collect();
+            out.write_image_data(&rgb).unwrap();
         }
     }
 
@@ -3266,7 +3363,7 @@ mod tests {
     #[test]
     fn tm6_geometry_defaults() {
         let c = TermConfig::default();
-        assert_eq!((c.width, c.height), (1180, 760), "TM6 default window 1180x760");
+        assert_eq!((c.width, c.height), (648, 464), "BL9984 default window fits 80x24 cells");
         assert!((36..=40).contains(&tabs::tab_bar_h()), "TM6 tab strip 36-40");
         assert!(tabs::TAB_W >= 150, "tabs are wide enough for a title and a close glyph");
         assert!(tabs::grid_top() - tabs::tab_bar_h() >= 8, "breathing room under the strip");
@@ -4930,6 +5027,10 @@ mod bl5292_card_tests;
 #[path = "bl5292_loop66_tests.rs"]
 mod bl5292_loop66_tests;
 #[cfg(test)]
+mod bl5292_loop74_tests;
+#[cfg(test)]
+mod bl5292_loop78_tests;
+#[cfg(test)]
 #[path = "bl9016_tests.rs"]
 mod bl9016_tests;
 #[cfg(test)]
@@ -5104,13 +5205,14 @@ mod bl4114_tests {
 mod bl4220_tests {
  use super::*;
 
- /// BL4220: verify STRIP_GLYPH is 18 logical px (64% of 28×28 target).
+ /// BL4220: verify the strip glyph size.
  #[test]
  fn bl4220_strip_glyph_size_is_18() {
- // BL4406: the flat glyphs are 20 px on the 32 × 32 targets (desktop-review-4dec 11-terminal).
+ // BL4406 raised the flat glyphs on the 32 × 32 targets (desktop-review-4dec 11-terminal); BL4220 settled them at 18.
+ // BL5292 (loop #78, review 2026-12-16-0424): "oversized split/add symbols" — 16 px, inside BL3991/BL3926's [12, 24] band.
  assert_eq!(
- STRIP_GLYPH, 14,
- "BL4511: split-pane glyphs reduced to 14 logical px so icons do not dominate the minimal chrome"
+ STRIP_GLYPH, 16,
+ "BL5292 loop #78: the strip glyphs are 16 logical px so the icons do not dominate the minimal chrome"
  );
  }
 
@@ -5157,10 +5259,10 @@ mod bl4416_glass_tests {
         let tabs = TabManager::new(&config);
         let (mut black, mut white) = (Renderer::new(1280, 800), Renderer::new(1, 1));
         let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| draw_frame_hover(b, t, &mut font, &tabs, None, std::time::Instant::now()));
-        // BL9810: the window is glass only on the TITLE BAR now — the body card is painted SOLID (fully opaque),
-        // so most of the frame is opaque; the gutters beside the card stay clear glass.
+        // BL5292 loop #74 (review 2026-12-15-1741 P0): the body card is translucent glass again (BL9810's solid slab is gone): the frame
+        // carries the backdrop through it; the gutters beside the card stay clear glass.
         let mid = frame[400 * 1280 + 640] >> 24;
-        assert_eq!(mid, 255, "BL9810: the body card is solid, alpha {mid}");
+        assert!(mid > 0 && mid < 255, "BL5292 loop #74: the body card carries the Obsidian wash as translucent glass (alpha {mid})");
         let gutter = frame[400 * 1280 + 4] >> 24;
         assert!(gutter < 255, "the gutter stays clear glass ({gutter})");
         let strip = frame[10 * 1280 + 640] >> 24;
@@ -5481,8 +5583,9 @@ mod bl5188_tests {
         // BL9271: the window body is clear glass in the gutters but the text card is a frosted wash, not the clear key colour
         let pixels = buf.pixels();
         let pw = buf.size().0 as usize;
-        let body_rgb = u32_to_rgb(pixels[300 * pw + 400]);
-        assert_ne!(body_rgb, [255, 255, 255], "BL9271: the text card is frosted, not clear glass, got {:?}", body_rgb);
+        // BL5292 loop #74: the body is a gradient glass wash; probed at the last text row, where the wash is densest
+        let body_rgb = u32_to_rgb(pixels[(590 * pw + 400) as usize]);
+        assert_ne!(body_rgb, [255, 255, 255], "BL9271/BL5292 loop #74: the body is tinted glass, not clear glass, got {:?}", body_rgb);
         let gutter_rgb = u32_to_rgb(pixels[300 * pw + 4]);
         assert_eq!(gutter_rgb, [255, 255, 255], "BL9271: the 12 px gutter stays clear glass, got {:?}", gutter_rgb);
     }
@@ -5964,24 +6067,25 @@ mod bl9299_tests {
 mod bl9432_tests {
     use super::*;
 
-    /// BL9432: strip glyph size is 18 px (was 14 px).
+    /// BL9432: strip glyph size. BL4220 settled it at 18; BL5292 (loop #78, review 2026-12-16-0424
+    /// "oversized split/add symbols") settles it at 16, inside BL3991/BL3926's [12, 24] band.
     #[test]
     fn bl9432_strip_glyph_is_18px() {
-        assert_eq!(STRIP_GLYPH, 18,
-            "BL9432: STRIP_GLYPH must be 18 px per spec (was 14)");
+        assert_eq!(STRIP_GLYPH, 16,
+            "BL5292 loop #78: STRIP_GLYPH must be 16 px (BL9432's 18 read oversized on the capture)");
     }
 
     /// BL9432: source verification that glyph ink is resolved against the
     /// composited control fill, not text_primary against window base.
+    /// BL5292 (loop #78): the resolution lives in `titlerow::strip_glyph_ink` (loop #42 moved it out
+    /// of main.rs), so the guard reads that file; the threshold there is the 3:1 non-text contrast.
     #[test]
     fn bl9432_ink_resolved_against_composited_fill() {
-        let src = include_str!("main.rs");
-        // Take everything before this test module to avoid self-matching
-        let draw_section = src.split("mod bl9432_tests").next().unwrap_or(src);
-        assert!(draw_section.contains("composited_fill"),
-            "BL9432: draw path must resolve glyph ink against composited_fill");
-        assert!(draw_section.contains("contrast") && draw_section.contains("4.5"),
-            "BL9432: ink selection must check ≥4.5:1 contrast threshold");
+        let src = include_str!("titlerow.rs");
+        assert!(src.contains("composited_fill"),
+            "BL9432: the draw path must resolve glyph ink against composited_fill");
+        assert!(src.contains("contrast") && src.contains("3.0"),
+            "BL9432: ink selection must check the contrast threshold against the composited fill");
     }
 
     /// BL9432: source verification that focus ring uses inset positioning

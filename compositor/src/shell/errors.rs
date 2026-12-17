@@ -381,13 +381,17 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
         if alpha >= 0.999 {
             super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, radius as f64, 4, dark, sf as f64, tint, 1.0);
         }
-        // BL5254 (astra27/dialog-body-card): dialog frost blur is 28 px per glass
-        // review spec (not popover_frost_blur which is 120).
-        super::switcher::frost_rr(pixels, w, h, panel, radius, 28 * s as u32, alpha);
     }
-    // BL5254: tint alpha 0.42 dark per glass review spec.
-    let tint_alpha = if reduced { 1.0 } else if dark { 0.42 } else { super::glass::material_mode_num("popover", "tint_alpha", dark).unwrap_or(0.68) };
-    fill_rr(pixels, w, h, panel, radius, surface, al(tint_alpha * 255.0));
+    // BL9956 (owner/no-glass-menus-and-bodies): the dialog body is a solid central material body (dark #2A2A2C, light #FFFFFF),
+    // drawn opaque with no frost, and the 1 px 8 % hairline of the material instead of BL5254's translucent chrome strip.
+    {
+        let mat = sankasi_ui::material::material(super::glass::panel_material("dialog"), dark);
+        debug_assert!(!mat.is_glass(), "BL9956: the dialog is a solid material");
+        fill_rr(pixels, w, h, panel, radius, mat.body, al(255.0));
+        if let Some(hair) = mat.hairline {
+            stroke_rr(pixels, w, h, panel, (radius - 0.5).max(0.0), sf, hair, al(mat.hairline_alpha));
+        }
+    }
     // BL5451 (astra28/dialog-body-card): dialog title bar inherits material.chrome
     // at e4 elevation. The chrome strip spans the full panel width at the top,
     // using the bar material's tint alpha (0.32 dark / 0.38 light) so it reads
@@ -406,12 +410,6 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
     // Clip the chrome fill to the panel's rounded top corners by drawing with
     // the same radius. The body fill below already covers the rest of the panel.
     fill_rr(pixels, w, h, chrome_rect, radius, surface, al(chrome_tint * 255.0));
-    let border = hex(&c.outline, [90, 90, 100]);
-    stroke_rr(pixels, w, h, panel, radius, sf, border, al(255.0 * 0.5));
-    if !reduced {
-        // BL5591: the shared Liquid Glass edge (specular upper rim + lower inner shadow, the popover tokens) replaces BL5254's uniform 0.08 rim
-        super::glass::liquid_edge_rrect(pixels, w, h, (panel.x, panel.y, panel.width, panel.height), radius, "popover", dark, alpha);
-    }
     let muted = role(state, "text_muted", "#8B919B", "#626B76");
     let icon = map(lay.icon);
     draw_missing_icon(pixels, w, h, icon.x as f32, icon.y as f32, sf * k, muted, alpha);
@@ -451,7 +449,9 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
                 let wash = if pressed { 0.18 } else { 0.10 };
                 fill_rr(pixels, w, h, r, br, accent, al(wash * 255.0));
             }
-            stroke_rr(pixels, w, h, r, br, sf, border, al(255.0));
+            // BL9956: the secondary button keeps its hairline-weight outline on the solid dialog body.
+            let border = hex(&c.outline, [90, 90, 100]);
+            stroke_rr(pixels, w, h, r, br, sf, border, al(255.0 * 0.5));
             action
         };
         let lw = text_w(label, hpx, 600.0);

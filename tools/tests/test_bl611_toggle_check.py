@@ -21,10 +21,11 @@ def paint(scale,on,light=False,rectangle=False,square=False,disabled=False):
         knob=tuple(round(a+(b-a)*.4) for a,b in zip(bg,knob))
     image=Image.new("RGB",(round(100*k),round(70*k)),bg)
     draw=ImageDraw.Draw(image)
-    rect=(20*k,16*k,60*k-1,38*k-1)
+    # BL9882: the macOS switch is 38 x 22, knob centre 27 on / 11 off (16 px of travel)
+    rect=(20*k,16*k,(20+38)*k-1,38*k-1)
     if rectangle:draw.rectangle(rect,fill=track)
     else:draw.rounded_rectangle(rect,radius=11*k,fill=track)
-    cx=20+(29 if on else 11)
+    cx=20+(27 if on else 11)
     knob_box=((cx-9)*k,18*k,(cx+9)*k-1,36*k-1)
     if square:draw.rectangle(knob_box,fill=knob)
     else:draw.ellipse(knob_box,fill=knob)
@@ -38,34 +39,35 @@ class TogglePixels(unittest.TestCase):
                 for light in (False,True):
                     for disabled in (False,True):
                         with self.subTest(scale=scale,on=on,light=light,disabled=disabled):
-                            result=check.verify_switch(paint(scale,on,light,disabled=disabled),(20,16,40,22),scale)
+                            result=check.verify_switch(paint(scale,on,light,disabled=disabled),(20,16,38,22),scale)
                             self.assertEqual(result["on"],on)
 
     def test_old_rectangular_track_cannot_pass(self):
         for scale in (1,1.25,1.5,2):
             with self.assertRaises(ValueError):
-                check.verify_switch(paint(scale,True,rectangle=True),(20,16,40,22),scale)
+                check.verify_switch(paint(scale,True,rectangle=True),(20,16,38,22),scale)
 
     def test_square_thumb_cannot_pass(self):
         for scale in (1,1.25,1.5,2):
             with self.assertRaises(ValueError):
-                check.verify_switch(paint(scale,False,square=True),(20,16,40,22),scale)
+                check.verify_switch(paint(scale,False,square=True),(20,16,38,22),scale)
 
     def test_blank_dark_or_bright_images_cannot_pass(self):
         for colour in ((0,0,0),(27,31,37),(255,255,255)):
             with self.assertRaises(ValueError):
-                check.verify_switch(Image.new("RGB",(100,70),colour),(20,16,40,22),1)
+                check.verify_switch(Image.new("RGB",(100,70),colour),(20,16,38,22),1)
 
     def test_wrong_state_and_clipped_or_wrong_sized_control_fail(self):
         image=paint(1,False)
-        for box,scale in [((-2,16,40,22),1),((20,16,36,20),1),((20,16,40,22),0)]:
+        # BL9882: the old 40 px wide switch no longer passes
+        for box,scale in [((-2,16,38,22),1),((20,16,36,20),1),((20,16,40,22),1),((20,16,38,22),0)]:
             with self.assertRaises(ValueError):check.verify_switch(image,box,scale)
-        with self.assertRaises(ValueError):check.verify_switch(image,(20,16,40,22),1,True)
+        with self.assertRaises(ValueError):check.verify_switch(image,(20,16,38,22),1,True)
 
     def test_row_location_comes_from_reported_bounds_and_pixels(self):
         for scale in (1,1.25,1.5,2):
             result=check.locate_in_row(paint(scale,True),dict(x=10,y=10,w=62,h=40),scale,True)
-            self.assertEqual(result["bounds"],[20,16,40,22])
+            self.assertEqual(result["bounds"],[20,16,38,22])
 
 
 
@@ -111,7 +113,7 @@ class LiveWorkflow(unittest.TestCase):
                 return path,image
             def run(command,**kwargs):
                 if command[0].endswith("sk-click"):
-                    self.assertEqual(command[1:],["click",str(40+origin[0]),str(nodes[0]["y"]+17+origin[1])])
+                    self.assertEqual(command[1:],["click",str(39+origin[0]),str(nodes[0]["y"]+17+origin[1])])
                     path=Path(process.env["XDG_CONFIG_HOME"])/"sankasi/desktop.json"
                     data=json.loads(path.read_text());data["night_light"]=True;path.write_text(json.dumps(data))
                 else:

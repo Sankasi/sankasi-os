@@ -289,7 +289,21 @@ pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, clock: &str, date: &st
     // picker; that was BL9007 (the picker view's backdrop restore erased the upper digits at scale 2), fixed in the restore, which clock_paint_rows now
     // keeps whole. The group below is fitted under this clock (lock_switch::geometry), so the two cannot overlap.
     let _ = k;
-    sankasi_toolkit::login_glass::paint_clock(px, w, h, sankasi_toolkit::login_glass::scale_for(w, h), clock, date);
+    let cx = w as f32 / 2.0;
+    let white = [255, 255, 255];
+    // BL9995: macOS puts the small date above the large time directly on the
+    // wallpaper.  Keep this painter deliberately free of capsule/ellipse fills.
+    let logical = sankasi_toolkit::login_glass::scale_for(w, h).max(1.0);
+    let date_size = 20.0 * logical;
+    let time_size = 96.0 * logical;
+    let date_w = crate::shell::lock_text_w(date, date_size, 500.0);
+    ssd_paint::draw_line(px, w, h, date, date_size, 500.0, cx - date_w / 2.0, date_w + 4.0 * logical, h as f32 * 0.095, 24.0 * logical, white);
+    let time_w = crate::shell::lock_text_w(clock, time_size, 700.0);
+    ssd_paint::draw_line(px, w, h, clock, time_size, 700.0, cx - time_w / 2.0, time_w + 4.0 * logical, h as f32 * 0.125, 108.0 * logical, white);
+    // BL9995e: the lock screen has status affordances, not a desktop top bar.
+    for (name, x) in [("keyboard", w as f32 - 92.0 * logical), ("wifi", w as f32 - 60.0 * logical), ("battery", w as f32 - 28.0 * logical)] {
+        osd::draw_vector_icon(px, w, h, name, x, 24.0 * logical, 18.0 * logical, white, 0.9);
+    }
 }
 
 /// "HH:MM" of unix `secs` in local time.

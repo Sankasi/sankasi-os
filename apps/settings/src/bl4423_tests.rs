@@ -155,8 +155,10 @@ fn bl4392_appearance_checks_and_live_sample_and_unpaginated_wallpaper() {
 
     // 2. The Appearance draw function contains the check-badge drawing for selected theme previews.
     let appearance_src = include_str!("panels/mod.rs");
+    // BL9881 (owner/settings-mac-appearance-pane): the check badge moved from the theme preview tiles
+    // (which are full theme previews now) to the selected accent circle's disc.
     assert!(
-        appearance_src.contains("BL4392: selected theme also gets a check mark"),
+        appearance_src.contains("BL4392 a check badge"),
         "BL4392: selected theme preview must draw a check badge"
     );
     assert!(
@@ -164,7 +166,7 @@ fn bl4392_appearance_checks_and_live_sample_and_unpaginated_wallpaper() {
         "BL4392: selected accent swatch must draw a check mark"
     );
     assert!(
-        appearance_src.contains("BL4392: live text sample rendered at the current font size"),
+        appearance_src.contains("live sample") && appearance_src.contains("cfg.font_size"),
         "BL4392: font size row must render a live text sample"
     );
 

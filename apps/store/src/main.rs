@@ -224,6 +224,7 @@ fn main() {
     // round buttons), the Store's content starts below it. Without the protocol the old layout (the compositor's own title bar) stays.
     let unified = window.titlebar_supported() && window.set_unified_titlebar(72);
     browse_model::set_unified(unified);
+    ui_titlebar::set_buttons_side(window.titlebar_buttons().side);
     let title_h: u32 = if unified { ui_titlebar::TITLE_H as u32 } else { 0 };
     storelog::log(format!("unified titlebar: {}", unified));
     // `renderer` is the content (below the row); `full` is the whole surface
@@ -667,10 +668,13 @@ fn main() {
                 WindowEvent::PointerButton { button, pressed } => {
                     // a press in the unified title row: the buttons are the compositor's; an empty part moves the window, a double
                     // click maximises / restores it
+                    // BL9958 (owner/unified-titlebar-toolbar): the row is laid out and answered by the toolkit's title bar
+                    // + toolbar component: one of its page actions, the view's name or an empty part (a window move), the
+                    // compositor's buttons, or a miss.
                     if unified && *pressed && *button == 0x110 && raw_y < title_h as i32 {
                         let (fw, _) = full.size();
                         let tbb = window.titlebar_buttons();
-                        if let Some(act) = ui_titlebar::action_at(&state, fw, tbb, pointer_x, raw_y) {
+                        if let ui_titlebar::Press::Action(act) = ui_titlebar::row_press(&state, fw, pointer_x, raw_y) {
                             match act {
                                 ui_titlebar::Action::Refresh => state.refresh_catalog(),
                                 ui_titlebar::Action::Repositories => {
@@ -688,7 +692,7 @@ fn main() {
                                 }
                             }
                             needs_redraw = true;
-                        } else if !sankasi_toolkit::titlebar::on_buttons(tbb, fw, pointer_x, raw_y) {
+                        } else if matches!(ui_titlebar::row_press(&state, fw, pointer_x, raw_y), ui_titlebar::Press::Move) {
                             let now = std::time::Instant::now();
                             if last_title_press.map(|t| now.duration_since(t) < std::time::Duration::from_millis(400)).unwrap_or(false) {
                                 title_maximized = !title_maximized;

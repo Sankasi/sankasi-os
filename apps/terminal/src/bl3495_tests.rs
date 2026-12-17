@@ -101,11 +101,17 @@ fn matches_are_the_accent_at_30_percent_and_the_current_one_solid() {
     let accent = theme.token("accent_fill").or_else(|| theme.token("accent")).unwrap_or(theme.accent);
     let solid = count_px(&b, |p| p == accent);
     assert!(solid > 20, "the current match is the solid accent ({solid})");
-    let bg = crate::term::TerminalState::body_solid(&theme); // BL9810: matches tint over the solid body
-    let want = sankasi_toolkit::anim::mix(bg, accent, 0.30);
-    let tint = count_px(&b, |p| p == want);
-    assert!(tint > 150, "the other 9 are the accent at 30 % over the background ({tint})");
-    assert_eq!(count_px(&plain, |p| p == want), 0);
+    // BL5292 loop #78: the match tint blends over the BODY GLASS at its own row — the wash is a real mix now (loop #74's broken
+    // lay_wash clamp made every row read white or near-bg, which is what this test used to pin). The expected tint per row is the
+    // accent at 30 % over that row's wash, over the ten fed rows at the top of the grid.
+    let canvas = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), &theme);
+    let first = crate::tabs::grid_top() as i32;
+    let wants: Vec<[u8; 3]> = (first..first + 240)
+        .map(|y| sankasi_toolkit::anim::mix(crate::term::TerminalState::lay_wash(canvas, y, first, 599), accent, 0.30))
+        .collect();
+    let tint = count_px(&b, |p| wants.contains(&p));
+    assert!(tint > 150, "the other 9 are the accent at 30 % over the body glass ({tint})");
+    assert_eq!(count_px(&plain, |p| wants.contains(&p)), 0);
 }
 
 #[test]

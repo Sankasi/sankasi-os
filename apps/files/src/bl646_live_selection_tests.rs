@@ -112,6 +112,18 @@ fn bl646_real_clicks_move_a_rounded_shared_selection_at_native_scales() {
                         // BL4290: the view insets its selection pill 8 px on each side
                         // (BL4287's trailing inset), so the shared reference must use the
                         // same geometry or the right corner arc diverges.
+                        // BL5290 (loop #77): the shipped capsule composites the accent veil over the reading
+                        // surface (view::selection_capsule_body) under the shared selected surface - the reference
+                        // must composite the same order or the top strip diverges.
+                        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+                        reference.fill_rounded_rect(
+                            x,
+                            ry,
+                            (right - x - 8).max(0) as u32,
+                            (view::LIST_ROW_H - 4).max(0) as u32,
+                            sankasi_toolkit::controls::spec::radius("selection") as u32,
+                            view::selection_capsule_body(&theme, accent),
+                        );
                         sankasi_toolkit::controls::draw_selected_row_surface(
                             &mut reference,
                             &theme,

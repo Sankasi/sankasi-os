@@ -14,8 +14,7 @@ fn wifi_network(ssid: &str, strength: u8) -> crate::network::WifiNetwork {
         ssid: ssid.into(),
         signal_strength: strength,
         secured: true,
-        connected: false,
-    }
+        connected: false, key_mgmt: 0 }
 }
 
 /// A snapshot with a Wi-Fi adapter, networks, saved networks and a wired

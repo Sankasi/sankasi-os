@@ -1,0 +1,20 @@
+# Search vocabulary for the Wi-Fi pane (BL9883): terms the pane answers to, and its sections so search and
+# deep links (sankasi-settings://wifi/<section>) land inside them.
+
+terms = ["wi-fi", "wifi", "wireless", "ssid", "hotspot", "network", "internet"]
+
+[[section]]
+name = "Wi-Fi"
+terms = ["master switch", "turn on wifi", "setup"]
+
+[[section]]
+name = "Personal Hotspots"
+terms = ["hotspot", "tether", "tethering", "share internet"]
+
+[[section]]
+name = "Known Network"
+terms = ["saved network", "known network", "forget"]
+
+[[section]]
+name = "Other Networks"
+terms = ["available networks", "scan", "available"]

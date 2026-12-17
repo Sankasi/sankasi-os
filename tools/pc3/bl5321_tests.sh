@@ -102,34 +102,57 @@ else
   nope "shipped daemon DRAG with dwell failed: $OUT"
 fi
 
-# 2. the tour's grab lands inside that dwell and the settled grab after the release
+# 2. the tour's grab is the compositor's own title bar, and both grabs wait on the reported state
 if [ -f "$TMP/daemon-times" ]; then
   BLOCK=$(awk '/^    snap-preview\)/,/^    browse-url\)/' "$HERE/screen-tour.sh")
-  DRAGARGS=$(printf '%s\n' "$BLOCK" | grep -o 'drag 960 80 16 540 [0-9]* [0-9]*' | head -1)
-  MID=$(printf '%s\n' "$BLOCK" | grep -o 'sleep [0-9.]*; shot "\$id" 0 nopark' | grep -o '^sleep [0-9.]*' | awk '{print $2}')
-  SET=$(printf '%s\n' "$BLOCK" | grep -o 'sleep [0-9.]*; shot "\$id-settled"' | grep -o '^sleep [0-9.]*' | awk '{print $2}')
-  if [ -n "$DRAGARGS" ] && [ -n "$MID" ] && [ -n "$SET" ]; then
-    ok "snap-preview step drives the dwell drag and timed grabs ($DRAGARGS, mid ${MID}s, settled +${SET}s)"
-  else nope "snap-preview step missing dwell drag or timed grabs: [$DRAGARGS] [$MID] [$SET]"; fi
-  if python3 -I - "$TMP/daemon-times" "$MID" "$SET" <<'EOF'
-import sys
-times = open(sys.argv[1]).read().split()
-d = dict(zip(times[::2], map(float, times[1::2])))
-mid, settled = float(sys.argv[2]), float(sys.argv[3])
-# the tour sleeps from the drag command; shot() adds wake+dismiss+grim (~0.6 s) before the pixels
-grab = mid + 0.6
-settle_grab = grab + 0.5 + settled
-ok_zone = d["lastmove"] <= grab <= d["release"] - 0.5
-ok_settled = settle_grab >= d["release"] + 0.3
-print("grab %.2f in [%.2f, %.2f], settled grab %.2f after release %.2f" % (
-    grab, d["lastmove"], d["release"], settle_grab, d["release"]))
-sys.exit(0 if ok_zone and ok_settled else 1)
-EOF
-  then ok "mid-drag grab lands inside the dwell (preview up); settled grab after the release (snapped)"
-  else nope "tour grab times miss the dwell window (see the grab line above)"; fi
-else
-  nope "no daemon timings to check the tour grab against"
+  DRAG=$(printf '%s\n' "$BLOCK" | grep -o 'drag .* 16 540 [0-9]* [0-9]*' | head -1)
+  DWELL=$(printf '%s\n' "$BLOCK" | grep -o '16 540 [0-9]* [0-9]*' | head -1 | awk '{print $4}')
+  if [ -n "$DRAG" ]; then
+    ok "snap-preview step drives the dwell drag to the left zone ($DRAG)"
+  else nope "snap-preview step does not drive a dwell drag to (16, 540): [$DRAG]"; fi
+  if [ -n "$DWELL" ] && [ "$DWELL" -ge 4000 ]; then ok "the drag dwells ${DWELL} ms at the endpoint (the preview stays up)"; else nope "the drag's dwell is too short to capture: [$DWELL]"; fi
+  if printf '%s\n' "$BLOCK" | grep -q 'tour-snap.py" grab'; then ok "the grab is the title bar the registry names (tour-snap.py grab)"
+  else nope "the tour still guesses its grab point instead of reading the registry"; fi
+  if printf '%s\n' "$BLOCK" | grep -q 'w\[.y.\] - 14'; then nope "the tour still presses 14 px above the window (the wallpaper for a unified row)"
+  else ok "no press above the window in the snap-preview step"; fi
+  if printf '%s\n' "$BLOCK" | grep -q 'tour-snap.py" preview'; then ok "the mid-drag grab waits for the reported preview"
+  else nope "the mid-drag grab is timed, not waited on the reported preview"; fi
+  if printf '%s\n' "$BLOCK" | grep -q 'tour-snap.py" snapped'; then ok "the settled grab waits for the window in its half"
+  else nope "the settled grab does not wait for the snapped result"; fi
 fi
+
+# 2b. tour-snap.py against fixture registries: the grab, the preview gate and the settled gate
+snap() { python3 -I "$HERE/tour-snap.py" "$@"; }
+cat > "$TMP/unified.json" <<'EOF'
+{"windows": [{"app_id": "org.sankasi.files", "title": "Home", "x": 560, "y": 200, "w": 800, "h": 600, "focused": true,
+              "titlebar": {"x": 560, "y": 200, "w": 800, "h": 28, "unified": true}, "snap_preview": "Left"}]}
+EOF
+cat > "$TMP/decorated.json" <<'EOF'
+{"windows": [{"app_id": "xterm", "title": "Shell", "x": 100, "y": 300, "w": 400, "h": 300, "focused": true,
+              "titlebar": {"x": 100, "y": 272, "w": 400, "h": 28, "unified": false}, "snap_preview": null}]}
+EOF
+cat > "$TMP/older.json" <<'EOF'
+{"windows": [{"app_id": "org.sankasi.files", "title": "Home", "x": 560, "y": 200, "w": 800, "h": 600, "focused": true}]}
+EOF
+# the regression this loop failed on: for Files (its row inside the window) the grab is the row, not the wallpaper
+if [ "$(snap grab "$TMP/unified.json")" = "960 214" ]; then ok "unified window: the grab is its title row's centre (960 214), over the window"
+else nope "unified window: grab was '$(snap grab "$TMP/unified.json")', expected the row's centre 960 214"; fi
+if [ "$(snap grab "$TMP/decorated.json")" = "300 286" ]; then ok "decorated window: the grab is its strip's centre (300 286), above the window"
+else nope "decorated window: grab was '$(snap grab "$TMP/decorated.json")', expected 300 286"; fi
+if [ "$(snap grab "$TMP/older.json")" = "960 186" ]; then ok "a registry without a title bar falls back to the old point (960 186)"
+else nope "fallback grab wrong: '$(snap grab "$TMP/older.json")', expected 960 186"; fi
+# the gates
+if snap preview "$TMP/unified.json" >/dev/null; then ok "preview gate opens when the registry reports a zone"
+else nope "preview gate stayed shut with a reported Left zone"; fi
+if snap preview "$TMP/decorated.json" >/dev/null; then nope "preview gate opened with no preview reported"
+else ok "preview gate stays shut until the compositor reports a zone"; fi
+if snap snapped "$TMP/unified.json" 2 >/dev/null; then nope "snapped gate opened for a window at x=560"
+else ok "snapped gate stays shut while the window floats at x=560"; fi
+sed 's/"x": 560/"x": 0/' "$TMP/unified.json" > "$TMP/snapped.json"
+if snap snapped "$TMP/snapped.json" 2 >/dev/null; then ok "snapped gate opens once the window is in the left half"
+else nope "snapped gate stayed shut for a window at x=0"; fi
+if snap grab "$TMP/absent.json" >/dev/null 2>&1; then nope "grab reported a point for a registry that cannot be read"
+else [ "$(snap grab "$TMP/absent.json" >/dev/null 2>&1; echo $?)" = 3 ] && ok "an unreadable registry exits 3 (the tour keeps its fallback)" || nope "unreadable registry: wrong exit"; fi
 
 # 3. the grab does not park the pointer out of the zone, and both daemons speak the dwell
 grep -q 'shot "\$id" 0 nopark' "$HERE/screen-tour.sh" && ok "snap-preview grab keeps the pointer in the zone (nopark)" || nope "snap-preview grab parks the pointer mid-drag"

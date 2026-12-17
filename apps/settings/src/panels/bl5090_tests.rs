@@ -42,8 +42,11 @@ fn logged(buf: &mut Renderer, theme: &Theme, draw: impl FnOnce(&mut Renderer, &T
 fn bl5090_keyboard_pair_uses_the_shared_button_components_at_one_size() {
     let theme = Theme::dark();
     let mut buf = Renderer::new(900, 1100);
+    // BL9899: Add Source and Remove are in the Input Sources sheet.
     let (primaries, secondaries) = logged(&mut buf, &theme, |b, t| {
+        crate::panels::keyboard::set_sheet(2);
         crate::panels::keyboard::draw(b, t, &mut FontCache::new(13.0), 272, 36, 600);
+        crate::panels::keyboard::set_sheet(0);
     });
     png(&buf, "keyboard.png");
     assert!(primaries.iter().any(|(t, _)| t == "Add Source"), "Add Source is the shared primary capsule: {primaries:?}");

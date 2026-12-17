@@ -9,7 +9,7 @@ use super::*;
 use crate::network::{NetworkStatus, Snapshot, WifiNetwork};
 
 fn net(ssid: &str, strength: u8, secured: bool, connected: bool) -> WifiNetwork {
-    WifiNetwork { ssid: ssid.into(), signal_strength: strength, secured, connected }
+    WifiNetwork { ssid: ssid.into(), signal_strength: strength, secured, connected, key_mgmt: 0 }
 }
 
 fn snapshot_with(nets: Vec<WifiNetwork>) -> Snapshot {

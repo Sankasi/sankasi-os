@@ -72,6 +72,16 @@ pub fn home_from_passwd(passwd: &str, user: &str) -> Option<PathBuf> {
 
 /// The wallpaper path for `user` ("" = nobody chosen yet: the system default).
 pub fn wallpaper_for_user(user: &str) -> Option<PathBuf> {
+    // BL9996: greetd cannot read a user's private home. Settings mirrors the
+    // selected wallpaper here so the greeter can resolve it after selection.
+    let mirror = PathBuf::from("/var/lib/sankasi/greeter").join(format!("{user}.wallpaper"));
+    if !user.is_empty() {
+        if let Ok(id) = std::fs::read_to_string(&mirror) {
+            if let Some(path) = wallpaper_choice(&wallpaper_dir(), Some(id.trim()), None) {
+                return Some(path);
+            }
+        }
+    }
     let chosen = (!user.is_empty())
         .then(|| {
             let passwd = std::fs::read_to_string("/etc/passwd").ok()?;

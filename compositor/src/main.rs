@@ -184,6 +184,8 @@ mod toolbar_mgmt;
 mod vibrancy_mgmt;
 // BL4413: org_kde_kwin_blur protocol for third-party app glass body.
 mod blur_behind_mgmt;
+// BL9871: where a Wayland window's own menus are on the bus.
+mod appmenu_mgmt;
 mod composition_mgmt;
 mod titlebar_mgmt;
 mod theme_gen;
@@ -211,6 +213,9 @@ mod xdg_shell;
 mod gpu_recovery;
 mod hotplug_fullscreen;
 mod x11_output;
+/// BL9954: an X11 client's _NET_WM_STATE_FULLSCREEN request.
+mod x11_fullscreen;
+mod fullscreen_bar;
 mod ws_swipe;
 mod bg_throttle;
 mod xwayland;
@@ -239,7 +244,6 @@ fn deferred_startup(theme_variant: &str) {
     theme::sync_gtk_qt_theme(theme_variant);
     // BL9871 item 4: GTK3 apps export their real menus to the bar's registrar through the appmenu GTK module
     appmenu_env::ship();
-    tracing::info!("{}", appmenu_env::qt_appmenu_note());
     let user_dirs_created = user_dirs::ensure_xdg_user_dirs();
     if user_dirs_created > 0 {
         tracing::info!("BL491: created {} XDG user directories on first login", user_dirs_created);
@@ -813,6 +817,7 @@ fn run_compositor() -> Result<()> {
     let mut lock_controller: Option<LockScreenController> = None;
     // BL2848: the battery saver (the battery read every 2 s, the top bar's request file, the effects)
     let mut battery_saver = session::battery_saver::SaverService::system();
+    let mut lock_on_card_removal = (std::time::Instant::now(), session_restore::is_lock_on_card_removal_enabled());
     let mut lock_poller = session::lock_poll::LockPoller::default();
     // Settings > Security > Lock after: the idle timer, read live; locks the session when the person has been away that long
     let mut idle_lock = session::idle_lock::IdleLock::new();
@@ -1840,13 +1845,16 @@ fn run_compositor() -> Result<()> {
         // BL3215: when unlocked and "Lock session on card removal" is enabled, poll for
         // card removal and re-lock immediately. The card watch outlives the lock controller
         // so it can detect removal after a successful smart-card unlock.
-        if !session::idle_lock::is_locked(&state) && session_restore::is_lock_on_card_removal_enabled() {
-            if let Some(ref mut ctrl) = lock_controller {
-                if ctrl.poll_card_removal() {
-                    tracing::info!("BL3215: authenticating card removed while unlocked, re-locking");
-                    session::idle_lock::lock_now(&mut state);
-                }
-            }
+        // (BL9951: the setting is a file: read once a second, not on every pass. With it off the events stay queued for the next lock.)
+        if lock_on_card_removal.0.elapsed() >= std::time::Duration::from_secs(1) {
+            lock_on_card_removal = (std::time::Instant::now(), session_restore::is_lock_on_card_removal_enabled());
+        }
+        if !session::idle_lock::is_locked(&state)
+            && lock_on_card_removal.1
+            && lock_controller.as_mut().is_some_and(|ctrl| ctrl.poll_card_removal())
+        {
+            tracing::info!("BL3215: authenticating card removed while unlocked, re-locking");
+            session::idle_lock::lock_now(&mut state);
         }
         // BL2221: Switch User on the lock screen goes back to the greeter, as the session menus' Switch User does; the session stays locked
         if state.lock_prompt.take_switch_request() {
@@ -2446,6 +2454,10 @@ fn run_compositor() -> Result<()> {
             info!(workspace = idx, before, after = state.pane.workspaces().len(), active = state.pane.active_workspace(), "BL761: new workspace requested via launch socket");
         }
         output_workspaces::tick_with_slots(&mut state, &wayland_socket.output_slots());
+        // BL9954: the top bar is off an output a full-screen window fills
+        if fullscreen_bar::step(&mut state, std::time::Instant::now()) {
+            backend_handle.mark_dirty_whole();
+        }
         windows::collection::tick(&mut state);
         // BL2529: drain any pending staggered Show Desktop minimizations.
         windows::drain_show_desktop_stagger(&mut state);

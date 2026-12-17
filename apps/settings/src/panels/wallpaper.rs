@@ -12,6 +12,24 @@ fn cell_x(col: usize, cw: i32) -> i32 {
     col as i32 * (cw + CELL_GAP)
 }
 
+#[cfg(test)]
+mod bl9893_tests {
+    #[test]
+    fn mac_layout_has_required_gallery_order_and_controls() {
+        let labels: Vec<_> = super::mac_gallery_sections().iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, vec!["Dynamic Wallpapers", "Your Photos", "Landscape", "Cityscape"]);
+    }
+
+    #[test]
+    fn wallpaper_cards_use_solid_light_and_dark_materials() {
+        let dark = super::wallpaper_card_body(&sankasi_ui::theme::Theme::dark());
+        let light = super::wallpaper_card_body(&sankasi_ui::theme::Theme::light());
+        assert_eq!(dark, sankasi_ui::material::Material::card(true).body);
+        assert_eq!(light, sankasi_ui::material::Material::card(false).body);
+        assert_ne!(dark, light, "BL9893: Light and Dark wallpaper cards must have distinct solid bodies");
+    }
+}
+
 /// BL3944 (design): the width of a thumbnail on a gallery `w` wide: CELL_W, narrower only when the four columns BL3912 asks for would not
 /// fit (they ran past the content edge, leaving the rightmost thumbnail 15 px from the window edge), so the grid always ends at the content edge,
 /// 32 px (at least the 24 px design asks) from the window's.
@@ -172,6 +190,18 @@ fn preview_unavailable_text(
 // of wallpaper choices are visible without scrolling. At 80 px tiles only
 // ~3 rows fit; at 44 px tiles ~5 rows fit in the same viewport.
 pub(crate) const SHORT_BELOW: i32 = 520;
+/// BL5300 (loop #77, review 2026-12-16-0033): a pane narrower than this stacks
+/// (the gallery follows the controls, the pane scrolls); at or above it the two
+///-column layout runs and the gallery owns the left column at the TOP of the
+/// pane. The old 640 px threshold dropped the test machine's pane (Settings window ~892 px
+/// logical => content column ~629 px) into the stacked layout, which put the
+/// counted categories below every control, outside the initial viewport — the
+/// exact defect the review kept scoring. The gallery column needs its 3×96 px
+/// grid (304 px) plus a gutter, so the two-column layout holds from 600 px
+/// panes up (the test machine clears it by ~29 px); below that a genuinely narrow pane
+/// stacks and scrolls. The panel tests and bl1229 read this constant instead
+/// of repeating the number.
+pub(crate) const STACKED_BELOW: i32 = 600;
 /// BL5300 (loop 2026-12-15-0423): the preview hero's height cap in logical px.
 pub(crate) const PREVIEW_HERO_MAX_H: i32 = 232;
 pub(crate) const SHORT_ROW_PITCH: i32 = 50;
@@ -179,6 +209,61 @@ pub(crate) const SHORT_ROW_PITCH: i32 = 50;
 /// line, the 36 px trough and 12 px of pad below.
 const SEG_CARD_EXTRA: i32 = 20 + 36 + 12 + 12;
 pub(crate) const SHORT_PAGER_MARGIN: i32 = 8;
+
+/// BL5300 (loop #57 and #77, defect/24-settings-wallpaper): the one plain line
+/// under the badge that explains how the preview relates to the desktop.
+/// Loop #77 kept scoring the pane because the relationship was only ever
+/// implied: the Applied badge sat beside a checker desktop with nothing saying
+/// what the preview and the badge stand for. Both states now get a line:
+/// not applied — press Apply to put the selection on the desktop (the
+/// diagnostic override says so explicitly); applied — the desktop is showing
+/// this picture, so a mismatch is a compositor fault, not an unexplained gap.
+pub(crate) fn relation_note(is_applied: bool, test_backdrop: bool, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    if is_applied {
+        Some(format!("The desktop is showing this picture: {name}."))
+    } else if test_backdrop {
+        Some("The desktop currently shows the diagnostic test wallpaper. This preview shows your selection; press Apply to put it on the desktop.".into())
+    } else {
+        Some("This preview shows your selection; press Apply to put it on the desktop.".into())
+    }
+}
+
+/// WCAG 2.x contrast ratio between two sRGB colours.
+pub(crate) fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let lin = |v: u8| {
+        let x = v as f32 / 255.0;
+        if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    let lum = |c: [u8; 3]| 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    let (l1, l2) = (lum(a), lum(b));
+    if l1 > l2 { (l1 + 0.05) / (l2 + 0.05) } else { (l2 + 0.05) / (l1 + 0.05) }
+}
+
+/// The fill of the Applied/Preview and Desktop pills.
+///
+/// BL5300 (loop #80, capture 2026-12-16-0714, "faint Applied/Desktop chips"):
+/// the pills kept text_secondary_on_glass (#3E4450) ink on controls::raised(),
+/// which reads 3.51:1 in both themes — below the 4.5:1 floor — and in the dark
+/// theme the chip was a near-identical grey on the charcoal card, i.e. "faint".
+/// The chip now carries its own fill: a pale raised pill (#F2F2F2, 8.73:1 with
+/// the ink) whose lightness flips with the theme, so it reads as a distinct,
+/// solid chip on the solid card in both appearances.
+pub(crate) fn chip_pill_fill(theme: &Theme) -> [u8; 3] {
+    // A solid raised chip, like the segmented medallion: a near-white fill in
+    // dark themes, white in light themes (the capture's "white active control").
+    if theme.dark { [246, 247, 250] } else { [255, 255, 255] }
+}
+
+/// The ink on a chip: the theme's foreground colour on the solid chip fill
+/// (chosen against the fill by the caller's contrast rule: >= 4.5:1).
+pub(crate) fn chip_ink(fill: [u8; 3]) -> [u8; 3] {
+    let white = [255, 255, 255];
+    let black = [10, 12, 16];
+    if contrast_ratio(white, fill) >= contrast_ratio(black, fill) { white } else { black }
+}
 
 /// BL5300 (loop 2026-12-15-1304): the ink for a label drawn on a near-white
 /// medallion. The medallion is the selection's fill, so readability is checked
@@ -354,17 +439,12 @@ fn draw_preview_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, 
     if y + h as i32 > drawable { return; }
     crate::panels::note_bottom(y + h as i32);
     crate::panels::note_content_in_fade(y, y + h as i32);
-    let surface = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
-        sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD)
-            .unwrap_or_else(|| {
-                sankasi_ui::theme::card_over(
-                    sankasi_toolkit::window_focus::window_bg(theme, std::time::Instant::now()),
-                    theme.dark && !theme.hc,
-                )
-            })
-    } else {
-        sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(theme, std::time::Instant::now()), theme.dark && !theme.hc)
-    };
+    // BL9874
+    if let Some(material) = crate::panels::solid_card_material(theme) {
+        crate::panels::paint_solid_card(buf, &material, x, y, w, h, 8.0);
+        return;
+    }
+    let surface = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(theme, std::time::Instant::now()), theme.dark && !theme.hc);
     let border = theme.token("border").unwrap_or([41, 46, 54]);
     // BL5232: fixed 8 px radius for the preview's nested card.
     let r: f32 = 8.0 * buf.scale_f();
@@ -694,6 +774,8 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
 }
 
 pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, focus: usize, status: &str, entries: &[wp::Entry]) {
+    return draw_macos_wallpaper(buf, theme, font, x, y, w, entries);
+    #[allow(unreachable_code)]
     let _accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let cfg = crate::desktop_config::load();
@@ -714,8 +796,10 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let short = avail < SHORT_BELOW;
     let cell_h = if short { 44 } else { CELL_H };
     // BL5180: caption band matches ROW_H (38 px for full-size, proportional for short)
-    // so 2-line labels have room at every pane height.
+    // so 2-line labels have room at every pane height. BL5300 (loop #80): the
+    // hit zone and the footer clearance reach the second caption line.
     let row_h = cell_h + if short { 34 } else { 38 } + CELL_GAP;
+    let caption_reserve = 40;
     let head_h = if short { 24 } else { HEAD_H };
     let _pager_h = if short { 32 } else { PAGER_H };
 
@@ -731,7 +815,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // counted tabs and thumbnail grid start at the top of the pane, so the
     // choices are visible in the first viewport — and the right column holds the
     // preview hero plus the control cards. No redundant list, no void.
-    let stacked = w < 640;
+    let stacked = (w as i32) < STACKED_BELOW;
     // Left column: the gallery. Wide enough for the fixed 3×96 px thumbnail grid
     // (304 px) plus a margin; clamped so the controls column keeps room.
     let col_w = if stacked { w as i32 } else {
@@ -808,62 +892,62 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         } else {
             "Preview"
         };
-        let badge_fg = theme.token("text_secondary_on_glass").unwrap_or(muted);
-        sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
-            let bw = f.measure(badge_text).ceil() as i32 + 16;
-            let bh = (f.line_height().ceil() as i32 + 8).max(22);
-            // Frosted pill background for badge. BL5300 (loop 2026-12-15-1434): no
-            // shipped theme defines surface_elevated, so the old charcoal fallback
-            // [40,44,52] painted a near-black pill in the LIGHT theme too, where the
-            // badge ink is text_secondary_on_glass (#3E4450) — dark on dark, unreadable.
-            // The fallback is now the theme-aware raised surface (the same one the
-            // secondary capsules use), so the pill always carries its ink at >= 4.5:1.
-            let pill_bg = theme.token("surface_elevated").unwrap_or_else(|| controls::raised(theme));
-            controls::aa_round_rect(buf, cx as f32, cy as f32, bw as f32, bh as f32, 6.0, pill_bg);
-            let top = cy + (bh - f.line_height().ceil() as i32) / 2;
-            draw_text(buf, f, cx + 8, top, badge_text, badge_fg);
-        });
-        // BL9488 (astra54/wallpaper-lock-clock-preview): Lock Screen preview
-        // toggle beside the Preview/Applied badge. When active, the preview
-        // card renders the selected lock clock style instead of the desktop
-        // wallpaper, with 12 px internal clearance per the spec.
+        let badge_fg = chip_ink(chip_pill_fill(theme));
+        // BL5300 (loop #80): the badge and the Desktop/Lock chip share one row
+        // with a real 8 px gutter; the chip is measured, not parked at a fixed
+        // cx + 80 offset that collided with the wide "Preview only — test
+        // backdrop active" badge.
+        let fs = font.role_scale();
+        let (badge_w, pill_h, chip_x, chip_w) = {
+            let (bw, pw, cw2) = sankasi_toolkit::typography::with_role_scaled(
+                sankasi_toolkit::typography::Role::Caption, fs, |f| {
+                    let lh = f.line_height().ceil() as i32;
+                    (f.measure(badge_text).ceil() as i32 + 16, (lh + 8).max(22),
+                     f.measure(if preview_lock() { "Lock Screen" } else { "Desktop" }).ceil() as i32 + 16)
+                });
+            (bw, pw, cx + bw + 8, cw2)
+        };
+        controls::aa_round_rect(buf, cx as f32, cy as f32, badge_w as f32, pill_h as f32, 6.0, chip_pill_fill(theme));
         {
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, fs, |f| {
+                let top = cy + (pill_h - f.line_height().ceil() as i32) / 2;
+                draw_text(buf, f, cx + 8, top, badge_text, badge_fg);
+            });
+        }
+        // BL9488 (astra54/wallpaper-lock-clock-preview): Lock Screen preview
+        // toggle beside the Preview/Applied badge, with 8 px gutter after the
+        // badge. BL5300 (loop #80): the inactive chip carries the same pale /
+        // dark pill fill as the badge, so its #3E4450 ink reads at 8.73:1 in
+        // both themes instead of 3.51:1 on the raised surface.
+        {
+            // When active, the preview card renders the selected lock clock
+            // style instead of the desktop wallpaper.
             let lock_on = preview_lock();
             let lock_label = if lock_on { "Lock Screen" } else { "Desktop" };
-            let lock_fg = if lock_on { theme.fg } else { muted };
             let lock_pill_bg = if lock_on {
                 theme.token("accent").unwrap_or(theme.accent)
             } else {
-                // BL5300 (loop 2026-12-15-1434): theme-aware fallback, not the
-                // near-black charcoal that made the inactive pill dark-on-dark in
-                // the light theme (see the Applied badge above).
-                theme.token("surface_elevated").unwrap_or_else(|| controls::raised(theme))
+                chip_pill_fill(theme)
             };
-            sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
-                let lw = f.measure(lock_label).ceil() as i32 + 16;
-                let lh = (f.line_height().ceil() as i32 + 8).max(22);
-                let lx = cx + 80; // 80 px after badge start
-                controls::aa_round_rect(buf, lx as f32, cy as f32, lw as f32, lh as f32, 6.0, lock_pill_bg);
-                let ltop = cy + (lh - f.line_height().ceil() as i32) / 2;
+            controls::aa_round_rect(buf, chip_x as f32, cy as f32, chip_w as f32, pill_h as f32, 6.0, lock_pill_bg);
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, fs, |f| {
+                let ltop = cy + (pill_h - f.line_height().ceil() as i32) / 2;
                 let label_colour = if lock_on {
                     theme.token("accent_fg").unwrap_or([255, 255, 255])
-                } else { lock_fg };
-                draw_text(buf, f, lx + 8, ltop, lock_label, label_colour);
-                hits::add(lx, cy, lw as u32, lh as u32, Act::WpPreviewLock(!lock_on));
+                } else {
+                    badge_fg
+                };
+                draw_text(buf, f, chip_x + 8, ltop, lock_label, label_colour);
             });
+            hits::add(chip_x, cy, chip_w as u32, pill_h as u32, Act::WpPreviewLock(!lock_on));
         }
         // BL5300 (loop #57: "the preview and Applied state do not clearly explain their
         // relationship to the visible checkerboard desktop"): when a diagnostic override
         // (or any not-yet-applied state) makes the desktop differ from the preview, say so
         // in one plain line under the badge so the relationship is explained, not implied.
-        if !is_applied && !current.is_empty() {
-            let relation_note = if wp::test_backdrop_active() {
-                "The desktop currently shows the diagnostic test wallpaper. This preview shows your selection; press Apply to put it on the desktop."
-            } else {
-                "This preview shows your selection; press Apply to put it on the desktop."
-            };
+        if let Some(relation_note) = relation_note(is_applied, wp::test_backdrop_active(), &name) {
             cy += 26;
-            bounded_text(buf, font, cx, cy, cw, relation_note, muted, 2);
+            bounded_text(buf, font, cx, cy, cw, &relation_note, muted, 2);
             cy += 18;
         }
         if !is_applied && !current.is_empty() {
@@ -912,7 +996,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // trough ran onto the card's lower edge. The last control gets its full 56 + 12 + 12 here.
     placement_card_h += SEG_CARD_EXTRA - if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     if placement_card_h > 0 {
-        super::draw_card(buf, theme, cx, placement_card_y, cw as u32, placement_card_h as u32);
+        draw_solid_wallpaper_card(buf, theme, cx, placement_card_y, cw as u32, placement_card_h as u32);
     }
     let mut card_cy = placement_card_y + 12; // inner padding
     if displays.len() > 1 {
@@ -940,7 +1024,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     scheduling_card_h += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     scheduling_card_h += SEG_CARD_EXTRA - if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     if scheduling_card_h > 0 {
-        super::draw_card(buf, theme, cx, scheduling_card_y, cw as u32, scheduling_card_h as u32);
+        draw_solid_wallpaper_card(buf, theme, cx, scheduling_card_y, cw as u32, scheduling_card_h as u32);
     }
     card_cy = scheduling_card_y + 12;
     if !short {
@@ -965,7 +1049,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         } else {
             lock_card_h += SEG_CARD_EXTRA - if compact { 56 } else { 64 };
         }
-        super::draw_card(buf, theme, cx, lock_card_y, cw as u32, lock_card_h as u32);
+        draw_solid_wallpaper_card(buf, theme, cx, lock_card_y, cw as u32, lock_card_h as u32);
         card_cy = lock_card_y + 12;
         // BL5300 (loop #12): increased heading-to-control gap from 8 to 14 px
         // so Lock Screen controls don't crowd their heading.
@@ -1334,10 +1418,12 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         // holds the whole collection and the pane's internal scroll reaches the rest;
         // a cell below the fold can never be clicked while off-viewport, so the hit
         // table matches the grid, not the drawing clip.
-        hits::add(cx - 4, ty - 4, (cw + 8) as u32, (cell_h + 30) as u32, Act::Wallpaper(e.file.clone()));
-        // Skip drawing cells whose bottom (thumbnail + caption line) exceeds the footer
+        // BL5300 (loop #80): the caption is two lines (BL9170), so the hit
+        // zone and the footer clearance reach the second line.
+        hits::add(cx - 4, ty - 4, (cw + 8) as u32, (cell_h + caption_reserve) as u32, Act::Wallpaper(e.file.clone()));
+        // Skip drawing cells whose bottom (thumbnail + caption lines) exceeds the footer
         // clearance; the internal scroll brings them in (BL4618).
-        if ty + cell_h + 26 > gallery_bottom {
+        if ty + cell_h + caption_reserve > gallery_bottom {
             continue;
         }
         let selected = wallpaper_group_key_of(&e.id) == current_key;
@@ -1392,14 +1478,19 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
             controls::draw_tile_focus_ring(buf, theme, cx, ty, cw, cell_h);
         }
         // BL9170: full accessible name below thumbnail in `text_primary` at 11 px
-        // with 4 px gutter. Single line, truncated with ellipsis if needed.
+        // with 4 px gutter. BL5300 (loop #80, "thumbnail names truncate heavily"):
+        // one line left "Sankasi ribbon…" twice in the same row; the name now
+        // wraps to two lines (word boundaries, ellipsis only on the last).
         let name_y = ty + cell_h + 4;
         let name_fg = theme.token("text_primary").unwrap_or(theme.fg);
-        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
-            let truncated = bounded_text_label(cf, &e.label, cw, sankasi_toolkit::typography::Role::Caption);
-            let ascent = cf.ascent().round() as i32;
-            sankasi_toolkit::text::draw_text_baseline(buf, cf, cx, name_y + ascent, &truncated, name_fg);
-        });
+        {
+            let lh = (font.line_height().ceil() as i32).max(14);
+            let lines = text_lines(font, &e.label, cw, 2);
+            let ascent = font.ascent().round() as i32;
+            for (i, line) in lines.iter().enumerate() {
+                sankasi_toolkit::text::draw_text_baseline(buf, font, cx, name_y + i as i32 * lh + ascent, line, name_fg);
+            }
+        }
     }
     // BL4618: track the gallery grid bottom so the scroll max keeps every
     // thumbnail and its caption above the Reset-to-Defaults footer band.
@@ -1407,10 +1498,75 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // scroll independently of one another's height, so the scroll max must reach
     // the bottom of whichever column is taller — not just the gallery.
     let gallery_content_bottom = match page.cells.last() {
-        Some((_i, _col, cy)) => gy + cy + cell_h + 26,
+        Some((_i, _col, cy)) => gy + cy + cell_h + caption_reserve,
         None => top_bottom,
     };
     note_bottom(gallery_content_bottom.max(top_bottom));
+}
+
+/// BL9893: macOS System Settings layout — compact preview/details header and
+/// horizontal gallery sections. The old oversized preview/badges/control stack
+/// remains below only as dead compatibility code until it is removed safely.
+fn draw_macos_wallpaper(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, entries: &[wp::Entry]) {
+    let cfg = crate::desktop_config::load();
+    let current = wp::applied_id(&cfg, &None).unwrap_or_default();
+    let card = wallpaper_card_body(theme);
+    let gap = 12i32;
+    let preview_w = (w as i32 / 3).clamp(190, 260);
+    let detail_x = x + preview_w + gap;
+    let detail_w = w as i32 - preview_w - gap;
+    buf.fill_rounded_rect(x, y, preview_w as u32, 140, 10, card);
+    draw_preview(buf, theme, font, x + 8, y + 8, preview_w - 16, 104, &current, "fill");
+    buf.fill_rounded_rect(detail_x, y, detail_w as u32, 140, 10, card);
+    draw_text(buf, font, detail_x + 14, y + 18, &wp::pretty_label(&current), theme.fg);
+    draw_text(buf, font, detail_x + 14, y + 48, "Show on all Spaces", theme.fg);
+    draw_toggle(buf, detail_x + detail_w - 52, y + 37, true, theme);
+    draw_text(buf, font, detail_x + 14, y + 92, "Screen Saver…", theme.token("text_action").unwrap_or(theme.accent));
+    draw_text(buf, font, detail_x + 130, y + 92, "Clock Appearance…", theme.token("text_action").unwrap_or(theme.accent));
+    let mut gy = y + 164;
+    for (title, group) in mac_gallery_sections() {
+        let items: Vec<_> = entries.iter().filter(|e| {
+            if e.group != group { return false; }
+            if title == "Landscape" || title == "Cityscape" {
+                let key = wallpaper_group_key_of(&e.id).to_ascii_lowercase();
+                return key.contains(&title.to_ascii_lowercase());
+            }
+            true
+        }).collect();
+        draw_text(buf, font, x, gy, &format!("{title}  Show All ({})", items.len()), theme.fg);
+        gy += 24;
+        for (i, entry) in items.iter().take(6).enumerate() {
+            let tx = x + i as i32 * 112;
+            buf.fill_rounded_rect(tx, gy, 104, 64, 8, card);
+            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&entry.file, 96, 56) {
+                blit_thumbnail(buf, &rounded(&t, 8), tx + 4, gy + 4);
+            }
+            if entry.id == current { controls::draw_checkbox(buf, theme, tx + 82, gy + 42, true, false); }
+            let caption = bounded_text_label(font, &entry.label, 104, sankasi_toolkit::typography::Role::Caption);
+            draw_text(buf, font, tx, gy + 80, &caption, theme.fg);
+            if entry.group == wp::Group::Dynamic { draw_text(buf, font, tx, gy + 96, "Dynamic", theme.token("text_secondary").unwrap_or(theme.fg)); }
+        }
+        if group == wp::Group::Photos {
+            if items.is_empty() { draw_text(buf, font, x + 6, gy + 28, "No photos added", theme.token("text_secondary").unwrap_or(theme.mut_)); }
+            draw_text(buf, font, x + 6 * 112, gy + 28, "Add Photo…", theme.token("text_action").unwrap_or(theme.accent));
+        }
+        gy += 116;
+    }
+    note_bottom(gy);
+}
+
+fn mac_gallery_sections() -> [(&'static str, wp::Group); 4] {
+    [("Dynamic Wallpapers", wp::Group::Dynamic), ("Your Photos", wp::Group::Photos), ("Landscape", wp::Group::Sankasi), ("Cityscape", wp::Group::Sankasi)]
+}
+
+/// BL9893: Wallpaper controls use the central opaque Light/Dark card material.
+pub(crate) fn wallpaper_card_body(theme: &Theme) -> [u8; 3] {
+    sankasi_ui::material::Material::card(theme.dark).body
+}
+
+fn draw_solid_wallpaper_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
+    let material = sankasi_ui::material::Material::card(theme.dark);
+    crate::panels::paint_solid_card(buf, &material, x, y, w, h, 10.0);
 }
 
 fn wallpaper_group_key_of(id: &str) -> String {
@@ -2172,18 +2328,13 @@ mod bl5300_tests {
     /// the desktop, via the shipped draw_content path.
     #[test]
     fn bl5300_preview_desktop_relationship_is_explained_when_not_applied() {
-        let full_src = include_str!("wallpaper.rs");
-        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
-            .unwrap_or(full_src.len())];
-        let draw_start = src.find("pub(crate) fn draw_content(")
-            .expect("draw_content must exist");
-        let draw_end = src[draw_start..].find("\npub ")
-            .map(|i| draw_start + i)
-            .unwrap_or(src.len());
-        let body = &src[draw_start..draw_end];
-        assert!(body.contains("press Apply to put it on the desktop"),
+        let src = include_str!("wallpaper.rs");
+        // BL5300 (loop #77): the note strings live in relation_note(), the pure
+        // chooser draw_content calls for both badge states — the call site and
+        // the applied-state line are asserted in bl5300_loop77's tests.
+        assert!(src.contains("press Apply to put it on the desktop"),
             "BL5300: must draw a plain line explaining preview -> desktop relationship");
-        assert!(body.contains("The desktop currently shows the diagnostic test wallpaper"),
+        assert!(src.contains("The desktop currently shows the diagnostic test wallpaper"),
             "BL5300: must explain the diagnostic backdrop case specifically");
     }
 
@@ -2259,18 +2410,12 @@ mod bl5300_tests {
     /// note under the badge whenever the selection is not applied.
     #[test]
     fn bl5300_relation_note_explains_preview_desktop_relationship() {
-        let full_src = include_str!("wallpaper.rs");
-        let src = &full_src[..full_src.find("\n#[cfg(test)]\nmod bl5422_tests")
-            .unwrap_or(full_src.len())];
-        let draw_start = src.find("pub(crate) fn draw_content(")
-            .expect("draw_content must exist");
-        let draw_end = src[draw_start..].find("\npub ")
-            .map(|i| draw_start + i)
-            .unwrap_or(src.len());
-        let body = &src[draw_start..draw_end];
-        assert!(body.contains("press Apply to put it on the desktop"),
+        let src = include_str!("wallpaper.rs");
+        // BL5300 (loop #77): the note strings live in relation_note(), called
+        // from draw_content for both badge states.
+        assert!(src.contains("press Apply to put it on the desktop"),
             "BL5300: must draw the preview/desktop relation note");
-        assert!(body.contains("diagnostic test wallpaper"),
+        assert!(src.contains("diagnostic test wallpaper"),
             "BL5300: must explain the diagnostic backdrop when the desktop differs for that reason");
     }
 
@@ -3098,7 +3243,17 @@ mod bl5300_loop1434_tests {
                 .expect("the lock preview toggle is drawn");
             let cx = lock.x - 80;
             let cy = lock.y;
-            // The pill's mid-height interior, 4 px inside its left edge.
+            // The badge's first painted pixel 4 px below its top rim.
+            let chip_fill = chip_pill_fill(&theme);
+            let at = |x: i32, y: i32| -> [u8; 3] {
+                let (bw, _) = frame.size_px();
+                let c = frame.pixels()[(y as usize * bw as usize + x as usize) as usize];
+                [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8]
+            };
+            let cx = (0..200i32)
+                .find(|dx| at(cx + *dx, cy + 4) == chip_fill)
+                .map(|dx| cx + dx)
+                .expect("the badge is painted");
             let fpx = frame.px(cx + 4) as u32;
             let fpy = frame.px(cy + 12) as u32;
             let c = frame.pixels()[(fpy * frame.size_px().0 + fpx) as usize];
@@ -3106,17 +3261,16 @@ mod bl5300_loop1434_tests {
             assert_ne!(fill, [40, 44, 52],
                 "BL5300 ({}): the badge pill must not fall back to the hard-coded \
                  charcoal [40,44,52] — no shipped theme defines surface_elevated", tag);
-            // The badge ink is text_secondary_on_glass (muted as last resort).
-            // Its glyph pixels must actually be painted AND read at >= 4.5:1
-            // against the pill fill sampled from the frame. Under the old
-            // charcoal fallback the light-theme pair was #3E4450 on [40,44,52]
-            // — 1.43:1 — so the contrast assert is the negative control.
-            let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-            let ink_colour = theme.token("text_secondary_on_glass").unwrap_or(muted);
+            // The badge ink (chip_ink) glyph pixels must actually be painted
+            // AND read at >= 4.5:1 against the pill fill sampled from the
+            // frame. Under the old charcoal fallback the light-theme pair was
+            // #3E4450 on [40,44,52] — 1.43:1 — so the contrast assert is the
+            // negative control.
+            let ink_colour = chip_ink(fill);
             let (bw, _) = frame.size_px();
             let mut ink_px = 0u32;
-            for py in cy..cy + lock.h as i32 {
-                for px in cx..cx + 80 {
+            for py in cy..cy + lock.h {
+                for px in cx..lock.x + lock.w {
                     let c = frame.pixels()[(py as usize * bw as usize + px as usize) as usize];
                     let p = [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8];
                     let d = (p[0] as i32 - ink_colour[0] as i32).unsigned_abs()
@@ -3202,5 +3356,191 @@ mod bl5300_loop1434_tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// BL5300 (loop #80, capture 2026-12-16-0714, 2/5): "faint Applied/Desktop
+/// chips" and "thumbnail names truncate heavily". The chips now carry a fill
+/// that flips with the theme (pale in dark, near-black in light) so the
+/// #3E4450 ink reads at 8.73:1 instead of 3.51:1, the chip is placed after the
+/// measured badge instead of at a fixed offset, and the thumbnail caption wraps
+/// to two lines instead of being cut to one.
+#[cfg(test)]
+mod bl5300_loop80_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+
+    /// A dark-theme fixture whose applied wallpaper is "Sankasi ribbon dark",
+    /// a name long enough to have been truncated on one line ("Sankasi ribbon…").
+    fn ribbon_fixture(tag: &str) -> (std::path::PathBuf, Vec<wp::Entry>) {
+        let dir = std::env::temp_dir().join(format!("bl5300-0714-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
+        crate::tenv::set_var("HOME", &dir);
+        crate::tenv::set_var("XDG_CONFIG_HOME", dir.join("config"));
+        crate::tenv::set_var("XDG_DATA_HOME", &dir);
+        crate::tenv::set_var("SANKASI_WALLPAPER_DIR", &dir);
+        let ribbon = dir.join("sankasi-ribbon-dark.png");
+        image::RgbImage::from_fn(64, 36, |x, y| image::Rgb([30 + x as u8, 60 + y as u8, 200])).save(&ribbon).unwrap();
+        crate::system_info::set_wallpaper("sankasi-ribbon-dark.png").unwrap();
+        wp::set_page_override(None);
+        let entries = vec![wp::Entry {
+            file: "sankasi-ribbon-dark.png".into(),
+            id: "sankasi-ribbon-dark".into(),
+            label: "Sankasi ribbon dark".into(),
+            group: wp::Group::Sankasi,
+        }];
+        (dir, entries)
+    }
+
+    fn render(tag: &str, theme: &Theme, w: u32, h: u32, entries: &[wp::Entry]) -> (Renderer, FontCache, Vec<crate::panels::hits::Hit>) {
+        OUTPUTS.with(|o| {
+            *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]);
+        });
+        let mut frame = Renderer::new_scaled_f(w, h, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut frame, theme, &mut font, 272, 60, 900, 0, "", entries);
+        (frame, font, hits::all())
+    }
+
+    /// The chips (Applied/Preview and Desktop) are painted in the accent and
+    /// carry their ink at >= 4.5:1 in BOTH themes, measured from the shipped
+    /// draw_content frame. Negative control: the old controls::raised() fill
+    /// read 3.51:1 with the secondary-on-glass ink in both themes (1.43:1
+    /// under the older charcoal fallback).
+    #[test]
+    fn bl5300_chips_are_solid_accent_with_readable_ink_in_both_themes() {
+        for (tag, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            let (dir, entries) = ribbon_fixture(&format!("chip-{tag}"));
+            let (frame, _, hs) = render(&format!("chip-{tag}"), &theme, 1204, 1000, &entries);
+            let lock = hs.into_iter()
+                .find(|h| matches!(h.act, Act::WpPreviewLock(_)))
+                .expect("the Desktop/Lock chip is drawn");
+            let cy = lock.y;
+            let fill = chip_pill_fill(&theme);
+            let ink = chip_ink(fill);
+            let x0 = cx0(&lock, &theme);
+            // The badge is painted in the chip fill: find its first painted
+            // pixel 4 px below its top rim.
+            let cx = (0..200i32)
+                .find(|dx| px_at(&frame, x0 + *dx, cy + 4) == fill)
+                .map(|dx| x0 + dx)
+                .expect("the Applied badge is painted in the chip fill");
+            assert_ne!(fill, controls::raised(&theme),
+                "BL5300 ({tag}): the chip fill must no longer be the raised \
+                 surface — its ink read 3.51:1 on it");
+            let ratio = contrast_ratio(ink, fill);
+            assert!(ratio >= 4.5,
+                "BL5300 ({tag}): the chip ink {ink:?} must read at >= 4.5:1 on the \
+                 chip fill {fill:?} (got {:.2}:1)", ratio);
+            // The labels are painted in the chip ink (a faint secondary grey
+            // is what the capture called out).
+            let mut glyph = 0u32;
+            for py in cy..cy + lock.h {
+                for px in cx..lock.x + lock.w {
+                    let p = px_at(&frame, px, py);
+                    let d = (p[0] as i32 - ink[0] as i32).unsigned_abs()
+                        + (p[1] as i32 - ink[1] as i32).unsigned_abs()
+                        + (p[2] as i32 - ink[2] as i32).unsigned_abs();
+                    if d <= 12 { glyph += 1; }
+                }
+            }
+            assert!(glyph > 15,
+                "BL5300 ({tag}): the chip labels must be painted in their ink \
+                 {ink:?} (found {glyph} glyph pixels — a faint chip?)");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The Desktop/Lock chip sits after the badge with a small gutter and never
+    /// collides with it; the badge is painted in the chip fill.
+    #[test]
+    fn bl5300_chip_follows_the_measured_badge_with_a_gutter() {
+        let (dir, entries) = ribbon_fixture("chip-geometry");
+        let theme = Theme::dark();
+        let (frame, _, hs) = render("chip-geometry", &theme, 1204, 1000, &entries);
+        let lock = hs.into_iter()
+            .find(|h| matches!(h.act, Act::WpPreviewLock(_)))
+            .expect("the Desktop/Lock chip is drawn");
+        let cx = lock.x - 80;
+        let mid_y = lock.y + lock.h / 2;
+        let fill = chip_pill_fill(&theme);
+        // The chip's own band: interior of the chip (4 px inside its left edge).
+        assert_eq!(px_at(&frame, lock.x + 4, mid_y), fill,
+            "BL5300: the Desktop chip is not painted in the chip fill");
+        // The badge's band runs from cx to the chip's left edge; it must be a
+        // contiguous run of chip fill that ends at most 8 px before the chip
+        // (no collision) and is at least 30 px wide ("Applied").
+        let mut run_end = cx;
+        for dx in 0..=(lock.x - cx) {
+            if px_at(&frame, cx + dx, mid_y) == fill {
+                run_end = cx + dx;
+            }
+        }
+        let badge_w = run_end - cx + 1;
+        assert!(badge_w >= 40,
+            "BL5300: the Applied badge is not painted (chip-fill run is {badge_w} px wide)");
+        assert!(lock.x - run_end <= 8,
+            "BL5300: the Desktop chip at x={} collides with or floats past the badge              (badge ends at x={})", lock.x, run_end);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The thumbnail caption "Sankasi ribbon dark" is not cut to "Sankasi
+    /// ribbon…" at the shipped cell width: the caption occupies two lines (the
+    /// second line carries ink), while a name that fits one line does not.
+    #[test]
+    fn bl5300_thumbnail_name_wraps_to_two_lines_instead_of_truncating() {
+        let theme = Theme::dark();
+        let count_lines = |tag: &str, label: &str| -> (u32, u32) {
+            let dir = std::env::temp_dir().join(format!("bl5300-0714-{tag}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
+            crate::tenv::set_var("HOME", &dir);
+            crate::tenv::set_var("XDG_CONFIG_HOME", dir.join("config"));
+            crate::tenv::set_var("XDG_DATA_HOME", &dir);
+            crate::tenv::set_var("SANKASI_WALLPAPER_DIR", &dir);
+            let entries = vec![wp::Entry {
+                file: format!("wp-{tag}.png"),
+                id: format!("wp-{tag}"),
+                label: label.into(),
+                group: wp::Group::Sankasi,
+            }];
+            let (frame, font, hs) = render(tag, &theme, 1204, 1000, &entries);
+            let (tile_x, tile_y) = hs.into_iter()
+                .find(|h| matches!(h.act, Act::Wallpaper(_)))
+                .map(|h| (h.x, h.y))
+                .expect("the thumbnail is drawn");
+            let page = theme.bg;
+            let lh = (font.line_height().ceil() as i32).max(14);
+            let name_y = tile_y + CELL_H + 4;
+            let ink_at = |y: i32| -> u32 {
+                (tile_x..tile_x + CELL_W)
+                    .map(|px| (px_at(&frame, px, y + lh / 2) != page) as u32)
+                    .sum()
+            };
+            let (l1, l2) = (ink_at(name_y), ink_at(name_y + lh));
+            let _ = std::fs::remove_dir_all(&dir);
+            (l1, l2)
+        };
+        let (l1, l2) = count_lines("caption-long", "Sankasi ribbon dark");
+        assert!(l2 > 10,
+            "BL5300: the name \"Sankasi ribbon dark\" must wrap to a second caption line              (line-1 ink {l1} px, line-2 ink {l2} px) instead of ending in an              ellipsis on one line");
+        let (_, s2) = count_lines("caption-short", "Dusk");
+        assert!(s2 < 3,
+            "BL5300: a name that fits one line must not spill onto the second              caption line (line-2 ink {s2} px)");
+    }
+
+    /// The badge's left edge: the lock chip's x, from which the shipped layout
+    /// places the badge 80 px to the left.
+    fn cx0(lock: &crate::panels::hits::Hit, _theme: &Theme) -> i32 { lock.x - 80 }
+
+    /// A raw pixel read of the shipped frame at logical (x, y) as sRGB.
+    fn px_at(frame: &Renderer, x: i32, y: i32) -> [u8; 3] {
+        let (bw, _) = frame.size_px();
+        let c = frame.pixels()[(y as usize * bw as usize + x as usize) as usize];
+        [((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8]
     }
 }

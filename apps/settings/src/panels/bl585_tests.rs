@@ -266,15 +266,18 @@ fn bl585_real_sound_pane_has_visible_tracks_thumbs_and_keyboard_usable_microphon
                         _ => continue,
                     };
                     sliders += 1;
-                    let cx = (track_x + track_w * percent as i32 / 100)
-                        .clamp(track_x + 9, track_x + track_w - 9);
+                    // BL9882: the macOS slider's knob centre is clamped to thumb / 2 + 1 from the track's ends
+                    let cx = super::slider_mac_cx(track_x, track_w as f32, percent as f32 / 100.0) as i32;
                     assert!(
                         pixel(&frame, cx, track_y + 3).iter().all(|c| *c > 245),
                         "{name} {scale}: {:?} needs a visible thumb",
                         hit.act
                     );
-                    let fill = pixel(&frame, track_x + track_w / 4, track_y + 3);
-                    if percent >= 50 {
+                    // BL9882: the fill is the track from its start to the knob's centre (clamped); the sample is the track's top row,
+                    // 1 px above the knob's centre row where the knob never covers it
+                    let fill = pixel(&frame, track_x + 12, track_y - 1);
+                    let knob_cx = super::slider_mac_cx(track_x, track_w as f32, percent as f32 / 100.0) as i32;
+                    if knob_cx >= track_x + 13 {
                         assert_eq!(fill, theme.accent);
                     } else {
                         assert_ne!(fill, theme.accent, "zero volume leaves an unfilled track");

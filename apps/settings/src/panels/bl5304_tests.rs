@@ -9,6 +9,7 @@
 
 #[cfg(test)]
 mod bl5304 {
+    use std::os::unix::fs::PermissionsExt;
     use sankasi_toolkit::render::{rgb_to_u32, Renderer};
     use sankasi_toolkit::text::FontCache;
     use sankasi_ui::theme::Theme;
@@ -237,8 +238,8 @@ mod bl5304 {
     // -- Loop #10 VERIFY FAIL: pixel-level rendering verification --------------
 
     /// BL5304 (LATEST 2026-12-11-2143, newer than loop #10): the About cards carry NO flat shadow: `shadow::draw_shadow` takes physical pixels, and
-    /// the logical ones passed here painted translucent rectangles over the upper content and the sidebar at 2x. Their separation is the frost
-    /// region and the rim (see bl5303c_tests: nothing is painted outside the About column).
+    /// the logical ones passed here painted translucent rectangles over the upper content and the sidebar at 2x. Their separation is the solid
+    /// card material and its hairline (see bl5303c_tests: nothing is painted outside the About column).
     #[test]
     fn bl5304_hardware_cards_have_no_flat_shadow_rectangle() {
         let src = include_str!("mod.rs");
@@ -246,7 +247,8 @@ mod bl5304 {
         let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
         let fn_body = &src[fn_start..fn_end];
         assert!(!fn_body.contains("shadow::draw_shadow("), "draw_about_card_12 must not call the flat physical-pixel shadow");
-        assert!(fn_body.contains("MATERIAL_CARD"), "the About card registers its own frost region");
+        // BL9874 (owner, BL9956: no glass on cards): the solid material with its hairline, no frost region
+        assert!(fn_body.contains("paint_solid_card(") && !fn_body.contains("MATERIAL_CARD"), "the About card is the solid card material");
     }
 
     /// BL5304 (loop #10): the logo occupies only 48 px vertically with 8 px
@@ -370,7 +372,7 @@ mod bl5304 {
     /// hardware section is always pushed below the action row.
     #[test]
     fn bl5304_hardware_grid_does_not_overlap_action_buttons() {
-        use super::super::FIRST_HARDWARE_CARD;
+        use super::super::{FIRST_HARDWARE_CARD, LAST_ACTION_BUTTON_BOTTOM};
 
         let theme = Theme::dark();
         let mut font = FontCache::new(16.0);
@@ -389,14 +391,14 @@ mod bl5304 {
             // at approximately pane_y + hero_h. Hardware starts at gy = y +
             // hero_h + 8. We verify hardware starts well below the button
             // zone (pane_y + ~200 for buttons) with an 8 px gutter.
-            // BL5304 VERIFY FAIL fix: threshold updated to 280 to account for
-            // version-below-title layout making the hero card taller.
+            // BL5304 (loop #73): compared with the action buttons' actual rendered bottom
+            // (LAST_ACTION_BUTTON_BOTTOM), not a guessed threshold — the hero shrank when Technical
+            // details went back to collapsed, so a fixed 280 no longer describes the layout.
+            let btn_bottom = LAST_ACTION_BUTTON_BOTTOM.with(|c| c.get()).expect("the action buttons were drawn");
             assert!(
-                top > pane_y + 280,
-                "BL5304: hardware grid must start below action buttons (y > {}), got top={}. \
-                 Hardware overlaps the Check for Updates region.",
-                pane_y + 280,
-                top
+                top > btn_bottom,
+                "BL5304: hardware grid must start below the action buttons (bottom {btn_bottom}), got top={top}. \
+                 Hardware overlaps the Check for Updates region."
             );
         }
     }
@@ -542,5 +544,111 @@ mod bl5304 {
             !body.contains("+ details_h + 10)"),
             "BL5304: hero_h must NOT use 10 px bottom padding (excessive empty space)"
         );
+    }
+
+    // -- Loop #72 (2026-12-15-1434): even information density across a hardware row --
+
+    /// The processor tile reads as a product name: the vendor's "(R)"/"(TM)" marks are gone and GHz has its space.
+    /// The raw vendor string is what the loop #72 capture showed ("Intel(R) Core(TM) i7-9700F CPU @ 3.00GHz").
+    #[test]
+    fn bl5304_processor_tile_shows_a_product_name_not_the_vendor_string() {
+        let raw = "Intel(R) Core(TM) i7-9700F CPU @ 3.00GHz";
+        crate::system_info::set_fake_cpu_for_tests(Some(raw));
+        let theme = Theme::dark();
+        let mut font = FontCache::new(16.0);
+        let mut buf = Renderer::new(960, 800);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        use super::super::{ABOUT_LOG, AboutItem};
+        ABOUT_LOG.with(|l| l.borrow_mut().clear());
+        draw_about(&mut buf, &theme, &mut font, 48, 48, 640);
+        let read_back = crate::system_info::cpu_model();
+        crate::system_info::set_fake_cpu_for_tests(None);
+        assert_eq!(read_back, raw, "the tile reads the name straight from /proc/cpuinfo");
+        let proc_card = ABOUT_LOG.with(|l| l.borrow().iter().find_map(|i| match i {
+            AboutItem::Card(cap, r, _) if cap == "Processor" => Some(*r),
+            _ => None,
+        })).expect("the Processor card");
+        // The card is wide enough for the tidy line on one line: the raw vendor string with its marks does not fit.
+        let width_of = |s: &str| { let mut f = FontCache::new(16.0); f.measure(s).ceil() as i32 };
+        let room = proc_card.2 - 24;
+        assert!(width_of("Intel Core i7-9700F CPU @ 3.00 GHz") <= room, "precondition: the tidy line fits");
+        assert!(width_of(raw) > room, "precondition: the vendor string is longer than the tidy line");
+        // The shipped path cleans the name: tidy_cpu_model() is the About tile's input.
+        assert_eq!(crate::system_info::tidy_cpu_model(raw), "Intel Core i7-9700F CPU @ 3.00 GHz");
+    }
+
+    /// Every tile of a row is the same height and its value sits at the same y, whatever the value lengths.
+    #[test]
+    fn bl5304_hardware_row_tiles_end_on_the_same_line() {
+        use super::super::{ABOUT_LOG, AboutItem};
+        for width in [640u32, 560, 748] {
+            let theme = Theme::dark();
+            let mut font = FontCache::new(16.0);
+            let mut buf = Renderer::new(960, 900);
+            let bg = theme.token("bg").unwrap_or(theme.bg);
+            buf.clear(bg);
+            ABOUT_LOG.with(|l| l.borrow_mut().clear());
+            draw_about(&mut buf, &theme, &mut font, 0, 0, width);
+            let cards: Vec<(String, (i32, i32, i32, i32), (i32, i32, i32, i32))> = ABOUT_LOG.with(|l| l.borrow().iter().filter_map(|i| match i {
+                AboutItem::Card(c, r, t) => Some((c.clone(), *r, *t)),
+                _ => None,
+            }).collect());
+            assert_eq!(cards.len(), 6, "width {width}: six hardware cards");
+            for row in 0..3 {
+                let (a, b) = (&cards[row * 2], &cards[row * 2 + 1]);
+                assert_eq!(a.1 .3, b.1 .3, "width {width}: {} and {} tiles share a height", a.0, b.0);
+                assert_eq!(a.1 .1, b.1 .1, "width {width}: {} and {} tiles share a top", a.0, b.0);
+                assert_eq!(a.2 .1, b.2 .1, "width {width}: {} and {} values start on the same line", a.0, b.0);
+            }
+        }
+    }
+
+    /// BL5304 (loop #73, 2026-12-15-1615): "Version/build information repeats within expanded details" is fixed.
+    /// The card's summary line carries the product release once; Technical details start collapsed and, when opened,
+    /// hold only the base and the build — the release is never a second row.
+    #[test]
+    fn bl5304_release_is_shown_once_not_repeated_in_technical_details() {
+        use super::super::{ABOUT_LOG, AboutItem};
+        use crate::panels::{build_identifier_open, toggle_build_identifier};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("dpkg-query");
+        std::fs::write(&p, "#!/bin/sh\nprintf '%s' '0.1.0+202612152219.g8c8ce44'\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::tenv::set_var("SANKASI_TEST_SERVICE_DPKG_QUERY", p.to_str().unwrap());
+        let rows_of = |items: &[AboutItem]| -> Vec<(String, String)> {
+            items.iter().filter_map(|i| match i { AboutItem::VersionRow(l, v) => Some((l.clone(), v.clone())), _ => None }).collect()
+        };
+        let render = |width: u32| -> Vec<AboutItem> {
+            ABOUT_LOG.with(|l| l.borrow_mut().clear());
+            crate::panels::hits::clear();
+            let theme = Theme::dark();
+            let mut font = FontCache::new(13.0);
+            let mut buf = Renderer::new(width + 200, 1100);
+            buf.clear(theme.bg);
+            super::super::draw_about_at(&mut buf, &theme, &mut font, 40, 40, width, &crate::about_updates::UpdateFlow::new(), std::time::Instant::now());
+            ABOUT_LOG.with(|l| l.borrow().clone())
+        };
+        let summary = crate::system_info::copy_text();
+        assert!(summary.contains("0.1.0") && summary.contains("202612152219") && summary.contains("8c8ce44"), "summary: {summary}");
+        // Collapsed by default: no rows at all.
+        let was_open = build_identifier_open();
+        if was_open { toggle_build_identifier(); }
+        let closed = render(640);
+        let label = closed.iter().find_map(|i| match i { AboutItem::BuildShown(s) => Some(s.clone()), _ => None }).expect("disclosure");
+        assert!(label.starts_with('\u{25B8}'), "collapsed by default: {label}");
+        assert!(rows_of(&closed).is_empty(), "collapsed: no detail rows: {:?}", rows_of(&closed));
+        // Opened: base and build only, each once.
+        toggle_build_identifier();
+        let opened = render(640);
+        let labels: Vec<String> = rows_of(&opened).into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, ["Base version", "Build"], "details hold base and build: {labels:?}");
+        assert!(!labels.iter().any(|l| l == "Product release" || l == "Version"), "the release is not a row: {labels:?}");
+        // The summary line names the release exactly once, and the build appears once in the card's summary and once in its row.
+        let shown = opened.iter().find_map(|i| match i { AboutItem::VersionLink(v) => Some(v.clone()), _ => None }).expect("summary line");
+        assert_eq!(shown.matches("0.1.0").count(), 1, "release shown once: {shown}");
+        assert_eq!(opened.iter().filter(|i| matches!(i, AboutItem::VersionRow(_, v) if v.contains("202612152219"))).count(), 1, "build row once");
+        if was_open { toggle_build_identifier(); }
+        crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
     }
 }

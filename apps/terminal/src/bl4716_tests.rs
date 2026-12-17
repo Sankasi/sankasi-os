@@ -32,16 +32,20 @@ fn bl4716_canvas_paints_the_dense_wash_below_the_tab_row_in_light_and_dark() {
         let mut tabs = TabManager::new_with_size(&config, 900, 508);
         tabs.new_tab(&config);
         sankasi_toolkit::window_focus::set_glass_key(Some([255, 255, 255]));
-        let want = crate::term::TerminalState::body_solid(&theme); // BL9810: the SOLID body, not a wash
+        // BL5292 loop #74: the body is a gradient glass wash — each sample is the wash at its own row
+        let body_bottom = 508i32 - 1; // BL5292 loop #74: 900 x 508 window, the gradient's reference bottom
+        let grid_top = tabs::grid_top() as i32;
+        // the wash colour at a LOGICAL row: the glass pass's key (white here) mixed toward the Obsidian tint by the row's wash alpha
+        let wash_at = |y: i32| crate::term::TerminalState::lay_wash([255, 255, 255], y, grid_top, body_bottom);
         let mut buf = Renderer::new_scaled(900, 508, 2);
         draw_frame_hover(&mut buf, &theme, &mut FontCache::new(13.0), &tabs, None, Instant::now());
         sankasi_toolkit::window_focus::set_glass_key(None);
         // three sample points across the canvas: left inset, centre, right — all the wash
-        let grid_top = (tabs::grid_top() as i32) * K;
         for x in [60 * K, 900, 1700] {
-            // BL5292: below the card's top light (56 px) and inside its rounded corners
-            for y in [grid_top + 80 * K, 480 * K] {
-                assert_eq!(at(&buf, x, y as i32), want, "{n}: solid body at ({x},{y})");
+            // BL5292: below the card's top light (56 px) and inside its rounded corners; the model takes logical rows (loop #78:
+            // the probe rows are physical, the wash model is per logical row)
+            for y in [grid_top * K + 80 * K, 480 * K] {
+                assert_eq!(at(&buf, x, y as i32), wash_at(y as i32 / K as i32), "{n}: body glass at ({x},{y})");
             }
         }
     }

@@ -125,17 +125,42 @@ pub fn set_client_shape(shape: Shape) {
     }
 }
 
+/// BL9953 (owner: "resize cursors flicker/missing and edge grabs unreliable"): the shape the compositor draws over a
+/// window's resize rim (the edge or corner's double arrow), set by the input handler on every pointer motion. It wins
+/// over the client's named shape — the rim is outside the client's surface, so whatever the app asked for is not what
+/// is under the pointer — and never over a hidden or bitmap pointer. A change asks for a redraw.
+static RIM: Mutex<Option<&'static str>> = Mutex::new(None);
+
+pub fn set_rim_shape(name: Option<&'static str>) {
+    let mut g = RIM.lock().unwrap_or_else(|e| e.into_inner());
+    if g.as_deref() != name {
+        *g = name;
+        DIRTY.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn rim_shape() -> Option<&'static str> {
+    *RIM.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// True once after the shape, variant or size changed behind the compositor's back.
 pub fn take_dirty() -> bool {
     DIRTY.swap(false, Ordering::Relaxed)
 }
 
-/// The XCursor name drawn now: `progress` while an app starts, else the client's shape, else `default`.
+/// The XCursor name drawn now: `progress` while an app starts, else (BL9953) the compositor's rim shape over a window's
+/// resize rim, else the client's shape, else `default`.
 pub fn current_name(busy: bool) -> String {
     if busy {
         return "progress".into();
     }
-    match &*SHAPE.lock().unwrap_or_else(|e| e.into_inner()) {
+    let shape = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    if !matches!(&*shape, Shape::Surface(..) | Shape::Hidden) {
+        if let Some(rim) = rim_shape() {
+            return rim.to_string();
+        }
+    }
+    match &*shape {
         Shape::Named(n) => n.clone(),
         _ => "default".into(),
     }
@@ -355,6 +380,7 @@ pub(crate) fn reset_for_test() {
     set_theme_name("");
     set_busy(false);
     set_client_shape(Shape::Default);
+    set_rim_shape(None);
     take_dirty();
     clear_cache();
 }
@@ -424,6 +450,28 @@ mod tests {
         assert!(current_sprite(24, 1.0, false).is_none(), "a hidden pointer draws nothing");
         set_client_shape(Shape::Default);
         assert!(!hidden());
+    }
+
+    /// BL9953: the compositor's rim shape (the resize double arrow over a window's rim) wins over the client's named
+    /// shape, and never over a hidden or bitmap pointer.
+    #[test]
+    fn the_rim_shape_wins_over_the_clients_named_shape() {
+        let _g = on();
+        set_client_shape(Shape::Named("text".into()));
+        set_rim_shape(Some("ew-resize"));
+        assert!(take_dirty());
+        assert_eq!(current_name(false), "ew-resize");
+        assert!(!take_dirty(), "setting the same shape again is not a change");
+        set_rim_shape(Some("ew-resize"));
+        assert!(!take_dirty());
+        set_rim_shape(None);
+        assert!(take_dirty());
+        assert_eq!(current_name(false), "text", "back to the client's shape");
+        set_client_shape(Shape::Hidden);
+        set_rim_shape(Some("ns-resize"));
+        assert_eq!(current_name(false), "default", "a hidden pointer is not drawn over by the rim");
+        set_rim_shape(None);
+        set_client_shape(Shape::Default);
     }
 
     #[test]

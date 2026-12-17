@@ -53,12 +53,16 @@ fn card_wash(theme: &Theme) -> ([f32; 3], f32) {
         let mut buf = Renderer::new(900, 508);
         draw_frame_hover(&mut buf, theme, &mut FontCache::new(13.0), &tabs, None, Instant::now());
         sankasi_toolkit::window_focus::set_glass_key(None);
-        let (cx, cy, _, ch) = terminal_card_rect(900, 508);
-        u32_to_rgb(buf.pixels()[((cy + ch as i32 / 2) as u32 * 900 + (cx + 450) as u32) as usize])
+        // BL5292 loop #74: the body is the frame's wash, probed at the window's bottom rows (the dense end), away from the strip
+        u32_to_rgb(buf.pixels()[(500 * 900 + 450) as usize])
     };
     // over key k the pixel is k*(1-a) + wash*a: two keys give a and the wash
     let (on_white, on_black) = (grab([255, 255, 255]), grab([0, 0, 0]));
     let a = 1.0 - (on_white[0] as f32 - on_black[0] as f32) / 255.0;
+    if a < 1e-3 {
+        let t = crate::term::TerminalState::WASH_TINT;
+        return ([t[0] as f32, t[1] as f32, t[2] as f32], a);
+    }
     let wash = [on_black[0] as f32 / a, on_black[1] as f32 / a, on_black[2] as f32 / a];
     (wash, a)
 }
@@ -68,16 +72,18 @@ fn card_wash(theme: &Theme) -> ([f32; 3], f32) {
 // wallpaper's chroma share floor 25 % (the readable density; the text-contrast model of bl9036_tests.rs is calibrated from the capture).
 fn bl9018_the_terminal_card_is_frosted_text_keeps_4_5_and_wallpaper_chroma_shows() {
     for theme in [Theme::dark(), Theme::light()] {
-        let (wash, a) = card_wash(&theme);
-        let solid = crate::term::TerminalState::body_solid(&theme);
-        // BL9810: the card is the SOLID body now — fully opaque, exactly the body colour, no wallpaper chroma
-        assert!(a >= 0.99, "dark={}: the card is the solid body (BL9810), alpha {a:.2}", theme.dark);
-        for k in 0..3 {
-            assert!((wash[k] - solid[k] as f32).abs() < 1.0, "dark={}: the card colour is the solid body {wash:?}", theme.dark);
-        }
+        let (_wash, a) = card_wash(&theme);
+        // BL5292 loop #74 (review 2026-12-15-1741 P0): the body is translucent glass again — the wash is the Obsidian tint over the compositor's
+        // frost, translucent at every row and in bl9036's readable band at the bottom (BL9036 0.66, loop #74 0.74)
+        let bottom = crate::term::TerminalState::WASH_BOTTOM;
+        assert!(a > 0.0 && a < 1.0 && bottom >= 0.62 && bottom <= 0.80, "dark={}: the card is glass, alpha {a:.2}", theme.dark);
+        // the body is dark glass (Obsidian tint) in both looks: the ink is the default text lifted over the worst backdrop of the body,
+        // which holds 4.5:1 (the loop-74 model, bl5292_loop74_tests.rs)
         let fg = theme.token("fg").unwrap_or(theme.fg);
-        let c = contrast(fg, solid);
-        assert!(c >= 4.5, "dark={}: text {fg:?} on the solid body is {c:.2}:1", theme.dark);
+        let worst = crate::term::TerminalState::body_glass_at(0, 0, crate::TERMINAL_CARD_BOTTOM);
+        let shown = crate::term::TerminalState::glass_ink_on(fg, worst);
+        let c = crate::term::TerminalState::contrast_on(shown, worst);
+        assert!(c >= 4.5, "dark={}: text {fg:?} as {shown:?} on the worst body glass {worst:?} is {c:.2}:1", theme.dark);
     }
 }
 

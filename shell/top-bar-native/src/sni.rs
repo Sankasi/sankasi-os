@@ -18,6 +18,8 @@ pub struct TrayItem {
     pub icon_name: String,
     /// `IconPixmap` when the app draws its own icon: width, height and premultiplied RGBA (what tiny-skia stores).
     pub pixmap: Option<(u32, u32, Vec<u8>)>,
+    /// BL9950: every `IconPixmap` the item offers, smallest first (premultiplied RGBA); the bar picks per output scale.
+    pub pixmaps: Vec<(u32, u32, Vec<u8>)>,
     pub title: String,
     pub tooltip: String,
     /// "Passive" (may be hidden), "Active", "NeedsAttention".
@@ -200,12 +202,45 @@ pub fn argb_to_premul_rgba(w: u32, h: u32, argb: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The best of the pixmaps an item offers for a `want` px icon: the smallest that is at least that big, else the biggest.
-pub fn pick_pixmap(mut sizes: Vec<(u32, u32, Vec<u8>)>, want: u32) -> Option<(u32, u32, Vec<u8>)> {
+/// Every pixmap an item offers with a whole buffer (BL9950: kept as a list; the bar picks per output scale).
+pub fn valid_pixmaps(sizes: Vec<(u32, u32, Vec<u8>)>) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut sizes = sizes;
     sizes.retain(|(w, h, d)| *w > 0 && *h > 0 && d.len() >= (*w as usize) * (*h as usize) * 4);
     sizes.sort_by_key(|(w, _, _)| *w);
+    sizes
+}
+
+/// The best of the pixmaps an item offers for a `want` px icon: the smallest that is at least that big, else the biggest.
+pub fn pick_pixmap(mut sizes: Vec<(u32, u32, Vec<u8>)>, want: u32) -> Option<(u32, u32, Vec<u8>)> {
+    sizes = valid_pixmaps(sizes);
     let i = sizes.iter().position(|(w, ..)| *w >= want).or(sizes.len().checked_sub(1))?;
     Some(sizes.swap_remove(i))
+}
+
+/// BL9950 (design review 15 Dec 9:03 PM on PC5: Slack's tray icon is blurry): the tray art an item offers at `target` logical px on a
+/// `scale` output: the smallest pixmap whose width is at least the target in device px (the closest size >= target; a 16 px
+/// pixmap for a 16 px target, a 22 or 32 px one for 2x), else the biggest one it has. A pixmap smaller than the target is
+/// never chosen while a bigger one exists, so the bar never upscales a small pixmap when the item offered a bigger one.
+pub fn pick_pixmap_for<'a>(target: f32, scale: f32, pixmaps: &'a [(u32, u32, Vec<u8>)]) -> Option<&'a (u32, u32, Vec<u8>)> {
+    let want = (target * scale).ceil().max(1.0) as u32;
+    // the smallest offered size >= the target (sizes ascending), else the biggest offered
+    let sizes = |pixmaps: &'a [(u32, u32, Vec<u8>)]| {
+        pixmaps.iter().filter(|(w, h, d)| *w > 0 && *h > 0 && d.len() >= (*w as usize) * (*h as usize) * 4)
+    };
+    sizes(pixmaps).filter(|(w, ..)| *w >= want).min_by_key(|(w, ..)| *w)
+        .or_else(|| sizes(pixmaps).max_by_key(|(w, ..)| *w))
+}
+
+/// BL9950: what the bar shows of the items: it draws again when this changes. The pictures count by their pixels: an app's unread badge comes
+/// as another picture of the same size.
+pub fn items_signature(items: &[TrayItem]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut s = std::collections::hash_map::DefaultHasher::new();
+    items.len().hash(&mut s);
+    for i in items {
+        (&i.bus_name, &i.icon_name, &i.title, &i.status, &i.pixmaps).hash(&mut s);
+    }
+    s.finish()
 }
 
 /// A dbusmenu label: `_` marks a mnemonic (`__` is a literal underscore).

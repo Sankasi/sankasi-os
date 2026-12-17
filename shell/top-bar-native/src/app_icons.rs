@@ -329,6 +329,20 @@ pub fn bar_icon_names(icon: &str, app_id: &str) -> Vec<String> {
     v
 }
 
+/// Native Sankasi applications ship their canonical layered artwork with the
+/// tree.  Prefer that artwork for the bar: the installed scalable theme also
+/// contains legacy glass variants whose translucent layers disappear against
+/// the bar's blue surface.
+fn native_app_icon_path(_name: &str, app_id: &str) -> Option<std::path::PathBuf> {
+    if !app_id.to_ascii_lowercase().starts_with("sankasi-") {
+        return None;
+    }
+    let key = crate::bar::app_key(app_id);
+    let stem = if key == "files" || key == "calendar" { format!("sankasi-{key}.svg") } else { return None };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/icons/apps").join(stem);
+    path.exists().then_some(path)
+}
+
 /// The artwork of `name` resolved at the theme's size for `render_px` (or 20 when the theme has none) and decoded at
 /// `decode_px`, brought to the bar's optical box `px` with [`bar_artwork`].
 fn bar_art_at(name: &str, decode_px: u32, px: u32, app_id: &str) -> Option<Pixmap> {
@@ -349,11 +363,20 @@ pub fn first_resolved<T>(names: &[String], resolve: &dyn Fn(&str) -> Option<T>) 
 /// photographic, flat and monochrome marks of different optical weight. One optical box per slot, one ink treatment
 /// per look, whatever the source:
 /// - the body is fitted to `px` and centred ([`fit_bar_art`], supersampled);
-/// - every third-party mark is drawn through the launcher's own treatment ([`deglossed`], BL3734), so its gloss is
-///   pulled back to its body and no slot shows a specular shine the rest of the bar lacks.
+/// - installed artwork is preserved after fitting; off-white brand marks must not be
+///   mistaken for gloss and painted over.
 pub fn bar_artwork(pm: Pixmap, px: u32, app_id: &str) -> Option<Pixmap> {
     let fitted = fit_bar_art(pm, px)?;
-    Some(if is_first_party(app_id) { fitted } else { deglossed(&fitted) })
+    // Native app artwork is already authored with its full gradient/opacity
+    // layers. Never run it through the third-party degloss pass: that pass can
+    // erase the white folder/page layers on the pinned strip.
+    Some(if is_first_party(app_id)
+        || app_id.eq_ignore_ascii_case("com.anthropic.claude")
+        || app_id.eq_ignore_ascii_case("claude") {
+        fitted
+    } else {
+        deglossed(&fitted)
+    })
 }
 
 impl IconCache {
@@ -377,8 +400,19 @@ impl IconCache {
             // BL5286 (loop 76): every resolved mark goes through bar_artwork (one box, one ink treatment); the theme
             // lookup first, then the XPM fallback (which also accepts an absolute file path).
             let found = first_resolved(&bar_icon_names(icon, app_id), &|name| {
+                if let Some(path) = native_app_icon_path(name, app_id) {
+                    if std::env::var_os("SANKASI_DEBUG_TOPBAR_ICONS").is_some() {
+                        eprintln!("topbar-icon app={app_id} name={name} path={} raster={}x{}", path.display(), sample, sample);
+                    }
+                    if let Some(pm) = load(&path, sample) {
+                        return bar_artwork(pm, px, app_id);
+                    }
+                }
                 let themed = || {
                     let path = sankasi_app_discovery::resolve_icon_for_size(name, sample)?;
+                    if std::env::var_os("SANKASI_DEBUG_TOPBAR_ICONS").is_some() {
+                        eprintln!("topbar-icon app={app_id} name={name} path={} raster={}x{}", path.display(), sample, sample);
+                    }
                     load(&path, sample)
                 };
                 themed()
@@ -602,9 +636,12 @@ pub fn deglossed(icon: &Pixmap) -> Pixmap {
             if p.alpha() == 0 { continue; }
             let c = p.demultiply();
             let (r, g, b) = (c.red(), c.green(), c.blue());
-            let glyph = r >= 250 && g >= 250 && b >= 250;
-            if glyph { continue; }
+            // BL9985: the Sankasi Files folder body and Calendar page are
+            // intentionally off-white, not gloss. Preserve neutral light
+            // layers as well as pure-white glyph pixels.
             let l = lightness(r, g, b);
+            let glyph = (r >= 250 && g >= 250 && b >= 250) || (sat(r, g, b) < 0.15 && l > 0.65);
+            if glyph { continue; }
             // BL3734 absolute threshold.
             let abs_gloss = l > body_l + 0.12;
             // BL4207: vertical gradient — pixel in top 40% brighter than the row below.
@@ -634,6 +671,19 @@ pub fn blit_result_icon(pm: &mut Pixmap, icon: &Pixmap, app_id: &str, x: i32, y:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bl9985_degloss_preserves_off_white_icon_layers() {
+        let mut pm = Pixmap::new(8, 8).unwrap();
+        for p in pm.pixels_mut() {
+            *p = tiny_skia::ColorU8::from_rgba(40, 90, 180, 255).premultiply();
+        }
+        pm.pixels_mut()[27] = tiny_skia::ColorU8::from_rgba(235, 240, 238, 255).premultiply();
+        let out = deglossed(&pm);
+        let c = out.pixels()[27].demultiply();
+        assert_eq!((c.red(), c.green(), c.blue()), (235, 240, 238),
+            "BL9985: neutral off-white artwork must survive bar processing");
+    }
 
     /// BL2944: a name that resolves nowhere never gives an empty tile: the entry gets an icon, and the last resort is the designated glyph,
     /// the same pixels at every size the launcher asks for (16, 24, 32, 48).
@@ -1111,5 +1161,43 @@ mod bl9790_tests {
         assert!(is_real_artwork(&teams, 48), "the Teams tile is real coloured artwork");
         // distinct artwork: YouTube and Teams are not the same tile
         assert_ne!(yt.data(), teams.data(), "the two web apps have distinct icons");
+    }
+}
+
+#[cfg(test)]
+mod bl9977_tests {
+    use super::*;
+
+    #[test]
+    fn claude_brand_mark_preserves_off_white_pixels() {
+        let mut pm = Pixmap::new(16, 16).unwrap();
+        let orange = tiny_skia::ColorU8::from_rgba(220, 100, 30, 255).premultiply();
+        let star = tiny_skia::ColorU8::from_rgba(245, 216, 207, 255).premultiply();
+        for p in pm.pixels_mut() { *p = orange; }
+        pm.pixels_mut()[8 * 16 + 8] = star;
+        let out = bar_artwork(pm, 16, "com.anthropic.Claude").unwrap();
+        assert_eq!(out.pixel(8, 8).unwrap().demultiply(), star.demultiply());
+    }
+}
+
+#[cfg(test)]
+mod bl9985_tests {
+    use super::*;
+
+    fn white_pixels(pm: &Pixmap) -> usize {
+        pm.pixels().iter().filter(|p| {
+            let c = p.demultiply();
+            c.red() > 235 && c.green() > 235 && c.blue() > 235 && p.alpha() > 160
+        }).count()
+    }
+
+    #[test]
+    fn native_files_and_calendar_keep_their_white_layers_through_bar_path() {
+        for (id, stem) in [("sankasi-files", "sankasi-files"), ("sankasi-calendar", "sankasi-calendar")] {
+            let path = native_app_icon_path(stem, id).expect("bundled native artwork");
+            let source = load(&path, 80).expect("native SVG rasterises");
+            let rendered = bar_artwork(source, 20, id).expect("bar artwork fits");
+            assert!(white_pixels(&rendered) > 8, "{id}: white SVG layers must survive bar rasterisation");
+        }
     }
 }

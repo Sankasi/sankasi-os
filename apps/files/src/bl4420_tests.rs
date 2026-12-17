@@ -91,10 +91,12 @@ fn bl4420_files_on_the_thick_frost_keeps_4_5_to_1_and_does_not_flood_with_the_wa
             // (0.08 neutral tint = alpha 56/255 at most) over the acrylic on the
             // content canvas on purpose, so the file list stays readable; the
             // "bare acrylic, no veil" oracle is stale. Nothing denser may sit here.
+            // BL5290 (loop #77): the sidebar wears the window's one glass veil (view::window_glass_veil, 0.58 over
+            // the faint backing): alpha up to 56 + 0.58 * (255 - 56) ~ 171; the point is still glass, not a slab.
             assert!(
                 // BL9020 (newer): the point (1270, 790) lies in the 28 px footer band, which wears the dense FOOTER_BACKING (0.80) so its ink holds 4.5:1
-                (p >> 24) as u32 <= if name == "list" { 205 } else { 56 },
-                "{name}: only the faint BL4948 card backing (alpha <= 56; the footer band's 0.80 for the list point) may sit here (alpha {})",
+                (p >> 24) as u32 <= if name == "list" { 205 } else { 180 },
+                "{name}: only the faint BL4948 card backing and the loop-77 window veil (alpha <= 180 on the sidebar; the footer band's 0.80 for the list point) may sit here (alpha {})",
                 p >> 24,
             );
             for wp in WALLPAPERS {

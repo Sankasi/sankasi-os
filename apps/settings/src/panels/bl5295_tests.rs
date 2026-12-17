@@ -15,8 +15,12 @@ fn bl5295_orientation_value_is_readable_not_faint() {
     buf.clear(theme.bg);
     let mut font = FontCache::new(13.0);
     dropdown_disabled_value_bl5227(&mut buf, &theme, &mut font, 100, 10, 180, 36, "Not available");
-    // Sample a pixel inside the text area (right of dropdown padding).
-    let px = u32_to_rgb(buf.pixels()[28 * 300 + 120]);
+    // BL9882: the value is right-aligned in text_primary to the popup capsule's reserve; sample where its ink is
+    let px = (110..200)
+        .flat_map(|x| (18..46).map(move |y| (x, y)))
+        .map(|(x, y)| u32_to_rgb(buf.pixels()[y * 300 + x]))
+        .max_by_key(|c| c.iter().copied().map(|b| b as u16).sum::<u16>())
+        .unwrap();
     let bg = theme.token("input").unwrap_or(theme.bg);
     // Text must differ significantly from background (not faint blend).
     let max_delta: i32 = (0..3)

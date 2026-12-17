@@ -821,6 +821,19 @@ impl Sidebar {
     }
 
     /// Draw content over the compositor-provided blurred backdrop.
+    /// BL5290 (loop #77): the sidebar's reading surface on the glass pass: the compositor's sidebar frost tint, with
+    /// the window's one glass veil (view::window_glass_veil) blended over it - the same veil the list card and the
+    /// status strip take - so the sidebar, list and status area read as one saturated glass surface. The ink tuning
+    /// below reads its contrast against exactly this surface.
+    pub(crate) fn frosted_surface(theme: &Theme) -> [u8; 3] {
+        let base = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR)
+            .unwrap_or_else(|| sidebar_card_fallback(theme));
+        match crate::view::window_glass_veil(theme) {
+            Some((tint, a)) => [0, 1, 2].map(|k| (base[k] as f32 * (1.0 - a) + tint[k] as f32 * a).round() as u8),
+            None => base,
+        }
+    }
+
     pub(crate) fn draw_frosted(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut sankasi_toolkit::icons::IconCache, top_y: i32, width: u32, hover_row: Option<usize>) {
         self.draw_surface(buf, theme, font, icons, top_y, width, hover_row, true);
     }
@@ -847,8 +860,7 @@ impl Sidebar {
         // glass tint at BACKING_SIDEBAR when frosted); muted and secondary are tuned
         // to at least 4.5:1 against that surface, matching the Store's tones().
         let surface = if frosted {
-            sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR)
-                .unwrap_or_else(|| sidebar_card_fallback(theme))
+            Self::frosted_surface(theme)
         } else {
             theme.token("sidebar_card").unwrap_or_else(|| sidebar_card_fallback(theme))
         };
@@ -908,69 +920,14 @@ impl Sidebar {
         let places_card_y = top_y + 28;
         let places_card_h = self.places_card_h() as u32;
 
-        // BL5220 (astra27/files-sidebar-glass): sidebar card radius is 12 px per glass
-        // review spec (not the token md=10). Four-pixel inset retained for concentric
-        // inner corners; floating-point coverage keeps them smooth at fractional scales.
-        let card_radius: f32 = 12.0;
-        let card_inset = 4i32;
-        // The opaque fallback follows the actual surface roles. The compositor
-        // supplies the frosted backdrop, so it must not be covered by that fallback.
-        let card_fill = theme.token("sidebar_card").or_else(|| {
-            (!frosted).then(|| sidebar_card_fallback(theme))
-        });
-        if let Some(card_fill) = card_fill {
-            // BL5290 (LATEST 2026-12-14-1141: "a dark slab beside another tinted
-            // sheet"): the card fill is a vertical luminance gradient — the top
-            // band lifts toward white (light from above) and the body keeps the
-            // card colour — so the sidebar has soft layer separation like the
-            // reference, not one flat tinted slab.
-            let fw = card_w.saturating_sub(card_inset as u32 * 2);
-            let fh = places_card_h.saturating_sub(card_inset as u32 * 2);
-            let fr = (card_radius - card_inset as f32).max(2.0);
-            let fx = (card_x + card_inset) as f32;
-            let fy = (places_card_y + card_inset) as f32;
-            sankasi_toolkit::controls::aa_round_rect(buf, fx, fy, fw as f32, fh as f32, fr, card_fill);
-            let lift: [u8; 3] = if theme.dark { [255, 255, 255] } else { [255, 255, 255] };
-            let grad_h = (fh as i32 / 4).max(1);
-            for row in 0..grad_h {
-                let t = 1.0 - row as f32 / grad_h as f32;
-                let a = (0.05 * t * 255.0).round() as u8;
-                if a == 0 { break; }
-                buf.fill_rect_alpha(card_x + card_inset, places_card_y + card_inset + row, fw, 1, lift, a);
-            }
-        }
-        // BL5220 (astra27/files-sidebar-glass): sidebar rim is 1 px text_primary × 0.08 α
-        // uniform around the card edge (not liquid_rim's 0.38 directional fade), radius 12 px.
-        // The rim sits inside the card's antialiased corners so the BL607/BL636 alpha-matte
-        // coverage is preserved. Replaces the BL4921 liquid_rim call.
-        if frosted {
-            let rim_inset = card_inset + 2;
-            let rw = card_w.saturating_sub(rim_inset as u32 * 2);
-            let rh = places_card_h.saturating_sub(rim_inset as u32 * 2);
-            if rw > 8 && rh > 8 {
-                sidebar_rim(buf, card_x + rim_inset, places_card_y + rim_inset, rw, rh, 12, theme);
-            }
-            // BL5291 (loop #38 VERIFY FAIL): subtle inner shadow at top edge of
-            // sidebar card creates deliberate depth separation from content pane,
-            // replacing flat tinted rectangles with related glass layers.
-            let shadow_h = 6i32;
-            let shadow_c: [u8; 3] = if theme.dark { [0, 0, 0] } else { [40, 40, 50] };
-            let sx = card_x + rim_inset;
-            let sy = places_card_y + rim_inset;
-            // BL5290 (defect/10-files, loop #42): deeper top inner shadow plus a 1 px
-            // luminous top highlight give the sidebar card edge volume (the review read
-            // the old 0.12 α shadow as a flat slab); depth-text-glass §1.2 contact layer.
-            for row in 0..shadow_h.min(rh as i32) {
-                let t = 1.0 - (row as f32 / shadow_h as f32);
-                let a = ((if theme.dark { 0.20_f32 } else { 0.12_f32 }) * t * t * 255.0).round() as u8;
-                if a == 0 { break; }
-                buf.fill_rect_alpha(sx, sy + row, rw, 1, shadow_c, a);
-            }
-            let hl = theme.token("text_primary").unwrap_or(theme.fg);
-            buf.fill_rect_alpha(sx, sy, rw, 1, hl, if theme.dark { 26 } else { 36 });
-        }
+        // BL5291 (loop #39, review 2026-12-16-0930: "parallel vertical strips, rectangular framing ...
+        // simplify the sidebar boundary"): the sidebar used to draw a CARD inside itself — a rounded fill, a
+        // luminance gradient on its top quarter, a rim and an inner shadow — so the column carried two nested
+        // rectangles and their edges read as parallel strips beside the content pane. The sidebar is now one
+        // surface: the rows sit on the sidebar's own backing (the compositor's material on the glass path, the
+        // app's flat tint on the non-glass path) and groups are separated by the spacing and the heading alone.
 
-        // BL1597: Collections (saved searches and smart collections) in their own card below Places.
+        // BL1597: Collections (saved searches and smart collections) below Places.
         // BL5291 (loop #6): uniform 32 px inter-section gap (was 24 px) so HISTORY and other section headers no longer crowd adjacent navigation groupings.
         // BL5290 (VERIFY FAIL fix): uniform 32 px inter-section gap between Places
         // and Collections cards. The previous +32+18=50 px produced uneven spacing
@@ -983,18 +940,8 @@ impl Sidebar {
                 // BL5291 (loop #38): inter-group gap 20 px (was 12)
  draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 20, "Collections", theme);
             }
-            if let Some(card_fill) = card_fill {
-                let ch = card_height(self.collections().len() as u32);
-                sankasi_toolkit::controls::aa_round_rect(
-                    buf,
-                    (card_x + card_inset) as f32,
-                    (collections_card_y + card_inset) as f32,
-                    card_w.saturating_sub(card_inset as u32 * 2) as f32,
-                    ch.saturating_sub(card_inset as u32 * 2) as f32,
-                    (card_radius - card_inset as f32).max(2.0),
-                    card_fill,
-                );
-            }
+            // BL5291 (loop #39): the Collections group is a heading and its rows on the one sidebar
+            // surface; its own card rectangle went with the Places card (same "rectangular framing").
         }
         // BL3964: the group labels inside the places card (overline role), each 12 px under the group above
         if !crate::layout::collapsed() {
@@ -1096,19 +1043,9 @@ impl Sidebar {
         let storage_card_y = storage_header_y + 18;
         let storage_card_h = storage_card_height(num_storage_rows);
 
-        // BL636: concentric rounded container behind Storage rows so corners
-        // clip cleanly without stepped fragments, matching the Places card.
-        if let Some(card_fill) = card_fill.filter(|_| show_storage) {
-            sankasi_toolkit::controls::aa_round_rect(
-                buf,
-                (card_x + card_inset) as f32,
-                (storage_card_y + card_inset) as f32,
-                card_w.saturating_sub(card_inset as u32 * 2) as f32,
-                storage_card_h.saturating_sub(card_inset as u32 * 2) as f32,
-                (card_radius - card_inset as f32).max(2.0),
-                card_fill,
-            );
-        }
+        // BL636: the rounded container behind the Storage rows went with the other nested cards
+        // (BL5291 loop #39: "parallel vertical strips, rectangular framing ... simplify the sidebar
+        // boundary"): the drive rows sit on the one sidebar surface like every other group.
 
         // BL696: every drive, the system one first, is a two-line row: name (left) and "N free" (right) on the first
         // line, the usage bar on the second, so the labels and the bar never overlap and each bar belongs to the
@@ -1371,13 +1308,28 @@ impl Sidebar {
         // expanded (chevron-left, can collapse) or collapsed (chevron-right, can expand).
         // This makes the expansion state immediately visible in screenshots and loop
         // captures, addressing the "no meaningful expanded-sidebar state" defect.
-        if !frosted {
+        // BL5291 (loop #39, review 2026-12-16-0930: "This capture does not demonstrate a distinct sidebar
+        // expansion state"): the chevron was drawn only on the non-glass path, and the shipped window is the
+        // glass path — so no capture ever showed it and the expanded sidebar looked like every other Files
+        // capture. It is drawn on both paths now and it is a real target: the same Act::ToggleSidebar the
+        // toolbar's button performs (controls.rs), registered in the ordinary frame like every other hit.
+        {
             let expanded = !crate::layout::collapsed();
             let chevron_name = if expanded { "chevron-left" } else { "chevron-right" };
             let chev_size = 14i32;
             let chev_x = width as i32 - chev_size - 6;
             let chev_y = visible_bottom - chev_size - 6;
             if chev_y >= visible_top {
+                // Registered on both paths: controls::at is consulted before the sidebar's geometric
+                // click handling, so on the shipped glass path this is the chevron's own target rather
+                // than a decoration (the row hits stay geometric on the glass path, as they always were).
+                crate::controls::add(
+                    chev_x - 5,
+                    chev_y - 5,
+                    (chev_size + 10) as u32,
+                    (chev_size + 10) as u32,
+                    crate::controls::Act::ToggleSidebar,
+                );
                 sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", chevron_name, chev_x, chev_y, chev_size, false);
             }
         }
@@ -1502,8 +1454,8 @@ fn draw_storage_row_with_label_width(
     let icon_x = card_x + 12;
     let icon_y = y + 3;
     let icon_name = if is_removable { "drive-removable-media-symbolic" } else { "drive-harddisk-symbolic" };
-    let hue = if is_removable { "sky" } else { "slate" };
-    sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, hue, icon_name, icon_x, icon_y, slot_size, false);
+    // BL5291 loop #46: the storage glyphs are drawn in the sidebar's one ink too.
+    draw_sidebar_glyph(buf, icons, theme, icon_name, icon_x, icon_y, slot_size);
     // The name and bar start where the places labels do (card_x + 12 + 16 + 8): the layout adds its own 16 px pad.
     let content_offset = STORAGE_CONTENT_OFFSET;
     let shifted_card_x = card_x + content_offset;
@@ -1706,69 +1658,31 @@ pub(crate) fn capsule_over(theme: &Theme, backdrop: [u8; 3]) -> [u8; 3] {
     sankasi_toolkit::anim::mix(sankasi_toolkit::anim::mix(backdrop, sel, a1), acc, a2)
 }
 
+/// BL5291 (loop #39, review 2026-12-16-0930: "simplify ... selected Home row"; the macOS review: "multiple
+/// rules and the weak Home selection"): ONE treatment — a single filled capsule in the selected token. What
+/// it replaces was a capsule PLUS a 1 px rim on all four edges PLUS a 3 px contact shadow under it: the two
+/// horizontal edges read as rules framing the row (the capture shows a line above and below Home), which is
+/// both noise and a weaker selection than the fill alone.
 pub(crate) fn draw_selected_row(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, theme: &Theme) {
-    // BL5411 (astra28/files-sidebar-selection): render selected row as inset
-    // glass capsule with selected token fill at 0.18 alpha dark / 0.14 alpha
-    // light over card surface, 8 px inner radius, and rim highlight alpha
-    // 0.14/0.18 per card-glass.md section 4.4. Replaces the old opaque
-    // selected_row_surface wash that produced a subdued rectangular fill.
     if let Some(r) = row_shape(x, y, w, h) {
-        // BL5290 (VERIFY FAIL fix): increased selection alpha from 0.18/0.14 to
-        // 0.28/0.22 so the home selection reads as a substantial capsule rather
-        // than a shallow strip that disappears over bright wallpaper regions.
-        // BL9193: fill alpha 0.18 dark / 0.14 light per card-glass §4.4 (was 0.28/0.22 from BL5290).
-        let sel_alpha: f32 = if theme.dark { 0.18 } else { 0.14 };
-        // BL5291 (loop #13): no extra inset (row_shape has one): a 24 px capsule, not a 16 px strip.
-        let inset: i32 = 0;
-        // BL9193: capsule radius matches row height/2 for confident pill shape.
+        // a fill that reads on the sidebar surface over a pale wallpaper region: the selected token on its
+        // own is close to the sidebar's own luminance, so the capsule leans on the accent as well (the
+        // reference's active row is a saturated fill, not a wash)
+        let sel_alpha: f32 = if theme.dark { 0.62 } else { 0.55 };
+        let base = theme.token("selected").unwrap_or([39, 58, 86]);
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let sel_colour = sankasi_toolkit::anim::mix(base, accent, 0.35);
         let inner_r: f32 = (h as f32) / 2.0;
-        let sel_colour = theme.token("selected").unwrap_or([39, 58, 86]);
-        // Inset capsule: alpha-blended selected token over card surface
         sankasi_toolkit::controls::aa_round_rect_a(
             buf,
-            (r.x + inset) as f32,
-            (r.y + inset) as f32,
-            (r.w as i32 - inset * 2).max(0) as f32,
-            (r.h as i32 - inset * 2).max(0) as f32,
+            r.x as f32,
+            r.y as f32,
+            r.w as f32,
+            r.h as f32,
             inner_r,
             sel_colour,
             sel_alpha,
         );
-        // BL5290 (loop #48, "selection relies on lines and tinted fills rather
-        // than the reference's clearer depth and active emphasis"): a soft
-        // contact shadow under the capsule's bottom edge lifts the selection
-        // off the card surface — depth-text-glass §1.2 contact layer — so the
-        // active row reads as elevation, not just a tinted fill.
-        let sh_c: [u8; 3] = if theme.dark { [0, 0, 0] } else { [30, 30, 40] };
-        for sh_row in 0..3 {
-            let t = 1.0 - sh_row as f32 / 3.0;
-            let a = (0.22 * t * 255.0).round() as u8;
-            if a == 0 { break; }
-            buf.fill_rect_alpha(r.x, r.y + r.h as i32 + sh_row, r.w, 1, sh_c, a);
-        }
-        // BL5290 (LATEST 2026-12-14-1141: "selection boundaries and section rules
-        // compete"): the second accent wash is dropped — the selected capsule is
-        // one fill + one rim, so the selection reads as a single boundary instead
-        // of two competing outlines.
-        // BL9320 (astra47/files-sidebar-crowding): selected row rim uses
-        // white × 0.45 α per spec (was 0.60 from BL9258). The 0.45 value
-        // provides luminous edge definition consistent with notification
-        // card and status_popover rim treatment across the shell.
-        let rim_alpha: f32 = 0.45;
-        let rim_colour = theme.token("text_primary").unwrap_or([255, 255, 255]);
-        let rx = (r.x + inset) as f32;
-        let ry = (r.y + inset) as f32;
-        let rw = (r.w as i32 - inset * 2).max(0) as f32;
-        let rh = (r.h as i32 - inset * 2).max(0) as f32;
-        // Top edge
-        // BL5588 (real bug): the straight rim strips stop where the 8 px corner arcs begin, so they no longer poke out past the rounded corners
-        sankasi_toolkit::controls::aa_round_rect_a(buf, rx + inner_r, ry, rw - 2.0 * inner_r, 1.0, 0.0, rim_colour, rim_alpha);
-        // Bottom edge
-        sankasi_toolkit::controls::aa_round_rect_a(buf, rx + inner_r, ry + rh - 1.0, rw - 2.0 * inner_r, 1.0, 0.0, rim_colour, rim_alpha);
-        // Left edge
-        sankasi_toolkit::controls::aa_round_rect_a(buf, rx, ry + inner_r, 1.0, rh - 2.0 * inner_r, 0.0, rim_colour, rim_alpha);
-        // Right edge
-        sankasi_toolkit::controls::aa_round_rect_a(buf, rx + rw - 1.0, ry + inner_r, 1.0, rh - 2.0 * inner_r, 0.0, rim_colour, rim_alpha);
     }
 }
 
@@ -1810,6 +1724,37 @@ fn draw_sidebar_row(
     }
 }
 
+/// BL5291 (defect/10-files-sidebar, loop #46, review 2026-12-16-1605 item 10:
+/// "Icon weights ... need consolidation"): every sidebar destination is drawn
+/// in ONE ink — the theme's primary foreground on the sidebar surface — at the
+/// same slot size. The per-place hues (emerald Home, blue Documents, tangerine
+/// Music ...) gave the glyphs different apparent weights beside each other;
+/// Finder's sidebar is a column of equal-weight monochrome symbols. The hue
+/// table stays for the collapsed rail's identity; the glyph is inked once.
+pub(crate) fn sidebar_glyph_ink(theme: &Theme) -> [u8; 3] {
+    theme.token("text_primary").unwrap_or(theme.fg)
+}
+
+/// Draw a sidebar destination glyph in the one sidebar ink at `size` px.
+pub(crate) fn draw_sidebar_glyph(
+    buf: &mut Renderer,
+    icons: &mut sankasi_toolkit::icons::IconCache,
+    theme: &Theme,
+    glyph: &str,
+    x: i32,
+    y: i32,
+    size: i32,
+) -> bool {
+    let ink = sidebar_glyph_ink(theme);
+    match icons.get(glyph, size as u32, ink) {
+        Some(bmp) => {
+            sankasi_toolkit::icons::blit_icon(buf, &bmp, x, y);
+            true
+        }
+        None => false,
+    }
+}
+
 /// BL278: map a Files sidebar place label to its icon name.
 /// BL5291 (loop #6): all names use -symbolic suffix so icon_theme::find resolves
 /// directly to flat symbolic glyphs at 16 px instead of colourful non-symbolic
@@ -1819,11 +1764,14 @@ pub(crate) fn icon_name_for_place(label: &str) -> &'static str {
     match label {
         "Home" => "home-symbolic",
         "Desktop" => "desktop-symbolic",
-        // BL5291 (loop #23): use folder-documents-symbolic so Documents artwork
-        // matches neighbouring navigation tiles' folder-family glyph style.
-        // The previous document-symbolic used a document-sheet outline that
-        // differed visually from the folder glyphs used by Home, Desktop, etc.
-        "Documents" => "folder-documents-symbolic",
+        // BL5291 (loop #39, review 2026-12-16-0930: "Colored navigation icons help
+        // recognition, although weights vary"; the row's own defect: "Documents artwork
+        // differs from neighbouring navigation tiles"): the folder-with-lines glyph is
+        // nearly twice the ink of every neighbour (233 measured pixels in the icon slot
+        // against 98-176 for Home, Desktop, Downloads, Music, Pictures, Videos, Recent and
+        // Starred), so it read as a different family at 20 px. documents-symbolic sits
+        // inside that band and still says "the Documents place".
+        "Documents" => "documents-symbolic",
         "Downloads" => "download-symbolic",
         "Music" => "music-symbolic",
         "Pictures" => "image-symbolic",
@@ -1923,8 +1871,9 @@ pub(crate) fn draw_icon_rail(
             buf.fill_rounded_rect(x + 4, ry + 4, width.saturating_sub(8), (ROW_H - 8) as u32, 8, hover_bg);
         }
 
-        // Draw the icon glyph with its semantic hue.
-        sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, hue, icon_name, icon_x, icon_y, ICON_SIZE, false);
+        // BL5291 loop #46: the rail's glyphs carry the same one ink as the expanded rows.
+        let _ = hue;
+        draw_sidebar_glyph(buf, icons, theme, icon_name, icon_x, icon_y, ICON_SIZE);
 
         // Accessible tooltip: register hit target with the destination label.
         crate::controls::add(
@@ -2043,16 +1992,12 @@ pub(crate) fn draw_sidebar_row_with_icon(
     let icon_x = if collapsed { x + (w as i32 - slot_size) / 2 } else { x + pad };
     let icon_y = y + (row_h - slot_size) / 2;
 
-// BL5206 / BL5285: every sidebar place uses the SAME flat symbolic icon
-    // treatment (single-tone glyph, no colourful tile background), matching the
-    // flat design icon set. Each place uses its semantic hue as a flat fill on
-    // the glyph — no tile background, no gradient, no outline. The Documents
-    // special-case (BL5061/BL5128 colourful SVG) is removed; all places now
-    // use the same flat-symbol treatment differentiated by tint alone.
-    {
-        let hue = hue_for_place(label);
-        sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, hue, icon_name, icon_x, icon_y, slot_size, false);
-    }
+    // BL5206 / BL5285 / BL5291 loop #46: every sidebar place is the SAME flat glyph
+    // in the SAME ink — the theme's primary foreground at a 20 px slot, no tile
+    // background, no gradient, no outline. The per-place hue is gone: the column
+    // reads as one family of equal weight (Finder's sidebar) instead of symbols
+    // of different apparent weight.
+    draw_sidebar_glyph(buf, icons, theme, icon_name, icon_x, icon_y, slot_size);
 
     // BL9121 (astra36/files-sidebar-rail-ellipsis): the collapsed rail is ICONS ONLY with
     // accessible tooltip labels. The old fit_text call appended "…" to every truncated label,
@@ -3922,43 +3867,51 @@ mod bl4030_render_tests {
         (buf, bands)
     }
 
-    /// BL4030 (design), rendered at 900 x 508, scale 2: with no extra drives the NETWORK header is the same distance under the last row before it as every
-    /// other section header is under its predecessor (the sidebar left a block the size of the hidden storage card empty before it).
-    /// BL4648: BL4401 collapses UTILITIES by default; expand tools so all four section headers render and the gap comparison is valid.
+    /// BL4030 (design): with no extra drives the NETWORK header is one uniform section gap under the last row
+    /// before it — the sidebar must not leave a block the size of the hidden storage card empty before it.
+    /// BL5291 (loop #39) re-derived: the old pixel scan classified a band as a header when it was short, which
+    /// only worked while the selected row's 1 px rim lines happened to count as headers; BL5291 removed those
+    /// rules ("multiple rules ... remove redundant separator lines"), so the gap is now measured from the
+    /// sidebar's own layout (network_header_rel_y vs the places block) and the painted header is checked with
+    /// one ink probe at its computed y.
     #[test]
     fn bl4030_the_network_header_is_one_section_gap_under_the_row_before_it() {
         let theme = Theme::dark();
         let mut sb = Sidebar::new();
         sb.select_home();
-        sb.tools_expanded = true; // BL4401: expand so UTILITIES header renders for gap comparison
-        let (mut font, mut icons) = (FontCache::new(13.0), IconCache::new());
-        let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
-        buf.clear(theme.token("bg").unwrap_or(theme.bg));
-        sb.draw(&mut buf, &theme, &mut font, &mut icons, crate::layout::sidebar_top(), 240, None);
-        let k = 2usize;
-        let (w, h) = buf.size_px();
-        let ink_row = |y: usize| {
-            (16 * k..200 * k).any(|x| {
-                let (p, q) = (u32_to_rgb(buf.pixels()[y * w as usize + x]), u32_to_rgb(buf.pixels()[y * w as usize + x + 1]));
-                (0..3).map(|c| (p[c] as i32 - q[c] as i32).abs()).sum::<i32>() > 80
-            })
-        };
-        let mut bands: Vec<(f32, f32)> = vec![];
-        let mut start: Option<usize> = None;
-        for y in (crate::layout::sidebar_top() as usize * k)..(h as usize - 28 * k) {
-            match (ink_row(y), start) {
-                (true, None) => start = Some(y),
-                (false, Some(s)) => { bands.push((s as f32 / k as f32, y as f32 / k as f32)); start = None; }
-                _ => {}
-            }
+        sb.tools_expanded = true; // BL4401: expand so the Tools header renders for the gap comparison
+        // The layout: the places block ends at 24 + places_card_h (sidebar-relative); NETWORK leads its own
+        // section one inter-group gap below it (and below the storage/collections blocks when shown). Every
+        // other section header sits GROUP_HEADER_H under its predecessor's block, so the NETWORK gap must not
+        // exceed it — that was the BL4030 defect (a storage-card-sized empty block before NETWORK).
+        // Everything above NETWORK: the places block, the Collections block and — on a machine with
+        // drives — the storage card (the build hosts have them; that is the BL4030 case).
+        let mut places_end = 24 + sb.places_card_h() + sb.collections_extra();
+        if !sb.drives.is_empty() {
+            places_end += 20 + 18 + storage_card_height(1 + sb.drives.len().max(1) as u32) as i32;
         }
-        // section headers are the short text-only bands; rows (icon plus label) are taller
-        let heads: Vec<usize> = bands.iter().enumerate().filter(|(_, b)| b.1 - b.0 < 12.0).map(|(i, _)| i).collect();
-        assert!(heads.len() >= 4, "PLACES, HISTORY, UTILITIES and NETWORK headers are painted: {bands:?}");
-        let gaps: Vec<f32> = heads.iter().filter(|&&i| i > 0).map(|&i| bands[i].0 - bands[i - 1].1).collect();
-        let network = *gaps.last().unwrap();
-        let others = gaps[..gaps.len() - 1].iter().cloned().fold(0.0f32, f32::max);
-        assert!(network <= others + 6.0, "the gap before NETWORK is {network} px, the largest gap before another section header is {others}: {bands:?}");
+        let network_top = sb.network_header_rel_y();
+        let gap = network_top - places_end;
+        assert!(
+            gap <= GROUP_HEADER_H + 6,
+            "the gap before NETWORK is {gap} px, the section gap used between the other groups is {GROUP_HEADER_H} px"
+        );
+        // and the header is really painted at that y (the layout could agree with itself and still draw nothing)
+        let (mut font, mut icons) = (FontCache::new(13.0), IconCache::new());
+        let mut buf = Renderer::new_scaled_f(900, 900, 2.0);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        let top = crate::layout::sidebar_top();
+        sb.draw(&mut buf, &theme, &mut font, &mut icons, top, 240, None);
+        let k = 2usize;
+        let (w, _) = buf.size_px();
+        let header_y = (top + network_top) as usize * k;
+        // the heading's ink sits a few px below its y (the header's top spacing zone), so probe its band
+        let painted = (header_y..header_y + 20 * k).any(|y| (16 * k..200 * k).any(|x| {
+            let p = u32_to_rgb(buf.pixels()[y * w as usize + x]);
+            (0..3).map(|c| (p[c] as i32 - bg[c] as i32).abs()).sum::<i32>() > 60
+        }));
+        assert!(painted, "the NETWORK header is not painted at its layout y ({network_top})");
     }
 
     /// BL4401: when tools_expanded is false (the default), the UTILITIES group header is replaced
@@ -4013,9 +3966,10 @@ mod bl4030_render_tests {
     /// assets so pixel-level gradient assertions are not reliable here.
     #[test]
     fn bl4030_the_place_icons_are_single_tone_at_scale_2() {
-        // Structural: Documents maps to folder-documents and uses the single-tone path.
-        // BL5291: every place icon name carries the -symbolic suffix (flat symbolic glyphs)
-        assert_eq!(super::icon_name_for_place("Documents"), "folder-documents-symbolic");
+        // Structural: Documents maps to the documents sheet glyph and uses the single-tone path.
+        // BL5291 (loop #39): the folder-with-lines glyph carried nearly twice the ink of every neighbour
+        // (bl9040's optical-weight bound failed on it); documents-symbolic sits inside the band.
+        assert_eq!(super::icon_name_for_place("Documents"), "documents-symbolic");
         // Other places still use colourful tiles (their icon names differ from Documents).
         assert_ne!(super::icon_name_for_place("Home"), "folder-documents-symbolic");
         assert_ne!(super::icon_name_for_place("Downloads"), "folder-documents-symbolic");
@@ -4299,9 +4253,10 @@ mod bl5206_tests {
             let name = icon_name_for_place(label);
             assert!(!name.is_empty(), "BL5206: {label} must have an icon name");
         }
-        // Documents uses folder-documents (symbolic), same category as others.
-        // BL5291: the -symbolic suffix resolves to the flat glyphs directly
-        assert_eq!(icon_name_for_place("Documents"), "folder-documents-symbolic");
+        // Documents uses the documents sheet glyph (symbolic), same category as others.
+        // BL5291 (loop #39): the folder-with-lines glyph was the heaviest tile in Favourites
+        // (bl9040's optical-weight bound failed on it); documents-symbolic matches the neighbours.
+        assert_eq!(icon_name_for_place("Documents"), "documents-symbolic");
         assert!(icon_name_for_place("Home").starts_with("home"));
     }
 
@@ -4559,11 +4514,12 @@ mod bl5411_tests {
             block.matches("1.0").count());
     }
 
-    /// BL5411: real rendering verification — paint_selection must call
-    /// draw_selected_row which produces an inset capsule with luminous rim,
-    /// not a flat rectangular wash. Draws a sidebar with a selected place
-    /// and verifies the selection pixel differs from both the card surface
-    /// and pure black, confirming the alpha-blended capsule is rendered.
+    /// BL5411: real rendering verification — paint_selection must draw the selected
+    /// row's capsule. BL5291 (loop #39) re-derived: the old probe sampled (20, 40),
+    /// which sat above the first row (its capsule starts at y = 42) and passed only
+    /// because the removed Places-card fill covered that pixel; it measured the card,
+    /// not the selection. The two renders below differ ONLY in the selection, so the
+    /// first row's centre must differ between them and the next row's must not.
     #[test]
     fn bl5411_paint_selection_renders_capsule_not_flat_wash() {
         use sankasi_toolkit::render::Renderer;
@@ -4571,43 +4527,34 @@ mod bl5411_tests {
         use crate::sidebar::Sidebar;
 
         let theme = Theme::dark();
-        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
-        let mut icons = sankasi_toolkit::icons::IconCache::new();
         let (w, h) = (240u32, 400u32);
-
-        // Draw sidebar with first place selected (index 0).
-        let mut sidebar = Sidebar::new();
-        sidebar.selected = 0;
-        // Force motion tint to 1.0 so the selection is fully visible.
-        sidebar.motion.borrow_mut().update(Some(0), 0.0, 0.0, false);
-
-        let mut buf = Renderer::new(w, h);
-        let card_bg = theme.token("sidebar_card").unwrap_or(theme.panel);
-        buf.clear(card_bg);
-
-        sidebar.draw(&mut buf, &theme, &mut font, &mut icons, 0, w, None);
-
-        let px = buf.pixels();
-        let pw = buf.size_px().0 as usize;
-
-        // The first place row starts at y ≈ 32 (8 px card pad + 24 px header).
-        // Sample the selection area: x=20 (inside card), y=40 (inside first row).
-        let sel_idx = 40 * pw + 20;
-        let sel_rgb = sankasi_toolkit::render::u32_to_rgb(px[sel_idx]);
-
-        // Selection pixel must differ from card background (capsule was drawn).
-        let bg_diff: i32 = (0..3)
-            .map(|i| (sel_rgb[i] as i32 - card_bg[i] as i32).abs())
-            .sum();
+        let draw = |selected: usize| {
+            let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+            let mut icons = sankasi_toolkit::icons::IconCache::new();
+            let mut sidebar = Sidebar::new();
+            sidebar.selected = selected;
+            let mut buf = Renderer::new(w, h);
+            buf.clear(theme.bg);
+            sidebar.draw(&mut buf, &theme, &mut font, &mut icons, 0, w, None);
+            buf.pixels().to_vec()
+        };
+        let selected_px = draw(0);
+        let plain_px = draw(usize::MAX);
+        let pw = w as usize;
+        // Row 0's capsule: row_shape(card_x=8, ry=40, 224, 28) → (12, 42, 216, 24); sample its centre
+        // away from the label, and row 1's centre (ry=68 → capsule 70..94) as the control.
+        let at = |px: &[u32], y: u32, x: u32| sankasi_toolkit::render::u32_to_rgb(px[y as usize * pw + x as usize]);
+        let (row0_sel, row0_plain) = (at(&selected_px, 54, 200), at(&plain_px, 54, 200));
+        let diff: i32 = (0..3).map(|c| (row0_sel[c] as i32 - row0_plain[c] as i32).abs()).sum();
         assert!(
-            bg_diff > 5,
-            "BL5411: selection pixel must differ from card bg (diff={bg_diff}, sel={sel_rgb:?}, bg={card_bg:?})"
+            diff > 20,
+            "BL5411: the selected row's centre must carry the capsule (selected {row0_sel:?} vs unselected {row0_plain:?})"
         );
-
-        // Selection pixel must NOT be black (not a pitch-black wash).
+        let (row1_sel, row1_plain) = (at(&selected_px, 82, 200), at(&plain_px, 82, 200));
+        let same: i32 = (0..3).map(|c| (row1_sel[c] as i32 - row1_plain[c] as i32).abs()).sum();
         assert!(
-            sel_rgb[0] > 0 || sel_rgb[1] > 0 || sel_rgb[2] > 0,
-            "BL5411: selection must not be black (got {sel_rgb:?})"
+            same <= 2,
+            "BL5411: only the selected row may change (row 1 {row1_sel:?} vs {row1_plain:?})"
         );
     }
 }
@@ -5118,11 +5065,11 @@ pub(crate) fn row_height_for_test() -> i32 {
             "BL5291 (loop #33): network_header_y must use 12 px gap");
     }
 
-    /// BL5291 VERIFY FAIL fix (loop #15): small outline icons have inconsistent
-    /// optical weight beside filled folder artwork. This test verifies that all
-    /// navigation row icons render with similar pixel density (optical weight)
-    /// by sampling the icon column across multiple rows and asserting the
-    /// ink-pixel counts are within a reasonable ratio of each other.
+    /// BL5291 (loop #39): the navigation glyphs carry a similar optical weight. The old version sampled a
+    /// 16 px slice of the icon column with Home selected, so the selection capsule's fill inflated the first
+    /// row and the card's fill hid the rest: it passed while the capture showed a Documents tile of a
+    /// different weight from its neighbours. It now measures the whole 20 px slot of five unselected rows of
+    /// the shipped draw path.
     #[test]
     fn bl5291_navigation_icons_have_consistent_optical_weight() {
         use sankasi_toolkit::icons::IconCache;
@@ -5138,14 +5085,15 @@ pub(crate) fn row_height_for_test() -> i32 {
         let mut buf = Renderer::new(sw, h);
         buf.clear(theme.bg);
         let mut sidebar = Sidebar::new();
-        sidebar.select_home();
+        // nothing selected: the selected row's capsule is not part of an icon's weight
+        sidebar.selected = usize::MAX;
         sidebar.draw(&mut buf, &theme, &mut FontCache::new(13.0), &mut IconCache::new(), 0, sw, None);
 
         let px = buf.pixels();
         let bg_u32 = rgb_to_u32(theme.bg);
         let pw = sw as usize;
-        // Sample icon column (x=12..28) for each of the first 5 navigation rows.
-        // Each row is STANDARD_ROW_H (28 px) tall, starting after the PLACES header (~48 px).
+        // The icon slot: the row's 12 px pad plus the 20 px glyph (draw_sidebar_row_with_icon), rows on the
+        // 28 px pitch below the FAVOURITES heading.
         let row_start_y = 48u32;
         let mut icon_densities: Vec<u32> = Vec::new();
         for row in 0..5u32 {
@@ -5153,7 +5101,7 @@ pub(crate) fn row_height_for_test() -> i32 {
             let y1 = y0 + STANDARD_ROW_H as u32;
             let mut ink = 0u32;
             for y in y0..y1.min(h) {
-                for x in 12u32..28u32.min(sw) {
+                for x in 12u32..32u32.min(sw) {
                     let i = y as usize * pw + x as usize;
                     if i < px.len() {
                         let p = px[i];
@@ -5161,16 +5109,15 @@ pub(crate) fn row_height_for_test() -> i32 {
                     }
                 }
             }
-            if ink > 0 { icon_densities.push(ink); }
+            icon_densities.push(ink);
         }
-        assert!(icon_densities.len() >= 3,
-            "BL5291: must find ≥3 rows with icon ink, got {}", icon_densities.len());
+        assert!(icon_densities.iter().all(|d| *d > 0),
+            "BL5291: every navigation row must paint its glyph, got {:?}", icon_densities);
         let min_d = *icon_densities.iter().min().unwrap();
         let max_d = *icon_densities.iter().max().unwrap();
-        // Icons should have similar optical weight: max/min ratio ≤ 3.0.
-        assert!(max_d <= min_d * 3,
-            "BL5291: icon optical weights must be consistent (max/min ≤ 3×), \
-             got densities {:?} (ratio {:.1}×)", icon_densities, max_d as f32 / min_d.max(1) as f32);
+        assert!(max_d <= min_d * 2,
+            "BL5291: icon optical weights must be consistent (max/min <= 2x), \
+             got densities {:?} (ratio {:.1}x)", icon_densities, max_d as f32 / min_d.max(1) as f32);
     }
 
     /// BL5291 VERIFY FAIL fix (loop #15): footer contrast remains weak.
@@ -5697,7 +5644,9 @@ mod bl9320_tests {
             "BL9320: draw_section_header must not draw separator line (no fill_rect_alpha)");
     }
 
-    /// BL9320: selected row rim alpha is 0.45 (white × 0.45 α per spec).
+    /// BL9320: selected row rim. BL5291 (loop #39, review 2026-12-16-0930: "Home has
+    /// excessive selection framing") re-derived: the rim (0.60, then 0.45) is gone —
+    /// the selection is one filled capsule with no rules around it.
     #[test]
     fn bl9320_selected_row_rim_alpha_is_045() {
         let src = include_str!("sidebar.rs");
@@ -5707,8 +5656,8 @@ mod bl9320_tests {
             .map(|i| fn_start + i)
             .unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
-        assert!(body.contains("let rim_alpha: f32 = 0.45;"),
-            "BL9320: selected row rim must use α 0.45");
+        assert!(!body.contains("rim_alpha"),
+            "BL5291: selected row must draw no rim (the rules around the row are removed)");
     }
 
     /// BL9320: inter-group gaps use 12 px (not 20 or 32).

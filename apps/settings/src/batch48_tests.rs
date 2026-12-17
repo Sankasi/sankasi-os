@@ -23,14 +23,15 @@ fn bl4130_the_widest_delay_readout_is_16_px_clear_of_the_rate_label() {
     for h in &hits {
         match h.act {
             crate::panels::hits::Act::RepeatDelaySlider { track_x, track_w } => delay = Some((track_x, track_w)),
-            crate::panels::hits::Act::RepeatRateSlider { track_x, .. } => rate = Some(track_x),
+            crate::panels::hits::Act::RepeatRateSlider { track_x, track_w } => rate = Some((track_x, track_w)),
             _ => {}
         }
     }
-    let ((dx, _dw), rx) = (delay.expect("delay slider"), rate.expect("rate slider"));
-    // BL9005 (BL5524: Delay and Rate are separate rows with a right-aligned 92 px readout column): the readouts can no longer meet the other label; the
-    // two tracks start at one x
-    assert_eq!(dx, rx, "the Delay and Rate tracks start at one x");
+    let ((dx, dw), (rx, rw)) = (delay.expect("delay slider"), rate.expect("rate slider"));
+    // BL9899: the capture's first card places the two sliders side by side — the
+    // rate track on the left, the Delay until repeat track on the right, no overlap.
+    let _ = dw;
+    assert!(dx >= rx + rw, "the Delay track sits right of the Rate track without overlap");
 }
 
 /// BL4130 (b): the repeat sliders are still on the screen at 900x508 with the 24 px section gap after Add Source (it was 4 px so the controls cleared the footer, BL3758).

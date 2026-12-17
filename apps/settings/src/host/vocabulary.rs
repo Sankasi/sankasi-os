@@ -34,11 +34,28 @@ pub const BUILTIN_VOCABULARY: &[(&str, &str)] = &[
     ("vocab/region-language.toml", include_str!("../../data/vocab/region-language.toml")),
     ("vocab/sound.toml", include_str!("../../data/vocab/sound.toml")),
     ("vocab/startup.toml", include_str!("../../data/vocab/startup.toml")),
+    // BL9900: the Trackpad pane's own vocabulary (the pane beside the combined Mouse & Touchpad row).
+    ("vocab/trackpad.toml", include_str!("../../data/vocab/trackpad.toml")),
     ("vocab/desktop-dock.toml", include_str!("../../data/vocab/desktop-dock.toml")),
     ("vocab/biometrics.toml", include_str!("../../data/vocab/biometrics.toml")),
+    // BL9891: the Spotlight page's vocabulary.
+    ("vocab/spotlight.toml", include_str!("../../data/vocab/spotlight.toml")),
     ("vocab/updates.toml", include_str!("../../data/vocab/updates.toml")),
     ("vocab/users.toml", include_str!("../../data/vocab/users.toml")),
     ("vocab/wallpaper.toml", include_str!("../../data/vocab/wallpaper.toml")),
+    // BL9881: the panes added after this table was written (their rows shipped the vocabulary file and the
+    // declaration but not the registration) made `all()` panic on the first `search_panels` call: Settings search,
+    // the index and anything else that walked the vocabulary died with "no vocabulary file vocab/sankasi-assistant.toml".
+    ("vocab/airdrop-handoff.toml", include_str!("../../data/vocab/airdrop-handoff.toml")),
+    ("vocab/autofill-passwords.toml", include_str!("../../data/vocab/autofill-passwords.toml")),
+    ("vocab/backups.toml", include_str!("../../data/vocab/backups.toml")),
+    ("vocab/sankasi-assistant.toml", include_str!("../../data/vocab/sankasi-assistant.toml")),
+    ("vocab/screen-time.toml", include_str!("../../data/vocab/screen-time.toml")),
+    ("vocab/sharing.toml", include_str!("../../data/vocab/sharing.toml")),
+    ("vocab/startup-disk.toml", include_str!("../../data/vocab/startup-disk.toml")),
+    ("vocab/transfer-reset.toml", include_str!("../../data/vocab/transfer-reset.toml")),
+    // BL9883: Wi-Fi with its own pane.
+    ("vocab/wifi.toml", include_str!("../../data/vocab/wifi.toml")),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

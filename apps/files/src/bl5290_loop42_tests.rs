@@ -156,8 +156,11 @@ fn bl5290_selection_capsule_rim_is_a_ring_not_a_second_fill() {
     assert!(edge != centre, "the 1 px rim ring draws at the capsule edge");
 }
 
-/// The sidebar card has edge volume: a top inner-shadow gradient (deeper than the old
-/// 0.12 alpha) under a 1 px luminous highlight, not a flat slab.
+/// The sidebar is ONE surface: the review of 2026-12-16-0930 ("parallel vertical
+/// strips, rectangular framing ... simplify the sidebar boundary") removed the card
+/// drawn inside the sidebar (its top highlight, inner-shadow gradient and rim), so
+/// nothing stacks a second rectangle's edges over the sidebar's own backing. BL5291
+/// (loop #39) re-derived this test from "edge volume" to "no nested card edges".
 #[test]
 fn bl5290_sidebar_card_top_edge_has_depth() {
     let theme = Theme::dark();
@@ -171,14 +174,15 @@ fn bl5290_sidebar_card_top_edge_has_depth() {
     let sb = crate::sidebar::Sidebar::new();
     // the shipped vibrancy path (matte_sidebar_with_focus) draws frosted
     sb.draw_frosted(&mut buf, &theme, &mut font, &mut icons, 0, 240, None);
-    // inside the card rim: highlight row, then the shadow gradient below it
+    // Above the first row (its capsule starts at y = 42) the sidebar's backing must be
+    // untouched: no highlight row, no inner-shadow gradient, no card rim.
     let x = 200u32;
-    let top = 28 + 6; // places_card_y + rim_inset
-    let l0 = lum(at(&buf, x, top as u32));
-    let l1 = lum(at(&buf, x, top as u32 + 1));
-    let l4 = lum(at(&buf, x, top as u32 + 4));
-    let l9 = lum(at(&buf, x, top as u32 + 9));
-    assert!(l0 > l1, "the 1 px top highlight sits above the shadow ({l0} vs {l1})");
-    assert!(l1 < l4 && l4 < l9, "the inner shadow fades with depth ({l1}, {l4}, {l9})");
-    assert!(l9 - l1 > 6.0, "the shadow is deep enough to read as edge volume ({l1} -> {l9})");
+    let first = lum(at(&buf, x, 34));
+    for y in 34..42u32 {
+        assert!(
+            lum(at(&buf, x, y)) == first,
+            "the sidebar carries a nested card edge at y={y} ({} vs {first})",
+            lum(at(&buf, x, y))
+        );
+    }
 }

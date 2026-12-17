@@ -48,6 +48,8 @@ fn wide_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sanka
     let (cx, cy) = (r.x + 10.0 + cc::ROW_DISC_D / 2.0, r.y + r.h / 2.0);
     fill_circle(pm, cx, cy, cc::ROW_DISC_D / 2.0, theme.fg, 0.14, scale);
     if level > 0.0 {
+        // BL5604 (loop #66): an active disc bleeds its accent onto the glass around it (soft halo).
+        fill_circle(pm, cx, cy, cc::ROW_DISC_D / 2.0 + 4.0, theme.accent, 0.22 * level, scale);
         fill_circle(pm, cx, cy, cc::ROW_DISC_D / 2.0, [255, 255, 255], level, scale);
     }
     glyphs::draw_glyph_sized(pm, icon, cx, cy, 16.0, if level > 0.5 { theme.accent } else { fg }, 1.0, scale);
@@ -66,7 +68,8 @@ fn wide_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sanka
         let y = if line.is_empty() { cy - 8.0 } else { cy - 15.0 };
         draw_text_centred_weight_tr(text, pm, x, y, w, 16.0, &title, fg, scale, weight);
         text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
-        let line = fit_to_width_tr(text, line, w);
+        // BL5604 (loop #66): a line too long ends at a whole word, not mid-word
+        let line = fit_to_word_tr(text, line, w);
         draw_text_centred_tr(text, pm, x, cy + 1.0, w, 14.0, &line, muted, scale);
     }
     text.metrics = saved;
@@ -78,6 +81,9 @@ fn wide_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sanka
 pub(super) fn draw_modules(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme,
     data: &cc::CcData, lay: &cc::CcLayout, look: &Look, scale: f32) {
     module_card(pm, &lay.connectivity, theme.dark, scale);
+    // BL5604 (defect/04-bar-controlcenter): the grid is laid out by the painter itself — what is painted and what is pressed
+    // follow the same rects (CcLayout.tiles). In the compact layout (a lone square tile) every tile of the set stands as a
+    // wide module whose disc is centred, so no disc stands at the panel's edge.
     for (i, t) in cc::TILES.iter().enumerate() {
         let st = data.tile_state(*t);
         let press = look.press.filter(|p| p.0 == i).map_or(1.0, |(_, down, up)| crate::motion::press_scale(down, up, look.reduced));
@@ -92,6 +98,10 @@ pub(super) fn draw_modules(pm: &mut Pixmap, text: &mut crate::text::TextRenderer
             module_card(pm, &r, theme.dark, scale);
         }
         let open = look.expanded == Some(*t);
+        // BL5604: a tile the machine cannot show is not painted in the compact grid either
+        if lay.grid == cc::GridMode::Compact && !data.tile_set().contains(t) {
+            continue;
+        }
         if matches!(t, Tile::NightLight | Tile::DarkMode) {
             draw_cc_circle_tile(pm, text, theme, &r, icon(*t, data), t.title(), level, theme.fg, scale);
             if cc::has_detail(*t) {
@@ -111,9 +121,12 @@ pub(super) fn draw_modules(pm: &mut Pixmap, text: &mut crate::text::TextRenderer
                 danger, crate::cc_visuals::mix(danger, inverse, look.badge), look.badge, scale);
         }
         if look.selected == Some(i) {
-            // inside the rect, so a ring never reaches a neighbour or the panel's edge
+            // inside the rect, so a ring never reaches a neighbour or the panel's edge.
+            // BL5604 (loop #66): a 1 px ring at 0.6 — the keyboard focus no longer dominates the tile it marks
+            // (the Ethernet outline did); the tile's glass and text are untouched.
             let k = if in_group { Row2 { x: r.x + 4.0, y: r.y + 1.0, w: r.w - 8.0, h: r.h - 2.0 } } else { r };
-            ring_rounded_rect(pm, k.x, k.y, k.w, k.h, if in_group { 10.0 } else { cc::RADIUS }, 2.0, theme.fg, 0.95, scale);
+            let radius = if in_group { 10.0 } else { cc::RADIUS };
+            ring_rounded_rect(pm, k.x, k.y, k.w, k.h, radius, 1.0, theme.fg, 0.60, scale);
         }
     }
 }
@@ -122,9 +135,14 @@ pub(super) fn draw_modules(pm: &mut Pixmap, text: &mut crate::text::TextRenderer
 pub(super) fn draw_output(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme,
     data: &cc::CcData, r: &Row2, focused: bool, scale: f32) {
     module_card(pm, r, theme.dark, scale);
-    wide_row(pm, text, theme, r, "speaker", "Output", if data.has_output { &data.output_name } else { "No device" }, 0.0, data.has_output, Some(false), scale);
+    // BL5604 (loop #66): the audio stack's profile suffixes are dropped, so "Built-in Audio" fits the module's line.
+    let line = cc::device_line(&data.output_name);
+    let line = if data.has_output { line.as_str() } else { "No device" };
+    wide_row(pm, text, theme, r, "speaker", "Output", line, 0.0, data.has_output, Some(false), scale);
     if focused {
-        ring_rounded_rect(pm, r.x, r.y, r.w, r.h, cc::RADIUS, 2.0, theme.fg, 0.95, scale);
+        // BL5604 (loop #66: "the Ethernet focus outline dominates"): the keyboard focus is a 1 px ring at 0.6
+        // instead of a heavy 2 px opaque outline; the card's glass and its text are left untouched.
+        ring_rounded_rect(pm, r.x, r.y, r.w, r.h, cc::RADIUS, 1.0, theme.fg, 0.60, scale);
     }
 }
 
@@ -163,7 +181,61 @@ mod tests {
         };
         // a desktop as the test machine: a cable, no Bluetooth, no backlight, no battery
         let desktop = cc::CcData { wired: true, output_name: "No output device".into(), ..Default::default() };
+        // the same machine with night light running from its config: its tile is back
+        let desktop_night = cc::CcData { cc_night_active: true, night: true, ..desktop.clone() };
+        assert_eq!(desktop_night.tile_set(), vec![Tile::Dnd, Tile::NightLight, Tile::DarkMode, Tile::Display]);
         vec![laptop.clone(), desktop, cc::CcData { airplane: true, battery: None, volume: 0, ..laptop }]
+    }
+
+    /// BL5604: the tile set — a machine without a backlight (a desktop) has no Night Light tile; with a single square tile
+    /// left the grid is compact, every tile of the set stands as one wide module, and no cell of the full grid is left empty.
+    #[test]
+    fn bl5604_a_lone_square_tile_lays_the_grid_out_compactly() {
+        use cc::{Tile, TILES};
+        let laptop = cc::CcData { brightness: Some(80), ..Default::default() };
+        // the test machine as in loop 59's capture: no backlight, so only Dark Mode is switchable
+        let desktop = cc::CcData { brightness: None, ..Default::default() };
+        // a machine with a backlight keeps Night Light, so the grid is the full one
+        assert_eq!(laptop.tile_set(), vec![Tile::Dnd, Tile::NightLight, Tile::DarkMode, Tile::Display]);
+        assert_eq!(desktop.tile_set(), vec![Tile::Dnd, Tile::DarkMode, Tile::Display]);
+        for data in datas() {
+            let set = data.tile_set();
+            let lay = cc::layout_hw_tiles(false, 0, data.battery.is_some(), &set);
+            // the grid is compact when a single square tile is left (Focus, that tile and Displays)
+            let compact = lay.grid == cc::GridMode::Compact;
+            assert_eq!(compact, set.len() < 4, "{data:?}: set {set:?}");
+            if !compact {
+                assert_eq!(data.tile_set(), vec![Tile::Dnd, Tile::NightLight, Tile::DarkMode, Tile::Display], "{data:?} keeps the full grid");
+                continue;
+            }
+            assert_eq!(lay.tiles.len(), TILES.len(), "the tile indices stay");
+            assert!(set.contains(&Tile::Dnd) && set.contains(&Tile::Display) && set.len() == 3, "the compact set is Focus, the lone square tile and Displays: {set:?}");
+            // one full-width CELL-tall module per row under the connectivity module, the same GAP between them, and the
+            // output module on its own row under them; the disc stands in the module's left, clear of the panel's edge
+            let theme = Theme::dark();
+            let pm = render(&theme, &data, &lay, &Look::default(), 2.0);
+            let mut prev_bottom = lay.connectivity.y + lay.connectivity.h;
+            for t in set.iter() {
+                let i = TILES.iter().position(|u| u == t).unwrap();
+                let r = lay.tiles[i];
+                assert_eq!((r.x, r.w, r.h), (cc::PAD, cc::WIDTH - 2.0 * cc::PAD, cc::CELL), "{t:?} is a full-width cell row: {r:?}");
+                assert!((r.y - prev_bottom - cc::GAP).abs() < 1e-3, "{t:?} leaves a gap of {} over a {} gutter", r.y - prev_bottom, cc::GAP);
+                let cy = M + r.y + r.h / 2.0;
+                // the module's disc: its centre carries more ink than the module's own glass further right, and the
+                // module's left edge stays clear (nothing stands at the panel's edge)
+                let at = |x: f32| { let p = pm.pixel((x * 2.0) as u32, (cy * 2.0) as u32).unwrap(); (p.red(), p.green(), p.blue(), p.alpha()) };
+                let disc = at(M + r.x + 10.0 + cc::ROW_DISC_D / 2.0);
+                let glass = at(M + r.x + r.w - 30.0);
+                assert!(disc.3 > glass.3.saturating_add(4) || disc.0 > glass.0 + 6, "{t:?}: nothing is drawn at its disc: {disc:?} over {glass:?}");
+                assert_eq!(pm.pixel(((M + r.x - 2.0) * 2.0) as u32, (cy * 2.0) as u32).unwrap().alpha(), 0, "{t:?}: ink at the module's left edge");
+                prev_bottom = r.y + r.h;
+            }
+            let out = lay.output;
+            assert_eq!((out.x, out.w, out.h), (cc::PAD, cc::WIDTH - 2.0 * cc::PAD, cc::CELL));
+            assert!((out.y - prev_bottom - cc::GAP).abs() < 1e-3);
+            assert!(lay.detail.is_none(), "with no tile expanded the compact grid has no detail box");
+            assert!((lay.brightness.y - (out.y + cc::CELL) - cc::GAP).abs() < 1e-3, "brightness follows the output module at a gutter");
+        }
     }
 
     /// BL9936: no ink of any module falls outside the panel, nor in its padding, for every state, theme and scale; on the code

@@ -275,7 +275,10 @@ pub fn parse_item(bus: &str, path: &str, props: &HashMap<String, OwnedValue>) ->
             }
         }
     }
-    let pixmap = pick_pixmap(pix, WANT_PX).and_then(|(w, h, d)| argb_to_premul_rgba(w, h, &d).map(|rgba| (w, h, rgba)));
+    // BL9950: every pixmap the item offers is kept; the bar picks the one closest to >= its target at its output scale
+    let pixmap = pick_pixmap(pix.clone(), WANT_PX).and_then(|(w, h, d)| argb_to_premul_rgba(w, h, &d).map(|rgba| (w, h, rgba)));
+    let all_pixmaps = crate::sni::valid_pixmaps(pix).into_iter()
+        .filter_map(|(w, h, d)| argb_to_premul_rgba(w, h, &d).map(|rgba| (w, h, rgba))).collect();
     // ToolTip: (icon-name, icon-pixmaps, title, description)
     let tooltip = match props.get("ToolTip").map(|v| &**v) {
         Some(Value::Structure(s)) => match s.fields() {
@@ -292,6 +295,7 @@ pub fn parse_item(bus: &str, path: &str, props: &HashMap<String, OwnedValue>) ->
         id: as_str(props, "Id"),
         icon_name: as_str(props, "IconName"),
         pixmap,
+        pixmaps: all_pixmaps,
         title: { let t = as_str(props, "Title"); if t.is_empty() { as_str(props, "Id") } else { t } },
         tooltip,
         status: { let s = as_str(props, "Status"); if s.is_empty() { "Active".into() } else { s } },

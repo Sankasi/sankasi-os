@@ -252,6 +252,7 @@ pub fn lookup_by_startup_wm_class(wm_class: &str) -> Option<DiscoveredApp> {
 pub fn lookup_by_startup_wm_class_in(wm_class: &str, dirs: &[PathBuf]) -> Option<DiscoveredApp> {
     let desktops = current_desktops();
     let wm_lower = wm_class.trim().to_lowercase();
+    let wm_tail = wm_lower.rsplit('.').next().unwrap_or(&wm_lower);
     if wm_lower.is_empty() { return None; }
     for dir in dirs {
         if !dir.is_dir() { continue; }
@@ -274,7 +275,12 @@ pub fn lookup_by_startup_wm_class_in(wm_class: &str, dirs: &[PathBuf]) -> Option
             for line in content.lines() {
                 let line = line.trim();
                 if let Some(value) = line.strip_prefix("StartupWMClass=") {
-                    if value.trim().to_lowercase() == wm_lower {
+                    let startup = value.trim().to_lowercase();
+                    // XWayland may expose the fully-qualified WM_CLASS
+                    // (com.anthropic.Claude), while desktop files commonly
+                    // carry the instance tail (claude). Treat that tail as
+                    // the same identity before resolving Icon=.
+                    if startup == wm_lower || startup == wm_tail {
                         return parse_desktop_for(&path, &stem, &desktops);
                     }
                 }
@@ -783,6 +789,17 @@ mod tests {
             content.push_str(&format!("{k}={v}\n"));
         }
         std::fs::write(dir.join(format!("{stem}.desktop")), content).unwrap();
+    }
+
+    #[test]
+    fn bl9972_x11_wm_class_tail_resolves_claude_icon_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        write_desktop(dir.path(), "com.anthropic.Claude", &[
+            ("Name", "Claude Desktop"), ("Exec", "/bin/true"),
+            ("Icon", "claude-desktop"), ("StartupWMClass", "claude"),
+        ]);
+        let app = lookup_by_startup_wm_class_in("com.anthropic.Claude", &[dir.path().to_path_buf()]).expect("X11 class tail must resolve");
+        assert_eq!(app.icon, "claude-desktop");
     }
 
     #[test]

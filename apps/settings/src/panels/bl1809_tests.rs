@@ -63,6 +63,8 @@ fn keyboard_at(width: u32) -> (Vec<(i32, i32, u32, u32, String, bool, String)>, 
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(width + 300, 700);
     buf.clear(theme.bg);
+    // BL9899: the layout chips are the Input Sources sheet's rows; the state opens it for the draw.
+    s.set_keyboard_sheet(2);
     s.draw_active_panel(&mut buf, &theme, &mut font, 272, 16, width);
     (keyboard_chips_named(), keyboard::KEYBOARD_LAYOUT.with(|l| l.borrow().clone()))
 }
@@ -95,6 +97,8 @@ fn bl1810_pills_flow_within_card_at_two_widths_and_every_chip_has_a_spoken_name(
     let theme = Theme::dark();
     let mut buf = Renderer::new(1000, 700);
     buf.clear(theme.bg);
+    // BL9899: the chips are the Input Sources sheet, opened on the state.
+    s.set_keyboard_sheet(2);
     s.draw_active_panel(&mut buf, &theme, &mut FontCache::new(13.0), 272, 16, 700);
     let tree = crate::a11y_tree::tree(&s, &sankasi_toolkit::focus::FocusManager::new());
     let named: Vec<_> = tree.nodes.iter().filter(|n| n.key.starts_with("layout-chip-")).collect();
@@ -111,10 +115,10 @@ fn bl1811_mode_and_palette_are_distinct_names_and_search_lands_on_each() {
     let mut font = FontCache::new(13.0);
     let log = log_of(|| draw_appearance(&mut buf, &theme, &mut font, 272, 16, 596));
     let texts: Vec<&str> = log.iter().map(|(t, _, _)| t.as_str()).collect();
-    assert!(texts.contains(&"Appearance mode"), "the first group is the appearance mode: {texts:?}");
-    assert!(texts.contains(&"Palette"), "the row below names the palette");
-    assert!(!texts.iter().any(|t| t.eq_ignore_ascii_case("theme")), "nothing is still called just Theme: {texts:?}");
-    assert!(texts.iter().filter(|t| t.eq_ignore_ascii_case("appearance mode") || t.eq_ignore_ascii_case("palette")).count() == 2, "two distinct headings");
+    // BL9881: the group names are the macOS ones; "Palette" is gone.
+    assert!(texts.contains(&"APPEARANCE"), "the first group is the appearance group: {texts:?}");
+    assert!(texts.contains(&"LIQUID GLASS"), "the second group is the glass intensity: {texts:?}");
+    assert!(!texts.iter().any(|t| t.eq_ignore_ascii_case("palette")), "nothing is still called Palette: {texts:?}");
     let lands = |q: &str, option: &str| {
         let r = crate::state::SettingsState::search_panels(q);
         r.iter().any(|x| x.label == "Appearance" && x.option_match == Some(option_static(option)))
@@ -123,7 +127,8 @@ fn bl1811_mode_and_palette_are_distinct_names_and_search_lands_on_each() {
     fn option_static(o: &str) -> &'static str {
         crate::state::options_of(&Panel::Appearance).into_iter().find(|n| *n == o).expect("a declared section")
     }
-    assert!(lands("Palette", "Palette"), "searching Palette lands on the palette group");
-    assert!(lands("Mode", "Appearance mode"), "searching Mode lands on the mode group");
-    assert!(lands("Theme", "Palette"), "the old word still finds the palette");
+    assert!(lands("Mode", "Appearance"), "searching Mode lands on the appearance group");
+    assert!(lands("Liquid glass", "Liquid Glass"), "searching the glass word lands on that section");
+    assert!(lands("Windows", "Windows"), "the Windows section is searchable");
+    assert!(lands("Sidebar", "Windows"), "searching the sidebar word lands on the Windows section");
 }

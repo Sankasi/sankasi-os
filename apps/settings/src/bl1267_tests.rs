@@ -100,8 +100,7 @@ fn bl1267_network_status_crossfade_and_inline_reveal_measure_real_frames() {
                     ssid: "Office5G".into(),
                     signal_strength: 80,
                     secured: true,
-                    connected: false,
-                }],
+                    connected: false, key_mgmt: 0 }],
                 saved: vec!["HomeNetwork".into()],
                 ..Default::default()
             };

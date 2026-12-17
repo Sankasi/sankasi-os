@@ -4,6 +4,7 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::Cell;
+use sankasi_toolkit::titlebar_toolbar as titlebar_row;
 
 const FALLBACK: (u32, u32, u32) = (232, 200, 320);
 /// Height of the title row (the compositor's, or the unified title bar's) and of the toolbar under it.
@@ -75,7 +76,47 @@ pub fn set_buttons_inset(px: u32) {
 
 pub fn set_titlebar_buttons(buttons: sankasi_toolkit::titlebar::Buttons) {
     set_buttons_inset(buttons.inset);
-    BUTTONS_RIGHT.with(|side| side.set(buttons.side == sankasi_toolkit::titlebar::Side::Right));
+    let side = buttons.side;
+    BUTTONS_RIGHT.with(|side_| side_.set(side == sankasi_toolkit::titlebar::Side::Right));
+    BUTTONS_SIDE.with(|side_| side_.set(side));
+}
+
+/// BL9958 (owner/unified-titlebar-toolbar): the window's one title row: what the compositor said about the buttons
+/// (`sankasi_titlebar_v1`'s `buttons` event) and the window's width, which is all a row layout needs.
+pub fn title_buttons() -> (sankasi_toolkit::titlebar::Buttons, u32) {
+    (sankasi_toolkit::titlebar::Buttons {
+        side: BUTTONS_SIDE.with(|s| s.get()),
+        inset: buttons_inset(),
+        row_height: TITLE_H as u32,
+    }, WIN_W.with(|w| w.get()))
+}
+
+thread_local! {
+    /// BL9958: the side the compositor's buttons stand on (the same fact `toolbar_rect` draws around).
+    static BUTTONS_SIDE: Cell<sankasi_toolkit::titlebar::Side> = const { Cell::new(sankasi_toolkit::titlebar::Side::Left) };
+}
+
+/// BL9958: the row's content rectangle (x, y, w, h) in window coordinates: the traffic-light inset on the buttons' side,
+/// the app's own margin on the other, the whole row tall.
+pub fn title_content() -> (i32, i32, u32, u32) {
+    let (b, width) = title_buttons();
+    let (l, r) = sankasi_toolkit::titlebar::content_pads(b, titlebar_row::EDGE);
+    (l as i32, 0, width.saturating_sub(l + r), b.row_height)
+}
+
+/// BL9958: the controls registered in the last frame that sit wholly inside the title row's content, as (x, w) ranges.
+/// Draw and press agree on them: a press on one is a `RowHit::Item`, a press on any other part of the row moves the window.
+pub fn title_controls() -> Vec<(i32, i32)> {
+    let (cx, _, cw, _) = title_content();
+    let (l, r) = (cx, cx + cw as i32);
+    // The toolbar's drawn controls sit in the top `toolbar_h` px of the window (the row's band).
+    let top = toolbar_h();
+    crate::controls::all()
+        .iter()
+        // The drawn rect (visual) is the control's rectangle; the registered hit may be a larger target around it.
+        .filter(|h| h.visual.y >= 0.0 && h.visual.y + h.visual.h <= top as f32 && h.visual.x >= l as f32 && h.visual.x + h.visual.w <= r as f32)
+        .map(|h| (h.x, h.w))
+        .collect()
 }
 
 /// Navigation shares the title row when unified; keep the advertised button

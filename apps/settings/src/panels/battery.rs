@@ -139,6 +139,29 @@ pub fn hour_label_for(now_epoch_secs: u64, secs_ago: u64) -> String {
     ampm_label(h)
 }
 
+/// `text` wrapped at word boundaries into at most `inner` px-wide lines (the first line that still fits, the rest
+/// on their own lines; a word longer than the line stands alone rather than being cut mid-word).
+pub fn wrapped_lines(font: &FontCache, text: &str, inner: f32) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        let cand = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if !line.is_empty() && font.measure(&cand) > inner {
+            out.push(std::mem::take(&mut line));
+            line = word.to_string();
+        } else {
+            line = cand;
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 /// The local hour (0–23) at an epoch second, through the system zone exactly like the rest of the app.
 pub fn local_hour(epoch_secs: u64) -> u8 {
     let t = epoch_secs as i64;
@@ -163,6 +186,7 @@ pub fn draw(
     x: i32,
     y: i32,
     w: u32,
+    has_battery: bool,
 ) -> i32 {
     let bat = crate::power::get_battery_state();
     let cfg = crate::desktop_config::load();
@@ -211,48 +235,54 @@ pub fn draw(
     hits::add(x, ry, w, lpm_h, Act::BatteryLowPowerCycle);
     ry += lpm_h as i32 + 12;
 
-    // Card 2: Battery Health (secondary grade + information button) and Charging (information button).
+    // Card 2: Battery Health (secondary grade + information button) and Charging (information button). A machine
+    // with no battery gets no card at all (BL5302 loop #76, 26-settings-power: "Irrelevant battery geometry pushes
+    // useful controls down"): the Health row used to read "Battery Health — Not available" and the Charging row
+    // nothing at all on a desktop, a two-row card of stale text.
     let row_h = 36i32;
     let health_card_h = (row_h * 2) as u32;
-    draw_card(buf, theme, x, ry, w, health_card_h);
-    let health = crate::power::get_battery_health();
-    let grade = crate::power::health_grade(&health);
-    let r1_y = ry;
-    let r1_ty = row_text_y(font, r1_y, row_h as u32);
-    draw_text(buf, font, x + 12, r1_ty, "Battery Health", theme.fg);
-    let grade_w = font.measure(grade).ceil() as i32;
-    let info_w = 22i32;
-    let info_x = x + w as i32 - info_w - 12;
-    let info_cy = r1_y + row_h / 2;
-    draw_text(buf, font, info_x - grade_w - 8, r1_ty, grade, muted);
-    let info_hit_y = info_cy - 12;
-    draw_info_button(buf, theme, info_x, info_hit_y, info_w);
-    hits::add(
-        info_x,
-        info_hit_y,
-        info_w as u32,
-        24,
-        Act::BatteryHealthInfo,
-    );
-    // Divider between the two rows.
-    let divider_c = theme.token("divider").unwrap_or([41, 46, 54]);
-    buf.fill_rect(x + 12, ry + row_h, w.saturating_sub(24), 1, divider_c);
-    let r2_y = ry + row_h;
-    let r2_ty = row_text_y(font, r2_y, row_h as u32);
-    draw_text(buf, font, x + 12, r2_ty, "Charging", theme.fg);
-    let info_hit_y2 = r2_y + row_h / 2 - 12;
-    draw_info_button(buf, theme, info_x, info_hit_y2, info_w);
-    hits::add(
-        info_x,
-        info_hit_y2,
-        info_w as u32,
-        24,
-        Act::BatteryChargingInfo,
-    );
-    ry += row_h * 2 + 12;
+    if has_battery {
+        // Card 2 body.
+        draw_card(buf, theme, x, ry, w, health_card_h);
+        let health = crate::power::get_battery_health();
+        let grade = crate::power::health_grade(&health);
+        let r1_y = ry;
+        let r1_ty = row_text_y(font, r1_y, row_h as u32);
+        draw_text(buf, font, x + 12, r1_ty, "Battery Health", theme.fg);
+        let grade_w = font.measure(grade).ceil() as i32;
+        let info_w = 22i32;
+        let info_x = x + w as i32 - info_w - 12;
+        let info_cy = r1_y + row_h / 2;
+        draw_text(buf, font, info_x - grade_w - 8, r1_ty, grade, muted);
+        let info_hit_y = info_cy - 12;
+        draw_info_button(buf, theme, info_x, info_hit_y, info_w);
+        hits::add(
+            info_x,
+            info_hit_y,
+            info_w as u32,
+            24,
+            Act::BatteryHealthInfo,
+        );
+        // Divider between the two rows.
+        let divider_c = theme.token("divider").unwrap_or([41, 46, 54]);
+        buf.fill_rect(x + 12, ry + row_h, w.saturating_sub(24), 1, divider_c);
+        let r2_y = ry + row_h;
+        let r2_ty = row_text_y(font, r2_y, row_h as u32);
+        draw_text(buf, font, x + 12, r2_ty, "Charging", theme.fg);
+        let info_hit_y2 = r2_y + row_h / 2 - 12;
+        draw_info_button(buf, theme, info_x, info_hit_y2, info_w);
+        hits::add(
+            info_x,
+            info_hit_y2,
+            info_w as u32,
+            24,
+            Act::BatteryChargingInfo,
+        );
+        ry += row_h * 2 + 12;
+    }
 
     // The usage card.
-    ry = draw_usage_card(buf, theme, font, x, ry, w, &bat);
+    ry = draw_usage_card(buf, theme, font, x, ry, w, &bat, has_battery);
 
     // The Options… and help buttons at the foot of the page.
     let mut opt_font = FontCache::with_weight(13.0, 500);
@@ -343,6 +373,7 @@ fn draw_usage_card(
     ry: i32,
     w: u32,
     bat: &crate::power::BatteryState,
+    has_battery: bool,
 ) -> i32 {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
@@ -353,9 +384,29 @@ fn draw_usage_card(
 
     // Card height: segmented (30 + 12) + status block (2 lines + 12) + level heading (20 + 8) + level plot
     // (96 + strip 6 + 2 + labels 14) + screen heading (20 + 8) + screen plot (96 + labels 14 + date 16) + pad 12.
+    // A machine with no battery has no usage to show: the card is the one honest line that says so (BL5302 loop #76:
+    // "remove empty usage geometry" — the review's capture showed a ~400 px card of empty axes with a single line).
+    let line_h = font.line_height().ceil() as u32;
+    let no_battery_line = "This computer has no battery — usage is not recorded.";
+    if !has_battery {
+        let inner = w.saturating_sub(24) as f32;
+        let lines = wrapped_lines(font, no_battery_line, inner);
+        let n = lines.len() as u32;
+        let card_h = 12 + n * line_h + (n.saturating_sub(1)) * 2 + 12;
+        draw_card(buf, theme, x, ry, w, card_h);
+        let mut cy = ry + 12;
+        for (i, l) in lines.iter().enumerate() {
+            if i > 0 {
+                cy += 2;
+            }
+            draw_text(buf, font, x + 12, cy, l, muted);
+            cy += line_h as i32;
+        }
+        return ry + card_h as i32;
+    }
     let card_h: u32 = 30
         + 12
-        + 2 * (font.line_height().ceil() as u32 + 2)
+        + 2 * (line_h + 2)
         + 12
         + 28
         + 96
@@ -415,18 +466,6 @@ fn draw_usage_card(
             Act::BatteryUsageRange(1),
         );
         cy += seg_h + 12;
-    } else {
-        // A desktop records no battery usage: say so instead of drawing an empty page of graphs.
-        draw_text(
-            buf,
-            font,
-            cx,
-            cy + 6,
-            "This computer has no battery — usage is not recorded.",
-            muted,
-        );
-        cy += 2 * (font.line_height().ceil() as i32) + 12;
-        return ry + card_h as i32;
     }
 
     // The charging status and the secondary usage explanation.
@@ -800,7 +839,7 @@ mod tests {
         y: i32,
         w: u32,
     ) -> i32 {
-        draw(buf, theme, font, x, y, w)
+        draw(buf, theme, font, x, y, w, crate::panels::power_has_battery())
     }
 
     fn laptop() -> FakePowerManager {

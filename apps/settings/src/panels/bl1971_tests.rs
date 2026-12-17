@@ -4,7 +4,7 @@ use super::*;
 use crate::network::{NetworkStatus, Snapshot, WifiNetwork};
 
 fn nets() -> Vec<WifiNetwork> {
-    ["Home", "Office", "Cafe"].iter().enumerate().map(|(i, s)| WifiNetwork { ssid: s.to_string(), signal_strength: 80 - i as u8 * 10, secured: false, connected: false }).collect()
+    ["Home", "Office", "Cafe"].iter().enumerate().map(|(i, s)| WifiNetwork { ssid: s.to_string(), signal_strength: 80 - i as u8 * 10, secured: false, connected: false, key_mgmt: 0 }).collect()
 }
 
 fn snap(connecting: Option<&str>, failed: Option<(&str, &str)>, pending: bool) -> Snapshot {

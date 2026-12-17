@@ -87,6 +87,12 @@ pub const MAX_LIST_H: f32 = 272.0;
 /// BL9422 (astra52/launcher-search-viewport): 12 px bottom clearance below the
 /// last fully visible row so no partial row is painted at the viewport edge.
 pub const BOTTOM_CLEARANCE: f32 = 12.0;
+/// BL5618 (defect/51-typing-launcher loop #22): the height of the list slot when the query matched
+/// nothing. The empty state is a compact inset card of exactly this height anchored at GRID_Y, so the
+/// compact search popup (GRID_Y + list + PAD) ends `PAD` below the card: the card is no longer clipped
+/// by the panel bottom (the old 80 px slot cut the 108 px card's lower edge) and there is no leftover
+/// blank area under it.
+pub const EMPTY_CARD_H: f32 = 108.0;
 pub const ICON_PX: f32 = 22.0;
 /// BL2446: the space above a section heading that follows another section (the spacing scale's `space.4`, 16 px), so Applications
 /// and Settings read as two groups (BL1953 had 8 px).
@@ -850,35 +856,14 @@ pub fn build_rows_with_events(
     }
     // BL9050 (loop 72, 51-typing-launcher.png and 50-browse-failure.png: "No results" flush with the panel's edge and "no recovery
     // action"): a query that matched nothing says so as a section header at the results' inset, and offers the one useful next step as
-    // a selectable row: searching the App Store for it (Enter or a click opens the Store on that search).
+    // a selectable row: searching the App Store for it (Enter or a click opens the Store on that search). The rows are the ones
+    // `recovery_rows` builds, so a screen reader asserted on that builder reads the same next step (BL5618, loop #24).
     if !rows.iter().any(|r| r.item.is_some()) {
-        let shown = query.trim();
-        header(&mut rows, &format!("No results for \u{201C}{shown}\u{201D}"));
-        // BL5618 (defect/51-typing-launcher, loop #23: "Its primary action truncates while secondary copy occupies substantial width; the
-        // actual query should remain identifiable in the action. the fallback icon is a blank square"). Measured on the shipped search
-        // field (440 px: a 408 px row, 366 px of text after the glyph and its gap, 224 px for the label on the selected row):
-        //   - the label is the whole next step, the query in quotes at its end: "Search the App Store for \u{201C}…\u{201D}" (13 px body,
-        //     232 px for "typed-ok"); the row no longer carries a trailing second line ("Find an app to install") competing with it — the
-        //     row's caption slot is the description's, shared by every result — so the label owns the row's whole text width;
-        //   - the glyph is `store`, in the engine's icon table (an awning and a door): Action rows draw through the glyph table, and
-        //     `system-search-symbolic` is not in it, so the painter's fallback filled a flat square — the blank square the review saw.
-        let title = format!("Search the App Store for \u{201C}{shown}\u{201D}");
-        rows.push(Row {
-            kind: RowKind::Action,
-            title: title.clone(),
-            sub: String::new(),
-            icon: STORE_SEARCH_ICON.into(),
-            app_id: String::new(),
-            item: Some(item),
-            cmd: STORE_SEARCH_ACTION.into(),
-            id: "action:store-search".into(),
-            // the row's own match ranges (the query, verbatim) so the query's characters carry the semibold emphasis
-            matches: match_ranges_relaxed(&title, &q),
-            why: String::new(),
-        });
+        rows.extend(no_results(query, item));
     }
     // BL5108: one keyboard hint row under the results instead of a per-row "Enter…"
-    // hint that truncated; the Answer row keeps its own inline copy hint.
+    // hint that truncated; the Answer row keeps its own inline copy hint. (A query that matched nothing already carries its hint
+    // in `no_results`.)
     if rows.iter().any(|r| r.item.is_some()) {
         rows.push(Row {
             kind: RowKind::Hint,
@@ -894,6 +879,81 @@ pub fn build_rows_with_events(
         });
     }
     rows
+}
+
+/// BL5618 (defect/51-typing-launcher, P0) loop #24: the "No results for …" section header a query that matched nothing is answered with.
+/// BL9050 (loop 72: "No results" flush with the panel's edge) put it at the results' inset; BL5618 loop #23 shaped the next step under
+/// it (see [`store_recovery_row`]).
+pub fn no_results_header(query: &str) -> Row {
+    let shown = query.trim();
+    let title = format!("No results for \u{201C}{shown}\u{201D}");
+    Row {
+        kind: RowKind::Header,
+        title,
+        sub: String::new(),
+        icon: String::new(),
+        app_id: String::new(),
+        item: None,
+        cmd: String::new(),
+        id: format!("header:{shown}"),
+        matches: vec![],
+        why: String::new(),
+    }
+}
+
+/// BL5618 (defect/51-typing-launcher, P0) loop #24: the rows a query that matched nothing is answered with — the "No results for …"
+/// header and the App Store search under it, the row's own match ranges over the lower-cased query — and the keyboard hint row after
+/// them (BL5108). `build_rows` answers a query that matched nothing with exactly these rows; the accessibility test in
+/// `bl5618_loop24_tests` reads the next step's accessible name from them.
+pub fn no_results(query: &str, item: usize) -> Vec<Row> {
+    let q = query.trim().to_lowercase();
+    vec![
+        no_results_header(query),
+        store_recovery_row(query, item, &q),
+        Row {
+            kind: RowKind::Hint,
+            title: "\u{2191}\u{2193} select  \u{b7}  Enter opens  \u{b7}  Esc back".into(),
+            sub: String::new(),
+            icon: String::new(),
+            app_id: String::new(),
+            item: None,
+            cmd: String::new(),
+            id: "hint".into(),
+            matches: vec![],
+            why: String::new(),
+        },
+    ]
+}
+
+/// BL5618 (defect/51-typing-launcher, P0) loop #24: the one useful next step a query that matched nothing is offered — searching the
+/// App Store for it, the query in quotes at the end of the label — as a selectable row at item `item`. BL9050 added it; BL5618 loop
+/// #23 ("Its primary action truncates while secondary copy occupies substantial width; the actual query should remain identifiable in
+/// the action. the fallback icon is a blank square"), measured on the shipped search field (440 px: a 408 px row, 366 px of text after
+/// the glyph and its gap, 224 px for the label on the selected row):
+///   - the label is the whole next step, the query in quotes at its end: "Search the App Store for \u{201C}…\u{201D}" (13 px body,
+///     232 px for "typed-ok"); the row no longer carries a trailing second line ("Find an app to install") competing with it — the
+///     row's caption slot is the description's, shared by every result — so the label owns the row's whole text width;
+///   - the glyph is `store`, in the engine's icon table (an awning and a door): Action rows draw through the glyph table, and
+///     `system-search-symbolic` is not in it, so the painter's fallback filled a flat square — the blank square the review saw.
+///
+/// [`build_rows`] and the tests that assert on the next step (drawn pixels in `bl5618_loop23_tests`, the accessible name in
+/// `bl5618_loop24_tests`) read the same row from here.
+pub fn store_recovery_row(query: &str, item: usize, q_lower: &str) -> Row {
+    let shown = query.trim();
+    let title = format!("Search the App Store for \u{201C}{shown}\u{201D}");
+    Row {
+        kind: RowKind::Action,
+        title,
+        sub: String::new(),
+        icon: STORE_SEARCH_ICON.into(),
+        app_id: String::new(),
+        item: Some(item),
+        cmd: STORE_SEARCH_ACTION.into(),
+        id: "action:store-search".into(),
+        // the row's own match ranges (the query, verbatim) so the query's characters carry the semibold emphasis
+        matches: match_ranges_relaxed(&format!("Search the App Store for \u{201C}{shown}\u{201D}"), q_lower),
+        why: String::new(),
+    }
 }
 
 /// BL9050: the action row a query with no results offers (the bar runs `sankasi-store --search <query>`).

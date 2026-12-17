@@ -5,7 +5,12 @@
 //! not show through app content; glass remains only for the top bar, title
 //! bars and sidebar headers. Settings (BL9811) consumes these first; Terminal
 //! (pc1-u12) and the other core apps follow.
+//!
+//! BL9956 (owner/no-glass-menus-and-bodies): menus, popovers, cards, dialogs and
+//! bodies take their solid colours from the ONE central material API in
+//! `sankasi_ui::material`; the helpers below are the `Theme`-shaped face of it.
 
+use sankasi_ui::material::{self, Material, SurfaceKind};
 use sankasi_ui::theme::Theme;
 
 /// Dark-mode solid window content ("#1e1e1e").
@@ -47,6 +52,45 @@ pub fn body_fill(theme: &Theme) -> [u8; 3] {
     content(theme)
 }
 
+/// BL9956 (owner/no-glass-menus-and-bodies), folding in BL9949 (owner/menus-solid-theme-not-blue): the central material
+/// for a surface kind, from a `Theme`. Every menu, popover, card, dialog and body goes through here — one token set for
+/// the top bar's menus, the Files context menu, the compositor's window and desktop menus and the core apps.
+pub fn surface(kind: SurfaceKind, theme: &Theme) -> Material {
+    material::material(kind, theme.dark)
+}
+
+/// BL9949/BL9956: the solid body of every MENU surface — dark #2A2A2C, light #FFFFFF, drawn OPAQUE so the wallpaper never
+/// bleeds a hue into a menu (BL9956 removes the translucency the old BL9949 "96 %" left).
+pub fn menu(theme: &Theme) -> [u8; 3] {
+    Material::menu(theme.dark).body
+}
+
+/// BL9949/BL9956: the menu body's 1 px hairline colour (white in dark, black in light; the alpha is
+/// [`sankasi_ui::material::HAIRLINE_ALPHA`], 8 %).
+pub fn menu_border(theme: &Theme) -> [u8; 3] {
+    Material::menu(theme.dark).hairline.unwrap_or([0, 0, 0])
+}
+
+/// BL9949/BL9956: the menu body's corner radius, 10 px.
+pub fn menu_radius() -> f32 {
+    sankasi_ui::material::MENU_RADIUS
+}
+
+/// BL9949: the accent pill of the item a menu hovers or selects — the theme accent, solid.
+pub fn menu_hover_fill(theme: &Theme) -> [u8; 3] {
+    theme.accent
+}
+
+/// BL9949: the ink on a menu's accent pill: the theme's `accent_fg` when it is a plain black or white, white otherwise
+/// (the owner rule: white text on the accent).
+pub fn menu_hover_ink(theme: &Theme) -> [u8; 3] {
+    let fg = theme.accent_fg;
+    match fg {
+        [0, 0, 0] | [255, 255, 255] => fg,
+        _ => [255, 255, 255],
+    }
+}
+
 #[cfg(test)]
 mod bl9812_tests {
     use super::*;
@@ -83,17 +127,26 @@ mod bl9812_tests {
         assert!(cd >= 7.0, "dark theme fg on solid dark body must be >= 7:1, got {cd}");
         assert!(cl >= 7.0, "light theme fg on solid light body must be >= 7:1, got {cl}");
     }
+}
 
-    /// BL9812: the solid body is NOT the glass acrylic - it must differ from
-    /// what window_focus would hand back under a glass pass, i.e. the token
-    /// set is opaque regardless of any glass key.
+#[cfg(test)]
+mod bl9956_solid_tests {
+    use super::*;
+
+    /// BL9956/BL9949: the Theme-shaped menu face answers with the central API's values in both modes.
     #[test]
-    fn bl9812_solid_body_is_opaque_not_glass() {
+    fn bl9956_menu_face_matches_the_central_api() {
         let dark = Theme::dark();
-        crate::window_focus::set_glass_key(Some([0, 0, 0]));
-        let got = body_fill(&dark);
-        crate::window_focus::set_glass_key(None);
-        assert_eq!(got, DARK_CONTENT,
-            "BL9812: the solid body ignores the glass key - wallpaper never shows through content");
+        let light = Theme::light();
+        assert_eq!(menu(&dark), [0x2a, 0x2a, 0x2c], "dark menu body");
+        assert_eq!(menu(&light), [255, 255, 255], "light menu body (BL9956 card token)");
+        assert_eq!(menu_border(&dark), [255, 255, 255], "dark hairline is white");
+        assert_eq!(menu_border(&light), [0, 0, 0], "light hairline is black");
+        assert_eq!(menu_radius(), 10.0);
+        assert_eq!(surface(SurfaceKind::Menu, &dark).body, menu(&dark));
+        // The hovered item is the accent pill; its ink is white unless the accent fg is already plain.
+        assert_eq!(menu_hover_fill(&dark), dark.accent);
+        let ink = menu_hover_ink(&dark);
+        assert!(ink == [255, 255, 255] || ink == dark.accent_fg);
     }
 }

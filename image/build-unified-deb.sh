@@ -274,6 +274,7 @@ mkdir -p "$STG/usr/lib/systemd/system/multi-user.target.wants" "$STG/etc/Network
 install -m644 "$IMAGE_DIR/systemd/system/sankasi-offline-route.service" "$STG/usr/lib/systemd/system/"
 ln -sf ../sankasi-offline-route.service "$STG/usr/lib/systemd/system/multi-user.target.wants/sankasi-offline-route.service"
 install -m644 "$IMAGE_DIR/NetworkManager/20-sankasi-connectivity.conf" "$STG/etc/NetworkManager/conf.d/"
+install -m644 "$IMAGE_DIR/NetworkManager/10-sankasi-dns.conf" "$STG/etc/NetworkManager/conf.d/"
 
 
 cat > "$STG/etc/xdg/autostart/sankasi-update-checker.desktop" <<'AUTOSTART'

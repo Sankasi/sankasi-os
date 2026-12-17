@@ -3,9 +3,10 @@
 //! [`Tween`], which takes its duration and curve from the platform registry (`tabs.internal`, 125 ms, standard) and is
 //! instant under reduced motion. Focus uses the shared rounded inset ring (`focus::draw_focus_ring_rect`).
 //!
-//! Geometry: standard control height from space.row (28), radius 8-10; switch 40 x 22. Logical px scale with the buffer.
+//! Geometry: standard control height from space.row (28), radius 8-10; switch 38 x 22. Logical px scale with the buffer.
 
 use crate::focus::draw_focus_ring_themed;
+use tiny_skia::Pixmap;
 use crate::render::{rgb_to_u32, u32_to_rgb, Renderer};
 use crate::text::{body_text_color, draw_text_baseline, FontCache};
 use sankasi_ui::theme::Theme;
@@ -26,7 +27,8 @@ pub fn raised(theme: &Theme) -> [u8; 3] {
     }
 }
 
-pub const SWITCH_W: i32 = 40;
+/// BL9882: 38 (was 40): the macOS switch width of `controls.switch` in the tokens.
+pub const SWITCH_W: i32 = 38;
 pub const SWITCH_H: i32 = 22;
 /// Standard segmented/dropdown control row, generated from space.row (§6).
 pub const CONTROL_H: i32 = crate::spacing::ROW as i32;
@@ -64,12 +66,27 @@ pub mod spec {
         v.as_f64().map(|n| n as f32).unwrap_or(default)
     }
 
-    pub fn switch_width() -> f32 { num(&["switch", "width"], 40.0) }
+    pub fn switch_width() -> f32 { num(&["switch", "width"], 38.0) }
     pub fn switch_height() -> f32 { num(&["switch", "height"], 22.0) }
     pub fn switch_knob() -> f32 { num(&["switch", "knob"], 18.0) }
     pub fn switch_inset() -> f32 { num(&["switch", "inset"], 2.0) }
     pub fn slider_track() -> f32 { num(&["slider", "track"], 6.0) }
     pub fn slider_thumb() -> f32 { num(&["slider", "thumb"], 18.0) }
+    /// BL9882: the macOS slider (`controls.slider_mac`): a thin track, a bigger white knob, the tick marks of a stepped slider.
+    pub fn slider_mac_track() -> f32 { num(&["slider", "mac_track"], 6.0) }
+    pub fn slider_mac_thumb() -> f32 { num(&["slider", "mac_thumb"], 20.0) }
+    pub fn slider_mac_tick() -> f32 { num(&["slider", "mac_tick"], 2.0) }
+    pub fn slider_mac_tick_gap() -> f32 { num(&["slider", "mac_tick_gap"], 4.0) }
+    /// BL9882: the popup capsule (`controls.popup_capsule`): width, the margin from the control's right edge, the gutter before the value,
+    /// and the capsule's height bounds.
+    pub fn popup_capsule_w() -> i32 { num(&["popup_capsule", "width"], 18.0) as i32 }
+    pub fn popup_capsule_margin() -> i32 { num(&["popup_capsule", "margin"], 12.0) as i32 }
+    pub fn popup_capsule_gutter() -> i32 { num(&["popup_capsule", "gutter"], 8.0) as i32 }
+    pub fn popup_capsule_h(row_h: i32) -> i32 {
+        let lo = num(&["popup_capsule", "height_min"], 14.0) as i32;
+        let hi = num(&["popup_capsule", "height_max"], 20.0) as i32;
+        ((row_h / 2).clamp(lo, hi)).max(lo).min(hi)
+    }
     pub fn keycap_height() -> f32 { num(&["keycap", "height"], 20.0) }
     pub fn keycap_pad() -> f32 { num(&["keycap", "pad"], 6.0) }
     pub fn border() -> f32 { num(&["border"], 1.0) }
@@ -924,6 +941,37 @@ pub fn draw_glass_scrollbar(
     None
 }
 
+/// BL9849 (design-gap/scrollbar-focus-consistency, P1; owner rule 15 Dec: NO glass on window bodies):
+/// the overlay scrollbar thumb for a scroll area on the WINDOW BODY — a solid pill, never a vibrancy
+/// region. The ink is the theme's own: the body colour pulled halfway to the text colour, so the
+/// thumb reads on both Light and Dark and is plainly NOT a 1 px separator rule (it is a 4 px rounded
+/// pill that floats over the content, the same geometry as [`draw_glass_scrollbar`], so switching a
+/// pane to it changes no layout). Returns nothing: there is no glass to declare.
+pub fn draw_solid_scrollbar(
+    buf: &mut Renderer,
+    theme: &Theme,
+    track_x: i32,
+    track_y: i32,
+    track_h: u32,
+    thumb_h: u32,
+    thumb_y: i32,
+    edge_inset: i32,
+) {
+    let _ = (track_y, track_h);
+    let thumb_w: u32 = 4;
+    let tx = track_x - edge_inset - thumb_w as i32;
+    let ink = scrollbar_thumb_ink(theme);
+    aa_round_rect_a(buf, tx as f32, thumb_y as f32, thumb_w as f32, thumb_h as f32, 2.0, ink, 1.0);
+}
+
+/// BL9849: the solid scrollbar thumb ink for a theme — the panel/body colour pulled 50 % toward the
+/// text colour (the same recipe as the one separator ink, but the other half of the way, so a thumb
+/// and a divider rule can never be mistaken for one another).
+pub fn scrollbar_thumb_ink(theme: &Theme) -> [u8; 3] {
+    let base = theme.token("panel").unwrap_or(theme.panel);
+    crate::anim::mix(base, theme.fg, 0.5)
+}
+
 pub fn aa_circle(buf: &mut Renderer, cx: f32, cy: f32, r: f32, c: [u8; 3]) {
     aa_round_rect(buf, cx - r, cy - r, r * 2.0, r * 2.0, r, c);
 }
@@ -932,8 +980,8 @@ fn lerp(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     crate::anim::mix(a, b, t)
 }
 
-/// The switch (40 x 22) at (x, y); `t` is 0 (off) .. 1 (on), animated by the caller's [`Tween`]. Track and knob move with
-/// `t`: the track colour mixes muted -> accent, the 18 px white knob slides 18 px.
+/// The switch (the macOS 38 x 22, BL9882) at (x, y); `t` is 0 (off) .. 1 (on), animated by the caller's [`Tween`]. Track and knob
+/// move with `t`: the track colour mixes muted -> accent, the 18 px white knob slides 16 px.
 pub fn draw_switch(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, t: f32, focused: bool) {
     // BL4726 (design loop 7): the off track is NEUTRAL (the standard's grey, not the
     // blue-tinted muted tone design read as "strongly blue"), the on track is the
@@ -948,17 +996,22 @@ pub fn draw_switch(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, t: f32, fo
     if level > 0.0 {
         crate::hover::control_fill(buf, theme, x - 3, y - 3, SWITCH_W + 6, SWITCH_H + 6, (SWITCH_H as f32 + 6.0) / 2.0, level, false);
     }
-    aa_round_rect(buf, x as f32, y as f32, SWITCH_W as f32, SWITCH_H as f32, spec::radius("switch"), lerp(off, on, t));
-    let kx = x as f32 + 2.0 + 18.0 * t.clamp(0.0, 1.0) + 9.0;
-    aa_circle(buf, kx, y as f32 + SWITCH_H as f32 / 2.0, 9.0, lerp(knob_off, knob_on, t));
+    // BL9882: the geometry comes from the spec (38 x 22, knob 18, inset 2): the knob slides 16 px.
+    let (w, h, knob, inset) = (spec::switch_width(), spec::switch_height(), spec::switch_knob(), spec::switch_inset());
+    let travel = w - knob - 2.0 * inset;
+    aa_round_rect(buf, x as f32, y as f32, w, h, spec::radius("switch"), lerp(off, on, t));
+    let kx = x as f32 + inset + knob / 2.0 + travel * t.clamp(0.0, 1.0);
+    aa_circle(buf, kx, y as f32 + h / 2.0, knob / 2.0, lerp(knob_off, knob_on, t));
     if focused {
-        draw_focus_ring_themed(buf, x as f32, y as f32, SWITCH_W as f32, SWITCH_H as f32, SWITCH_H as f32 / 2.0, theme);
+        draw_focus_ring_themed(buf, x as f32, y as f32, w, h, h / 2.0, theme);
     }
 }
 
-/// Where the switch's knob centre is at `t` (for tests and hit testing of the knob).
+/// Where the switch's knob centre is at `t` (for tests and hit testing of the knob). BL9882: 16 px of travel (38 - 18 - 2 x 2).
 pub fn switch_knob_x(x: i32, t: f32) -> f32 {
-    x as f32 + 2.0 + 18.0 * t.clamp(0.0, 1.0) + 9.0
+    let (knob, inset) = (spec::switch_knob(), spec::switch_inset());
+    let travel = spec::switch_width() - knob - 2.0 * inset;
+    x as f32 + inset + knob / 2.0 + travel * t.clamp(0.0, 1.0)
 }
 
 /// The slider (track `w` x `spec::slider_track` at (x, y), thumb `spec::slider_thumb`): `value` 0..1. Returns the thumb centre x.
@@ -1042,7 +1095,8 @@ pub fn draw_switch_disabled(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, o
     }
     // BL4446 (design B5): the disabled track and knob, neutral, the knob where the value puts it
     aa_round_rect(buf, x as f32, y as f32, SWITCH_W as f32, SWITCH_H as f32, SWITCH_H as f32 / 2.0, crate::standard::switch_track(on, false, theme.dark));
-    aa_circle(buf, x as f32 + switch_knob_x(0, if on { 1.0 } else { 0.0 }), y as f32 + SWITCH_H as f32 / 2.0, 9.0, crate::standard::switch_knob(on, false, theme.dark));
+    let knob = spec::switch_knob();
+    aa_circle(buf, switch_knob_x(x, if on { 1.0 } else { 0.0 }), y as f32 + SWITCH_H as f32 / 2.0, knob / 2.0, crate::standard::switch_knob(on, false, theme.dark));
 }
 
 /// A slider that cannot be used.
@@ -1058,6 +1112,134 @@ pub fn slider_value_at(px: i32, x: i32, w: i32) -> f32 {
     ((px - x) as f32 / w.max(1) as f32).clamp(0.0, 1.0)
 }
 
+/// BL9882 (owner/settings-mac-controls): the macOS slider — a thin [`spec::slider_mac_track`] (6 px) track, the accent fill running
+/// from the track's start to the knob centre, and a white [`spec::slider_mac_thumb`] (20 px) knob with a soft shadow ring under it.
+/// `(x, y)` is the track's top-left and `track` its colour (the caller's surface tint); `value` is 0..1. Returns the knob centre x.
+pub fn draw_slider_mac(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, track: [u8; 3], value: f32) -> f32 {
+    draw_slider_mac_ticks(buf, theme, x, y, w, track, value, 0)
+}
+
+/// BL9882: [`draw_slider_mac`] with a tick row under it: `ticks >= 2` draws [`draw_slider_ticks`] under the track.
+pub fn draw_slider_mac_ticks(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, track: [u8; 3], value: f32, ticks: u32) -> f32 {
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let (th, thumb) = (spec::slider_mac_track(), spec::slider_mac_thumb());
+    let v = value.clamp(0.0, 1.0);
+    aa_round_rect(buf, x as f32, y as f32, w as f32, th, th / 2.0, track);
+    // the knob's centre stays the knob's radius from the track's end so the knob never leaves the track, and the shadow ring's
+    // outer edge (thumb / 2 + 1) still falls inside the track at both ends — the ring reads as a shadow, not a cut-out
+    let end = thumb / 2.0 + 1.0;
+    let cx = (x as f32 + w as f32 * v).clamp(x as f32 + end, (x + w) as f32 - end);
+    aa_round_rect(buf, x as f32, y as f32, (cx - x as f32).max(th), th, th / 2.0, accent);
+    let cy = y as f32 + th / 2.0;
+    // BL4410: hovering the slider rings its knob with the hover fill (the same treatment as `draw_slider`)
+    let reach = thumb as i32;
+    let level = crate::hover::level(buf, (x, cy as i32 - reach, w, reach * 2), theme.reduce_motion);
+    if level > 0.0 {
+        let hover = theme.token("hover").unwrap_or([37, 42, 50]);
+        crate::controls::aa_round_rect_a(buf, cx - thumb / 2.0 - 5.0, cy - thumb / 2.0 - 5.0, thumb + 10.0, thumb + 10.0, thumb / 2.0 + 5.0, lerp(hover, theme.fg, 0.25), spec::hover_wash() * level);
+    }
+    // the ticks first, so the knob passes over them (macOS: the knob covers the ticks it rests on)
+    if ticks >= 2 {
+        draw_slider_ticks(buf, theme, x, y, w, ticks);
+    }
+    // the soft shadow ring: the track pulled to black, concentric with the knob (macOS: a subtle drop shadow, never a hard outline)
+    aa_circle(buf, cx, cy + 0.5, thumb / 2.0 + 1.0, lerp(track, [0, 0, 0], 0.35));
+    // the white knob
+    aa_circle(buf, cx, cy, thumb / 2.0, [255, 255, 255]);
+    cx
+}
+
+/// BL9882: the tick marks under a stepped macOS slider: `n` ticks at equal fractions of the track (the first and the last sit under
+/// the track's ends), each `spec::slider_mac_tick` wide, `spec::slider_mac_tick_gap` below the track, in the secondary colour.
+/// The knob's reach is included so callers can reserve room: see [`slider_mac_reach`].
+pub fn draw_slider_ticks(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, n: u32) {
+    if n < 2 {
+        return;
+    }
+    let ink = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let (tick, gap) = (spec::slider_mac_tick(), spec::slider_mac_tick_gap());
+    let cy = y as f32 + spec::slider_mac_track() + gap + tick / 2.0;
+    for i in 0..n {
+        let t = i as f32 / (n - 1) as f32;
+        let cx = x as f32 + w as f32 * t;
+        aa_circle(buf, cx, cy, tick / 2.0, ink);
+    }
+}
+
+/// BL9882: how far below the track's top the macOS slider reaches: the room a caller reserves for the control. The knob's shadow
+/// ring ends `track + thumb / 2 + 1` below the track's top (14 px at the spec's 6/20); a stepped slider's tick row ends
+/// `track + tick_gap + tick` (12 px) below it, so the knob always rules and `ticks` does not change the reach.
+/// BL9882: how far below the track's top a macOS slider reaches: the knob's shadow ring ends `track + thumb / 2 + 1` below it
+/// (14 px at the spec's 6/20), and a stepped slider's tick row ends `track + tick_gap + tick` below it. Callers reserve this much.
+pub fn slider_mac_reach(_ticks: u32) -> i32 {
+    (spec::slider_mac_track() + spec::slider_mac_thumb() / 2.0 + 1.0).ceil() as i32
+}
+
+/// BL9882: how far below a slider's track top its tick row ends (0 when it has no ticks): the track, the gap and a tick.
+pub fn slider_mac_tick_reach(n: u32) -> i32 {
+    if n < 2 {
+        return 0;
+    }
+    (spec::slider_mac_track() + spec::slider_mac_tick_gap() + spec::slider_mac_tick()).ceil() as i32
+}
+
+/// BL9882: the popup button's chevron capsule (macOS): a small pill at `(x, y)`, `w` x `h`, with an up chevron in its upper half and a
+/// down chevron in its lower half — not a single down arrow. Used by [`draw_dropdown_sized`] and by the settings rows whose value opens
+/// a popup.
+pub fn draw_popup_capsule(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32) {
+    let face = capsule_face(theme);
+    let ink = capsule_ink(face, theme);
+    let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
+    aa_round_rect(buf, x, y, w, h, (h / 2.0).max(2.0), face);
+    capsule_chevrons(buf, face, ink, x, y, w, h);
+}
+
+/// BL9882: the popup capsule's face — the raised surface pulled 14% toward the text colour (the same face the chevron capsule it
+/// replaces used), so a popup button's capsule reads as a raised control of its row.
+pub fn capsule_face(theme: &Theme) -> [u8; 3] {
+    lerp(raised(theme), theme.fg, 0.14)
+}
+
+/// BL9882: the chevron ink of a capsule face: the text colour at 75% over the face when the face is darker than the text (dark
+/// theme) and at 35% when it is lighter (light theme) — the chevrons stand out from the face in both, as on macOS.
+pub fn capsule_ink(face: [u8; 3], theme: &Theme) -> [u8; 3] {
+    let lum = |c: [u8; 3]| 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32;
+    if lum(theme.fg) > lum(face) { lerp(face, theme.fg, 0.75) } else { lerp(face, theme.fg, 0.35) }
+}
+
+/// The capsule's chevrons (the `V` marks), drawn by `dot` at each point of the two strokes.
+fn capsule_chevrons_impl<F: FnMut(f32, f32, f32, [u8; 3])>(dot: &mut F, _face: [u8; 3], ink: [u8; 3], x: f32, y: f32, w: f32, h: f32) {
+    let cx = x + w / 2.0;
+    let arm = (w / 4.5).min(4.0);
+    let r = 0.8;
+    let mut chevron = |cy: f32, up: bool| {
+        let span = (h * 0.14).min(2.0);
+        let (y0, y1) = if up { (cy + span, cy - span) } else { (cy - span, cy + span) };
+        for i in 0..=8 {
+            let t = i as f32 / 8.0;
+            let yy = y0 + (y1 - y0) * t;
+            dot(cx - arm + arm * t, yy, r, ink);
+            dot(cx + arm - arm * t, yy, r, ink);
+        }
+    };
+    chevron(y + h * 0.30, true);
+    chevron(y + h * 0.70, false);
+}
+
+/// The same chevrons on the CPU `Renderer` (small circles).
+fn capsule_chevrons(buf: &mut Renderer, face: [u8; 3], ink: [u8; 3], x: f32, y: f32, w: f32, h: f32) {
+    capsule_chevrons_impl(&mut |cx, cy, r, c| aa_circle(buf, cx, cy, r, c), face, ink, x, y, w, h);
+}
+
+/// BL9882: the popup button's chevron capsule (macOS) as in [`draw_popup_capsule`], for a tiny-skia surface.
+pub fn draw_popup_capsule_skia(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, w: f32, h: f32) {
+    let face = capsule_face(theme);
+    crate::controls_skia::fill_round_rect(pm, scale, x, y, w, h, (h / 2.0).max(2.0), face, 1.0);
+    let ink = capsule_ink(face, theme);
+    capsule_chevrons_impl(&mut |cx, cy, r, c| crate::controls_skia::fill_circle(pm, scale, cx, cy, r, c, 1.0), face, ink, x, y, w, h);
+}
+
+
 /// Dropdown field (a closed select): rounded 8 px, 1 px border, value text left, chevron right; `open` tints it.
 /// A dropdown at the standard control height ([`CONTROL_H`]).
 pub fn draw_dropdown(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, value: &str, open: bool, focused: bool) {
@@ -1072,14 +1254,12 @@ pub fn draw_dropdown_sized(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let h = ctl_h as f32;
     let r = spec::radius("field");
+    // BL4410 (BL9882: the capsule no longer carries the hover on its own): the pointer over the field lifts its face toward the hover token.
+    let level = if open { 0.0 } else { crate::hover::level(buf, (x, y, w, ctl_h), theme.reduce_motion) };
     // BL9394: glass capsule fill using popover material tint.
     let tint_alpha = if theme.dark { 0.25_f32 } else { 0.30_f32 };
     let tint_rgb = if theme.dark { [20u8, 20, 28] } else { [235, 238, 244] };
-    let glass_fill = if open {
-        lerp(tint_rgb, accent, 0.15)
-    } else {
-        tint_rgb
-    };
+    let glass_fill = lerp(if open { lerp(tint_rgb, accent, 0.15) } else { tint_rgb }, theme.token("hover").unwrap_or([37, 42, 50]), level * 0.6);
     // BL9394: white rim achieved by drawing white base then glass fill 1 px inset.
     let rim_alpha = if theme.dark { 0.45_f32 } else { 0.50_f32 };
     let rim_base = [
@@ -1091,31 +1271,74 @@ pub fn draw_dropdown_sized(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h - 2.0, spec::inner(r, 1.0), glass_fill);
     let base = y + (ctl_h - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
     // BL3940 (design): the value keeps a gutter before the chevron (its left stroke is at w - 25): text that would run into it is cut with an ellipsis
-    let value = dropdown_value_fit(font, value, w);
-    // BL9394: text uses text_primary on glass capsule for ≥ 4.5:1 contrast.
-    let text_col = theme.token("text_primary").unwrap_or(theme.fg);
-    draw_text_baseline(buf, font, x + 12, base, &value, text_col);
-    // chevron: two AA strokes made of small circles along the diagonals
-    let (cx, cy) = ((x + w - 20) as f32, y as f32 + h / 2.0 - 1.0);
-    let muted = theme.token("muted").unwrap_or([146, 156, 168]);
-    for i in 0..=10 {
-        let d = i as f32 * 0.5;
-        aa_circle(buf, cx - 5.0 + d, cy - 2.0 + if open { 4.0 - d } else { d }, 0.9, muted);
-        aa_circle(buf, cx + 5.0 - d, cy - 2.0 + if open { 4.0 - d } else { d }, 0.9, muted);
-    }
+    draw_popup_value(buf, theme, font, x, y, w, ctl_h, value);
     if focused {
         draw_focus_ring_themed(buf, x as f32, y as f32, w as f32, h, r, theme);
     }
 }
 
-/// BL3940: where a dropdown's value text starts, where its chevron's left stroke is (from the right edge) and the gutter design asks between them.
-pub const DROPDOWN_TEXT_X: i32 = 12;
-pub const DROPDOWN_CHEVRON_LEFT: i32 = 25;
-pub const DROPDOWN_GUTTER: i32 = 8;
+/// BL3940: the gutter design asks between a dropdown's value and its chevron. BL9882: the value is right-aligned, so what BL3940
+/// measures is the gap between the value's right edge and the capsule; both come from the popup capsule of `controls.popup_capsule`
+/// (the macOS up/down chevron pill), so every popup button — the field above, the settings rows whose value opens a popup — shows its
+/// value the same way. BL9882: the old `DROPDOWN_TEXT_X` (left-aligned value x) is gone; the value column starts at the field's edge.
+/// The space the popup capsule takes from the right edge: its width, its margin and the gutter before the value.
+pub fn popup_right_reserve() -> i32 {
+    spec::popup_capsule_w() + spec::popup_capsule_margin() + spec::popup_capsule_gutter()
+}
+/// BL3940's chevron column and gutter, now the popup capsule's (BL9882).
+pub fn dropdown_chevron_left() -> i32 { popup_right_reserve() }
+pub fn dropdown_gutter() -> i32 { spec::popup_capsule_gutter() }
+
+/// BL9882 (owner/settings-mac-controls): the popup button's value and its capsule. The value is RIGHT-aligned in the secondary colour,
+/// `spec::popup_capsule_gutter` left of the capsule at `spec::popup_capsule_margin` from the right edge; the capsule (an up and a down
+/// chevron, not a down arrow) sits at the right. Long values are cut with an ellipsis (the capsule's column keeps the gutter).
+/// `(x, y)` is the field's top-left, `w` its width, `ctl_h` its height.
+pub fn draw_popup_value(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, ctl_h: i32, value: &str) {
+    let value = dropdown_value_fit(font, value, w);
+    let reserve = dropdown_chevron_left();
+    let base = y + (ctl_h - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
+    let ink = theme.token("text_secondary").unwrap_or(theme.mut_);
+    draw_popup_text(buf, font, x, w, &value, x + w - reserve, base, ink);
+    let capsule_w = spec::popup_capsule_w();
+    let ch = spec::popup_capsule_h(ctl_h);
+    draw_popup_capsule(buf, theme, x + w - spec::popup_capsule_margin() - capsule_w, y + (ctl_h - ch) / 2, capsule_w, ch);
+}
+
+/// BL9882: the popup button's value text alone (the disabled variants draw the field, then this in their own ink). Right-aligned to
+/// `right` (never left of the field's left edge), baseline `base`.
+/// BL9882: a popup button row's trailing control: the value right-aligned in `text_secondary` ending `spec::popup_capsule_margin` +
+/// capsule width from the row's right edge, and the up/down chevron capsule ( [`draw_popup_capsule`] ) in the last
+/// `spec::popup_capsule_margin` px. `x` is the row's left, `y` its top, `w` its width, `h` its height. The value is cut with an
+/// ellipsis so it never runs into the capsule. Returns nothing; the caller registers the hit row.
+pub fn draw_popup_row(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, value: &str, dim: bool) {
+    let reserve = dropdown_chevron_left();
+    let ink = if dim {
+        let tp = theme.token("text_primary").unwrap_or(theme.fg);
+        crate::anim::mix(theme.token("input").unwrap_or(theme.bg), tp, 0.4)
+    } else {
+        theme.token("text_secondary").unwrap_or(theme.mut_)
+    };
+    let base = y + (h - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
+    draw_popup_text(buf, font, x, w, value, x + w - reserve, base, ink);
+    let cw = spec::popup_capsule_w();
+    let ch = spec::popup_capsule_h(h);
+    let (cx, cy) = (x + w - spec::popup_capsule_margin() - cw, y + (h - ch) / 2);
+    if dim {
+        buf.paint_disabled((cx - 1, cy - 1, cw + 2, ch + 2), |buf| draw_popup_capsule(buf, theme, cx, cy, cw, ch));
+    } else {
+        draw_popup_capsule(buf, theme, cx, cy, cw, ch);
+    }
+}
+
+pub fn draw_popup_text(buf: &mut Renderer, font: &mut FontCache, x: i32, w: i32, value: &str, right: i32, base: i32, ink: [u8; 3]) {
+    let value = dropdown_value_fit(font, value, w);
+    let text_x = (right - font.measure(&value).round() as i32).max(x);
+    draw_text_baseline(buf, font, text_x, base, &value, ink);
+}
 
 /// BL3940: the value as the dropdown of width `w` shows it: whole when it leaves the gutter before the chevron, else cut with an ellipsis.
 pub fn dropdown_value_fit(font: &mut FontCache, value: &str, w: i32) -> String {
-    let max_w = (w - DROPDOWN_TEXT_X - DROPDOWN_CHEVRON_LEFT - DROPDOWN_GUTTER).max(0) as f32;
+    let max_w = (w - dropdown_chevron_left()).max(0) as f32;
     if font.measure(value) <= max_w {
         return value.to_string();
     }
@@ -1332,14 +1555,15 @@ mod tests {
         assert_eq!(rgb(&b, 31, 31), [255, 255, 255], "off: knob on the left");
         let (mut b2, _) = fresh();
         draw_switch(&mut b2, &t, 20, 20, 1.0, false);
-        assert_eq!(rgb(&b2, 49, 31), [255, 255, 255], "on: knob on the right");
+        // BL9882: the 38 x 22 switch's knob centre runs 20+11=31 (off) to 31+16=47 (on)
+        assert_eq!(rgb(&b2, 47, 31), [255, 255, 255], "on: knob on the right");
         assert_ne!(rgb(&b2, 24, 31), off_track, "track colour changes");
         assert_eq!(rgb(&b2, 24, 31), t.token("accent").unwrap());
         // halfway the knob is between
         let (mut b3, _) = fresh();
         draw_switch(&mut b3, &t, 20, 20, 0.5, false);
-        assert_eq!(rgb(&b3, 40, 31), [255, 255, 255]);
-        assert_eq!(switch_knob_x(20, 0.5), 40.0);
+        assert_eq!(rgb(&b3, 39, 31), [255, 255, 255]);
+        assert_eq!(switch_knob_x(20, 0.5), 39.0);
     }
 
     #[test]
@@ -1347,8 +1571,8 @@ mod tests {
         let (mut b, t) = fresh();
         draw_switch(&mut b, &t, 20, 20, 1.0, false);
         let panel = t.token("panel").unwrap_or(t.panel);
-        assert_eq!(rgb(&b, 20, 20), panel, "corner of the 40x22 box is not painted");
-        assert_ne!(rgb(&b, 40, 31), panel);
+        assert_eq!(rgb(&b, 20, 20), panel, "corner of the 38x22 box is not painted");
+        assert_ne!(rgb(&b, SWITCH_W + 20 - 1, 31), panel, "the track reaches its right edge");
     }
 
     #[test]
@@ -1360,9 +1584,9 @@ mod tests {
         t.x.insert("focus_ring".into(), [200, 225, 255]);
         draw_switch(&mut b, &t, 20, 20, 0.0, true);
         let ring = t.token("focus_ring").unwrap();
-        // Ring stroke at inset 2 px from the switch edge (y=22, 23).
-        assert_eq!(rgb(&b, 40, 22), ring);
-        assert_eq!(rgb(&b, 40, 23), ring);
+        // Ring stroke at inset 2 px from the switch edge (y=22, 23), sampled inside the 38 px track (BL9882).
+        assert_eq!(rgb(&b, 20 + SWITCH_W / 2, 22), ring);
+        assert_eq!(rgb(&b, 20 + SWITCH_W / 2, 23), ring);
         // Past the 2 px band the interior is clear.
         assert_ne!(rgb(&b, 40, 24), ring);
         let (mut plain, _) = fresh();
@@ -1554,7 +1778,9 @@ mod tests {
         let mut f = FontCache::new(13.0);
         draw_dropdown(&mut b, &t, &mut f, 20, 20, 200, "1920 x 1080", false, false);
         let closed: Vec<u32> = b.pixels().to_vec();
-        assert!((20..220).any(|x| rgb(&b, x, 38) == t.fg || rgb(&b, x, 36) == t.fg || rgb(&b, x, 34) == t.fg || rgb(&b, x, 32) == t.fg), "value text");
+        // BL9882: the popup button's value is right-aligned in text_secondary (not text_primary at the left edge)
+        let val = t.token("text_secondary").unwrap_or(t.mut_);
+        assert!((20..220).any(|x| rgb(&b, x, 38) == val || rgb(&b, x, 36) == val || rgb(&b, x, 34) == val || rgb(&b, x, 32) == val), "value text");
         let (mut b2, _) = fresh();
         draw_dropdown(&mut b2, &t, &mut f, 20, 20, 200, "1920 x 1080", true, false);
         assert_ne!(closed, b2.pixels().to_vec(), "open state looks different");
@@ -1739,8 +1965,8 @@ mod tests {
         let mut b = Renderer::new_scaled(300, 120, 2);
         b.clear(t.token("panel").unwrap_or(t.panel));
         draw_switch(&mut b, &t, 20, 20, 1.0, false);
-        // knob centre at logical (49, 31) is physical (98, 62)
-        assert_eq!(u32_to_rgb(b.pixels()[(62 * b.size_px().0 + 98) as usize]), [255, 255, 255]);
+        // BL9882: knob centre at logical (47, 31) is physical (94, 62)
+        assert_eq!(u32_to_rgb(b.pixels()[(62 * b.size_px().0 + 94) as usize]), [255, 255, 255]);
     }
 
     #[test]
@@ -1752,7 +1978,9 @@ mod tests {
         assert_eq!(spec::radius("no-such-role"), 10.0, "unknown falls back to md");
         assert_eq!(spec::inner(10.0, 2.0), 8.0, "concentric");
         assert_eq!(spec::inner(3.0, 2.0), 2.0, "never below 2");
-        assert_eq!((spec::switch_width(), spec::switch_height(), spec::switch_knob()), (40.0, 22.0, 18.0));
+        // BL9882: 38 x 22, knob 18
+        assert_eq!((spec::switch_width(), spec::switch_height(), spec::switch_knob()), (38.0, 22.0, 18.0));
+        assert_eq!((spec::slider_mac_track(), spec::slider_mac_thumb()), (6.0, 20.0));
         assert_eq!(spec::slider_track(), 20.0);
         assert_eq!(spec::control_height("default"), 32.0);
         assert_eq!(spec::control_height("large"), 40.0);
@@ -1998,12 +2226,12 @@ mod tests {
         assert_eq!(spec::inner(spec::radius("card"), 4.0), spec::radius("selection"), "inner(card, 4) is the selection radius");
     }
 
-    /// BL680: Settings switches render as 40×22 px pills per spec §Controls.
+    /// BL680/BL9882: Settings switches render as 38×22 px pills (BL9882: the macOS width) per spec §Controls.
     /// The switch track must be exactly SWITCH_W × SWITCH_H and use the
     /// "switch" radius role for its rounded ends.
     #[test]
-    fn bl680_switch_is_40x22_pill_with_correct_radius() {
-        assert_eq!(SWITCH_W, 40, "BL680: switch width must be 40 px");
+    fn bl680_switch_is_38x22_pill_with_correct_radius() {
+        assert_eq!(SWITCH_W, 38, "BL9882: switch width must be 38 px");
         assert_eq!(SWITCH_H, 22, "BL680: switch height must be 22 px");
         // The switch radius role is "pill" (clamped to half the short side at draw time).
         let r = spec::radius("switch");
@@ -2015,10 +2243,10 @@ mod tests {
         );
     }
 
-    /// BL680: draw_switch renders non-background pixels within the 40×22 bounds
+    /// BL680/BL9882: draw_switch renders non-background pixels within the 38×22 bounds
     /// and the knob sits inside the track at the correct position.
     #[test]
-    fn bl680_switch_renders_within_40x22_bounds() {
+    fn bl680_switch_renders_within_38x22_bounds() {
         let t = Theme::dark();
         let (mut b, _) = fresh();
         // Capture the actual buffer background (fresh() fills with zeros, not theme.bg).
@@ -2028,9 +2256,9 @@ mod tests {
         // Pixels inside the track must differ from background.
         let centre = rgb(&b, 30, 21);
         assert_ne!(centre, bg, "BL680: switch centre must not be background");
-        // Pixels outside the 40×22 box must remain background.
+        // Pixels outside the 38×22 box must remain background.
         assert_eq!(rgb(&b, 9, 21), bg, "BL680: pixel left of switch must be background");
-        assert_eq!(rgb(&b, 51, 21), bg, "BL680: pixel right of switch must be background");
+        assert_eq!(rgb(&b, 59, 21), bg, "BL9882: pixel right of the 38 px switch must be background");
         assert_eq!(rgb(&b, 30, 9), bg, "BL680: pixel above switch must be background");
         assert_eq!(rgb(&b, 30, 33), bg, "BL680: pixel below switch must be background");
     }
@@ -2829,6 +3057,10 @@ mod bl1346_hover_fill_tests {
 #[path = "bl1353_tests.rs"]
 mod bl1353_tests;
 
+#[cfg(test)]
+#[path = "bl9882_tests.rs"]
+mod bl9882_tests;
+
 
 // ---------------------------------------------------------------------------
 // BL3143: Circular progress arc for self-timer countdown
@@ -2879,18 +3111,35 @@ mod bl3940_tests {
 
     #[test]
     fn bl3940_a_dropdown_value_keeps_8_px_before_the_chevron() {
+        // BL9882: the value is right-aligned in text_secondary and ends the capsule's margin from the field's right edge, so the
+        // gap between the value's last ink column and the capsule's first ink column is at least `dropdown_gutter`.
         let mut font = FontCache::new(13.0);
-        let value = "1920\u{d7}1080 @ 60 Hz";
+        let theme = Theme::dark();
+        let ink = theme.token("text_secondary").unwrap_or(theme.mut_);
         for w in [120, 140, 160, 184] {
-            let shown = dropdown_value_fit(&mut font, value, w);
-            let text_right = DROPDOWN_TEXT_X as f32 + font.measure(&shown);
-            let chevron_left = (w - DROPDOWN_CHEVRON_LEFT) as f32;
-            assert!(chevron_left - text_right >= DROPDOWN_GUTTER as f32, "w {w}: text ends at {text_right}, chevron starts at {chevron_left} ({shown})");
+            let (x, y, h) = (10i32, 10i32, CONTROL_H);
+            let bg = theme.bg;
+            let mut buf = Renderer::new((x + w + 10) as u32, (y + h + 10) as u32);
+            buf.clear(bg);
+            draw_popup_value(&mut buf, &theme, &mut font, x, y, w, h, "1920\u{d7}1080 @ 60 Hz");
+            let inked = |lx: i32, ly: i32| {
+                let c = crate::render::u32_to_rgb(buf.pixels()[(ly as usize * buf.size_px().0 as usize + lx as usize) as usize]);
+                c.iter().copied().zip(ink).all(|(a, b)| (a as i32 - b as i32).abs() <= 6)
+            };
+            let capsule_left = x + w - spec::popup_capsule_margin() - spec::popup_capsule_w();
+            // the capsule's ink is its chevrons (its face may sit close to the value's ink), so the column is scanned for any pixel
+            let differs = |lx: i32| (y..y + h).any(|ly| {
+                let c = crate::render::u32_to_rgb(buf.pixels()[(ly as usize * buf.size_px().0 as usize + lx as usize) as usize]);
+                c != bg
+            });
+            let value_last = (x..capsule_left).rev().find(|&lx| (y..y + h).any(|ly| inked(lx, ly)));
+            let capsule_first = (capsule_left..x + w).find(|&lx| differs(lx));
+            let (value_last, capsule_first) = match (value_last, capsule_first) {
+                (Some(a), Some(b)) => (a, b),
+                _ => panic!("w {w}: the value or the capsule has no ink (value_last {value_last:?}, capsule_first {capsule_first:?})"),
+            };
+            assert!(capsule_first - value_last >= dropdown_gutter(), "w {w}: value ends at {value_last}, capsule starts at {capsule_first}");
         }
-        // a 184 px field is wide enough for the whole resolution text
-        assert_eq!(dropdown_value_fit(&mut font, value, 184), value);
-        // a short value is untouched whatever the width
-        assert_eq!(dropdown_value_fit(&mut font, "60 Hz", 120), "60 Hz");
     }
 }
 

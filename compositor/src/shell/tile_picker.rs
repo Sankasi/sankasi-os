@@ -101,10 +101,17 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         if p >= 0.999 {
             shadow_rr_for(pixels, w, h, panel, 14.0 * sf, tint, state.windows_dark, sf);
         }
-        frost_rr(pixels, w, h, panel, 14.0 * sf, state.active_theme.colours.glass_blur_radius.max(1) * s as u32, p);
     }
-    fill_rr(pixels, w, h, panel, 14.0 * sf, surface, al(if reduced { 255.0 } else { 205.0 }));
-    stroke_rr(pixels, w, h, panel, 14.0 * sf, sf, outline, al(200.0));
+    // BL9956 (owner/no-glass-menus-and-bodies): the pickers are solid central material panels — no frost of what is under them,
+    // and the material's 1 px 8 % hairline in place of the outline stroke.
+    {
+        let mat = sankasi_ui::material::material(super::glass::panel_material("picker"), state.windows_dark);
+        debug_assert!(!mat.is_glass(), "BL9956: a picker is a solid material");
+        fill_rr(pixels, w, h, panel, 14.0 * sf, mat.body, al(255.0));
+        if let Some(hair) = mat.hairline {
+            stroke_rr(pixels, w, h, panel, 13.5_f32.max(0.0) * sf, sf, hair, al(mat.hairline_alpha));
+        }
+    }
     let hover = crate::windows::picker_hover(state);
     for (i, cell) in pk.cells.iter().enumerate() {
         let cr = sc(cell.cell);

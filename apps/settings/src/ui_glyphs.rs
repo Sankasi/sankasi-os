@@ -19,6 +19,8 @@ pub enum Glyph {
     Fingerprint,
     /// BL4063: crisp vector Wi-Fi offline glyph replacing the soft raster illustration.
     WifiOffline,
+    /// BL9883: the Wi-Fi pane's master-card glyph (the same 2 px stroke line set as wifi-offline).
+    Wifi,
 }
 
 pub const LINK_SVG: &str = include_str!("../../../design/icons/settings-ui/link.svg");
@@ -28,7 +30,8 @@ const ALERT_SVG: &str = include_str!("../../../design/icons/settings-ui/alert.sv
 const UNDO_SVG: &str = include_str!("../../../design/icons/settings-ui/undo.svg");
 const SEARCH_SLASH_SVG: &str = include_str!("../../../design/icons/settings-ui/search-slash.svg");
 const FINGERPRINT_SVG: &str = include_str!("../../../design/icons/settings-ui/fingerprint.svg");
-/// BL4063: crisp vector Wi-Fi offline glyph (2 px stroke, matches other Settings icons).
+/// BL9883: the Wi-Fi glyph of the pane's master card (wifi-offline without its slash).
+pub const WIFI_SVG: &str = include_str!("../../../design/icons/settings-ui/wifi.svg");
 pub const WIFI_OFFLINE_SVG: &str = include_str!("../../../design/icons/settings-ui/wifi-offline.svg");
 
 fn svg_of(g: Glyph) -> &'static str {
@@ -41,6 +44,7 @@ fn svg_of(g: Glyph) -> &'static str {
         Glyph::SearchSlash => SEARCH_SLASH_SVG,
         Glyph::Fingerprint => FINGERPRINT_SVG,
         Glyph::WifiOffline => WIFI_OFFLINE_SVG,
+        Glyph::Wifi => WIFI_SVG,
     }
 }
 

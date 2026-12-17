@@ -234,6 +234,8 @@ pub struct CcData {
     pub artist: String,
     /// BL5055: the MPRIS album-art file (from mpris:artUrl, a file:// URL), resolved to a local path.
     pub art: Option<std::path::PathBuf>,
+    /// BL5604: night light is running on this machine (a timer from its config) even without a backlight, so its tile is shown.
+    pub cc_night_active: bool,
 }
 
 impl CcData {
@@ -248,6 +250,26 @@ impl CcData {
                 format!("{}% · {status}{time}", pct.min(100))
             }
         }
+    }
+
+    /// BL5604: the tiles the grid holds: Focus and Displays, then the square tiles the machine shows. A square tile the
+    /// machine cannot switch (Night Light without a backlight) has no tile; with a single square tile left the grid is laid
+    /// out in its compact shape (one CELL-tall module per full-width row under the connectivity module,
+    /// GridMode::Compact), so no cell stands empty.
+    pub fn tile_set(&self) -> Vec<Tile> {
+        // the square tiles of the grid: Night Light and Dark Mode (Displays is a wide row, always shown)
+        let squares: Vec<Tile> = TILES.iter().copied()
+            .filter(|t| matches!(t, Tile::NightLight | Tile::DarkMode) && self.shows_tile(*t))
+            .collect();
+        let mut set = vec![Tile::Dnd];
+        // the lone square tile keeps Displays with it; the full grid keeps every tile
+        let extra: Vec<Tile> = if squares.len() == 1 { squares.into_iter().chain([Tile::Display]).collect() } else { square_tiles(&TILES) }; set.extend(extra);
+        set
+    }
+
+    /// BL5604: whether a tile belongs to the grid at all: a Night Light the machine cannot switch has no tile.
+    pub fn shows_tile(&self, t: Tile) -> bool {
+        !matches!(t, Tile::NightLight) || self.brightness.is_some() || self.cc_night_active
     }
 
     pub fn tile_state(&self, t: Tile) -> TileState {
@@ -332,6 +354,35 @@ pub struct CcLayout {
     /// BL9815: the account and power row at the foot (avatar and name, Lock, Log Out, Shut Down)
     pub session: Row2,
     pub height: f32,
+    /// BL5604: how the tile grid is laid out — the full grid, or the compact one when the tile set is small.
+    pub grid: GridMode,
+}
+
+/// BL5604 (defect/04-bar-controlcenter): the tile grid's shape. The full grid is the 4-column BL9936 grid with the 2 x 2
+/// connectivity module; the compact one is used when the grid holds a single square tile: Focus, the square tile, Displays and the output module
+/// stand one CELL tall each, one full-width module per row under the connectivity module, so no cell is left empty and no
+/// disc stands at the panel's edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GridMode {
+    #[default]
+    Full,
+    Compact,
+}
+
+/// BL5604: the square tiles of the full grid, in `TILES` order — Night Light, Dark Mode, Displays.
+pub fn square_tiles(src: &[Tile]) -> Vec<Tile> {
+    src.iter().copied()
+        .filter(|t| matches!(t, Tile::NightLight | Tile::DarkMode | Tile::Display))
+        .collect()
+}
+
+/// BL5604: the compact grid's tiles, in `TILES` order: Focus, the square tiles `src` shows, and the output module.
+pub fn compact_tiles(src: &[Tile]) -> Vec<Tile> {
+    let mut v = src.iter().copied()
+        .filter(|t| matches!(t, Tile::Dnd | Tile::NightLight | Tile::DarkMode))
+        .collect::<Vec<_>>();
+    v.push(Tile::Display);
+    v
 }
 
 /// BL9815 (design review 14 Dec 6:46 PM: no way to lock, log out or shut down once the account button went): the Control Centre's
@@ -384,33 +435,77 @@ pub fn layout_with(media: bool, detail_rows: usize) -> CcLayout {
     layout_hw(media, detail_rows, true)
 }
 
-/// BL4804, BL9936: the layout with the machine's hardware known: no battery, no Battery module.
+/// BL4804, BL9936: the layout with the machine's hardware known: no battery, no Battery module, the full tile grid.
 pub fn layout_hw(media: bool, detail_rows: usize, has_battery: bool) -> CcLayout {
-    // BL9936: the modules stand on the 4-column grid. Top left the 2 x 2 connectivity module (Wi-Fi, Bluetooth, Airplane Mode,
-    // a row each), beside it the wide Focus module over the two square tiles (Night Light, Dark Mode); under them Displays and
-    // the output device, half the panel each. `tiles` keeps the `TILES` order, so every action and keyboard index is the same.
-    let (half, pitch) = (TILE_W, CELL + GAP);
-    let right = PAD + half + GAP;
-    let connectivity = Row2 { x: PAD, y: PAD, w: half, h: 2.0 * CELL + GAP };
-    let row_h = (connectivity.h - 2.0 * GROUP_PAD) / 3.0;
-    let row = |i: usize| Row2 { x: PAD, y: PAD + GROUP_PAD + i as f32 * row_h, w: half, h: row_h };
-    let row3 = PAD + 2.0 * pitch;
-    let tiles: Vec<Row2> = TILES.iter().map(|t| match t {
-        Tile::Wifi => row(0),
-        Tile::Bluetooth => row(1),
-        Tile::Airplane => row(2),
-        Tile::Dnd => Row2 { x: right, y: PAD, w: half, h: CELL },
-        Tile::NightLight => Row2 { x: right, y: PAD + pitch, w: CELL, h: CELL },
-        Tile::DarkMode => Row2 { x: right + pitch, y: PAD + pitch, w: CELL, h: CELL },
-        Tile::Display => Row2 { x: PAD, y: row3, w: half, h: CELL },
-    }).collect();
-    let output = Row2 { x: right, y: row3, w: half, h: CELL };
-    let mut y = row3 + pitch;
+    layout_hw_tiles(media, detail_rows, has_battery, &TILES)
+}
+
+/// BL5604: the layout for `set`, the tiles the machine's grid holds (`CcData::tile_set`). With a single square tile the grid
+/// is compact (GridMode::Compact, one CELL-tall full-width module per row); otherwise every tile stands on the full BL9936 grid.
+pub fn layout_hw_tiles(media: bool, detail_rows: usize, has_battery: bool, set: &[Tile]) -> CcLayout {
+    // compact when the grid holds no square tile or a lone one: the grid would leave empty cells beside the full four
+    let squares: Vec<Tile> = set.iter().copied().filter(|t| matches!(t, Tile::NightLight | Tile::DarkMode)).collect();
+    let compact = !set.contains(&Tile::Display) || squares.len() < 2;
+    let owned: Vec<Tile> = if compact { compact_tiles(set) } else { set.to_vec() };
+    let set: &[Tile] = &owned;
+    let grid = TILES.iter().map(|t| match t {
+        Tile::Wifi => row_rect(0),
+        Tile::Bluetooth => row_rect(1),
+        Tile::Airplane => row_rect(2),
+        Tile::Dnd => Row2 { x: right_end(), y: PAD, w: TILE_W, h: CELL },
+        Tile::NightLight => Row2 { x: right_end(), y: PAD + cc_pitch(), w: CELL, h: CELL },
+        Tile::DarkMode => Row2 { x: right_end() + cc_pitch(), y: PAD + cc_pitch(), w: CELL, h: CELL },
+        Tile::Display => Row2 { x: PAD, y: PAD + 2.0 * cc_pitch(), w: TILE_W, h: CELL },
+    }).collect::<Vec<_>>();
+    let (tiles, output, mut y) = if compact {
+        // BL5604: every tile of the compact grid stands one CELL tall as a full-width module, a row each under the
+        // connectivity module. The rects stay indexed by `TILES`, so the painter's indices, the presses and the keyboard
+        // focus are the same in both grids; a tile the set leaves out keeps a cell's placeholder at the grid's top.
+        let top = connectivity().y + connectivity().h + GAP;
+        let held: Vec<usize> = TILES.iter().enumerate().filter(|(_, t)| set.contains(t)).map(|(i, _)| i).collect();
+        let row = |slot: usize| Row2 { x: PAD, y: top + slot as f32 * (CELL + GAP), w: WIDTH - PAD * 2.0, h: CELL };
+        let tiles: Vec<Row2> = TILES.iter().enumerate()
+            .map(|(i, t)| held.iter().position(|&j| j == i).map_or(Row2 { x: PAD, y: top, w: CELL, h: CELL }, |slot| row(slot)))
+            .collect();
+        let out = row(held.len());
+        // the sections below start a gutter under the output module's row
+        let y = (held.len() as f32 + 1.0) * (CELL + GAP) + top;
+        (tiles, out, y)
+    } else {
+        (grid, Row2 { x: right_end(), y: PAD + 2.0 * cc_pitch(), w: TILE_W, h: CELL }, PAD + 3.0 * cc_pitch())
+    };
+    layout_from(media, detail_rows, has_battery, tiles, output, &mut y, compact)
+}
+
+/// The grid's column pitch (a cell and a gutter), BL9936.
+fn cc_pitch() -> f32 {
+    CELL + GAP
+}
+
+/// The left end of the grid's right half (BL9936: the 2 x 2 connectivity module's column, one gutter over).
+fn right_end() -> f32 {
+    PAD + TILE_W + GAP
+}
+
+/// The 2 x 2 connectivity module (BL9936).
+fn connectivity() -> Row2 {
+    Row2 { x: PAD, y: PAD, w: TILE_W, h: 2.0 * CELL + GAP }
+}
+
+/// One row of the connectivity module.
+fn row_rect(i: usize) -> Row2 {
+    let g = connectivity();
+    let h = (g.h - 2.0 * GROUP_PAD) / 3.0;
+    Row2 { x: g.x, y: g.y + GROUP_PAD + i as f32 * h, w: g.w, h }
+}
+
+/// The modules under the tile grid: the expanded tile's detail, brightness, volume, battery, media, the session row.
+fn layout_from(media: bool, detail_rows: usize, has_battery: bool, tiles: Vec<Row2>, output: Row2, y: &mut f32, compact: bool) -> CcLayout {
     let full = WIDTH - PAD * 2.0;
     // BL9525-cc-voids: detail section also uses V_GAP for uniform spacing.
     let detail = if detail_rows > 0 {
-        let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
-        y += r.h + V_GAP;
+        let r = Row2 { x: PAD, y: *y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
+        *y += r.h + V_GAP;
         Some(r)
     } else {
         None
@@ -419,35 +514,32 @@ pub fn layout_hw(media: bool, detail_rows: usize, has_battery: bool) -> CcLayout
     // (10 px) instead of GAP (12 px) between brightness/volume/output/battery/
     // media sections to eliminate "large voids disrupting grouping" per loop
     // 93 review. Tiles already use V_GAP; sections now match for uniform rhythm.
-    let brightness = Row2 { x: PAD, y, w: full, h: GROUP_H };
-    y += GROUP_H + V_GAP;
-    // BL9276 (astra46/control-center-volume-overlap): when no output device,
-    // the volume section needs extra height for the empty-state card containing
-    // heading, speaker icon, "No output device" message and "Sound settings"
-    // action pill without overlap. Normal slider state keeps GROUP_H.
+    let brightness = Row2 { x: PAD, y: *y, w: full, h: GROUP_H };
+    *y += GROUP_H + V_GAP;
     // BL9312 (astra47/controlcenter-volume-state): an unavailable volume group is a
     // single slider row (GROUP_H), not the tall 80 px empty card: a "No output device"
     // capsule plus a "Sound settings…" link fit one row.
     let volume_h = GROUP_H;
-    let volume = Row2 { x: PAD, y, w: full, h: volume_h };
-    y += volume_h + V_GAP;
+    let volume = Row2 { x: PAD, y: *y, w: full, h: volume_h };
+    *y += volume_h + V_GAP;
     // BL9936: a machine without a battery has no Battery module (it was a row saying there is none)
     let battery = has_battery.then(|| {
-        let r = Row2 { x: PAD, y, w: full, h: BATTERY_H };
-        y += r.h + V_GAP;
+        let r = Row2 { x: PAD, y: *y, w: full, h: BATTERY_H };
+        *y += r.h + V_GAP;
         r
     });
     let media_r = if media {
-        let r = Row2 { x: PAD, y, w: full, h: MEDIA_H };
-        y += MEDIA_H + V_GAP;
+        let r = Row2 { x: PAD, y: *y, w: full, h: MEDIA_H };
+        *y += MEDIA_H + V_GAP;
         Some(r)
     } else {
         None
     };
     // BL9525-cc-voids: height uses V_GAP to match section spacing above.
-    let session = Row2 { x: PAD, y, w: full, h: STATUS_ROW_H };
-    y += STATUS_ROW_H + V_GAP;
-    CcLayout { tiles, connectivity, detail, brightness, volume, output, battery, media: media_r, session, height: (y - V_GAP + PAD).ceil() }
+    let session = Row2 { x: PAD, y: *y, w: full, h: STATUS_ROW_H };
+    *y += STATUS_ROW_H + V_GAP;
+    CcLayout { tiles, connectivity: connectivity(), detail, brightness, volume, output, battery, media: media_r, session,
+        height: (*y - V_GAP + PAD).ceil(), grid: if compact { GridMode::Compact } else { GridMode::Full }, }
 }
 
 /// BL5572: the tallest Control Centre panel an output of `out_h` logical px can show: the screen minus the
@@ -501,6 +593,27 @@ pub fn detail_row(d: &Row2, i: usize) -> Row2 {
 /// BL9338: icon column capped to 24 px width (x offset 44.0 = 14 px pad + 24 px icon + 6 px gap).
 pub fn slider_track(group: &Row2) -> (f32, f32, f32) {
     (group.x + 44.0, group.w - 44.0 - 14.0, group.y + 36.0)
+}
+
+/// BL5604 (loop #66, 2026-12-16-0033: "Output text truncates"): the output device name as the module shows it,
+/// without the profile suffixes the audio stack appends ("Built-in Audio Analog Stereo" -> "Built-in Audio"), so
+/// the module's line fits without an ellipsis.
+pub fn device_line(name: &str) -> String {
+    let mut out = name.trim().to_string();
+    for suffix in [
+        " Analog Stereo",
+        " Digital Stereo",
+        " HiFi Audio",
+        " Pro Audio",
+        " High Definition Audio Controller",
+        " Audio Controller",
+        " Controller",
+    ] {
+        if out.ends_with(suffix) {
+            out.truncate(out.len() - suffix.len());
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Media buttons inside the strip: previous, play/pause, next.
@@ -2318,10 +2431,8 @@ mod bl5250_tests {
     }
 
     /// BL5250 VERIFY FAIL fix: behavioral rendering test verifying the CC
-    /// panel uses the control_centre material (not popover) via the shipped
-    /// draw_popup_chrome_for path. The panel tint colour and alpha must
-    /// match the control_centre token values, proving liquid glass material
-    /// is applied during invocation — not a generic popover fallback.
+    /// panel body via the shipped draw_popup_chrome_for path is the central
+    /// API's solid Card material (BL9956) — opaque, not a generic fallback.
     #[test]
     fn bl5250_panel_uses_control_centre_material_via_shipped_chrome_path() {
         use tiny_skia::Pixmap;
@@ -2333,18 +2444,15 @@ mod bl5250_tests {
         let ph = 600u32;
         let mut pm = Pixmap::new(pw, ph).expect("pixmap");
         crate::draw::draw_popup_chrome_for(&mut pm, &theme, RADIUS, 1.0, "control_centre");
-        // Sample the panel interior (away from edges/rim). BL5604 VERIFY FAIL
-        // loop #49 (2026-12-15-0147, supersedes the BL9812 interior assertion):
-        // the Control Centre is a top-bar POPOVER and stays Liquid Glass — the
-        // interior is the control_centre material's translucent tint over the
-        // backdrop, not the solid Appearance token. BL9812's solid body belongs
-        // to app windows (Files, Settings, Store), not the popover chrome.
+        // Sample the panel interior (away from edges/rim). BL9956 (owner/no-glass-menus-and-bodies, 15 Dec:
+        // "let's remove glass-styled menus and body") supersedes BL5604 loop #49's translucent tint and BL9936's
+        // dense glass, both of which read as the wallpaper smeared through: the panel body is the central API's
+        // solid Card material — opaque, the Appearance token's body colour.
         let interior_px = pm.pixel(pw / 2, ph / 2).expect("interior pixel");
-        // BL9936 (owner, 15 Dec: "the glass body shows the wallpaper smeared through"): the body is dense glass: still not
-        // the solid token (loop #49), but nothing behind it can be made out.
-        let want = (crate::draw::CC_PANEL_ALPHA_DARK * 255.0).round() as i32;
-        assert!((interior_px.alpha() as i32 - want).abs() <= 1 && (180..250).contains(&want),
-            "BL9936: the CC body in Dark is dense glass, got alpha {}", interior_px.alpha());
+        let mat = sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Card, true);
+        assert_eq!(interior_px.alpha(), 255, "BL9956: the CC body is opaque solid material");
+        assert_eq!((interior_px.red(), interior_px.green(), interior_px.blue()), (mat.body[0], mat.body[1], mat.body[2]),
+            "BL9956: the CC body in Dark is the solid Card material");
         // Verify RADIUS matches BL5579 Liquid Glass capsule panel spec (16 px).
         assert_eq!(RADIUS, 16.0,
             "BL5250: CC panel RADIUS must be 16 px per BL5579 Liquid Glass capsule panels");
@@ -2583,7 +2691,8 @@ mod bl5452_tests {
         // 3. Circle tiles with Airplane cross-fade: render Airplane at on_level=0.7
         // (mid-crossfade) and DarkMode at on_level=0.0 (off state).
         let circle_y_start = pad + (row_h + GAP) * 3.0 + GAP;
-        let circle_w = (WIDTH - pad * 2.0 - GAP) / 2.0;
+        // BL5604: the square cell a circle tile stands in, as the grid's cells are
+        let circle_w = cc::CELL;
         let r_airplane = Row2 { x: pad, y: circle_y_start, w: circle_w, h: cc::CIRCLE_H };
         let r_darkmode = Row2 { x: pad + circle_w + GAP, y: circle_y_start, w: circle_w, h: cc::CIRCLE_H };
 
@@ -2691,12 +2800,12 @@ mod bl5169_tests {
     #[test]
     fn bl5169_cc_layout_uses_gap_between_all_regions() {
         let src = include_str!("control_center.rs");
-        // layout_with delegates to layout_hw (BL4804), which holds the vertical advances
-        let fn_start = src.find("pub fn layout_hw(").expect("layout_hw must exist");
-        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        // layout_with delegates to layout_hw (BL4804) to layout_hw_tiles (BL5604, the tile set), which holds the vertical
+        // advances; the compact grid (its compact branch) adds its own GAP advances on top.
+        let fn_start = src.find("pub fn layout_hw_tiles(").expect("layout_hw_tiles must exist");
+        let fn_end = src[fn_start..].find("\n/// The grid's column pitch").map(|i| fn_start + i).unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
-        // Every advance in the layout adds the gutter (GAP, V_GAP, or the grid's pitch, which holds it).
-        let gap_adds = body.matches("+ GAP").count() + body.matches("+ V_GAP").count() + body.matches("pitch").count();
+        let gap_adds = body.matches("+ GAP").count() + body.matches("+ V_GAP").count() + body.matches("cc_pitch").count();
         assert!(gap_adds >= 6,
             "BL5169: layout_with must use GAP between ≥6 region pairs, found {}", gap_adds);
     }

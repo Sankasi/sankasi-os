@@ -62,6 +62,7 @@ impl TitleRow {
 use crate::tabs::{self, TabManager, TabState};
 use sankasi_toolkit::anim::{mix, HoverAnim};
 use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
 /// The y of a tab's top: the 28 px tab is centred in the 36 px row.
@@ -246,6 +247,26 @@ pub fn tab_icon(tab: &crate::tabs::Tab) -> (&'static str, &'static str) {
 /// the drop indicator and the bottom divider. `hover` is the eased hover level per tab.
 pub fn draw_bar(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: Option<&HoverAnim>, now: std::time::Instant, fill: [u8; 3]) {
     draw_bar_in(buf, theme, tabs, hover, now, tabs::strip_inset(), fill);
+}
+
+/// BL9984: macOS-style single-session title row: folder artwork followed by
+/// the live cwd, shell and grid dimensions. The app name remains owned by the
+/// desktop top bar.
+pub fn draw_single_session_bar(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, fill: [u8; 3]) {
+    let Some(tab) = tabs.active() else { return; };
+    buf.fill_rect(0, 0, buf.size().0, tabs::ROW_H, fill);
+    let icon_size = 16u32;
+    ICONS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.set_scale(buf.scale());
+        if let Some(icon) = cache.get("folder", icon_size, theme.token("text_primary").unwrap_or(theme.fg)) {
+            sankasi_toolkit::icons::blit_icon(buf, &icon, 12, 6);
+        }
+    });
+    let mut font = FontCache::with_weight(13.0, 500);
+    let title = tab.macos_title();
+    let baseline = sankasi_toolkit::text::baseline_for_row(&font, 0, tabs::ROW_H);
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut font, 36, baseline, &title, theme.token("text_primary").unwrap_or(theme.fg));
 }
 
 /// [draw_bar] for a row whose first tab starts `inset` px in.

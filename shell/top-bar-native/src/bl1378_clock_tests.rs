@@ -3,8 +3,7 @@ use super::*;
 
 #[test]
 fn bl1378_real_clock_pixels_are_thirteen_medium_tabular_and_primary_ink() {
-    // BL9365: clock digits now use SEMIBOLD; load Inter-SemiBold for reference comparison.
-    let bytes = include_bytes!("../../../crates/sankasi-toolkit/fonts/Inter-SemiBold.ttf");
+    let bytes = include_bytes!("../../../crates/sankasi-toolkit/fonts/Inter-Medium.ttf");
     let face = rustybuzz::Face::from_slice(bytes, 0).unwrap();
     let out = std::env::temp_dir().join(format!("sankasi-bl1378-clock-{}", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
@@ -30,8 +29,7 @@ fn bl1378_real_clock_pixels_are_thirteen_medium_tabular_and_primary_ink() {
                     "clock must preserve body metrics"
                 );
                 let mut oracle = TextRenderer::new(13.0);
-                // BL9365: clock digits now use SEMIBOLD; template must match.
-                let template = oracle.shape_line_weight("0", cosmic_text::Weight::SEMIBOLD);
+                let template = oracle.shape_line_weight("0", cosmic_text::Weight::MEDIUM);
                 let template = template.layout_runs().next().unwrap().glyphs[0].clone();
                 let mut input = rustybuzz::UnicodeBuffer::new();
                 input.push_str(label);
@@ -48,7 +46,8 @@ fn bl1378_real_clock_pixels_are_thirteen_medium_tabular_and_primary_ink() {
                     .map(|p| p.x_advance as f32 * unit)
                     .sum::<f32>();
                 let ox = ((320.0 - width) / 2.0 * scale).round() as i32;
-                let oy = ((28.0 - 13.0) / 2.0 * scale + 13.0 * 0.8 * scale).round() as i32;
+                // BL9952: the digits' middle (Inter's are 0.727 em tall) on the bar's
+                let oy = ((14.0 + 13.0 * 0.727 / 2.0) * scale).round() as i32;
                 let mut expected = Pixmap::new(actual.width(), actual.height()).unwrap();
                 let mut x = 0.0;
                 for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {

@@ -77,3 +77,9 @@ _NET_WM_PID the app wrote, which for a sandboxed app is a number in its own PID
 namespace and may be another process here.
 
 Regression: compositor/tests/bl9940_force_quit.rs.
+
+## X11 input focus (BL9954)
+
+`X11Surface::take_input_focus` gives a window the X server's input focus the way its ICCCM input model asks for. Smithay does this only in
+`KeyboardTarget for X11Surface`; the compositor's seat focuses `wl_surface`s, so nothing did, and a window that came forward without a click
+looked focused while the keys went to the X11 window clicked last.

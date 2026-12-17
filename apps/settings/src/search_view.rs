@@ -599,8 +599,9 @@ mod bl9491_tests {
         // search index picks up as a searchable control name. Verify it exists in
         // the shipped keyboard panel source.
         let kb_src = include_str!("panels/keyboard.rs");
-        assert!(kb_src.contains("\"Key Repeat\""),
-            "BL9491: Keyboard pane must render 'Key Repeat' section for search indexing");
+        // BL9899: the section is the Keyboard Shortcuts sheet's own "Repeat Keys" card.
+        assert!(kb_src.contains("\"Repeat Keys\""),
+            "BL9491: Keyboard pane must render 'Repeat Keys' for search indexing");
         // The popover draw function must exist and be wired into the render path
         let view_src = include_str!("search_view.rs");
         assert!(view_src.contains("fn draw_search_results_popover"),

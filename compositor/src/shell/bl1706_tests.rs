@@ -7,7 +7,7 @@ const LANDSCAPE: (u32, u32) = (1600, 900);
 const PORTRAIT: (u32, u32) = (600, 1000);
 const PREVIEW: [u8; 3] = [200, 30, 190]; // a colour nothing else in the switcher uses
 
-fn state_with(windows: &[(u64, (u32, u32), &str, &str)]) -> CompositorState {
+pub(super) fn state_with(windows: &[(u64, (u32, u32), &str, &str)]) -> CompositorState {
     let mut s = CompositorState::new(crate::state::OutputConfig {
         name: "T".into(),
         physical_size: (1920, 1080),

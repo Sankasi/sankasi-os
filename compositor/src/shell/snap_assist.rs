@@ -181,11 +181,15 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
     let al = |v: f32| (v * p).round().clamp(0.0, 255.0) as u8;
     let sc = |r: Rect| Rect { x: r.x * s as i32 - origin.0, y: r.y * s as i32 - origin.1, width: r.width * s, height: r.height * s };
     let slot = sc(Rect { x: z.x + 8, y: z.y + 8, width: z.width.saturating_sub(16), height: z.height.saturating_sub(16) });
-    if backdrop && !state.display_modes.reduced_transparency {
-        // the zone is frosted glass over the desktop, as the GPU frame draws it
-        super::switcher::frost_rr(pixels, w, h, slot, 14.0 * sf, c.glass_blur_radius.max(1) * s, p);
+    // BL9956 (owner/no-glass-menus-and-bodies): the offered slot is a solid central material card — no frost of the desktop
+    // under it — with the material's 1 px 8 % hairline; the accent wash and the accent rim stay.
+    {
+        let mat = sankasi_ui::material::material(super::glass::panel_material("snap-assist"), state.active_theme.variant == "dark");
+        fill_rr(pixels, w, h, slot, 14.0 * sf, mat.body, al(255.0));
+        if let Some(hair) = mat.hairline {
+            stroke_rr(pixels, w, h, slot, 13.5 * sf, sf, hair, al(mat.hairline_alpha));
+        }
     }
-    fill_rr(pixels, w, h, slot, 14.0 * sf, surface, al(190.0));
     fill_rr(pixels, w, h, slot, 14.0 * sf, accent, al(34.0));
     stroke_rr(pixels, w, h, slot, 14.0 * sf, 2.0 * sf, accent, al(220.0));
     let font = inter_font();

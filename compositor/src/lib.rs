@@ -189,6 +189,9 @@ pub mod toolbar_mgmt;
 pub mod vibrancy_mgmt;
 // BL4413: org_kde_kwin_blur protocol for third-party app glass body.
 pub mod blur_behind_mgmt;
+// BL9871: where a Wayland window's own menus are on the bus.
+pub mod appmenu_mgmt;
+pub mod appmenu_env;
 pub mod composition_mgmt;
 pub mod titlebar_mgmt;
 pub mod theme_gen;
@@ -233,6 +236,8 @@ pub mod xdg_activation;
 pub mod xdg_shell;
 pub mod shortcuts;
 pub mod xwayland;
+pub mod x11_fullscreen;
+pub mod fullscreen_bar;
 
 pub mod workspace_thumbnails;
 
@@ -262,6 +267,9 @@ mod bl1629_tests;
 mod bl1633_tests;
 #[cfg(test)]
 mod bl2468_tests;
+/// BL9890: the menu bar auto-hide choice of Settings > Appearance.
+#[cfg(test)]
+mod bl9890_tests;
 #[cfg(test)]
 mod cpu_budget_tests;
 #[cfg(test)]

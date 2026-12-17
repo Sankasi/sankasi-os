@@ -1,0 +1,28 @@
+# Search vocabulary for the trackpad pane (BL9900): the macOS-style Trackpad page's own destination, beside the
+# combined mouse-touchpad row. Terms the pane answers to, declared rather than derived from its title.
+
+terms = ["trackpad", "point & click", "point and click", "tracking speed", "click", "force click", "haptic", "look up", "data detectors", "secondary click", "tap to click", "scroll & zoom", "more gestures", "set up bluetooth trackpad"]
+
+[[section]]
+name = "Tracking speed"
+terms = ["speed", "sensitivity", "slow", "fast"]
+
+[[section]]
+name = "Click"
+terms = ["light", "medium", "firm", "click pressure"]
+
+[[section]]
+name = "Force Click and haptic feedback"
+terms = ["quick look", "force touch", "haptic feedback"]
+
+[[section]]
+name = "Look up & data detectors"
+terms = ["look up", "data detectors"]
+
+[[section]]
+name = "Secondary click"
+terms = ["right click", "two fingers", "three fingers"]
+
+[[section]]
+name = "Tap to click"
+terms = ["tap", "tap with one finger"]

@@ -75,7 +75,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { action_id: "clipboard_history", chord: "Super+V", action: "Clipboard history", category: ShortcutCategory::Apps },
     Shortcut { action_id: "screenshot", chord: "Print", action: "Take screenshot", category: ShortcutCategory::Apps },
     Shortcut { action_id: "", chord: "Super+Calc", action: "Open Calculator", category: ShortcutCategory::Apps },
-    Shortcut { action_id: "launcher", chord: "Super+Space", action: "Switch keyboard layout (top bar key)", category: ShortcutCategory::Apps },
+    Shortcut { action_id: "launcher", chord: "Super+Space", action: "Open Spotlight", category: ShortcutCategory::Apps },
     // BL4005: Windows-compatible system monitor binding (WI-8).
     Shortcut { action_id: "system-monitor", chord: "Ctrl+Shift+Escape", action: "Launch System Monitor", category: ShortcutCategory::Apps },
 

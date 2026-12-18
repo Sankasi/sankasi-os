@@ -55,7 +55,7 @@ fn bl1213_guest_button_is_painted_focusable_and_clickable_headlessly() {
                         && x + w as i32 <= size.0 as i32
                         && y + h as i32 <= size.1 as i32
                 );
-                assert!(y >= ui.layout.sign_in_button.1 + ui.layout.sign_in_button.3 as i32);
+                assert!(x >= ui.layout.avatar_cx + ui.layout.avatar_r as i32, "beside the user's avatar");
                 let idle = render(&ui, &state, &theme, size, scale);
                 // Reference the §5 headline font and layout; require the full
                 // Guest Session glyph mask, not merely a non-empty rectangle.
@@ -79,11 +79,11 @@ fn bl1213_guest_button_is_painted_focusable_and_clickable_headlessly() {
                 // the panel colour to verify the label is rendered.
                 let panel = theme.panel;
                 let mut glyphs = 0;
-                for py in ((y + 6) as f32 * scale).round() as usize
+                for py in ((y + 4) as f32 * scale).round() as usize
                     ..((y + h as i32 - 4) as f32 * scale).round() as usize
                 {
-                    for px in ((x + 40) as f32 * scale).round() as usize
-                        ..((x + w as i32 - 40) as f32 * scale).round() as usize
+                    for px in ((x + 4) as f32 * scale).round() as usize
+                        ..((x + w as i32 - 4) as f32 * scale).round() as usize
                     {
                         let at = py * stride + px;
                         let actual = sankasi_toolkit::render::unpack(idle.pixels()[at]);
@@ -109,14 +109,10 @@ fn bl1213_guest_button_is_painted_focusable_and_clickable_headlessly() {
                 assert_eq!(ui.handle_key(28, sankasi_toolkit::window::Modifiers { ctrl: false, shift: false, alt: false, logo: false }, &mut state), Action::GuestSession);
                 assert_eq!(ui.handle_key(57, sankasi_toolkit::window::Modifiers { ctrl: false, shift: false, alt: false, logo: false }, &mut state), Action::GuestSession);
                 let focused = render(&ui, &state, &theme, size, scale);
-                let at = (((y + 1) as f32 * scale).round() as usize) * stride
+                let at = (((y - 3) as f32 * scale).round() as usize) * stride
                     + ((x + w as i32 / 2) as f32 * scale).round() as usize;
-                let focus = theme.token("focus_ring").unwrap_or(theme.accent);
-                assert_eq!(
-                    sankasi_toolkit::render::unpack(focused.pixels()[at]),
-                    focus,
-                    "guest focus ring must be visible"
-                );
+                let ring = sankasi_toolkit::render::unpack(focused.pixels()[at]);
+                assert!(ring.iter().all(|c| *c > 200), "guest focus ring must be visible: {ring:?}");
                 ui.handle_key(15, sankasi_toolkit::window::Modifiers { ctrl: false, shift: false, alt: false, logo: false }, &mut state);
                 assert!(ui.accepts_text());
                 assert!(

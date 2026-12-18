@@ -88,6 +88,16 @@ else
   echo "tour: could not disable the idle lock in $LOCK_CFG: lock-screen captures are possible" >&2
   tour_fail=1
 fi
+# BL9997: preflight. A motion run killed before its `end` left
+# wallpaper_per_output {"HDMI-A-1": "bl4968-motion-…"} in desktop.json (the test machine:
+# every capture from 10 Dec showed the generated checkerboard instead of the
+# real wallpaper). Fail the run before any capture while the desktop still
+# carries one; the motion helper's own restore guard and the EXIT trap below
+# are the backstops that keep it from happening again.
+if ! python3 -I "$HERE/tour-motion.py" check-clean >/dev/null; then
+  echo "tour: FAILED: desktop.json wallpaper_per_output still points at a generated motion wallpaper (bl*-motion-*); restore it first (tour-motion.py end) — every capture would show the generated checkerboard" >&2
+  exit 2
+fi
 # BL2051: the previous tour is kept as ~/tour-prev (TOUR_PREV in tests) so the pack can list what did not change
 T="${TOUR_HOME}/tour"; PREV=${TOUR_PREV:-${T}-prev}
 if [ -d "$T" ]; then rm -rf "$PREV"; mv "$T" "$PREV"; fi
@@ -113,6 +123,12 @@ _TOUR_KEYD_PID=""
 _TOUR_CLICKD_PID=""
 _tour_daemon_cleanup() {
   restore_lock_cfg
+  # BL9997: a motion run killed mid-capture (this script's EXIT trap is the last
+  # line of defence) leaves its generated wallpaper in desktop.json; if a motion
+  # state file is still around, restore through tour-motion.py end.
+  if [ -e "${TOUR_MOTION_STATE:-${TOUR_HOME:-$HOME}/tour/tour-motion-state.json}" ]; then
+    timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 || true
+  fi
   [ -n "$_TOUR_KEYD_PID" ] && kill "$_TOUR_KEYD_PID" 2>/dev/null
   [ -n "$_TOUR_CLICKD_PID" ] && kill "$_TOUR_CLICKD_PID" 2>/dev/null
   # Also stop any pre-existing daemons via their sockets (idempotent).
@@ -1010,6 +1026,10 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       #   the interrupt starts from and that it lands cleanly.
       # arg reduced: reduce_motion on (tour-motion.py), the open is immediate; a
       #   grab right after launch and a settled frame show both endpoints.
+      # BL5317 (loop #90, review 2026-12-17-0606, screen 42: "no visual evidence ... that reduced motion was enabled or
+      #   that duration became zero"): while the state is live the step reads the inspect report and writes the evidence
+      #   file beside the capture (tour-motion-evidence.py): the reduced sources, the registry's 0 ms and every window's
+      #   open/close plan; the step fails when the report does not say so.
       clean_up
       case "$arg" in
         open)
@@ -1025,37 +1045,96 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           # the open state. Alt+F4 goes through input/mod.rs CloseFocused and
           # queues pending_close_windows, which reverses the open spring.
           #
-          # BL5316 (loop #61, reviews 2026-12-16-1655 and -1741, screen 41 scored 2/5 both times:
-          # "This frame cannot establish whether an interruption continued smoothly or restarted"):
-          # the step launched Files, waited a fixed 180 ms, sent Alt+F4 and grabbed - never checking that the
-          # window was up when the close went, and never checking that it closed. What it shipped was the settled
-          # window (loop #60's capture is the fully-open Files, wallpaper and all), so the review had an endpoint
-          # and no interruption. The step now waits for the window (the inspect report's app count), cuts the open
-          # short while it is still opening, grabs the moment, and then proves the close landed. A step whose window
-          # never came up, or that never closed, fails with a reason instead of shipping a frame of a settled window.
-          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
-          wait_apps 1 6; up=$?
-          if [ "$up" = 0 ]; then
-            # the window is up: cut its open short a moment in, so the close reverses a window still opening
-            sleep 0.08
-            close_focused
-            # the grab of the moment: no pointer park and no settle sleep, both of which cost the instant
-            shot_moment "$id"
-            # the close landed: the window leaves the report as its ghost starts (MO12). One retry when the first
-            # Alt+F4 did not reach a focused window; a window still up afterwards is a step that proved nothing.
-            wait_apps 0 3 || { close_focused; wait_apps 0 3 \
-              || contam "$id" "the close never landed: the Files window is still up 3 s after Alt+F4, so the capture is not an interruption"; }
-          elif [ "$up" = 2 ]; then
-            echo "tour: MOTION-WINDOW interrupt: no inspect report on this host (no compositor socket): the window's state cannot be verified here" >&2
-            sleep 0.18; close_focused; shot_moment "$id"
+          # BL5316 (loop #68, review 2026-12-17-0112, screen 41 scored 2/5: "The filename does not demonstrate
+          # successful interruption handling; position, scale, opacity continuity and velocity cannot be
+          # established here"): the capture was a settled, fully opaque maximized Files - within 3000 pixels of
+          # the previous step's settled frame and byte-identical to the reduced-motion capture beside it. Measured
+          # on the test machine, 17 Dec 2026, why:
+          #   - the compositor's inspect socket is not bound there (/etc/sankasi/test-input is off), so tour-state.py
+          #     says nothing and every wait_apps self-check answered "no report": `wait_apps 1 6` polled for 8 s and
+          #     then fell through to a blind grab of a window that had long since settled;
+          #   - a close that landed while the window was still opening was dropped by the compositor (a window takes
+          #     focus when the workspace shows it, ~400 ms after it maps, so CloseFocused found nothing focused):
+          #     measured, an Alt+F4 120 ms after the window appeared left it up for 4 s, the same key 1.2 s later
+          #     closed it. The compositor side is fixed with the row (input's CloseFocused now reaches a window that
+          #     is opening); this step now proves its own frame instead of trusting a sleep.
+          # The step takes a settled reference of the very same window first, then launches it again, cuts the open
+          # short with the tour's own key path, grabs the moment and compares it with the reference and the desktop:
+          # a frame that is the settled window, or the bare desktop, is a step that proved nothing and fails.
+          bl5316_bright() { convert "$1" -colorspace Gray -resize 96x54! -depth 8 -format "%[fx:int(255*mean+0.5)]" info: 2>/dev/null; }
+          bl5316_dir="$T/.bl5316-interrupt"
+          rm -rf "$bl5316_dir"; mkdir -p "$bl5316_dir"
+          keep_unlocked
+          if ! command -v convert >/dev/null 2>&1; then
+            contam "$id" "this host has no ImageMagick convert: the step cannot tell a part-way frame from a settled window, so it ships none"
           else
-            contam "$id" "the Files window never came up in 6 s: there was no open to interrupt"
+            clean_up; pkill -x sankasi-files 2>/dev/null; sleep 0.6
+            # the desktop the window will be over, and a settled reference of the same window: the endpoint the
+            # interrupted frame has to be told apart from
+            timeout 10 grim "$bl5316_dir/desk.png" 2>/dev/null
+            ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+            wait_apps 1 2 >/dev/null   # bounded: a host with no inspect report waits it out instead of 8 s
+            sleep 1.5
+            timeout 10 grim "$bl5316_dir/ref.png" 2>/dev/null
+            kill "$(cat /tmp/t1)" 2>/dev/null; pkill -x sankasi-files 2>/dev/null; sleep 1.2
+            b_desk=$(bl5316_bright "$bl5316_dir/desk.png"); b_ref=$(bl5316_bright "$bl5316_dir/ref.png")
+            if [ -z "$b_desk" ] || [ -z "$b_ref" ]; then
+              contam "$id" "the reference frames could not be read: the step cannot tell an interrupted window from a settled one"
+            elif [ $(( b_ref - b_desk )) -lt 8 ]; then
+              contam "$id" "the settled reference is no brighter than the desktop ($b_ref against $b_desk): the window never came up, so there was no open to interrupt"
+            else
+              # the interruption: launch again and cut the open short. sk-press through key() is the tour's own path
+              # (~0.5 s on the test machine); sk-click.py's 2.5 s settle would land after the reversal is over.
+              ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+              wait_apps 1 2 >/dev/null
+              sleep 0.12
+              key alt+f4
+              # the grab of the moment: no pointer park and no settle sleep, both of which cost the instant
+              shot_moment "$id"
+              # the frame is a part-way state, not an endpoint: brighter than the desktop by a wide margin (the
+              # window is on it) and clearly short of the settled window (the reversal has started)
+              b_moment=$(bl5316_bright "$T/$id.png" 2>/dev/null)
+              span=$(( b_ref - b_desk ))
+              if [ -z "$b_moment" ]; then
+                contam "$id" "the moment frame could not be read (grim failed or the capture was rejected)"
+              elif [ $(( b_moment - b_desk )) -lt $(( span / 5 )) ]; then
+                contam "$id" "the captured frame is the desktop, not a window in motion (brightness $b_moment against $b_desk bare and $b_ref settled): the close never landed"
+              elif [ $(( b_moment - b_desk )) -gt $(( span * 3 / 4 )) ]; then
+                contam "$id" "the captured frame is the settled window, not an interrupted one (brightness $b_moment against $b_ref settled): the close did not reverse the open"
+              else
+                # and the close landed: the window leaves the report as its ghost starts (MO12) where there is one;
+                # where there is none the screen is the desktop again once the reversal is over
+                wait_apps 0 4 || { close_focused; wait_apps 0 4 \
+                  || { # no inspect report on this host: the screen says it - once the reversal is over the window is
+                       # gone and the frame is the desktop again
+                       sleep 2.5; timeout 10 grim "$bl5316_dir/after.png" 2>/dev/null
+                       b_after=$(bl5316_bright "$bl5316_dir/after.png" 2>/dev/null)
+                       if [ -n "$b_after" ] && [ $(( b_after - b_desk )) -gt $(( span / 5 )) ]; then
+                         contam "$id" "the close never landed: the Files window is still up 4 s after Alt+F4 (the frame is still $(( b_after - b_desk )) of $span above the desktop), so the capture is not an interruption"
+                       fi; } }
+              fi
+            fi
           fi
-          sleep 1; kill "$(cat /tmp/t1)" 2>/dev/null ;;
+          rm -rf "$bl5316_dir"
+          sleep 1; kill "$(cat /tmp/t1)" 2>/dev/null; pkill -x sankasi-files 2>/dev/null ;;
         reduced)
           timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1             || contam "$id" "reduce_motion did not stick"
           ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+          # BL5317 (reviews 2026-12-17-1401 and -1453, screen 42: "Reduced-motion behaviour is unverified"): the step used to
+          # fire the window and sleep a fixed 4 s, so on a slow VM the grab landed after the window had settled — a capture
+          # of a resting window, and the review could not tell a cut open from any other. Wait on the report for the window
+          # itself (up to 8 s) so the grab lands while the open is starting, then take the frame; the evidence is read
+          # while reduce_motion is on and the window is up.
+          wait_apps 1 8 || echo "tour: MOTION-WINDOW $arg: the report never counted the Files window; the grab is taken anyway" >&2
+          timeout 15 python3 -I "$HERE/tour-motion-evidence.py" evidence "$T/$id.evidence.json" \
+            || contam "$id" "neither the inspect report nor desktop.json proves reduce_motion is on with a 0 ms window open: no evidence that the capture is the reduced state"
           shot "$id" 0
+          # BL5317: the same proof as a strip beside the capture (`<id>.caption.png`), because a still image cannot
+          # carry JSON. Loop #109 (review 2026-12-17-2208, item 28: the old strip rendered as "stepped white lines"):
+          # the strip is now a readable multi-line proof — "Reduce motion: on (<sources>)", "Window open: 0 ms (cut)",
+          # "Final geometry immediately. No scale. No slide. No fade.", the source it was measured from
+          timeout 10 python3 -I "$HERE/tour-motion-evidence.py" caption "$T/$id" "@" 2>/dev/null \
+            || echo "tour: MOTION-WINDOW $arg: no caption strip written; the evidence file carries the proof" >&2
           # BL5589: under reduced motion the open is immediate, so the frame right after launch IS the settled one: a second capture would be
           # byte-identical by design (and the tour rejects identical captures); one capture, taken once the window is up, is the state
           sleep 1; shot "$id" 0
@@ -1146,21 +1225,34 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       _grab=$(python3 -I "$HERE/tour-snap.py" grab "$_reg" 2>/dev/null) || _grab=""
       [ -n "$_grab" ] || _grab="960 80"   # no registry to read: the old guess, better than no drag at all
       set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
-      echo "snap-preview: dragging from ($_gx, $_gy) to (16, 540)" >&2
-      # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 6000 ms DWELL holds the
-      # button there before release: with a uniform 20-step move the pointer is in the zone only for the
-      # last step (~130 ms), so any fixed grab time missed the preview.
-      ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 6000 >/dev/null 2>&1 & )
-      # BL5321: the grab waits for the compositor to REPORT the destination (the registry's snap_preview,
-      # written by a11y_bridge as the drag lights the zone) instead of guessing a time inside the dwell: the
-      # pointer is in the zone from ~3.05 s and stays there for the dwell, so the shot lands with the preview
-      # up and the pointer still in it. Up to 5 s of waiting, then the shot whatever the state.
+      # BL5321 reopen (loop #66, 2/5 "No destination preview is visible"): one drag that misses the title
+      # bar used to be captured as-is, so the review saw a floating window with no destination in it. The
+      # drag is now attempted up to three times: each attempt reads the point the registry names FRESH (the
+      # window may have moved or snapped since the last release), drags it into the left zone, and waits for
+      # the compositor to REPORT the destination (the registry's snap_preview, written by a11y_bridge as the
+      # drag lights the zone) rather than guessing a time inside the dwell. A miss waits the drag out -- its
+      # dwell is 6000 ms -- instead of spending the capture on a frame with nothing to look at.
       _pv=0
-      for _i in $(seq 1 25); do
-        if python3 -I "$HERE/tour-snap.py" preview "$_reg" >/dev/null 2>&1; then _pv=1; break; fi
-        sleep 0.2
+      for _try in 1 2 3; do
+        _grab=$(python3 -I "$HERE/tour-snap.py" grab "$_reg" 2>/dev/null) || _grab=""
+        [ -n "$_grab" ] || _grab="960 80"   # no registry to read: the old guess, better than no drag at all
+        set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
+        echo "snap-preview: attempt $_try dragging from ($_gx, $_gy) to (16, 540)" >&2
+        # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 6000 ms DWELL holds the
+        # button there before release: with a uniform 20-step move the pointer is in the zone only for the
+        # last step (~130 ms), so any fixed grab time missed the preview.
+        ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 6000 >/dev/null 2>&1 & echo $! > /tmp/t2 )
+        for _i in $(seq 1 25); do
+          if python3 -I "$HERE/tour-snap.py" preview "$_reg" >/dev/null 2>&1; then _pv=1; break; fi
+          sleep 0.2
+        done
+        [ "$_pv" = 1 ] && break
+        echo "snap-preview: attempt $_try lit no destination; waiting for that drag to end" >&2
+        _pid=$(cat /tmp/t2 2>/dev/null)
+        [ -n "$_pid" ] && while kill -0 "$_pid" 2>/dev/null; do sleep 0.5; done
+        sleep 1
       done
-      [ "$_pv" = 1 ] || echo "snap-preview: the registry never reported a preview; capturing anyway" >&2
+      [ "$_pv" = 1 ] || echo "snap-preview: three drags lit no destination; the mid-drag frame shows the fallback state" >&2
       shot "$id" 0 nopark   # the pointer is NOT parked: it stays in the zone, as evidence of the drag
       # the settled frame: the window in its half. The release is ~8.5 s after the drag started; the poll
       # waits for the window to sit at the left edge (up to 6 s) so the frame is the snapped result.

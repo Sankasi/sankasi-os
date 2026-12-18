@@ -46,10 +46,15 @@ fn edit_group() -> Group {
     }
 }
 
-/// Window: Minimize, Zoom, then the app's windows (choosing one brings it forward).
+/// Window: Minimize, Zoom, Merge All Windows (BL9957: the app's windows in one frame of tabs, two or more of them),
+/// then the app's windows (choosing one brings it forward).
 fn window_group(app: &App) -> Group {
     let any = !app.windows.is_empty();
-    let mut items = vec![item("Minimize", "sankasi:minimize", None, any), item("Zoom", "sankasi:zoom", None, any)];
+    let mut items = vec![
+        item("Minimize", "sankasi:minimize", None, any),
+        item("Zoom", "sankasi:zoom", None, any),
+        item("Merge All Windows", "sankasi:merge-all-windows", None, app.windows.len() >= 2),
+    ];
     if any {
         items.push(sep());
         for (id, title) in app.windows {
@@ -117,6 +122,8 @@ pub enum Sys {
     Minimize,
     Zoom,
     Window(u64),
+    /// BL9957: Window > Merge All Windows
+    MergeAllWindows,
     Help,
     /// an edit chord (the compositor's `edit-key` word)
     Edit(String),
@@ -134,6 +141,7 @@ pub fn sys(command: &str) -> Option<Sys> {
         "minimize" => Sys::Minimize,
         "zoom" => Sys::Zoom,
         "help" => Sys::Help,
+        "merge-all-windows" => Sys::MergeAllWindows,
         _ => {
             if let Some(id) = c.strip_prefix("window:") {
                 Sys::Window(id.parse().ok()?)
@@ -176,6 +184,28 @@ mod tests {
         assert!(m.groups[2].items.iter().any(|i| i.label == "Inbox" && sys(&i.command) == Some(Sys::Window(7))));
         assert_eq!(titles(&with_windows(&app, Model { groups: vec![g("Window")] })), ["Window"], "its own Window menu is not doubled");
         assert_eq!(with_windows(&app, Model::default()), Model::default());
+    }
+
+    /// BL9957: the Window menu's Merge All Windows, and only when the app has two or more windows.
+    #[test]
+    fn bl9957_window_menu_has_merge_all_windows() {
+        // an app that publishes menus (an app that publishes nothing has no menus at all, BL9871)
+        let published = Model { groups: vec![Group { title: "File".into(), items: vec![item("Open", "files:open", None, true)] }] };
+        let merge = |ws: &[(u64, &str)]| {
+            let owned: Vec<(u64, String)> = ws.iter().map(|(i, t)| (*i, (*t).to_string())).collect();
+            let app = App { name: "Files", can_launch: true, windows: &owned };
+            let m = compose(&app, Some(&published));
+            m.groups.iter().find(|g| g.title == "Window").and_then(|g| g.items.iter().find(|i| i.label == "Merge All Windows")).map(|i| i.enabled)
+        };
+        let w = vec![(7u64, "Inbox"), (8, "Downloads")];
+        assert_eq!(merge(&w), Some(true), "two windows can be merged");
+        assert_eq!(merge(&[(7, "Inbox")]), Some(false), "one window has nothing to merge");
+        assert_eq!(merge(&[]), Some(false));
+        assert_eq!(sys("sankasi:merge-all-windows"), Some(Sys::MergeAllWindows));
+        let owned: Vec<(u64, String)> = w.iter().map(|(i, t)| (*i, (*t).to_string())).collect();
+        let app = App { name: "Files", can_launch: true, windows: &owned };
+        let m = with_windows(&app, Model { groups: vec![Group { title: "File".into(), items: vec![] }] });
+        assert!(m.groups[1].items.iter().any(|i| i.label == "Merge All Windows"), "an exported menu's added Window menu has it too");
     }
 
     #[test]
@@ -334,6 +364,11 @@ impl crate::state::State {
                     }
                 }
             }
+            Sys::MergeAllWindows => {
+                if !self.focused_app_id.is_empty() {
+                    self.send_launch_cmd(&format!("merge-windows {}\n", self.focused_app_id));
+                }
+            }
             Sys::Help => {
                 if let Err(e) = std::process::Command::new("sankasi-help").spawn() {
                     log::warn!("BL9805: Help could not start sankasi-help: {e}");
@@ -356,12 +391,12 @@ mod bl9815_tests {
         assert!(src[click..click + 1200].contains("self.toggle_popup(PopupKind::Launcher, anchor_x)"), "a logo click opens the launcher");
         use crate::launcher_grid as lg;
         let labels: Vec<&str> = lg::POWER_BUTTONS.iter().map(|b| b.1).collect();
-        assert_eq!(labels, ["Lock", "Sleep", "Log Out", "Restart", "Shut Down"]);
+        assert_eq!(labels, ["Lock", "Sleep", "Power"]);
         let (pw, body_h) = (584.0, 400.0);
         let (rx, ry, rw, rh) = lg::power_row_rect(pw, body_h);
         assert!(ry >= body_h && ry + rh <= body_h + lg::POWER_ROW_H, "under the grid, inside the row");
         let b = lg::power_buttons(pw, body_h);
-        assert!((b[4].0 + b[4].2 - (rx + rw)).abs() < 0.5, "the buttons end at the right edge");
+        assert!((b[2].0 + b[2].2 - (rx + rw)).abs() < 0.5, "the buttons end at the right edge");
         assert!(b[0].0 > rx + 150.0, "the account has the left side");
         for (i, &(x, y, w, h)) in b.iter().enumerate() {
             assert_eq!(lg::power_button_at(pw, body_h, x + w / 2.0, y + h / 2.0), Some(i));

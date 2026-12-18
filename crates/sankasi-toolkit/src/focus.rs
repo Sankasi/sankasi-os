@@ -171,12 +171,13 @@ pub struct FocusManager {
     pub default_ring_radius: f32,
     /// BL4963: draw ONE crisp rim around glass capsules instead of the two-stroke external outline.
     capsule_rim: bool,
-    /// BL5296 (loop #72, defect/20-settings-focus-ring 2026-12-15-1434): the keyboard focus rim of a
-    /// `Role::Tab` target drawn OUTSIDE the target — `(clear gap, stroke band)` in px. The inset capsule
-    /// rim sat 2 px inside the row rect, tight against the row contents and sharing pixels' neighbourhood
-    /// with the selection fill and the leading accent marker; the outset rim leaves the control itself
-    /// untouched and reads as one high-contrast stroke concentric with the control's corners.
-    ring_outset: Option<(f32, f32)>,
+    /// BL5296 (defect/20-settings-focus-ring, review 2026-12-17-1401): the keyboard focus rim of a
+    /// `Role::Tab` row drawn FLUSH INSIDE the row's own rect — a `band`-px stroke whose outer edge is the
+    /// row's edge and whose corner is the row's corner. docs/design/focus-ring-and-rulings.md §2.2: the ring
+    /// is inset flush to the element boundary (0 px gap). An earlier pass drew it outside the row, which the
+    /// review found to "sit outside the row rather than following the specified inset treatment" and to
+    /// overpower the rows around it.
+    tab_ring_band: Option<f32>,
 }
 
 impl Default for FocusManager {
@@ -193,7 +194,7 @@ impl FocusManager {
             focus_visible: false,
             default_ring_radius: FOCUS_RING_RADIUS,
             capsule_rim: false,
-            ring_outset: None,
+            tab_ring_band: None,
         }
     }
 
@@ -208,10 +209,10 @@ impl FocusManager {
         self.capsule_rim
     }
 
-    /// BL5296 (loop #72): `Role::Tab` targets take their focus rim outside the target — `gap` px of clear
-    /// surface between the control's edge and the `band`-px stroke, concentric with the control's corners.
-    pub fn set_ring_outset(&mut self, gap: f32, band: f32) {
-        self.ring_outset = Some((gap, band));
+    /// BL5296: `Role::Tab` rows take their focus rim flush inside the row — a `band`-px `focus_ring` stroke
+    /// on the row's own edge and corner (focus-ring-and-rulings.md §2.2), never in the surface around the row.
+    pub fn set_tab_ring_flush(&mut self, band: f32) {
+        self.tab_ring_band = Some(band);
     }
 
     /// Register a focusable target. Returns the assigned index.
@@ -490,17 +491,17 @@ impl FocusManager {
             if target.enabled {
                 let r = target.rect;
                 let radius = target.ring_radius.unwrap_or(self.default_ring_radius);
-                // BL5296 (loop #72): a tab row's rim sits outside the row, clear of its contents, the
-                // selection fill and the leading marker; everything else keeps its inset capsule rim.
-                if let Some((gap, band)) = self.ring_outset.filter(|_| target.role == Role::Tab) {
-                    let reach = gap + band;
+                // BL5296 (review 2026-12-17-1401): a row's rim is flush inside the row — its outer edge is the
+                // row's edge, its corner the row's corner — so it stays within the row and the selection fill
+                // beneath it; everything else keeps its inset capsule rim.
+                if let Some(band) = self.tab_ring_band.filter(|_| target.role == Role::Tab) {
                     let colour = if theme.hc {
                         theme.token("accent").unwrap_or(theme.accent)
                     } else {
                         crate::controls::focus_ring_color(theme)
                     };
-                    draw_rounded_ring_rect(buf, r.x - reach, r.y - reach, r.w + 2.0 * reach, r.h + 2.0 * reach,
-                        radius + reach, band, colour);
+                    let element_radius = radius.max(0.0).min(r.w / 2.0).min(r.h / 2.0);
+                    draw_rounded_ring_rect(buf, r.x, r.y, r.w, r.h, element_radius, band, colour);
                 } else if self.capsule_rim {
                     draw_capsule_rim(buf, r.x, r.y, r.w, r.h, radius, theme);
                 } else {

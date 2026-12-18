@@ -123,18 +123,24 @@ pub(crate) fn title(word: &str) -> String {
     }
 }
 
+/// BL9968 (VERIFY FAIL of BL9888): the card corner of the Settings pane, the macOS one — 10 px
+/// (look-and-feel §7, the Trackpad card's radius, BL9967). Drawn in logical pixels: the renderer scales
+/// the radius once (BL9968 (1): the old code scaled it a second time, so at 2x a 14 px card came out
+/// with ~28 px corners that cut into the first and last rows).
+const CARD_R: u32 = 10;
+/// A card's top and bottom padding (the sides keep the 12 px every row uses).
+const CARD_PAD: i32 = 8;
+
 /// BL9956 (owner, 15 Dec 9:20 PM: no glass): one solid card of the pane — the one central card material
 /// (`sankasi_ui::material`): the solid card body, a 1 px hairline all round, and a soft shadow under it (the material
 /// marks cards as floating surfaces). The pane registers no vibrancy region, so none of it reaches the window's
-/// frosted backing.
+/// frosted backing. BL9968: the 10 px corners and the hairline follow the card's own rounded outline (BL9967).
 fn draw_solid_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
     let dark = theme.dark && !theme.hc;
     // `Material::card` answers the body, the hairline, whether it may be glass (never for a card) and whether it floats
     let card = sankasi_ui::material::Material::card(dark);
     assert!(!card.is_glass(), "a Settings card is never glass (BL9956)");
     let k = buf.scale_f().max(1.0);
-    let r = (sankasi_toolkit::controls::spec::radius("card") * k).round() as u32;
-    let (w, h) = (w.max(1), h.max(1));
     // the soft shadow: the card's shape grown a little, darkened a little, under its bottom and side edges
     if card.shadow {
         let sh = [0u8, 0, 0];
@@ -144,28 +150,15 @@ fn draw_solid_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h:
             buf.fill_rect_alpha(x - grow as i32, y - grow as i32 / 2 + grow as i32, w + grow * 2, h + grow, sh, a);
         }
     }
-    buf.fill_rounded_rect(x, y, w, h, r, card.body);
-    // the 1 px hairline all round (a physical pixel, soft over one pixel at scale like the toolkit's rings)
+    // BL9968 (1): the solid body with the 10 px corners, the radius scaled once by the renderer itself
+    buf.fill_rounded_rect(x, y, w.max(1), h.max(1), CARD_R, card.body);
+    // the 1 px hairline all round: one rounded outline that follows the card's own corners (the Trackpad
+    // card's fix, BL9967), not four straight edges with a nick at each corner
     if let Some(hc) = card.hairline {
         let a = card.hairline_alpha;
-        let (bw, bh) = buf.size_px();
-        // the four edges as physical-pixel rectangles: x0/y0 inclusive, x1/y1 exclusive
-        let (ex0, ey0) = (buf.px(x), buf.px(y));
-        let (ex1, ey1) = (buf.px(x + w as i32), buf.px(y + h as i32));
-        let edges = [(ex0, ey0, ex1, ey0), (ex0, ey1, ex1, ey1), (ex0, ey0, ex0, ey1), (ex1, ey0, ex1, ey1)];
-        {
-            let px_buf = buf.pixels_mut();
-            for (ax0, ay0, ax1, ay1) in edges {
-                for py in ay0.min(ay1).max(0)..ay0.max(ay1).min(bh as i32) {
-                    for pxx in ax0.min(ax1).max(0)..ax0.max(ax1).min(bw as i32) {
-                        let i = py as usize * bw as usize + pxx as usize;
-                        let u = sankasi_toolkit::render::u32_to_rgb(px_buf[i]);
-                        let m = |c: usize| (hc[c] as f32 * (1.0 - a) + u[c] as f32 * a).round() as u8;
-                        px_buf[i] = sankasi_toolkit::render::rgb_to_u32([m(0), m(1), m(2)]);
-                    }
-                }
-            }
-        }
+        let mix = |body: u8, line: u8| (body as f32 * (1.0 - a) + line as f32 * a).round() as u8;
+        let rim = [mix(card.body[0], hc[0]), mix(card.body[1], hc[1]), mix(card.body[2], hc[2])];
+        sankasi_toolkit::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, CARD_R as f32, 1.0, rim);
     }
     super::note_bottom(y + h as i32);
     // the same bookkeeping `draw_card` does for the other panes' cards: the fade-zone overlap range
@@ -188,96 +181,114 @@ pub(super) fn draw(
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
     let border = theme.token("border").unwrap_or(theme.line);
     let accent = accent_of(theme);
-    let th = sankasi_toolkit::controls::spec::slider_track().max(20.0) as i32;
-    let divider = |buf: &mut Renderer, yy: i32| buf.fill_rect(x + 12, yy, w.saturating_sub(24), 1, border);
+    // BL9968 (3): the macOS slider (BL9882) — a thin 6 px track and a white 20 px knob whose shadow ring
+    // reaches `slider_mac_reach` below the track's top; the pane reserves exactly that.
+    let reach = sankasi_toolkit::controls::slider_mac_reach(0);
+    // BL9968 (4): the popup button's geometry (BL9882): the value right-aligned in text_secondary, ending a
+    // gutter before the capsule; the capsule sits a margin inside the card's inset.
+    let cap_w = sankasi_toolkit::controls::spec::popup_capsule_w();
+    let cap_margin = sankasi_toolkit::controls::spec::popup_capsule_margin();
+    let cap_gutter = sankasi_toolkit::controls::spec::popup_capsule_gutter();
+    let inset = 12;
+    let divider = |buf: &mut Renderer, yy: i32| buf.fill_rect(x + inset, yy, (w as i32 - inset * 2).max(0) as u32, 1, border);
     let mut cy = y;
     POPUPS.with(|p| p.borrow_mut().clear());
 
-    // ---- card 1: Size and Magnification, side by side. Each column shows its name, then the step's word beside
-    // the knob, the track, and the Small/Large (Off/100 %) endpoints below it.
+    // ---- card 1: Size and Magnification, side by side (macOS: the name above a thin slider, the step's
+    // word beside the knob, the Small/Large (Off/100 %) endpoints below it).
     let half = (w as i32 - 36) / 2;
     let track_w = (half - 24).max(40);
-    // a card's height is always a multiple of 4 so every row sits on a whole physical pixel at every scale (2x/3x),
-    // where a row's band cannot overlap its neighbour's
-    let card1_h = 12 + lh + 4 + th + lh + 4 + lh + 16;
+    // a card's height is always a whole number of pixels so every row sits on a whole physical pixel
+    // at every scale (2x/3x), where a row's band cannot overlap its neighbour's
+    let card1_h = CARD_PAD + lh + 6 + reach + 4 + lh + CARD_PAD;
     draw_solid_card(buf, theme, x, cy, w, card1_h as u32);
     for (col, key, label, value, steps) in [
         (0, "size", "Size", cfg.size.min(4), SIZE_WORDS),
         (1, "magnification", "Magnification", cfg.magnification.min(4), MAG_WORDS),
     ] {
-        let cx = x + 12 + col * (half + 12);
-        draw_text(buf, font, cx, cy + 12, label, theme.fg);
-        let wy = cy + 12 + lh + 4;
-        let ty = wy + lh + 4;
-        let ey = ty + th + 4;
+        let cx = x + inset + col * (half + inset);
+        draw_text(buf, font, cx, cy + CARD_PAD, label, theme.fg);
+        let ty = cy + CARD_PAD + lh + 6;
         let pct = value * 25;
-        let thumb_x = draw_slider(buf, cx, ty, track_w as u32, th as u32, pct, theme);
+        let thumb_x = draw_slider(buf, cx, ty, track_w as u32, 0, pct, theme);
         // the step's word beside the knob: right of the thumb when there is room, else left of it
         let word = steps[value as usize];
         let ww = font.measure(word).ceil() as i32;
-        let right_side = thumb_x + 8 + ww <= cx + track_w;
-        let wx = if right_side { thumb_x + 8 } else { thumb_x - 8 - ww };
+        let right_side = thumb_x + 14 + ww <= cx + track_w;
+        let wx = if right_side { thumb_x + 14 } else { thumb_x - 14 - ww };
+        let wy = ty + (reach - lh) / 2;
         draw_text(buf, font, wx, wy, word, muted);
         let track = Act::DockSlider { key, track_x: cx, track_w };
-        hits::add(cx, ty - 4, track_w as u32, (th + 8).max(CONTROL_H) as u32, track.clone());
+        hits::add(cx, ty - 4, track_w as u32, (reach + 8).max(CONTROL_ROW_HEIGHT as i32) as u32, track.clone());
         hits::add_value(&track, pct as f64);
+        let ey = ty + reach + 2;
         draw_text(buf, font, cx, ey, steps[0], muted);
         draw_text_right_aligned(buf, font, cx + track_w, ey, steps[4], muted);
     }
     cy += card1_h + GAP;
 
-    // ---- a popup row: its name, the value and a chevron; the value and chevron are the control.
-    // Later hits win over the list drawn below.
-    let popup_row = |buf: &mut Renderer, font: &mut FontCache, ry: i32, p: &PopupDef, open: bool| {
+    // ---- a popup row (BL9968 (2) and (4)): a standard control row like a switch row — the name at the
+    // left, the value and the capsule at the right inside the card's inset. Later hits win over the list
+    // drawn below.
+    let popup_row = |buf: &mut Renderer, font: &mut FontCache, ry: i32, p: &PopupDef| {
         let ty = ry + (row_h - lh) / 2;
-        let right = x + w as i32 - 14;
-        // the saved value keeps the row's whole width (the chevron and gutter aside) and is never cut; the label gives way first
-        let full = (right - 28 - (x + 12)) as u32;
-        // the value keeps the row's whole width (the chevron and gutter aside); truncated only to fit the row
-        // a saved word reads as words: "stage_manager_only" -> "Stage Manager Only"
-        let value = cfg_value(&cfg, p.key)
-            .split('_')
-            .flat_map(|w| w.split_whitespace())
-            .map(title)
-            .collect::<Vec<_>>()
-            .join(" ");
+        let inner_right = x + w as i32 - inset;
+        let cap_x = inner_right - cap_margin - cap_w;
+        let value_right = cap_x - cap_gutter;
+        // the saved value keeps the row's whole width (the capsule's column aside) and is never cut; the
+        // label gives way first. The row shows the option's own label ("minimize" -> "Minimize all windows
+        // to the side"), the saved word read as words when it is none of them.
+        let full = (value_right - (x + inset)).max(40) as u32;
+        let saved = cfg_value(&cfg, p.key);
+        let value = match p.words.iter().position(|word| *word == saved) {
+            Some(i) => p.options[i].to_string(),
+            None => saved
+                .split('_')
+                .flat_map(|word| word.split_whitespace())
+                .map(title)
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
         let shown = fit_row_text(font, &value, full);
         let name = if font.measure(&shown) + 8.0 <= full as f32 {
             fit_row_text(font, p.label, full.saturating_sub(font.measure(&shown).ceil() as u32 + 8))
         } else {
             p.label.to_string()
         };
-        draw_text(buf, font, x + 12, ty, &name, theme.fg);
-        let value = shown;
-        draw_text_right_aligned(buf, font, right - 14, ty, &value, muted);
-        draw_chevron(buf, right, ty + lh / 2 - 3, muted, open);
-        let vx = (right - 14 - font.measure(&value).ceil() as i32 - 24).max(x + 12);
-        POPUPS.with(|l| l.borrow_mut().push((p.key, value)));
-        // BL9888: the row's band from the value to the right edge. `hits::add` pads it to the 28 px minimum target itself;
-        // padding it twice would make the target reach over the neighbouring rows, which `pointer::hit_index` then prefers.
-        hits::add(vx, ry, (right - vx + 4) as u32, row_h as u32, Act::DockPopupOpen(p.key));
+        draw_text(buf, font, x + inset, ty, &name, theme.fg);
+        draw_text_right_aligned(buf, font, value_right, ty, &shown, muted);
+        POPUPS.with(|l| l.borrow_mut().push((p.key, shown.clone())));
+        // the capsule (BL9968 (4)): inside the card's inset, its chevrons no longer on the card's edge
+        let ch = sankasi_toolkit::controls::spec::popup_capsule_h(row_h);
+        sankasi_toolkit::controls::draw_popup_capsule(buf, theme, cap_x, ry + (row_h - ch) / 2, cap_w, ch);
+        // BL9888: the row's band from the value to the card's inner inset. `hits::add` pads it to the
+        // 28 px minimum target itself; padding it twice would make the target reach over the neighbouring
+        // rows, which `pointer::hit_index` then prefers.
+        let vx = (value_right - font.measure(&shown).ceil() as i32).max(x + inset);
+        hits::add(vx, ry, (inner_right - vx) as u32, row_h as u32, Act::DockPopupOpen(p.key));
     };
     // ---- a switch row: its name and a toggle at the right
     let switch_row = |buf: &mut Renderer, font: &mut FontCache, ry: i32, key: &'static str, label: &str, on: bool| {
         let ty = ry + (row_h - lh) / 2;
         let name = fit_row_text(font, label, (w as i32 - 24 - 52).max(40) as u32);
-        draw_text(buf, font, x + 12, ty, &name, theme.fg);
+        draw_text(buf, font, x + inset, ty, &name, theme.fg);
         let (tx, tyy) = toggle_slot(x, w, ry, CONTROL_ROW_HEIGHT);
         draw_toggle(buf, tx, tyy, on, theme);
         hits::add(x, ry, w, CONTROL_ROW_HEIGHT, Act::DockToggle(key));
     };
 
-    // ---- card 2: the three popups and the minimize-into-app-icon switch
+    // ---- card 2: the three popups and the minimize-into-app-icon switch — four rows of the one pitch
+    // (BL9968 (2): the popup rows used to reserve a slider's height, leaving ~100 px of empty card under
+    // "Dock position on screen" and "Minimized window animation")
     let card2 = card2_popups(&cfg);
-    let card2_h = 12 + 3 * (lh + 4 + th + 8) + row_h + 16;
+    let card2_h = CARD_PAD + 4 * row_h + CARD_PAD;
     draw_solid_card(buf, theme, x, cy, w, card2_h as u32);
-    let mut ry = cy + 12;
+    let mut ry = cy + CARD_PAD;
     for (i, p) in card2.iter().enumerate() {
-        popup_row(buf, font, ry, p, open_popup() == Some(p.key));
-        ry += lh + 4 + th + 8;
+        popup_row(buf, font, ry, p);
+        ry += row_h;
         if i + 1 < card2.len() {
-            divider(buf, ry - 5);
-            ry += lh + 4 + th + 8;
+            divider(buf, ry - 1);
         }
     }
     switch_row(buf, font, ry, "minimize_into_app_icon", "Minimize windows into application icon", cfg.minimize_into_app_icon);
@@ -304,24 +315,29 @@ pub(super) fn draw(
     // card 4: Show items (two checkboxes), the Click wallpaper row, and the row's explanation inside the card
     let wp = &popups(&cfg)[3];
     let explain = "Click the wallpaper to show the desktop: the windows move aside and the desktop's items and widgets show.";
-    let lines = text_lines_wrapped(font, explain, (w as i32 - 24).max(40), 2);
+    let lines = text_lines_wrapped(font, explain, (w as i32 - 2 * inset).max(40), 2);
     let text_h = lines.len() as i32 * 16;
-    let card4_h = 12 + lh + 4 + 2 * (th + 8) + lh + 4 + th + lh + 8 + text_h + 12;
+    let card4_h = CARD_PAD + 3 * row_h + row_h + 4 + text_h + CARD_PAD;
     draw_solid_card(buf, theme, x, cy, w, card4_h as u32);
-    draw_text(buf, font, x + 12, cy + 12, "Show items", theme.fg);
-    let mut iy = cy + 12 + lh + 4;
+    let mut ry = cy + CARD_PAD;
+    draw_text(buf, font, x + inset, ry + (row_h - lh) / 2, "Show items", theme.fg);
+    ry += row_h;
+    // BL9968 (5): the toolkit's checkbox — an anti-aliased box with an anti-aliased check mark (the old
+    // one was a 16 px block with a 3x3-pixel-per-step tick, pixelated at every scale)
     for (i, (label, on)) in [("On Desktop", cfg.show_items_on_desktop), ("In Stage Manager", cfg.show_items_in_stage_manager)].into_iter().enumerate() {
-        let lx = x + 36;
-        checkbox(buf, lx, iy + (th - 16) / 2, on, accent, theme);
-        draw_text(buf, font, lx + 24, iy + (th - lh) / 2, label, theme.fg);
-        hits::add(x + 12, iy, w - 24, (CONTROL_H.max(th)) as u32, Act::DockShowItem(i == 0));
-        iy += th + 8;
+        let by = ry + (row_h - sankasi_toolkit::controls::CHECKBOX) / 2;
+        sankasi_toolkit::controls::draw_checkbox(buf, theme, x + inset + 4, by, on, false);
+        draw_text(buf, font, x + inset + 4 + sankasi_toolkit::controls::CHECKBOX + 8, ry + (row_h - lh) / 2, label, theme.fg);
+        hits::add(x + inset, ry, (w as i32 - 2 * inset) as u32, row_h as u32, Act::DockShowItem(i == 0));
+        ry += row_h;
+        if i == 0 {
+            divider(buf, ry - 1);
+        }
     }
-    iy += lh + 4;
-    popup_row(buf, font, iy, wp, open_popup() == Some(wp.key));
-    let ey = iy + lh + 4 + th + 8;
+    popup_row(buf, font, ry, wp);
+    ry += row_h + 4;
     for (i, l) in lines.iter().enumerate() {
-        draw_text(buf, font, x + 12, ey + i as i32 * 16, l, muted);
+        draw_text(buf, font, x + inset, ry + i as i32 * 16, l, muted);
     }
     cy += card4_h + GAP;
 
@@ -343,7 +359,7 @@ pub(super) fn draw(
             let ryy = cy + i as i32 * row_h;
             let tyy = ryy + (row_h - lh) / 2;
             draw_text(buf, font, x + 36, tyy, o, if current.eq_ignore_ascii_case(o) { accent } else { theme.fg });
-            hits::add(x + 12, ryy, w - 24, row_h as u32, Act::DockPopupPick(key, p.words[i].to_string()));
+            hits::add(x + inset, ryy, (w as i32 - 2 * inset) as u32, row_h as u32, Act::DockPopupPick(key, p.words[i].to_string()));
             if i + 1 < p.options.len() {
                 divider(buf, ryy + row_h - 1);
             }
@@ -353,21 +369,6 @@ pub(super) fn draw(
 
     apps(buf, theme, font, x, cy + GAP, w);
     note_bottom(cy + GAP + lh);
-}
-
-/// A 16 x 16 checkbox: filled with a tick when on, an outline when off.
-fn checkbox(buf: &mut Renderer, x: i32, y: i32, on: bool, accent: [u8; 3], theme: &Theme) {
-    if on {
-        buf.fill_rect(x, y, 16, 16, accent);
-        for (dx, dy) in [(3, 8), (6, 10), (9, 7), (12, 4)] {
-            buf.fill_rect(x + dx, y + dy, 3, 3, theme.accent_fg);
-        }
-    } else {
-        let b = theme.token("border").unwrap_or(theme.line);
-        for (rx, ry, rw, rh) in [(x, y, 16, 1), (x, y + 15, 16, 1), (x, y, 1, 16), (x + 15, y, 1, 16)] {
-            buf.fill_rect(rx, ry, rw, rh, b);
-        }
-    }
 }
 
 /// The row name of a switch key.

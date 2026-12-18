@@ -16,6 +16,7 @@ pub use sankasi_updates::changelog;
 pub mod disclosure_motion;
 pub mod changelog_sheet;
 pub mod state;
+pub mod v3_sections;
 /// BL306: read-only ODRS ratings and reviews client with fake-server tests.
 pub mod odrs;
 /// BL333: install queue with per-item progress, cancel, and fake-backend tests.

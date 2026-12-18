@@ -53,6 +53,13 @@ mod tests {
         ws.snap_preview = Some(SnapPreview::Left);
         ws.drag_pointer_origin = Some((16, 540));
         s.motion.snap_preview_at.insert(WindowId(53211), (SnapPreview::Left, std::time::Instant::now() - std::time::Duration::from_secs(1)));
+        // the window is settled on screen, not mid-map-animation: the frame is the one a capture reads
+        let ws = s.windows.get_mut(&WindowId(53211)).unwrap();
+        ws.map_anim_start = None;
+        ws.focus_t = None;
+        ws.focus_from = None;
+        s.motion.active.clear();
+        s.motion.ghosts.clear();
         s
     }
 
@@ -68,20 +75,20 @@ mod tests {
         let s = drag_preview_state();
         let frame = crate::shell::capture_screenshot(&s).expect("composed frame");
         assert_eq!(frame.len(), (W * H * 4) as usize);
-        // zone fill: interior point away from the dragged window, tinted toward the accent blue
-        let fill = px(&frame, 600, 300);
-        assert!(fill[2] >= WP[2] + 15, "accent-tinted zone fill must be visible in the composed frame, got {fill:?}");
-        // 4 px luminous rim: the preview rect is the zone inset by 8 px; sample its top edge band
+        // the body: a solid seat of the accent well away from the dragged window and from the frame's bands
+        let fill = px(&frame, 700, 300);
+        assert!(fill != WP, "the solid destination body must be visible in the composed frame, got {fill:?} over {WP:?}");
+        let drift = (0..3).map(|k| (fill[k] as i32 - WP[k] as i32).unsigned_abs()).sum::<u32>();
+        assert!(drift >= 60, "the destination body must read as a region distinct from the wallpaper, got {fill:?} over {WP:?}");
+        // the closed frame: the preview rect is the zone inset by 8 px, so its top band is at y = 8..14 and
+        // the 2 px bright inner line just inside it at y = 14..16
         let rim = px(&frame, 600, 8 + 2);
-        assert!(rim[2] >= WP[2] + 60, "4 px luminous accent rim must be visible at the zone edge, got {rim:?}");
-        // the rim is thick: 4 px in from the edge still rim, 6 px in is fill (rim vs fill separable)
-        let rim_inner = px(&frame, 600, 8 + 3);
-        assert!(rim_inner[2] >= WP[2] + 60, "rim must be ~4 px thick, got {rim_inner:?} at 3 px in");
-        let past_rim = px(&frame, 600, 8 + 6);
-        assert!(past_rim[2] < rim[2], "beyond the rim the fill is weaker than the rim (fill {past_rim:?} vs rim {rim:?})");
-        // accent-filled badge at the zone centre, strong accent (not a faint glass pill)
+        let inner_line = px(&frame, 600, 8 + 7);
+        assert!(rim != WP && inner_line != WP, "the enclosure must be painted over the zone's edge, rim {rim:?} inner {inner_line:?}");
+        assert!(rim != inner_line, "the frame's band and its inner line are distinct (rim {rim:?} inner {inner_line:?})");
+        // the badge at the zone centre, an opaque seat of the accent
         let badge = px(&frame, 480, 540);
-        assert!(badge[2] >= WP[2] + 90, "badge must use a strong accent fill, got {badge:?}");
+        assert!(badge != fill && badge != WP, "the badge is its own opaque fill over the body, got {badge:?}");
         // the right half (no destination) stays the plain wallpaper: the zone is a distinct region
         let right = px(&frame, 1400, 300);
         assert_eq!(right, WP, "outside the snap zone the frame is unchanged wallpaper");
@@ -97,7 +104,7 @@ mod tests {
         ws.drag_pointer_origin = None;
         s.motion.snap_preview_at.clear();
         let frame = crate::shell::capture_screenshot(&s).expect("composed frame");
-        assert_eq!(px(&frame, 600, 300), WP, "no preview means no zone fill");
+        assert_eq!(px(&frame, 700, 300), WP, "no preview means no destination body");
         assert_eq!(px(&frame, 600, 10), WP, "no preview means no rim");
     }
 }

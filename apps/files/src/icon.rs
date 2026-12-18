@@ -101,6 +101,23 @@ pub fn draw_entry_icon(buf: &mut Renderer, theme: &Theme, icons: &mut IconCache,
     icon_glyph(buf, theme, icons, hue, glyph, x, y, size, disabled)
 }
 
+/// BL10022: the icon of a listed entry wherever a view is not List. A folder is the same blue folder List draws
+/// ([`draw_entry_icon`]: one asset family, one hue, at every size); a file keeps its theme icon, tinted `fg` when it is symbolic.
+/// Returns false when nothing could be drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_view_icon(buf: &mut Renderer, theme: &Theme, icons: &mut IconCache, entry: &crate::model::Entry, x: i32, y: i32, size: i32, fg: [u8; 3]) -> bool {
+    if entry.is_dir {
+        return draw_entry_icon(buf, theme, icons, &entry.name, true, x, y, size, false);
+    }
+    match icons.get(&crate::view::icon_for_entry(entry), size as u32, fg) {
+        Some(bmp) => {
+            sankasi_toolkit::icons::blit_icon(buf, &bmp, x, y);
+            true
+        }
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

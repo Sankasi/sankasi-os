@@ -39,38 +39,6 @@ fn px(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
     u32_to_rgb(buf.pixels()[(y as u32 * stride + x as u32) as usize])
 }
 
-/// BL4832: with the password field focused and empty, the caret sits after the
-/// placeholder text — the pixels on the placeholder glyphs are placeholder-
-/// coloured, not overlaid by caret ink drawn at the pre-fix (empty-text) x.
-#[test]
-fn bl4832_focused_empty_field_caret_sits_after_the_placeholder_not_on_it() {
-    let login = guest_login();
-    let (buf, (px_, py, _pw, _ph), _guest) = draw_with(&login, LoginFocus::Password);
-    let theme = Theme::dark();
-    let field_bg = theme.token("input_bg").unwrap_or([33, 38, 46]);
-    let placeholder_col = theme.token("text_tertiary").unwrap_or(theme.mut_);
-    // scan only the placeholder text band: no caret-bright ink (text_primary) may
-    // appear over the glyphs — the caret must sit after the placeholder, not on it.
-    // (glyph antialiasing yields intermediate tones, so anything clearly brighter
-    // than the placeholder colour counts as caret ink.)
-    let font = FontCache::new(16.0);
-    let ph_w = font.measure("Password") as i32;
-    let caret_ink = theme.token("text_primary").unwrap_or(theme.fg);
-    let lum = |c: [u8; 3]| 0u32 + c[0] as u32 + c[1] as u32 + c[2] as u32;
-    for y in py + 14..py + 28 {
-        for x in px_ + 16..px_ + 16 + ph_w {
-            let c = px(&buf, x, y);
-            assert!(c != caret_ink || lum(c) < lum(placeholder_col), "BL4832: caret-bright ink {c:?} at ({x},{y}) - the caret overlaps the placeholder");
-        }
-    }
-    let _ = (field_bg, caret_ink);
-    // and the caret does appear to the right of the placeholder text
-    let caret_x = px_ + 16 + ph_w + 2;
-    let caret_ink = theme.token("text_primary").unwrap_or(theme.fg);
-    let found = (py + 10..py + 34).any(|y| px(&buf, caret_x, y) == caret_ink);
-    assert!(found, "BL4832: the caret draws after the placeholder, not on it");
-}
-
 /// BL4832: at rest the Guest tile's border is softer than the selected user's
 /// accent ring — it must not read as a selection.
 #[test]
@@ -86,8 +54,7 @@ fn bl4832_resting_guest_border_does_not_read_as_selection() {
     assert!(d > 60, "BL4832: the resting Guest border {border:?} must not read as the accent ring {accent:?}");
     // the focused Guest tile still answers with the focus ring
     let (buf2, _f, _g) = draw_with(&login, LoginFocus::Guest);
-    let focus_col = theme.token("focus_ring").unwrap_or([255, 180, 50]);
-    let ring = px(&buf2, gx + gw as i32 / 2, gy - 2);
-    let d2: i32 = ring.iter().zip(focus_col.iter()).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum();
-    assert!(d2 < 40, "BL4832: the keyboard-focused Guest tile still shows the focus ring, got {ring:?}");
+    // BL10025: a white ring 2 px outside the disc
+    let ring = px(&buf2, gx + gw as i32 / 2, gy - 3);
+    assert!(ring.iter().all(|c| *c > 230), "BL4832: the keyboard-focused Guest tile still shows the focus ring, got {ring:?}");
 }

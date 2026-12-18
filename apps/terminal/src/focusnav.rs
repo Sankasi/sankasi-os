@@ -1,5 +1,5 @@
-//! F6 moves from the terminal to its controls; Tab/Shift+Tab follow reading order.
-//! Escape or F6 returns to the shell, whose ordinary Tab key still completes commands.
+//! Ctrl+F6 moves from the terminal to its controls; Tab/Shift+Tab follow reading order.
+//! Escape or Ctrl+F6 returns to the shell, whose ordinary Tab key still completes commands.
 
 use crate::{config::TermConfig, rail, tabs::{self, TabManager}};
 use sankasi_toolkit::{focus::{FocusAction, FocusItem, FocusManager, Role, KEY_TAB, KEY_ESC, KEY_ENTER, KEY_SPACE}, window::Modifiers, Rect};
@@ -132,6 +132,11 @@ impl TerminalFocus {
     }
 
     pub fn key(&mut self, key: u32, m: &Modifiers) -> Outcome {
+        if key == 64 && m.ctrl { // BL10039: Ctrl+F6 is the sole focus-navigation entry point.
+            if self.fm.focused_id().is_some() { self.fm.blur(); }
+            else { self.fm.handle_key(KEY_TAB, m); }
+            return Outcome::Redraw;
+        }
         if m.ctrl || m.alt || m.logo { return Outcome::Pass; }
         if self.menu {
             match key {
@@ -146,10 +151,11 @@ impl TerminalFocus {
             }
         }
 
-        if key == 64 { // F6: leave or enter the window's controls.
-            if self.fm.focused_id().is_some() { self.fm.blur(); }
-            else { self.fm.handle_key(KEY_TAB, m); }
-            return Outcome::Redraw;
+        // BL10039: a plain Tab always belongs to the focused terminal shell. A
+        // toolbar click must never trap completion inside the chrome controls.
+        if key == KEY_TAB && self.fm.focused_id().is_some() {
+            self.fm.blur();
+            return Outcome::Pass;
         }
         if self.fm.focused_id().is_none() { return Outcome::Pass; }
         match self.fm.handle_key(key, m) {
@@ -183,7 +189,8 @@ mod tests {
         focus.sync(&tabs, &rail, &config, size);
         let m = Modifiers::default();
         assert!(matches!(focus.key(KEY_TAB, &m), Outcome::Pass), "Tab belongs to the shell before F6");
-        assert!(matches!(focus.key(64, &m), Outcome::Redraw));
+        let ctrl_f6 = Modifiers { ctrl: true, ..m };
+        assert!(matches!(focus.key(64, &ctrl_f6), Outcome::Redraw));
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
         let _ring = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
@@ -252,6 +259,21 @@ mod tests {
         assert_eq!(focus.tree(&tabs, (120, 600)).focused().unwrap().key, "screen");
         focus.activate(Action::Close(0), &mut tabs, &rail, &config);
         assert_eq!(tabs.len(), 1, "keyboard activation closes the requested tab");
+    }
+
+    #[test]
+    fn bl10039_plain_tab_leaves_chrome_and_reaches_shell() {
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        let rail = rail::Rail::new(rail::RailMode::Hidden);
+        let mut focus = TerminalFocus::default();
+        focus.sync(&tabs, &rail, &config, (800, 600));
+        let ctrl_f6 = Modifiers { ctrl: true, ..Modifiers::default() };
+        assert!(matches!(focus.key(64, &ctrl_f6), Outcome::Redraw));
+        assert!(focus.fm.focused_id().is_some());
+        assert!(matches!(focus.key(KEY_TAB, &Modifiers::default()), Outcome::Pass));
+        assert!(focus.fm.focused_id().is_none());
     }
 }
 

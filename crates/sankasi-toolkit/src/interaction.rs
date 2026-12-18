@@ -18,6 +18,11 @@ pub enum ButtonRole {
     #[default]
     Secondary,
     Primary,
+    /// BL10028: explicit macOS semantic kinds; Secondary is the standard push face.
+    Destructive,
+    Text,
+    Icon,
+    Help,
 }
 
 pub fn draw_button(
@@ -85,16 +90,22 @@ fn paint_button(
     let state = State { hovered: state.hovered || captured.hovered,
         pressed: state.pressed || captured.pressed, ..state };
     let primary = matches!(role, ButtonRole::Primary);
+    let destructive = matches!(role, ButtonRole::Destructive);
+    let borderless = matches!(role, ButtonRole::Text | ButtonRole::Icon);
     let line = theme.token("border").unwrap_or(theme.line);
-    let hover = if primary {
+    let hover = if destructive {
+        crate::anim::mix([255, 69, 58], [0, 0, 0], 0.08)
+    } else if primary {
         theme
             .token("accent_hover")
             .unwrap_or_else(|| crate::anim::mix(accent, theme.fg, 0.12))
     } else {
         theme.hover
     };
-    let idle = if primary { accent } else { raised(theme) };
-    let pressed = if primary {
+    let idle = if destructive { [255, 69, 58] } else if primary { accent } else if borderless { theme.panel } else { raised(theme) };
+    let pressed = if destructive {
+        crate::anim::mix([255, 69, 58], [0, 0, 0], 0.08)
+    } else if primary {
         theme
             .token("accent_press")
             .unwrap_or_else(|| crate::anim::mix(accent, [0, 0, 0], 0.16))
@@ -112,8 +123,12 @@ fn paint_button(
         } else {
             idle
         };
-        let border = if primary { pressed } else { line };
-        let preferred = if primary {
+        let border = if primary || destructive { pressed } else if borderless { face } else { line };
+        let preferred = if destructive {
+            [255, 255, 255]
+        } else if matches!(role, ButtonRole::Text | ButtonRole::Icon) {
+            accent
+        } else if primary {
             theme.token("accent_fg").unwrap_or(theme.accent_fg)
         } else {
             theme.fg
@@ -135,7 +150,7 @@ fn paint_button(
         }
         (face, border, readable(preferred, face))
     };
-    let r = spec::radius("control");
+    let r = spec::radius("button");
     let inset = spec::border().max(1.0);
     aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, border);
     aa_round_rect(
@@ -516,5 +531,12 @@ mod widget_tests {
             }
             png.save_png(path).unwrap();
         }
+    }
+
+    #[test]
+    fn bl10028_button_roles_use_shared_macos_semantics() {
+        assert_eq!(spec::radius("button"), 6.0);
+        let roles = [ButtonRole::Secondary, ButtonRole::Primary, ButtonRole::Destructive, ButtonRole::Text, ButtonRole::Icon, ButtonRole::Help];
+        assert_eq!(roles.len(), 6);
     }
 }

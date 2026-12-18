@@ -9,40 +9,25 @@
 hidden = []
 
 [[section]]
-name = "Displays"
-panes = ["display"]
+name = "Connectivity"
+panes = ["wifi", "bluetooth", "network", "power"]
 
 [[section]]
-name = "Network"
-# BL9883: Wi-Fi is its own pane, beside Network in the Network section, after it.
-panes = ["network", "wifi"]
+name = "General"
+panes = ["accessibility", "appearance", "desktop-dock", "display", "spotlight", "wallpaper"]
 
 [[section]]
-name = "Devices"
-panes = ["bluetooth"]
-
-[[section]]
-name = "Sound and power"
-panes = ["sound", "power"]
-
-[[section]]
-name = "Accounts"
-panes = ["users"]
-
-[[section]]
-name = "Personalisation"
-panes = ["wallpaper", "desktop-dock", "keyboard", "appearance", "fonts", "mouse-touchpad", "mouse", "trackpad"]
+name = "Notifications"
+panes = ["notifications", "sound", "focus", "screen-time"]
 
 [[section]]
 name = "Privacy"
-panes = ["privacy-security", "lock-screen", "biometrics", "sankasi-assistant"]
+panes = ["lock-screen", "privacy-security", "biometrics", "users"]
 
 [[section]]
-name = "Date and time"
-panes = ["date-time", "region-language"]
+name = "Accounts and devices"
+panes = ["keyboard", "mouse-touchpad", "printers"]
 
-# The one sorted section (section 5): similar panes of switches and lists with no natural sequence.
 [[section]]
-name = "Apps and system"
-sorted = true
-panes = ["notifications", "screen-time", "airdrop-handoff", "autofill-passwords", "sharing", "backups", "startup-disk", "transfer-reset", "default-apps", "apps", "startup", "printers", "accessibility", "about", "updates", "focus", "spotlight"]  # BL3717: Focus, coordinator decision (next to notifications; the section sorts itself). BL9891: Spotlight joins the sorted section
+name = "Other"
+panes = ["region-language", "date-time", "about", "updates", "default-apps", "apps", "startup", "storage", "airdrop-handoff", "autofill-passwords", "sharing", "backups", "startup-disk", "transfer-reset", "sankasi-assistant"]

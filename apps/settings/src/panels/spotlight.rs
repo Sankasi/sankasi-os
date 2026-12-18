@@ -39,10 +39,28 @@ const PAD: i32 = 16;
 /// The intro card's icon tile (the macOS page's blue Spotlight mark).
 const MARK_PX: u32 = 40;
 const ROW_H: i32 = 44;
+/// One wrapped line's pitch in the body text (the font's own line box is ~16 px at 13 px).
+const LINE_PITCH: i32 = 16;
+
+/// The height of one line of text in `font` (ascent + descent — the box `draw_text` guards on), so a card's
+/// height is computed from what it actually draws (BL10003).
+fn line_h(font: &FontCache) -> i32 {
+    font.ascent().round() as i32 + font.descent().round() as i32
+}
 
 thread_local! {
     /// Whether the Files row's information note is expanded.
     static FILES_INFO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// BL10003: every card this frame drew, as (top, height) — for the geometry tests that check the text
+    /// stays inside the card it belongs to.
+    #[cfg(test)]
+    static CARDS: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// BL10003: remember a card's box for the tests (top and height in logical px).
+#[cfg(test)]
+fn log_card(top: i32, h: i32) {
+    CARDS.with(|c| c.borrow_mut().push((top, h)));
 }
 
 /// Flip the Files row's information note (driven by the Files row's ⓘ button).
@@ -58,19 +76,33 @@ pub fn reset_for_test() {
 }
 
 /// Draw the Spotlight page.
+///
+/// BL10003 (settings/spotlight-pane-overlaps, VERIFY FAIL of BL9891 on PC5): every card sizes itself from the
+/// text it actually draws — the font's line box per wrapped line — so at any width and theme no line runs
+/// through a card's bottom edge (the intro card's last line), under the divider (the restore-defaults caption),
+/// or into the row below ("Apps" sat directly under the explanation), and the Results labels sit level with
+/// their switches. The geometry is computed once per card and the painting reads the same numbers.
 pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
     let prefs = crate::search_prefs::load();
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
     let action = theme.token("text_action").unwrap_or(theme.accent);
     let inner_w = w.saturating_sub(2 * PAD as u32);
+    let lh = line_h(font);
     let mut cy = y;
 
-    // 1. The introductory card: mark, title, description.
+    // 1. The introductory card: mark, title, description. The height comes from the title, the wrapped
+    // description and the mark, whichever is deepest (BL10003 (1): the last line used to run through the edge).
     let desc = "Spotlight helps you quickly find things on your computer — apps, Settings \
         panels and files — and it searches your machine only: nothing you type leaves it.";
     let lines = text_lines_wrapped(font, desc, inner_w as i32 - MARK_PX as i32 - 12, 3);
-    let intro_h = (lines.len() as i32).max(2) * 16 + 2 * PAD;
+    let title_y = cy + PAD;
+    let body_y = title_y + lh + 6;
+    let body_bottom = body_y + (lines.len() as i32 - 1) * LINE_PITCH + lh;
+    let icon_bottom = cy + PAD + MARK_PX as i32;
+    let intro_h = body_bottom.max(icon_bottom) - cy + PAD;
     super::draw_card(buf, theme, x, cy, w, intro_h as u32);
+    #[cfg(test)]
+    log_card(cy, intro_h);
     let icon_colour = theme.token("accent").unwrap_or(theme.accent);
     let ix = x + PAD;
     let iy = cy + PAD;
@@ -80,15 +112,16 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
         }
     }
     let tx = ix + MARK_PX as i32 + 12;
-    draw_text(buf, font, tx, cy + PAD - 2, "Spotlight", theme.token("fg_strong").unwrap_or(theme.fg));
+    draw_text(buf, font, tx, title_y, "Spotlight", theme.token("fg_strong").unwrap_or(theme.fg));
     for (i, l) in lines.iter().enumerate() {
-        draw_text(buf, font, tx, cy + PAD + 22 + i as i32 * 16, l, muted);
+        draw_text(buf, font, tx, body_y + i as i32 * LINE_PITCH, l, muted);
     }
     cy += intro_h + super::section_h();
 
     // 2. "Show Related Content" toggle card with explanation and the privacy link
     // (the capture shows no group headers above the first three cards — only the
-    // "Results from System" card carries one).
+    // "Results from System" card carries one). The link sits a fixed gap under the
+    // last explanation line, never at a card-relative offset that can cross it.
     let rel_lines = text_lines_wrapped(
         font,
         "Allow related results — quick answers and Settings suggestions — to be shown when \
@@ -96,65 +129,84 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
         inner_w as i32,
         3,
     );
-    let rel_h = ROW_H + rel_lines.len() as i32 * 16 + 20;
+    let rel_body_y = cy + ROW_H + 4;
+    let rel_bottom = rel_body_y + (rel_lines.len() as i32 - 1) * LINE_PITCH + lh;
+    let link_y = rel_bottom + 10;
+    let rel_h = link_y + lh + 10 - cy;
     draw_card(buf, theme, x, cy, w, rel_h as u32);
+    #[cfg(test)]
+    log_card(cy, rel_h);
     toggle_row(buf, font, theme, x + PAD, cy, inner_w, "show_related_content", "Show Related Content", prefs.show_related_content);
     for (i, l) in rel_lines.iter().enumerate() {
-        draw_text(buf, font, x + PAD, cy + ROW_H - 6 + i as i32 * 16, l, muted);
+        draw_text(buf, font, x + PAD, rel_body_y + i as i32 * LINE_PITCH, l, muted);
     }
     // the search-privacy link under the explanation
-    let link_y = cy + rel_h as i32 - 20;
     let link_w = font.measure("About Search & Privacy…").ceil() as u32;
     draw_text(buf, font, x + PAD, link_y, "About Search & Privacy…", action);
     hits::add(x + PAD, link_y, link_w, 16, Act::SpotlightPrivacy);
     cy += rel_h + super::section_h();
 
     // 3. Quick keys over search history, one card with a divider (the capture's grouping).
+    // BL10003 (2): the caption wraps beside the button with a 24 px gap, the divider sits below the deeper of
+    // caption and button, and the history row keeps its own space under the divider.
     let qk_desc = "Restore Spotlight Quick Keys to their default settings.";
-    let qk_lines = text_lines_wrapped(font, qk_desc, inner_w as i32 - 200, 2);
-    let hist_h: i32 = 40;
-    let qk_h = (qk_lines.len() as i32).max(1) * 16 + 24 + hist_h + 16;
-    draw_card(buf, theme, x, cy, w, qk_h as u32);
-    draw_text(buf, font, x + PAD, cy + 14, "Reset Quick Keys", theme.fg);
-    for (i, l) in qk_lines.iter().enumerate() {
-        draw_text(buf, font, x + PAD, cy + 36 + i as i32 * 16, l, muted);
-    }
     let btn_label = "Reset Quick Keys…";
     let btn_w = (font.measure(btn_label).ceil() as u32 + 24).max(140);
     let btn_x = x + w as i32 - PAD - btn_w as i32;
-    let btn_y = cy + 14;
-    draw_button(buf, font, btn_x, btn_y, btn_w, btn_label, theme);
-    hits::add(btn_x, btn_y, btn_w, 36, Act::SpotlightResetQuickKeys);
-    // divider, then the history row
-    let div_y = cy + qk_h - hist_h - 8;
-    buf.fill_rect(x + PAD, div_y, w.saturating_sub(2 * PAD as u32), 1, theme.token("separator").unwrap_or(muted));
-    draw_text(buf, font, x + PAD, div_y + 12, "Spotlight Search History", theme.fg);
+    let btn_y = cy + PAD - 2;
+    let btn_h = 36; // the button's hit row (the drawn rect is 22 px tall)
+    let qk_lines = text_lines_wrapped(font, qk_desc, (inner_w as i32 - btn_w as i32 - 24).max(120), 2);
+    let head_y = cy + PAD;
+    let cap_y = head_y + lh + 4;
+    let cap_bottom = cap_y + (qk_lines.len() as i32 - 1) * LINE_PITCH + lh;
+    let qk_bottom = cap_bottom.max(btn_y + btn_h);
+    let div_y = qk_bottom + 14;
+    let hist_label_y = div_y + 14;
     let hist_label = "Delete Search History…";
     let hist_w = (font.measure(hist_label).ceil() as u32 + 24).max(160);
     let hbtn_x = x + w as i32 - PAD - hist_w as i32;
-    let hbtn_y = div_y + 4;
+    let hbtn_y = div_y + 8;
+    let qk_h = hbtn_y + btn_h + 12 - cy;
+    draw_card(buf, theme, x, cy, w, qk_h as u32);
+    #[cfg(test)]
+    log_card(cy, qk_h);
+    draw_text(buf, font, x + PAD, head_y, "Reset Quick Keys", theme.fg);
+    for (i, l) in qk_lines.iter().enumerate() {
+        draw_text(buf, font, x + PAD, cap_y + i as i32 * LINE_PITCH, l, muted);
+    }
+    draw_button(buf, font, btn_x, btn_y, btn_w, btn_label, theme);
+    hits::add(btn_x, btn_y, btn_w, btn_h as u32, Act::SpotlightResetQuickKeys);
+    // divider, then the history row
+    buf.fill_rect(x + PAD, div_y, w.saturating_sub(2 * PAD as u32), 1, theme.token("separator").unwrap_or(muted));
+    draw_text(buf, font, x + PAD, hist_label_y, "Spotlight Search History", theme.fg);
     draw_button(buf, font, hbtn_x, hbtn_y, hist_w, hist_label, theme);
-    hits::add(hbtn_x, hbtn_y, hist_w, 36, Act::SpotlightDeleteHistory);
+    hits::add(hbtn_x, hbtn_y, hist_w, btn_h as u32, Act::SpotlightDeleteHistory);
     cy += qk_h + super::section_h();
 
     // 4. "Results from System": subtitle then the toggle rows.
     super::draw_section_header(buf, font, x, cy, "Results from System", theme);
     cy += super::section_h();
     let sub = "Allows items and their content to appear in Spotlight.";
-    let sub_h = 20;
+    let sub_y = cy + 12;
+    // BL10003 (3): the first row starts a fixed gap under the subtitle's line box, not at a 20 px offset the
+    // text overran, so "Apps" no longer sits directly under the explanation.
+    let rows_y = sub_y + lh + 10;
     let info_open = FILES_INFO_OPEN.with(|c| c.get());
-    let info_h = if info_open { 34 } else { 0 };
+    let note_h = lh + 8;
     let rows = 4;
-    let card_h = sub_h + rows * ROW_H + info_h + PAD;
+    let rows_bottom = rows_y + rows as i32 * ROW_H;
+    let card_h = rows_bottom - cy + if info_open { note_h + 6 } else { PAD };
     draw_card(buf, theme, x, cy, w, card_h as u32);
-    draw_text(buf, font, x + PAD, cy + 12, sub, muted);
-    let mut ry = cy + sub_h;
+    #[cfg(test)]
+    log_card(cy, card_h);
+    draw_text(buf, font, x + PAD, sub_y, sub, muted);
+    let mut ry = rows_y;
     for (key, label) in &TOGGLES[1..] {
         toggle_row(buf, font, theme, x + PAD, ry, inner_w, key, label, pref_value(&prefs, key));
         if *key == "results_files" {
-            // the information button the capture puts on the Files row
+            // the information button the capture puts on the Files row, level with its label
             let info_x = x + w as i32 - PAD - 60;
-            draw_text(buf, font, info_x, ry + row_label_y(font), "ⓘ", action);
+            draw_text(buf, font, info_x, ry + (ROW_H - lh) / 2, "ⓘ", action);
             hits::add(info_x - 4, ry, 28, ROW_H as u32, Act::SpotlightFilesInfo);
         }
         ry += ROW_H;
@@ -162,12 +214,13 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     if info_open {
         let note = "Files come from your recently used documents and the local file index.";
         let shown = fit_row_text(font, note, inner_w);
-        draw_text(buf, font, x + PAD, ry - ROW_H + ROW_H + 2, &shown, muted);
+        draw_text(buf, font, x + PAD, rows_bottom + 6, &shown, muted);
     }
     cy += card_h + super::section_h();
 }
 
-/// One switch row: the label left, the switch right, both registered for clicks.
+/// One switch row: the label left, the switch right, both registered for clicks. BL10003 (3): the label and the
+/// switch share the row's centre line, so every Results label sits level with its switch.
 fn toggle_row(
     buf: &mut Renderer,
     font: &mut FontCache,
@@ -179,16 +232,13 @@ fn toggle_row(
     label: &str,
     on: bool,
 ) {
-    draw_text(buf, font, x, row_label_y(font) + y - 8, label, theme.fg);
-    let sw_x = x + w as i32 - 40;
-    let sw_y = y + row_label_y(font);
+    let lh = line_h(font);
+    let label_y = y + (ROW_H - lh) / 2;
+    draw_text(buf, font, x, label_y, label, theme.fg);
+    let sw_x = x + w as i32 - sankasi_toolkit::controls::SWITCH_W - 2;
+    let sw_y = y + (ROW_H - sankasi_toolkit::controls::SWITCH_H) / 2;
     super::draw_toggle(buf, sw_x, sw_y, on, theme);
     hits::add(x, y, w, ROW_H as u32, Act::SpotlightToggle(key));
-}
-
-/// The label baseline inside a toggle row.
-fn row_label_y(font: &FontCache) -> i32 {
-    (ROW_H / 2 - font.ascent().round() as i32 / 2).max(8)
 }
 
 fn pref_value(prefs: &crate::search_prefs::SearchPrefs, key: &str) -> bool {
@@ -293,6 +343,69 @@ mod tests {
         let msg = r.unwrap();
         let n: usize = msg.split(' ').next().unwrap_or("0").parse().unwrap_or(0);
         assert!(n >= 1, "BL9891: the reset must report what it restored: {msg}");
+    }
+
+    /// BL10003 (settings/spotlight-pane-overlaps): the text of each card stays inside its card — the intro
+    /// card's last line no longer runs through the bottom edge, and the restore-defaults caption no longer
+    /// runs under the divider or into the history row.
+    #[test]
+    fn bl10003_every_card_keeps_its_text_inside_its_box() {
+        reset_for_test();
+        hits::clear();
+        crate::panels::TEXT_BOXES.with(|b| b.borrow_mut().clear());
+        let (mut buf, theme, mut font) = render(596);
+        draw(&mut buf, &theme, &mut font, 272, 24, 596);
+        let cards = CARDS.with(|c| c.borrow().clone());
+        assert_eq!(cards.len(), 4, "the page draws four cards");
+        let boxes = crate::panels::TEXT_BOXES.with(|b| b.borrow().clone());
+        // every line the page draws belongs to exactly one card and fits its box vertically
+        for (text, tx, ty, _tw, th) in &boxes {
+            if text == "Results From System" {
+                continue; // the section header sits between cards, above its card
+            }
+            let _ = tx;
+            let owner = cards
+                .iter()
+                .find(|&&(top, h)| *ty >= top && *ty + *th <= top + h)
+                .unwrap_or_else(|| panic!("BL10003: the line {text:?} at y={ty} (h={th}) leaves its card: {cards:?}"));
+            assert!(*ty + *th <= owner.0 + owner.1, "BL10003: {text:?} runs past the card's bottom edge");
+        }
+        // the caption's own clearance: the divider sits below the caption, and the history label below the divider
+        let cap = boxes.iter().find(|b| b.0.starts_with("Restore Spotlight Quick Keys")).expect("the caption");
+        let hist = boxes.iter().find(|b| b.0 == "Spotlight Search History").expect("the history label");
+        assert!(cap.2 + cap.4 < hist.2, "BL10003: the caption must end above the history row: {cap:?} vs {hist:?}");
+        // the reset button keeps a gap from the caption beside it
+        let btn = hits::all().into_iter().find(|h| matches!(h.act, Act::SpotlightResetQuickKeys)).expect("the reset button");
+        assert!(cap.1 + cap.3 <= btn.x - 20, "BL10003: the caption must keep its gap from the button: {cap:?} vs {}", btn.x);
+    }
+
+    /// BL10003 (3): the first row starts below the explanation's line box, and every Results label sits level
+    /// with its switch (both centred on the row).
+    #[test]
+    fn bl10003_rows_clear_the_subtitle_and_labels_sit_level_with_their_switches() {
+        reset_for_test();
+        hits::clear();
+        crate::panels::TEXT_BOXES.with(|b| b.borrow_mut().clear());
+        let (mut buf, theme, mut font) = render(596);
+        draw(&mut buf, &theme, &mut font, 272, 24, 596);
+        let boxes = crate::panels::TEXT_BOXES.with(|b| b.borrow().clone());
+        let sub = boxes.iter().find(|b| b.0.starts_with("Allows items")).expect("the subtitle");
+        for (label, key) in [("Apps", "results_apps"), ("Files", "results_files"), ("Folders", "results_folders"), ("Menu Items", "results_menu_items")] {
+            let hit = hits::all()
+                .into_iter()
+                .find(|h| matches!(h.act, Act::SpotlightToggle(k) if k == key))
+                .unwrap_or_else(|| panic!("BL10003: the {label} row registers"));
+            let row_mid = hit.y + super::ROW_H / 2;
+            // the row clears the subtitle
+            assert!(hit.y >= sub.2 + sub.4, "BL10003: the {label} row must start below the subtitle");
+            // and the label is level with the row's centre (where the switch sits)
+            let lab = boxes.iter().find(|b| b.0 == label).unwrap_or_else(|| panic!("BL10003: the {label} label is drawn"));
+            assert!(
+                (lab.2 + lab.4 / 2 - row_mid).abs() <= 1,
+                "BL10003: the {label} label (centre {}) must sit level with its switch (row centre {row_mid})",
+                lab.2 + lab.4 / 2
+            );
+        }
     }
 
     /// BL9891: the Files information button expands its note through the dispatch.

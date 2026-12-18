@@ -24,7 +24,7 @@ pub const SUB_PAD: f32 = 4.0;
 /// A submenu panel ends above this (popup-local): the popup stays on a 720 px screen.
 pub const SUB_BOTTOM: f32 = 660.0;
 /// Typing within this long of the last letter adds to the prefix.
-pub const TYPE_RESET_MS: u128 = 800;
+pub const TYPE_RESET_MS: u128 = 1000;
 
 pub fn runtime_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
@@ -99,6 +99,89 @@ pub fn sub_width(g: &Group) -> f32 {
     (12.0 + LABEL_X + label + if short > 0.0 { 24.0 + short } else { 0.0 } + 12.0).clamp(SUB_MIN, SUB_MAX)
 }
 
+/// BL10057: the open submenu's panel box for a group whose row is at `group_top`: the panel's top, the height of the
+/// area its rows show through, and how far the rows may scroll inside it. BL9871 comes first: a menu that fits is lifted
+/// as far as it must be to end on the panel area ([`SUB_BOTTOM`]), level with its group where it can. Only a menu taller
+/// than the whole panel area keeps its place and scrolls (BL10057).
+pub fn sub_box(g: &Group, group_top: f32) -> (f32, f32, f32) {
+    let content: f32 = rows_content(g);
+    let level = (group_top - SUB_PAD).max(0.0);
+    let ptop = level.min((SUB_BOTTOM - content).max(0.0));
+    let view = (SUB_BOTTOM - ptop).max(ROW_H + 2.0 * SUB_PAD);
+    let max_scroll = (content - view).max(0.0);
+    (ptop, view, max_scroll)
+}
+
+/// BL10057: one group's submenu panel: its top, its height and its rows, already shifted by `scroll` (px) and one per
+/// item, in the item's own order. [`on_panel`] tells a caller which of the rows are inside the panel, so nothing is
+/// painted or hit outside it (the notification centre's list does the same, popover_data::notif_scroll_layout).
+pub fn sub_panel(g: &Group, group_top: f32, scroll: f32) -> (f32, f32, Vec<SubRow>) {
+    let (ptop, view, max_scroll) = sub_box(g, group_top);
+    let scroll = if scroll.is_finite() { scroll.clamp(0.0, max_scroll) } else { 0.0 };
+    let mut y = ptop + SUB_PAD - scroll;
+    let rows: Vec<SubRow> = g
+        .items
+        .iter()
+        .map(|i| {
+            let h = if i.separator { SEP_H } else { ROW_H };
+            let r = SubRow { top: y, h, separator: i.separator };
+            y += h;
+            r
+        })
+        .collect();
+    // the panel is the content when it all fits, and the viewport when it scrolls
+    (ptop, rows_content(g).min(view), rows)
+}
+
+/// The panel's own height when every row fits: the rows and the padding above and below them.
+fn rows_content(g: &Group) -> f32 {
+    g.items.iter().fold(0.0f32, |a, i| a + if i.separator { SEP_H } else { ROW_H }) + 2.0 * SUB_PAD
+}
+
+/// BL10057: whether a submenu row is whole inside the panel at `ptop` of the height `ph`: a row straddling an edge is
+/// left out, for the panel's own edge is not clipped.
+pub fn on_panel(r: &SubRow, ptop: f32, ph: f32) -> bool {
+    r.top >= ptop && r.top + r.h <= ptop + ph
+}
+
+/// BL10057: how far the open submenu must scroll to bring row `sel` into view: 0 when it is already there, else the
+/// least that shows it whole inside the panel.
+pub fn scroll_to(sel: i32, g: &Group, group_top: f32) -> f32 {
+    let (ptop, view, max_scroll) = sub_box(g, group_top);
+    let _ = ptop;
+    if max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let mut y = SUB_PAD;
+    for (i, item) in g.items.iter().enumerate() {
+        let h = if item.separator { SEP_H } else { ROW_H };
+        if i as i32 == sel {
+            let (top, bottom) = (y, y + h);
+            // keep the row whole: down to it when its foot is past the bottom edge, up to it when its head is above
+            let wanted = if bottom > view { bottom - view } else { top - SUB_PAD };
+            return wanted.clamp(0.0, max_scroll);
+        }
+        y += h;
+    }
+    0.0
+}
+
+/// BL10057: the layout the app menu is drawn and hit-tested at: the open submenu scrolled so its selection is inside the
+/// panel. Typing a prefix moves the selection (State::app_menu_key), and this brings the match into view; every other
+/// group's submenu is laid out unscrolled, ready to open.
+pub fn view(model: Option<&Model>, has_actions: bool, open: Option<usize>, sel: i32) -> Layout {
+    let mut l = layout(model, has_actions);
+    let (Some(m), Some(gi)) = (model, open) else { return l };
+    let Some(group) = m.groups.get(gi) else { return l };
+    let group_top = l.groups.get(gi).map(|r| r.top).unwrap_or(0.0);
+    let (ptop, ph, rows) = sub_panel(group, group_top, scroll_to(sel, group, group_top));
+    if l.subs.get(gi).is_some() {
+        l.subs[gi] = (ptop, ph, rows);
+    }
+    l.height = l.height.max(ptop + ph + PAD);
+    l
+}
+
 pub fn layout(model: Option<&Model>, has_actions: bool) -> Layout {
     let first = PAD + ROW_H + 4.0 + 6.0;
     let groups_n = model.map(|m| m.groups.len()).unwrap_or(0);
@@ -115,21 +198,7 @@ pub fn layout(model: Option<&Model>, has_actions: bool) -> Layout {
     if let Some(m) = model {
         for (gi, g) in m.groups.iter().enumerate() {
             sub_w = sub_w.max(sub_width(g));
-            // BL9871: level with its group, or as far up as it must be to end on the panel area (a menu of 15 items low in the list)
-            let inner: f32 = g.items.iter().map(|i| if i.separator { SEP_H } else { ROW_H }).sum();
-            let ptop = (groups[gi].top - SUB_PAD).min((SUB_BOTTOM - inner - 2.0 * SUB_PAD).max(0.0));
-            let mut y = ptop + SUB_PAD;
-            let rows: Vec<SubRow> = g
-                .items
-                .iter()
-                .map(|i| {
-                    let h = if i.separator { SEP_H } else { ROW_H };
-                    let r = SubRow { top: y, h, separator: i.separator };
-                    y += h;
-                    r
-                })
-                .collect();
-            let ph = y + SUB_PAD - ptop;
+            let (ptop, ph, rows) = sub_panel(g, groups[gi].top, 0.0);
             height = height.max(ptop + ph + PAD);
             subs.push((ptop, ph, rows));
         }
@@ -154,9 +223,10 @@ pub enum Hit {
 /// What is under (x, y) popup-local, the submenu of group `open` counting when it is open.
 pub fn hit(l: &Layout, open: Option<usize>, x: f32, y: f32) -> Option<Hit> {
     if let Some(g) = open {
-        if let Some((_, _, rows)) = l.subs.get(g) {
+        // BL10057: only the rows inside the panel are hit; one scrolled out of it is not there to click
+        if let Some((ptop, ph, rows)) = l.subs.get(g) {
             if x >= l.sub_x && x < l.sub_x + l.sub_w {
-                if let Some(i) = rows.iter().position(|r| !r.separator && y >= r.top && y < r.top + r.h) {
+                if let Some((i, _)) = rows.iter().enumerate().find(|(_, r)| !r.separator && on_panel(r, *ptop, *ph) && y >= r.top && y < r.top + r.h) {
                     return Some(Hit::Sub(g, i));
                 }
             }
@@ -522,13 +592,15 @@ impl State {
 /// The popup's rows for assistive tech: the groups, the block, and the open submenu's rows (popup-local logical px).
 pub fn a11y_rows(state: &State) -> Vec<(String, (f32, f32, f32, f32))> {
     let Some(m) = state.app_menu_model() else { return Vec::new() };
-    let l = layout(Some(&m), state.focused_app_has_actions);
+    // BL10057: the rows assistive tech is told about are the rows on screen
+    let l = view(Some(&m), state.focused_app_has_actions, state.app_menu_sub, state.app_menu_sub_sel);
     let mut v: Vec<(String, (f32, f32, f32, f32))> = m.groups.iter().zip(l.groups.iter()).map(|(g, r)| (format!("{}, submenu", g.title), (PAD, r.top, W - PAD * 2.0, r.h))).collect();
     let block = crate::popover_data::app_menu_items(state.focused_app_has_actions);
     v.extend(block.iter().zip(l.block.iter()).map(|(n, r)| (n.to_string(), (PAD, r.top, W - PAD * 2.0, r.h))));
     if let Some(g) = state.app_menu_sub {
-        if let (Some(group), Some((_, _, rows))) = (m.groups.get(g), l.subs.get(g)) {
-            v.extend(group.items.iter().zip(rows.iter()).filter(|(i, _)| !i.separator).map(|(i, r)| (i.label.clone(), (l.sub_x + 4.0, r.top, l.sub_w - 8.0, r.h))));
+        if let (Some(group), Some((ptop, ph, rows))) = (m.groups.get(g), l.subs.get(g)) {
+            // BL10057: the rows on screen only — a submenu longer than the panel scrolls, and its hidden rows are not offered
+            v.extend(group.items.iter().zip(rows.iter()).filter(|(i, r)| !i.separator && on_panel(r, *ptop, *ph)).map(|(i, r)| (i.label.clone(), (l.sub_x + 4.0, r.top, l.sub_w - 8.0, r.h))));
         }
     }
     v
@@ -628,6 +700,78 @@ mod tests {
         assert_eq!(hover_action(&l, Some(0), 0, l.sub_x + 20.0, rows[1].top + 4.0), Hover::Nothing);
         // away from every row: nothing
         assert_eq!(hover_action(&l, Some(0), 0, 5.0, 5.0), Hover::Nothing);
+    }
+
+    // ---- BL10057 (astra1217/menu-type-selection, P1): a long app menu can be typed through -----------------------------
+
+    /// A menu of `n` commands of one family, as an app with a long Window or View menu publishes it.
+    fn long_model(n: usize) -> Model {
+        let items: Vec<Item> = (0..n).map(|i| it(&format!("Command {:02}", i + 1), &format!("cmd{i}"), None)).collect();
+        Model { groups: vec![Group { title: "File".into(), items: vec![it("New", "new", None)] }, Group { title: "View".into(), items }] }
+    }
+
+    #[test]
+    fn bl10057_a_menu_that_fits_is_lifted_as_before_and_never_past_the_panel_area() {
+        // BL9871 kept: a menu of 15 items is lifted to end on the panel area, and does not scroll
+        let m = long_model(15);
+        let l = layout(Some(&m), false);
+        let (ptop, ph, rows) = &l.subs[1];
+        assert_eq!(*ptop + *ph, rows.last().unwrap().top + rows.last().unwrap().h + SUB_PAD);
+        assert!(*ptop + *ph <= SUB_BOTTOM + 0.5, "BL9871: the panel ends on the panel area: {} of {}", *ptop + *ph, SUB_BOTTOM);
+        assert_eq!(rows.len(), 15);
+        assert_eq!(scroll_to(14, &m.groups[1], l.groups[1].top), 0.0, "a menu that fits does not scroll");
+        // the layout is the one that is drawn and clicked (BL10057 wired both to view())
+        let v = view(Some(&m), false, Some(1), 14);
+        assert_eq!(v.subs[1].2.len(), 15, "every row is on screen when the menu fits");
+    }
+
+    #[test]
+    fn bl10057_typing_a_prefix_below_the_fold_scrolls_the_match_into_view() {
+        // 40 commands of 32 px: far taller than the 660 px panel area, so the menu scrolls
+        let m = long_model(40);
+        let base = layout(Some(&m), false);
+        let group_top = base.groups[1].top;
+        let labels: Vec<Option<&str>> = m.groups[1].items.iter().map(|i| Some(i.label.as_str())).collect();
+        // typing "command 4" picks Command 40, the last of the 40, which sits below the fold
+        let sel = find_prefix(&labels, "command 4", 0).expect("the typed prefix matches");
+        assert_eq!(m.groups[1].items[sel].label, "Command 40");
+        let scroll = scroll_to(sel as i32, &m.groups[1], group_top);
+        assert!(scroll > 0.0, "the match is below the fold, so the panel scrolls: {}", ROW_H * 40.0);
+        let (ptop, ph, rows) = sub_panel(&m.groups[1], group_top, scroll);
+        let r = &rows[sel as usize];
+        assert!(on_panel(r, ptop, ph), "BL10057: the typed match is whole inside the panel: {:?} in {}..{}", r, ptop, ptop + ph);
+        assert!(ptop + ph <= SUB_BOTTOM + 0.5, "BL10057: the scrolling panel stays on a 720 px screen: {}", ptop + ph);
+        // the row the painter and the click handler see is the row that was typed
+        let l = view(Some(&m), false, Some(1), sel as i32);
+        let (_, _, shown) = &l.subs[1];
+        assert!(shown.iter().any(|r| on_panel(r, l.subs[1].0, l.subs[1].1) && r.top == r.top), "the panel has rows");
+        assert_eq!(hit(&l, Some(1), l.sub_x + 20.0, r.top + 5.0), Some(Hit::Sub(1, sel as usize)), "the match is what a click or Return reaches");
+        // and a row scrolled out of the panel is not there to click
+        let out = rows.iter().enumerate().find(|(i, r)| !on_panel(r, ptop, ph)).map(|(i, r)| (i, r)).expect("some rows are scrolled out");
+        assert_eq!(hit(&l, Some(1), l.sub_x + 20.0, out.1.top + 5.0), None, "row {} is out of the panel", out.0);
+    }
+
+    #[test]
+    fn bl10057_the_shipped_paint_and_click_paths_use_the_scrolled_layout_and_a_6_px_selection() {
+        // the row's acceptance runs through State::app_menu_key (typing) and the pointer path; both read the layout from
+        // these two call sites, so a change there stops the typed match from being the row on screen
+        let draw = include_str!("draw.rs");
+        let state = include_str!("state.rs");
+        assert!(draw.contains("crate::app_menu::view(Some(&m), state.focused_app_has_actions, state.app_menu_sub, state.app_menu_sub_sel)"),
+            "BL10057: draw_popup must lay the app menu out through app_menu::view with the selection");
+        assert!(state.contains("crate::app_menu::view(Some(&model), self.focused_app_has_actions, self.app_menu_sub, self.app_menu_sub_sel)"),
+            "BL10057: the pointer path must hit the same scrolled layout the menu is drawn at");
+        // the selection is a 6 px pill inside the menu's 10 px panel
+        assert!(draw.contains("sankasi_toolkit::controls::spec::radius(\"sm\")"), "BL10057: the menu row's selection is the 6 px (sm) corner");
+        // Escape and Return: the submenu closes a level at a time, and Enter runs the chosen command
+        let keys = include_str!("app_menu.rs");
+        assert!(keys.contains("105 | 1 => {") && keys.contains("self.app_menu_back()"), "BL10057: Escape closes the submenu");
+        assert!(keys.contains("28 | 96 | 57 => {") && keys.contains("app_menu_activate_sub"), "BL10057: Return runs the selection");
+        // and the menus are solid in both themes (owner rule 15 Dec: no glass on a menu)
+        for dark in [true, false] {
+            let mat = sankasi_ui::material::Material::menu(dark);
+            assert!(!mat.is_glass(), "BL10057: the app menu is solid in {}", if dark { "Dark" } else { "Light" });
+        }
     }
 
     #[test]

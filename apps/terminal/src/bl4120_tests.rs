@@ -128,11 +128,16 @@ fn ac7_light_fg_bg_contrast_at_least_7_to_1() {
 }
 
 /// AC8: No gloss/glare — tab body luminance variation ≤ ±0.005 (flat ban).
+///
+/// BL5292 (loop #95): two sessions, so the tab strip is actually painted. With one session the app paints the
+/// single-session title row instead (BL9984) and there is no tab body in the sampled band at all — the check passed on an
+/// empty strip, and the session identity that now sits clear of the traffic lights (BL5292) tripped it instead.
 #[test]
 fn ac8_no_gloss_glare_on_tab_surface() {
     let theme = Theme::dark();
     let config = TermConfig::default();
     let mut tabs = TabManager::new(&config);
+    tabs.new_tab(&config);
     tabs.new_tab(&config);
     let buf = render_frame(&tabs, &theme);
     let bw = buf.size().0 as usize;

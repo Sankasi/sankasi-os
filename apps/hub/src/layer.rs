@@ -1,11 +1,4 @@
-//! BL5177: a full-screen wlr-layer-shell overlay with keyboard focus, an ARGB buffer,
-//! and vibrancy support for frosted card-glass panels. Adapted from the polkit-agent's
-//! LayerWindow (apps/polkit-agent/src/layer.rs, added in BL5174).
-//!
-//! The Hub is an Overlay-layer surface anchored to every edge with exclusive keyboard
-//! interactivity. Its buffer is drawn by the toolkit Renderer; vibrancy regions declare
-//! which parts of the surface should show frosted card glass (material 4) through the
-//! compositor's vibrancy shader.
+// BL5177: a full-screen wlr-layer-shell overlay with keyboard focus and an ARGB buffer.
 
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::sync::{Arc, Mutex};
@@ -57,6 +50,19 @@ pub struct LayerWindow {
 }
 
 impl LayerWindow {
+    /// Construct the overlay using the toolkit window configuration shape.
+    /// Layer-shell intentionally ignores the requested xdg size/title: the
+    /// compositor owns the full-screen surface and the app draws its card.
+    pub fn new_with_config(_config: sankasi_toolkit::window::WindowConfig) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new("sankasi-launcher")
+    }
+
+    pub fn scale_f(&self) -> f32 { 1.0 }
+
+    pub fn wait_events_or_fds(&mut self, _fds: &[std::os::fd::RawFd], timeout_ms: i32) -> Vec<WindowEvent> {
+        self.wait_events(timeout_ms)
+    }
+
     /// Connect and map an Overlay layer surface with namespace `namespace`; waits (up to 5 s)
     /// for the first configure.
     pub fn new(namespace: &str) -> Result<Self, Box<dyn std::error::Error>> {
@@ -84,7 +90,7 @@ impl LayerWindow {
         let layer = layers.get_layer_surface(
             &surface,
             None,
-            lshell::Layer::Overlay,
+            lshell::Layer::Top,
             namespace.into(),
             &qh,
             (),

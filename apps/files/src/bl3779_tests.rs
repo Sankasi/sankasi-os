@@ -23,7 +23,7 @@ fn bl3779_context_menu_uses_glyph_only_with_category_hue() {
         ContextMenuItem { label: "Open".into(), icon: "folder".into(), action: ContextAction::Open },
         ContextMenuItem { label: "Copy".into(), icon: "copy".into(), action: ContextAction::Copy },
         ContextMenuItem { label: "Move to Trash".into(), icon: "trash".into(), action: ContextAction::MoveToTrash },
-        ContextMenuItem { label: "Open Terminal Here".into(), icon: "terminal".into(), action: ContextAction::OpenTerminalHere },
+        ContextMenuItem { label: "New Terminal at Folder".into(), icon: "terminal".into(), action: ContextAction::OpenTerminalHere },
     ];
 
     draw_context_menu_with_icons(&mut buf, &theme, &mut font, &mut icons, &items, 0, 100, 100, 900, 508);

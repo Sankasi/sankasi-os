@@ -69,6 +69,9 @@ pub enum WindowEvent {
     PointerLeave,
     /// Pointer button press/release.
     PointerButton { button: u32, pressed: bool },
+    /// Touch contact lifecycle, retaining the compositor serial for xdg move.
+    TouchDown { serial: u32, x: f64, y: f64 },
+    TouchUp,
     /// Text input from the keyboard (printable characters).
     TextInput { text: String },
     /// The wheel or touchpad scrolled by (dx, dy) logical px (positive dy = content moves up, i.e. towards the end of a list).
@@ -286,6 +289,9 @@ struct WindowState {
     parent_import: Option<wayland_protocols::xdg::foreign::zv2::client::zxdg_imported_v2::ZxdgImportedV2>,
     dialog_manager: Option<wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1>,
     dialog: Option<wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1>,
+    /// BL10040: text-input v3, only to say "a password is being typed here" (Secure Keyboard Entry); the toolkit does its own text.
+    text_input_manager: Option<wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    text_input: Option<wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::ZwpTextInputV3>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -419,6 +425,8 @@ impl Window {
             parent_importer: None,
             parent_import: None,
             dialog_manager: None,
+            text_input_manager: None,
+            text_input: None,
             dialog: None,
             seat: None,
             keyboard: None,
@@ -501,12 +509,11 @@ impl Window {
         let toplevel = xdg_surf.get_toplevel(&qh, ());
         toplevel.set_title(config.title.clone());
         toplevel.set_app_id(config.app_id.clone());
-        // Request maximized state so the terminal fills the screen on the test machine.
+        // BL10018: clients must not implicitly maximize on startup; restored
+        // geometry is clamped and centred by the compositor. Maximize is an
+        // explicit user action.
         toplevel.set_min_size(min.0 as i32, min.1 as i32);
         toplevel.set_max_size(max.0 as i32, max.1 as i32);
-        if max == (0, 0) {
-            toplevel.set_maximized();
-        }
         surface.commit();
 
         {
@@ -1035,6 +1042,28 @@ impl Window {
 
     /// BL582: update the xdg_toplevel title so the compositor and top bar
     /// reflect dynamic title changes (e.g. terminal tab/OSC 0 updates).
+    /// BL10040: Secure Keyboard Entry (macOS Terminal): while on, the window holds an enabled text input of the Password purpose,
+    /// which the compositor takes as a password field in focus (BL1553: its window cannot be captured or its keys observed).
+    /// False when the compositor offers no text input.
+    pub fn set_secure_input(&mut self, on: bool) -> bool {
+        use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{ContentHint, ContentPurpose};
+        let qh = self.queue.handle();
+        if self.state.text_input.is_none() {
+            let (Some(m), Some(seat)) = (self.state.text_input_manager.as_ref(), self.state.seat.as_ref()) else { return false };
+            self.state.text_input = Some(m.get_text_input(seat, &qh, ()));
+        }
+        let Some(ti) = self.state.text_input.as_ref() else { return false };
+        if on {
+            ti.enable();
+            ti.set_content_type(ContentHint::SensitiveData | ContentHint::HiddenText, ContentPurpose::Password);
+        } else {
+            ti.disable();
+        }
+        ti.commit();
+        let _ = self.conn.flush();
+        true
+    }
+
     pub fn set_title(&mut self, title: &str) {
         let guard = self.inner.lock().unwrap();
         if let Some(ref tl) = guard.toplevel {
@@ -1545,6 +1574,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for WindowState {
                 }
                 "xdg_wm_dialog_v1" => {
                     state.dialog_manager = Some(registry.bind(name, 1, qh, ()));
+                }
+                "zwp_text_input_manager_v3" => {
+                    state.text_input_manager = Some(registry.bind(name, 1, qh, ()));
                 }
                 "sankasi_vibrancy_manager_v1" => {
                     let m = registry.bind::<crate::vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, _, _>(name, 1, qh, ());
@@ -2685,6 +2717,13 @@ impl Dispatch<wayland_protocols::xdg::foreign::zv2::client::zxdg_imported_v2::Zx
         }
     }
 }
+impl Dispatch<wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for WindowState {
+    fn event(_: &mut Self, _: &wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3, _: wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+/// BL10040: the text input only marks Secure Keyboard Entry; what it would type (an input method's text) is not used.
+impl Dispatch<wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::ZwpTextInputV3, ()> for WindowState {
+    fn event(_: &mut Self, _: &wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::ZwpTextInputV3, _: wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
 impl Dispatch<wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1, ()> for WindowState {
     fn event(_: &mut Self, _: &wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1, _: wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
@@ -2712,9 +2751,16 @@ impl Dispatch<wl_touch::WlTouch, ()> for WindowState {
     ) {
         let now = std::time::Instant::now();
         let events = match event {
-            wl_touch::Event::Down { id, x, y, .. } => state.touch_gesture.down(id, x, y, now),
+            wl_touch::Event::Down { id, x, y, serial, .. } => {
+                state.last_button_serial = serial;
+                state.touch_gesture.down_with_serial(id, x, y, serial, now)
+            }
             wl_touch::Event::Motion { id, x, y, .. } => state.touch_gesture.motion(id, x, y),
-            wl_touch::Event::Up { id, .. } => state.touch_gesture.up(id, now),
+            wl_touch::Event::Up { id, .. } => {
+                let mut out = state.touch_gesture.up(id, now);
+                out.push(WindowEvent::TouchUp);
+                out
+            }
             wl_touch::Event::Cancel => {
                 state.touch_gesture.cancel();
                 Vec::new()

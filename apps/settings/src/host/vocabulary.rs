@@ -32,6 +32,9 @@ pub const BUILTIN_VOCABULARY: &[(&str, &str)] = &[
     ("vocab/printers.toml", include_str!("../../data/vocab/printers.toml")),
     ("vocab/privacy-security.toml", include_str!("../../data/vocab/privacy-security.toml")),
     ("vocab/region-language.toml", include_str!("../../data/vocab/region-language.toml")),
+    // BL10004: Lock Screen shipped the file and the declaration but not this registration (the BL9881
+    // landmine): vocabulary::of panicked on the first walk of the table, which took the Storage section links down with it.
+    ("vocab/lock-screen.toml", include_str!("../../data/vocab/lock-screen.toml")),
     ("vocab/sound.toml", include_str!("../../data/vocab/sound.toml")),
     ("vocab/startup.toml", include_str!("../../data/vocab/startup.toml")),
     // BL9900: the Trackpad pane's own vocabulary (the pane beside the combined Mouse & Touchpad row).
@@ -53,9 +56,12 @@ pub const BUILTIN_VOCABULARY: &[(&str, &str)] = &[
     ("vocab/screen-time.toml", include_str!("../../data/vocab/screen-time.toml")),
     ("vocab/sharing.toml", include_str!("../../data/vocab/sharing.toml")),
     ("vocab/startup-disk.toml", include_str!("../../data/vocab/startup-disk.toml")),
+    // BL10004: the Storage pane's own vocabulary (its declaration and binding joined the built-ins).
+    ("vocab/storage.toml", include_str!("../../data/vocab/storage.toml")),
     ("vocab/transfer-reset.toml", include_str!("../../data/vocab/transfer-reset.toml")),
     // BL9883: Wi-Fi with its own pane.
     ("vocab/wifi.toml", include_str!("../../data/vocab/wifi.toml")),
+    ("vocab/lock-screen.toml", include_str!("../../data/vocab/lock-screen.toml")),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

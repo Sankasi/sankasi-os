@@ -128,11 +128,11 @@ mod tests {
 
     // BL9900: Trackpad, the macOS-style page beside the combined Mouse & Touchpad row
     // BL9883: Wi-Fi is its own pane, beside Network in the Network section, after it.
-    const SIDEBAR_ORDER: [&str; 37] = [
-        "Display", "Wi-Fi", "Network", "Bluetooth", "Sound", "Power", "Users", "Wallpaper", "Desktop & Dock", "Keyboard", "Appearance", "Mouse & Touchpad", "Mouse", "Trackpad",
-        "Privacy & Security", "Lock Screen", "Biometrics", "Sankasi Assistant", "Date & Time", "Region & Language",
-        "About", "Accessibility", "AirDrop & Handoff", "Apps", "Autofill & Passwords", "Backups", "Default Apps", "Focus", "Notifications", "Printers", "Screen Time",
-        "Sharing", "Spotlight", "Startup", "Startup Disk", "Transfer & Reset", "Updates",
+    // BL10004: Storage joined the sidebar as its own row (sorted section, between Startup Disk and Transfer & Reset).
+    const SIDEBAR_ORDER: [&str; 38] = [
+        "Wi-Fi", "Bluetooth", "Network", "Battery", "Accessibility", "Appearance", "Desktop & Dock", "Displays", "Spotlight", "Wallpaper",
+        "Notifications", "Sound", "Focus", "Screen Time", "Lock Screen", "Privacy & Security", "Biometrics", "Users & Groups",
+        "Keyboard", "Mouse & Trackpad", "Printers", "Region & Language", "Date & Time", "About", "Updates", "Default Apps", "Apps", "Startup", "Storage", "AirDrop & Handoff", "Autofill & Passwords", "Sharing", "Backups", "Startup Disk", "Transfer & Reset", "Sankasi Assistant", "Fonts", "Media Sharing",
     ];
 
     fn fixture_dir(with_content: &[&str]) -> tempfile::TempDir {
@@ -152,7 +152,7 @@ mod tests {
         let mut sorted = labels.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 37, // BL9900: Trackpad; BL9940: Desktop & Dock; BL9891: Spotlight; BL9883: Wi-Fi
+        assert_eq!(sorted.len(), 38, // BL9900: Trackpad; BL9940: Desktop & Dock; BL9891: Spotlight; BL9883: Wi-Fi; BL10004: Storage
             // BL3526: the Biometrics pane, BL2780: Focus
              "every declared pane appears exactly once");
         let (set, refused) = load_set(&[]);

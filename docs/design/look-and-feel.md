@@ -102,17 +102,21 @@ Decoration frost uses `material.chrome` per `depth-text-glass-rev1.md §2.1`: bl
 
 ### 3.1 Traffic-light controls (left side)
 
-Three round buttons, 12 px diameter, 16 px gap (centre-to-centre 28 px), 8 px visible left padding from window edge. Each has its own non-overlapping 28 × 28 px pointer target, as required by §6. Unified clients reserve 96 px for the cluster and its following gap. Colours are fixed identity tokens, not theme-derived:
+Three round buttons, 12 px diameter, 8 px gap (centre-to-centre 20 px), the first button's hit area inset 20 px from the title bar edge (the 12 px disc sits centred in it, so its visible left edge is at 24 px). Each has its own non-overlapping 20 × 20 px pointer target, as required by §6; adjacent targets tile with no dead gap. Unified clients reserve 96 px for the cluster and its following gap. Colours are fixed identity tokens — the macOS set the maintainers chose in BL9984 (16 Dec 2026), not theme-derived:
 
 | Button | Resting | Hover | Pressed | Inactive |
 |---|---|---|---|---|
-| Close | coral `#E8645A` | brighten 20 % | darken 8 % | desaturate 40 %, opacity 0.6 |
-| Minimize | amber `#E8B44A` | brighten 20 % | darken 8 % | desaturate 40 %, opacity 0.6 |
-| Maximize / restore | teal `#5ABAA8` | brighten 20 % | darken 8 % | desaturate 40 %, opacity 0.6 |
+| Close | red `#FF5F57` | brighten 20 % | darken 8 % | neutral macOS grey |
+| Minimize | amber `#FEBC2E` | brighten 20 % | darken 8 % | neutral macOS grey |
+| Maximize / restore | green `#28C840` | brighten 20 % | darken 8 % | neutral macOS grey |
 
 Hover brightness is a 20 % increase in linear-light sRGB relative luminance: decode each identity channel, multiply by 1.20, then encode again. This preserves the current identity hues without uneven channel clipping.
 
-Icons (×, −, □ / ⧉) are 8 px, drawn in white at 90 % opacity; appear only on hover or when the window is focused and the pointer is within the title bar. Hit target per button: 28 × 28 px centred on the glyph.
+Inactive (BL9053, coordinator decision 12 Dec, macOS behaviour): an inactive window's three traffic lights are one neutral grey (`macos_buttons.inactive_grey`: `#85858C` dark, `#CDCDD0` light) — not a desaturated identity colour.
+
+These values supersede the first §3.1 set (coral `#E8645A`, amber `#E8B44A`, teal `#5ABAA8`, 16 px gap, 28 px centre-to-centre), which BL5292's loop #99 review (2026-12-17-0226) found the paint no longer matched.
+
+Icons (×, −, □ / ⧉) are 8 px, drawn in white; a focused window shows them at 50 % alpha at rest (BL9668: never "tiny unlabeled dots"), rising to 90 % on hover or when the pointer is within the title bar; an unfocused window shows none at rest. Hit target per button: 20 × 20 px centred on the glyph.
 
 ### 3.2 Title area
 

@@ -9,6 +9,7 @@
 //!
 //! The event loop does not poll for this: `next_wake` gives the time until the lock is due and the idle wait never sleeps
 //! past it (D09).
+use sankasi_toolkit::login_mac::BottomAction;
 use super::idle_policy::{IdleEvent, IdlePolicyManager, IdleState};
 use crate::state::{CompositorState, SessionLockState};
 use std::path::PathBuf;
@@ -85,6 +86,14 @@ pub struct LockPrompt {
     /// BL2221: a press (pointer, or Space waiting for its release) is on the Switch User button.
     pub switch_down: bool,
     switch_requested: bool,
+    /// BL10025: Sleep, Restart and Shut Down in the bottom row: under the pointer, pressed, and with the keyboard focus.
+    pub power_hover: Option<BottomAction>,
+    pub power_down: Option<BottomAction>,
+    pub power_focus: Option<BottomAction>,
+    /// Restart or Shut Down was pressed once: a second press in [`POWER_CONFIRM_MS`] does it (open work would be lost).
+    power_armed: Option<(BottomAction, std::time::Instant)>,
+    /// What the person confirmed, for the session to do once.
+    power_request: Option<BottomAction>,
     /// BL2625: the user picker (the avatar grid Switch User opens); see `session::user_picker`.
     pub picker: super::user_picker::UserPicker,
     /// BL3076: when the picker's view began to come in, and when it began to go out (the 200 ms crossfade with the lock card).
@@ -94,7 +103,44 @@ pub struct LockPrompt {
     pub lockout_until: Option<std::time::Instant>,
 }
 
+/// BL10025: how long Restart and Shut Down on the lock screen wait for the second press.
+pub const POWER_CONFIRM_MS: u128 = 5000;
+
 impl LockPrompt {
+    /// BL10025: a control of the bottom row was pressed. Sleep acts at once; Restart and Shut Down end the session with whatever is open in it, so
+    /// they act on the second press.
+    pub fn press_power(&mut self, what: BottomAction) {
+        let confirmed = self.power_armed() == Some(what);
+        self.power_armed = None;
+        match what {
+            BottomAction::SwitchUser => return,
+            BottomAction::Restart | BottomAction::ShutDown if !confirmed => self.power_armed = Some((what, super::lock_extras::now())),
+            _ => self.power_request = Some(what),
+        }
+        self.rev += 1;
+    }
+
+    /// The control that waits for its second press.
+    pub fn power_armed(&self) -> Option<BottomAction> {
+        self.power_armed.filter(|(_, t)| super::lock_extras::now().saturating_duration_since(*t).as_millis() < POWER_CONFIRM_MS).map(|(a, _)| a)
+    }
+
+    /// Anything else the person does takes the question back.
+    pub fn disarm_power(&mut self) {
+        if self.power_armed.take().is_some() {
+            self.rev += 1;
+        }
+    }
+
+    /// The line under the field while Restart or Shut Down waits for its second press.
+    pub fn power_question(&self) -> Option<String> {
+        self.power_armed().map(|a| format!("Unsaved work will be lost. Press {} again.", a.label()))
+    }
+
+    pub fn take_power_request(&mut self) -> Option<BottomAction> {
+        self.power_request.take()
+    }
+
     /// BL1216: set whether a smart card is present; bumps revision on change.
     pub fn set_smart_card_present(&mut self, present: bool) {
         if self.smart_card_present != present {
@@ -170,6 +216,8 @@ impl LockPrompt {
         self.password.chars().count()
     }
     pub fn type_char(&mut self, c: char) {
+        self.disarm_power();
+        self.power_focus = None;
         if self.card.visible() {
             // BL1216: the PIN field takes digits only
             if self.card.type_char(c, std::time::Instant::now()) {
@@ -232,6 +280,7 @@ impl LockPrompt {
     /// systems where system_roster() returns only the current account.
     pub fn activate_switch_user_with(&mut self, roster: Vec<super::user_picker::PickerUser>, current: &str) {
         self.wipe();
+        self.disarm_power();
         self.switch_down = false;
         if !roster.is_empty() {
             self.picker.open(roster, (!current.is_empty()).then_some(current));
@@ -314,18 +363,22 @@ impl LockPrompt {
     pub fn set_locked_for_tests(&mut self, ago: std::time::Duration) {
         self.locked_since = super::lock_extras::now().checked_sub(ago);
     }
-    /// BL2621-BL2625: Tab (or Shift+Tab) through the lock screen's controls: the password field, Switch User when it is shown, then the three
-    /// media buttons when the media row is. Wraps around.
+    /// BL2621-BL2625: Tab (or Shift+Tab) through the lock screen's controls: the password field, Switch User when it is shown, the three media buttons
+    /// when the media row is, then Sleep, Restart and Shut Down (BL10025). Wraps around.
     pub fn tab(&mut self, forward: bool, switch_shown: bool, media_shown: bool) {
-        // 0 field, 1 switch, 2..=4 media
+        const POWER: [BottomAction; 3] = [BottomAction::Sleep, BottomAction::Restart, BottomAction::ShutDown];
+        // 0 field, 1 switch, 2..=4 media, 5..=7 power
         let mut order = vec![0usize];
         if switch_shown { order.push(1); }
         if media_shown { order.extend([2, 3, 4]); }
-        let cur = if self.switch_focus { 1 } else if let Some(m) = self.media_focus { 2 + m } else { 0 };
+        order.extend([5, 6, 7]);
+        let cur = if self.switch_focus { 1 } else if let Some(m) = self.media_focus { 2 + m } else if let Some(p) = self.power_focus { 5 + POWER.iter().position(|a| *a == p).unwrap_or(0) } else { 0 };
         let pos = order.iter().position(|o| *o == cur).unwrap_or(0);
         let next = order[if forward { (pos + 1) % order.len() } else { (pos + order.len() - 1) % order.len() }];
         self.switch_focus = next == 1;
-        self.media_focus = (next >= 2).then(|| next - 2);
+        self.media_focus = (2..5).contains(&next).then(|| next - 2);
+        self.power_focus = next.checked_sub(5).map(|i| POWER[i]);
+        self.disarm_power();
         self.rev += 1;
     }
     /// The focused media button was pressed (Enter, Space, or a click that ended on it).
@@ -381,6 +434,9 @@ impl LockPrompt {
         }
         if self.motion_active(reduced) {
             self.rev += 1;
+        }
+        if self.power_armed.is_some() && self.power_armed().is_none() {
+            self.disarm_power();
         }
     }
     /// BL2623: how long this lock has lasted.
@@ -444,6 +500,11 @@ impl LockPrompt {
         self.switch_hover = false;
         self.switch_down = false;
         self.switch_requested = false;
+        self.power_hover = None;
+        self.power_down = None;
+        self.power_focus = None;
+        self.power_armed = None;
+        self.power_request = None;
         self.picker_t0 = None;
         self.picker_closed_t0 = None;
         self.locked_at = Some(std::time::Instant::now());

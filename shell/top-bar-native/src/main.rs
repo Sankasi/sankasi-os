@@ -19,6 +19,8 @@ mod attention;
 #[cfg(test)]
 mod bl1325_tests;
 #[cfg(test)]
+mod bl10072_tests;
+#[cfg(test)]
 mod bl2152_tests;
 #[cfg(test)]
 mod bl1293_tests;
@@ -103,6 +105,8 @@ mod dock_magnify;
 mod dock_overlay;
 /// BL9890: the menu bar choices of Settings > Appearance the bar applies.
 mod menu_bar_prefs;
+/// BL10007 (owner/topbar-solid-no-islands): the one full-width solid bar's surface, colours and demo switch.
+mod solid_bar;
 mod network_tooltip;
 mod network_tooltip_surface;
 mod inspect_a11y;
@@ -155,6 +159,7 @@ mod battery_menu;
 mod sound_menu;
 mod app_menu;
 mod menu_bar;
+mod menu_hint;
 mod popup;
 mod privacy;
 mod geoclue;
@@ -996,11 +1001,19 @@ mod bl9872_tests;
 #[path = "bl9917_tests.rs"]
 mod bl9917_tests;
 #[cfg(test)]
+#[path = "bl5609_tests.rs"]
+mod bl5609_tests;
+#[cfg(test)]
 #[path = "bl9792_tests.rs"]
 mod bl9792_tests;
 #[cfg(test)]
 #[path = "bl9818_tests.rs"]
 mod bl9818_tests;
+/// BL10015 (topbar/menu-button-white-disc, P1): the pressed menu button keeps its three lines in both looks and no
+/// white disk is left on the bar when a popover closes.
+#[cfg(test)]
+#[path = "bl10015_tests.rs"]
+mod bl10015_tests;
 #[cfg(test)]
 #[path = "bl5163_tests.rs"]
 mod bl5163_tests;

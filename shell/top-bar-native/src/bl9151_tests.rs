@@ -20,8 +20,11 @@ fn dark_body_is_lighter_than_text_tint() {
     assert_eq!(bar_body_tint_alpha(true, true), 1.0);
 }
 
+/// BL10007 (owner/topbar-solid-no-islands): the bar is one solid surface, so the under-ink tint halo
+/// (BL9151's raise of the chrome tint under text and icons) is a no-op — the shipped bar never lifts a
+/// second tint under the ink.
 #[test]
-fn pad_raises_tint_under_ink_only() {
+fn pad_is_a_noop_on_the_solid_bar() {
     let theme = dark_theme();
     let (w, h) = (400u32, 32u32);
     let mut pm = Pixmap::new(w, h).unwrap();
@@ -29,15 +32,7 @@ fn pad_raises_tint_under_ink_only() {
     let bare = pm.clone();
     // a 30 x 10 "label" of white ink at x 40..70, y 11..21
     fill_rect(&mut pm, 40.0, 11.0, 30.0, 10.0, [255, 255, 255], 1.0, 1.0);
-    let ink_before: Vec<u8> = pm.data()[((15 * w + 50) * 4) as usize..][..4].to_vec();
+    let before = pm.data().to_vec();
     pad_under_bar_ink(&mut pm, &bare, &theme, h as f32, 1.0);
-    let a = |x: u32, y: u32, p: &Pixmap| p.data()[((y * w + x) * 4 + 3) as usize];
-    // next to the label (3 px left of it): the tint rose toward bar_text_alpha
-    let near = a(37, 16, &pm) as f32 / 255.0;
-    assert!(near > bar_body_tint_alpha(true, false) + 0.08, "under-text halo alpha {near}");
-    assert!(near <= bar_text_tint_alpha(true) + 0.02, "halo not above the text tint: {near}");
-    // far from any ink: the bright body glass is untouched
-    assert_eq!(a(300, 16, &pm), a(300, 16, &bare), "empty glass keeps the body tint");
-    // the ink itself is left as drawn
-    assert_eq!(&pm.data()[((15 * w + 50) * 4) as usize..][..4], &ink_before[..]);
+    assert_eq!(pm.data(), &before[..], "BL10007: the solid bar keeps one tint — no halo under the ink");
 }

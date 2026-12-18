@@ -89,7 +89,9 @@ fn the_context_menu_follows_the_object_the_place_and_the_selection() {
     for a in [A::OpenWith, A::Extract, A::BrowseAsRoot, A::FindSimilarImages, A::OpenTerminalHere] {
         assert!(!acts(&m).contains(&a), "{a:?} with two selected");
     }
-    assert!(m.iter().find(|x| x.0 == A::Rename).and_then(|x| x.2.clone()).is_some(), "Rename is greyed with its reason");
+    // BL10061: two selected rename together ("Rename 2 Items..."), offered and enabled, in place of the single Rename
+    assert!(!acts(&m).contains(&A::Rename), "the single Rename gives way");
+    assert!(m.iter().find(|x| x.0 == A::RenameItems).is_some_and(|x| x.2.is_none()), "Rename 2 Items is offered and enabled");
     danger_is_last(&m);
     w.model.close_context_menu();
     // a remote sftp folder: no terminal, no Move to Trash
@@ -192,38 +194,24 @@ fn the_copy_review_states_free_space_the_filesystem_limit_and_the_quota() {
 // ---- BL2074 ---------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn hovering_a_row_offers_a_checkbox_and_a_quick_preview_without_moving_the_name() {
+fn hovering_a_row_has_no_checkbox_and_space_previews() {
     let (_t, home) = sandbox();
     for n in ["a.txt", "b.txt", "c.txt"] {
         fs::write(home.join("Documents").join(n), n).unwrap();
     }
     let mut w = Win::new(&home.join("Documents"));
     w.draw();
-    assert!(!crate::controls::all().iter().any(|h| matches!(h.act, Act::RowCheck(_) | Act::RowPreview(_))), "nothing before the pointer is there");
+    assert!(!crate::controls::all().iter().any(|h| matches!(h.act, Act::RowCheck(_))), "nothing before the pointer is there");
     let cols_before = crate::view::list_columns(0, 900);
     w.content.hovered_index = Some(1);
     w.draw();
-    let check = crate::controls::all().into_iter().find(|h| h.act == Act::RowCheck(1)).expect("the checkbox appears on the hovered row");
-    let prev = crate::controls::all().into_iter().find(|h| h.act == Act::RowPreview(1)).expect("and the quick preview");
-    assert!(!crate::controls::all().iter().any(|h| matches!(h.act, Act::RowCheck(0) | Act::RowCheck(2) | Act::RowPreview(0) | Act::RowPreview(2))), "only the hovered row");
-    assert!(check.x < prev.x && check.y == prev.y + 1 - 1 || check.y.abs_diff(prev.y) <= 2);
+    assert!(!crate::controls::all().iter().any(|h| matches!(h.act, Act::RowCheck(_))), "BL10017: hover must not add a checkbox");
     assert_eq!(crate::view::list_columns(0, 900), cols_before, "the name column did not move");
-    // the checkbox toggles selection without opening
-    let here = w.model.current_path_str().to_string();
-    assert!(w.click(&Act::RowCheck(1)));
-    assert_eq!(w.model.current_path_str(), here, "nothing opened");
-    assert_eq!(w.model.selected_name().as_deref(), Some("b.txt"));
     // Space on a focused row opens the quick preview (Quick Look, BL2631)
     w.model.close_quick_look();
     w.select("c.txt");
     w.key(57, false, false, false);
     assert!(w.model.quick_look.is_some(), "Space reaches quick preview without the pointer");
-    // the preview affordance does the same by pointer
-    w.model.close_quick_look();
-    w.content.hovered_index = Some(0);
-    w.draw();
-    assert!(w.click(&Act::RowPreview(0)));
-    assert!(w.model.quick_look.is_some());
 }
 
 // ---- BL2075 ---------------------------------------------------------------------------------------------------------------
@@ -347,13 +335,15 @@ fn a_restore_that_cannot_go_back_is_explained_with_two_ways_forward_and_works_to
     w.model.navigate_to(crate::model::trash_files_dir().to_str().unwrap());
     w.select("a.txt");
     w.model.restore_selected_trash();
-    let Some(ActiveDialog::Panel(p)) = &w.model.active_dialog else { panic!("the guide is shown, not a silent failure") };
-    assert!(p.lines[0].text.contains("no longer exists") && p.lines[0].text.contains("a.txt"), "{}", p.lines[0].text);
-    assert_eq!(p.footer.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["Restore to Home", "Choose a folder\u{2026}"]);
+    // BL10062: a gone folder is the Put Back sheet (recreate it, Home, or a chosen folder), not a silent failure
+    let Some(ActiveDialog::PutBack(p)) = &w.model.active_dialog else { panic!("the Put Back sheet is shown, not a silent failure") };
+    assert_eq!(p.missing, vec![(item.clone(), gone.join("a.txt"))]);
     assert!(item.exists(), "nothing was done yet");
-    // Restore to Home
-    w.draw();
-    assert!(w.click(&Act::RestoreGuideHome(item.clone())));
+    for act in [Act::PutBackRecreate, Act::PutBackHome, Act::RestoreGuideChoose(item.clone())] {
+        assert!(w.registered(&act), "{act:?} is offered");
+    }
+    // Put Back in Home
+    assert!(w.click(&Act::PutBackHome));
     assert_eq!(fs::read_to_string(home.join("a.txt")).unwrap(), "A");
     assert!(!item.exists() && !trash_info("a.txt").exists(), "the Trash entry goes after the success");
     // 2. a read-only parent

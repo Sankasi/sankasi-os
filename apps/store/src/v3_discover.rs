@@ -14,6 +14,34 @@ use crate::browse_model::{self as bm, GAP_X};
 use crate::state::StoreState;
 use crate::store_core::appstream::AppInfo;
 
+thread_local! {
+    static LAST_CUE: std::cell::Cell<Option<(i32, i32, i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// BL10056: where the last Discover frame on this thread drew its scroll cue (None: not drawn). The page is given the height above
+/// the footer bands, so the cue's place is the drawer's to say, not a window-height formula's.
+pub fn last_scroll_cue() -> Option<(i32, i32, i32, i32)> {
+    LAST_CUE.with(|c| c.get())
+}
+
+/// BL5293 (loop #77, "Two small toolbar symbols are difficult to identify"): the settings button's
+/// 16 px slider glyph — three full-width lines with a knob on each, in the primary ink. Vector
+/// primitives, so the symbol is the same mark at every scale and never depends on a font's
+/// pictograph fallback.
+pub(crate) fn toolbar_slider_glyph(buf: &mut Renderer, gx: i32, gy: i32, c: [u8; 3]) {
+    for (ly, knob_x) in [(gy + 2, gx + 4), (gy + 7, gx + 11), (gy + 12, gx + 7)] {
+        crate::design::blend_rounded(buf, gx, ly, 16, 2, 1.0, c, 1.0);
+        sankasi_toolkit::controls::aa_circle(buf, (knob_x + 3) as f32, (ly + 1) as f32, 2.8, c);
+    }
+}
+
+/// BL5293 (loop #77): the account button's 16 px person silhouette — a head disc over a shoulder
+/// block, in the primary ink.
+pub(crate) fn toolbar_person_glyph(buf: &mut Renderer, gx: i32, gy: i32, c: [u8; 3]) {
+    sankasi_toolkit::controls::aa_circle(buf, (gx + 8) as f32, (gy + 4) as f32, 3.2, c);
+    crate::design::blend_rounded(buf, gx + 2, gy + 9, 12, 6, 3.0, c, 1.0);
+}
+
 /// Draw the full v3 Discover page: sidebar + scrollable content area.
 pub fn draw(
     now: std::time::Instant,
@@ -39,7 +67,8 @@ pub fn draw(
     // their cards never paint behind the fixed footer band.
     let footer_reserve: u32 = 28 + 12;
     let viewport_bottom = height.saturating_sub(footer_reserve);
-    buf.set_clip_y_max(Some(viewport_bottom));
+    // BL10056: the ceiling is in physical pixels (the Renderer's unit); a logical value clipped a scaled window's content half-way.
+    buf.set_clip_y_max(Some((viewport_bottom as f32 * buf.scale_f()).round() as u32));
     let _mx = bm::v3_content_x();
     let _mw = bm::v3_content_w(width);
 
@@ -76,7 +105,10 @@ pub fn draw(
         let s_face = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
         let s_fill = crate::design::mix(s_face, [255, 255, 255], 0.10 * s_level);
         crate::design::blend_rounded(buf, settings_x, ctrl_y, ctrl_w, ctrl_h, ctrl_h as f32 / 2.0, s_fill, 0.92);
-        dt(buf, font, settings_x + 6, ctrl_y + 6, "\u{2699}", fg);
+        // BL5293 (loop #77, "Two small toolbar symbols are difficult to identify"): a 16 px vector
+        // slider glyph (three lines with their knobs), not the \u{2699} text glyph — the font's pictograph
+        // rendered as an unidentifiable speck at this size.
+        toolbar_slider_glyph(buf, settings_x + 6, ctrl_y + (ctrl_h - 16) / 2, fg);
         // Account avatar button
         let acct_x = settings_x - ctrl_w - ctrl_gap;
         crate::design::register_focus_button(buf, acct_x, ctrl_y, ctrl_w, ctrl_h, "Account", true);
@@ -84,7 +116,9 @@ pub fn draw(
         let a_face = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
         let a_fill = crate::design::mix(a_face, [255, 255, 255], 0.10 * a_level);
         crate::design::blend_rounded(buf, acct_x, ctrl_y, ctrl_w, ctrl_h, ctrl_h as f32 / 2.0, a_fill, 0.92);
-        dt(buf, font, acct_x + 7, ctrl_y + 6, "\u{1F464}", fg);
+        // BL5293 (loop #77): the account button carries a 16 px vector person silhouette (head and
+        // shoulders in the primary ink), not the \u{1F464} emoji whose font fallback was a blank box.
+        toolbar_person_glyph(buf, acct_x + (ctrl_w - 16) / 2, ctrl_y + (ctrl_h - 16) / 2, fg);
     }
 
     // ── Hero Carousel (§4.1) ──────────────────────────────────────────────
@@ -124,73 +158,29 @@ pub fn draw(
     let loading_timed_out = state.refreshing_since
         .map(|s| now.saturating_duration_since(s).as_secs() >= 10)
         .unwrap_or(false);
+    // BL10056: under the hero, the App Store's sections (v3_sections): a titled row of app tiles each, a section with no apps not
+    // drawn at all. While the catalogue loads, grey tiles hold the sections' places; when the load failed, the first section's
+    // place carries the error and its Retry.
+    let view_top = bm::v3_content_top();
+    let view_bottom = viewport_bottom as i32;
     if state.is_loading() && !loading_timed_out {
         let ms = (now.elapsed().as_secs_f64() * 1000.0).fract() * 1200.0;
-        // Editorial story skeletons at their actual positions.
-        for i in 0..4 {
-            let (cx, cy, cw, ch) = bm::v3_story_rect(i, width, scroll_y);
-            crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
-        }
-        // Shelf skeletons inside each shelf's card strip area so the
-        // loading indicator is contained within the section boundary.
-        let shelf_names = StoreState::v3_shelf_names();
-        for (si, _name) in shelf_names.iter().enumerate() {
-            let shelf_top = bm::v3_shelf_top_w(si, width, scroll_y)
-                + bm::V3_SHELF_TITLE_H + bm::V3_SHELF_TITLE_GAP;
-            for slot in 0..4 {
-                let (cx, cy, cw, ch) = bm::v3_medium_card_rect(slot, 0, shelf_top);
-                crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
-            }
-        }
-        // BL9711: category tiles get explicit loading skeletons at their
-        // actual grid positions, so loading placeholders carry a visible
-        // loading state instead of absent titles/descriptions.
-        for ci in 0..state.v3_categories().len() {
-            let (cx, cy, cw, ch) = bm::v3_category_tile_rect(ci, width, scroll_y);
-            crate::design::skeleton_card(buf, theme, cx, cy, cw, ch, ms);
-        }
+        crate::v3_sections_draw::draw_skeletons(buf, theme, width, scroll_y, view_bottom, ms);
     }
-
-    // ── Editorial Stories (§4.2) ──────────────────────────────────────────
-    let stories = state.v3_editorial_stories();
-    if !stories.is_empty() {
-        draw_editorial_stories(buf, theme, font, state, &stories, width, scroll_y);
-    }
-
-    // ── Horizontal Shelves (§4.3) ─────────────────────────────────────────
-    // BL9661: always render shelf headings and rationale so sections are never
-    // "large unexplained panels". When a section has no apps and the catalogue
-    // load has timed out (>10 s), show an inline error explanation with a
-    // Retry capsule inside the section area instead of skipping it entirely.
-    let shelf_names = StoreState::v3_shelf_names();
+    crate::v3_sections_draw::draw(buf, theme, font, state, width, scroll_y, view_top, view_bottom, now);
     let catalogue_failed = state.refreshing_since
         .map(|s| now.saturating_duration_since(s).as_secs() >= 10)
         .unwrap_or(false);
-    for (si, name) in shelf_names.iter().enumerate() {
-        let apps = state.v3_shelf_apps(name, 12);
-        if !apps.is_empty() {
-            draw_shelf(buf, theme, font, state, si, name, &apps, width, scroll_y, now);
-        } else {
-            // BL9661: draw heading + rationale even when section is empty so
-            // the user sees what this area is for rather than a blank panel.
-            draw_shelf_heading(buf, theme, font, si, name, width, scroll_y);
-            // When the catalogue failed to load, show inline error + Retry
-            // inside the section's card strip area so each failed section
-            // carries its own recovery action.
-            if catalogue_failed {
-                draw_shelf_section_error(buf, theme, font, si, width, scroll_y);
-            }
-        }
+    if state.v3_sections().is_empty() && catalogue_failed {
+        draw_shelf_section_error(buf, theme, font, 0, width, scroll_y);
     }
-
-    // ── Category Tiles (§4.4) ─────────────────────────────────────────────
-    let cats = state.v3_categories();
-    draw_category_tiles(buf, theme, font, &cats, width, scroll_y);
 
     // BL9008 (loop 63): "Editor's Picks actions are cut off at the viewport bottom without a clear scroll cue": while there is more page below,
     // a round chevron button sits at the bottom centre of the content (the shelf's own chevron says the same sideways)
+    LAST_CUE.with(|c| c.set(None));
     if state.v3_more_below(width, height + 28) {
         let (bx, by, bw, bh) = bm::v3_scroll_cue_rect(width, height + 28);
+        LAST_CUE.with(|c| c.set(Some((bx, by, bw, bh))));
         let base = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
         crate::design::blend_rounded(buf, bx, by, bw, bh, bw as f32 / 2.0, base, 0.92);
         crate::design::rim_light(buf, bx, by, bw, bh, bw as f32 / 2.0, 0.3);
@@ -3169,12 +3159,13 @@ mod bl9447_tests {
         let body = &src[fn_start..fn_end];
         assert!(body.contains("if state.is_loading()"),
             "BL9447: draw must check is_loading() for skeleton rendering");
-        assert!(body.contains("skeleton_card(buf, theme,"),
-            "BL9447: loading must render skeleton_card via shipped design function");
-        assert!(body.contains("v3_story_rect"),
-            "BL9447: skeletons must use v3_story_rect for editorial positions");
-        assert!(body.contains("v3_medium_card_rect"),
-            "BL9447: skeletons must use v3_medium_card_rect for shelf positions");
+        // BL10056: the skeletons sit at the sections' tile places (v3_sections_draw::draw_skeletons)
+        assert!(body.contains("draw_skeletons(buf, theme,"),
+            "BL9447: loading must render the sections' skeleton tiles");
+        let sk = include_str!("v3_sections_draw.rs");
+        let sk = &sk[sk.find("pub fn draw_skeletons(").expect("draw_skeletons exists")..];
+        assert!(sk.contains("skeleton_card(buf, theme,") && sk.contains("tile_rect("),
+            "BL9447: skeletons are the shipped skeleton_card at the tiles' own rects");
     }
 
     /// BL9447: skeleton_card uses card material (12 px radius, tint 0.30/0.38)

@@ -171,6 +171,7 @@ fn bl639_reduced_transparency_and_high_contrast_keep_decoration_pixels_opaque() 
 /// BL4415 (the shipped default, window acrylic on; docs/design/window-acrylic/spec.md: one pane for title bar and body, no frost of the bar's
 /// own): over bright, dark and saturated backdrops, at both scales and in both looks, the empty title area is the window acrylic over the
 /// (flat, so unblurred) backdrop: `window_acrylic::shade` with the cloud field and grain at that pixel.
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 fn bl4415_the_title_bar_is_the_window_acrylic_over_bright_dark_and_saturated_backdrops() {
     crate::window_acrylic::set_enabled_for_test(true);

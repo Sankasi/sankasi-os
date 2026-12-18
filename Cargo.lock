@@ -3741,6 +3741,7 @@ version = "0.1.0"
 dependencies = [
  "resvg",
  "tiny-skia",
+ "ttf-parser 0.25.1",
  "usvg",
 ]
 
@@ -3895,6 +3896,7 @@ dependencies = [
  "base64",
  "bincode",
  "chrono",
+ "cosmic-text",
  "dirs",
  "ed25519-dalek",
  "futures-util",
@@ -4259,6 +4261,7 @@ dependencies = [
  "log",
  "png 0.17.16",
  "sankasi-a11y",
+ "sankasi-avatars",
  "sankasi-greetd-ipc",
  "sankasi-motion",
  "sankasi-toolkit",
@@ -4325,6 +4328,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "env_logger",
+ "image 0.24.9",
  "libc",
  "log",
  "png 0.17.16",
@@ -4366,6 +4370,7 @@ dependencies = [
  "sankasi-app-discovery",
  "sankasi-compositor",
  "sankasi-toolkit",
+ "sankasi-ui",
  "serde_json",
  "tempfile",
 ]

@@ -511,6 +511,8 @@ pub(crate) mod server {
         pub x11_fs: crate::x11_fullscreen::X11FullScreen,
         /// SC6: the X11 window last told it is the active one (_NET_WM_STATE_FOCUSED, raised in the X stacking order).
         pub x11_active: Option<crate::state::WindowId>,
+        /// BL10033: whether each X11 window's app reads touches itself.
+        pub x11_touch: std::collections::HashMap<crate::state::WindowId, bool>,
         /// BL3288: background app throttling
         pub bg_throttler: crate::bg_throttle::Throttler,
         pub bg_knobs: Option<crate::bg_throttle::CgroupKnobs>,
@@ -1347,6 +1349,7 @@ pub(crate) mod server {
                 x11_resize_requests: Default::default(),
                 x11_sent: Default::default(),
                 x11_active: None,
+                x11_touch: Default::default(),
                 bg_throttler: Default::default(),
                 bg_knobs: None,
                 bg_knobs_tried: false,
@@ -3597,15 +3600,8 @@ pub(crate) mod server {
                         greeters.push(wid);
                         continue;
                     }
-                    // WN2: now that app_id is set, check if auto-maximize applies.
-                    if !w.maximized
-                        && !w.fullscreen
-                        && !app_id.is_empty()
-                        && app_id != "org.sankasi.home"
-                        && crate::windows::can_maximize(w)
-                    {
-                        wn2_maximize.push((wid, app_id, w.chrome));
-                    }
+                    // Maximizing is explicit; app_id arrival never changes the
+                    // client's requested initial size.
                 }
             }
             for wid in greeters {
@@ -4122,9 +4118,17 @@ pub(crate) mod server {
             // utilities that explicitly declare default_size < 640 in their manifest,
             // or SANKASI_OPEN_NORMAL override, skip maximize. Dialogs are excluded above.
             let is_small_utility = default_w > 0 && default_w < 640;
-            if crate::window_rules::fixed_width(&app_id).is_none() && !is_small_utility && sankasi_env::var_os("SANKASI_OPEN_NORMAL").is_none() && dialog_parent.is_none() {
-                self.open_maximized.insert(id);
-            }
+            // Terminal sets its app_id through the shared Window wrapper after
+            // the xdg role is created.  The first configure therefore sees an
+            // empty app_id; use its initial title so the compositor does not
+            // advertise the output-sized frame before the app_id arrives.
+            let is_terminal_app = app_id == "sankasi-terminal"
+                || toplevel_title(&surface).eq_ignore_ascii_case("Terminal");
+            // BL9984: Terminal owns a unified macOS title row and has a real
+            // 80x24 default; it must not inherit the global maximize-on-map
+            // policy intended for ordinary desktop apps.
+            // New toplevels start at the client's requested size.  Maximizing is
+            // an explicit user action, never a compositor default.
             // BL253: when this window will open maximized (TS2: all apps maximized),
             // send the maximized usable-area size as the initial configure instead
             // of the default 960×640. Without this, Firefox commits a 960×640 buffer
@@ -4140,7 +4144,12 @@ pub(crate) mod server {
             // Computed locally from output dimensions since new_toplevel doesn't
             // have direct access to CompositorState.
             let will_maximize = self.open_maximized.contains(&id);
-            let (ww, wh) = if will_maximize {
+            let (ww, wh) = if is_terminal_app {
+                // BL9984: Terminal's 80x24 geometry is authoritative even when
+                // an older manifest or saved compositor state advertises a
+                // larger default.
+                (800, 696)
+            } else if will_maximize {
                 // Maximized rect: full output width, height minus top bar (32) and
                 // titlebar (28) for chrome windows. Matches maximized_rect(state, true).
                 // BL9055: no compositor title bar for an app that asked for the unified title row before
@@ -4240,13 +4249,10 @@ pub(crate) mod server {
                     );
                 }
             }
-            // e1/w157: set the xdg_toplevel pending size BEFORE send_configure so
-            // GTK4/WebKit receives a real size instead of 0x0 (which makes it fall
-            // back to its widget minimum ~20x55 px sliver). The compositor decides
-            // the initial size; the client's ui.py floor only applies after it has
-            // a configure to respond to.
+            // Let the client choose its requested size. Bounds still clamp the
+            // result, and the resulting window is centred by placement logic.
             surface.with_pending_state(|st| {
-                st.size = Some((ww as i32, wh as i32).into());
+                st.size = Some((0, 0).into());
             });
             info!(
                 window_id = id.0,
@@ -9538,7 +9544,8 @@ pub(crate) mod server {
                     // centered default at x~144 (the test machine: Calendar and other apps
                     // came back unmaximized and stuck out behind the focused
                     // window over the Home sidebar).
-                    if !self.state.open_maximized.contains(&window_id) {
+                    if !self.state.open_maximized.contains(&window_id)
+                        && state.windows.get(&window_id).is_none_or(|w| w.app_id != "sankasi-terminal") {
                         let app_id = state
                             .windows
                             .get(&window_id)
@@ -9551,7 +9558,7 @@ pub(crate) mod server {
                                     && ws.app_id == app_id
                                     && ws.id != window_id
                             });
-                            if has_maximized_placeholder {
+                            if has_maximized_placeholder && app_id != "sankasi-terminal" {
                                 self.state.open_maximized.insert(window_id);
                                 info!(
                                     window_id = window_id.0,
@@ -9624,7 +9631,11 @@ pub(crate) mod server {
                 // correctly reflects whether the client already called set_maximized().
                 // If already maximized, the on-map policy is a no-op; only queue a
                 // toggle when the window is NOT yet maximized.
-                if self.state.open_maximized.remove(&window_id) {
+                let is_terminal = state
+                    .windows
+                    .get(&window_id)
+                    .is_some_and(|w| w.app_id == "sankasi-terminal");
+                if self.state.open_maximized.remove(&window_id) && !is_terminal {
                     let already_maximized = state
                         .windows
                         .get(&window_id)
@@ -12616,11 +12627,22 @@ impl WaylandSocket {
         let Some(seat) = wd.state.seat.clone() else { return };
         let Some(touch) = seat.get_touch() else { return };
         // BL9107: which windows' clients take touches themselves; the input seat emulates the pointer for every other target
-        // BL9947: never an X11 window: Xwayland takes wl_touch for all of them and hands it on as XInput 2 touches, which Electron (the
-        // Claude desktop app, Slack) drops, so a tap did nothing. They get the pointer, and no touch besides it (a tap would click twice).
+        // BL9947: never an X11 window: Xwayland takes wl_touch for all of them, whether or not the app behind reads touches.
         let x11 = crate::xwayland::is_x11_window;
         state.touch_capable_windows =
             wd.state.window_surfaces.iter().filter(|(id, s)| !x11(**id) && touch.client_has_touch(s)).map(|(id, _)| *id).collect();
+        if let Some(d) = wd.state.x11_client.as_ref().and_then(|c| c.get_data::<smithay::xwayland::XWaylandClientData>()) {
+            state.x11_scale = d.compositor_state.client_scale() as f64;
+        }
+        // BL10033: of the X11 apps, those that do; asked once for each window
+        wd.state.x11_touch.retain(|id, _| wd.state.x11_surfaces.contains_key(id));
+        for (id, surface) in &wd.state.x11_surfaces {
+            let aware = *wd.state.x11_touch.entry(*id).or_insert_with(|| surface.client_pid().is_some_and(crate::xwayland::reads_touches));
+            if aware {
+                state.touch_x11_windows.insert(*id);
+            }
+        }
+        state.touch_x11_windows.retain(|id| wd.state.x11_touch.get(id) == Some(&true));
         if events.is_empty() && state.portal_sheets.is_empty() {
             return;
         }
@@ -12650,7 +12672,7 @@ impl WaylandSocket {
                             }
                         }
                     }
-                    let focus = target.filter(|id| !x11(*id) && !crate::portal_sheets::blocked(state, *id)).and_then(|wid| {
+                    let focus = target.filter(|id| !crate::portal_sheets::blocked(state, *id)).and_then(|wid| {
                         wd.state.window_surfaces.get(&wid).and_then(|s| {
                             state.windows.get(&wid).map(|ws| {
                                 let origin = Point::from((ws.geometry.x as f64, ws.geometry.y as f64));
@@ -12687,7 +12709,7 @@ impl WaylandSocket {
                         let ly = (y as f32 - osk_rect.y as f32) / s;
                         state.osk_feedback.moved(lx, ly);
                     }
-                    let focus = target.filter(|id| !x11(*id) && !crate::portal_sheets::blocked(state, *id)).and_then(|wid| {
+                    let focus = target.filter(|id| !crate::portal_sheets::blocked(state, *id)).and_then(|wid| {
                         wd.state.window_surfaces.get(&wid).and_then(|s| {
                             state.windows.get(&wid).map(|ws| {
                                 let origin = Point::from((ws.geometry.x as f64, ws.geometry.y as f64));
@@ -16834,6 +16856,9 @@ mod bl9870;
 #[cfg(all(test, feature = "wayland"))]
 #[path = "wayland_socket_bl9947.rs"]
 mod bl9947;
+#[cfg(all(test, feature = "wayland"))]
+#[path = "wayland_socket_bl10033.rs"]
+mod bl10033;
 
 #[cfg(all(test, feature = "wayland"))]
 #[path = "wayland_socket_bl9954.rs"]

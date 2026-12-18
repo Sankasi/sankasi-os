@@ -18,7 +18,7 @@ pub const HEADER_H: i32 = 36;
 pub const GRAB: i32 = 4;
 
 /// BL1712: below this window width (a half-screen tile) the sidebar collapses to icons.
-pub const COLLAPSE_BELOW: u32 = 1000;
+pub const COLLAPSE_BELOW: u32 = 0;
 /// Width of the icon-only sidebar.
 pub const COLLAPSED_W: u32 = 56;
 
@@ -161,9 +161,14 @@ pub fn sidebar_max() -> u32 {
 }
 
 /// Whether the sidebar shows icons only: known once a frame has been drawn (the window loop sets the width).
+/// BL10019: a width the person chose decides it (the strip they collapsed it to, or a wider one); else the window's width does.
 pub fn collapsed() -> bool {
-    let w = WIN_W.with(|c| c.get());
-    w > 0 && w < COLLAPSE_BELOW
+    if let Some(chosen) = WIDTH.with(|w| w.get()) {
+        return chosen <= COLLAPSED_W;
+    }
+    // BL10047: Finder keeps its labelled sidebar at the normal 1000x620
+    // launch size.  Only an explicit user collapse may create an icon rail.
+    false
 }
 
 /// The sidebar's current width in px. A width the person dragged to wins; otherwise a window under 1000 px wide gets
@@ -176,6 +181,54 @@ pub fn sidebar_w() -> u32 {
         return COLLAPSED_W;
     }
     SAVED.with(|w| w.get()).unwrap_or_else(|| if narrow() { sidebar_min() } else { sidebar_default() })
+}
+
+/// BL5290 (loop #92, review 2026-12-16-1915 item 9; owner rule of 15 Dec, BL9956): the ONE rectangle the compositor frosts —
+/// the sidebar rail, the only window surface besides the top bar that may show the blurred wallpaper. It is the whole rail:
+/// from the toolbar's bottom edge to the window's bottom edge, flush to the window's left edge, with no inset. The inset card
+/// (12 px sides, 8 px top, 12 px bottom) that BL5165/BL9194 frosted here read in the capture as "multiple vertical strips, a
+/// dark inner rectangle": a solid rail with a lighter rectangle floating inside it. Both the vibrancy registration in main and
+/// the solid window-body fill in `body_rects` read this one rect, so the rail and the solid body never disagree about an edge.
+pub fn sidebar_frost_rect(window_h: u32) -> (i32, i32, u32, u32) {
+    let y = sidebar_top() as u32;
+    let w = sidebar_w();
+    let h = window_h.saturating_sub(y);
+    (0, y as i32, w, h)
+}
+
+/// BL5290 (loop #92): the rectangles of the glass frame that take the SOLID window material — everything but the sidebar rail.
+/// The toolbar band, the list body and the footer band are one surface here; the compositor frosts only `sidebar_frost_rect`.
+/// `draw_frame` fills exactly these rects with `view::body_fill` — BL10000's owner solid body, #ffffff light and #1e1e1e
+/// dark, in EVERY path and not only the glass pass — and it does so exempt from the glass pass's page-fill substitution
+/// (`window_focus::with_solid_fill`), because in the light look #ffffff IS the light theme's page role and an ordinary fill
+/// over the whole body was replaced by the glass key in both passes. A pixel painted with the same real colour in both the
+/// black and the white pass has alpha 255 after `vibrancy::premultiplied_from_black_white`, so no toolbar, body or footer
+/// pixel transmits the wallpaper.
+pub fn body_rects(window_w: u32, window_h: u32) -> Vec<(i32, i32, u32, u32)> {
+    let (fx, fy, fw, fh) = sidebar_frost_rect(window_h);
+    let w = window_w as i32;
+    let h = window_h as i32;
+    let mut rects = Vec::new();
+    // the band above the rail (the toolbar band, full width)
+    if fy > 0 {
+        rects.push((0, 0, window_w, fy as u32));
+    }
+    // the strip left of the rail, if any
+    if fx > 0 {
+        rects.push((0, fy, fx as u32, fh));
+    }
+    // the body and the footer band to the right of the rail
+    let right_x = fx + fw as i32;
+    if right_x < w {
+        rects.push((right_x, fy, (w - right_x) as u32, (h - fy).max(0) as u32));
+    }
+    // whatever lies below the rail
+    let bottom_y = fy + fh as i32;
+    if bottom_y < h {
+        let x0 = fx.max(0) as u32;
+        rects.push((x0 as i32, bottom_y, (w - x0 as i32) as u32, (h - bottom_y) as u32));
+    }
+    rects
 }
 
 /// The width remembered from the last session: used by windows that are not collapsed, never forced on a half tile.
@@ -210,6 +263,11 @@ pub fn set_sidebar_w(px: i64) -> u32 {
     let v = px.clamp(sidebar_min() as i64, sidebar_max() as i64) as u32;
     WIDTH.with(|w| w.set(Some(v)));
     v
+}
+
+/// BL10019: down to the icon strip. [`set_sidebar_w`] stops at the drag minimum, so the sidebar button could never hide the sidebar.
+pub fn collapse_sidebar() {
+    WIDTH.with(|w| w.set(Some(COLLAPSED_W)));
 }
 
 /// Back to the token default (tests, double-click on the edge).
@@ -321,8 +379,9 @@ mod narrow_tests {
         // BL9462 (astra53/files-metadata-inspector): inspector default reduced from 300 to 240 px.
         assert_eq!((sidebar_w(), inspector_w(), narrow()), (232, 240, false));
         set_window_w(960);
-        // BL1712: a tiled half (under 1000 px) collapses the sidebar to its icon strip; 1000..1100 keeps the narrow 200
-        assert_eq!((sidebar_w(), inspector_w(), narrow()), (COLLAPSED_W, 260, true), "a tiled half: icons only, more room for the list");
+        // BL10047: a normal/tiled window keeps the Finder-style labelled sidebar;
+        // only an explicit user collapse may turn it into an icon rail.
+        assert_eq!((sidebar_w(), inspector_w(), narrow()), (200, 260, true), "normal window: labelled sidebar remains visible");
         set_window_w(1050);
         assert_eq!((sidebar_w(), inspector_w(), narrow()), (200, 260, true), "just above the collapse point: the narrow sidebar");
         set_window_w(960);

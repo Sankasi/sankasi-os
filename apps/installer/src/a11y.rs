@@ -380,6 +380,17 @@ pub fn step_tree(state: &InstallerState) -> A11yNode {
                 children: Vec::new(),
             });
         }
+        Step::Look => {
+            for look in crate::setup::Look::ALL {
+                children.push(A11yNode {
+                    role: Role::ListItem,
+                    label: look.label().into(),
+                    value: (state.look == look).then(|| "selected".to_string()),
+                    actions: vec!["Select"],
+                    children: Vec::new(),
+                });
+            }
+        }
         Step::Summary => {
             // Summary cards as groups.
             let disk = state.selected_disk.and_then(|i| state.disks.get(i));

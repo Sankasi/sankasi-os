@@ -75,8 +75,41 @@ fn over_scrolling_list(state: &CompositorState, x: f64, y: f64) -> bool {
     }
 }
 
+/// BL10033: a finger's travel as a scroll of this window, for an app that does not read touches. An X11 scroll counts in wheel steps, 10 px
+/// to the step (Xwayland) and an app moves about 120 px for a step; smithay multiplies by the X11 scale besides.
+pub fn scroll_gain(state: &CompositorState, target: Option<crate::state::WindowId>) -> f64 {
+    const PX_PER_UNIT: f64 = 12.0;
+    if target.is_some_and(crate::xwayland::is_x11_window) { 1.0 / (PX_PER_UNIT * state.x11_scale.max(1.0)) } else { 1.0 }
+}
+
+/// BL10033: from here on the finger is the X11 app's, as a touch: it went down where it did, and what follows is sent as it comes. The touch
+/// the Wayland side knows so far went to nobody (the window was not its target), so it is ended first.
+/// A scroll emulated in its place moved Chrome's page 10 to 23 px for each px of the finger: an X11 scroll counts in wheel steps.
+fn hand_over(state: &mut CompositorState, id: crate::state::WindowId, (x, y): (f64, f64), time: u32) {
+    use crate::state::PendingTouchEvent::{Down, Frame, Up};
+    state.pending_touch_events.extend([Up { slot: 0, time }, Frame, Down { slot: 0, x, y, time, target: Some(id) }, Frame]);
+    take_over(state);
+}
+
+/// The client has the fingers now: nothing is emulated for this touch any more.
+fn take_over(state: &mut CompositorState) {
+    state.touch_native = true;
+    state.touch_emulating = false;
+    state.touch_down_at = None;
+    state.touch_light = None;
+}
+
+/// The X11 window under (x, y) whose app reads touches, when the point is in its content.
+fn x11_touch_window(state: &CompositorState, x: f64, y: f64) -> Option<crate::state::WindowId> {
+    if crate::shell::client_surface_at(state, x, y).is_some() || on_chrome(state, x, y).is_some() {
+        return None;
+    }
+    crate::windows::pointer_window(state, x as i32, y as i32).filter(|id| state.touch_x11_windows.contains(id))
+}
+
 pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
     if slot == 0 {
+        state.touch_native = false;
         state.touch_arena = Arena::standard();
         state.touch_t0 = time;
         state.touch_pos = (x, y);
@@ -101,7 +134,23 @@ pub fn down(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32) {
         // traffic lights, the desktop and its menu) get the touch as a pointer: a tap clicks, a pan presses, drags and releases.
         // BL9813: a light, Tile or the pin is chrome too (a tap clicks it), not only the drag area of the title bar
         state.touch_emulating = on_titlebar || on_chrome(state, x, y).is_some() || target.is_none_or(|id| !state.touch_capable_windows.contains(&id));
+    } else if state.touch_native {
+        // the client has the first finger and gets this one too
     } else if slot == 1 {
+        // BL10033: an app that reads touches gets both fingers and pans or zooms itself; an emulated scroll besides it would move it twice
+        let (sx, sy) = state.touch_start;
+        let untouched = !state.touch_emulated_press && state.touch_list_scroll.is_none() && state.touch_drag.is_none();
+        let own = crate::windows::pointer_window(state, sx as i32, sy as i32).filter(|id| !state.touch_emulating && state.touch_capable_windows.contains(id));
+        let x11 = x11_touch_window(state, sx, sy).filter(|_| state.touch_emulating);
+        if untouched && (own.is_some() || x11.is_some()) {
+            let at = state.touch_pos;
+            state.touch_arena.feed(Event::Up { t: since(state, time), x: at.0, y: at.1 });
+            match x11 {
+                Some(id) => hand_over(state, id, at, time),
+                None => take_over(state),
+            }
+            return;
+        }
         // BL9107: second finger lands — begin two-finger scroll, cancel any single-finger drag.
         state.touch_pos1 = Some((x, y));
         state.touch_down_at = None;
@@ -139,6 +188,9 @@ pub fn motion(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32)
     } else {
         return;
     }
+    if state.touch_native {
+        return;
+    }
     // BL9107: two-finger touchscreen scroll — compute midpoint delta and emit scroll.
     if state.touch_scroll_active {
         if let (Some(p1), Some(prev)) = (state.touch_pos1, state.touch_scroll_prev_mid) {
@@ -149,11 +201,12 @@ pub fn motion(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32)
             state.touch_scroll_prev_mid = Some((mid_x, mid_y));
             if dx.abs() > 0.1 || dy.abs() > 0.1 {
                 let target = crate::windows::pointer_window(state, mid_x as i32, mid_y as i32);
+                let k = scroll_gain(state, target);
                 state.pending_pointer_events.push(crate::state::PendingPointerEvent::Axis(
                     crate::state::ScrollEvent {
                         source: crate::state::ScrollSource::Finger,
-                        v: Some(-dy),
-                        h: Some(-dx),
+                        v: Some(-dy * k),
+                        h: Some(-dx * k),
                         v120: None,
                         h120: None,
                     },
@@ -203,6 +256,12 @@ pub fn motion(state: &mut CompositorState, slot: u32, x: f64, y: f64, time: u32)
     if state.touch_emulating && state.touch_drag.is_none() && matches!(state.touch_arena.state(Kind::Pan), State::Began | State::Changed) {
         use crate::state::TouchPointerIntent::{Left, Move, Scroll};
         let (sx, sy) = state.touch_start;
+        if !state.touch_emulated_press && state.touch_list_scroll.is_none() {
+            if let Some(id) = x11_touch_window(state, sx, sy) {
+                hand_over(state, id, (sx, sy), time);
+                return;
+            }
+        }
         // BL9939: in the launcher a pan that starts up or down scrolls the apps; one that starts sideways drags the tile
         if !state.touch_emulated_press && state.touch_list_scroll.is_none() && (y - sy).abs() > (x - sx).abs() && over_scrolling_list(state, sx, sy) {
             state.touch_pointer_intents.push(Move(sx, sy));
@@ -256,6 +315,9 @@ pub fn apply_move(state: &mut CompositorState) -> bool {
 
 /// A finger lifted. Slot 1 ends two-finger scroll; slot 0 completes single-finger gestures.
 pub fn up(state: &mut CompositorState, slot: u32, time: u32) {
+    if state.touch_native {
+        return; // BL10033: the client's touch; the next first finger starts over
+    }
     if slot == 1 {
         // BL9107: second finger lifted — end two-finger scroll.
         state.touch_pos1 = None;
@@ -326,6 +388,7 @@ pub fn up(state: &mut CompositorState, slot: u32, time: u32) {
 /// All touches were cancelled (palm rejection).
 pub fn cancel(state: &mut CompositorState) {
     state.touch_move_pending = false;
+    state.touch_native = false;
     if let Some((id, true)) = state.touch_drag.take() {
         let _ = crate::windows::end_move(state, id);
     }
@@ -855,5 +918,65 @@ mod tests {
         let mut r = ev(SwipePhase::Update, 1.3, 12.0, 32);
         pinch(&mut s, &mut r);
         assert_eq!((r.scale, r.rotation), (1.3, 12.0), "once rotation begins too, both pass");
+    }
+
+    /// A window of an X11 app: one that reads touches, or not.
+    fn state_with_x11(aware: bool) -> (CompositorState, WindowId) {
+        let (mut s, _) = state_with_window();
+        let id = WindowId(crate::xwayland::X11_WINDOW_ID_START + 1);
+        crate::windows::add_window(&mut s, id, "x".into(), Rect { x: 700, y: 200, width: 400, height: 300 }, "org.example.x11".into());
+        s.windows.get_mut(&id).unwrap().geometry = Rect { x: 700, y: 200, width: 400, height: 300 };
+        if aware {
+            s.touch_x11_windows.insert(id);
+        }
+        (s, id)
+    }
+
+    #[test]
+    fn bl10033_a_pan_over_an_x11_app_that_reads_touches_is_handed_over_whole_and_a_tap_stays_a_click() {
+        use crate::state::{PendingTouchEvent as T, TouchPointerIntent as P};
+        for sideways in [0.0, 30.0] {
+            let (mut s, id) = state_with_x11(true);
+            down(&mut s, 0, 900.0, 400.0, 1000);
+            motion(&mut s, 0, 900.0 + sideways, 380.0, 1016);
+            assert!(s.touch_native);
+            let at: Vec<_> = s.pending_touch_events.iter().filter_map(|e| if let T::Down { slot, x, y, target, .. } = e { Some((*slot, *x, *y, *target)) } else { None }).collect();
+            assert_eq!(at, [(0, 900.0, 400.0, Some(id))], "the finger goes down where it did");
+            motion(&mut s, 0, 900.0 + sideways, 300.0, 1032);
+            up(&mut s, 0, 1048);
+            assert!(s.touch_pointer_intents.is_empty() && s.pending_pointer_events.is_empty(), "no pointer beside the touch: {:?}", s.touch_pointer_intents);
+            down(&mut s, 0, 900.0, 400.0, 2000);
+            up(&mut s, 0, 2050);
+            assert_eq!(s.touch_pointer_intents, [P::Move(900.0, 400.0), P::Left(true), P::Left(false)]);
+            assert!(!s.touch_native);
+        }
+        // an app that does not read them still gets a scroll, its distance in X11's unit
+        let (mut s, id) = state_with_x11(false);
+        s.x11_scale = 2.0;
+        down(&mut s, 0, 900.0, 400.0, 1000);
+        motion(&mut s, 0, 900.0, 380.0, 1016);
+        assert!(!s.touch_native && s.touch_pointer_intents.contains(&P::Scroll(20.0)), "{:?}", s.touch_pointer_intents);
+        assert_eq!((scroll_gain(&s, Some(id)), scroll_gain(&s, Some(WindowId(1)))), (1.0 / 24.0, 1.0));
+    }
+
+    #[test]
+    fn bl10033_two_fingers_on_an_app_that_reads_touches_make_no_scroll_beside_them() {
+        use crate::state::PendingTouchEvent as T;
+        let (mut s, x11) = state_with_x11(true);
+        s.touch_capable_windows.insert(WindowId(1));
+        for (id, x, y) in [(x11, 900.0, 400.0), (WindowId(1), 400.0, 400.0)] {
+            s.pending_touch_events.clear();
+            down(&mut s, 0, x, y, 1000);
+            down(&mut s, 1, x + 60.0, y, 1010);
+            for i in 1..6 {
+                motion(&mut s, 0, x, y - 10.0 * i as f64, 1010 + 10 * i);
+                motion(&mut s, 1, x + 60.0, y - 10.0 * i as f64, 1010 + 10 * i);
+            }
+            up(&mut s, 1, 1100);
+            up(&mut s, 0, 1110);
+            assert!(s.pending_pointer_events.is_empty() && s.touch_pointer_intents.is_empty(), "{id:?}: {:?}", s.pending_pointer_events);
+            let handed = s.pending_touch_events.iter().filter(|e| matches!(e, T::Down { slot: 0, target, .. } if *target == Some(id))).count();
+            assert_eq!(handed, (id == x11) as usize, "an X11 app is given the first finger; a Wayland one has it");
+        }
     }
 }

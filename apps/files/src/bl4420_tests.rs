@@ -21,6 +21,11 @@ fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
 fn chroma(c: [f32; 3]) -> f32 {
     c.iter().cloned().fold(f32::MIN, f32::max) - c.iter().cloned().fold(f32::MAX, f32::min)
 }
+/// The non-premultiplied colour of a premultiplied ARGB pixel (BL5290 loop #92: the solid body's own colour).
+fn rgb_of(p: u32) -> [u8; 3] {
+    [((p >> 16) & 0xff) as u8, ((p >> 8) & 0xff) as u8, (p & 0xff) as u8]
+}
+
 /// The premultiplied pixel `p` over the material colour `m` (what the compositor shows).
 fn over(p: u32, m: [f32; 3]) -> [f32; 3] {
     let a = (p >> 24) as f32 / 255.0;
@@ -84,8 +89,29 @@ fn bl4420_files_on_the_thick_frost_keeps_4_5_to_1_and_does_not_flood_with_the_wa
         let ink = sankasi_toolkit::vibrancy::glass_theme(&theme).fg;
         let ink = [ink[0] as f32, ink[1] as f32, ink[2] as f32];
         let (frame, w) = glass(&theme);
-        // the empty reading surface: the list (far right, low) and the sidebar (below its rows): the bare acrylic shows there (no veil)
-        for (name, x, y) in [("list", 1270u32, 790u32), ("sidebar", 200, 600)] {
+        // BL5290 (loop #92, review 2026-12-16-1915 item 9: "Toolbar, list body and footer transmit ... wallpaper. Only sidebar
+        // glass is permitted"): the list body is now the SOLID window material, so its pixel is opaque and its colour cannot
+        // depend on the wallpaper at all. Only the sidebar rail is still glass, and there the old bounds hold.
+        // BL10000 (files/body-not-solid-light-unreadable, P0): the body is the owner's solid Appearance token
+        // (#1e1e1e dark, #ffffff light) in every path, not the material API's #f5f5f5 light window body.
+        let body = crate::view::body_fill(&theme);
+        let (lx, ly) = (1270u32, 790u32);
+        let lp = frame[(ly as usize) * (w as usize) + lx as usize];
+        assert_eq!(lp >> 24, 255, "BL5290 loop #92: the list body must be opaque, got alpha {}", lp >> 24);
+        let seen_rgb = rgb_of(lp);
+        for k in 0..3 {
+            assert!(
+                (seen_rgb[k] as i32 - body[k] as i32).abs() <= 2,
+                "BL5290 loop #92: the list body pixel {seen_rgb:?} is not the solid window material {body:?}"
+            );
+        }
+        for wp in WALLPAPERS {
+            let seen = over(lp, material(wp, dark));
+            let c = contrast(ink, seen);
+            assert!(c >= 4.5, "list over wallpaper {wp:?}: the ink is {c:.2}:1 on {seen:?}");
+            assert!(chroma(seen) <= 2.0, "list over {wp:?}: {seen:?} floods with the wallpaper's colour");
+        }
+        for (name, x, y) in [("sidebar", 200u32, 600u32)] {
             let p = frame[(y * w + x) as usize];
             // BL5028: BL4948 (glass hierarchy) layers the faint BACKING_CARD backing
             // (0.08 neutral tint = alpha 56/255 at most) over the acrylic on the
@@ -94,9 +120,8 @@ fn bl4420_files_on_the_thick_frost_keeps_4_5_to_1_and_does_not_flood_with_the_wa
             // BL5290 (loop #77): the sidebar wears the window's one glass veil (view::window_glass_veil, 0.58 over
             // the faint backing): alpha up to 56 + 0.58 * (255 - 56) ~ 171; the point is still glass, not a slab.
             assert!(
-                // BL9020 (newer): the point (1270, 790) lies in the 28 px footer band, which wears the dense FOOTER_BACKING (0.80) so its ink holds 4.5:1
-                (p >> 24) as u32 <= if name == "list" { 205 } else { 180 },
-                "{name}: only the faint BL4948 card backing and the loop-77 window veil (alpha <= 180 on the sidebar; the footer band's 0.80 for the list point) may sit here (alpha {})",
+                (p >> 24) as u32 <= 180,
+                "{name}: only the sidebar's own frost and its reading veil (alpha <= 180) may sit here (alpha {})",
                 p >> 24,
             );
             for wp in WALLPAPERS {

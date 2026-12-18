@@ -222,6 +222,16 @@ pub enum WorkerEvent {
     InstallFailed { pkg: String, code: String, message: String, checkpoint_bytes: u64, total_bytes: u64 },
 }
 
+/// BL10069: the storage preflight of an app page (sizes in bytes; None when not known).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preflight {
+    pub download: Option<u64>,
+    pub installed: Option<u64>,
+    pub available: Option<u64>,
+    /// the install does not fit: Install is off and Open Storage Settings is offered
+    pub short: bool,
+}
+
 /// BL684: what a pointer click on the Store asks the event loop to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClickAction {
@@ -263,6 +273,8 @@ pub enum ClickAction {
     Open(Vec<String>),
     /// BL2461: open Settings > Network (Wi-Fi) pane from the offline state button.
     OpenNetworkSettings,
+    /// BL10069: open Settings > Storage from the page's storage preflight when the app does not fit.
+    OpenStorageSettings,
 }
 
 pub use sankasi_updates::Schedule as AutoUpdateSchedule;
@@ -2079,7 +2091,8 @@ v3_shelf_scroll: [0; 7],
     /// BL5597: how far the content under the hero moves down while the repository notice card is shown.
     pub fn v3_notice_shift(&self) -> i32 {
         if self.repo_notice(std::time::SystemTime::now()).is_some() {
-            crate::browse_model::V3_NOTICE_H + crate::browse_model::V3_NOTICE_GAP
+            // BL10056: the banner the drawer shows (BL9692), so clicks under it land where the tiles are drawn
+            crate::browse_model::V3_CONNECTIVITY_BANNER_H + crate::browse_model::V3_CONNECTIVITY_BANNER_GAP
         } else {
             0
         }
@@ -2177,50 +2190,30 @@ v3_shelf_scroll: [0; 7],
         }
         // everything under the hero moves down while the notice card is shown
         let below = scroll - self.v3_notice_shift();
-        for (i, (title, _, _)) in self.v3_editorial_stories().iter().enumerate() {
-            if hit(bm::v3_story_rect(i, w, below)) {
-                let title = title.to_string();
-                return Some(self.open_v3_category(&title));
-            }
-        }
-        for (si, name) in StoreState::v3_shelf_names().iter().enumerate() {
-            let apps = self.v3_shelf_apps(name, 12);
-            if apps.is_empty() {
-                continue;
-            }
-            if self.v3_shelf_overflows(si, apps.len(), w) && hit(bm::v3_shelf_chevron_rect(si, w, below)) {
-                let pitch = bm::V3_MEDIUM_CARD_W + bm::GAP_X;
-                let max = (apps.len() as i32 * pitch - bm::v3_content_w(w)).max(0);
-                let i = si.min(5);
-                self.v3_shelf_scroll[i] = (self.v3_shelf_scroll[i] + 2 * pitch).min(max);
-                return Some(ClickAction::Redraw);
-            }
-            if hit(bm::v3_shelf_see_all_rect(si, w, below)) {
+        // BL10056: the sections: See All opens the section's category (or every app); a tile's capsule gets or opens the app,
+        // the rest of the tile opens its page
+        let sections = self.v3_sections();
+        let counts: Vec<usize> = sections.iter().map(|s| s.apps.len()).collect();
+        for (section, top) in sections.iter().zip(crate::v3_sections::tops(&counts, w, below)) {
+            if hit(crate::v3_sections::see_all_rect(w, top)) {
+                if let Some(cat) = crate::v3_sections::see_all_category(section.title) {
+                    return Some(self.open_v3_category(cat));
+                }
                 self.switch_tab(Tab::Browse);
                 self.selected_category = None;
                 self.discover_all = true;
                 self.browse_page = 0;
                 return Some(ClickAction::Redraw);
             }
-            // BL5275: seven shelves including Windows Apps via VM.
-            let scroll_x = self.v3_shelf_scroll[si.min(6)];
-            let top = bm::v3_shelf_top_w(si, w, below);
-            for (slot, app) in apps.iter().enumerate() {
-                let (cx, cy, cw, ch) = bm::v3_medium_card_rect(slot, scroll_x, top);
-                if !bm::v3_card_fully_visible(cx, cw, w) || !hit((cx, cy, cw, ch)) {
-                    continue;
-                }
-                if hit(bm::v3_medium_button_rect(cx, cy)) {
+            for (i, app) in section.apps.iter().take(crate::v3_sections::shown(section.apps.len(), w)).enumerate() {
+                let t = crate::v3_sections::tile_rect(i, w, top);
+                if hit(crate::v3_sections::button_rect(t)) {
                     return Some(self.card_button_action(app));
                 }
-                self.open_app_page(&app.package_name);
-                return Some(ClickAction::Redraw);
-            }
-        }
-        for (i, (name, _)) in self.v3_categories().iter().enumerate() {
-            if hit(bm::v3_category_tile_rect(i, w, below)) {
-                let name = name.clone();
-                return Some(self.open_v3_category(&name));
+                if hit(t) {
+                    self.open_app_page(&app.package_name);
+                    return Some(ClickAction::Redraw);
+                }
             }
         }
         None
@@ -2475,12 +2468,10 @@ v3_shelf_scroll: [0; 7],
         // whenever a shelf was empty, clamping the scroll short so the later
         // category tiles — their names and descriptions — could never be
         // scrolled into view and painted clipped at the viewport bottom.
-        let cats = self.v3_categories();
-        let mut bottom = bm::v3_content_top() + bm::V3_HERO_H;
-        if !cats.is_empty() {
-            let (_, last_ty, _, _) = bm::v3_category_tile_rect(cats.len() - 1, win_w, 0);
-            bottom = bottom.max(last_ty + bm::V3_CATEGORY_TILE_H);
-        }
+        // BL10056: the page ends under the last section (the drawer's own geometry), the banner's shift included
+        let sections = self.v3_sections();
+        let counts: Vec<usize> = sections.iter().map(|s| s.apps.len()).collect();
+        let mut bottom = (bm::v3_content_top() + bm::V3_HERO_H).max(crate::v3_sections::content_bottom(&counts, win_w)) + self.v3_notice_shift();
         bottom += bm::V3_CONTENT_MARGIN_BOTTOM;
         // BL9413 (astra52/store-footer-viewport): end the scroll viewport
         // above the measured footer height (28 px) plus 12 px gutter so
@@ -2528,7 +2519,8 @@ v3_shelf_scroll: [0; 7],
         if self.is_queued(&app.package_name) {
             return ("Queued", false);
         }
-        ("Install", self.removing.is_none() && !self.offline_now())
+        // BL10069: an app that does not fit cannot be installed until room is made
+        ("Install", self.removing.is_none() && !self.offline_now() && !self.short_of_space_for(app))
     }
 
     fn app_open_command(&self, app: &AppInfo) -> Vec<String> {
@@ -2943,6 +2935,7 @@ v3_shelf_scroll: [0; 7],
                     return match m.as_str() {
                         "__retry__" => self.request_install_package(&app.package_name),
                         "__report__" => ClickAction::ReportIssue(app.package_name.clone()),
+                        "__storage__" => ClickAction::OpenStorageSettings,
                         _ => ClickAction::None,
                     };
                 }
@@ -3411,6 +3404,26 @@ v3_shelf_scroll: [0; 7],
         self.free_space = free;
     }
 
+    /// BL10069: the page's storage preflight, before anything is downloaded: what the download is, what the install adds, what is
+    /// free, and whether it fits (the BL2220 rule: the installed size plus the margin). None for an installed app or no page.
+    pub fn storage_preflight(&self) -> Option<Preflight> {
+        let app = self.selected_app.as_ref()?;
+        if self.is_app_installed(app) {
+            return None;
+        }
+        let info = self.app_page_info.clone().unwrap_or_default();
+        let installed = Some(info.installed_bytes).filter(|b| *b > 0).or(Some(app.installed_size).filter(|b| *b > 0));
+        let download = Some(info.download_bytes).filter(|b| *b > 0);
+        // nothing known about the package's size: there is nothing to check yet (and no group of "Unknown" rows)
+        installed.or(download)?;
+        Some(Preflight { download, installed, available: self.free_space, short: self.space_warning().is_some() })
+    }
+
+    /// BL10069: Install is off for this app: it is the page's app and it does not fit.
+    pub fn short_of_space_for(&self, app: &AppInfo) -> bool {
+        self.selected_app.as_ref().is_some_and(|s| s.package_name == app.package_name) && self.storage_preflight().is_some_and(|p| p.short)
+    }
+
     /// BL2220: the page's free-space warning, if the install would not fit with the margin.
     pub fn space_warning(&self) -> Option<String> {
         let installed = self.app_page_info.as_ref().map(|i| i.installed_bytes).filter(|b| *b > 0).or_else(|| self.selected_app.as_ref().map(|a| a.installed_size))?;
@@ -3617,6 +3630,12 @@ v3_shelf_scroll: [0; 7],
     }
 
     pub fn confirm_remove_accept(&mut self) -> ClickAction {
+        // BL10070: a removal that would take an OS component is not started; the sheet stays and says why
+        if self.remove_preview.as_ref().is_some_and(|p| p.removed.iter().any(|(n, _)| crate::confirm::protected(n)))
+            || self.confirm_remove.as_deref().is_some_and(crate::confirm::protected)
+        {
+            return ClickAction::None;
+        }
         match self.confirm_remove.take() {
             Some(pkg) if self.removing.is_none() && self.installing.is_none() => {
                 self.removing = Some(pkg.clone());
@@ -5754,61 +5773,4 @@ mod bl9732_tests {
     }
 }
 
-#[cfg(test)]
-mod bl9743_tests {
-    use super::*;
 
-    /// BL9743 (pc5audit/store-clipped-catalog): the scroll clamp must let the
-    /// LAST category tile — its name and description — scroll fully above the
-    /// viewport bottom minus the gutters. The old clamp counted only non-empty
-    /// shelves while the drawer reserves every shelf slot, under-measuring the
-    /// page and clipping the later tiles.
-    #[test]
-    fn bl9743_max_scroll_reaches_last_category_tile_with_gutters() {
-        let mut state = StoreState::new_for_test();
-        let win_w = 1600u32;
-        let win_h = 900u32;
-        use crate::browse_model as bm;
-        let cats = state.v3_categories();
-        assert!(!cats.is_empty(), "fixture catalogue must provide category tiles");
-        let (_, last_ty, _, _) = bm::v3_category_tile_rect(cats.len() - 1, win_w, 0);
-        let content_bottom = last_ty + bm::V3_CATEGORY_TILE_H;
-        let max = state.v3_max_scroll(win_w, win_h);
-        // Gutter check per row: 12 px side/bottom + 8 px top preserved; the
-        // max scroll must place the tile bottom at viewport bottom - 12.
-        let viewport = win_h as i32 - (28 + 12);
-        let expected = (content_bottom + bm::V3_CONTENT_MARGIN_BOTTOM - viewport).max(0);
-        assert_eq!(max, expected,
-            "max scroll must expose the last tile fully: content_bottom={} max={} expected={}",
-            content_bottom, max, expected);
-        // At max scroll the last tile's bottom sits above the viewport bottom gutter.
-        let tile_bottom_on_screen = last_ty + bm::V3_CATEGORY_TILE_H - max;
-        assert!(tile_bottom_on_screen <= viewport - bm::V3_CONTENT_MARGIN_BOTTOM + bm::V3_CONTENT_MARGIN_BOTTOM,
-            "last tile bottom {} must be visible above the viewport bottom {}",
-            tile_bottom_on_screen, viewport);
-    }
-
-    /// BL9743: scrolling to the max offset moves every category tile into the
-    /// viewport — none remains below it (no clipped/absent names).
-    #[test]
-    fn bl9743_scrolling_to_max_brings_all_tiles_into_viewport() {
-        let mut state = StoreState::new_for_test();
-        let win_w = 1600u32;
-        let win_h = 900u32;
-        state.active_tab = crate::state::Tab::Browse;
-        state.discover_all = false;
-        state.v3_content_scroll_y = 0;
-        let max = state.v3_max_scroll(win_w, win_h);
-        assert!(state.scroll_v3_discover(max, win_w, win_h), "scroll to max must change state");
-        assert_eq!(state.v3_content_scroll_y, max);
-        use crate::browse_model as bm;
-        let viewport = win_h as i32 - (28 + 12);
-        let cats = state.v3_categories();
-        for (i, _) in cats.iter().enumerate() {
-            let (_, ty, _, th) = bm::v3_category_tile_rect(i, win_w, state.v3_content_scroll_y);
-            assert!(ty + th <= viewport,
-                "tile {} bottom {} must be above viewport bottom {} at max scroll",
-                i, ty + th, viewport);
-        }
-    }
-}

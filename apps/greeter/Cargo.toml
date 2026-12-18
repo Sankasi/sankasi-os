@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Sankasi OS native greetd greeter — fullscreen Wayland client with user list, password, power menu"
 
 [dependencies]
+sankasi-avatars = { path = "../../crates/sankasi-avatars" }
 # Shared toolkit (window, render, text, widgets, tokens)
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
 sankasi-ui = { path = "../../crates/sankasi-ui" }

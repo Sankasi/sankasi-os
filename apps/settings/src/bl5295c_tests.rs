@@ -192,7 +192,8 @@ fn bl5301_keyboard_readouts_share_a_right_aligned_column() {
     let (_, kb) = panes()[5];
     for (w, h, s) in SIZES {
         let boxes = boxes_of(kb, w, h, s, true);
-        for label in ["Key repeat rate", "Delay until repeat", "Off", "Slow", "Fast", "Long", "Short"] {
+        // BL9597: the row's label column carries the two titles and the trailing value column the numbers
+        for label in ["Key repeat rate", "Delay until repeat"] {
             assert!(boxes.iter().any(|b| b.0 == label), "{w}: the first card carries {label:?}");
         }
         crate::panels::keyboard::set_sheet(2);

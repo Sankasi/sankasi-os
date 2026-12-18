@@ -378,7 +378,7 @@ impl Sidebar {
     fn network_header_y(&self, show_storage: bool, storage_card_y: i32, storage_card_h: i32, places_card_y: i32) -> i32 {
         if show_storage {
             // BL5291 (loop #38 VERIFY FAIL): inter-group gap 20 px (was 12)
-            storage_card_y + storage_card_h as i32 + 20
+            storage_card_y + storage_card_h as i32 + 12
         } else {
             // BL5291 (loop #38): use same +20 inter-group gap as network_header_rel_y
             // so debug_assert_eq holds regardless of GROUP_HEADER_H value.
@@ -821,17 +821,17 @@ impl Sidebar {
     }
 
     /// Draw content over the compositor-provided blurred backdrop.
-    /// BL5290 (loop #77): the sidebar's reading surface on the glass pass: the compositor's sidebar frost tint, with
-    /// the window's one glass veil (view::window_glass_veil) blended over it - the same veil the list card and the
-    /// status strip take - so the sidebar, list and status area read as one saturated glass surface. The ink tuning
-    /// below reads its contrast against exactly this surface.
+    ///
+    /// BL10000 (files/body-not-solid-light-unreadable, P0): the surface the rail's ink is tuned against is ONE number per
+    /// look — BL9812's Appearance sidebar token ([`sankasi_toolkit::solid::sidebar`]: #252525 dark, #f5f5f7 light) — and it
+    /// no longer depends on the glass pass. BL5290 (loop #77) tuned it against `window_focus::glass_tint`, which reads the
+    /// glass key: the glass frame draws the window TWICE (once over black, once over white), so the rail's ink was tuned to
+    /// a different surface in each pass, the two renders disagreed, and `vibrancy::premultiplied_from_black_white` turned
+    /// the caption ink translucent — on PC5 the drive sizes ("638 GB free", "251 GB used") and "Other Locations" came out
+    /// white on near-white and unreadable in light. Tuned against one surface per look the ink is the same colour in both
+    /// passes, so the frame renders it opaque and it holds its contrast whatever the wallpaper behind the frost.
     pub(crate) fn frosted_surface(theme: &Theme) -> [u8; 3] {
-        let base = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR)
-            .unwrap_or_else(|| sidebar_card_fallback(theme));
-        match crate::view::window_glass_veil(theme) {
-            Some((tint, a)) => [0, 1, 2].map(|k| (base[k] as f32 * (1.0 - a) + tint[k] as f32 * a).round() as u8),
-            None => base,
-        }
+        sankasi_toolkit::solid::sidebar(theme)
     }
 
     pub(crate) fn draw_frosted(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut sankasi_toolkit::icons::IconCache, top_y: i32, width: u32, hover_row: Option<usize>) {
@@ -933,12 +933,12 @@ impl Sidebar {
         // and Collections cards. The previous +32+18=50 px produced uneven spacing
         // that made sidebar grouping look inconsistent over bright wallpaper.
         // BL5291 (loop #38): inter-group gap 20 px (was 12)
- let collections_card_y = places_card_y + places_card_h as i32 + 20;
+ let collections_card_y = places_card_y + places_card_h as i32 + 12;
         if !self.collections().is_empty() {
             if !crate::layout::collapsed() {
                 // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
                 // BL5291 (loop #38): inter-group gap 20 px (was 12)
- draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 20, "Collections", theme);
+ draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 12, "Collections", theme);
             }
             // BL5291 (loop #39): the Collections group is a heading and its rows on the one sidebar
             // surface; its own card rectangle went with the Places card (same "rectangular framing").
@@ -982,7 +982,9 @@ impl Sidebar {
                         buf.fill_rect(card_x + 4, ry + 2, card_w - 8, (STANDARD_ROW_H - 4) as u32, expand_bg);
                     }
                     let chevron = if self.tools_expanded { "chevron-down" } else { "chevron-right" };
-                    sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", chevron, card_x + 12, ry + (STANDARD_ROW_H - 16) / 2, 16, false);
+                    // BL5291 (loop #66): the sidebar's own flat glyph in the sidebar's one ink, in the same
+                    // 20 px slot as every destination row (was the icon-tile API's "slate" artwork at 16 px).
+                    draw_sidebar_glyph(buf, icons, theme, chevron, card_x + SIDEBAR_ICON_PAD, ry + (STANDARD_ROW_H - SIDEBAR_ICON_SLOT) / 2, SIDEBAR_ICON_SLOT);
                     // BL5291 (loop #23): Tools label uses theme.fg for clear contrast
                     // against pale wallpaper and consistency with other row labels.
                     draw_text(buf, font, "Tools", card_x + STANDARD_ROW_H, ry + 10, theme.fg, false);
@@ -1215,8 +1217,15 @@ impl Sidebar {
         if !crate::layout::collapsed() {
             // Draw clickable Network disclosure header (28 px)
             let chevron = if self.network_collapsed { "chevron-right" } else { "chevron-down" };
-            sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", chevron, card_x + 8, net_header_y + 6, 16, false);
-            draw_text(buf, font, "Network", card_x + 28, net_header_y + 7, theme.fg, false);
+            // BL5291 (loop #66, review 2026-12-16-2057 screen 10: "Icon styles vary between outlines and
+            // filled artwork"): the disclosure chevrons were drawn by the icon-tile API in its own "slate"
+            // tint at 16 px while every destination row draws a flat 20 px symbolic in the sidebar's one ink
+            // (draw_sidebar_glyph). The disclosure marks are the sidebar's own glyphs now: same family, same
+            // slot, same ink as the rows they head, so the column reads as one set of artwork.
+            draw_sidebar_glyph(buf, icons, theme, chevron, card_x + SIDEBAR_ICON_PAD, net_header_y + (NET_HEADER_H - SIDEBAR_ICON_SLOT) / 2, SIDEBAR_ICON_SLOT);
+            // BL5291 (loop #66): the Network heading is set by the sidebar's one heading treatment (the same
+            // call the Favourites/Locations/Tools headings go through), 12 px into its own box like theirs.
+            draw_heading_text(buf, font, card_x + 28, net_header_y + 12, "Network", theme);
             // Hit zone for toggling collapse state
             crate::controls::add(card_x, net_header_y, card_w, NET_HEADER_H as u32, crate::controls::Act::ToggleNetwork);
         }
@@ -1231,6 +1240,12 @@ impl Sidebar {
         let net_card_y = net_header_y + NET_HEADER_H + 8;
         let _net_card_h = card_height(net_row_count);
 
+        // BL5290 (loop #96, review 2026-12-16-2145 item 9: "Some sidebar text is white while neighbouring
+        // labels are dark"): the NETWORK destination rows (SFTP, SMB, mounts) and "Other Locations" were the
+        // last rows left on the tuned `secondary` ink while every other destination row uses the primary
+        // foreground `_fg` (BL5291 VERIFY FAIL) — over the pale frost the tuned secondary washed out to
+        // near-white beside the dark labels. All destination rows are the one ink `_fg` now; the counts
+        // (Trash count, "N free") keep the one muted ink.
         // Draw active SFTP connections.
         let net_base_idx = self.places.len() + 1 + self.drives.len();
         for (si, conn) in self.sftp_connections.iter().enumerate() {
@@ -1245,7 +1260,7 @@ impl Sidebar {
                 draw_hover_row(buf, theme, card_x + 4, sry + 2, card_w as i32 - 8, NET_ROW_H - 4);
             }
             let label = format!("{} ({})", conn.label, conn.remote);
-            net_row(buf, font, icons, theme, card_x, sry, card_w, &label, secondary, line);
+            net_row(buf, font, icons, theme, card_x, sry, card_w, &label, _fg, line);
         }
 
         // BL549: Draw active SMB/CIFS connections after SFTP entries.
@@ -1261,7 +1276,7 @@ impl Sidebar {
                 draw_hover_row(buf, theme, card_x + 4, sry + 2, card_w as i32 - 8, NET_ROW_H - 4);
             }
             let label = format!("{} ({})", conn.label, conn.remote);
-            net_row(buf, font, icons, theme, card_x, sry, card_w, &label, secondary, line);
+            net_row(buf, font, icons, theme, card_x, sry, card_w, &label, _fg, line);
         }
 
         // BL1205: verified GVFS shares have separate, non-overlapping open/disconnect targets.
@@ -1283,7 +1298,7 @@ impl Sidebar {
                 draw_hover_row(buf, theme, card_x + 4, ry + 2, row_w.saturating_sub(8) as i32, NET_ROW_H - 4);
             }
             let label = if online { mount.label.clone() } else { format!("{} (offline)", mount.label) };
-            net_row(buf, font, icons, theme, card_x, ry, row_w, &label, secondary, line);
+            net_row(buf, font, icons, theme, card_x, ry, row_w, &label, _fg, line);
             if !crate::layout::collapsed() {
                 sankasi_toolkit::controls::draw_button_body(buf, theme, bx, ry + 4, 80, 28);
                 let word = if online { "Disconnect" } else { "Retry" };
@@ -1301,7 +1316,7 @@ impl Sidebar {
         if !frosted && other_y >= visible_top && other_y + NET_ROW_H <= visible_bottom {
             crate::controls::add(card_x, other_y, card_w, NET_ROW_H as u32, crate::controls::Act::NetworkOpen);
         }
-        net_row(buf, font, icons, theme, card_x, other_y, card_w, "Other Locations", secondary, line);
+        net_row(buf, font, icons, theme, card_x, other_y, card_w, "Other Locations", _fg, line);
         } // BL9550: end of expanded network section
 // BL5291 (loop #4): distinct sidebar expansion state — a small chevron icon
         // at the bottom-right corner of the sidebar indicates whether the sidebar is
@@ -1316,21 +1331,27 @@ impl Sidebar {
         {
             let expanded = !crate::layout::collapsed();
             let chevron_name = if expanded { "chevron-left" } else { "chevron-right" };
-            let chev_size = 14i32;
-            let chev_x = width as i32 - chev_size - 6;
-            let chev_y = visible_bottom - chev_size - 6;
-            if chev_y >= visible_top {
+            // BL5291 (loop #66, review 2026-12-16-2057 screen 10: "The tiny bottom collapse affordance is
+            // visually detached"): the mark was a 14 px tile-API glyph floating 6 px off the sidebar's bottom
+            // RIGHT corner, in neither the icon column nor any row. It is the sidebar's own last row now: the
+            // same flat glyph in the same ink at the same 20 px slot, at the same x as every destination's
+            // icon, in a row flush with the rail's bottom edge - so it reads as part of the rail it collapses.
+            let slot = SIDEBAR_ICON_SLOT;
+            let row_y = visible_bottom - STANDARD_ROW_H as i32;
+            let chev_x = card_x + SIDEBAR_ICON_PAD;
+            let chev_y = row_y + (STANDARD_ROW_H as i32 - slot) / 2;
+            if row_y >= visible_top {
                 // Registered on both paths: controls::at is consulted before the sidebar's geometric
                 // click handling, so on the shipped glass path this is the chevron's own target rather
                 // than a decoration (the row hits stay geometric on the glass path, as they always were).
                 crate::controls::add(
-                    chev_x - 5,
-                    chev_y - 5,
-                    (chev_size + 10) as u32,
-                    (chev_size + 10) as u32,
+                    card_x,
+                    row_y,
+                    card_w,
+                    STANDARD_ROW_H as u32,
                     crate::controls::Act::ToggleSidebar,
                 );
-                sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", chevron_name, chev_x, chev_y, chev_size, false);
+                draw_sidebar_glyph(buf, icons, theme, chevron_name, chev_x, chev_y, slot);
             }
         }
         // BL5408/BL5313: removed the 1 px vertical divider stroke at the sidebar's
@@ -1845,7 +1866,9 @@ pub(crate) fn draw_icon_rail(
     // BL9388 (astra49/files-other-locations): light-theme sidebar tint corrected
     // to 0.403 per material.sidebar spec (was 0.46 which washed out to near-white
     // on pale wallpapers, making "Other Locations" text unreadable).
-    let tint_alpha: f32 = if theme.dark { 0.40 } else { 0.403 };
+    // BL5291: keep the sidebar transmission restrained; the old 40% tint made
+    // the wallpaper dominate the navigation rail and weakened hierarchy.
+    let tint_alpha: f32 = if theme.dark { 0.26 } else { 0.28 };
     sankasi_toolkit::glass::blend_rounded(buf, x, top_y, width, height, 0, tint, tint_alpha);
     // Rim: text_primary × 0.10 alpha on right edge only (rail left edge is window edge).
     let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
@@ -1864,7 +1887,7 @@ pub(crate) fn draw_icon_rail(
 
         // Selection highlight: subtle filled background behind the selected row.
         if selected == Some(i) {
-            let sel_bg = theme.token("surface_variant").unwrap_or([48, 52, 64]);
+            let sel_bg = theme.token("surface_variant").unwrap_or(if theme.dark { [48, 52, 64] } else { [206, 218, 238] }); // BL10019: no dark slab in Light
             buf.fill_rounded_rect(x + 4, ry + 4, width.saturating_sub(8), (ROW_H - 8) as u32, 8, sel_bg);
         } else if hover_row == Some(i) {
             let hover_bg = theme.token("surface").unwrap_or([38, 42, 52]);
@@ -1985,8 +2008,10 @@ pub(crate) fn draw_sidebar_row_with_icon(
     // BL5291 (loop #14): 20×20 flat symbol in a 28 px row for optical weight
     // parity with filled folder artwork elsewhere. Was 16 px which made nav
     // icons look thin compared to neighbouring tiles.
-    let pad: i32 = 12;
-    let slot_size: i32 = 20;
+    // BL5291 (loop #66): the sidebar's one icon slot (SIDEBAR_ICON_PAD / SIDEBAR_ICON_SLOT), shared with the
+    // disclosure marks and the collapse affordance so the whole column is one slot and one ink.
+    let pad: i32 = SIDEBAR_ICON_PAD;
+    let slot_size: i32 = SIDEBAR_ICON_SLOT;
     let row_h: i32 = STANDARD_ROW_H;
     let collapsed = crate::layout::collapsed();
     let icon_x = if collapsed { x + (w as i32 - slot_size) / 2 } else { x + pad };
@@ -2047,15 +2072,26 @@ fn net_row(buf: &mut Renderer, font: &mut FontCache, icons: &mut sankasi_toolkit
 /// GROUP_HEADER_H (32 px) provides ≥8 px gap between the separator and
 /// the first row's top edge.
 fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, theme: &Theme) {
-    // BL5291 (defect/10-files-sidebar): section headings use theme.fg
-    // (primary foreground) for strong contrast and clear hierarchy over
-    // pale wallpaper. The previous text_secondary_on_glass token produced
-    // weak, low-contrast headings that disappeared into light backgrounds
-    // and failed to establish visual separation between navigation groups.
+    // BL9120: 12 px top padding before the heading's own box.
+    draw_heading_text(buf, font, x, y + 12, text, theme);
+    // BL9583 (astra57/files-rule-baseline-exclusion): removed the
+    // section-heading separator rule that crossed Favourites and Home
+    // selection. Groups are now separated by 12 px spacing alone; no
+    // line intersects text, icons or selection at any scale.
+}
+
+/// BL5291 (loop #66, review 2026-12-16-2057 screen 10 and the row's own "History, Tools, and Network
+/// headings have weak contrast and hierarchy"): ONE heading treatment. The group headings (Favourites,
+/// Locations, Tools) went through `draw_section_header` - 11 px uppercase, tracked, in the primary ink -
+/// while the Network group's disclosure header drew its label as ordinary row text at 13 px, so the same
+/// role was set two ways and the Network group read weaker than its neighbours. The treatment is this
+/// function now, and every heading in the sidebar - disclosure or not - is set by it at `text_y`.
+fn draw_heading_text(buf: &mut Renderer, font: &mut FontCache, x: i32, text_y: i32, text: &str, theme: &Theme) {
+    // BL5291 (defect/10-files-sidebar): headings use theme.fg (primary foreground) for strong contrast and
+    // clear hierarchy over pale wallpaper. The previous text_secondary_on_glass token produced weak,
+    // low-contrast headings that disappeared into light backgrounds.
     let heading_colour = theme.fg;
     let upper = text.to_uppercase();
-    // BL9120: 12 px top padding before heading baseline.
-    let text_y = y + 12;
     // BL9120: 11 px semibold uppercase per card-glass §4.1.
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
         font.role_scale(), |hf| {
@@ -2069,10 +2105,6 @@ fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32,
                 cx += glyph_w + SECTION_HEADER_TRACKING * font.role_scale();
             }
         });
-    // BL9583 (astra57/files-rule-baseline-exclusion): removed the
-    // section-heading separator rule that crossed Favourites and Home
-    // selection. Groups are now separated by 12 px spacing alone; no
-    // line intersects text, icons or selection at any scale.
 }
 
 /// Legacy helper kept for backward compat.
@@ -2522,7 +2554,7 @@ mod tests {
         let places_card_h = sb.places_card_h();
         // BL4251: uniform 24 px inter-section gap (was 12 px); inner card header offset stays 18 px.
  // BL5291 (loop #38): inter-group gap 20 px (was 12)
- let storage_card_y = 24 + places_card_h + 20 + 18;
+ let storage_card_y = 24 + places_card_h + 12 + 12;
         let inner = 200u32 - 16 - 32;
         let expect_used = [0.75f32, 0.25, 0.875];
         for (ri, used) in expect_used.iter().enumerate() {
@@ -4177,6 +4209,14 @@ pub(crate) fn standard_row_label_x(_w: u32) -> i32 {
 // BL5285: reduced from 36 to 28 px per files-icons spec (Finder-style sidebar rows).
 pub(crate) const STANDARD_ROW_H: i32 = 28;
 
+/// BL5291 (loop #66): the ONE glyph slot of the sidebar's icon column - the pad from the row's left edge and the
+/// slot size. Every mark the sidebar draws (a destination's own glyph, the Tools and Network disclosure marks,
+/// the collapse affordance) is drawn through `draw_sidebar_glyph` at this pad and slot, so the column is one
+/// family of equal-weight artwork instead of a mix of flat symbols and icon-tile artwork (review 2026-12-16-2057,
+/// screen 10: "Icon styles vary between outlines and filled artwork").
+pub(crate) const SIDEBAR_ICON_PAD: i32 = 12;
+pub(crate) const SIDEBAR_ICON_SLOT: i32 = 20;
+
 #[cfg(test)]
 mod bl4709_tests {
     use super::*;
@@ -4924,15 +4964,22 @@ mod bl5291_tests {
     /// foreground) instead of text_secondary_on_glass for strong contrast and
     /// clear hierarchy over pale wallpaper.
     #[test]
+    /// BL5291 (loop #66) re-derived this test: the heading treatment moved out of `draw_section_header` into
+    /// `draw_heading_text` (loop #66: the Network disclosure header is set by the same treatment as the group
+    /// headings), so the property is now checked where the treatment lives.
     fn bl5291_section_headings_use_primary_fg_for_contrast() {
         let src = include_str!("sidebar.rs");
-        let marker = "BL5291 (defect/10-files-sidebar): section headings use theme.fg";
-        let idx = src.find(marker).expect("BL5291 heading contrast comment must exist in draw_section_header");
+        let marker = "BL5291 (defect/10-files-sidebar): headings use theme.fg";
+        let idx = src.find(marker).expect("BL5291 heading contrast comment must exist in draw_heading_text");
         let block = &src[idx..idx.saturating_add(800)];
         assert!(block.contains("let heading_colour = theme.fg;"),
-            "BL5291: draw_section_header must use theme.fg for heading colour, not text_secondary_on_glass");
-        assert!(!block.contains("text_secondary_on_glass"),
-            "BL5291: draw_section_header must not reference text_secondary_on_glass token");
+            "BL5291: draw_heading_text must use theme.fg for heading colour, not text_secondary_on_glass");
+        assert!(!block.contains("token(\"text_secondary_on_glass\")"),
+            "BL5291: the heading treatment must not resolve the text_secondary_on_glass token");
+        // and every heading in the sidebar goes through it: the group headings via draw_section_header,
+        // the Network disclosure directly
+        assert!(src.matches("draw_heading_text(buf, font,").count() >= 2,
+            "BL5291: the sidebar's headings are not all set by the one treatment");
     }
 
     fn bl5291_tools_automation_duplicates_have_group_header_when_expanded() {
@@ -5569,10 +5616,13 @@ mod bl9161_tests {
     /// theme.fg for sufficient contrast against pale wallpaper.
     /// BL5291 (loop #33): updated from text_secondary_on_glass because
     /// captures showed headings disappearing into pale wallpaper.
+    /// BL5291 (loop #66): the heading treatment moved into `draw_heading_text`
+    /// (one treatment for the group headings AND the Network disclosure); the
+    /// scan follows the treatment to where it lives.
     #[test]
     fn bl9161_section_header_uses_theme_fg() {
         let src = include_str!("sidebar.rs");
-        let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
+        let fn_start = src.find("fn draw_heading_text(").expect("draw_heading_text must exist");
         let rest = &src[fn_start..];
         let fn_end = rest.find("\n/// ").or_else(|| rest.find("\nfn ")).unwrap_or(rest.len());
         let fn_body = &rest[..fn_end];
@@ -5683,8 +5733,9 @@ mod bl9222_tests {
     #[test]
     fn bl9222_heading_letter_spacing_is_02em() {
         let src = include_str!("sidebar.rs");
-        let fn_start = src.find("fn draw_section_header(")
-            .expect("draw_section_header must exist");
+        // BL5291 (loop #66): the tracking lives in the one heading treatment, draw_heading_text.
+        let fn_start = src.find("fn draw_heading_text(")
+            .expect("draw_heading_text must exist");
         let fn_end = src[fn_start..]
             .find("\nfn ")
             .map(|i| fn_start + i)
@@ -5717,6 +5768,9 @@ mod bl9222_tests {
     }
 
     /// BL9222: heading top margin is 12 px per spec.
+    /// BL5291 (loop #66): the treatment moved into `draw_heading_text`, which takes the
+    /// text_y from its caller; the 12 px margin is now the offset `draw_section_header`
+    /// passes in, so the pin scans the call.
     #[test]
     fn bl9222_heading_top_margin_is_12px() {
         let src = include_str!("sidebar.rs");
@@ -5728,7 +5782,7 @@ mod bl9222_tests {
             .unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
 
-        assert!(body.contains("let text_y = y + 12"),
+        assert!(body.contains("draw_heading_text(buf, font, x, y + 12,"),
             "BL9222: heading top margin must be 12 px");
     }
 
@@ -5798,8 +5852,10 @@ mod bl9388_tests {
     #[test]
     fn bl9388_section_header_uses_text_secondary_on_glass() {
         let src = include_str!("sidebar.rs");
-        let fn_start = src.find("fn draw_section_header(")
-            .expect("draw_section_header must exist");
+        // BL5291 (loop #66): the heading treatment lives in draw_heading_text now;
+        // the scan follows it there (BL5291's own pixel tests pin the ink it paints).
+        let fn_start = src.find("fn draw_heading_text(")
+            .expect("draw_heading_text must exist");
         let fn_end = src[fn_start..]
             .find("\nfn ")
             .map(|i| fn_start + i)

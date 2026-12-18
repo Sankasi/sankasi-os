@@ -171,6 +171,10 @@ pub fn integration_script() -> &'static str {
     r#"# Sankasi Terminal shell integration (generated; edits are overwritten)
 [ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
 [ -f ~/.bashrc ] && . ~/.bashrc
+# BL10038: the Terminal-owned prompt is plain macOS style; do not inherit
+# Debian's green/blue PS1 from the user's unmodified bash startup files.
+PS1='\u@\h \W \$ '
+PS2='> '
 __sk_precmd() {
   local s=$?
   printf '\033]133;D;%s\007\033]7;file://%s%s\007' "$s" "${HOSTNAME:-localhost}" "$PWD"
@@ -211,6 +215,14 @@ mod tests {
         assert!(log.on_osc133(&p(&["133", "C"]), t0));
         assert!(log.on_osc133(&p(&["133", "D", "2"]), t0 + Duration::from_millis(1500)));
         assert_eq!(log.last(), Some(&CommandRecord { command: String::new(), exit_code: 2, duration_ms: 1500 }));
+    }
+
+    #[test]
+    fn bl10038_bash_integration_owns_a_plain_mac_prompt() {
+        let script = integration_script();
+        assert!(script.contains("PS1='\\u@\\h \\W \\$ '"));
+        assert!(script.contains("PS2='> '"));
+        assert!(!script.contains("\\[\\e["), "BL10038: the default prompt must not inject colour escapes");
     }
 
     #[test]

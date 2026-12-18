@@ -132,6 +132,7 @@ fn bl3444_access_variants_exhaustive() {
         match a {
             Access::Checking => "checking",
             Access::Denied => "denied",
+            Access::BrokerUnavailable => "broker_unavailable",
             Access::NoCamera => "no_camera",
             Access::InUse => "in_use",
             Access::Live => "live",

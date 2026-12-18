@@ -12,7 +12,7 @@ Dark theme (Obsidian Black). All values are logical pixels at scale 2. Every val
 |---|---|---|
 | Title bar height | 28 px | `look-and-feel.md` §3 |
 | Title bar background | `title_bar` token, SSD frost: blur 32 px, sat 0.65, tint α 0.72, noise α 0.010 luminance-only | `depth-text-glass-rev1.md` §2.1; `look-and-feel.md` §3 |
-| Traffic-light controls | 12 px diameter, 16 px gap (28 px c-to-c), 8 px visible left padding; close `#E8645A`, minimise `#E8B44A`, maximise `#5ABAA8`; icons 8 px white 90 % on hover/focus | `look-and-feel.md` §3.1 |
+| Traffic-light controls | 12 px diameter, 8 px gap (20 px c-to-c), 20 px hit inset; close `#FF5F57`, minimise `#FEBC2E`, maximise `#28C840` (BL9984 macOS set); icons 8 px white 90 % on hover/focus | `look-and-feel.md` §3.1 |
 | Active window border | 1 px `border` outline | `look-and-feel.md` §3.3 |
 | Active elevation | e4: (1/2/0.22, 4/8/0.16, 16/32/0.30, 40/80/0.32) | `look-and-feel.md` §8 |
 | Corner radius | `lg` = 14 px, squircle smoothing 0.6 | `look-and-feel.md` §7 |

@@ -451,6 +451,9 @@ pub fn report(state: &CompositorState, s: &Surfaces, b: Bounds, last: &mut Optio
                 // BL1637: the window's material is a token, visible here with its cost class and degraded state
                 "material": crate::inspect_fluid::material_json(state, crate::inspect_fluid::WINDOW_MATERIAL),
                 "same_frame_as": twins.get(&id.0).cloned().unwrap_or_default(),
+                // BL5317: the window's own motion record (what it is playing and what the open/close would play,
+                // 0 ms under Reduce Motion), so a capture can be checked against it
+                "motion": crate::windows::motion::motion_json_for(state, *id),
                 "a11y": a11y,
             }));
         } else {
@@ -797,6 +800,21 @@ pub fn report(state: &CompositorState, s: &Surfaces, b: Bounds, last: &mut Optio
         // actual animation rather than infer it from log activity.
         "motion": {
             "reduced": state.display_modes.reduced_motion || state.active_theme.motion.reduce_motion,
+            // BL5317: the setting the compositor actually resolved with (CompositorState::motion_reduced, the same call the window
+            // plans and the fluid tokens read), and every source of it. Reading the sources by hand once left the report claiming
+            // "reduced": false while battery saver alone was on, the one reduced state the plans did honour.
+            "reduced": state.motion_reduced(),
+            "reduced_sources": {
+                "desktop_json": state.display_modes.reduced_motion,
+                "theme": state.active_theme.motion.reduce_motion,
+                "battery_saver": state.battery_saver,
+            },
+            // BL5317 (review 2026-12-17-1401/-1453, screen 42: "Reduced-motion behaviour is unverified"): the duration the
+            // window open and close resolve to under that setting, as the plans' own duration (the registry's 0 ms under
+            // Reduce Motion), and what a window's open and close played for every motion token the setting substitutes.
+            "window_transition_ms": crate::windows::motion::plan_for(crate::windows::motion::Kind::Open, state.motion_reduced()).duration_ms,
+            "substituted_tokens": crate::inspect_fluid::motion_tokens_json(state).iter().filter(|t| t.get("substituted").and_then(|v| v.as_bool()) == Some(true)).count(),
+            "reduced_duration_ms": crate::windows::motion::reduce_ms() as f64,
             "trace": state.animation_trace,
         },
         // BL1637: every motion token and, under Reduce motion, its AccessibilitySubstituted label; the surfaces' materials

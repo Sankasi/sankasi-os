@@ -1,5 +1,7 @@
-//! BL1700: the Power pane shows idle timers in round steps with a note on how Lock relates to Screen blank, describes Restore
-//! session, and its session-action tiles span the card's inner width.
+//! BL1700: the Power pane shows idle timers in round steps, describes Restore
+//! session, and its session-action tiles span the card's inner width. BL5302 loop #95 removed the idle note
+//! ("locking never happens before the screen blanks"); the per-step rule now lives only in the Inactivity timeline
+//! header.
 use super::*;
 
 #[test]
@@ -25,10 +27,11 @@ fn bl1700_a_305_second_lock_reads_5_minutes_with_the_note_the_restore_descriptio
     // BL4393: label renamed from "Lock after idle" to "Lock after inactivity".
     let lock = texts.iter().position(|t| t == "Lock after inactivity").expect("the Lock row");
     assert_eq!(texts[lock + 1], "5 minutes", "305 s reads as the round step");
-    // BL4198: the note wraps at 60 characters, so it is read across its lines
+    // BL5302 loop #95: the Lock/Screen-blank note is gone; the timeline header still states that each stage
+    // starts after the previous one, so the sequencing rule is on screen exactly once.
     let joined = texts.join(" ");
-    // BL4393/BL4515 rewrote the idle note; the sequencing rule ships as this sentence.
-    assert!(joined.contains("locking never happens before the screen blanks"), "the note on how Lock relates to Screen blank: {texts:?}");
+    assert!(!joined.contains("locking never happens before the screen blanks"), "the note is gone: {texts:?}");
+    assert!(joined.contains("each starts after the previous one fires"), "the timeline header states the sequencing rule");
     assert!(texts.iter().any(|t| t.starts_with("Reopen the apps")), "Restore session has its description");
     // the session tiles span the card's inner width
     let tiles: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::Session(_))).collect();

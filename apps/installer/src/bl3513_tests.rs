@@ -111,7 +111,7 @@ fn pressing_install_through_the_tree_begins_the_installation() {
 fn pressing_back_through_the_tree_goes_back_and_unknown_keys_do_nothing() {
     let mut s = summary_state();
     assert!(activate(&mut s, "summary-back"));
-    assert_eq!(s.step, Step::UserSetup, "BL4741: the Summary's legacy back is the account (the keyboard sits before it)");
+    assert_eq!(s.step, Step::Look, "BL10045: the review comes after the look");
     let mut t = summary_state();
     assert!(!activate(&mut t, "group-0"));
     assert_eq!(t.step, Step::Summary);

@@ -30,11 +30,11 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     ]
 }
 
-/// BL5301/BL9899 (the sx density test in main.rs): the Keyboard main page's content-fitted card
-/// heights, in draw order — the two repeat sliders side by side, the backlight/globe/navigation card,
+/// BL5301/BL9899/BL9597 (the sx density test in main.rs): the Keyboard main page's content-fitted card
+/// heights, in draw order — the Key repeat card (one row per slider), the backlight/globe/navigation card,
 /// the Text Input card, the Dictation card and the Function Keys card. Each is sized by its content,
 /// so the 36 px-row rule exempts exactly these.
-pub(crate) const PAGE_CARD_HEIGHTS: &[u32] = &[92, 266, 88, 168, 102];
+pub(crate) const PAGE_CARD_HEIGHTS: &[u32] = &[116, 250, 88, 140, 60];
 
 pub(crate) fn remove_available(cfg: &crate::desktop_config::DesktopConfig) -> bool {
     let enabled = crate::desktop_config::enabled_layouts(cfg);
@@ -838,6 +838,8 @@ pub(super) fn draw(
         Sheet::Sources => draw_sources_sheet(buf, theme, font, x, y, card_w, &cfg),
         Sheet::Replacements => draw_replacements_sheet(buf, theme, font, x, y, card_w),
     }
+    // BL9599: the section help pop-over over the page (solid; Escape or Close closes it).
+    draw_help_popover(buf, theme, font, x, card_w);
     draw_popup(buf, theme, font, x, card_w);
 }
 
@@ -857,53 +859,66 @@ fn draw_main_page(
     let row_h = ROOMY_ROW_HEIGHT as i32;
     let mut cy = y;
 
-    // ── Card 1: Key repeat rate and Delay until repeat, side by side ─────
-    let card1_h: u32 = 92;
-    draw_card(buf, theme, x, cy, card_w, card1_h);
-    let col_w = ((card_w as i32 - 3 * pad) / 2) as u32;
+    // BL9599: a pop-over is closed by anything but its own Help target being pressed again (its Close button is a hit
+    // that closes it; Escape and any other action reach here as "not the target", so the pop-over closes).
+    if let Some((act, from_help)) = LAST_ACTION.with(|a| a.borrow().clone()) {
+        let open = HELP_OPEN.with(|o| o.borrow().as_ref().map(|(id, _)| *id));
+        let same_target = from_help && matches!(act, Act::KeyboardHelp(t) if open == Some(t));
+        if !same_target {
+            close_help();
+        }
+        LAST_ACTION.with(|a| *a.borrow_mut() = None);
+    }
+
+    // ── Card 1: Key repeat rate and Delay until repeat — BL9597 ───────────
+    // One row per slider: a 120 px label column, a flexible track of at least 200 px
+    // and a 72 px trailing value column, separated by 12 px gaps (the row's spec).
+    // The track takes whatever the card has between the label and the value, so a
+    // 640 px pane and a 900 px pane both give the track the whole width between them.
     let rate = cfg.keyboard_repeat_rate.clamp(1, 40);
     let delay_ms = cfg.keyboard_repeat_delay.clamp(100, 1000);
     let rate_pct = (((rate as f32 - 1.0) / 39.0) * 100.0).round() as u32;
     // The delay slider runs Long → Short: further right is a shorter delay.
     let delay_pct = ((1.0 - (delay_ms as f32 - 100.0) / 900.0) * 100.0).round() as u32;
     let repeat_on = cfg.keyboard_repeat_enabled;
-    let ends: [(&str, &str, &str); 2] = [("Key repeat rate", "Off", "Fast"), ("Delay until repeat", "Long", "Short")];
-    let middles = ["Slow", ""];
+    let card1_h: u32 = repeat_card1_h();
+    draw_card(buf, theme, x, cy, card_w, card1_h);
+    let labels = ["Key repeat rate", "Delay until repeat"];
+    let (delay_text, rate_text) = repeat_readouts(delay_ms, rate);
+    let pcts = [rate_pct, delay_pct];
+    let row_values = [rate_text, delay_text];
     for i in 0..2usize {
-        let cx0 = x + pad + i as i32 * (col_w as i32 + pad);
-        draw_text(buf, font, cx0, cy + 12, ends[i].0, theme.fg);
-        let ty = cy + 42;
-        let pct = if i == 0 { rate_pct } else { delay_pct };
+        let row_y = cy + REPEAT_CARD_PAD + i as i32 * (row_h + REPEAT_GAP);
+        let cols = repeat_row_cols(x, card_w as i32);
+        let text_y = row_y + (row_h - font.size_px() as i32).div_euclid(2);
+        // the label column
+        draw_text(buf, font, cols.label_x, text_y, labels[i], theme.fg);
+        // the track
+        let ty = row_y + (row_h - REPEAT_TRACK_H as i32) / 2;
         if repeat_on {
-            draw_slider(buf, cx0, ty, col_w, 6, pct, theme);
+            draw_slider(buf, cols.track_x, ty, cols.track_w as u32, 6, pcts[i], theme);
             let act = if i == 0 {
-                super::hits::Act::RepeatRateSlider { track_x: cx0, track_w: col_w as i32 }
+                super::hits::Act::RepeatRateSlider { track_x: cols.track_x, track_w: cols.track_w }
             } else {
-                super::hits::Act::RepeatDelaySlider { track_x: cx0, track_w: col_w as i32 }
+                super::hits::Act::RepeatDelaySlider { track_x: cols.track_x, track_w: cols.track_w }
             };
-            hits::add(cx0, ty - 11, col_w, 28, act);
+            hits::add(cols.track_x, ty - 11, cols.track_w as u32, 28, act);
         } else {
-            sankasi_toolkit::controls::draw_slider_disabled(buf, theme, cx0, ty, col_w as i32, pct as f32 / 100.0);
+            sankasi_toolkit::controls::draw_slider_disabled(buf, theme, cols.track_x, ty, cols.track_w, pcts[i] as f32 / 100.0);
         }
-        // The end labels under the track, in the caption role.
-        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cap| {
-            let (l, r) = (ends[i].1, ends[i].2);
-            let lw = cap.measure(l).ceil() as i32;
-            let rw = cap.measure(r).ceil() as i32;
-            draw_text(buf, cap, cx0, cy + 62, l, muted);
-            if !middles[i].is_empty() {
-                let mw = cap.measure(middles[i]).ceil() as i32;
-                draw_text(buf, cap, cx0 + (col_w as i32 / 4).max(mw + 8), cy + 62, middles[i], muted);
-            }
-            draw_text(buf, cap, cx0 + col_w as i32 - rw, cy + 62, r, muted);
-        });
+        // the trailing value column: the number, right-aligned inside its 72 px
+        // column, so the widest value ("1000 ms") sits fully inside the card
+        let value_colour = if repeat_on { theme.fg } else { muted };
+        let vw = font.measure(&row_values[i]).ceil() as i32;
+        draw_text(buf, font, cols.value_x + REPEAT_VALUE_W - vw, text_y, &row_values[i], value_colour);
     }
     cy += card1_h as i32 + SECTION_GAP;
 
     // ── Card 2: the backlight, the globe key and keyboard navigation ──────
-    // Rows: auto brightness (36) · brightness slider (40) · inactivity (36) · globe (36) · navigation (32 + two
-    // caption lines) · the Keyboard Shortcuts… button.
-    let card2_h: i32 = 266;
+    // Rows: auto brightness (36) · brightness slider (40) · inactivity (36) · globe (36) · navigation (32 + the
+    // BL9599 summary line, 18) · the Keyboard Shortcuts… button. BL9599: the card keeps its content height so the
+    // next section heading stays a section gap below it.
+    let card2_h: i32 = 250;
     draw_card(buf, theme, x, cy, card_w, card2_h as u32);
     let divider = theme.token("border").unwrap_or(theme.line);
     let inset = card_w.saturating_sub(2 * 12);
@@ -966,21 +981,17 @@ fn draw_main_page(
     );
     cy += 36;
     buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
-    // Row: Keyboard navigation, with the capture's explanation under it.
+    // Row: Keyboard navigation (BL9599: the capture's two-line explanation is one summary line, the rest behind Help).
+    let nav_heading_y = cy;
+    let nav_heading_h = 32;
     draw_text(buf, font, x + pad, cy + 8, "Keyboard navigation", theme.fg);
+    let nav_help = draw_help_button(buf, font, nav_heading_y, nav_heading_h, x + card_w as i32 - pad, theme);
     draw_toggle(buf, toggle_x, cy + 6, cfg.kbd_navigation, theme);
     hits::add(toggle_x, cy + 2, 44, 28, super::hits::Act::KbdNavigation);
-    cy += 32;
-    {
-        let nav_hint = "Use keyboard navigation to move focus between controls. Press the Tab key to move focus forward and Shift Tab to move focus backward.";
-        let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
-        cap.set_size(font.size_px());
-        let lines = wrap_guidance_text(nav_hint, 78);
-        for (i, line) in lines.iter().enumerate().take(2) {
-            draw_text(buf, &mut cap, x + pad, cy + i as i32 * 16, line, muted);
-        }
-    }
-    cy += 34;
+    hits::add(nav_help.0, nav_help.1, nav_help.2, nav_help.3, super::hits::Act::KeyboardHelp("navigation"));
+    cy += nav_heading_h;
+    draw_summary(buf, font, x + pad, cy, &HELP_NAVIGATION, theme);
+    cy += SUMMARY_LINE_H + 2;
     buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
     cy += 8;
     // The card finishes with the Keyboard Shortcuts… button, right-aligned.
@@ -1023,24 +1034,25 @@ fn draw_main_page(
         hits::add(tx, cy, tw, 36, super::hits::Act::KeyboardSheet(3));
     }
     cy += ti_rows as i32 - 36 - 8;
-    cy += SECTION_GAP;
+    // BL9598: the disclosure sits 8 px below the Input Sources card of this section.
+    cy += 8;
+
+    // ── BL9598: the Keyboard preview disclosure, immediately below Input Sources ──
+    draw_preview_disclosure(buf, theme, font, x, &mut cy, card_w, cfg);
 
     // ── Dictation ─────────────────────────────────────────────────────────
     draw_section_header(buf, font, x, cy, "Dictation", theme);
     cy += section_h();
-    let dict_rows = 52 + 36 + 36 + 36 + 8;
+    // BL9599: the first row is the 52 px summary row (the 16 px summary line under the mic glyph with 8 px below it).
+    let dict_rows = SUMMARY_ROW_H + 36 + 36 + 36 + 8;
     draw_card(buf, theme, x, cy, card_w, dict_rows as u32);
     // Row: the microphone glyph, the explanation and the master switch.
     draw_mic_glyph(buf, muted, x + pad, cy + 14);
+    // BL9599: the Dictation prose is one summary line; the rest is behind the section's Help button.
+    draw_summary(buf, font, x + pad + 24 + 12, cy + SUMMARY_ROW_H as i32 - 8 - SUMMARY_LINE_H, &HELP_DICTATION, theme);
     {
-        let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
-        cap.set_size(font.size_px());
-        let text_w = (card_w as i32 - pad - 24 - 56 - 24).max(120);
-        let explanation = "Use Dictation wherever you can type text. To start dictating, use the shortcut or select Start Dictation from the Edit menu.";
-        let lines = wrap_guidance_text(explanation, 70);
-        for (i, line) in lines.iter().enumerate().take(2) {
-            draw_text(buf, &mut cap, x + pad + 24 + 12, cy + 8 + i as i32 * 16, line, muted);
-        }
+        let hb = draw_help_button(buf, font, cy, SUMMARY_ROW_H as i32, x + card_w as i32 - 52 - 12, theme);
+        hits::add(hb.0, hb.1, hb.2, hb.3, super::hits::Act::KeyboardHelp("dictation"));
     }
     draw_toggle(buf, x + card_w as i32 - 52, cy + 10, cfg.dictation_enabled, theme);
     hits::add(x + card_w as i32 - 52, cy + 6, 44, 28, super::hits::Act::DictationToggle);
@@ -1570,20 +1582,265 @@ fn draw_replacements_sheet(
     crate::panels::note_bottom(cy + 36);
 }
 
-/// BL9899: the layout preview and the function-key row that the pane has always carried, kept below the
-/// capture's crop (BL9171/BL9361/BL9518/BL9598/BL4376/BL4614 behaviour kept).
-fn draw_preview_and_function_keys(
+// ─────────────────────────────────────────────────────────────────────────────
+// BL9599 (astra57/keyboard-contextual-help-density): the pane kept every function-key and shortcut instruction as
+// caption prose on the page, which dominated the capture. Each section now keeps ONE summary line in the caption
+// role (11 px, 16 px line) and the remaining prose sits behind a 28 px Help button beside the section heading — a
+// target the keyboard reaches like every other control (a hit rect, a tooltip, and Escape closes it). The pop-over
+// is solid (owner rule of 15 Dec: no glass on pop-overs). Hardware-specific lines (Dell's Fn+Esc) appear only where
+// the machine's DMI says the hardware matches.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// BL9599: the caption role's summary size and line height (design tokens: caption 11 px / line 16 px).
+pub const SUMMARY_PX: f32 = 11.0;
+pub const SUMMARY_LINE_H: i32 = 16;
+/// BL9599: the summary line's width cap: a 660 px card's text column, less the 40 px the Help target column keeps clear.
+pub const SUMMARY_WIDTH: i32 = 620;
+/// BL9599: the Help target's height (the pointer minimum).
+pub const HELP_TARGET_H: u32 = 28;
+/// BL9599: the pop-over's width and the line height of its prose.
+pub const HELP_POP_W: i32 = 440;
+pub const HELP_LINE_H: i32 = 18;
+/// BL9599: the Dictation card's first row: the summary row's height.
+pub const SUMMARY_ROW_H: u32 = SUMMARY_LINE_H as u32 + 8;
+pub const HELP_NAVIGATION: SectionHelp = SectionHelp { id: "navigation", title: "Keyboard navigation", summary: "Move focus between controls with Tab and Shift+Tab.", lines: &[] };
+pub const HELP_DICTATION: SectionHelp = SectionHelp { id: "dictation", title: "Dictation", summary: "Speak instead of typing, wherever you can type text.", lines: &[] };
+pub const HELP_FUNCTION_KEYS: SectionHelp = SectionHelp { id: "function_keys", title: "Function Keys", summary: "The top row does media actions, or ordinary F1-F12 keys.", lines: &[] };
+
+/// BL9599: a section whose prose left the page: its one summary line and the full text behind its Help button.
+pub struct SectionHelp {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub lines: &'static [&'static str],
+}
+
+/// BL9599: the help of every section of the pane, in page order. The Function Keys section's last line is the
+/// hardware line: only a machine whose DMI matches shows it (BL9599_fn_lock_lines).
+pub fn section_helps() -> &'static [SectionHelp] {
+    &[
+        SectionHelp {
+            id: "navigation",
+            title: "Keyboard navigation",
+            summary: "Move focus between controls with Tab and Shift+Tab.",
+            lines: &[
+                "Use keyboard navigation to move focus between controls.",
+                "Press Tab to move focus forward and Shift+Tab to move focus backward.",
+                "In the shortcut table, Enter records a new shortcut and Delete removes the selected one.",
+            ],
+        },
+        SectionHelp {
+            id: "dictation",
+            title: "Dictation",
+            summary: "Speak instead of typing, wherever you can type text.",
+            lines: &[
+                "Use Dictation wherever you can type text.",
+                "To start dictating, use the shortcut on the Shortcut row below, or select Start Dictation from the Edit menu.",
+                "The Microphone source row picks the microphone; Languages picks the languages Dictation knows.",
+            ],
+        },
+        SectionHelp {
+            id: "function_keys",
+            title: "Function Keys",
+            summary: "The top row does media actions, or ordinary F1-F12 keys.",
+            lines: &[
+                "Off: the top row does volume, brightness, microphone mute, keyboard backlight and play controls.",
+                "On: F1-F12 are ordinary function keys.",
+                DELL_FN_LINE,
+            ],
+        },
+    ]
+}
+
+/// BL9599: the Dell hardware line of the Function Keys prose (BL4376's third caption, moved off the page).
+pub const DELL_FN_LINE: &str =
+    "This Dell laptop's firmware owns the top row: Fn+Esc toggles it in hardware, and the switch above swaps the behaviour in software.";
+
+/// BL9599: the lines of a section on this machine: the hardware line only where the hardware matches.
+pub fn section_lines(id: &str) -> Vec<&'static str> {
+    let dell = dell_fn_lock_machine();
+    section_helps()
+        .iter()
+        .find(|h| h.id == id)
+        .map(|h| {
+            h.lines
+                .iter()
+                .copied()
+                .filter(|l| dell || *l != DELL_FN_LINE)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// BL9599: the machine has a laptop keyboard whose firmware owns Fn-lock the way Dell's does: the DMI system identifies
+/// a Dell and the chassis is a laptop or tablet. Read once; a test can pin it.
+pub fn dell_fn_lock_machine() -> bool {
+    HARNESS.with(|h| {
+        let pinned = *h.borrow();
+        pinned.flatten().unwrap_or_else(read_dell_fn_lock_machine)
+    })
+}
+
+fn read_dell_fn_lock_machine() -> bool {
+    let read = |p: &str| std::fs::read_to_string(format!("/sys/class/dmi/id/{p}")).unwrap_or_default().trim().to_ascii_lowercase();
+    let vendor = read("sys_vendor");
+    let chassis = read("chassis_type").parse::<u8>().unwrap_or(0);
+    vendor.contains("dell") && matches!(chassis, 8 | 9 | 10 | 11 | 30 | 31 | 32)
+}
+
+thread_local! {
+    /// BL9599: the action performed since the last page draw, and the action the last draw was caused by (a Help
+    /// target's own toggle): the page closes any other pop-over.
+    static LAST_ACTION: std::cell::RefCell<Option<(Act, bool)>> = const { std::cell::RefCell::new(None) };
+    /// BL9599: the DMI reading, pinned by tests (`None`: read the machine).
+    static HARNESS: std::cell::RefCell<Option<Option<bool>>> = const { std::cell::RefCell::new(None) };
+    /// BL9599: the section whose help pop-over is open, and its trigger rect.
+    static HELP_OPEN: std::cell::RefCell<Option<(&'static str, (i32, i32, u32, u32))>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9599 (tests): pin the Dell hardware reading.
+pub fn set_dell_fn_lock(hardware: Option<bool>) {
+    HARNESS.with(|h| *h.borrow_mut() = Some(hardware));
+}
+
+/// BL9599 (tests): the section whose help pop-over is open.
+pub fn help_open_id() -> Option<&'static str> {
+    HELP_OPEN.with(|o| o.borrow().as_ref().map(|(id, _)| *id))
+}
+
+/// BL9599: note the action a click performed (the shipped `hits::perform` records it; the page's draw reads it).
+pub fn note_action(act: Act, from_help_target: bool) {
+    LAST_ACTION.with(|a| *a.borrow_mut() = Some((act, from_help_target)));
+}
+
+/// BL9599: open (or close, when the same target is opened again) the help pop-over of a section.
+pub fn toggle_help(id: &'static str, anchor: (i32, i32, u32, u32)) {
+    let same = HELP_OPEN.with(|o| o.borrow().as_ref().map_or(false, |(open, _)| *open == id));
+    HELP_OPEN.with(|o| *o.borrow_mut() = if same { None } else { Some((id, anchor)) });
+}
+
+/// BL9599: close the open help pop-over (Escape, or any other action).
+pub fn close_help() {
+    HELP_OPEN.with(|o| *o.borrow_mut() = None);
+}
+
+/// BL9599: draw the one summary line of a section under its heading. `y` is the first row below the heading; the
+/// summary is one 11 px caption line of 16 px.
+fn draw_summary(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, help: &SectionHelp, theme: &Theme) {
+    // BL9599: the hardware line belongs to the Function Keys section alone: it joins that summary on a Dell, not another.
+    let dell = dell_fn_lock_machine() && help.id == "function_keys";
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+    cap.set_size(SUMMARY_PX);
+    // the one summary line; on a Dell the hardware line joins it, so the person never has to open Help for it
+    // one line: the summary, cut to the width the section gives it if the machine's hardware line makes it long
+    let full = if dell { format!("{} {DELL_FN_LINE}", help.summary) } else { help.summary.to_string() };
+    let line = ellipsize(&mut cap, &full, SUMMARY_WIDTH);
+    #[cfg(test)]
+    TEXT_SUMMARIES.with(|l| l.borrow_mut().push((help.id.to_string(), full, line.clone())));
+    draw_text(buf, &mut cap, x, y, &line, muted);
+}
+
+/// BL9599: the section's Help target: a 28 px secondary button "?" at the right of the heading's row. Returns its
+/// rect; the caller registers the hit.
+fn draw_help_button(buf: &mut Renderer, font: &mut FontCache, heading_y: i32, section_h: i32, right: i32, theme: &Theme) -> (i32, i32, u32, u32) {
+    let w = 28u32;
+    let h = HELP_TARGET_H;
+    let y = heading_y + (section_h as i32).saturating_sub(h as i32) / 2;
+    let bx = right - w as i32;
+    draw_secondary_button(buf, font, bx, y, w, "?", theme);
+    (bx, y, w, h)
+}
+
+/// BL9599: the solid help pop-over over the page: the section's title, its prose, and a Close button. Escape or the
+/// Close button (or the Help target again) closes it.
+fn draw_help_popover(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, card_x: i32, card_w: u32) {
+    let Some((id, (tx, ty, tw, th))) = HELP_OPEN.with(|o| o.borrow().clone()) else { return };
+    let Some(help) = section_helps().iter().find(|h| h.id == id) else { return };
+    // the pop-over holds the section's whole prose, the hardware line included (a Dell may open it to read the whole line)
+    let lines: Vec<&'static str> = help.lines.iter().copied().collect();
+    let mut body = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
+    body.set_size(font.size_px());
+    let pad = 16;
+    let text_w = HELP_POP_W - 2 * pad;
+    let mut wrapped: Vec<String> = Vec::new();
+    let chars = ((text_w / 6).clamp(40, 90)) as usize;
+    for line in &lines {
+        wrapped.extend(wrap_guidance_text(line, chars));
+    }
+    let close_label = "Close";
+    let close_w = font.measure(close_label).ceil() as i32 + 28;
+    let close_h = 32;
+    let height = pad + 20 + 8 + wrapped.len() as i32 * HELP_LINE_H + 12 + close_h + pad;
+    let width = HELP_POP_W.min(card_w as i32);
+    let px = (card_x + (card_w as i32 - width) / 2).max(0);
+    // the pop-over sits under its trigger, clamped into the window
+    let py = (ty + th as i32 + 4).max(0);
+    draw_card(buf, theme, px, py, width as u32, height as u32);
+    draw_text(buf, font, px + pad, py + pad - 4, help.title, theme.fg);
+    for (i, line) in wrapped.iter().enumerate() {
+        draw_text(buf, &mut body, px + pad, py + pad + 20 + 8 + i as i32 * HELP_LINE_H, line, theme.token("text_secondary").unwrap_or([146, 156, 168]));
+    }
+    let cx = px + width - pad - close_w;
+    let cy = py + height - pad - close_h;
+    draw_secondary_button(buf, font, cx, cy, close_w as u32, close_label, theme);
+    hits::add_tooltip(px, py, width, height, &format!("Help: {}", help.title));
+    hits::add(cx, cy, close_w as u32, close_h as u32, Act::KeyboardHelpClose);
+}
+
+fn ellipsize(font: &mut FontCache, text: &str, width: i32) -> String {
+    if font.measure(text).ceil() as i32 <= width {
+        return text.to_string();
+    }
+    let mut end = text.len();
+    while end > 1 {
+        end -= 1;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = format!("{}…", &text[..end]);
+        if font.measure(&cut).ceil() as i32 <= width {
+            return cut;
+        }
+    }
+    "…".into()
+}
+
+thread_local! {
+    /// BL9599 (tests): each summary the pane drew: (section, the full line, the line drawn).
+    static TEXT_SUMMARIES: std::cell::RefCell<Vec<(String, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// BL9599 (tests): the summaries the Keyboard pane drew: (section, full line, drawn line).
+pub fn drawn_summaries() -> Vec<(String, String, String)> {
+    TEXT_SUMMARIES.with(|l| l.borrow().clone())
+}
+
+/// BL9599 (tests): the texts the Keyboard pane drew this frame.
+pub fn drawn_texts() -> Vec<String> {
+    crate::panels::drawn_texts()
+}
+
+/// BL9599 (tests): forget the drawn texts.
+pub fn clear_texts() {
+    crate::panels::clear_texts();
+    TEXT_SUMMARIES.with(|l| l.borrow_mut().clear());
+}
+
+/// BL9598 (astra57/keyboard-diagram-disclosure, P2): the 32 px "Keyboard preview" disclosure and, behind it,
+/// the layout diagram — immediately below the Input Sources card of the Text Input section, collapsed by
+/// default so the detached partial keyboard no longer interrupts the page. The 8 px section gaps around it
+/// are kept whether the diagram is open or closed.
+fn draw_preview_disclosure(
     buf: &mut Renderer,
     theme: &Theme,
     font: &mut FontCache,
     x: i32,
     cy: &mut i32,
     card_w: u32,
-    cfg: &DesktopConfig,
+    _cfg: &DesktopConfig,
 ) {
     let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
-    let divider = theme.token("border").unwrap_or(theme.line);
-    let row_h = ROOMY_ROW_HEIGHT as i32;
     let preview_open = super::keyboard_preview_open();
     {
         let disc_label = if preview_open { "▾ Keyboard preview" } else { "▸ Keyboard preview" };
@@ -1698,6 +1955,22 @@ fn draw_preview_and_function_keys(
     } else {
     *cy += 80 + 8; // preview card height + tight gap (BL5301: was 16)
     }
+}
+
+/// BL9899: the layout preview and the function-key row that the pane has always carried, kept below the
+/// capture's crop (BL9171/BL9361/BL9518/BL9598/BL4376/BL4614 behaviour kept).
+fn draw_preview_and_function_keys(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    cy: &mut i32,
+    card_w: u32,
+    cfg: &DesktopConfig,
+) {
+    let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
+    let divider = theme.token("border").unwrap_or(theme.line);
+    let row_h = ROOMY_ROW_HEIGHT as i32;
 
     // BL5301 (fixes VERIFY FAIL loop #27): standard section gap above
     // Function Keys. The previous SECTION_GAP + 84 (and later +48) combined
@@ -1712,39 +1985,22 @@ fn draw_preview_and_function_keys(
     // does its media action (volume, brightness, mic mute, keyboard backlight,
     // play/stop). On: plain F1-F12 are ordinary keys. Where the firmware owns
     // Fn-lock (Dell: Fn+Esc) the toggle swaps the behaviour in software.
+    // BL9599: the section heading carries a 28 px Help target; the card holds the toggle and one summary line.
+    let fn_heading_y = *cy;
     draw_section_header(buf, font, x, *cy, "Function Keys", theme);
+    let fn_help = draw_help_button(buf, font, fn_heading_y, section_h(), x + card_w as i32 - 16, theme);
     *cy += section_h();
-    // BL4614: the Function Keys card holds one toggle row plus three caption
-    // lines of help text. At 1920×1080 the old fixed 2*row_h+16 height let
-    // the third caption line bleed past the card edge. Compute the real
-    // height from the caption content: three lines at caption line-height
-    // with 4 px gaps, plus 8 px bottom padding inside the card.
-    let fn_help_line_h: i32 = 14; // caption role line height at default size
-    let fn_help_lines: i32 = 3;
-    let fn_help_gap: i32 = 4;
-    // BL5301 (defect/25-settings-keyboard): increased from 8 px to 16 px so
-    // function-key helper text has clear clearance from the fixed footer zone.
-    // The previous 8 px pad let the third caption line crowd the footer at
-    // 900×508 viewport, scoring "sits close to the fixed footer" in reviews.
-    let fn_help_bottom_pad: i32 = 16;
-    let fn_card_h = row_h as u32 + (fn_help_lines * fn_help_line_h + (fn_help_lines - 1) * fn_help_gap + fn_help_bottom_pad) as u32;
+    // BL4614/BL5301: the card's height is the toggle row plus the one summary line (16 px) with 8 px bottom padding.
+    let fn_card_h = row_h as u32 + (SUMMARY_LINE_H + 8) as u32;
     draw_card(buf, theme, x, *cy, card_w, fn_card_h);
     buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, *cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
     draw_text(buf, font, x + 16, *cy + 10, "Use F1, F2, etc. as standard function keys", theme.fg);
     let ftx = x + card_w as i32 - 52;
     draw_toggle(buf, ftx, *cy + 8, cfg.fn_keys_standard, theme);
     hits::add(ftx, *cy + 4, 44, 28, Act::FnKeysStandardToggle);
+    hits::add(fn_help.0, fn_help.1, fn_help.2, fn_help.3, Act::KeyboardHelp("function_keys"));
     *cy += row_h;
-    // BL4376: help caption. Where the firmware owns Fn-lock (Dell: Fn+Esc), the
-    // hardware decides what the plain key sends and this toggle swaps it in software.
-    {
-        let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
-        cap.set_size(font.size_px());
-        let help_col = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
-        draw_text(buf, &mut cap, x + 16, *cy + 4, "Off: the top row does volume, brightness and play controls.", help_col);
-        draw_text(buf, &mut cap, x + 16, *cy + 4 + fn_help_line_h + fn_help_gap, "On: F1-F12 are ordinary keys.", help_col);
-        draw_text(buf, &mut cap, x + 16, *cy + 4 + 2 * (fn_help_line_h + fn_help_gap), "Dell laptops: Fn+Esc toggles this in hardware.", help_col);
-    }
+    draw_summary(buf, font, x + 16, *cy + 2, &HELP_FUNCTION_KEYS, theme);
     // BL4614: advance *cy by the full card height so the next section heading
     // measures its gap from the real card edge, not a guessed offset.
     *cy += (fn_card_h as i32) - row_h;
@@ -1889,6 +2145,39 @@ pub(crate) const REPEAT_TRACK_H: i32 = 6;
 /// BL5131: 12 px rhythm between the Key Repeat card's rows (toggle → slider → test field)
 /// so the sliders and the test field are not tightly stacked (glass review 2026-12-09-2150).
 pub(crate) const REPEAT_ROW_GAP: i32 = 12;
+// ── BL9597 (astra57/keyboard-repeat-flex-track): the repeat row's columns ───
+// The row's spec: a 120 px label column, a flexible track of at least 200 px and
+// a 72 px trailing value column, separated by 12 px gaps. The track takes whatever
+// the card has between the label and the value, so both sliders use the pane's
+// width instead of sitting in a short central span (280 px at a 640 px pane,
+// 540 px at 900 px).
+pub(crate) const REPEAT_LABEL_W: i32 = 120;
+pub(crate) const REPEAT_VALUE_W: i32 = 72;
+pub(crate) const REPEAT_GAP: i32 = 12;
+pub(crate) const REPEAT_MIN_TRACK_W: i32 = 200;
+pub(crate) const REPEAT_CARD_PAD: i32 = 16;
+/// The three columns of one repeat row drawn at `card_x` in a `card_w` px card:
+/// the label's left edge, the track's left edge and width, and the value column's
+/// left edge (its right edge is the card's right padding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RepeatCols {
+    pub label_x: i32,
+    pub track_x: i32,
+    pub track_w: i32,
+    pub value_x: i32,
+}
+pub(crate) fn repeat_row_cols(card_x: i32, card_w: i32) -> RepeatCols {
+    let label_x = card_x + REPEAT_CARD_PAD;
+    let track_x = label_x + REPEAT_LABEL_W + REPEAT_GAP;
+    let value_right = card_x + card_w - REPEAT_CARD_PAD;
+    let track_w = (value_right - REPEAT_VALUE_W - REPEAT_GAP - track_x).max(REPEAT_MIN_TRACK_W);
+    RepeatCols { label_x, track_x, track_w, value_x: value_right - REPEAT_VALUE_W }
+}
+/// BL9597: the Key repeat card's height — two rows (rate, delay) with one 12 px
+/// gap between them and a 16 px pad above and below.
+pub(crate) fn repeat_card1_h() -> u32 {
+    2 * ROOMY_ROW_HEIGHT + REPEAT_GAP as u32 + 2 * REPEAT_CARD_PAD as u32
+}
 pub(crate) fn repeat_card_h() -> u32 {
     // BL5524: four rows (toggle, delay, rate, test field) with three 12 px gaps
     // between them, plus the bottom pad. Delay and Rate are now separate rows
@@ -1939,11 +2228,10 @@ mod bl5233_tests {
         }
     }
 
-    /// BL5233 / BL5423: Delay/Rate labels start at 24 px card padding; tracks are
-    /// BL5233 / BL5423: Delay/Rate labels start at 24 px card padding; tracks
-    /// start at label_x + 120 (bl5524_label_w); value readouts are right-aligned
-    /// at the trailing edge (card_w - 24 px). Labels, tracks and values share
-    /// the same row y (vertical-centre alignment per BL5301/BL5423).
+    /// BL5233 / BL5423 / BL9597: the label starts at the card's padding, the track
+    /// starts 120 px (the label column) plus a 12 px gap later, and the value is
+    /// right-aligned in a 72 px column ending at the card's right padding. Each
+    /// slider is one row: label, track and value vertically centred in that row.
     #[test]
     fn bl5233_slider_alignment_label_track_readout() {
         let theme = Theme::dark();
@@ -1961,14 +2249,13 @@ mod bl5233_tests {
             .expect("BL5233: rate slider must be present");
         let (delay_tx, _delay_tw) = slider_dims(&delay_hit).unwrap();
         let (rate_tx, _rate_tw) = slider_dims(&rate_hit).unwrap();
-        // BL9899: the capture's first card is two side-by-side columns: the rate
-        // slider on the left, the delay slider on the right, both starting at their
-        // column's 16 px padding and sharing one row y.
+        // BL9597: BL9899's two side-by-side columns gave way to one row per slider:
+        // a 120 px label column, 12 px, the track, 12 px, a 72 px value column. Both
+        // tracks start at label_x + 120 + 12; the rate row sits above the delay row.
         let card_x: i32 = 220;
-        let col_w = ((700i32 - 3 * 16) / 2);
-        assert_eq!(rate_tx, card_x + 16, "BL9899: rate track starts at the left column's padding");
-        assert_eq!(delay_tx, card_x + 16 + col_w + 16, "BL9899: delay track starts at the right column's padding");
-        assert_eq!(rate_hit.y, delay_hit.y, "BL9899: both sliders share one row");
+        assert_eq!(rate_tx, card_x + 16 + REPEAT_LABEL_W + REPEAT_GAP, "BL9597: rate track starts after the label column");
+        assert_eq!(delay_tx, rate_tx, "BL9597: delay track starts at the same x as the rate track");
+        assert!(delay_hit.y > rate_hit.y, "BL9597: the rate row is above the delay row");
     }
 
     /// BL5233: track width is fixed at exactly 200 px per spec (not flexible).
@@ -2111,8 +2398,8 @@ mod bl5233_tests {
             "BL5423: text_secondary_on_glass must differ from text_secondary for improved disabled contrast");
     }
 
-    /// BL5301 (BL9899 restated): Delay and Rate share one row — the capture's
-    /// first card places them side by side — with equal hit geometry.
+    /// BL5301 (BL9899 restated, BL9597 re-pinned): Delay and Rate are one row each
+    /// (label, track, value) — the rate above the delay — with equal hit geometry.
     #[test]
     fn bl5301_delay_rate_rows_share_vertical_centre_alignment() {
         let theme = Theme::dark();
@@ -2128,8 +2415,9 @@ mod bl5233_tests {
             .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
             .expect("rate slider must be present");
         assert_eq!(delay_hit.h, rate_hit.h, "BL5301: Delay and Rate slider hit rects must have equal height");
-        assert_eq!(delay_hit.y, rate_hit.y, "BL9899: Delay and Rate share one row");
-        assert!(delay_hit.x > rate_hit.x + rate_hit.w as i32, "BL9899: Rate sits left of Delay without overlap");
+        // BL9597: one row per slider — the rate row above the delay row, same x
+        assert!(delay_hit.y > rate_hit.y, "BL9597: the rate row is above the delay row");
+        assert_eq!(delay_hit.x, rate_hit.x, "BL9597: both tracks start after the label column");
     }
 
     /// BL5301 (fixes VERIFY FAIL): function-key helper text has sufficient
@@ -2702,13 +2990,15 @@ fn bl5301_delay_rate_rows_use_vertical_centre_alignment() {
     KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
     // Must not panic — proves the keyboard pane renders without errors.
     draw_keyboard_for_test(&mut buf, &theme, &mut font, 0, 0, w);
-    // BL9899: the capture's first card places the two sliders side by side on one row.
+    // BL9597: the card gives each slider one row — the rate above the delay, both
+    // after the label column — so the two rows are ROOMY_ROW_HEIGHT + 12 px apart.
     let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. }))
-        .expect("BL9899: delay slider");
+        .expect("BL9597: delay slider");
     let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
-        .expect("BL9899: rate slider");
-    assert_eq!(delay.y, rate.y, "BL9899: the sliders share one row");
-    assert!(delay.x > rate.x + rate.w as i32, "BL9899: rate sits left of delay");
+        .expect("BL9597: rate slider");
+    assert!(delay.y > rate.y, "BL9597: the rate row is above the delay row");
+    assert_eq!(delay.y - rate.y, ROOMY_ROW_HEIGHT as i32 + REPEAT_GAP, "BL9597: the rows are one row + one gap apart");
+    assert_eq!(delay.x, rate.x, "BL9597: both tracks start after the label column");
 }
 
 /// BL5301 VERIFY FAIL fix: Function Keys section has extra 72 px clearance
@@ -2775,15 +3065,16 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
     // Render the full keyboard panel at standard position.
     draw(&mut buf, &theme, &mut font, 220, 16, 700);
 
-    // ── Defect 1: Delay/Rate side by side ─────────────────────────────
-    // BL9899: the capture's first card places the two sliders side by side.
+    // ── Defect 1: Delay/Rate rows ────────────────────────────────────
+    // BL9597: the capture's first card gives each slider one row — the rate above
+    // the delay, both starting after the label column — with equal track widths.
     let delay_hit = hits::all().into_iter()
         .find(|h| matches!(h.act, Act::RepeatDelaySlider { .. }))
         .expect("BL9899: delay slider hit must exist");
     let rate_hit = hits::all().into_iter()
         .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
         .expect("BL9899: rate slider hit must exist");
-    assert_eq!(delay_hit.y, rate_hit.y, "BL9899: the sliders share one row");
+    assert!(delay_hit.y > rate_hit.y, "BL9597: the rate row is above the delay row");
     let (delay_tx, delay_tw) = match delay_hit.act {
         Act::RepeatDelaySlider { track_x, track_w } => (track_x, track_w),
         _ => unreachable!(),
@@ -2793,7 +3084,7 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
         _ => unreachable!(),
     };
     assert_eq!(delay_tw, rate_tw, "BL9899: both tracks fill their columns equally");
-    assert!(delay_tx > rate_tx + rate_tw, "BL9899: the rate track sits left of the delay track");
+    assert_eq!(delay_tx, rate_tx, "BL9597: both tracks start after the label column");
     // Both tracks must be within the card bounds (x=220, card_w=700).
     assert!(delay_tx >= 220 && delay_tx + delay_tw <= 920,
         "BL5301: delay track must be within card bounds");
@@ -2867,9 +3158,10 @@ fn bl5301_rendering_verifies_spacing_contrast_and_clearance() {
          to prevent helper text crowding", fn_toggle.y);
 }
 
-/// BL5524 (BL9899 restated): exercises the shipped keyboard::draw() path and
-/// verifies the capture's first card — Delay and Rate side by side, no overlap —
-/// at narrow (480), medium (960) and wide (1920) widths.
+/// BL5524 (BL9899 restated, BL9597 re-pinned): exercises the shipped
+/// keyboard::draw() path and verifies the capture's first card — Delay and Rate,
+/// one row each after the label column, the track at least 200 px — at narrow
+/// (480), medium (960) and wide (1920) widths.
 #[test]
 fn bl5524_delay_rate_on_separate_rows_with_fixed_columns() {
     use crate::panels::{draw_keyboard_for_test, reset_content_bottom, set_drawable_bottom};
@@ -2886,9 +3178,10 @@ fn bl5524_delay_rate_on_separate_rows_with_fixed_columns() {
             .expect("BL9899: the delay slider is drawn by keyboard::draw()");
         let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
             .expect("BL9899: the rate slider is drawn by keyboard::draw()");
-        assert_eq!(delay.y, rate.y, "BL9899: at width {}, the sliders share one row", lw);
-        assert!(delay.x > rate.x + rate.w as i32, "BL9899: at width {}, the tracks do not overlap", lw);
-        assert!(delay.x + delay.w as i32 <= lw as i32, "BL9899: at width {}, the delay track stays inside the card", lw);
+        assert!(delay.y > rate.y, "BL9597: at width {}, the rate row is above the delay row", lw);
+        assert_eq!(delay.x, rate.x, "BL9597: at width {}, both tracks start after the label column", lw);
+        assert!(delay.w as i32 >= REPEAT_MIN_TRACK_W, "BL9597: at width {}, the track is {} px (>= {})", lw, delay.w, REPEAT_MIN_TRACK_W);
+        assert!(delay.x + delay.w as i32 <= lw as i32, "BL9597: at width {}, the delay track stays inside the card", lw);
     }
 }
 
@@ -3407,18 +3700,20 @@ mod bl5301_tests {
             "BL5301: disabled Remove label must use text_secondary_on_glass token");
     }
 
-    /// BL5301: Delay and Rate rows use vertical centre alignment so labels,
-    /// tracks and values share the same row centre (no uneven spacing).
+    /// BL5301 / BL9597: each repeat row uses vertical centre alignment so its
+    /// label, track and value share the same row centre (no uneven spacing).
     #[test]
     fn bl5301_delay_rate_rows_use_vertical_centre_alignment() {
         let src = include_str!("keyboard.rs");
-        let marker = src.find("BL5301 VERIFY FAIL fix: label, track and value share the same vertical")
-            .expect("BL5301 Delay/Rate alignment comment must exist");
+        let marker = src.find("the trailing value column: the number, right-aligned")
+            .expect("BL9597: the repeat row's draw block must exist");
         let block = &src[marker..marker + 500];
-        assert!(block.contains("let row_cy = cy + (row_h / 2);"),
-            "BL5301: Delay/Rate rows must compute row_cy as vertical centre");
-        assert!(block.contains("let track_y = row_cy - (REPEAT_TRACK_H / 2);"),
-            "BL5301: track must be centred on row_cy");
+        assert!(src.contains("let text_y = row_y + (row_h - font.size_px() as i32).div_euclid(2);"),
+            "BL9597: the label and the value are vertically centred in the row");
+        assert!(src.contains("let ty = row_y + (row_h - REPEAT_TRACK_H as i32) / 2;"),
+            "BL9597: the track is centred on the row");
+        assert!(block.contains("cols.value_x + REPEAT_VALUE_W - vw"),
+            "BL9597: the value is right-aligned in its column");
     }
 
     /// BL5301: active source uses white disc indicator (BL9401) instead of
@@ -3901,15 +4196,17 @@ mod bl9899_tests {
         render();
     }
 
-    /// The capture's first card: the two repeat sliders share one row, rate on the left and delay on the right.
+    /// The capture's first card (BL9597): each repeat slider is one row, the rate
+    /// above the delay, both tracks starting after the label column.
     #[test]
-    fn bl9899_the_first_card_places_the_two_repeat_sliders_side_by_side() {
+    fn bl9899_the_first_card_gives_each_repeat_slider_one_row() {
         with_temp_config(|| {
             render();
             let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. })).expect("the rate slider");
             let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("the delay slider");
-            assert_eq!(rate.y, delay.y, "both sliders sit on one row");
-            assert!(rate.x + rate.w as i32 <= delay.x, "rate is the left column, delay the right");
+            assert!(rate.y < delay.y, "the rate row is above the delay row");
+            assert_eq!(rate.x, delay.x, "both tracks start after the label column");
+            assert_eq!(rate.w, delay.w, "both tracks are the same flexible width");
         });
     }
 
@@ -4153,5 +4450,275 @@ mod bl9899_tests {
                 "Automatic is always the first microphone choice"
             );
         });
+    }
+}
+
+/// BL9597 (astra57/keyboard-repeat-flex-track): the Key Repeat sliders use the pane's
+/// width. Each slider is a row of a 120 px label column, a flexible track of at least
+/// 200 px and a 72 px trailing value column, 12 px apart; at 640 and 900 px panes both
+/// tracks grow with the card and the numeric values stay fully inside the card.
+#[cfg(test)]
+mod bl9597_tests {
+    use super::*;
+    use crate::panels::hits::{self, Act};
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// The shipped page at `pane_w` px, in a throwaway config (repeat on, the
+    /// default 30 chars/s and 500 ms).
+    fn render_at(pane_w: u32, delay_ms: u32, rate: u32) -> Renderer {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos()).unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("bl9597-{}-{}", unique, delay_ms));
+        let _ = std::fs::create_dir_all(&tmp);
+        crate::tenv::set_var("HOME", tmp.to_string_lossy().to_string());
+        crate::tenv::set_var("XDG_CONFIG_HOME", tmp.to_string_lossy().to_string());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_repeat_enabled = true;
+        cfg.keyboard_repeat_delay = delay_ms;
+        cfg.keyboard_repeat_rate = rate;
+        crate::desktop_config::save(&cfg).unwrap();
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new_scaled_f(1200, 800, 1.0);
+        buf.clear(theme.bg);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 0, 0, pane_w);
+        buf
+    }
+
+    /// Both repeat sliders' hit rects: the track geometry and the row's y, as
+    /// (rate, delay).
+    fn tracks() -> [( (i32, i32), i32 ); 2] {
+        let mut out = [((0, 0), 0); 2];
+        for h in hits::all() {
+            match h.act {
+                Act::RepeatRateSlider { track_x, track_w } => out[0] = ((track_x, track_w), h.y),
+                Act::RepeatDelaySlider { track_x, track_w } => out[1] = ((track_x, track_w), h.y),
+                _ => {}
+            }
+        }
+        assert!(out[0].0.0 != 0 && out[1].0.0 != 0, "BL9597: both repeat sliders are on the page");
+        out
+    }
+
+    /// BL9597: at 640 and 900 px pane widths the columns are the row's spec — a
+    /// 120 px label column, 12 px, the flexible track (>= 200 px, and wider at 900
+    /// than at 640), 12 px and a 72 px value column ending at the card's right
+    /// padding — and the two sliders are one row apart.
+    #[test]
+    fn bl9597_repeat_rows_use_the_label_track_value_columns() {
+        let mut widths = Vec::new();
+        for pane_w in [640u32, 900u32] {
+            let _buf = render_at(pane_w, 500, 30);
+            let [((rx, rw), ry), ((dx, dw), dy)] = tracks();
+            let cols = repeat_row_cols(0, pane_w as i32);
+            assert_eq!((rw, dw), (cols.track_w, cols.track_w), "BL9597 (pane {}): both tracks are the flexible column", pane_w);
+            assert_eq!(ry, dy - (ROOMY_ROW_HEIGHT as i32 + REPEAT_GAP), "BL9597 (pane {}): the two sliders are one row apart", pane_w);
+            assert!(rw >= REPEAT_MIN_TRACK_W, "BL9597 (pane {}): the track is {} px (>= {})", pane_w, rw, REPEAT_MIN_TRACK_W);
+            assert_eq!(cols.track_x - cols.label_x, REPEAT_LABEL_W + REPEAT_GAP, "BL9597 (pane {}): label column and gap", pane_w);
+            assert_eq!(rx, cols.label_x + REPEAT_LABEL_W + REPEAT_GAP, "BL9597 (pane {}): the track starts after the label column", pane_w);
+            assert_eq!(dx, rx, "BL9597 (pane {}): both tracks start at the same x", pane_w);
+            assert_eq!(cols.value_x + REPEAT_VALUE_W, pane_w as i32 - REPEAT_CARD_PAD,
+                "BL9597 (pane {}): the value column ends at the card's right padding", pane_w);
+            assert_eq!(cols.value_x - (rx + rw), REPEAT_GAP, "BL9597 (pane {}): one gap between the track and the value column", pane_w);
+            widths.push(rw);
+        }
+        assert!(widths[1] > widths[0], "BL9597: the 900 px track ({}) is wider than the 640 px one ({})", widths[1], widths[0]);
+    }
+
+    /// BL9597: the numeric values are drawn, fully inside their 72 px column and the
+    /// card — the widest delay value ("1000 ms") at 900 px, the widest rate value
+    /// ("40 chars/s") at 640 px — and nothing of a value runs into the card's 16 px
+    /// right padding.
+    #[test]
+    fn bl9597_repeat_values_are_drawn_and_stay_inside_the_card() {
+        for (pane_w, delay_ms, rate) in [(640u32, 500u32, 30u32), (900, 1000, 30), (640, 100, 40)] {
+            let buf = render_at(pane_w, delay_ms, rate);
+            let cols = repeat_row_cols(0, pane_w as i32);
+            let (_, delay_y) = tracks()[1];
+            let text = format!("{delay_ms} ms");
+            let mut font = FontCache::new(13.0);
+            let vw = font.measure(&text).ceil() as i32;
+            assert!(vw <= REPEAT_VALUE_W, "BL9597 (pane {pane_w}, {text}): the value is {vw} px in a {} px column", REPEAT_VALUE_W);
+            // the value is painted in its column of that row, relative to the card's fill ...
+            let fill = card_fill_at(&buf, delay_y);
+            let (lo, hi) = ink_span_of(&buf, cols.value_x, pane_w as i32 - REPEAT_CARD_PAD, delay_y, delay_y + ROOMY_ROW_HEIGHT as i32, fill)
+                .expect("BL9597 (pane {pane_w}): the delay value is painted in its column");
+            assert!(hi - lo + 1 >= vw / 2,
+                "BL9597 (pane {pane_w}, {text}): the value's ink is {} px wide, the text is {vw} px", hi - lo + 1);
+            // ... and nothing runs into the card's 16 px right padding, so the value is not clipped
+            let bleed = ink_span_of(&buf, pane_w as i32 - REPEAT_CARD_PAD + 1, pane_w as i32 - 1, delay_y, delay_y + ROOMY_ROW_HEIGHT as i32, fill);
+            assert!(bleed.is_none(),
+                "BL9597 (pane {pane_w}, {text}): ink at {bleed:?} px is inside the card's right padding, so the value is clipped");
+        }
+    }
+
+    /// BL9597: the columns are the row's spec (120 / 12 / 200 / 72), the widest
+    /// values ("1000 ms", "40 chars/s") fit the 72 px column, and the geometry is
+    /// the spec for any card.
+    #[test]
+    fn bl9597_columns_are_the_rows_spec_and_the_widest_values_fit() {
+        assert_eq!((REPEAT_LABEL_W, REPEAT_GAP, REPEAT_VALUE_W, REPEAT_MIN_TRACK_W), (120, 12, 72, 200));
+        let mut font = FontCache::new(13.0);
+        for text in ["1000 ms", "999 ms", "40 chars/s", "1 chars/s"] {
+            let vw = font.measure(text).ceil() as i32;
+            assert!(vw <= REPEAT_VALUE_W, "BL9597: {text:?} is {vw} px, wider than the {} px value column", REPEAT_VALUE_W);
+        }
+        let (d, r) = repeat_readouts(1000, 40);
+        assert_eq!((d.as_str(), r.as_str()), ("1000 ms", "40 chars/s"));
+        let cols = repeat_row_cols(16, 600);
+        // a 600 px card at x=16: 16 pad, 120 label, 12 gap, track, 12 gap, 72 value, 16 pad
+        assert_eq!(cols.label_x, 32);
+        assert_eq!(cols.track_x, cols.label_x + REPEAT_LABEL_W + REPEAT_GAP);
+        assert_eq!(cols.value_x, 16 + 600 - 16 - REPEAT_VALUE_W);
+        assert_eq!(cols.value_x - (cols.track_x + cols.track_w), REPEAT_GAP);
+        assert!(cols.track_w >= REPEAT_MIN_TRACK_W);
+        // a card narrower than the columns still gets the 200 px minimum track
+        let narrow = repeat_row_cols(0, 120 + 12 + 100 + 12 + 72 + 32);
+        assert_eq!(narrow.track_w, REPEAT_MIN_TRACK_W);
+    }
+
+    /// The left-most and right-most pixel in a band that differs from the card's
+    /// own fill (the card is not itself "ink").
+    fn ink_span_of(buf: &Renderer, x0: i32, x1: i32, y0: i32, y1: i32, card_fill: u32) -> Option<(i32, i32)> {
+        let w = buf.size().0;
+        let px = buf.pixels();
+        let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if px[(y as u32 * w + x as u32) as usize] != card_fill {
+                    lo = lo.min(x);
+                    hi = hi.max(x);
+                }
+            }
+        }
+        if lo > hi { None } else { Some((lo, hi)) }
+    }
+
+    /// The card's fill: a pixel in the 12 px gap above the delay row, inside the card.
+    fn card_fill_at(buf: &Renderer, row_y: i32) -> u32 {
+        let w = buf.size().0;
+        buf.pixels()[((row_y - 6) as u32 * w + 400) as usize]
+    }
+}
+
+/// BL9598 (astra57/keyboard-diagram-disclosure, P2): the detached partial keyboard sits behind a 32 px
+/// "Keyboard preview" disclosure immediately below Input Sources, collapsed by default; expanding it reveals
+/// the diagram and the page keeps its scroll anchor. Driven on the shipped draw() path.
+#[cfg(test)]
+mod bl9598_tests {
+    use super::*;
+
+    fn page(theme: &Theme, font: &mut FontCache) -> Renderer {
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        draw(&mut buf, theme, font, 0, 0, 900);
+        buf
+    }
+
+    /// The Text Input card's bottom: the y of its last drawn row (the Input Sources row's card).
+    fn text_input_bottom() -> i32 {
+        // the pane's own card log: the last card drawn before the disclosure
+        let disclosure = KEYBOARD_LAYOUT.with(|l| l.borrow().preview_disclosure).expect("the disclosure is drawn");
+        disclosure.1
+    }
+
+    #[test]
+    fn bl9598_the_disclosure_sits_below_input_sources_and_collapsed_by_default() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let root = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", root.path());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_layouts = vec!["us".to_string()];
+        cfg.keyboard_layout = "us".into();
+        crate::desktop_config::save(&cfg).unwrap();
+        KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
+        let _ = page(&theme, &mut font);
+        let layout = KEYBOARD_LAYOUT.with(|l| l.borrow().clone());
+        // collapsed by default: the diagram is not drawn
+        assert!(layout.layout_preview.is_none(), "BL9598: the diagram is collapsed by default");
+        let disc = layout.preview_disclosure.expect("the 32 px disclosure is drawn");
+        assert_eq!(disc.3, 32, "BL9598: the disclosure is 32 px tall, got {}", disc.3);
+        // immediately below Input Sources: the Text Input card ends above it, and the disclosure is the
+        // next thing drawn (the 8 px section gap between them)
+        let above = crate::panels::SPACING_LOG.with(|l| {
+            l.borrow()
+                .1
+                .iter()
+                .filter(|(y, h)| *y + *h as i32 <= disc.1)
+                .map(|(y, h)| *y + *h as i32)
+                .max()
+                .unwrap_or(0)
+        });
+        assert!(above > 0 && disc.1 - above >= 8, "BL9598: the disclosure sits {above}..{} under the Input Sources card, gap {}", disc.1, disc.1 - above);
+        // and its hit target is the toggle
+        assert!(
+            hits::all().iter().any(|h| matches!(h.act, Act::ToggleKeyboardPreview) && h.visual().y == disc.1 as f32),
+            "BL9598: the disclosure's own target toggles it"
+        );
+    }
+
+    #[test]
+    fn bl9598_expanding_reveals_the_diagram_and_keeps_the_scroll_anchor() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let root = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", root.path());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_layouts = vec!["us".to_string()];
+        cfg.keyboard_layout = "us".into();
+        crate::desktop_config::save(&cfg).unwrap();
+
+        // collapsed: the click target of the disclosure
+        KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
+        page(&theme, &mut font);
+        assert!(KEYBOARD_LAYOUT.with(|l| l.borrow().layout_preview).is_none());
+        let target = hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, Act::ToggleKeyboardPreview))
+            .expect("the disclosure is a target");
+        // the page is scrolled partway down, as a reader who opened the pane would be
+        let mut state = crate::SettingsState::new();
+        let i = crate::state::PANELS.iter().position(|p| p.label() == "Keyboard").unwrap();
+        state.set_active_panel(i);
+        state.set_max_scroll_for_test(400);
+        state.scroll_by(180);
+        let anchor = state.scroll_offset();
+
+        // click the disclosure on the shipped path: the action runs through hits::click
+        assert!(hits::click(target.x + target.w / 2, target.y + target.h / 2), "the click lands on the disclosure");
+        assert!(crate::panels::keyboard_preview_open(), "BL9598: the disclosure opened");
+        let layout = {
+            let _ = page(&theme, &mut font);
+            KEYBOARD_LAYOUT.with(|l| l.borrow().clone())
+        };
+        let preview = layout.layout_preview.expect("BL9598: expanding reveals the diagram");
+        let disc = layout.preview_disclosure.expect("the disclosure is still drawn");
+        // the diagram is below the disclosure, beside the input-source controls above it
+        assert!(preview.1 >= disc.1 + 32, "the diagram (y {}) is below the disclosure (y {})", preview.1, disc.1);
+        assert!(preview.0 >= disc.0, "the diagram is inside the page's column");
+        // the scroll anchor is preserved: the toggle writes no key and changes no scroll state
+        assert_eq!(state.scroll_offset(), anchor, "BL9598: the scroll anchor is preserved across the toggle");
+        // and the gaps around it are the section's 8 px, whether open or closed
+        let collapsed_h = {
+            KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
+            crate::panels::reset_content_bottom();
+            let _ = page(&theme, &mut font);
+            crate::panels::raw_content_bottom()
+        };
+        KEYBOARD_PREVIEW_OPEN.with(|b| b.set(true));
+        let open_h = {
+            crate::panels::reset_content_bottom();
+            let _ = page(&theme, &mut font);
+            crate::panels::raw_content_bottom()
+        };
+        assert!(open_h > collapsed_h, "BL9598: the open page is taller than the collapsed one ({open_h} vs {collapsed_h})");
+        KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
     }
 }

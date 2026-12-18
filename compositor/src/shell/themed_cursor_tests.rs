@@ -96,6 +96,50 @@ fn startup_feedback_shows_the_progress_pointer_and_a_client_shape_its_own() {
     assert!(frame.iter().all(|&b| b == 0), "nothing drawn on the CPU frame either");
 }
 
+/// BL10008 (VERIFY FAIL of BL9953): over a window's resize rim the pointer the compositor draws — the GPU layer image
+/// (`cursor_image_sized`) and the CPU frame (`draw_cursor_vector`) — is the rim's double arrow even when the client
+/// (Xwayland) set a bitmap pointer: the client's leftover arrow is gone from every edge and corner.
+#[test]
+fn bl10008_over_the_rim_the_drawn_pointer_is_the_resize_arrow_not_the_clients_bitmap() {
+    skip_without_theme!();
+    let _g = on();
+    crate::seat::cursor::set_current_size(24);
+    // the client's bitmap pointer, as Xwayland always sets one
+    themed::set_client_shape(Shape::Surface(
+        Arc::new(themed::Sprite { rgba: vec![255, 0, 0, 255].repeat(16 * 32), w: 16, h: 32, xhot: 0, yhot: 0, delay_ms: 0 }),
+        1,
+    ));
+    // outside the rim: the client's bitmap, its own size
+    themed::set_rim_shape(None);
+    let (at_b, img_b, wb, hb) = cursor_image_sized((200.0, 100.0), 1, false, 24);
+    assert_eq!((wb, hb), (16, 32), "the client's bitmap at its own size");
+    assert_eq!((at_b.0, at_b.1), (200, 100), "its tip on the pointer");
+    // over the rim: the resize double arrow (the input handler's answer for a left/right edge)
+    themed::set_rim_shape(Some("ew-resize"));
+    let (at, img, w, h) = cursor_image_sized((200.0, 100.0), 1, false, 24);
+    assert_eq!((w, h), (24, 24), "the themed pointer, not the client's 16x32 bitmap");
+    let s = themed::current_sprite(24, 1.0, false).unwrap();
+    assert_eq!((at.0 + s.xhot, at.1 + s.yhot), (200, 100), "the arrow's tip on the pointer");
+    assert_ne!(img, img_b, "not the leftover client bitmap");
+    assert!(solid(&img) > 0);
+    // the CPU frame and the damage box agree with the GPU layer image
+    let (fw, fh) = (300u32, 200u32);
+    let mut frame = vec![0u8; (fw * fh * 4) as usize];
+    draw_cursor_vector(&mut frame, fw, fh, 100.0, 60.0, 1.0);
+    let (at2, img2, w2, h2) = cursor_image_sized((100.0, 60.0), 1, false, 24);
+    let mut expect = vec![0u8; (fw * fh * 4) as usize];
+    themed::blit_over(&mut expect, fw, fh, at2, &img2, w2, h2);
+    assert_eq!(frame, expect, "the CPU frame draws the rim arrow too");
+    assert_eq!(img.len(), img2.len());
+    assert_eq!(img, img2, "the layer image and the CPU frame draw the same pointer");
+    // leaving the rim: the client's bitmap again
+    themed::set_rim_shape(None);
+    let (_, back, _, _) = cursor_image_sized((200.0, 100.0), 1, false, 24);
+    assert_eq!(back, img_b);
+    themed::set_client_shape(Shape::Default);
+    crate::seat::cursor::set_current_size(24);
+}
+
 #[test]
 fn the_vector_arrow_is_still_there_when_the_theme_is_off() {
     let _g = on();

@@ -179,6 +179,8 @@ pub struct TerminalState {
     pub context_menu_pos: Option<(i32, i32)>,
     /// BL4116: when the context menu was opened (for 140 ms entry fade).
     pub context_menu_opened_at: Option<std::time::Instant>,
+    /// BL10040: the link under the right click, for the menu's Open URL.
+    pub context_link: Option<crate::urls::Link>,
     /// Currently hovered URL span (row, col_start, col_end) for underline rendering.
     pub hovered_url: Option<(usize, usize, usize)>,
     /// BL3496: the hovered span the underline's fade belongs to, and when that hover began.
@@ -296,8 +298,19 @@ pub fn split_line_suffix(token: &str) -> Option<(&str, u32)> {
 impl TerminalState {
     /// BL9984: Terminal is an opaque document surface; it never samples the
     /// desktop backdrop for its body colour.
+    /// BL5292 (loop #99, review 2026-12-17-0226, 11-terminal 3/5): the dark
+    /// body was a hard-coded #2B2D36 — "noticeably lighter and more violet
+    /// than Obsidian's window #15181D. Header/body colours feel like different
+    /// theme systems." The body is now Obsidian's own `window` token, the same
+    /// surface family as the header band (`surface`) and the rest of the
+    /// shell; it stays solid per the owner's BL9984 rule (no glass on
+    /// bodies). Light keeps its white body per BL9984.
     pub fn solid_body_colour(theme: &Theme) -> [u8; 3] {
-        if theme.dark { [43, 45, 54] } else { [255, 255, 255] }
+        if theme.dark {
+            theme.token("window").unwrap_or([0x15, 0x18, 0x1D])
+        } else {
+            [255, 255, 255]
+        }
     }
     /// Create a new terminal state with the given dimensions.
     pub fn new(cols: usize, rows: usize, max_scrollback: usize) -> Self {
@@ -345,6 +358,7 @@ current_cwd: String::new(),
             drag_anchor: None,
             context_menu_pos: None,
             context_menu_opened_at: None,
+            context_link: None,
             hovered_url: None,
             hover_since: std::cell::Cell::new(None),
             bell_flash: 0.0,
@@ -1205,6 +1219,13 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     pub const FROST: [u8; 3] = [248, 244, 236];
     /// The body's wash share of the text shadow under a glyph (the glyph's own tone at 14 %, glyphs::draw_shadow on the glass body).
     pub const GLASS_SHADOW_ALPHA: f32 = 0.14;
+    /// BL5292: cursor ink should remain clear without outweighing the prompt
+    /// and system chrome in an otherwise idle session.
+    pub const CURSOR_MAX_ALPHA: f32 = 0.82;
+
+    pub fn cursor_visual_alpha(opacity: f32) -> f32 {
+        opacity.clamp(0.0, Self::CURSOR_MAX_ALPHA)
+    }
 
     /// The body's wash alpha at logical row `y`, `top` the first body row and `bottom` the last: `WASH_TOP` at the top, `WASH_BOTTOM` at the bottom.
     pub fn body_wash_alpha(y: i32, top: i32, bottom: i32) -> f32 {
@@ -1373,7 +1394,10 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     let is_prompt_row = r == self.cursor.0;
                     let fg = if on_glass {
                         if is_prompt_row {
-                            theme.token("text_link_on_glass").unwrap_or_else(|| Self::glass_ink_on(fg, behind))
+                            // Keep the shell's colour, but resolve it against
+                            // the same body wash as every other glyph. The
+                            // former link token made an idle prompt too heavy.
+                            Self::glass_ink_on(fg, behind)
                         } else {
                             // BL5292 loop #74: the worst glass under this cell (the compositor's bright material through the body wash at the
                             // cell's row, plus the shadow's highlight share) — not the solid body of BL9810
@@ -1465,9 +1489,9 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
             // the covered glyph under the outline stays legible.
             if self.window_focused {
                 match self.cursor_style {
-                    crate::config::CursorStyle::Block => sankasi_toolkit::anim::blend_rect(buf, cx, cy, cell_w, cell_h, accent, self.cursor_opacity),
-                    crate::config::CursorStyle::Bar => sankasi_toolkit::anim::blend_rect(buf, cx, cy, 2, cell_h, accent, self.cursor_opacity),
-                    crate::config::CursorStyle::Underline => sankasi_toolkit::anim::blend_rect(buf, cx, cy + cell_h as i32 - 2, cell_w, 2, accent, self.cursor_opacity),
+                    crate::config::CursorStyle::Block => sankasi_toolkit::anim::blend_rect(buf, cx, cy, cell_w, cell_h, accent, Self::cursor_visual_alpha(self.cursor_opacity)),
+                    crate::config::CursorStyle::Bar => sankasi_toolkit::anim::blend_rect(buf, cx, cy, 2, cell_h, accent, Self::cursor_visual_alpha(self.cursor_opacity)),
+                    crate::config::CursorStyle::Underline => sankasi_toolkit::anim::blend_rect(buf, cx, cy + cell_h as i32 - 2, cell_w, 2, accent, Self::cursor_visual_alpha(self.cursor_opacity)),
                 }
             } else {
                 let ink = Self::readable_default_fg(theme);
@@ -1611,9 +1635,9 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
             return None;
         }
         let token: String = chars[start..end].iter().collect();
-        let (path, line) = split_line_suffix(&token)?;
-        let _ = line;
-        (!path.is_empty() && !path.contains("://")).then_some((start, end, token))
+        // BL10040: a path with or without a line number (Ctrl+click opens either)
+        let path = split_line_suffix(&token).map_or(token.as_str(), |(p, _)| p);
+        (!path.is_empty() && !path.contains("://") && path != "." && path != "..").then_some((start, end, token))
     }
 
     /// Detect a URL under a visible terminal cell, including scrollback.
@@ -1631,6 +1655,7 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     /// Close the context menu.
     pub fn close_context_menu(&mut self) {
         self.context_menu_pos = None;
+        self.context_link = None;
         self.context_menu_opened_at = None;
     }
 
@@ -1653,7 +1678,36 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     /// Context menu items for the right-click menu.
     // BL2506: "Copy Link Address" added at index 4, after "Open Link".
     /// BL4116: context menu items per terminal-redesign.md §2 popover spec.
-    pub const CONTEXT_MENU_ITEMS: [&'static str; 9] = ["Copy", "Paste", "Select All", "Find", "Split Horizontal", "Split Vertical", "New Tab", "Close Tab", "Preferences"];
+    /// BL10040: macOS Terminal's own items (Clear, Open URL, Look Up) after Copy, Paste and Select All; ours after them.
+    pub const CONTEXT_MENU_ITEMS: [&'static str; 12] = ["Copy", "Paste", "Select All", "Clear", "Open URL", "Look Up", "Find", "Split Horizontal", "Split Vertical", "New Tab", "Close Tab", "Preferences"];
+
+    /// BL10040: whether a menu item can do anything now: Open URL wants a link under the click (or a link selected), Look Up a
+    /// selection. The others always can.
+    pub fn context_item_enabled(&self, i: usize) -> bool {
+        match Self::CONTEXT_MENU_ITEMS.get(i).copied() {
+            Some("Open URL") => self.context_open_target().is_some(),
+            Some("Look Up") => self.lookup_text().is_some(),
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// BL10040: what Open URL opens: the link right-clicked, else a selected URL.
+    pub fn context_open_target(&self) -> Option<crate::urls::Link> {
+        self.context_link.clone().or_else(|| {
+            let t = self.selection_text()?;
+            let t = t.trim();
+            (!t.contains(char::is_whitespace) && t.contains("://") && crate::urls::scheme_allowed(t)).then(|| crate::urls::Link::Url(t.to_string()))
+        })
+    }
+
+    /// BL10040: what Look Up looks up: the selection, one line of it, up to 64 printable characters (what Spotlight's seed takes).
+    pub fn lookup_text(&self) -> Option<String> {
+        let t = self.selection_text()?;
+        let line = t.lines().map(str::trim).find(|l| !l.is_empty())?;
+        let seed: String = line.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(64).collect();
+        (!seed.trim().is_empty()).then_some(seed)
+    }
 
     /// BL4116: draw the context menu as a §2 popover — md radius (8 px), e2 elevation shadow,
     /// 140 ms entry fade. No gloss, glare or specular highlights (owner rule).
@@ -1690,10 +1744,13 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
             // Draw each menu item.
             let fg = theme.fg;
             let item_fg = [0, 1, 2].map(|i| (fg[i] as f32 * alpha + theme.bg[i] as f32 * (1.0 - alpha)) as u8);
+            // BL10040: an item that can do nothing now is drawn dimmed, as on a Mac
+            let dim_fg = [0, 1, 2].map(|i| ((item_fg[i] as u16 + menu_bg[i] as u16 * 2) / 3) as u8);
             for (i, label) in Self::CONTEXT_MENU_ITEMS.iter().enumerate() {
                 let iy = my + (i as u32 * item_h) as i32;
                 let baseline_y = sankasi_toolkit::text::baseline_for_row(font, iy, item_h);
-                sankasi_toolkit::text::draw_text_baseline(buf, font, mx + 12, baseline_y, label, item_fg);
+                let ink = if self.context_item_enabled(i) { item_fg } else { dim_fg };
+                sankasi_toolkit::text::draw_text_baseline(buf, font, mx + 12, baseline_y, label, ink);
             }
         }
     }
@@ -2283,6 +2340,12 @@ mod tests {
     }
 
     #[test]
+    fn bl5292_idle_cursor_alpha_is_capped_below_prompt_weight() {
+        assert_eq!(TerminalState::cursor_visual_alpha(1.0), TerminalState::CURSOR_MAX_ALPHA);
+        assert_eq!(TerminalState::cursor_visual_alpha(0.5), 0.5);
+    }
+
+    #[test]
     fn newline_scrolls_when_at_bottom() {
         let mut t = TerminalState::new(80, 3, 100);
         t.cursor.0 = 2; // last row
@@ -2657,16 +2720,11 @@ mod tests {
     /// BL4116: CONTEXT_MENU_ITEMS matches terminal-redesign.md §2 popover spec (9 items).
     #[test]
     fn bl269_context_menu_items_are_correct() {
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS.len(), 9, "BL4116: context menu must have 9 items per terminal-redesign.md §2");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[0], "Copy");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[1], "Paste");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[2], "Select All");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[3], "Find");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[4], "Split Horizontal");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[5], "Split Vertical");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[6], "New Tab");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[7], "Close Tab");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[8], "Preferences");
+        // BL10040: macOS Terminal's Clear, Open URL and Look Up join the BL4116 items after Select All
+        assert_eq!(
+            TerminalState::CONTEXT_MENU_ITEMS,
+            ["Copy", "Paste", "Select All", "Clear", "Open URL", "Look Up", "Find", "Split Horizontal", "Split Vertical", "New Tab", "Close Tab", "Preferences"]
+        );
     }
 
     /// BL4116: context menu uses md radius (8 px), e2 elevation shadow, and 140 ms entry fade.
@@ -2681,7 +2739,7 @@ mod tests {
         assert!(t.context_menu_pos.is_none(), "BL4116: close must clear position");
         assert!(t.context_menu_opened_at.is_none(), "BL4116: close must clear fade timestamp");
         // Item count matches §2 spec.
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS.len(), 9, "BL4116: 9 items per spec");
+        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS.len(), 12, "BL4116 + BL10040: 12 items");
     }
 
     /// BL269: select_all copies visible grid content into clipboard.
@@ -5089,7 +5147,13 @@ mod bl9467_tests {
     #[test]
     fn bl9984_left_inset_is_about_ten_pixels() {
         assert_eq!(TerminalState::LEFT_INSET_CELLS * 8, 8);
-        assert_eq!(TerminalState::solid_body_colour(&Theme::dark()), [43, 45, 54]);
+        // BL5292 loop #99: the dark body is Obsidian's window token (#15181D), not a separate violet-grey.
+        assert_eq!(TerminalState::solid_body_colour(&Theme::dark()), [0x15, 0x18, 0x1D]);
+        assert_eq!(
+            TerminalState::solid_body_colour(&Theme::dark()),
+            Theme::dark().token("window").expect("window token"),
+            "the body IS the theme's window surface"
+        );
         assert_eq!(TerminalState::solid_body_colour(&Theme::light()), [255, 255, 255]);
     }
 }

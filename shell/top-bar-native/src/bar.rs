@@ -295,6 +295,11 @@ pub struct BarLayout {
     /// BL2979: whether the focused app has a non-empty menu model.
     /// When false, the AppMenu element is omitted from the layout entirely.
     pub has_app_menu: bool,
+    /// BL10007 (owner/topbar-solid-no-islands): the demo/test switch `SANKASI_TOPBAR_FORCE_OVERFLOW=1` — when
+    /// true the app row keeps at most [`crate::solid_bar::FORCE_OVERFLOW_APP_CAP`] icons and the third-party
+    /// tray icons collapse entirely, so both overflow chevrons show even on a wide bar. Set from the
+    /// environment before every `compute`; false (the default) lets the fit decide.
+    pub force_overflow: bool,
     /// BL9716 (pc5audit/panel-title-truncation): the centre title's rendered width,
     /// measured at the painter's metrics (app name semibold 14 px + gap + window
     /// title regular 13 px), set before `compute`. The generic `measure_text` runs
@@ -545,9 +550,13 @@ impl BarLayout {
         let apps: Vec<&Element> = app_row.iter().filter(|e| matches!(e, Element::AppIcon { .. })).collect();
         // the row ends with a 6 px gutter, like the pitch the later right-cluster arithmetic (x + gap) already counts
         let fits = |n: usize| n as f32 * app_pitch <= row_room;
+        // BL10007: the demo/test switch collapses the row even when everything fits — the chevron shows with
+        // the icons past the fourth hidden behind it.
+        let force = self.force_overflow;
+        let overflow = !fits(apps.len()) || (force && apps.len() > crate::solid_bar::FORCE_OVERFLOW_APP_CAP);
         self.hidden_apps.clear();
         let mut shown: Vec<bool> = vec![true; apps.len()];
-        if !fits(apps.len()) {
+        if overflow {
             // a bar button like the others: 28 px (BL1293/BL1437), whatever the count
             let overflow_w = btn_w;
             // BL4395: the trailing gutter after the last shown icon uses the same
@@ -560,6 +569,8 @@ impl BarLayout {
             };
             let mut order: Vec<usize> = (0..apps.len()).collect();
             order.sort_by_key(|&i| (rank(apps[i]), i));
+            // BL10007: the demo switch also caps a row that would otherwise fit entirely
+            let cap = if force { cap.min(crate::solid_bar::FORCE_OVERFLOW_APP_CAP) } else { cap };
             let keep = cap.max(if apps.iter().any(|e| rank(e) == 0) { 1 } else { 0 });
             shown = vec![false; apps.len()];
             for &i in order.iter().take(keep) { shown[i] = true; }
@@ -612,10 +623,12 @@ impl BarLayout {
         if self.battery_saver {
             slots.push((Element::BatterySaver, tray_w));
         }
-        slots.extend([
-            (Element::Power { battery: power.0, charging: power.1, percent: power.2, time: String::new(), ac_online }, tray_w + power_extra),
-            (Element::Volume { level: 75, muted: false }, tray_w),
-        ]);
+        // BL10042: macOS desktops without a BAT device have no power item at all.
+        // Do not render a plug/charging surrogate for mains-only machines.
+        if power.0 {
+            slots.push((Element::Power { battery: true, charging: power.1, percent: power.2, time: String::new(), ac_online }, tray_w + power_extra));
+        }
+        slots.push((Element::Volume { level: 75, muted: false }, tray_w));
         if !keyboard_layout.is_empty() && keyboard_layouts.len() > 1 {
             let label = keyboard_layout.to_uppercase();
             let width = (measure_text(&label) + edge_pad).max(tray_w);
@@ -698,7 +711,9 @@ impl BarLayout {
             available = tray_room(&slots);
         }
         let max_fit = (available.max(0.0) / (tray_w + gap)).floor() as usize;
-        let shown = if collapsed { 0 } else if trays.len() <= max_fit { trays.len() }
+        // BL10007: the demo switch collapses every third-party tray icon behind the `‹` chevron (the system
+        // icons — Wi-Fi, sound, battery, Control Centre, clock — are slots, not tray icons, and never hide).
+        let shown = if collapsed || force { 0 } else if trays.len() <= max_fit { trays.len() }
             else { max_fit.saturating_sub(1) };
         self.hidden_tray = trays[shown..].iter().filter_map(|e| match e {
             Element::TrayIcon { bus_name, .. } => Some(bus_name.clone()), _ => None,
@@ -1631,6 +1646,25 @@ mod bl645_tests {
         assert_eq!(l.elements[0].0.tooltip_label(), "Battery: 63% (charging), 0h 40m until full");
         l.sync_power(false, false, 100, false, "");
         assert_eq!(l.elements[0].0.tooltip_label(), "Power");
+    }
+}
+
+#[cfg(test)]
+mod bl10042_tests {
+    use super::*;
+
+    #[test]
+    fn bl10042_no_battery_omits_power_status_item() {
+        let mut layout = BarLayout::new();
+        let measure = |text: &str| text.len() as f32 * 7.0;
+        layout.compute_with_power(
+            1920.0, 28.0, &[], "", &measure, &measure, 0, "", &[],
+            ClockFormat::TwentyFour, (false, false, 100),
+        );
+        assert!(
+            !layout.elements.iter().any(|(element, ..)| matches!(element, Element::Power { .. })),
+            "BL10042: desktops without /sys/class/power_supply/BAT* must have no power item"
+        );
     }
 }
 

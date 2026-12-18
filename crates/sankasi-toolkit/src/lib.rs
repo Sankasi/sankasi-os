@@ -26,12 +26,19 @@ pub mod brand;
 pub mod glass;
 pub mod solid;
 pub mod login_glass;
+pub mod login_mac;
 pub mod elevation;
 pub mod shadow;
 pub mod error_dialog;
 pub mod bl3407_dialog_enter_motion;
 pub mod ctrl_n_new_window;
 pub mod window;
+/// Full-screen layer-shell surface used by transient system overlays such as Spotlight.
+/// Kept shared so those surfaces never fall back to decorated xdg windows.
+pub mod layer_window {
+    use crate as sankasi_toolkit;
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/hub/src/layer.rs"));
+}
 pub mod touch;
 pub mod transition;
 pub mod vibrancy;
@@ -54,6 +61,12 @@ pub mod widgets;
 pub mod focus;
 pub mod link;
 pub mod controls;
+/// BL10030: the shared macOS text field, search field, pop-up button, stepper, progress bar and 12-spoke spinner.
+pub mod fields;
+/// BL10031: fields with text, stepper, progress bar, spinner, disclosure row, section header, group box.
+pub mod controls_kit;
+/// BL10031: the Controls Gallery: every shared control in every state, Light and Dark.
+pub mod gallery;
 /// BL9917: the speaker of the bar, the Sound popover and the volume display.
 pub mod speaker;
 /// BL4446: the standard control tokens (buttons, field, switch, the neutral disabled treatment).

@@ -33,8 +33,10 @@ fn each_empty_section_offers_a_clickable_way_to_start_and_the_click_goes_there()
     let mut w = overview(&home);
     let docs = Act::Place(home.join("Documents").to_string_lossy().into_owned(), "Documents".into());
     let downloads = Act::Place(home.join("Downloads").to_string_lossy().into_owned(), "Downloads".into());
-    // the sidebar lists the same two folders: only the page counts here
-    let hits: Vec<_> = controls::all().into_iter().filter(|h| h.x > 260).collect();
+    // the sidebar lists the same two folders: only the page counts here.
+    // BL5290 loop #96: the page starts at the sidebar's right edge now (the list is flush), so the page
+    // filter is the sidebar edge itself — sidebar row hits end before it.
+    let hits: Vec<_> = controls::all().into_iter().filter(|h| h.x > crate::layout::sidebar_w() as i32).collect();
     let ys = |a: &Act| -> Vec<i32> { hits.iter().filter(|h| &h.act == a).map(|h| h.y).collect() };
     let (dy, wy) = (ys(&docs), ys(&downloads));
     // BL2015 supersedes the one row under each empty section: one shared group, once

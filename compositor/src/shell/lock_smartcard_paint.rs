@@ -42,9 +42,10 @@ fn text_w(text: &str, size: f32, weight: f32) -> f32 {
 }
 
 /// The top of the area the card states fill: where the password field starts.
-fn top(h: u32, k: f32) -> f32 {
-    let (k, cy) = crate::session::lock_switch::geometry(h, k);
-    cy - 40.0 * k + 116.0 * k + crate::session::lock_switch::AVATAR_EXTRA * k
+pub fn top(h: u32, k: f32) -> f32 {
+    use crate::session::lock_switch::{geometry, smart_card_shift, FIELD_TOP};
+    let (kk, cy) = geometry(h, k);
+    cy + (FIELD_TOP - 40.0) * kk - smart_card_shift(h, k)
 }
 
 /// Greedy wrap of `text` into lines no wider than `max` (at most 2 lines; the last ends in an ellipsis if more is left).

@@ -8,6 +8,9 @@ use sankasi_ui::theme::Theme;
 
 use crate::panels::Panel;
 
+/// BL9958: how many steps the Back / Forward history keeps.
+const HISTORY_MAX: usize = 64;
+
 /// BL1789: the soft fade where a pane's content continues below the frame: its height and strongest alpha. The style is
 /// design-pending (a plain alpha ramp to the pane background until design specifies one).
 const EDGE_FADE_H: i32 = 32;
@@ -171,6 +174,9 @@ pub struct SettingsState {
     search_sel: usize,
     /// SX search: the result row under the pointer.
     pub search_hover: Option<usize>,
+    /// BL9958 (owner/unified-titlebar-toolbar): the panes the visitor opened and the pane they were on before each, oldest
+    /// first, so Back / Forward step through the visits: the last entry is the current pane and its step is behind it.
+    pane_history: std::cell::RefCell<Vec<usize>>,
     /// BL3293: whether the search field currently has focus (recent searches list shown when focused and empty).
     pub search_focused: bool,
     /// BL3293: the index of the hovered recent-search row (None = none hovered).
@@ -237,7 +243,10 @@ impl SettingsState {
     /// Index of the panel whose sidebar label equals `name` (case-insensitive), if any.
     pub fn panel_from_env(name: Option<&str>) -> Option<usize> {
         let name = name?.trim();
-        PANELS.iter().position(|p| p.label().eq_ignore_ascii_case(name))
+        PANELS.iter().position(|p| {
+            p.label().eq_ignore_ascii_case(name)
+                || (p.label().eq_ignore_ascii_case("Battery") && name.eq_ignore_ascii_case("power"))
+        })
     }
 
     pub fn new() -> Self {
@@ -254,6 +263,7 @@ impl SettingsState {
             active = i;
         }
         Self {
+            pane_history: std::cell::RefCell::new(Vec::new()),
             active,
             sound_volume_bounds: std::cell::Cell::new(None),
             sound_drag: None,
@@ -550,7 +560,7 @@ impl SettingsState {
             if matches!(PANELS[self.active], Panel::Startup) && crate::panels::startup::typing(ch) {
                 continue;
             }
-            if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime::typing(ch) {
+            if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime_mac::typing(ch) {
                 continue;
             }
             if matches!(PANELS[self.active], Panel::Users) && (crate::panels::users_flow::typing(ch) || crate::panels::online_accounts::typing(ch)) {
@@ -573,7 +583,7 @@ impl SettingsState {
     pub fn edit_key(&mut self, keycode: u32) -> bool {
         if matches!(PANELS[self.active], Panel::Network | Panel::Wifi) && (crate::network::join::key(keycode) || crate::network::wired::key(keycode)) { return true; }
         if matches!(PANELS[self.active], Panel::Startup) && crate::panels::startup::key(keycode) { return true; }
-        if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime::key(keycode) { return true; }
+        if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime_mac::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_key(keycode) { return true; }
         // BL5082: the repeat test field takes Backspace and Esc while focused
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::repeat_test_key(keycode) { return true; }
@@ -726,6 +736,8 @@ impl SettingsState {
                 crate::panels::hits::cancel_recording();
                 crate::panels::keyboard_motion::leave();
             }
+            // BL9958: a pane opened from the sidebar or a search result is a visit (Back / Forward step through them)
+            self.record_visit(index);
             self.active = index;
             self.highlight_option = None;
             *self.pending_section.borrow_mut() = None;
@@ -864,6 +876,84 @@ impl SettingsState {
         self.active
     }
 
+    /// BL9958: the panes the window has been through, oldest first (for its tests).
+    #[cfg(test)]
+    pub(crate) fn history_for_test(&self) -> Vec<usize> {
+        self.pane_history.borrow().clone()
+    }
+
+    /// BL9958: the history, for a test that starts from a known one.
+    #[cfg(test)]
+    pub(crate) fn history_for_test_mut(&mut self) -> std::cell::RefMut<'_, Vec<usize>> {
+        self.pane_history.borrow_mut()
+    }
+
+    /// BL9958: the panes Back may go to (the history before the current one), and Forward may come back to: a pane the
+    /// visitor reached by opening it, never a search result the search itself chose.
+    pub fn can_go_back(&self) -> bool {
+        self.back_target().is_some()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.forward_target().is_some()
+    }
+
+    /// BL9958: the index Back goes to (the pane before the current one in the history, its result runs skipped), or None.
+    pub fn back_target(&self) -> Option<usize> {
+        let h = self.pane_history.borrow();
+        let (last, rest) = match h.split_last() {
+            Some(pair) => pair,
+            None => return None,
+        };
+        if *last != self.active {
+            return None;
+        }
+        rest.iter().rev().skip(1).find(|&&p| p != self.active).copied()
+    }
+
+    /// BL9958: the index Forward goes to (the pane the visitor went forward from, once a Back has been taken), or None.
+    pub fn forward_target(&self) -> Option<usize> {
+        let h = self.pane_history.borrow();
+        match h.split_last() {
+            Some((last, rest)) if *last == self.active => rest.iter().rev().find(|&&p| p != self.active).copied(),
+            _ => None,
+        }
+    }
+
+    /// BL9958: step Back / Forward through the panes; false when there is nowhere to go.
+    pub fn go_back(&mut self) -> bool {
+        self.step(self.back_target())
+    }
+
+    pub fn go_forward(&mut self) -> bool {
+        self.step(self.forward_target())
+    }
+
+    /// BL9958: go to `index` if there is one: the visit is recorded as a step (a plain visit, so a later Back does not
+    /// step over it), so a later Forward can come back.
+    fn step(&mut self, index: Option<usize>) -> bool {
+        match index {
+            Some(i) => { self.set_active_panel(i); self.record_visit(i); true }
+            None => false,
+        }
+    }
+
+    /// BL9958: record that `pane` was opened from where the visitor stood: the history's head stays the current pane and
+    /// its step (the pane before `pane`) goes behind it, so Back takes the visitor back and Forward brings them on.
+    fn record_visit(&self, pane: usize) {
+        let mut h = self.pane_history.borrow_mut();
+        if let Some(head) = h.last().copied() {
+            if head != pane {
+                h.push(head);
+            }
+        } else {
+            h.push(pane);
+        }
+        while h.len() > HISTORY_MAX {
+            h.remove(0);
+        }
+    }
+
     /// BL204: set the active panel by index (used by FocusManager keyboard nav).
     pub fn set_active_panel(&mut self, index: usize) {
         if index < PANELS.len() {
@@ -872,6 +962,8 @@ impl SettingsState {
                 crate::panels::hits::cancel_recording();
                 crate::panels::keyboard_motion::leave();
             }
+            // BL9958: a pane the visitor opened is recorded as a visit (Back / Forward step through them)
+            self.record_visit(index);
             self.active = index;
             // BL3470: a visit is remembered for the search's recency boost
             crate::search_rank::note_visit(index);
@@ -1077,7 +1169,7 @@ impl SettingsState {
             return;
         }
         // BL351: sidebar is SIDEBAR_WIDTH px wide (matches draw_frame); each row
-        // is 36 px tall starting below the search box at y=48.
+        // is layout::SB_ROW_H px tall starting below the search box.
         if x < crate::layout::sidebar_w() {
             let sidebar_top: i32 = crate::layout::sidebar_top();
             // BL9028: the list scrolls; in the unified window it starts at the top of the layer
@@ -1139,6 +1231,16 @@ impl SettingsState {
         }
         // BL2549: check action before click to trigger toast for default-app changes.
         let clicked_act = crate::panels::hits::at(x, y);
+        // BL9889: the Displays footer's "Night Shift…" scrolls the pane to the Night Light card (the row maps macOS's
+        // Night Shift… to our Night Light); the view's scroll offset belongs here, not to the pane.
+        if matches!(clicked_act, Some(crate::panels::hits::Act::DisplayNightShift)) {
+            let delta = crate::panels::display_night_shift_delta();
+            let _ = crate::panels::hits::click(x, y);
+            if delta > 0 {
+                self.scroll_by(delta);
+            }
+            return;
+        }
         if crate::panels::hits::click(x, y) {
             // Show "Saved" toast when a default app is changed on the DefaultApps panel.
             if matches!(PANELS.get(self.active), Some(crate::panels::Panel::DefaultApps))
@@ -1562,6 +1664,7 @@ mod tests {
         let i = SettingsState::panel_from_env(Some("keyboard")).expect("Keyboard pane exists");
         assert_eq!(PANELS[i].label(), "Keyboard");
         assert_eq!(SettingsState::panel_from_env(Some(" KEYBOARD ")), Some(i));
+        assert_eq!(SettingsState::panel_from_env(Some("Power")), SettingsState::panel_from_env(Some("Battery")));
         assert_eq!(SettingsState::panel_from_env(Some("no such pane")), None);
         assert_eq!(SettingsState::panel_from_env(None), None);
     }
@@ -2289,7 +2392,7 @@ mod tests {
         }
     }
 
-    /// BL5005 (ux/settings-polish-datetime): Settings search finds every control on the
+    /// BL5005 (ux/settings-polish-datetime), kept by BL9907: Settings search finds every card on the
     /// Date & Time page — each vocabulary section has terms, and a query per section
     /// lands on that section as an option match on the shipped search_panels path.
     #[test]
@@ -2297,9 +2400,8 @@ mod tests {
         for (query, section) in [
             ("time zone", "Time Zone"),
             ("automatic time", "Automatic Time"),
-            ("time server", "NTP"),
-            ("24-hour", "24-Hour Clock"),
-            ("date format", "Date Format"),
+            ("time server", "Source"),
+            ("24-hour", "24-Hour Time"),
         ] {
             let results = SettingsState::search_panels(query);
             assert!(

@@ -210,6 +210,16 @@ pub enum Act {
     BatchApply,
     BatchCancel,
     BatchCaseInsensitive,
+    /// BL10061: the sheet's tab `i` (dialogs::BatchRename::TABS).
+    BatchMode(usize),
+    /// BL10061: Add Text before or after the name.
+    BatchAddPlace,
+    /// BL10061: the sheet's field `i` takes the typing.
+    BatchField(usize),
+    /// BL10062: Put Back: recreate the missing folders and put the items there.
+    PutBackRecreate,
+    /// BL10062: Put Back: put the items whose folder is gone in Home.
+    PutBackHome,
     OpenWithRow(usize),
     OpenWithOpen,
     /// BL1919: confirm the detected content type for Open With.
@@ -242,7 +252,6 @@ pub enum Act {
     RestoreGuideChoose(std::path::PathBuf),
     /// BL2074: the hover affordances of a list row.
     RowCheck(usize),
-    RowPreview(usize),
     /// BL2079: show raw metadata in the inspector.
     ToggleRawMetadata,
     /// BL1998 to BL2001: the mount editor's buttons.
@@ -385,12 +394,11 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         // BL5588: the width change lives here (the layout state is thread-local), so every caller of
         // `perform` (click, keyboard, automation) toggles the sidebar; main.rs no longer does it separately.
         Act::ToggleSidebar => {
-            let new_w = if crate::layout::sidebar_w() <= crate::layout::COLLAPSED_W {
-                crate::layout::sidebar_default() as i64
+            if crate::layout::collapsed() {
+                crate::layout::set_sidebar_w(crate::layout::sidebar_default() as i64);
             } else {
-                crate::layout::COLLAPSED_W as i64
-            };
-            crate::layout::set_sidebar_w(new_w);
+                crate::layout::collapse_sidebar();
+            }
         }
         // BL9174: expand the icon rail back to the default sidebar width.
         Act::ExpandSidebar => {
@@ -743,6 +751,27 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
                 br.recompute_preview();
             }
         }
+        Act::BatchMode(i) => {
+            if let Some(br) = model.batch_rename_mut() {
+                if let Some((m, _)) = crate::dialogs::BatchRename::TABS.get(*i) {
+                    br.mode = *m;
+                    br.recompute_preview();
+                }
+            }
+        }
+        Act::PutBackRecreate => model.put_back_recreate(),
+        Act::PutBackHome => model.put_back_home(),
+        Act::BatchField(i) => {
+            if let Some(br) = model.batch_rename_mut() {
+                br.field = *i;
+            }
+        }
+        Act::BatchAddPlace => {
+            if let Some(br) = model.batch_rename_mut() {
+                br.add_after = !br.add_after;
+                br.recompute_preview();
+            }
+        }
         Act::OpenWithRow(i) => {
             if let Some(ActiveDialog::OpenWith(ow)) = model.active_dialog.as_mut() {
                 ow.selected = (*i).min(ow.apps.len().saturating_sub(1));
@@ -770,7 +799,6 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         Act::RestoreGuideHome(p) => model.restore_guide_home(p),
         Act::RestoreGuideChoose(p) => model.restore_guide_choose(p),
         Act::RowCheck(i) => model.click_select(*i, true, false),
-        Act::RowPreview(i) => { model.select_index(*i); if model.quick_look.is_none() { model.toggle_quick_look(); } } // BL2631: the quick preview is Quick Look
         Act::ToggleRawMetadata => crate::preview::set_raw_enabled(!crate::preview::raw_enabled()),
         Act::MountEdit => model.open_mount_editor(crate::mountedit::Target::Fstab),
         Act::MountEditUnit(n) => model.open_mount_editor(crate::mountedit::Target::Unit(n.clone())),

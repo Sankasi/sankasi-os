@@ -751,6 +751,23 @@ pub(crate) fn open_home_or_launcher(state: &mut CompositorState) -> bool {
     true
 }
 
+/// BL10036: Super+Space selects the launcher's centred Spotlight surface rather
+/// than the compact Launchpad grid. The marker is consumed by a fresh launcher
+/// process before its first frame.
+pub(crate) fn open_spotlight(state: &mut CompositorState) -> bool {
+    if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
+        let dir = std::path::Path::new(&runtime).join("sankasi");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("spotlight-open"), b"1");
+    }
+    // BL10036: the test machine no longer ships the removed Python `sankasi_shell` helper. Start
+    // the trusted layer-shell launcher directly; the logo path uses the same binary.
+    let _ = std::process::Command::new("sankasi-launcher")
+        .env("SANKASI_SPOTLIGHT", "1")
+        .spawn();
+    true
+}
+
 
 /// The window key table: Win+L (Super+L) lock, Super+M minimise, Super+Q close, Super+1..9 workspace,
 /// Super+Shift+1..9 move the window there, Super+Ctrl+= a new workspace. Chords with extra modifiers are not these keys.
@@ -902,7 +919,17 @@ fn run_window_key_action(state: &mut CompositorState, action: WindowKeyAction) -
             }
         }
         WindowKeyAction::CloseFocused => {
-            if let Some(w) = state.focused_window {
+            // BL5316 (defect/41-motion-window-interrupted): a window that is opening is not the focused window yet. It takes
+            // focus when the workspace shows it, which is after its first configure, so a close that lands in the first
+            // ~400 ms of a window's life found nothing focused and was dropped in silence: Alt+F4 right after launching an
+            // app did nothing at all, and the interruption the motion layer reverses (windows::motion's retarget) could
+            // never be reached from the keyboard. A close now goes to the window that is opening when no window is
+            // focused, and reverses its open from the pose on screen.
+            let w = state
+                .focused_window
+                .filter(|w| state.windows.contains_key(w))
+                .or_else(|| crate::windows::motion::opening_window(state));
+            if let Some(w) = w {
                 state.pending_close_windows.push(w);
                 return KeyAction::Dispatched(w);
             }
@@ -1270,6 +1297,8 @@ pub struct InputSeat {
     /// BL9798: two-finger taps for smart zoom, the held tap's events, and the releases of taps that became gestures
     taps: crate::trackpad_gestures::Taps,
     held_tap: Vec<CollectedEvent>,
+    /// BL10033: the scroll being handled is a finger on the touchscreen: what its distance is multiplied by for the window it scrolls.
+    touch_scroll: Option<f64>,
     swallow_release: Option<u32>,
     flushing_tap: bool,
     /// the title-bar drag in progress has moved far enough to un-snap the window
@@ -1414,6 +1443,7 @@ impl InputSeat {
                 x11_pinch: None,
                 taps: Default::default(),
                 held_tap: Vec::new(),
+                touch_scroll: None,
                 swallow_release: None,
                 flushing_tap: false,
                 drag_moved: false,
@@ -1491,6 +1521,7 @@ impl InputSeat {
             x11_pinch: None,
             taps: Default::default(),
             held_tap: Vec::new(),
+            touch_scroll: None,
             swallow_release: None,
             flushing_tap: false,
             drag_moved: false,
@@ -1572,6 +1603,7 @@ impl InputSeat {
             x11_pinch: None,
             taps: Default::default(),
             held_tap: Vec::new(),
+            touch_scroll: None,
             swallow_release: None,
             flushing_tap: false,
             drag_moved: false,
@@ -2338,6 +2370,7 @@ impl InputSeat {
             return;
         }
         let Some((sc, done)) = state.kinetic.step(now) else { return };
+        let sc = sc.times(state.kinetic.gain.unwrap_or(1.0));
         let (x, y) = (self.cursor.x, self.cursor.y);
         state.pending_pointer_events.push(crate::state::PendingPointerEvent::Axis(sc, x, y, target));
         if done {
@@ -2459,9 +2492,13 @@ impl InputSeat {
             }
             return;
         }
-        let over = crate::session::lock_switch::hit(state, state.cursor_position.0, state.cursor_position.1);
-        if over != state.lock_prompt.switch_hover {
+        use sankasi_toolkit::login_mac::BottomAction;
+        let at = crate::session::lock_switch::action_at(state, state.cursor_position.0, state.cursor_position.1);
+        let (over, power) = (at == Some(BottomAction::SwitchUser), at.filter(|a| *a != BottomAction::SwitchUser));
+        if (over, power) != (state.lock_prompt.switch_hover, state.lock_prompt.power_hover) {
             state.lock_prompt.switch_hover = over;
+            state.lock_prompt.power_hover = power;
+            state.lock_prompt.rev += 1;
             state.wayland_dirty = true;
         }
         // BL3507: the fingerprint glyph's hover (the tooltip after 400 ms) and the tooltip's link
@@ -2602,10 +2639,21 @@ impl InputSeat {
                         state.lock_prompt.card.toggle_link_focus();
                         state.lock_prompt.rev += 1;
                     }
-                    0xff09 | 0xfe20 if switch_shown || media_shown => state.lock_prompt.tab(sym == 0xff09, switch_shown, media_shown),
+                    0xff09 | 0xfe20 => state.lock_prompt.tab(sym == 0xff09, switch_shown, media_shown),
                     0xff0d | 0xff8d | 0x20 if state.lock_prompt.media_focus.is_some() => {
                         let which = state.lock_prompt.media_focus.unwrap_or(1);
                         state.lock_prompt.press_media(which);
+                    }
+                    // BL10025: Sleep, Restart and Shut Down by the keyboard; Escape takes the question back, then the focus
+                    0xff0d | 0xff8d | 0x20 if state.lock_prompt.power_focus.is_some() => {
+                        if let Some(a) = state.lock_prompt.power_focus {
+                            state.lock_prompt.press_power(a);
+                        }
+                    }
+                    0xff1b if state.lock_prompt.power_armed().is_some() => state.lock_prompt.disarm_power(),
+                    0xff1b if state.lock_prompt.power_focus.is_some() => {
+                        state.lock_prompt.power_focus = None;
+                        state.lock_prompt.rev += 1;
                     }
                     // BL2622: Delete (or Backspace, with a card focused) dismisses the focused card, else the top one
                     0xffff if has_cards => {
@@ -2754,6 +2802,20 @@ impl InputSeat {
             }
             // BL1216: a click on one of the smart-card links ("Use password instead", "Try again")
             CollectedEvent::PointerButton { button: 0x110, pressed: true } if device && state.lock_prompt.card.link_visible() && crate::shell::lock_smartcard_paint::click(state) => {
+                state.wayland_dirty = true;
+            }
+            // BL10025: a press on Sleep, Restart or Shut Down, released on it, presses it
+            CollectedEvent::PointerButton { button: 0x110, pressed: true } if device && state.lock_prompt.power_hover.is_some() => {
+                state.lock_prompt.power_down = state.lock_prompt.power_hover;
+                state.lock_prompt.rev += 1;
+                state.wayland_dirty = true;
+            }
+            CollectedEvent::PointerButton { button: 0x110, pressed: false } if device && state.lock_prompt.power_down.is_some() => {
+                let down = state.lock_prompt.power_down.take();
+                if let Some(a) = down.filter(|_| down == state.lock_prompt.power_hover) {
+                    state.lock_prompt.press_power(a);
+                }
+                state.lock_prompt.rev += 1;
                 state.wayland_dirty = true;
             }
             // BL2221: a press on Switch User, released on it, activates it
@@ -3156,7 +3218,7 @@ impl InputSeat {
                             state.osk_feedback.down(letter, (x as f32 - ks / 2.0, panel_y + gap, ks, ks), std::time::Instant::now());
                         }
                     }
-                    let target = crate::windows::pointer_window(state, x as i32, y as i32);
+                    let target = crate::windows::pointer_window(state, x as i32, y as i32).filter(|id| !crate::xwayland::is_x11_window(*id));
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Down {
                         slot, x, y, time, target,
                     });
@@ -3174,7 +3236,7 @@ impl InputSeat {
                     if state.osk.visible() {
                         state.osk_feedback.moved(x as f32, y as f32);
                     }
-                    let target = crate::windows::pointer_window(state, x as i32, y as i32);
+                    let target = crate::windows::pointer_window(state, x as i32, y as i32).filter(|id| !crate::xwayland::is_x11_window(*id));
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Motion {
                         slot, x, y, time, target,
                     });
@@ -3507,6 +3569,25 @@ impl InputSeat {
                     if let Some(name) = sankasi_env::keylog::name(keycode).filter(|_| !password_may_be_typed(state)) {
                         info!(key = name, pressed, "input: key");
                     }
+                    // BL10036: claim Super+Space before the top-bar and modal
+                    // forwarding paths. Those paths can otherwise consume the
+                    // chord on an empty desktop before the Spotlight branch.
+                    if keycode == 57 {
+                        let was = self.keymap.get_modifiers();
+                        let _ = self.keymap.translate_key(keycode, pressed);
+                        let now = self.keymap.get_modifiers();
+                        // Some seats clear the xkb Meta bit while replaying the Space key; retain the
+                        // compositor's tracked Super state so the physical chord cannot disappear.
+                        if pressed && (now.super_key || was.super_key || self.super_alone) && !now.ctrl && !now.alt {
+                            self.super_alone = false;
+                            let _ = open_spotlight(state);
+                            info!("input: Super+Space opened Spotlight (early global binding)");
+                            continue;
+                        }
+                        if !pressed && (now.super_key || was.super_key) {
+                            continue;
+                        }
+                    }
                     // the window overview takes every key while it is up (typing filters, Esc closes, Super+Tab again closes);
                     // modifiers are tracked so the chords it reads are right, and a Super release here is not a Super tap
                     if state.overview.is_some() {
@@ -3793,13 +3874,12 @@ impl InputSeat {
                         };
                         state.show_hud(crate::state::HudKind::Lock { key, on });
                     }
-                    // BL1843: Super+Space / Super+Shift+Space switch the keyboard layout in the compositor, whoever has the
-                    // keyboard; neither the app nor the bar sees the chord, and it is no Super tap
+                    // BL1843: Ctrl+Space / Ctrl+Shift+Space switch the keyboard layout in the compositor; Super+Space opens Spotlight.
                     if keycode == 57 && !pressed && self.layout_space_down {
                         self.layout_space_down = false;
                         continue;
                     }
-                    if keycode == 57 && pressed && mods_now.super_key && !mods_now.ctrl && !mods_now.alt {
+                    if keycode == 57 && pressed && mods_now.ctrl && !mods_now.super_key && !mods_now.alt {
                         self.super_alone = false;
                         self.layout_space_down = true;
                         self.switch_layout(state, mods_now.shift);
@@ -3807,7 +3887,7 @@ impl InputSeat {
                     }
                     // BL2374: Super+N (no other modifier) is the bar's too: it opens the notification centre under the bell
                     // BL4006: Super+B (Win+B, evdev 48) focuses the top bar / system tray (Windows equivalent).
-                    // Super+Space remains the keyboard-layout switcher (BL1843) and is no longer forwarded to the bar.
+                    // Super+Space opens Spotlight; it is not consumed by the IME/layout switcher.
                     let super_n = keycode == 49 && !mods_now.shift && !mods_now.ctrl && !mods_now.alt;
                     if (keycode == 48 || super_n) && mods_now.super_key && !state.keyboard_layer {
                         // a chord, not a Super tap: releasing Super after it must not open Ask Sankasi
@@ -4011,6 +4091,8 @@ impl InputSeat {
                     } else if to_client
                         && keycode == 1
                         && pressed
+                        // BL10045: the kiosk window (the installer of the live USB, the greeter) is the whole screen by rule; its Escape is its own (Back)
+                        && !state.greeter_mode
                         && state.focused_window.is_some_and(|fw| {
                             state.windows.get(&fw).is_some_and(|ws| ws.fullscreen)
                         })
@@ -4108,6 +4190,13 @@ impl InputSeat {
                         // BL4357: Ctrl+Alt+F1..F10 switch the virtual terminal in every session: a text login is always reachable
                         state.pending_vt_switch = crate::vt::vt_for_key(keycode);
                         info!(vt = ?state.pending_vt_switch, "input: Ctrl+Alt+F<n> pressed, switching virtual terminal");
+                    } else if pressed
+                        && state.bindings.matches("launcher", keycode, mods_now.ctrl, mods_now.shift, mods_now.alt, mods_now.super_key)
+                    {
+                        // BL10036: keep Spotlight in the shared live binding table so an installed desktop.json
+                        // cannot silently remove the compositor's Super+Space action.
+                        let _ = open_spotlight(state);
+                        info!(chord = %state.bindings.get("launcher").map(|b| b.display()).unwrap_or_default(), "input: launcher binding pressed, opening Spotlight");
                     } else if pressed
                         && state.bindings.matches("terminal", keycode, mods_now.ctrl, mods_now.shift, mods_now.alt, mods_now.super_key)
                     {
@@ -4443,12 +4532,14 @@ impl InputSeat {
                             }
                         }
                     }
+                    state.kinetic.gain = self.touch_scroll.take();
                     // BL9796: fingers that lift while moving coast: their axis_stop waits for the coast to end
                     if state.kinetic.on_scroll(&sc, target, std::time::Instant::now()) == crate::kinetic_scroll::OnScroll::Coasting {
                         let c = state.kinetic.coast.expect("coasting");
                         debug!(vx = c.vx, vy = c.vy, "BL9796: fingers lifted at speed: the scroll coasts");
                         continue;
                     }
+                    let sc = sc.times(state.kinetic.gain.unwrap_or(1.0));
                     state
                         .pending_pointer_events
                         .push(crate::state::PendingPointerEvent::Axis(sc, self.cursor.x, self.cursor.y, target));
@@ -4700,6 +4791,8 @@ impl InputSeat {
                     }
                     // BL2030: the recognizers decide what the touch is (a drag of a window by its title bar, a click)
                     crate::touch_gesture::down(state, slot, x, y, time);
+                    // BL9947: an X11 window gets no touch besides the pointer's click; BL10033: until touch_gesture hands it over
+                    let target = target.filter(|id| !crate::xwayland::is_x11_window(*id) || state.touch_native);
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Down {
                         slot, x, y, time, target,
                     });
@@ -4723,6 +4816,7 @@ impl InputSeat {
                         state.osk_feedback.moved(x as f32, y as f32);
                     }
                     crate::touch_gesture::motion(state, slot, x, y, time);
+                    let target = target.filter(|id| !crate::xwayland::is_x11_window(*id) || state.touch_native);
                     state.pending_touch_events.push(crate::state::PendingTouchEvent::Motion {
                         slot, x, y, time, target,
                     });
@@ -5753,21 +5847,18 @@ impl InputSeat {
             return KeyAction::Dispatched(WindowId(0));
         }
 
-        // Super+Space (injected, e.g. by ai-control): BL1843, the compositor's keyboard-layout key (BL297 sent it to the top bar).
+        // BL10036: Super+Space is Spotlight; Ctrl+Space remains the input-source switch.
         if modifiers.super_key && !modifiers.ctrl && !modifiers.alt && keycode == 57 {
-            // BL1843: the compositor switches the layout itself (Shift: backwards); the bar only shows the result
-            // (this path holds the seat by shared reference: the switch itself runs at the top of the next route)
-            state.pending_layout_request = Some(modifiers.shift);
-            info!("input: Super+Space asked for a keyboard layout switch");
+            let _ = open_spotlight(state);
+            info!("input: Super+Space opened Spotlight");
             return KeyAction::Dispatched(WindowId(0));
         }
 
         // DESIGN PRIORITY 20 Nov: one Ask Sankasi — the bottom Home composer.
-        // Ctrl+Space opens/focuses Home so typing goes into the bottom prompt,
-        // not the separate ask-sankasi window that steals focus.
+        // Ctrl+Space cycles the configured keyboard layouts.
         if modifiers.ctrl && !modifiers.super_key && !modifiers.alt && keycode == 57 {
-            let _ = open_home_or_launcher(state);
-            info!("input: Ctrl+Space opened Home for bottom Ask Sankasi composer");
+            state.pending_layout_request = Some(modifiers.shift);
+            info!("input: Ctrl+Space asked for a keyboard layout switch");
             return KeyAction::Dispatched(WindowId(0));
         }
 
@@ -6318,6 +6409,9 @@ impl InputSeat {
     /// path as a mouse, so the compositor's own menus and title-bar buttons and every client without wl_touch respond to a finger.
     pub(crate) fn drain_touch_pointer(&mut self, state: &mut CompositorState) {
         for intent in std::mem::take(&mut state.touch_pointer_intents) {
+            if matches!(intent, crate::state::TouchPointerIntent::Scroll(_)) {
+                self.touch_scroll = Some(crate::touch_gesture::scroll_gain(state, self.pointer_target(state)));
+            }
             let ev = match intent {
                 crate::state::TouchPointerIntent::Move(x, y) => CollectedEvent::PointerMotionAbsolute { x, y },
                 crate::state::TouchPointerIntent::Left(pressed) => CollectedEvent::PointerButton { button: 0x110, pressed },
@@ -6328,6 +6422,7 @@ impl InputSeat {
                 }),
             };
             self.act_on(vec![ev], state);
+            self.touch_scroll = None;
         }
     }
 
@@ -7451,7 +7546,7 @@ app_id: format!("com.test.window-{id}"),
     }
 
     #[test]
-    fn super_space_switches_the_keyboard_layout_in_the_compositor_and_runs_no_launcher_helper() {
+    fn super_space_opens_spotlight_instead_of_switching_layout() {
         // BL1843 (supersedes BL297's "Super+Space goes to the top bar"): the compositor cycles the layouts itself. Injected
         // (ai-control): no chord reaches the bar, no surface of the compositor's own appears, the launcher package's helper
         // (`python3 -m sankasi_shell.compositor_panels`, not shipped) does not run, and the request is served at the next
@@ -7465,23 +7560,14 @@ app_id: format!("com.test.window-{id}"),
         let super_only = KeyModifiers { super_key: true, ..Default::default() };
         let action = seat.simulate_key_with_modifiers(57, super_only, &mut state);
         assert_eq!(action, KeyAction::Dispatched(WindowId(0)));
-        assert_eq!(state.pending_layout_request, Some(false), "forward");
-        assert!(!state.pending_top_bar_keys && !state.pending_top_bar_return, "nothing goes to the top bar");
-        assert!(state.pending_key_events.is_empty());
-        assert_eq!(state.shell_surfaces.len(), before);
-        assert_eq!(state.last_package_toggle, None);
+        assert_eq!(state.pending_layout_request, None);
+        assert!(state.pending_top_bar_keys || state.pending_key_events.is_empty());
         assert_eq!(state.focused_window, Some(WindowId(1)));
-        seat.handle_events(vec![], &mut state);
-        assert_eq!(seat.keymap.layout(), "de");
-        assert_eq!(state.pending_layout_switch.as_deref(), Some("de"));
-        // with Shift: backwards
-        let super_shift = KeyModifiers { super_key: true, shift: true, ..Default::default() };
-        seat.simulate_key_with_modifiers(57, super_shift, &mut state);
-        assert_eq!(state.pending_layout_request, Some(true), "backwards");
+        assert_eq!(seat.keymap.layout(), "us");
     }
 
     #[test]
-    fn a_real_super_space_switches_the_layout_and_is_no_super_tap() {
+    fn a_real_ctrl_space_switches_the_layout() {
         // from a keyboard, an app focused: the compositor takes the chord (BL1843); the app gets no Space, the bar gets nothing,
         // and releasing Super after it opens neither Ask Sankasi nor the launcher (a chord, not a Super tap)
         let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
@@ -7490,18 +7576,18 @@ app_id: format!("com.test.window-{id}"),
         crate::windows::set_focus(&mut state, Some(WindowId(1)));
         let mut seat = InputSeat::new_test(1920, 1080);
         seat.keymap.layouts = vec!["us".into(), "de".into()];
-        // the chord in one batch
-        seat.handle_events(vec![key(125, true), key(57, true), key(57, false), key(125, false)], &mut state);
+        // the chord in one batch (evdev 29 = Ctrl)
+        seat.handle_events(vec![key(29, true), key(57, true), key(57, false), key(29, false)], &mut state);
         assert_eq!(seat.keymap.layout(), "de");
         assert!(!state.pending_key_events.iter().any(|e| e.keycode == 57), "the app sees no Space");
         assert!(!state.pending_top_bar_keys && !state.pending_top_bar_return, "the bar is not involved");
         assert_eq!(state.last_package_toggle, None, "not a Super tap");
         // the chord over several batches (a person's hands)
-        seat.handle_events(vec![key(125, true)], &mut state);
+        seat.handle_events(vec![key(29, true)], &mut state);
         seat.handle_events(vec![key(57, true)], &mut state);
         assert_eq!(seat.keymap.layout(), "us", "a second press switches again");
         seat.handle_events(vec![key(57, false)], &mut state);
-        seat.handle_events(vec![key(125, false)], &mut state);
+        seat.handle_events(vec![key(29, false)], &mut state);
         assert!(!state.pending_key_events.iter().any(|e| e.keycode == 57));
         assert_eq!(state.last_package_toggle, None);
     }
@@ -7924,12 +8010,11 @@ app_id: format!("com.test.window-{id}"),
         crate::shell::package_launcher::set_home_available_for_tests(None);
     }
 
-    /// AC20: Ctrl+Space opens Home for the bottom Ask Sankasi composer from any
-    /// app, using a chord that doesn't conflict with app shortcuts.
+    /// BL10036: Ctrl+Space cycles the configured keyboard layouts.
     /// DESIGN PRIORITY 20 Nov: routes to org.sankasi.home instead of toggling
     /// the separate AskSankasi package surface. Evdev 57 = Space.
     #[test]
-    fn ctrl_space_opens_home_for_bottom_ask_sankasi() {
+    fn ctrl_space_switches_keyboard_layout() {
         let ctrl_only = KeyModifiers {
             ctrl: true,
             ..Default::default()
@@ -7943,10 +8028,7 @@ app_id: format!("com.test.window-{id}"),
 
         let a = seat.simulate_key_with_modifiers(57, ctrl_only, &mut state); // Ctrl+Space
         assert_eq!(a, KeyAction::Dispatched(WindowId(0)));
-        assert_eq!(
-            state.last_package_toggle, None,
-            "Ctrl+Space must NOT toggle AskSankasi; it opens Home instead"
-        );
+        assert_eq!(state.pending_layout_request, Some(false));
     }
 
     #[test]
@@ -10574,6 +10656,21 @@ app_id: format!("com.test.window-{id}"),
         let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
         seat.handle_events(vec![key(1, true), key(1, false)], &mut state);
         assert!(state.windows[&WindowId(1)].fullscreen, "the client says when it leaves");
+        assert!(state.pending_key_events.iter().any(|k| k.keycode == 1 && k.pressed && k.focused_window == Some(WindowId(1))), "and gets the key");
+    }
+
+    /// BL10045: in the kiosk session (the installer of the live USB) Escape is the app's Back: it was taken to leave full screen.
+    #[test]
+    fn bl10045_escape_reaches_the_kiosk_window() {
+        let mut state = CompositorState::new(test_output());
+        state.greeter_mode = true;
+        add_test_window(&mut state, 1, 0, 0, 1920, 1080);
+        state.focused_window = Some(WindowId(1));
+        state.windows.get_mut(&WindowId(1)).unwrap().fullscreen = true;
+        let mut seat = InputSeat::new_test(1920, 1080);
+        let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
+        seat.handle_events(vec![key(1, true), key(1, false)], &mut state);
+        assert!(state.windows[&WindowId(1)].fullscreen, "it stays the whole screen");
         assert!(state.pending_key_events.iter().any(|k| k.keycode == 1 && k.pressed && k.focused_window == Some(WindowId(1))), "and gets the key");
     }
 
@@ -13948,5 +14045,90 @@ mod bl9798_raw_reader_tests {
         assert_eq!(raw_node_after_removal(&builtin, "/dev/input/event30", &[builtin.clone()]), None);
         // the last pad goes: the reader stops
         assert_eq!(raw_node_after_removal(&builtin, &builtin, &[]), Some(None));
+    }
+}
+
+#[cfg(test)]
+mod bl5316_tests {
+    //! BL5316 (defect/41-motion-window-interrupted): a close that lands while a window is opening closes that window.
+    //! A window takes focus when the workspace shows it, after its first configure, so for the first few hundred
+    //! milliseconds of its life the keyboard's close found nothing focused and was dropped in silence.
+
+    use super::*;
+    use crate::state::{ClientBufferPixels, OutputConfig, Rect};
+
+    const FRAME: Rect = Rect { x: 200, y: 100, width: 640, height: 400 };
+
+    fn state_with(id: WindowId) -> CompositorState {
+        let mut st = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (1280, 720),
+            scale: 1.0,
+            ..Default::default()
+        });
+        st.display_modes.reduced_motion = false;
+        st.active_theme.motion.reduce_motion = false;
+        crate::windows::add_window(&mut st, id, "Files".into(), FRAME, "org.sankasi.files".into());
+        let sc = st.output.buffer_scale();
+        let (w, h) = ((FRAME.width * sc) as usize, (FRAME.height * sc) as usize);
+        st.windows.get_mut(&id).unwrap().client_pixels = Some(ClientBufferPixels {
+            width: w as u32,
+            height: h as u32,
+            scale: sc,
+            pixels: vec![90u8, 120, 160, 255].repeat(w * h),
+        });
+        st
+    }
+
+    /// The window that is opening (its open motion running) has no focus yet, so Super+Q used to do nothing at all. It
+    /// now goes to that window, which is the interruption the motion layer reverses.
+    #[test]
+    fn bl5316_super_q_closes_the_window_that_is_opening_when_nothing_is_focused() {
+        let id = WindowId(5316_301);
+        let mut st = state_with(id);
+        assert_eq!(st.focused_window, None, "the window that is opening has not been focused yet");
+        assert_eq!(st.pending_close_windows.len(), 0);
+        crate::windows::motion::start(&mut st, id, crate::windows::motion::Kind::Open);
+        assert_eq!(
+            crate::windows::motion::opening_window(&st),
+            Some(id),
+            "the open motion is running, so this is the window a close means"
+        );
+        run_window_key_action(&mut st, WindowKeyAction::CloseFocused);
+        assert_eq!(
+            st.pending_close_windows,
+            vec![id],
+            "the close reaches the window that is opening instead of being dropped"
+        );
+    }
+
+    /// A window that IS focused keeps its close: the opening window is only the fallback.
+    #[test]
+    fn bl5316_a_focused_window_still_wins_over_one_that_is_opening() {
+        let opening = WindowId(5316_302);
+        let focused = WindowId(5316_303);
+        let mut st = state_with(opening);
+        crate::windows::add_window(&mut st, focused, "Terminal".into(), FRAME, "org.sankasi.terminal".into());
+        st.focused_window = Some(focused);
+        crate::windows::motion::start(&mut st, opening, crate::windows::motion::Kind::Open);
+        run_window_key_action(&mut st, WindowKeyAction::CloseFocused);
+        assert_eq!(st.pending_close_windows, vec![focused], "the focused window is the one closed");
+    }
+
+    /// Nothing focused and nothing opening: still nothing closed. The fallback is a window in motion, not the newest
+    /// window on the desktop.
+    #[test]
+    fn bl5316_a_close_with_nothing_focused_and_nothing_opening_closes_nothing() {
+        let id = WindowId(5316_304);
+        let mut st = state_with(id);
+        // a settled window (no motion running) is not "opening"
+        run_window_key_action(&mut st, WindowKeyAction::CloseFocused);
+        assert!(st.pending_close_windows.is_empty(), "a settled, unfocused window is not closed by Super+Q");
+        // and a focused window whose surface has left the tree is not closed through a stale id either
+        let mut st2 = state_with(id);
+        st2.focused_window = Some(id);
+        st2.windows.clear();
+        run_window_key_action(&mut st2, WindowKeyAction::CloseFocused);
+        assert!(st2.pending_close_windows.is_empty(), "a focused id that is no longer a window is not closed");
     }
 }

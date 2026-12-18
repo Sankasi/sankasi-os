@@ -64,7 +64,7 @@ pub struct MenuGroup {
 pub fn app_menu() -> Vec<MenuGroup> {
     let item = |label: &'static str, command: Id| MenuItem { label, command, shortcut: command.chord().map(|c| c.text()) };
     vec![
-        MenuGroup { title: "File", items: vec![item("New Folder", Id::NewFolder), item("New Tab", Id::NewTab), item("Open", Id::Open), item("Rename", Id::Rename), item("Properties", Id::Properties), item("Open Terminal Here", Id::OpenTerminal), item("Compress", Id::Compress), item("Extract", Id::Extract), item("Preferences", Id::Preferences)] },
+        MenuGroup { title: "File", items: vec![item("New Folder", Id::NewFolder), item("New Tab", Id::NewTab), item("Open", Id::Open), item("Rename", Id::Rename), item("Properties", Id::Properties), item("New Terminal at Folder", Id::OpenTerminal), item("Compress", Id::Compress), item("Extract", Id::Extract), item("Preferences", Id::Preferences)] },
         MenuGroup { title: "Edit", items: vec![item("Undo", Id::Undo), item("Cut", Id::Cut), item("Copy", Id::Copy), item("Paste", Id::Paste), item("Select All", Id::SelectAll), item("Move to Trash", Id::MoveToTrash), item("Delete Permanently", Id::DeletePermanently), item("Copy Path", Id::CopyPath)] },
         // BL9621: Refresh row added to View menu for discoverable directory reload.
         MenuGroup { title: "View", items: vec![item("Toggle View", Id::ViewToggle), item("Change View", Id::ViewCycle), item("Sort", Id::SortCycle), item("Show Hidden Files", Id::ShowHidden), item("Inspector", Id::Inspector), item("Quick Preview", Id::QuickPreview), item("Split View", Id::SplitView), item("Back", Id::Back), item("Forward", Id::Forward), item("Up", Id::Up), item("Refresh", Id::Refresh)] },
@@ -182,11 +182,16 @@ impl RestoreIssue {
 }
 
 impl FileModel {
-    /// What stands in the way of restoring `trash_path` to where it was deleted from.
-    pub fn restore_issue(&self, trash_path: &Path) -> Option<RestoreIssue> {
+    /// BL10062: the full path `trash_path` was deleted from, from its .trashinfo (home Trash or a volume's).
+    pub fn trash_original(trash_path: &Path) -> Option<PathBuf> {
         let base = crate::volume_trash::base_of(trash_path).or_else(|| crate::model::trash_files_dir().parent().map(Path::to_path_buf))?;
         let info = base.join("info").join(format!("{}.trashinfo", trash_path.file_name()?.to_string_lossy()));
-        let original = crate::model::parse_trashinfo_original_path(&info)?;
+        crate::model::parse_trashinfo_original_path(&info)
+    }
+
+    /// What stands in the way of restoring `trash_path` to where it was deleted from.
+    pub fn restore_issue(&self, trash_path: &Path) -> Option<RestoreIssue> {
+        let original = Self::trash_original(trash_path)?;
         let parent = original.parent()?.to_path_buf();
         if !parent.is_dir() {
             return Some(RestoreIssue::ParentMissing(parent));
@@ -247,16 +252,65 @@ impl FileModel {
     }
 
     /// Restore with the guide: an item that cannot go back is explained instead of failing.
+    /// BL10062 (Put Back): what can go back goes back at once (a taken name comes back as "name (2)"); items whose folder is gone
+    /// wait in the Put Back sheet (recreate the folder, Home, or a chosen folder); a read-only folder still opens the guide. Nothing of
+    /// the selection is dropped (the guide used to stop the whole batch at its first problem).
     pub fn restore_guided(&mut self, items: Vec<PathBuf>) {
-        for p in &items {
-            if let Some(issue) = self.restore_issue(p) {
-                if !matches!(issue, RestoreIssue::NameTaken(_)) {
-                    self.open_restore_guide(p, issue);
-                    return;
+        let (mut fine, mut missing, mut read_only) = (Vec::new(), Vec::new(), None);
+        for p in items {
+            match self.restore_issue(&p) {
+                Some(RestoreIssue::ParentMissing(_)) => {
+                    let original = Self::trash_original(&p).unwrap_or_default();
+                    missing.push((p, original));
                 }
+                Some(issue @ RestoreIssue::ParentReadOnly(_)) => {
+                    if read_only.is_none() {
+                        read_only = Some((p, issue));
+                    }
+                }
+                _ => fine.push(p),
             }
         }
-        self.restore_many(items);
+        let done = fine.len();
+        if done > 0 || (missing.is_empty() && read_only.is_none()) {
+            self.restore_many(fine);
+        }
+        if !missing.is_empty() {
+            self.active_dialog = Some(crate::dialogs::ActiveDialog::PutBack(crate::dialogs::PutBackSheet { missing, done }));
+        } else if let Some((p, issue)) = read_only {
+            self.open_restore_guide(&p, issue);
+        }
+    }
+
+    /// BL10062: the sheet's Recreate Folder: the missing folders are made again and each item goes back to its own path.
+    pub fn put_back_recreate(&mut self) {
+        let Some(crate::dialogs::ActiveDialog::PutBack(sheet)) = self.active_dialog.take() else { return };
+        for f in sheet.folders() {
+            if let Err(e) = std::fs::create_dir_all(&f) {
+                self.error_message = Some(format!("Could not recreate {}: {e}", f.display()));
+                self.active_dialog = Some(crate::dialogs::ActiveDialog::PutBack(sheet));
+                return;
+            }
+        }
+        self.restore_many(sheet.missing.into_iter().map(|(p, _)| p).collect());
+    }
+
+    /// BL10062: the sheet's Put Back in Home: the items whose folder is gone go to the home folder instead.
+    pub fn put_back_home(&mut self) {
+        let Some(crate::dialogs::ActiveDialog::PutBack(sheet)) = self.active_dialog.take() else { return };
+        let home = PathBuf::from(crate::tenv::var("HOME").unwrap_or_default());
+        let (mut ok, mut failed) = (0usize, Vec::new());
+        for (p, _) in &sheet.missing {
+            match self.restore_to(p, &home) {
+                Ok(_) => ok += 1,
+                Err(e) => failed.push(e),
+            }
+        }
+        if failed.is_empty() {
+            self.op_notice = Some(format!("Put {ok} item{} back in your home folder.", if ok == 1 { "" } else { "s" }));
+        } else {
+            self.error_message = Some(format!("{} could not be put back: {}", failed.len(), failed[0]));
+        }
     }
 
     pub fn restore_guide_home(&mut self, trash_path: &Path) {

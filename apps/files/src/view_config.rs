@@ -59,7 +59,10 @@ impl Default for ViewConfig {
             mode: PersistedViewMode::List,
             sort: "name".into(),
             reversed: false,
-            columns: ["name", "size", "modified", "owner", "group", "mode", "tags", "checksum"].map(String::from).to_vec(),
+            // Finder's List view defaults to Name, Date Modified, Size, Kind.
+            // Keep the list metadata columns present even though Details has
+            // additional optional fields.
+            columns: ["name", "modified", "size", "type"].map(String::from).to_vec(),
             list_column_widths: None,
             icon_size: 48,
             grouping: "none".into(),
@@ -153,7 +156,9 @@ impl Store {
 
     /// The stored config of `ctx` (the defaults when it has none or the file is unreadable).
     pub fn get(&self, ctx: &str) -> ViewConfig {
-        self.all().remove(ctx).unwrap_or_default()
+        let mut cfg = self.all().remove(ctx).unwrap_or_default();
+        if cfg.mode == PersistedViewMode::List { normalize_list_columns(&mut cfg); }
+        cfg
     }
 
     pub fn has(&self, ctx: &str) -> bool {
@@ -171,6 +176,19 @@ impl Store {
         std::fs::write(&tmp, serde_json::to_string_pretty(&all).map_err(std::io::Error::other)?)?;
         std::fs::rename(&tmp, &self.file)
     }
+}
+
+/// BL10024: older files stored Details-only metadata (owner/group/mode/tags),
+/// and some omitted Kind. List view always migrates to Finder's four columns;
+/// unknown legacy columns remain hidden rather than stealing layout space.
+fn normalize_list_columns(cfg: &mut ViewConfig) {
+    let allowed = ["name", "modified", "size", "type"];
+    let mut cols: Vec<String> = allowed.iter().filter(|name| cfg.columns.iter().any(|c| c == **name)).map(|s| (*s).to_string()).collect();
+    if !cols.contains(&"name".to_string()) { cols.insert(0, "name".into()); }
+    if cfg.columns.iter().any(|c| !allowed.contains(&c.as_str())) || !cols.contains(&"type".to_string()) {
+        cols = allowed.iter().map(|s| (*s).to_string()).collect();
+    }
+    cfg.columns = cols;
 }
 
 /// What the window currently shows, as a config.
@@ -358,6 +376,21 @@ mod tests {
         let (mut m3, mut c3, _) = fresh();
         let _w = open_window(Store::new(), &mut m3, &mut c3);
         assert_eq!(c3.mode, ViewMode::List);
+    }
+
+    #[test]
+    fn bl10024_default_list_columns_include_all_finder_metadata() {
+        let cfg = ViewConfig::default();
+        for name in ["name", "size", "type", "modified"] {
+            assert!(cfg.columns.iter().any(|c| c == name), "BL10024: missing default column {name}");
+        }
+    }
+
+    #[test]
+    fn bl10024_migrates_saved_legacy_list_columns_to_finder_order() {
+        let mut cfg = ViewConfig { columns: ["name", "size", "modified", "owner", "group", "mode", "tags", "checksum"].map(String::from).to_vec(), ..ViewConfig::default() };
+        normalize_list_columns(&mut cfg);
+        assert_eq!(cfg.columns, ["name", "modified", "size", "type"].map(String::from).to_vec());
     }
 
     #[test]

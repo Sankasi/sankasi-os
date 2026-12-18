@@ -386,6 +386,21 @@ fn serve(conn: UnixStream) {
                 "ok".to_string()
             }
         }
+        // BL9957: `merge-windows APP_ID` (Window > Merge All Windows in the menu bar). Only the installed top bar may ask; the main
+        // loop puts the app's windows in one frame of tabs.
+        Ok(n) if n > 0 && line.trim_end_matches(['\n', '\r']).starts_with("merge-windows ") => {
+            let app = line.trim_end_matches(['\n', '\r']).trim_start_matches("merge-windows ").trim();
+            if app.is_empty() {
+                "error no app".to_string()
+            } else if !crate::shell_trust::is_the_top_bar(&conn) {
+                tracing::warn!("BL9957: merge-windows refused: the caller is not the installed top bar");
+                "error only the top bar may ask".to_string()
+            } else {
+                *PENDING_MERGE_ALL.lock().unwrap() = Some(app.to_string());
+                tracing::info!(app, "BL9957: merge-windows requested");
+                "ok".to_string()
+            }
+        }
         Ok(n) if n > 0 && line.starts_with("window-behavior ") => crate::windows::collection::command(&line),
         Ok(n) if n > 0 && ["workspace-view ", "switch-workspace-output ", "new-workspace-output ", "assign-workspace-output "].iter().any(|prefix| line.starts_with(prefix)) => {
             crate::output_workspaces::command(&line)
@@ -449,6 +464,12 @@ pub fn apply_show_desktop_request(state: &mut crate::state::CompositorState) -> 
     true
 }
 
+/// BL9957: the app the bar asked to merge all of its windows into one frame of tabs (Window > Merge All Windows), taken
+/// once by the main loop.
+pub fn take_merge_all_request() -> Option<String> {
+    PENDING_MERGE_ALL.lock().unwrap().take()
+}
+
 /// BL105: pending power action requested via the launch socket (`power-off`,
 /// `restart`, or `log-out` command). The bar's power menu writes this after
 /// the user confirms; the compositor main loop consumes it on the next tick,
@@ -483,6 +504,9 @@ pub static PENDING_NEW_WORKSPACE: std::sync::atomic::AtomicBool = std::sync::ato
 /// `windows::switch_workspace`.
 /// BL9805: an edit chord the top bar asked for, and when.
 pub static PENDING_EDIT_KEY: std::sync::Mutex<Option<(EditKey, Instant)>> = std::sync::Mutex::new(None);
+
+/// BL9957: the app the top bar's Window > Merge All Windows asked to merge (the main loop merges its windows).
+pub static PENDING_MERGE_ALL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// BL9940: the apps the top bar asked to force quit, and when.
 pub static PENDING_FORCE_QUIT: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
@@ -1785,6 +1809,25 @@ mod tests {
         assert!(!force_quit_due(press + Duration::from_secs(3), Some(press)));
         assert!(!force_quit_due(press, Some(press + Duration::from_millis(1))), "the press came after");
         assert!(!force_quit_due(press, None));
+    }
+
+    /// BL9957: `merge-windows APP_ID` is only for the installed top bar; a stranger is refused and nothing is queued.
+    #[test]
+    fn bl9957_merge_windows_is_refused_to_a_stranger() {
+        use std::io::Write;
+        assert!(take_merge_all_request().is_none());
+        for (sent, want) in [
+            ("merge-windows org.sankasi.files\n", "error only the top bar may ask\n"),
+            ("merge-windows \n", "error no app\n"),
+        ] {
+            let (a, b) = UnixStream::pair().unwrap();
+            (&a).write_all(sent.as_bytes()).unwrap();
+            serve(b);
+            let mut got = String::new();
+            let _ = (&a).read_to_string(&mut got);
+            assert_eq!(got, want);
+        }
+        assert!(take_merge_all_request().is_none(), "nothing was queued");
     }
 
     #[test]

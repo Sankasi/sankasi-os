@@ -818,19 +818,41 @@ mod tests {
         let mut renderer = Renderer::new(1920, 1080);
         let login = LoginState::new();
         let ui = GreeterUi::new(&login);
+        // BL10012: the backdrop check is pinned to an injected wallpaper, not to
+        // whatever the host happens to have in /usr/share/sankasi/wallpapers:
+        // the old threshold sat one unit under the correctly-blurred ribbon
+        // wallpaper's corner and only ever passed on the smeared (buggy-stride)
+        // blur. A deterministic injected backdrop keeps the structural claim —
+        // the wallpaper is drawn, not the dark matte fallback (~[16,40,49]).
+        {
+            let (iw, ih) = (1920u32, 1080u32);
+            let wp: Vec<u32> = (0..ih)
+                .flat_map(|y| {
+                    (0..iw).map(move |x| {
+                        let r = 200u32 + (x * 55 / iw);
+                        let g = 60u32 + (y * 60 / ih);
+                        let b = 235u32 - ((x + y) * 100 / (iw + ih));
+                        (r << 16) | (g << 8) | b
+                    })
+                })
+                .collect();
+            ui.set_wallpaper("__bl10012_mockup__", iw, ih, Some(wp));
+        }
         ui.draw(&mut renderer, &theme, &mut fd, &mut fh, &mut fb, &mut fc, &login);
         let px = renderer.pixels();
         let (w, h) = renderer.size();
 
-        // 1. Background must be darkened bg token (not pure black, not bright).
+        // 1. The backdrop is the drawn wallpaper, not the dark matte fallback.
         let corner = px[0];
         let cr = ((corner >> 16) & 0xFF) as u8;
         let cg = ((corner >> 8) & 0xFF) as u8;
         let cb = (corner & 0xFF) as u8;
         assert!(
-            // BL5600: the backdrop is a vivid gradient, not a dark matte one: colourful and not black
-            cr.max(cg).max(cb) > 120 && cr.max(cg).max(cb) as i32 - cr.min(cg).min(cb) as i32 > 40,
-            "greeter background must be vivid (got {},{},{} )",
+            // The matte fallback's corner is ~[16,40,49]; the injected backdrop is
+            // bright and colourful in every channel mix, so any surviving bright
+            // pixel proves the wallpaper path drew it.
+            cr.max(cg).max(cb) > 90 && cr.max(cg).max(cb) as i32 - cr.min(cg).min(cb) as i32 > 40,
+            "greeter background must be the drawn wallpaper, not the matte fallback (got {},{},{} )",
             cr, cg, cb
         );
 
@@ -1034,6 +1056,8 @@ mod bl1117_tests;
 #[cfg(test)]
 #[path = "bl5142_tests.rs"]
 mod bl5142_tests;
+#[cfg(test)]
+mod bl10012_tests;
 #[cfg(test)]
 mod bl9244_tests;
 

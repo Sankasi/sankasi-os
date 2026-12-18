@@ -107,7 +107,6 @@ fn the_scroll_affordance_appears_while_the_home_moves_and_tracks_the_offset() {
     let mut s = fixture(12);
     s.catalog_status.fetched_at = Some(std::time::SystemTime::now());
     let (w, h) = (WIN_W, 560u32); // a short window: the page overflows it
-    let cue = crate::browse_model::v3_scroll_cue_rect(w, h);
     let paint = |s: &crate::state::StoreState| {
         let mut font = FontCache::new(13.0);
         let mut buf = Renderer::new(w, h);
@@ -115,6 +114,10 @@ fn the_scroll_affordance_appears_while_the_home_moves_and_tracks_the_offset() {
         crate::ui_browse::draw(std::time::Instant::now(), &mut buf, &theme, &mut font, 0, 0, w, h - FOOTER_H as u32, s);
         buf
     };
+    assert!(s.v3_more_below(w, h), "the page overflows the short window");
+    let frame = paint(&s);
+    // BL10056: the cue where the drawer put it
+    let cue = crate::v3_discover::last_scroll_cue().expect("the affordance is drawn while there is more below");
     let inked = |buf: &Renderer| {
         let page = u32_to_rgb(buf.pixels()[((cue.1 - 20) as usize) * w as usize + cue.0 as usize]);
         (cue.1 + 4..cue.1 + cue.3 - 4)
@@ -122,8 +125,7 @@ fn the_scroll_affordance_appears_while_the_home_moves_and_tracks_the_offset() {
             .filter(|&(x, y)| u32_to_rgb(buf.pixels()[y as usize * w as usize + x as usize]) != page)
             .count()
     };
-    assert!(s.v3_more_below(w, h), "the page overflows the short window");
-    assert!(inked(&paint(&s)) > 100, "the affordance is drawn while there is more below");
+    assert!(inked(&frame) > 100, "the affordance is drawn while there is more below");
     // scrolled to the end: nothing more below, no affordance
     s.scroll_v3_discover(100_000, w, h);
     assert!(!s.v3_more_below(w, h), "scrolled to the end");

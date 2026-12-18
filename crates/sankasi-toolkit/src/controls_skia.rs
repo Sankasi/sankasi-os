@@ -68,7 +68,7 @@ pub fn draw_switch(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, t
 /// BL9882: the slider (track `w` wide at `(x, y)`, `spec::slider_track` high; thumb `spec::slider_thumb`), `value` 0..1. Returns the thumb centre x.
 pub fn draw_slider(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, w: f32, value: f32) -> f32 {
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    let track = mix(crate::controls::raised(theme), theme.fg, 0.16);
+    let track = if theme.dark { [255, 255, 255] } else { [0, 0, 0] };
     let (th, thumb) = (spec::slider_track(), spec::slider_thumb());
     let v = value.clamp(0.0, 1.0);
     fill_round_rect(pm, scale, x, y, w, th, spec::radius("slider"), track, 1.0);
@@ -79,6 +79,14 @@ pub fn draw_slider(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, w
     fill_circle(pm, scale, cx, y + th / 2.0, thumb / 2.0 + 1.0, mix(track, [0, 0, 0], 0.35), 1.0);
     fill_circle(pm, scale, cx, y + th / 2.0, thumb / 2.0, [255, 255, 255], 1.0);
     cx
+}
+
+/// BL10026 Control Centre/top-bar slider: 28 pt capsule, white fill, no knob.
+pub fn draw_slider_capsule(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, w: f32, value: f32) {
+    let v = value.clamp(0.0, 1.0);
+    let track = if theme.dark { [255, 255, 255] } else { [0, 0, 0] };
+    fill_round_rect(pm, scale, x, y, w, 28.0, 14.0, track, if theme.dark { 0.18 } else { 0.12 });
+    fill_round_rect(pm, scale, x, y, (w * v).max(1.0), 28.0, 14.0, [255, 255, 255], 1.0);
 }
 
 /// Paint one idle disabled control over the real backdrop, preserving alpha on

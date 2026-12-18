@@ -599,21 +599,9 @@ pub fn slider_track(group: &Row2) -> (f32, f32, f32) {
 /// without the profile suffixes the audio stack appends ("Built-in Audio Analog Stereo" -> "Built-in Audio"), so
 /// the module's line fits without an ellipsis.
 pub fn device_line(name: &str) -> String {
-    let mut out = name.trim().to_string();
-    for suffix in [
-        " Analog Stereo",
-        " Digital Stereo",
-        " HiFi Audio",
-        " Pro Audio",
-        " High Definition Audio Controller",
-        " Audio Controller",
-        " Controller",
-    ] {
-        if out.ends_with(suffix) {
-            out.truncate(out.len() - suffix.len());
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    // Keep the profile suffix: it is part of the device identity (and the
+    // whole-word fitter in the painter will shorten only when necessary).
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Media buttons inside the strip: previous, play/pause, next.

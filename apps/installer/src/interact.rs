@@ -14,6 +14,22 @@ pub enum Hit {
     Next,
     Back,
     NetworkRefresh(bool),
+    /// BL10045: a row of the partition list, and what the buttons under it and the sheet do.
+    PartSlot(usize),
+    PartAdd,
+    PartRemove,
+    PartEdit,
+    PartPopup(u8),
+    PartUse(u8),
+    PartFormatAs(&'static str),
+    PartErase,
+    PartSlider { left: i32, width: i32 },
+    /// BL10045: the size slider of "Install alongside" (the other system at the left).
+    SpaceSlider { left: i32, width: i32 },
+    SheetCancel,
+    SheetOk,
+    /// BL10045: 0 Light, 1 Dark, 2 Auto.
+    Look(u8),
     NetworkSelect(usize),
     NetworkConnect,
     /// BL4472: toggle the Wi-Fi password field between masked and plain text.
@@ -33,6 +49,12 @@ pub enum Hit {
     SelectAvatar(u8),
     /// BL4317: the round picture above the name opens (or closes) the popover grid of the sixteen pictures.
     AvatarToggle,
+    /// BL10045: the picture sheet: its tabs, a tile, the photo button, the slider, and the preview that is dragged.
+    AvatarTab(u8),
+    AvatarPick(u8),
+    AvatarCamera,
+    AvatarZoom,
+    AvatarMove,
     /// BL2546: the privacy step's switch.
     Telemetry,
     /// BL2547: the failure modal's buttons.
@@ -115,22 +137,45 @@ pub enum Outcome {
 }
 
 thread_local! {
+    /// BL10045: the drawn face of a control, where its hit rectangle is larger (a finger's 44 pt): the focus ring goes around the face.
+    static FACES: RefCell<Vec<(Rect, Hit)>> = const { RefCell::new(Vec::new()) };
     static HITS: RefCell<Vec<(Rect, Hit)>> = const { RefCell::new(Vec::new()) };
     static LABELS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// BL2547: a modal dialog takes over the clicks: forget every hit rectangle drawn so far (the labels stay).
 pub fn clear_hit_rects() {
+    FACES.with(|f| f.borrow_mut().clear());
     HITS.with(|h| h.borrow_mut().clear());
 }
 
 pub fn clear_hits() {
+    FACES.with(|f| f.borrow_mut().clear());
     HITS.with(|h| h.borrow_mut().clear());
     LABELS.with(|labels| labels.borrow_mut().clear());
 }
 
 /// Read-only evidence of labels actually passed to the wizard painter. No account secrets.
 pub fn record_label(label: &str) { LABELS.with(|labels| labels.borrow_mut().push(label.to_string())); }
+
+/// BL10045: what the last frame said, and where it answers.
+pub fn labels() -> Vec<String> {
+    LABELS.with(|l| l.borrow().clone())
+}
+
+pub fn all_hits() -> Vec<(Rect, Hit)> {
+    HITS.with(|h| h.borrow().clone())
+}
+
+pub fn add_face(rect: Rect, hit: Hit) {
+    FACES.with(|f| f.borrow_mut().push((rect, hit)));
+}
+
+/// Where the control that does `hit` is drawn.
+pub fn face_of(hit: &Hit) -> Option<Rect> {
+    let find = |v: &Vec<(Rect, Hit)>| v.iter().find(|(_, h)| h == hit).map(|(r, _)| *r);
+    FACES.with(|f| find(&f.borrow())).or_else(|| HITS.with(|h| find(&h.borrow())))
+}
 
 pub fn add_hit(rect: Rect, hit: Hit) {
     HITS.with(|h| h.borrow_mut().push((rect, hit)));
@@ -365,7 +410,7 @@ impl InstallerState {
     }
 
     /// The username follows the full name (first word, lower case, letters and digits) until it is edited by hand.
-    fn follow_full_name(&mut self) {
+    pub(crate) fn follow_full_name(&mut self) {
         if self.username_touched {
             return;
         }
@@ -775,6 +820,12 @@ impl InstallerState {
         Outcome::Changed
     }
 
+    /// BL10045: change the partition plan.
+    fn with_plan(&mut self, f: impl FnOnce(&mut crate::partplan::Plan) -> bool) -> Outcome {
+        self.error_message = None;
+        if self.plan.as_mut().is_some_and(f) { Outcome::Changed } else { Outcome::None }
+    }
+
     pub fn toggle_autologin(&mut self) -> Outcome {
         self.user.autologin = !self.user.autologin;
         Outcome::Changed
@@ -838,6 +889,41 @@ impl InstallerState {
             Hit::SaveLog => { self.save_log_to_default(); Outcome::Changed }
             Hit::Next => self.try_advance(),
             Hit::Back => self.try_back(),
+            Hit::PartSlot(i) => self.with_plan(|p| { p.selected = i; true }),
+            Hit::PartAdd => { self.focus = 0; self.with_plan(|p| p.open_add()) }
+            Hit::PartRemove => self.with_plan(|p| p.remove()),
+            Hit::PartEdit => { self.focus = 0; self.with_plan(|p| p.open_edit()) }
+            Hit::PartPopup(n) => self.with_plan(|p| {
+                let Some(s) = p.sheet.as_mut() else { return false };
+                s.popup = if s.popup == Some(n) { None } else { Some(n) };
+                true
+            }),
+            Hit::PartUse(n) => self.with_plan(|p| { p.sheet_use(crate::partplan::Use::ALL[n as usize % crate::partplan::Use::ALL.len()]); true }),
+            Hit::PartFormatAs(fs) => self.with_plan(|p| { p.sheet_fs(fs); true }),
+            Hit::PartErase => self.with_plan(|p| {
+                let Some(s) = p.sheet.as_mut() else { return false };
+                s.erase = !s.erase;
+                true
+            }),
+            Hit::PartSlider { .. } | Hit::SpaceSlider { .. } => Outcome::None, // pointer coordinates are resolved by PointerInput
+            Hit::SheetCancel => {
+                self.wifi_sheet = false;
+                self.network.password.clear();
+                if let Some(p) = self.plan.as_mut() { p.sheet = None; }
+                self.focus = 0;
+                Outcome::Changed
+            }
+            Hit::SheetOk => {
+                if self.wifi_sheet {
+                    self.wifi_sheet = false;
+                    return self.apply_hit(Hit::NetworkConnect);
+                }
+                self.with_plan(|p| p.accept())
+            }
+            Hit::Look(n) => {
+                self.look = crate::setup::Look::ALL[n as usize % 3];
+                Outcome::Changed
+            }
             Hit::NetworkRefresh(enable) => {self.network.refresh(enable); Outcome::Changed}
             Hit::NetworkSelect(index) => {self.network.select(index); self.focus=0; Outcome::Changed}
             Hit::NetworkConnect => {
@@ -936,6 +1022,8 @@ impl InstallerState {
                 self.account_reveal = !self.account_reveal;
                 Outcome::Changed
             }
+            // the picture sheet answers in setup/flow.rs
+            Hit::AvatarTab(_) | Hit::AvatarPick(_) | Hit::AvatarCamera | Hit::AvatarZoom | Hit::AvatarMove => Outcome::None,
             Hit::AvatarToggle => {
                 self.avatar_popover = !self.avatar_popover;
                 Outcome::Changed

@@ -1,9 +1,10 @@
 //! Title bar polish and snap preview rendered tests.
 //!
-//! - Verifies traffic-light buttons use coral (#E8645A), amber (#E8B44A) and teal (#5ABAA8)
+//! - Verifies traffic-light buttons use the macOS identity colours (#FF5F57, #FEBC2E, #28C840)
 //!   as specified in docs/design/look-and-feel.md §3.1.
-//! - Verifies snap preview overlays render translucent target rects while a window
-//!   has an active SnapPreview (left, right, and all four quarters).
+//! - Verifies the snap destination renders while a window has an active SnapPreview
+//!   (left, right, and all four quarters): the solid accent seat — body below the
+//!   windows, closed frame and label badge above them (owner rule, 15 Dec: no glass).
 //! - All tests render into pixel buffers and write PNGs to /tmp/sankasi-shot/ for
 //!   visual inspection against design/mockups.
 
@@ -36,7 +37,7 @@ fn setup_headless() -> CompositorState {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn titlebar_traffic_lights_use_coral_amber_teal_tokens() {
+fn titlebar_traffic_lights_use_macos_identity_tokens() {
     // Read tokens directly from design/tokens.json to verify the source of truth,
     // bypassing the SsdLook OnceLock cache which may hold stale values from other tests.
     let tokens_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../design/tokens.json");
@@ -44,14 +45,16 @@ fn titlebar_traffic_lights_use_coral_amber_teal_tokens() {
         &std::fs::read_to_string(tokens_path).expect("tokens.json must exist"),
     ).expect("tokens.json must be valid JSON");
 
-    // docs/design/look-and-feel.md §3.1 (the owner's window-control colours, 14 Nov): close coral #E8645A, minimise
-    // amber #E8B44A, maximise teal #5ABAA8, the same in every theme (all 64 theme entries carry them). The old Design
-    // palette (#FF7479 / #E7B55E / #55C698) this test still named is gone from the tokens and the doc.
+    // docs/design/look-and-feel.md §3.1: the maintainers chose the macOS identity colours in BL9984 (16 Dec) —
+    // close #FF5F57, minimise #FEBC2E, maximise #28C840, the same in every theme (all 64 theme entries carry
+    // them). They replaced the 14 Nov coral #E8645A / amber #E8B44A / teal #5ABAA8 set (and before that the
+    // Design palette #FF7479 / #E7B55E / #55C698); BL5292 loop #99 brought the doc, the tokens and the paint
+    // into one agreement.
     for theme in ["obsidian-black", "sankasi-silver"] {
         let chrome = &tokens["theme"][theme]["chrome"];
-        assert_eq!(chrome["ctl_close"].as_str().unwrap(), "#E8645A", "{theme}: close must be coral #E8645A");
-        assert_eq!(chrome["ctl_minimize"].as_str().unwrap(), "#E8B44A", "{theme}: minimize must be amber #E8B44A");
-        assert_eq!(chrome["ctl_maximize"].as_str().unwrap(), "#5ABAA8", "{theme}: maximize must be teal #5ABAA8");
+        assert_eq!(chrome["ctl_close"].as_str().unwrap(), "#FF5F57", "{theme}: close must be #FF5F57");
+        assert_eq!(chrome["ctl_minimize"].as_str().unwrap(), "#FEBC2E", "{theme}: minimize must be #FEBC2E");
+        assert_eq!(chrome["ctl_maximize"].as_str().unwrap(), "#28C840", "{theme}: maximize must be #28C840");
     }
 }
 
@@ -139,13 +142,14 @@ fn wn1_title_bar_pixels_do_not_depend_on_the_title() {
     }
 }
 
-/// WN1/BL1357: the round buttons are 12 px circles 28 px apart centre to centre: a 16 px gap, in the
-/// order close, minimise, maximise from the left, 28 px bar.
+/// WN1/BL1357, BL9984: the round buttons are 12 px circles 20 px apart centre to centre: an 8 px gap,
+/// in the order close, minimise, maximise from the left, 28 px bar (the macOS metrics look-and-feel §3.1
+/// now documents; BL5292 loop #99 re-pinned the doc and the tests to it).
 #[test]
 fn wn1_buttons_are_round_with_pointer_minimum_spacing_in_macos_order() {
     use sankasi_compositor::ssd;
     let gap = ssd::MACOS_BTN_STEP - ssd::MACOS_BTN_DIAMETER;
-    assert_eq!(gap, 16, "28 px pointer pitch keeps 16 px between the 12 px discs");
+    assert_eq!(gap, 8, "20 px pointer pitch keeps 8 px between the 12 px discs");
     assert_eq!(ssd::MACOS_BTN_DIAMETER, 12);
     assert_eq!(ssd::TITLEBAR_HEIGHT, 28);
     let mut state = setup_headless();
@@ -213,10 +217,15 @@ fn snap_preview_left_renders_translucent_overlay() {
         Rect { x: 200, y: 200, width: 800, height: 600 },
         "com.test.app".to_string(),
     );
-    // Set snap preview to Left
-    state.windows.get_mut(&id).unwrap().snap_preview = Some(SnapPreview::Left);
+    // The destination only lights for a window whose pointer is in a zone (each_snap_zone), as in a real drag
+    state.windows.get_mut(&id).unwrap().drag_pointer_origin = Some((600, 500));
+    // Baseline: the same frame with no destination lit
+    let baseline = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
 
-    let pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    // Set snap preview to Left and compose the shipped whole frame (the body below the windows, the frame and
+    // badge above them — the solid accent seat, never a frost tint, per the design review 15 Dec rule)
+    state.windows.get_mut(&id).unwrap().snap_preview = Some(SnapPreview::Left);
+    let pixels = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
     let w = state.output.logical_size().0;
     let h = state.output.logical_size().1;
 
@@ -228,22 +237,20 @@ fn snap_preview_left_renders_translucent_overlay() {
         .expect("pixel buffer must form valid image");
     img.save(&shot_path).expect("PNG save must succeed");
 
-    // The left half preview rect: x=0, y=32 (top bar), w=960, h=1048
-    // Check that pixels in the preview region are brighter than pure background
-    let top = 32u32;
-    let mut preview_pixels = 0u64;
-    for y in top..h {
+    // The left half is the destination (snap_zone_rect): its pixels must carry the seat's paint, so they
+    // differ from the same frame with no destination lit far more than an edge or two of antialiasing
+    let mut changed = 0u64;
+    for y in 0..h {
         for x in 0..w / 2 {
             let idx = (y * w + x) as usize * 4;
-            // Preview fill is white at ~15% alpha blended over wallpaper/background
-            // so these pixels should be noticeably brighter than background
-            if pixels[idx] > 20 || pixels[idx + 1] > 20 || pixels[idx + 2] > 20 {
-                preview_pixels += 1;
+            let d = (0..3).any(|c| (pixels[idx + c] as i32 - baseline[idx + c] as i32).abs() > 5);
+            if d {
+                changed += 1;
             }
         }
     }
-    assert!(preview_pixels > 1000,
-        "left snap preview must render visible overlay, got {} bright pixels", preview_pixels);
+    assert!(changed > 1000,
+        "left snap destination must paint the left half, got {} changed pixels", changed);
 }
 
 #[test]
@@ -255,9 +262,13 @@ fn snap_preview_quarter_top_right_renders_overlay() {
         Rect { x: 200, y: 200, width: 800, height: 600 },
         "com.test.app".to_string(),
     );
-    state.windows.get_mut(&id).unwrap().snap_preview = Some(SnapPreview::TopRight);
+    // The destination only lights for a window whose pointer is in the zone (each_snap_zone), as in a real drag
+    state.windows.get_mut(&id).unwrap().drag_pointer_origin = Some((1400, 300));
+    // Baseline: the same frame with no destination lit
+    let baseline = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
 
-    let pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    state.windows.get_mut(&id).unwrap().snap_preview = Some(SnapPreview::TopRight);
+    let pixels = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
     let w = state.output.logical_size().0;
     let h = state.output.logical_size().1;
 
@@ -269,20 +280,20 @@ fn snap_preview_quarter_top_right_renders_overlay() {
         .expect("pixel buffer must form valid image");
     img.save(&shot_path).expect("PNG save must succeed");
 
-    // Top-right quarter: x=960..1920, y=32..556
-    let top = 32u32;
-    let half_h = (h - top) / 2;
-    let mut preview_pixels = 0u64;
-    for y in top..top + half_h {
+    // The top-right quarter (snap_zone_rect): x=960..1920, y=0..540 — its pixels must carry the seat's paint
+    let half_h = h / 2;
+    let mut changed = 0u64;
+    for y in 0..half_h {
         for x in w / 2..w {
             let idx = (y * w + x) as usize * 4;
-            if pixels[idx] > 20 || pixels[idx + 1] > 20 || pixels[idx + 2] > 20 {
-                preview_pixels += 1;
+            let d = (0..3).any(|c| (pixels[idx + c] as i32 - baseline[idx + c] as i32).abs() > 5);
+            if d {
+                changed += 1;
             }
         }
     }
-    assert!(preview_pixels > 500,
-        "top-right quarter snap preview must render visible overlay, got {} bright pixels", preview_pixels);
+    assert!(changed > 500,
+        "top-right quarter destination must paint its quarter, got {} changed pixels", changed);
 }
 
 #[test]
@@ -294,14 +305,16 @@ fn snap_preview_changes_rendered_frame() {
         Rect { x: 200, y: 200, width: 800, height: 600 },
         "com.test.app".to_string(),
     );
+    // The destination only lights for a window whose pointer is in a zone (each_snap_zone), as in a real drag
+    state.windows.get_mut(&id).unwrap().drag_pointer_origin = Some((600, 500));
     // Render without snap preview
     assert!(state.windows[&id].snap_preview.is_none());
-    let pixels_no_preview = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    let pixels_no_preview = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
 
-    // Set a preview and render again — the frames should differ because
-    // compose_frame draws translucent overlay rects for active snap previews.
+    // Set a preview and render again — the shipped whole frame differs because it paints the solid
+    // destination seat (body below the windows, frame and badge above them).
     state.windows.get_mut(&id).unwrap().snap_preview = Some(SnapPreview::Left);
-    let pixels_with_preview = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    let pixels_with_preview = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
 
     assert_ne!(pixels_no_preview, pixels_with_preview,
         "frame with snap preview must differ from frame without");
@@ -371,25 +384,25 @@ fn drag_to_left_edge_sets_half_snap_preview() {
 /// (inline Python with f-string parentheses) fixed by moving to standalone .py files;
 /// this test proves the compositor renders correctly regardless of the script's state.
 #[test]
-fn bl194_titlebar_is_28px_with_coral_amber_teal_buttons_and_no_app_name() {
+fn bl194_titlebar_is_28px_with_macos_identity_buttons_and_no_app_name() {
     use sankasi_compositor::ssd::TITLEBAR_HEIGHT;
 
     // 1. Title bar height is exactly 28 px per look-and-feel §3.1.
     assert_eq!(TITLEBAR_HEIGHT, 28, "BL194: title bar must be exactly 28 px");
 
-    // 2. Button colours match the design tokens (coral #E8645A, amber #E8B44A, teal #5ABAA8).
+    // 2. Button colours match the design tokens (macOS set: #FF5F57, #FEBC2E, #28C840).
     let tokens_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../design/tokens.json");
     let tokens: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(tokens_path).expect("tokens.json must exist"),
     ).expect("tokens.json must be valid JSON");
     for theme in ["obsidian-black", "sankasi-silver"] {
         let chrome = &tokens["theme"][theme]["chrome"];
-        assert_eq!(chrome["ctl_close"].as_str().unwrap(), "#E8645A",
-            "BL194: {theme} close must be coral #E8645A");
-        assert_eq!(chrome["ctl_minimize"].as_str().unwrap(), "#E8B44A",
-            "BL194: {theme} minimize must be amber #E8B44A");
-        assert_eq!(chrome["ctl_maximize"].as_str().unwrap(), "#5ABAA8",
-            "BL194: {theme} maximize must be teal #5ABAA8");
+        assert_eq!(chrome["ctl_close"].as_str().unwrap(), "#FF5F57",
+            "BL194: {theme} close must be #FF5F57");
+        assert_eq!(chrome["ctl_minimize"].as_str().unwrap(), "#FEBC2E",
+            "BL194: {theme} minimize must be #FEBC2E");
+        assert_eq!(chrome["ctl_maximize"].as_str().unwrap(), "#28C840",
+            "BL194: {theme} maximize must be #28C840");
     }
 
     // 3. No app name: two windows with different titles produce identical title-bar pixels.
@@ -415,21 +428,20 @@ fn bl194_titlebar_is_28px_with_coral_amber_teal_buttons_and_no_app_name() {
 // BL5321: snap preview silhouette is opaque and unmistakable
 // ---------------------------------------------------------------------------
 
-/// BL5321 (updated for BL5541): the snap destination silhouette uses a frosted
-/// glass tint (0.20 α) with dashed interior pattern and 2 px accent rim per
-/// BL5541 spec. Verifies that pixels inside the snap zone are visibly distinct
-/// from pure background — the frost tint shifts luminance away from the raw
-/// background window content, proving the overlay is rendered.
+/// BL5321 (re-pinned to the shipped design, bbdf084957 and 7afb0eb344): the
+/// destination is a solid accent seat — a flat body below the windows and a
+/// closed frame with the label badge above them — never a frost tint over the
+/// background (owner rule, 15 Dec: no glass on window bodies). Composed through
+/// `compose_physical_except`, the shipped whole-frame path (the same paint the
+/// GPU layered frame carries): pixels inside the zone must be visibly distinct
+/// from the same frame with no destination lit.
 #[test]
 fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
     let mut state = setup_headless();
-    // Add a background window whose SSD would bleed through a translucent overlay
-    let bg_id = WindowId(100);
-    windows::add_window(
-        &mut state, bg_id, "Background".to_string(),
-        Rect { x: 0, y: 32, width: 960, height: 1048 },
-        "com.test.bg".to_string(),
-    );
+    // No background window here: the solid body sits BELOW the windows by design (the dragged window lands on
+    // its own destination), so a window covering the zone would hide the body and say nothing about the
+    // destination; the frame and badge over windows are proven by bl5433's composed-frame tests and the GPU
+    // frame test. This test proves the silhouette over the raw background the frame shows when nothing covers it.
     // Add the dragged window with Left snap preview
     let drag_id = WindowId(101);
     windows::add_window(
@@ -441,17 +453,18 @@ fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
     // Simulate active drag so BL5106 skips drawing the dragged window
     state.windows.get_mut(&drag_id).unwrap().drag_pointer_origin = Some((400, 300));
 
-    // Render WITHOUT snap preview to get baseline background pixels
+    // Render WITHOUT snap preview to get the baseline background pixels
     state.windows.get_mut(&drag_id).unwrap().snap_preview = None;
-    let bg_pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    let bg_pixels = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
 
-    // Re-enable snap preview and render WITH overlay
+    // Re-enable snap preview and render WITH the destination
     state.windows.get_mut(&drag_id).unwrap().snap_preview = Some(SnapPreview::Left);
-    let pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    let pixels = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
     let w = state.output.logical_size().0;
 
-    // Sample pixels well inside the left-half snap zone (inset from edges)
-    // The zone is x=8..952, y=40..1072 at 1x scale (8px gap from rect per BL5541)
+    // Sample pixels well inside the left-half destination: the zone is the whole
+    // left half at 1x (snap_zone_rect), so every point sits on the solid body,
+    // the frame or the badge — never on raw background.
     let sample_points: [(u32, u32); 10] = [
         (100, 100), (200, 200), (300, 300), (400, 400), (500, 500),
         (100, 800), (300, 600), (700, 200), (800, 900), (450, 700),
@@ -461,17 +474,17 @@ fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
         let idx = (*sy * w + *sx) as usize * 4;
         let px = [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
         let bg_px = [bg_pixels[idx], bg_pixels[idx + 1], bg_pixels[idx + 2]];
-        // The frost overlay must shift pixel values away from raw background.
-        // At least one channel must differ by >5 units, proving the tint is applied.
+        // The solid seat must shift pixel values away from the raw background.
+        // At least one channel must differ by >5 units, proving the paint ran.
         let differs = px.iter().zip(bg_px.iter())
             .any(|(a, b)| (*a as i32 - *b as i32).abs() > 5);
         if differs { distinct_count += 1; }
     }
-    // At least 6 of 10 sample points must show visible frost tint difference
-    // from raw background, proving the snap zone overlay is rendered.
+    // At least 6 of 10 sample points must show the solid destination's paint
+    // instead of the raw background, proving the frame carries it.
     assert!(distinct_count >= 6,
-        "BL5321: snap zone overlay must be visually distinct from background \
-         ({} of 10 points differed, need ≥6). Frost tint not applied.",
+        "BL5321: the snap destination must be visually distinct from the background \
+         ({} of 10 points differed, need ≥6). The solid seat is not painted.",
         distinct_count);
 }
 

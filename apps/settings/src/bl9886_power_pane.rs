@@ -190,7 +190,13 @@ fn the_desktop_pane_keeps_every_control_separate() {
         !acts.contains(&Act::ToggleBatteryPercentage),
         "a desktop shows no percentage switch"
     );
-    assert!(acts.contains(&Act::BatteryLowPowerCycle) && acts.contains(&Act::BatteryOptions));
+    // BL5302 loop #95 (review 2026-12-16-2145): "Low Power Mode and profiles overlap conceptually" — a machine
+    // with no battery has no Low Power Mode card; the Power profiles radios (below the Battery page) are its one control.
+    assert!(
+        !acts.contains(&Act::BatteryLowPowerCycle),
+        "a desktop shows no Low Power Mode card"
+    );
+    assert!(acts.contains(&Act::BatteryOptions));
     let legacy = [Act::DimCycle, Act::SuspendCycle, Act::LidAcOpen];
     legacy_isolated(&hits::all(), &legacy);
 }

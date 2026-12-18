@@ -210,18 +210,14 @@ fn draw_level_at(px: &mut [u8], w: u32, h: u32, s: u32, state: &CompositorState,
     }
     draw_body(px, w, h, s as f32, state, (r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32), rad, alpha);
     draw_glyph(px, w, h, s, r.0 + PAD * s, r.1 + (PILL_H - ICON) * s / 2, glyph, fg, alpha);
-    let filled = fraction.clamp(0.0, 1.0) * SEGMENTS as f32;
-    for i in 0..SEGMENTS {
-        let (x, y, sw, sh) = segment_rect(r.0, r.1, i, s);
-        let (x, y, sw, sh, seg_rad) = (x as f32, y as f32, sw as f32, sh as f32, 2.0 * s as f32);
-        let on = (sw * (filled - i as f32).clamp(0.0, 1.0)).round();
-        if on < sw {
-            fill_rr(px, w, h, (x, y, sw, sh), seg_rad, fg, alpha * 0.22);
-        }
-        if on >= 1.0 {
-            fill_rr(px, w, h, (x, y, on, sh), seg_rad, fg, alpha);
-        }
-    }
+    // BL10032: macOS Tahoe uses one continuous volume bar, not segmented
+    // blocks (and therefore never shows a half-block at the end).
+    let x = (r.0 + (PAD + ICON + GAP) * s) as f32;
+    let y = (r.1 + (PILL_H - SEG_H) * s / 2) as f32;
+    let sw = (SEGMENTS * SEG_W + (SEGMENTS - 1) * SEG_GAP) as f32 * s as f32;
+    let sh = SEG_H as f32 * s as f32;
+    fill_rr(px, w, h, (x, y, sw, sh), 2.0 * s as f32, fg, alpha * 0.22);
+    fill_rr(px, w, h, (x, y, sw * fraction.clamp(0.0, 1.0), sh), 2.0 * s as f32, fg, alpha);
 }
 
 /// A text pill (workspace switch): the same shell, centred text.

@@ -115,6 +115,12 @@ pub fn draw(
         state.link_hits.borrow_mut().clear();
 
         // §8.3.1 Screenshot gallery (unchanged carousel mechanics from store-page-camera-mute-glyphs.md)
+        // BL10069: the storage preflight comes first, before anything is downloaded
+        let mut storage_hit = None;
+        if let Some(pf) = state.storage_preflight() {
+            by = draw_preflight(buf, theme, font, state, &pf, mx, mw, by) + 24;
+            storage_hit = state.page_hits.borrow().iter().rev().find(|(_, m)| m == "__storage__").cloned();
+        }
         by = crate::ui_gallery::draw_carousel(buf, theme, font, state, app, mx, mw, by, now);
         by += 24;
 
@@ -287,6 +293,8 @@ pub fn draw(
         // and the edition comparison (BL4886) can push into it before line 416
         // replaces state.page_hits with the filtered local vector.
         let mut hits: Vec<((i32, i32, i32, i32), String)> = vec![];
+        // BL10069: the preflight's Open Storage Settings, drawn above
+        hits.extend(storage_hit);
 
         // §8.3.6 Source picker — radio-style list of available sources with version and permissions
         let source_card_y = by;
@@ -616,6 +624,50 @@ fn ellipsize(font: &mut FontCache, text: &str, max_w: i32) -> String {
         n -= 1;
     }
     format!("{}\u{2026}", chars[..n].iter().collect::<String>())
+}
+
+/// BL10069: the preflight group's padding, the gap between its rows, and its fill (opaque: #F5F5F7 light, #282828 dark).
+pub const PREFLIGHT_PAD: i32 = 16;
+pub const PREFLIGHT_GAP: i32 = 8;
+pub fn preflight_fill(theme: &Theme) -> [u8; 3] {
+    if theme.dark { [0x28, 0x28, 0x28] } else { [0xF5, 0xF5, 0xF7] }
+}
+
+/// BL10069: Download size, Installed size and Available in three rows (13 px, 8 px apart) in an opaque group; when the app does not fit,
+/// how much more is needed and Open Storage Settings. Returns the y under the group.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_preflight(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &crate::state::StoreState, pf: &crate::state::Preflight, x: i32, w: i32, y: i32) -> i32 {
+    let (muted, _) = crate::design::tones(theme);
+    let fg = theme.fg;
+    let danger = theme.token("danger").unwrap_or(if theme.dark { [255, 105, 97] } else { [200, 40, 40] });
+    let lh = font.line_height().ceil() as i32;
+    let row = lh + PREFLIGHT_GAP;
+    let size = |b: Option<u64>| b.map(crate::apt_info::format_size).unwrap_or_else(|| "Unknown".into());
+    let rows = [("Download size", size(pf.download)), ("Installed size", size(pf.installed)), ("Available", size(pf.available))];
+    let extra = if pf.short { PREFLIGHT_GAP + 32 } else { 0 };
+    let h = 2 * PREFLIGHT_PAD + 3 * lh + 2 * PREFLIGHT_GAP + extra;
+    crate::design::blend_rounded(buf, x, y, w, h, 10.0, preflight_fill(theme), 1.0);
+    let mut ry = y + PREFLIGHT_PAD;
+    for (i, (k, v)) in rows.iter().enumerate() {
+        dt(buf, font, x + PREFLIGHT_PAD, ry, k, muted);
+        let ink = if i == 2 && pf.short { danger } else { fg };
+        let vw = font.measure(v).ceil() as i32;
+        dt(buf, font, x + w - PREFLIGHT_PAD - vw, ry, v, ink);
+        ry += row;
+    }
+    if pf.short {
+        let more = (pf.installed.unwrap_or(0) + crate::apt_info::SPACE_MARGIN).saturating_sub(pf.available.unwrap_or(0));
+        let need = format!("{} more is needed", crate::apt_info::format_size(more));
+        let by = y + h - PREFLIGHT_PAD - 32;
+        dt(buf, font, x + PREFLIGHT_PAD, by + (32 - lh) / 2, &format!("Not enough space: {need}"), danger);
+        let label = "Open Storage Settings";
+        let bw = font.measure(label).ceil() as i32 + 28;
+        let bx = x + w - PREFLIGHT_PAD - bw;
+        sankasi_toolkit::controls::draw_glass_button_body(buf, theme, bx, by, bw, 32, false);
+        dt(buf, font, bx + 14, by + (32 - lh) / 2, label, fg);
+        state.page_hits.borrow_mut().push(((bx, by, bw, 32), "__storage__".into()));
+    }
+    y + h
 }
 
 fn dt(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, colour: [u8; 3]) {
@@ -1112,6 +1164,9 @@ mod tests {
         let mut s = page_state();
         let mut app = s.selected_app.clone().unwrap();
         app.homepage = "https://example.org/".into();
+        // sizes unknown: no BL10069 preflight group (bl10069_tests covers it), so the Information card fits the 772 px frame
+        app.installed_size = 0;
+        s.app_page_info = None;
         s.selected_app = Some(app);
         let b = page_frame(&s, &theme, 1200);
         let accent_text = sankasi_toolkit::anim::mix(theme.accent, theme.fg, 0.25);
@@ -1139,6 +1194,9 @@ mod tests {
         let mut s = page_state();
         let mut app = s.selected_app.clone().unwrap();
         app.screenshots.items = vec![crate::store_core::appstream::Screenshot { url: "not a url at all".into(), caption: "A window".into() }];
+        // sizes unknown: no BL10069 preflight group above the gallery (bl10069_tests covers it)
+        app.installed_size = 0;
+        s.app_page_info = None;
         s.selected_app = Some(app);
         let dir = tempfile::tempdir().unwrap();
         let cache = crate::screenshot_cache::ScreenshotCache::with_root(dir.path().join("shots"));

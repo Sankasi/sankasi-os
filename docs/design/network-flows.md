@@ -54,7 +54,7 @@ JavaScript APIs beyond DOM events, no file access, no popups, no downloads.
 | Elevation | e4 (active dialog) | `look-and-feel.md` §8 |
 | Title bar background | `title_bar` token, Aurora Glass `material.chrome`: blur 14 px, tint α 0.72 dark, saturation 1.0 | `depth-text-glass-rev1.md` §2.1; `look-and-feel.md` §1 |
 | Title bar bottom edge | 1 px `divider` (active window) | `look-and-feel.md` §3 |
-| Traffic-light controls | Left side, 12 px diameter each, 16 px gap (centre-to-centre 28 px), 8 px visible left padding | `look-and-feel.md` §3.1 |
+| Traffic-light controls | Left side, 12 px diameter each, 8 px gap (centre-to-centre 20 px), 20 px hit inset | `look-and-feel.md` §3.1 |
 | Title text | "Network Login Required" | `rows.txt` line 1 |
 | Title typography | `headline` (13 px / 20 px, weight 600), `text_primary`, centred in available title area | `look-and-feel.md` §5, §3.2 |
 | Window position | Centred on primary output | `rows.txt` line 1 |

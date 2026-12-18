@@ -62,16 +62,20 @@ fn bl5286_a_status_circle_has_one_delicate_rim() {
 #[test]
 fn bl5286_launcher_dots_and_idle_branding_keep_contrast() {
     for theme in [Theme::dark(), Theme::light()] {
-        // the dots at rest: at least 80 % of the way from the muted token to the primary ink
+        // BL5286 (loop #104): §1.1 writes the launcher's dots as `text_secondary` at rest, becoming `text_primary` on hover —
+        // so the brightest painted pixel is the secondary tone, clearly above the muted token and below the primary one.
+        let rest = theme.token("text_secondary").unwrap_or(theme.mut_);
+        let primary_tone = theme.token("text_primary").unwrap_or(theme.fg);
+        let muted = theme.token("text_muted").unwrap_or(theme.mut_);
+        let lum = |c: Rgb| 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32;
         let mut pm = Pixmap::new(80, 28).unwrap(); // BL9365: BAR_HEIGHT 36 → 28
         pm.fill(tiny_skia::Color::from_rgba8(30, 30, 36, 255));
         draw_launcher_trigger(&mut pm, &theme, 10.0, 2.0, 32.0, 32.0, false, 0.0, 1.0);
         let lit = (0..80u32).flat_map(|x| (0..28u32).map(move |y| (x, y))).map(|(x, y)| luma(px(&pm, x, y))).fold(0.0f32, f32::max); // BL9365: scan height matches new BAR_HEIGHT
-        let want = {
-            let c = mix_rgb(theme.token("mut").unwrap_or(theme.mut_), theme.fg, 0.8);
-            0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
-        };
-        if theme.dark { assert!(lit >= want * 0.8, "dark dots lit to {lit:.0}, want about {want:.0}"); }
+        let want = lum(rest);
+        assert!(lit >= want * 0.85, "dots lit to {lit:.0}, the secondary tone is about {want:.0}");
+        // and on hover they take the primary tone (bl5286_launcher_button_is_the_written_nine_dot_launcher measures that)
+        let _ = (primary_tone, muted);
         // the idle branding is nearer the primary ink than the muted token is
         let primary = theme.token("text_primary").unwrap_or(theme.fg);
         let muted = theme.token("text_muted").unwrap_or(theme.mut_);
@@ -141,31 +145,73 @@ fn bl5286_launcher_tile_wash_provides_consistent_visual_weight() {
 }
 
 #[test]
-fn bl5286_group_capsule_rim_is_sculpted_not_uniform() {
-    // BL5286 loop 2026-12-14-2303: the capsule rim must be a vertical-fade
-    // sculpted rim (light at top, dark gather at bottom), not a uniform ring.
+fn bl5286_group_capsule_rim_is_gone_with_the_capsules() {
+    // BL10007 (owner/topbar-solid-no-islands) retires BL5286's sculpted group-capsule rim:
+    // the bar is one solid surface and the per-group capsules are removed with the island design.
     let src = std::fs::read_to_string("src/draw.rs").unwrap();
-    let section = src.find("BL5286 (loop 2026-12-14-2303, 01-desktop 2/5)")
-        .expect("BL5286 sculpted rim comment must exist in shipped code");
-    let tail = &src[section..section + 2000];
-    assert!(tail.contains("ring_rounded_rect_vfade"),
-        "BL5286: capsule rim must use ring_rounded_rect_vfade (sculpted light), not a uniform ring");
-    assert!(tail.contains("[0, 0, 0]"),
-        "BL5286: a dark lower gather must accompany the white top light");
+    let needle = format!("BL5286 (loop 2026-12-14-2303, 01-desktop {}", "2/5)");
+    assert!(!src.contains(&needle),
+        "BL10007: the sculpted group-capsule rim must be removed with the capsule design");
 }
 
 #[test]
-fn bl5286_loop61_capsule_tint_is_deepened_and_rim_is_curved() {
-    // BL5286 loop 2026-12-15-0051: the pale silver capsule bodies read as
-    // metallic and the rim was broad. The shipped path must deepen the tint
-    // (1.35x, capped at 0.92) and concentrate the white rim in the top curve
-    // (fading to 0 by mid-height) with the dark gather only in the lower part.
+fn bl5286_loop61_deepened_capsule_tint_is_gone_with_the_capsules() {
+    // BL10007 (owner/topbar-solid-no-islands) retires BL5286 loop 61's deepened capsule tint:
+    // the group capsules are removed, so the 1.35x deepening and curved rim go with them.
     let src = std::fs::read_to_string("src/draw.rs").unwrap();
-    let section = src.find("BL5286 loop 2026-12-15-0051")
-        .expect("BL5286 loop61 comment must exist in shipped code");
-    let tail = &src[section..section + 4000];
-    assert!(tail.contains("tint_a * 1.35"), "BL5286: capsule tint must be deepened 1.35x");
-    assert!(tail.contains(".min(0.92)"), "BL5286: the deepened tint must stay capped");
-    assert!(tail.contains("capsule_h * 0.45, 0.0"), "BL5286: white rim must be gone by mid-height (curved, not broad)");
-    assert!(tail.contains("capsule_h * 0.55, 0.0"), "BL5286: dark gather must start below mid-height");
+    let needle = format!("BL5286 loop 2026-12-15-{}", "0051");
+    assert!(!src.contains(&needle),
+        "BL10007: the deepened group-capsule tint must be removed with the capsule design");
+}
+
+// BL5286 (defect/01-desktop, review 2026-12-11-1732, loop #98 still failing): the launcher's running-app dots — the spec's
+// 4 px accent dot with a text_primary halo, inside the tile — read on the Dark and the Light look alike. The avatar and the
+// bar's control density are main's own now (BL9671's unified user capsule, BL9938's initial in the disc); the idle desktop
+// branding's wordmark is tested in the compositor (shell::bl5286_tests).
+
+/// BL5286: the launcher's running-app dot is the spec's 4 px accent dot (look-and-feel §2.2) with a text_primary halo,
+/// opaque, at 1x and 2x in the Dark and the Light look, on the shipped grid path (BL9406's own tests cover the same dot
+/// from the spec side). BL9406's white fill read as a speck of the tile's glass on a 48 px icon.
+#[test]
+fn bl5286_loop98_running_dot_reads_on_both_looks() {
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        for scale in [1.0f32, 2.0] {
+            let (pm, s) = crate::draw::launcher_pixel_tests::render_theme(&theme, scale, 8, &["app1"]);
+            let (tx, ty, tw, _) = crate::launcher_grid::tile_rect(1, 584.0);
+            let cx = tx + (tw - crate::launcher_grid::ICON_PX) / 2.0 + crate::launcher_grid::ICON_PX / 2.0;
+            let cy = ty + crate::launcher_grid::DOT_Y;
+            let at = |x: f32, y: f32| px(&pm, (x * s) as u32, (y * s) as u32);
+            let look = if dark { "dark" } else { "light" };
+            // the 4 px accent core is opaque
+            let core = at(cx, cy);
+            assert!(core[3] > 250, "BL5286: the dot's core is opaque on {look} at {scale}x: {core:?}");
+            let d = |c: [u8; 4], t: [u8; 3]| (0..3).map(|i| c[i].abs_diff(t[i]) as i32).sum::<i32>();
+            assert!(d(core, theme.accent) < 60, "BL5286: the dot's core is the accent on {look} at {scale}x: {core:?} vs {:?}", theme.accent);
+            // the halo ring covers the core's edge: the pixel at the ring's mid-radius is the label's ink
+            let ring = crate::launcher_grid::DOT_R + crate::launcher_grid::DOT_HALO / 2.0;
+            let halo = at(cx + ring, cy);
+            // the label's soft shadow (BL9003) tints the halo a little: it is still nearer the label's ink than the muted token
+            assert!(d(halo, theme.fg) < 120 && d(halo, theme.fg) < d(halo, theme.mut_), "BL5286: the halo is text_primary on {look} at {scale}x: {halo:?} vs {:?}", theme.fg);
+            // and the dot's whole footprint is ink, none of it the bare tile
+            for (dx, dy) in [(3.0, 0.0), (-3.0, 0.0), (0.0, 3.0), (0.0, -3.0)] {
+                let p = at(cx + dx, cy + dy);
+                assert!(p[3] > 250, "BL5286: the dot's footprint at ({dx}, {dy}) is inked on {look} at {scale}x: {p:?}");
+            }
+        }
+    }
+}
+
+/// BL5286: the dot sits inside its tile, clear of the icon above and of the label glyphs below, in the tile's own geometry
+/// (launcher_grid::icon_and_two_label_lines_fit_the_tile covers the same bounds from the constants).
+#[test]
+fn bl5286_loop98_running_dot_is_inside_its_tile() {
+    use crate::launcher_grid as lg;
+    let (tx, ty, tw, th) = lg::tile_rect(1, 584.0);
+    let cx = tx + (tw - lg::ICON_PX) / 2.0 + lg::ICON_PX / 2.0;
+    let cy = ty + lg::DOT_Y;
+    let r = lg::DOT_R + lg::DOT_HALO;
+    assert!(cy - r > ty + lg::ICON_TOP + lg::ICON_SAFE, "the dot clears the icon's 40 px artwork");
+    assert!(cy + r < ty + th, "the dot is inside the tile");
+    assert!(cx - r > tx && cx + r < tx + tw, "the dot is inside the tile's width");
 }

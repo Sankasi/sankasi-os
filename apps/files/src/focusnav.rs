@@ -35,6 +35,8 @@ pub fn describe(act: &Act) -> (Role, String) {
         Search => (Role::TextField, "Search".into()),
         ViewToggle => (Role::Button, "Switch list and grid view".into()),
         NewFolder => (Role::Button, "New folder".into()),
+        // BL10019: named for what it does now, like its tooltip
+        ToggleSidebar => (Role::Button, crate::toolbar::sidebar_toggle_label().into()),
         // BL3163: Upload and Properties toolbar buttons as AT-SPI push-button roles.
         Upload => (Role::Button, "Upload files".into()),
         PropOpen => (Role::Button, "Properties".into()),
@@ -60,7 +62,6 @@ pub fn describe(act: &Act) -> (Role, String) {
         RestoreGuideHome(_) => (Role::Button, "Restore to Home".into()),
         RestoreGuideChoose(_) => (Role::Button, "Choose a folder".into()),
         RowCheck(i) => (Role::CheckBox, format!("Select row {}", i + 1)),
-        RowPreview(i) => (Role::Button, format!("Quick preview row {}", i + 1)),
         ToggleRawMetadata => (Role::CheckBox, "Show raw metadata".into()),
         UnlockSubmit => (Role::Button, "Unlock".into()),
         UnlockCancel => (Role::Button, "Cancel unlock".into()),

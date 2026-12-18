@@ -2,6 +2,8 @@
 //! under /usr/share/sankasi/avatars), a random choice without repeats on one machine, and the writing of the choice to `~/.face` and the
 //! AccountsService icon as 256 px PNGs, which the bar, Settings, the lock screen and the greeter read.
 
+pub mod gallery;
+
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -22,8 +24,11 @@ pub fn svg(name: &str) -> Option<&'static str> {
 
 /// Motif `name` rasterised at `px` x `px`: straight (not premultiplied) RGBA, the circle's corners transparent.
 pub fn render_rgba(name: &str, px: u32) -> Option<Vec<u8>> {
-    let pm = render_pixmap(svg(name)?, px)?;
-    // tiny-skia pixmaps are premultiplied: un-premultiply for the straight RGBA the surfaces blend
+    Some(straight(&render_pixmap(svg(name)?, px)?))
+}
+
+/// tiny-skia pixmaps are premultiplied: un-premultiply for the straight RGBA the surfaces blend.
+fn straight(pm: &tiny_skia::Pixmap) -> Vec<u8> {
     let mut out = pm.data().to_vec();
     for p in out.as_chunks_mut::<4>().0 {
         let a = p[3] as u32;
@@ -33,7 +38,7 @@ pub fn render_rgba(name: &str, px: u32) -> Option<Vec<u8>> {
             }
         }
     }
-    Some(out)
+    out
 }
 
 fn render_pixmap(svg: &str, px: u32) -> Option<tiny_skia::Pixmap> {
@@ -53,9 +58,14 @@ pub fn png_256(name: &str) -> Option<Vec<u8>> {
 /// The choice (spec 3.2): a motif of `NAMES` not in `assigned`, picked by `seed`; when all sixteen are used the record starts again and the
 /// pick is from all. Returns the motif and whether the record was reset.
 pub fn pick(assigned: &[String], seed: u64) -> (&'static str, bool) {
-    let free: Vec<&'static str> = NAMES.iter().copied().filter(|n| !assigned.iter().any(|a| a == n)).collect();
+    pick_in(&NAMES, assigned, seed)
+}
+
+/// [`pick`] from any set of names (design review 17 Dec: the 12 Suggestions, [`gallery::SUGGESTIONS`]).
+pub fn pick_in(names: &[&'static str], assigned: &[String], seed: u64) -> (&'static str, bool) {
+    let free: Vec<&'static str> = names.iter().copied().filter(|n| !assigned.iter().any(|a| a == n)).collect();
     if free.is_empty() {
-        (NAMES[(seed % NAMES.len() as u64) as usize], true)
+        (names[(seed % names.len() as u64) as usize], true)
     } else {
         (free[(seed % free.len() as u64) as usize], false)
     }
@@ -84,18 +94,28 @@ pub fn personal_state_path() -> Option<PathBuf> {
 
 /// The motif names a record holds (a missing file is an empty record; unknown lines are ignored).
 pub fn read_assigned(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| NAMES.contains(&l.as_str())).collect()
+    read_assigned_in(path, &NAMES)
+}
+
+/// [`read_assigned`] keeping the lines that are one of `names`.
+pub fn read_assigned_in(path: &Path, names: &[&str]) -> Vec<String> {
+    std::fs::read_to_string(path).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| names.contains(&l.as_str())).collect()
 }
 
 /// Choose a motif for a new account and record it (spec 3.2): the machine's record, and when it may not be written (an ordinary account
 /// adding a user without the privileged helper) the person's own record, the two read together. Returns the motif.
 pub fn assign_random(machine: &Path, seed: u64) -> io::Result<&'static str> {
+    assign_random_in(machine, seed, &NAMES)
+}
+
+/// [`assign_random`] from `names`: none of them given out twice until all have been.
+pub fn assign_random_in(machine: &Path, seed: u64, names: &[&'static str]) -> io::Result<&'static str> {
     let personal = personal_state_path();
-    let mut assigned = read_assigned(machine);
+    let mut assigned = read_assigned_in(machine, names);
     if let Some(p) = personal.as_ref().filter(|p| p.as_path() != machine) {
-        assigned.extend(read_assigned(p));
+        assigned.extend(read_assigned_in(p, names));
     }
-    let (name, reset) = pick(&assigned, seed);
+    let (name, reset) = pick_in(names, &assigned, seed);
     let write = |path: &Path, reset_it: bool| -> io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -138,18 +158,26 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Make `name` the account's picture under `home`: `~/.face` as a 256 px PNG.
 pub fn write_face(name: &str, home: &Path) -> io::Result<PathBuf> {
-    let png = png_256(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such avatar"))?;
+    write_face_png(&png_256(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such avatar"))?, home)
+}
+
+/// [`write_face`] with any picture (BL10045: the initials, or one the person chose).
+pub fn write_face_png(png: &[u8], home: &Path) -> io::Result<PathBuf> {
     let path = home.join(".face");
-    write_atomic(&path, &png)?;
+    write_atomic(&path, png)?;
     Ok(path)
 }
 
 /// Make `name` the account's AccountsService icon under `root` (the filesystem's root, or the installer's target): the 256 px PNG in
 /// `var/lib/AccountsService/icons/<user>` and the `Icon=` line of `var/lib/AccountsService/users/<user>`, other keys of that file kept.
 pub fn write_accountsservice(name: &str, root: &Path, user: &str) -> io::Result<PathBuf> {
-    let png = png_256(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such avatar"))?;
+    write_accountsservice_png(&png_256(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such avatar"))?, root, user)
+}
+
+/// [`write_accountsservice`] with any picture.
+pub fn write_accountsservice_png(png: &[u8], root: &Path, user: &str) -> io::Result<PathBuf> {
     let icon = root.join("var/lib/AccountsService/icons").join(user);
-    write_atomic(&icon, &png)?;
+    write_atomic(&icon, png)?;
     let users = root.join("var/lib/AccountsService/users").join(user);
     let line = format!("Icon=/var/lib/AccountsService/icons/{user}");
     let old = std::fs::read_to_string(&users).unwrap_or_default();

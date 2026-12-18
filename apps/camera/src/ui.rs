@@ -47,6 +47,8 @@ pub enum Access {
     /// the permission broker is being asked
     Checking,
     Denied,
+    /// the permissions broker is not installed or enabled
+    BrokerUnavailable,
     NoCamera,
     /// BL3444: camera device is in use by another application.
     InUse,
@@ -448,6 +450,8 @@ impl CameraUi {
             // BL4984: a loading state, never a blank window while the broker is asked
             Access::Checking => self.draw_checking(buf, theme, fonts, w, h),
             Access::Denied => self.draw_denied(buf, theme, fonts, w, h),
+            Access::BrokerUnavailable => self.state_block(buf, theme, fonts, w, h, camera_slash_icon, "Permission service unavailable", "Sankasi cannot check camera access because the permissions broker is not running. Start sankasi-permissions.service and try again.",
+                &[("settings", "Open Settings", Kind::Primary), ("check_again", "Check Again", Kind::Secondary)]),
             Access::NoCamera => self.draw_no_camera(buf, theme, fonts, w, h),
             // BL3444: camera in use by another app — clear error within fast token (140 ms).
             Access::InUse => self.draw_in_use(buf, theme, fonts, w, h),

@@ -159,9 +159,25 @@ def greeter_screenshot(path):
     return path + ".ppm", ""
 
 
+def login_look(get, w, h):
+    """BL10025: the login window's layout, as a pixel reader `get(x, y) -> (r, g, b)` sees it: there is no blue button any more. White ink in the
+    middle of the top (the large clock) with none beside it, and white ink in the middle of the bottom edge (Sleep, Restart, Shut Down) with none
+    at its left. Returns (found, the four shares of white)."""
+    def white(x0, y0, x1, y1):
+        n = t = 0
+        for y in range(int(y0 * h), int(y1 * h), max(1, h // 540)):
+            for x in range(int(x0 * w), int(x1 * w), max(1, w // 960)):
+                t += 1
+                n += min(get(x, y)[:3]) >= 240
+        return n / max(t, 1)
+    clock, beside = white(0.34, 0.08, 0.66, 0.24), white(0.10, 0.08, 0.28, 0.24)
+    row, left = white(0.36, 0.90, 0.64, 0.995), white(0.14, 0.90, 0.28, 0.995)
+    return (0.02 < clock < 0.5 and beside < 0.002 and 0.0015 < row < 0.2 and left < 0.002), (clock, beside, row, left)
+
+
 def login_ui_visible(ppm):
-    """True when the greeter's login card is on the screen: the blue `Log In` button (the accent, about 240 x 40 px) is there. A greeter
-    that has only drawn its wallpaper has none of that colour."""
+    """True when the greeter's login form is on the screen: the clock and the bottom row of BL10025, or the blue `Log In` button of the builds
+    before it (the accent, about 240 x 40 px). A greeter that has only drawn its wallpaper has neither."""
     try:
         d = open(ppm, "rb").read()
         parts = d.split(b"\n", 3)
@@ -169,6 +185,8 @@ def login_ui_visible(ppm):
         body = parts[3]
     except (OSError, ValueError, IndexError):
         return False
+    if len(body) >= w * h * 3 and login_look(lambda x, y: body[(y * w + x) * 3:(y * w + x) * 3 + 3], w, h)[0]:
+        return True
     n = 0
     for y in range(h // 3, h, 5):
         row = body[y * w * 3:(y + 1) * w * 3]

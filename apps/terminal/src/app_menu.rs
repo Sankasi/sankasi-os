@@ -20,7 +20,8 @@ pub fn model(keymap: &Keymap) -> Model {
     Model {
         groups: vec![
             Group { title: "File".into(), items: vec![item("New Window", NEW_WINDOW), item("New Tab", "new_tab"), item("Close Tab", "close_tab")] },
-            Group { title: "Edit".into(), items: vec![item("Copy", "copy"), item("Paste", "paste"), item("Select All", "select_all")] },
+            // BL10040: Secure Keyboard Entry, checked while on (macOS Terminal has it in its own menu)
+            Group { title: "Edit".into(), items: vec![item("Copy", "copy"), item("Paste", "paste"), item("Select All", "select_all"), item(&crate::secure_entry::menu_label(), crate::secure_entry::ACTION)] },
             Group { title: "View".into(), items: vec![item("Zoom In", "zoom_in"), item("Zoom Out", "zoom_out"), item("Reset Zoom", "zoom_reset")] },
             // BL3202: Help menu (rightmost) with Keyboard Shortcuts, User Guide, About.
             Group { title: "Help".into(), items: vec![
@@ -42,9 +43,57 @@ pub fn app_info() -> sankasi_appui::help_menu::AppInfo {
     }
 }
 
-/// Another Terminal window: the same program again.
+/// BL10040: Ctrl+Shift+N and the menu's New Window. Tests count instead of starting a window.
+pub fn open_new_window() {
+    #[cfg(test)]
+    OPENED.with(|n| n.set(n.get() + 1));
+    #[cfg(not(test))]
+    new_window();
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static OPENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// BL10040: what the command line asks of a window.
+#[derive(Debug, Default, PartialEq)]
+pub struct Launch {
+    /// `--working-directory DIR` (Files' New Terminal at Folder): the first tab's folder, when it is one.
+    pub working_directory: Option<String>,
+    /// `--new-window`: another window of a running Terminal.
+    pub new_window: bool,
+}
+
+impl Launch {
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Launch {
+        let mut out = Launch::default();
+        let mut args = args.into_iter();
+        while let Some(a) = args.next() {
+            let dir = match a.as_str() {
+                "--working-directory" => args.next(),
+                "--new-window" => {
+                    out.new_window = true;
+                    None
+                }
+                _ => a.strip_prefix("--working-directory=").map(str::to_string),
+            };
+            if let Some(d) = dir.filter(|d| std::path::Path::new(d).is_dir()) {
+                out.working_directory = Some(d);
+            }
+        }
+        out
+    }
+
+    /// One new tab, not the saved session.
+    pub fn fresh(&self) -> bool {
+        self.new_window || self.working_directory.is_some()
+    }
+}
+
+/// Another Terminal window: the same program again, with one new tab.
 pub fn new_window() {
-    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
+    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--new-window").spawn()) {
         Ok(_) => {}
         Err(e) => eprintln!("sankasi-terminal: new window: {e}"),
     }
@@ -62,13 +111,13 @@ mod tests {
         assert_eq!(titles, ["File", "Edit", "View", "Help"]);
         let labels = |g: usize| m.groups[g].items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>();
         assert_eq!(labels(0), ["New Window", "New Tab", "Close Tab"]);
-        assert_eq!(labels(1), ["Copy", "Paste", "Select All"]);
+        assert_eq!(labels(1), ["Copy", "Paste", "Select All", "Secure Keyboard Entry"]);
         assert_eq!(labels(2), ["Zoom In", "Zoom Out", "Reset Zoom"]);
         assert_eq!(labels(3), ["Keyboard Shortcuts", "User Guide", "About"]);
         let sc = |l: &str| m.groups.iter().flat_map(|g| &g.items).find(|i| i.label == l).unwrap().shortcut.clone();
         assert!(sc("New Tab").is_some_and(|s| s.contains("T")), "the keymap's shortcut for New Tab: {:?}", sc("New Tab"));
         assert!(sc("Copy").is_some());
-        assert_eq!(sc("New Window"), None);
+        assert!(sc("New Window").is_some_and(|s| s.contains("N")), "BL10040: Ctrl+Shift+N");
     }
 
     #[test]

@@ -27,6 +27,9 @@ pub const KEY_MINUS: u32 = 12;
 pub const KEY_EQUAL: u32 = 13;
 pub const KEY_W: u32 = 17;
 pub const KEY_T: u32 = 20;
+/// BL10040: [ and ] (Ctrl+Shift+[ / ] switch tabs, as Cmd+Shift+[ / ] on a Mac).
+pub const KEY_LEFTBRACE: u32 = 26;
+pub const KEY_RIGHTBRACE: u32 = 27;
 pub const KEY_A: u32 = 30;
 pub const KEY_C: u32 = 46;
 pub const KEY_V: u32 = 47;
@@ -77,6 +80,8 @@ pub fn handle(
     if shift {
         match keycode {
             KEY_T => tabs.new_tab_inheriting_cwd(config),
+            KEY_LEFTBRACE => tabs.prev_tab(),
+            KEY_RIGHTBRACE => tabs.next_tab(),
             // BL1800: Ctrl+Shift+W closes the focused pane of a split tab, else the tab
             KEY_W => {
                 if tabs.active_pane_count() > 1 {

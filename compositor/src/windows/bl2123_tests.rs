@@ -79,6 +79,7 @@ fn kind_event_name(kind: &Kind) -> &'static str {
 /// a client goes idle: it takes a snapshot and drives the motion server-side.
 fn make_motion(kind: Kind, frame: Rect, snap_pixels: Vec<u8>, snap_w: u32, snap_h: u32) -> Motion {
     Motion {
+        id: crate::state::WindowId(0),
         kind,
         start: ago(0),
         reduced: false,

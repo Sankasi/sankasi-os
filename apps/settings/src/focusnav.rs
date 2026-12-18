@@ -15,17 +15,20 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     }
     let previous = fm.focused_key().map(str::to_string);
     let was_visible = fm.focus_visible;
-    // BL5296 (defect/20-settings-focus-ring, loop #72 2026-12-15-1434): "the blue focus outline ... competes with the
-    // selected fill and leading marker. The ring feels tight around row contents." The inset capsule rim (loop #68) nested
-    // the band between the pill edge and the leading marker - still inside the row, still tight. The row's focus rim now
-    // sits OUTSIDE the row: the synced rect IS the selection pill (x8, row_y+2, w224, h32, corner md 10) and the manager's
-    // outset rim (set_ring_outset(2, 2), Role::Tab only) draws a 2 px focus_ring-coloured stroke 2 px clear of the pill on
-    // every side (x 4-5 / 234-235, corner 14, concentric with the pill's corner 10 + the 4 px reach). The row itself -
-    // icon, label, selection fill, leading marker - is never painted by the ring, so moving focus cannot shift anything.
+    // BL5296 (defect/20-settings-focus-ring, review 2026-12-17-1401): "the blue focus ring ... sits outside the row rather
+    // than following the specified inset treatment. Its radius and prominence overpower adjacent rows." The synced rect IS the
+    // pill - the rect main.rs draw_sidebar_layer paints (x 8, row_y+1, w sidebar_w-16, h SB_ROW_H-2, corner md 10;
+    // BL10003 made the row SB_ROW_H px) - and the manager's flush rim (set_tab_ring_flush(2), Role::Tab only)
+    // draws a 2 px focus_ring-coloured stroke on the pill's own edge, corner md 10 concentric with the pill,
+    // inside the row as focus-ring-and-rulings.md §2.2 requires. Nothing is painted in the sidebar margin around the row or on
+    // the rows next to it, so moving focus cannot shift anything.
     let scroll = crate::layout::sidebar_scroll();
     let mut items: Vec<FocusItem> = state.panel_labels().iter().enumerate().map(|(i, label)| {
-        let row_y = crate::layout::sidebar_top() + i as i32 * 36 - scroll;
-        FocusItem { key: format!("panel-{i}"), name: label.to_string(), role: Role::Tab, rect: Rect { x: 8.0, y: (row_y + 2) as f32, w: 224.0, h: 32.0 }, enabled: !crate::layout::sidebar_collapsed() }
+        let row_y = crate::layout::sidebar_top() + i as i32 * crate::layout::SB_ROW_H - scroll; // BL10003: the shared row geometry, was a hardcoded 36
+        // BL5296: the rect IS the selection pill as painted (row_y+1, SB_ROW_H-2 tall), so the flush rim sits on the
+        // pill's edge and not 3 px past its bottom into the next row
+        let pill_h = crate::layout::SB_ROW_H - 2;
+        FocusItem { key: format!("panel-{i}"), name: label.to_string(), role: Role::Tab, rect: Rect { x: 8.0, y: (row_y + 1) as f32, w: 224.0, h: pill_h as f32 }, enabled: !crate::layout::sidebar_collapsed() }
     }).collect();
     let (sx, sy, sw, sh) = if crate::layout::unified() {
         let (x,y,w,h) = crate::layout::search_field(); (x,y-crate::layout::ROW_H,w,h)
@@ -96,8 +99,9 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     fm.set_default_ring_role("control");
     // BL4963: one crisp rim around each capsule instead of the two-stroke external outline.
     fm.set_capsule_rim(true);
-    // BL5296 (loop #72): sidebar rows take the outset rim (2 px clear, 2 px stroke); pane controls keep the inset capsule rim.
-    fm.set_ring_outset(2.0, 2.0);
+    // BL5296 (review 2026-12-17-1401): sidebar rows take the flush rim on their own pill (2 px stroke on the pill's
+    // edge, 0 px gap per focus-ring-and-rulings.md §2.2); pane controls keep the inset capsule rim.
+    fm.set_tab_ring_flush(2.0);
     // BL5083 (loop21/settings-focus-ring): the SAME geometry everywhere — sidebar rows take the
     // capsule rim too (the default "control" radius), not the looser selection radius, so the
     // keyboard ring reads as one crisp accent stroke on rows, sliders, switches and menus alike,

@@ -6,6 +6,8 @@
 
 use crate::install::{part_dev, Error, Runner};
 
+/// The device of a partition the plan adds: `new:N`, until it is on the disk.
+pub const NEW: &str = "new:";
 /// The device-mapper name of the unlocked root (`/dev/mapper/sankasi-root`).
 pub const LUKS_NAME: &str = "sankasi-root";
 /// BL541: maximum swap size (8 GiB). RAM-sized swap is capped here so very large machines do not waste disk.
@@ -186,7 +188,21 @@ fn lsblk_labels(out: &str) -> Vec<(String, String)> {
 pub fn resolve_layout(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Result<Layout, Error> {
     let disk = &cfg.target_disk;
     if let DiskMode::Manual(specs) = &cfg.mode {
-        return Ok(Layout { specs: specs.clone(), luks_part: None });
+        let mut specs = specs.clone();
+        if specs.iter().any(|s| s.dev.starts_with(NEW)) {
+            // a partition the plan added is found by the name the plan gave it
+            let labels = if r.is_dry_run() { Vec::new() } else { lsblk_labels(&r.run("lsblk", &["-nro", "NAME,PARTLABEL", disk])?) };
+            for s in &mut specs {
+                let Some(n) = s.dev.strip_prefix(NEW).and_then(|n| n.parse::<u32>().ok()) else { continue };
+                let want = cfg.table.label(n);
+                s.dev = match labels.iter().find(|(_, l)| *l == want) {
+                    Some((d, _)) => d.clone(),
+                    None if r.is_dry_run() => format!("/dev/disk/by-partlabel/{want}"),
+                    None => return Err(Error::Validation(format!("the new partition for {} was not found on {disk}", s.mnt))),
+                };
+            }
+        }
+        return Ok(Layout { specs, luks_part: None });
     }
     let labels = if r.is_dry_run() { Vec::new() } else { lsblk_labels(&r.run("lsblk", &["-nro", "NAME,PARTLABEL", disk]).unwrap_or_default()) };
     let by = |l: &str| labels.iter().find(|(_, lab)| lab == l).map(|(d, _)| d.clone());
@@ -241,7 +257,7 @@ pub fn partition(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Result<
     match &cfg.mode {
         DiskMode::Manual(specs) => {
             for s in specs {
-                if s.mnt.starts_with('/') && !s.dev.starts_with("/dev/") {
+                if s.mnt.starts_with('/') && !s.dev.starts_with("/dev/") && !s.dev.starts_with(NEW) {
                     return Err(Error::Validation(format!("{} is not a device", s.dev)));
                 }
             }
@@ -254,7 +270,10 @@ pub fn partition(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Result<
             if cfg.encrypt {
                 return Err(Error::Validation("encryption with a manual layout is not supported: encrypt a partition by hand first".into()));
             }
-            return Ok(());
+            if cfg.table.is_empty() {
+                return Ok(());
+            }
+            change_table(r, disk, &cfg.table)?;
         }
         DiskMode::Erase => {
             r.run("sgdisk", &["--zap-all", disk])?;
@@ -294,6 +313,30 @@ pub fn partition(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Result<
         let _ = r.run("blockdev", &["--rereadpt", disk]);
     }
     let _ = r.run("udevadm", &["settle"]);
+    Ok(())
+}
+
+/// BL10045: delete and add what the plan says, in one call: `sgdisk` writes the table once, when everything in it fits, or not at all. A resumed install
+/// finds its own partitions by their names (the token is this install's) and does not do it twice.
+fn change_table(r: &mut Runner, disk: &str, t: &crate::partplan::TableChange) -> Result<(), Error> {
+    if !r.is_dry_run() && !t.create.is_empty() {
+        let there = lsblk_labels(&r.run("lsblk", &["-nro", "NAME,PARTLABEL", disk])?);
+        if t.create.iter().all(|(n, ..)| there.iter().any(|(_, l)| *l == t.label(*n))) {
+            return Ok(());
+        }
+    }
+    let sector = if r.is_dry_run() { 512 } else { r.run("blockdev", &["--getss", disk])?.trim().parse().ok().filter(|s| *s > 0).unwrap_or(512) };
+    let mut t = t.clone();
+    if !r.is_dry_run() {
+        // a deletion that was done before the install was resumed is not asked for again
+        let there: Vec<u32> = r.run("lsblk", &["-nro", "NAME,TYPE", disk])?.lines().filter_map(|l| l.strip_suffix(" part").and_then(partition_number)).collect();
+        t.delete.retain(|n| there.contains(n));
+        if t.is_empty() {
+            return Ok(());
+        }
+    }
+    let args = t.sgdisk_args(disk, sector);
+    r.run("sgdisk", &args.iter().map(String::as_str).collect::<Vec<_>>())?;
     Ok(())
 }
 

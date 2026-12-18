@@ -81,14 +81,15 @@ fn performed_last() -> Option<Act> {
 #[test]
 fn date_time_toggles_and_zone_rows_are_live() {
     let mut s = open("Date & Time");
-    assert!(click(&mut s, &Act::Ntp), "the NTP switch is a registered control");
+    // BL9907: the capture's cards — the automatic date and time switch, the 24-hour switch, the zone rows of the picker
+    assert!(click(&mut s, &Act::Ntp), "the Set time and date automatically switch is a registered control");
     assert_eq!(performed_last(), Some(Act::Ntp));
     redraw(&s);
-    // BL2629: the 24-hour switch is the clock format radios now
-    assert!(click(&mut s, &Act::ClockFormatPick(2)));
-    assert_eq!(performed_last(), Some(Act::ClockFormatPick(2)));
-    // a zone row: the registered rows are real zones from the system list
+    assert!(click(&mut s, &Act::Hour24), "the 24-hour time switch is a registered control");
+    assert_eq!(performed_last(), Some(Act::Hour24));
+    click(&mut s, &Act::Hour24);
     redraw(&s);
+    // a zone row of the picker: a real zone from the system list
     let zone = hits::all().into_iter().find_map(|h| if let Act::Timezone(z) = h.act { Some(z) } else { None }).expect("time zone rows");
     assert!(zone.contains('/') || zone == "UTC", "a real zone name: {zone}");
     assert!(click(&mut s, &Act::Timezone(zone.clone())));

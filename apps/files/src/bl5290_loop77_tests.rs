@@ -41,11 +41,12 @@ fn bl5290_loop77_the_window_has_one_glass_veil() {
 #[test]
 fn bl5290_loop77_sidebar_reads_the_veiled_surface_with_stable_contrast() {
     let dark = Theme::dark();
-    let base = sankasi_toolkit::window_focus::glass_tint(&dark, sankasi_toolkit::window_focus::BACKING_SIDEBAR)
-        .unwrap_or_else(|| crate::sidebar::sidebar_card_fallback(&dark));
+    // BL10000 (files/body-not-solid-light-unreadable, P0): the surface the rail's ink is tuned against is ONE number per
+    // look — the owner's Appearance sidebar token — and no longer the frost under the veil. The veil read the glass key,
+    // and the glass frame draws the window twice, so the rail's ink was a different colour in each pass and came out
+    // translucent (the row's "638 GB free / Other Locations white on near-white" in light).
     let surface = crate::sidebar::Sidebar::frosted_surface(&dark);
-    let veil = crate::view::window_glass_veil(&dark).unwrap();
-    assert_eq!(surface, mix(base, veil.0, veil.1), "the sidebar's surface is the frost under the one veil");
+    assert_eq!(surface, sankasi_toolkit::solid::sidebar(&dark), "the sidebar's surface is the owner's Appearance sidebar token");
     // stable text contrast: the secondary ink the sidebar draws is tuned to >= 4.5:1 against the veiled surface
     let secondary = dark
         .token("secondary")
@@ -55,26 +56,36 @@ fn bl5290_loop77_sidebar_reads_the_veiled_surface_with_stable_contrast() {
     assert!(ratio >= 4.5, "the sidebar's secondary ink is {ratio:.1}:1 on the veiled surface");
 }
 
-/// 2. Responsive columns: at a wide pane the spare width widens Modified (to its +64 cap) then Type (to its +48
-/// cap); at the fixed widths' own width nothing changes; Name keeps its share everywhere.
+/// 2. Responsive columns: at a wide pane the spare width widens the admitted metadata columns until the block
+/// reaches the pane's right edge (BL5290 loop #96, review 2026-12-16-2145 item 9: "Metadata occupies only part
+/// of the available width" — the old +64/+48 caps left a blank band after Modified); at the fixed widths' own
+/// width nothing changes; Name keeps its share everywhere.
 #[test]
 fn bl5290_loop77_columns_are_responsive_to_the_window_width() {
     // the fixed widths (what every pane got before) and what a wide pane gets now
     let fixed = crate::view::metadata_widths_with(10_000, &[true, true, true, true], None);
     let wide_avail = 10_000 - 48 - 200 - crate::view::NAME_META_GAP;
+    let spare = wide_avail - (fixed.0 + fixed.1 + fixed.2);
     let wide = crate::view::responsive_metadata_widths(wide_avail, &[true, true, true, true], None);
-    assert_eq!(wide.0, fixed.0, "Size keeps its fixed width");
-    assert_eq!(wide.1, fixed.1 + 48, "Type takes its +48 px cap of the spare width");
-    assert_eq!(wide.2, fixed.2 + 64, "Modified takes its +64 px cap of the spare width");
+    assert_eq!(wide.0, fixed.0, "Size keeps its fixed width (Modified absorbed the spare)");
+    assert_eq!(wide.1, fixed.1, "Type keeps its fixed width (Modified absorbed the spare)");
+    assert_eq!(wide.2, fixed.2 + spare, "Modified takes the whole spare width, so the metadata block reaches the pane's right edge");
+    // the block now fills the available width exactly
+    assert_eq!(wide.0 + wide.1 + wide.2, wide_avail, "the metadata block occupies the whole available width");
     // a narrow pane: no spare, the fixed widths
     let tight = crate::view::responsive_metadata_widths(fixed.0 + fixed.1 + fixed.2, &[true, true, true, true], None);
     assert_eq!(tight, fixed, "a pane with no spare width keeps the fixed widths");
-    // through the real layout: on a 1600 px pane the metadata block is wider than on a 700 px pane
+    // through the real layout: on a 1600 px pane the metadata block is wider than on a 700 px pane, and on the
+    // wide pane it ends at the pane's trailing edge
     let narrow = crate::view::list_columns_with(0, 700, &[true, true, true, true], None);
     let wide_pane = crate::view::list_columns_with(0, 1600, &[true, true, true, true], None);
     let narrow_meta = narrow.4 - narrow.1;
     let wide_meta = wide_pane.4 - wide_pane.1;
     assert!(wide_meta > narrow_meta, "the metadata block widens with the pane ({narrow_meta} vs {wide_meta})");
+    // the Modified cell ends at the block's right edge: no blank band after it
+    let (_, _, mod_w) = crate::view::responsive_metadata_widths(wide_pane.4 - wide_pane.1, &[true, true, true, true], None);
+    assert_eq!(wide_pane.3 + mod_w, wide_pane.4,
+        "on a wide pane the Modified cell ends at the block's right edge (no blank band after it)");
 }
 
 /// 3. One selection treatment: the list's capsule mixes the accent at the sidebar capsule's alphas (0.18 dark /

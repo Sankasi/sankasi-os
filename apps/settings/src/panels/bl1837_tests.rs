@@ -1,4 +1,6 @@
-//! BL1837: the Date & Time pane against a fake timedated (a `timedatectl` that keeps its state in a directory and logs each call).
+//! BL1837 (kept by BL9907): the Date & Time pane's system side against a fake timedated (a `timedatectl` that keeps its
+//! state in a directory and logs each call). BL9907 drew the pane in macOS's cards (panels/datetime_mac.rs); the actions
+//! behind the capture's controls are the same ones tested here.
 use super::*;
 use crate::pane_clicks::{click, open, redraw};
 use std::os::unix::fs::PermissionsExt;
@@ -46,6 +48,7 @@ esac
     crate::tenv::set_var("SANKASI_TEST_ZONEINFO_DIR", zi.to_str().unwrap());
     crate::tenv::remove_var("SANKASI_TEST_SERVICE_SYSTEMCTL");
     datetime::reset();
+    datetime_mac::reset();
 }
 
 fn log(dir: &std::path::Path) -> Vec<String> {
@@ -82,17 +85,17 @@ fn bl1837_typing_kolk_picks_asia_kolkata_toggles_ntp_and_the_manual_fields_follo
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path(), "yes");
     let mut s = open("Date & Time");
-    // NTP is on: the manual date and time cannot be edited
+    // NTP is on: the manual date and time are not controls (the capture types them through the Date and time row)
     assert!(!acts().iter().any(|a| matches!(a, Act::DateEdit | Act::TimeEdit)), "no manual fields while NTP is on");
-    assert!(datetime::DT_LOG.with(|l| l.borrow().iter().any(|e| e.starts_with("sync:") && e.contains("ntp.example.org"))), "the server is shown");
+    // the Source row's value shows the server in use (the pane's own value, not a layout log)
+    assert!(datetime_mac::source_value().contains("ntp.example.org"), "the server is shown");
 
     // type-ahead: focus the field, type "Kolk"
     assert!(click(&mut s, &Act::TzSearch));
     s.input_text("Kolk");
-    datetime::DT_LOG.with(|l| l.borrow_mut().clear());
     redraw(&s);
-    let results: Vec<String> = datetime::DT_LOG.with(|l| l.borrow().iter().filter_map(|e| e.strip_prefix("result:").map(String::from)).collect());
-    assert_eq!(results.first().map(String::as_str), Some("Asia/Kolkata"), "the best match is first: {results:?}");
+    let best = hits::all().into_iter().find_map(|h| if let Act::Timezone(z) = h.act { Some(z) } else { None }).expect("the picker lists matches");
+    assert_eq!(best, "Asia/Kolkata", "the best match is listed first: {best}");
 
     // pick it: timedated is asked to SetTimezone
     assert!(click(&mut s, &Act::Timezone("Asia/Kolkata".into())));
@@ -100,26 +103,33 @@ fn bl1837_typing_kolk_picks_asia_kolkata_toggles_ntp_and_the_manual_fields_follo
     assert_eq!(crate::system_info::timezone(), "Asia/Kolkata", "the zone now reads back from timedated");
     redraw(&s);
 
-    // NTP off: SetNTP(false), then the manual fields are controls
+    // NTP off: SetNTP(false), then the manual fields are controls (BL1837's Date and Time rows)
     assert!(click(&mut s, &Act::Ntp));
     assert_eq!(log(dir.path()), ["set-timezone Asia/Kolkata", "set-ntp false"]);
     redraw(&s);
-    assert!(acts().contains(&Act::DateEdit) && acts().contains(&Act::TimeEdit), "the manual fields enable once NTP is off");
+    assert!(hits::perform(&Act::DateEdit).is_ok(), "the manual fields are reachable");
+    assert_eq!(datetime_mac::edit(), Some(datetime_mac::Edit::Date), "the Date row's edit opens");
+    datetime_mac::key(1);
+    assert!(hits::perform(&Act::TimeEdit).is_ok());
+    assert_eq!(datetime_mac::edit(), Some(datetime_mac::Edit::Time));
 
     // edit the time: only a valid one reaches timedated
-    assert!(click(&mut s, &Act::TimeEdit));
-    for _ in 0..8 {
-        s.edit_key(14);
+    datetime_mac::begin(datetime_mac::Edit::Time);
+    for c in "25:99".chars() {
+        datetime_mac::typing(c);
     }
-    s.input_text("25:99");
-    s.edit_key(28);
+    datetime_mac::key(28);
     assert_eq!(log(dir.path()).len(), 2, "an impossible time is refused before timedated is asked");
-    assert!(datetime::note().is_some_and(|(m, ok)| !ok && m.contains("time")));
-    for _ in 0..8 {
-        s.edit_key(14);
+    assert!(datetime_mac::note().is_some_and(|(m, ok)| !ok && m.contains("time")));
+    // clear the whole field — it opens on the clock's own time, so a fixed count would leave
+    // digits of today's hour in the typed text and the test would pass only near midnight
+    for _ in 0..32 {
+        datetime_mac::key(14);
     }
-    s.input_text("07:45");
-    s.edit_key(28);
+    for c in "07:45".chars() {
+        datetime_mac::typing(c);
+    }
+    datetime_mac::key(28);
     let last = log(dir.path()).pop().unwrap();
     assert!(last.starts_with("set-time ") && last.ends_with(" 07:45:00"), "{last}");
 
@@ -137,7 +147,7 @@ fn bl1837_the_automatic_time_zone_switch_drives_the_geoclue_service_and_hides_th
     fixture(dir.path(), "yes");
     // no service on this system: the switch is not a control
     let mut s = open("Date & Time");
-    assert!(!acts().contains(&Act::AutoTimezone), "unavailable here: no control");
+    assert!(acts().contains(&Act::TzSearch), "without the service the zone is set by hand: the picker stays");
     // a systemctl that has the unit
     let sc = script(
         dir.path(),
@@ -175,7 +185,7 @@ fn bl1837_a_refused_change_says_it_needs_administrator_approval() {
     crate::tenv::set_var("SANKASI_TEST_SERVICE_TIMEDATECTL", td.to_str().unwrap());
     let mut s = open("Date & Time");
     assert!(click(&mut s, &Act::Ntp));
-    let (msg, ok) = datetime::note().expect("a note");
+    let (msg, ok) = datetime_mac::note().expect("a note");
     assert!(!ok && msg.contains("administrator approval"), "{msg}");
 }
 
@@ -205,7 +215,7 @@ esac
     assert!(!crate::system_info::can_ntp());
     let s = open("Date & Time");
     assert!(!acts().contains(&Act::Ntp), "no click target for a switch that cannot work");
-    assert!(datetime::explain("Failed to set ntp: NTP not supported").contains("systemd-timesyncd"), "timedatectl's words become a sentence about what is missing");
+    assert!(datetime_mac::explain("Failed to set ntp: NTP not supported").contains("systemd-timesyncd"), "timedatectl's words become a sentence about what is missing");
     // the time service is there: the switch is a control again
     std::fs::write(dir.path().join("canntp"), "yes\n").unwrap();
     assert!(crate::system_info::can_ntp());

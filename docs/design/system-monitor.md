@@ -13,8 +13,8 @@ No gloss, no springs. Motion uses only `look-and-feel.md §9` durations.
   16/32/0.30, 40/80/0.32), shadow tinted by theme `shadow` token.
 - **Title bar:** Server-side decoration, height 28 px, background `title_bar` token.
   Bottom edge: 1 px `divider` when active (`look-and-feel.md §3`). Traffic-light
-  controls left-aligned per §3.1 (close coral `#E8645A`, minimize amber `#E8B44A`,
-  maximize teal `#5ABAA8`; 12 px diameter, 16 px gap, 8 px visible left padding).
+  controls left-aligned per §3.1 (close `#FF5F57`, minimize `#FEBC2E`,
+  maximize `#28C840` — the BL9984 macOS set; 12 px diameter, 8 px gap, 20 px c-to-c).
   No app name in title bar (WN1, §3.2); identity shown in top bar centre as
   "System Monitor — Sankasi OS" (§1.2).
 - **Navigation:** Horizontal tab bar directly below the title bar, full width,

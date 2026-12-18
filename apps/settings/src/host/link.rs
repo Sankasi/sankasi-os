@@ -373,21 +373,24 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    /// BL2568: `--panel storage --highlight cleanup` is read, and lands on About's Storage row until the Storage pane exists, then on
-    /// the Storage pane with the cleanup suggestions highlighted.
+    /// BL2568: `--panel storage --highlight cleanup` is read, and lands on the Storage pane with the cleanup
+    /// suggestions highlighted. BL10004: the Storage pane now ships as a declared, bound pane, so the built-in
+    /// set resolves it; the About stand-in remains only for a set without the pane.
     #[test]
-    fn bl2568_panel_storage_highlight_cleanup_lands_on_abouts_storage_row_until_the_pane_exists() {
+    fn bl2568_panel_storage_highlight_cleanup_lands_on_the_storage_pane() {
         let req = panel_request(&args(&["sankasi-settings", "--panel", "storage", "--highlight", "cleanup"])).unwrap();
         assert_eq!(req, PanelRequest { pane: "storage".into(), highlight: Some("cleanup".into()) });
         assert_eq!(panel_request(&args(&["sankasi-settings"])), None);
         assert_eq!(panel_request(&args(&["s", "--panel", "--highlight", "x"])).unwrap().pane, "", "a flag is not a pane name");
-        // no Storage pane yet: About, its Storage card washed
+        // BL10004: the built-in set HAS the Storage pane: it opens, with the cleanup suggestions highlighted
         let land = landing(&PaneSet::builtin(), &req).unwrap();
-        assert_eq!(land, Landing { url: "sankasi-settings://about".into(), highlight: Some("Storage") });
+        assert_eq!(land, Landing { url: "sankasi-settings://storage".into(), highlight: Some("Cleanup suggestions") });
         assert!(open(&PaneSet::builtin(), &land.url).is_ok(), "the landing is a real pane");
-        // the Storage pane installed: it opens, with the cleanup suggestions highlighted
-        let set = PaneSet::parse("[[pane]]\nid = \"storage\"\nprevious = \"disk\"\nroam = []\nvocabulary = \"vocab/display.toml\"\nsymbol = \"desktop\"\n").unwrap();
-        assert_eq!(landing(&set, &req).unwrap(), Landing { url: "sankasi-settings://storage".into(), highlight: Some("Cleanup suggestions") });
+        // a set without the Storage pane (the BL2568 stand-in): About, its Storage card washed
+        let without = PaneSet::builtin().filtered(|d| d.id != STORAGE_PANE);
+        let land = landing(&without, &req).unwrap();
+        assert_eq!(land, Landing { url: "sankasi-settings://about".into(), highlight: Some(STORAGE_ROW_HIGHLIGHT) });
+        assert!(open(&without, &land.url).is_ok(), "the stand-in landing is a real pane");
         // another pane, a pane that does not exist, no name
         assert_eq!(landing(&PaneSet::builtin(), &PanelRequest { pane: "display".into(), highlight: Some("cleanup".into()) }).unwrap(), Landing { url: "sankasi-settings://display".into(), highlight: None });
         assert!(matches!(landing(&PaneSet::builtin(), &PanelRequest { pane: "hologram".into(), highlight: None }), Err(LinkError::PaneNotInstalled { .. })));
@@ -397,14 +400,17 @@ mod tests {
         assert_eq!(static_highlight("nothing"), None);
     }
 
+    /// BL10004 (was BL2568's "opens About and washes its Storage card"): the request now opens the Storage
+    /// pane itself, through the runtime set main.rs resolves against, with the cleanup suggestions highlighted.
     #[cfg(feature = "panes")]
     #[test]
-    fn bl2568_the_request_opens_about_and_washes_its_storage_card() {
+    fn bl2568_the_request_opens_the_storage_pane_and_washes_the_cleanup_suggestions() {
         let mut state = crate::state::SettingsState::new();
         let req = PanelRequest { pane: "storage".into(), highlight: Some("cleanup".into()) };
-        open_request_in(&mut state, &req).unwrap();
-        assert!(matches!(crate::state::PANELS[state.active_panel_index()], Panel::About));
-        assert_eq!(state.highlight_option(), Some("Storage"));
+        let land = open_request_in(&mut state, &req).unwrap();
+        assert_eq!(land.url, "sankasi-settings://storage", "the request lands on the Storage pane, not About");
+        assert!(matches!(crate::state::PANELS[state.active_panel_index()], Panel::Storage));
+        assert_eq!(state.highlight_option(), Some(CLEANUP_HIGHLIGHT));
     }
 
     #[test]

@@ -815,6 +815,7 @@ fn elevation_levels_e3_on_the_top_bar_and_e2_under_popovers() {
 /// BL1316 (supersedes the 26 Nov materials pass for the bar): the permanent top bar is material.chrome: its own tint alpha (0.88 dark),
 /// a 16 px frost and NO lift or luminance adaptation. Over a pure white picture the text still keeps 7:1 (the tint carries it), the
 /// wallpaper still reads through (white lighter than dark), and a mid-dark picture gives the plain blend of tint and backdrop.
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 fn the_top_bar_chrome_keeps_text_contrast_over_any_picture_without_adapting() {
     let fg: [u8; 3] = [0xF4, 0xF6, 0xF9]; // Obsidian Black text_primary
@@ -1227,6 +1228,7 @@ fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f64 {
 /// (they differ between the white and the black half), clearly more than the old 0.88 tint did, the edge between the
 /// halves is blurred over tens of pixels, text in the bar's foreground colour keeps 4.5:1 along the whole bar (also
 /// over pure white), and under Reduce transparency the bar does not blur.
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 fn bl716_top_bar_glass_shows_the_wallpaper_and_keeps_text_contrast() {
     // the Obsidian Black title_bar role (#191D23) at a tint alpha, premultiplied as tiny-skia draws it
@@ -1298,6 +1300,7 @@ fn bar_rgba(state: &mut CompositorState, id: u64, bs: u32, rgba: [u8; 4]) {
 /// client twice (once in layer order and once above the windows), so a 65 % tint was blended over its own result. One
 /// blend gives out = 0.65 tint + 0.35 backdrop; the frame must say so for a bright and a coloured wallpaper, at output
 /// scale 1 and 2, in the middle of the bar where the blur has a uniform backdrop.
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 fn glass_bar_is_blended_exactly_once() {
     let tint: [u8; 3] = [0x19, 0x1D, 0x23];
@@ -1383,6 +1386,7 @@ fn sc5_layer_geometry_follows_the_first_buffer_of_the_new_size() {
 /// desktop behind the window, under the sidebar tint. Over a hard black/white edge the region shows a smooth blur, the app's
 /// transparent background lets it through, an opaque pixel of the app stays on top of it, and under Reduce transparency (BL1696) the region is the material's
 /// opaque approximation instead.
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 fn a_declared_region_gets_the_vibrancy_material_under_the_apps_pixels() {
     let shot = |reduced: bool| {

@@ -27,9 +27,13 @@ fn bl3952_the_windows_heading_follows_the_theme_section() {
             let caption_y = line(caption);
             assert!(caption_y > color, "the {caption} caption sits under the Color row ({color} -> {caption_y})");
             // The Theme section's last card is the Folder color row: WINDOWS follows 24 px (space.6) below it.
+            // BL9602 re-derived: the row's label sits at the card's 8 px top padding in a shared-height
+            // row (36 px minimum), so the card's bottom is the label line less its top padding plus
+            // appearance_row_h — the 24 px (space.6) gap itself is unchanged.
             let folder = line("Folder color");
             let windows = SECTION_TOPS.with(|t| t.borrow().iter().find(|(n, _)| n.eq_ignore_ascii_case("WINDOWS")).map(|r| r.1)).expect("the WINDOWS heading");
-            assert_eq!(windows - (folder + CONTROL_ROW_HEIGHT as i32), 24, "24 px (space.6) from the Theme section's last card ({folder}) to WINDOWS {windows}");
+            let row_h = appearance_row_h(FontCache::new(13.0).line_height().ceil() as i32);
+            assert_eq!(windows - (folder - APPEARANCE_ROW_PAD_TOP + row_h), 24, "24 px (space.6) from the Theme section's last card ({folder}) to WINDOWS {windows}");
         }
         crate::desktop_config::update(|c| c.accent_multicolor = saved).unwrap();
     }
@@ -50,10 +54,13 @@ fn bl3952_the_windows_section_is_one_section_gap_tall() {
         let row_y = TEXT_LOG.with(|l| l.borrow().iter().find(|(t, _, _)| t == "Sidebar icon size").map(|r| r.2)).expect("the Sidebar icon size row");
         let windows = top("WINDOWS");
         let text_size = top("TEXT SIZE");
-        // The heading sits section_h() above its card, and the row is the card's first line (its top).
+        // The heading sits section_h() above its card, and the row's label line is the card's first
+        // line at its 8 px top padding (BL9602 re-derived: the row grew from the 28 px standard row
+        // to the shared appearance_row_h; the card's bottom is its top plus that height).
         let card_top = windows + section_h();
-        assert_eq!(card_top, row_y, "the WINDOWS card's first row sits section_h() under the heading");
+        assert_eq!(card_top + APPEARANCE_ROW_PAD_TOP, row_y, "the WINDOWS card's first row sits section_h() under the heading");
+        let row_h = appearance_row_h(FontCache::new(13.0).line_height().ceil() as i32);
         // The section ends 24 px (space.6) under the row's last pixel: the card's bottom is the row's bottom.
-        assert_eq!(text_size - (card_top + CONTROL_ROW_HEIGHT as i32), 24, "24 px from the WINDOWS card's bottom to TEXT SIZE");
+        assert_eq!(text_size - (card_top + row_h), 24, "24 px from the WINDOWS card's bottom to TEXT SIZE");
     }
 }

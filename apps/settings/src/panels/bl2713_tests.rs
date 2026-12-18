@@ -1,7 +1,7 @@
-//! BL2713 (docs/design/avatars.md 6): the Users picker is the 4 x 4 grid of the sixteen default avatars (48 px, 8 px apart, 216 px wide, centred)
+//! BL2713 (docs/design/avatars.md 6): the Users picker is the 4 x 3 grid of the twelve Suggestions (design review 17 Dec; it was 4 x 4 of sixteen) (48 px, 8 px apart, 216 px wide, centred)
 //! with the current picture at 96 px above it and "Choose a photo" under it; the chosen default has the 2 px accent ring; the keys move
 //! through it (arrows within the grid, Home and End, Tab, Enter and Space choose, Escape closes); a new account gets a random default,
-//! none twice until all sixteen are out.
+//! none twice until all twelve are out.
 use super::users_flow::{self, DEFAULT_AVATARS};
 use super::*;
 use crate::accounts::FakeAccountsService;
@@ -100,14 +100,14 @@ fn bl2713_the_keys_move_through_the_grid_and_enter_chooses_and_escape_closes() {
     users_flow::key(103);
     assert_eq!(users_flow::avatar_focus(), Some(2), "Up");
     users_flow::key(107);
-    assert_eq!(users_flow::avatar_focus(), Some(15), "End: the last avatar");
+    assert_eq!(users_flow::avatar_focus(), Some(DEFAULT_AVATARS - 1), "End: the last avatar");
     users_flow::key(102);
     assert_eq!(users_flow::avatar_focus(), Some(0), "Home: the first");
-    // Tab goes through the sixteen, then the Choose button, then round
-    for _ in 0..16 {
+    // Tab goes through the twelve, then the Choose button, then round
+    for _ in 0..DEFAULT_AVATARS {
         users_flow::key(15);
     }
-    assert_eq!(users_flow::avatar_focus(), Some(16), "after the sixteen, the Choose a photo button");
+    assert_eq!(users_flow::avatar_focus(), Some(DEFAULT_AVATARS), "after the twelve, the Choose a photo button");
     users_flow::key(15);
     assert_eq!(users_flow::avatar_focus(), Some(0));
     // the focus ring is drawn on the focused avatar
@@ -129,15 +129,18 @@ fn bl2713_the_keys_move_through_the_grid_and_enter_chooses_and_escape_closes() {
 }
 
 #[test]
-fn bl2713_every_new_account_gets_a_default_avatar_and_no_two_are_alike_until_all_sixteen_are_out() {
+fn bl2713_every_new_account_gets_a_default_avatar_and_no_two_are_alike_until_all_twelve_are_out() {
+    // design review 17 Dec: the default is a random one of the 12 Suggestions (the installer's and the picker's first row)
     let (_root, _me, fake) = setup();
+    let suggestions = sankasi_avatars::gallery::SUGGESTIONS;
     let mut names = Vec::new();
-    for i in 0..16 {
+    for i in 0..13 {
         let user = format!("user{i}");
         fake.add_user(&user, &format!("User {i}"), false).unwrap();
         names.push(users_flow::assign_default_avatar(&user).unwrap());
     }
-    let set: std::collections::HashSet<_> = names.iter().collect();
-    assert_eq!(set.len(), 16, "sixteen accounts, sixteen different avatars: {names:?}");
-    assert!(fake.calls().iter().filter(|c| c.starts_with("SetIconFile user")).count() >= 16, "each account's icon was set");
+    assert!(names.iter().all(|n| suggestions.iter().any(|s| n.to_string() == *s)), "every default is one of the Suggestions: {names:?}");
+    let set: std::collections::HashSet<_> = names[..12].iter().collect();
+    assert_eq!(set.len(), 12, "twelve accounts, twelve different Suggestions: {names:?}");
+    assert!(fake.calls().iter().filter(|c| c.starts_with("SetIconFile user")).count() >= 13, "each account's icon was set");
 }

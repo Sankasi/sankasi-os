@@ -188,6 +188,44 @@ pub fn reduce_ms() -> u64 {
     registry().reduced_fade_ms as u64
 }
 
+/// BL5317 (defect/42, loop #90, review 2026-12-17-0606, screen 42: "there is no visual evidence here that reduced motion
+/// was enabled or that duration became zero"): the transition a window's open or close plays under `reduced`, as the plan
+/// the compositor starts with it — event, mode, the duration in ms (0 under Reduce Motion) and curve.
+pub fn plan_for(kind: Kind, reduced: bool) -> Plan {
+    motion_plan(event_name(kind), &Settings::with_os_reduce(reduced))
+}
+
+/// BL5317: what the inspect report says about one window's motion, so a capture and the evidence file beside it can show
+/// the transition that window played: what it is playing (`kind`, the plan fixed when it started, the duration in ms),
+/// and under Reduce Motion what the open and the close would play (`open_plan`, `close_plan` — the 0 ms cut). A window
+/// that is not in the tree gets null for `playing` and its plans either way.
+pub fn motion_json_for(state: &CompositorState, id: WindowId) -> serde_json::Value {
+    let plan_json = |p: &Plan| {
+        serde_json::json!({
+            "event": p.event,
+            "mode": format!("{:?}", p.mode),
+            "duration_ms": p.duration_ms,
+            "animates": p.animates(),
+            "curve": format!("{:?}", p.curve),
+        })
+    };
+    let open = plan_for(Kind::Open, reduced(state));
+    let close = plan_for(Kind::Close, reduced(state));
+    let playing = state.motion.active.get(&id).map(|m| {
+        serde_json::json!({
+            "kind": format!("{:?}", m.kind),
+            "duration_ms": m.plan.duration_ms,
+            "mode": format!("{:?}", m.plan.mode),
+            "event": m.plan.event,
+        })
+    });
+    serde_json::json!({
+        "playing": playing,
+        "open_plan": plan_json(&open),
+        "close_plan": plan_json(&close),
+    })
+}
+
 // Window durations resolve to the shell roles (BL1139: open 360 ms; minimize/restore 220 ms, close 80 ms,
 // maximise 220 ms). No ceiling is applied: the former LT2 120 ms and 150 ms clamps contradicted the written spec (BL641).
 
@@ -261,6 +299,9 @@ impl std::fmt::Debug for Snapshot {
 
 #[derive(Debug, Clone)]
 pub struct Motion {
+    /// BL5316: the window this motion belongs to. A close runs on as a ghost once its surface has left the tree, and the
+    /// animation trace names the window its frames belong to.
+    pub id: WindowId,
     pub kind: Kind,
     pub start: Instant,
     /// the motion plays its reduced form (a fade, or nothing)
@@ -1135,6 +1176,7 @@ pub fn start(state: &mut CompositorState, id: WindowId, kind: Kind) {
     state.motion.active.insert(
         id,
         Motion {
+            id,
             kind,
             // the clock starts after the snapshot is taken, so the picture's cost is never lost from the motion
             start: self::now(),
@@ -1270,6 +1312,7 @@ pub fn start_at(state: &mut CompositorState, id: WindowId, kind: Kind, now: Inst
     state.motion.active.insert(
         id,
         Motion {
+            id,
             kind,
             start: now,
             reduced: plan.mode != sankasi_motion::Mode::Full,
@@ -1341,6 +1384,7 @@ pub fn window_closed(state: &mut CompositorState, ws: &WindowState) {
         state.completion.surface_unmapped(name);
     }
     state.motion.ghosts.push(Motion {
+        id: ws.id,
         kind: Kind::Close,
         start: now,
         reduced: plan.mode != sankasi_motion::Mode::Full,
@@ -1351,6 +1395,37 @@ pub fn window_closed(state: &mut CompositorState, ws: &WindowState) {
         completion,
     });
     state.wayland_dirty = true;
+}
+
+/// BL5316 (defect/41-motion-window-interrupted): the window that is opening right now - the most recently started of the
+/// windows whose open motion is still running and whose surface is still in the tree. A window takes focus when the
+/// workspace shows it, which is after its first configure, so for the first few hundred milliseconds of its life a
+/// keyboard close (`input`'s CloseFocused) finds nothing focused; this is the window that close is meant for, and the
+/// close then reverses this window's open from the pose on screen instead of being dropped.
+pub fn opening_window(state: &CompositorState) -> Option<WindowId> {
+    state
+        .motion
+        .active
+        .iter()
+        .filter(|(id, m)| matches!(m.kind, Kind::Open) && state.windows.contains_key(*id))
+        .max_by_key(|(_, m)| m.start)
+        .map(|(id, _)| *id)
+}
+
+/// BL5316: the name a motion's animation-trace entries carry, the same for a window's own motion and for the ghost its
+/// close runs on once the surface has left the tree.
+fn trace_kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Open => "open",
+        Kind::Close => "close",
+        Kind::Minimize => "minimize",
+        Kind::Restore | Kind::ResizeRestore(_) => "restore",
+        Kind::Morph(_) => "maximize",
+        Kind::Snap(_) => "snap",
+        Kind::WorkspaceMove { .. } => "move",
+        Kind::MonitorHandoff { .. } => "move",
+        Kind::VirtualDesktopCreate { .. } => "open",
+    }
 }
 
 /// Once a frame: windows that just got their first buffer open; finished motions end. True while anything moves,
@@ -1499,17 +1574,7 @@ pub fn tick_at(state: &mut CompositorState, now: Instant) -> bool {
             } else {
                 1.0
             };
-            let kind_str = match m.kind {
-                Kind::Open => "open",
-                Kind::Close => "close",
-                Kind::Minimize => "minimize",
-                Kind::Restore | Kind::ResizeRestore(_) => "restore",
-                Kind::Morph(_) => "maximize",
-                Kind::Snap(_) => "snap",
-                Kind::WorkspaceMove { .. } => "move",
-                Kind::MonitorHandoff { .. } => "move",
-                Kind::VirtualDesktopCreate { .. } => "open",
-            };
+            let kind_str = trace_kind(m.kind);
             // Compute scale from outline vs original frame
             let orig_w = m.snap.frame.width as f64;
             let scale = if orig_w > 0.0 {
@@ -1529,12 +1594,45 @@ pub fn tick_at(state: &mut CompositorState, now: Instant) -> bool {
                 opacity: vis.opacity,
                 scale,
                 reduced_motion: reduced,
+                reversed: m.drive.as_ref().is_some_and(|d| d.reversed),
             };
             state.animation_trace.push_back(entry);
             // Bound ring buffer to 256 entries
             while state.animation_trace.len() > 256 {
                 state.animation_trace.pop_front();
             }
+        }
+    }
+    // BL5316 (loop #68, review 2026-12-17-0112 41-motion-window-interrupted 2/5): a window that is closed leaves the tree at
+    // once and its close runs on as a ghost, so the trace above - which only walks `motion.active` - stopped recording at the
+    // moment a window was closed. An interrupted open is exactly that case: the open's entries end where the close's begin,
+    // and nothing on the record said the reversal went on, let alone from which pose. The ghosts are traced too now, on the
+    // same clock and the same fields, so a check (the the test machine tour, pc_checks) can read the closing motion's own opacity and
+    // scale per frame and tell a reversal - `reversed` - from a close that started from rest.
+    for m in &state.motion.ghosts {
+        let vis = sample(m, now, m.snap.frame, icon);
+        let elapsed_ms = now.saturating_duration_since(m.start).as_millis() as u64;
+        let progress = if m.plan.duration_ms > 0.0 {
+            (elapsed_ms as f64 / m.plan.duration_ms).min(1.0)
+        } else {
+            1.0
+        };
+        let orig_w = m.snap.frame.width as f64;
+        let scale = if orig_w > 0.0 { vis.outline.w / orig_w } else { 1.0 };
+        let mono_ms = crate::backend::monotonic_now().as_millis() as u64;
+        state.animation_trace.push_back(crate::state::AnimationTraceEntry {
+            timestamp_ms: mono_ms,
+            // a ghost keeps the id of the window whose surface has left the tree
+            window_id: m.id.0,
+            kind: trace_kind(m.kind).to_string(),
+            progress,
+            opacity: vis.opacity,
+            scale,
+            reduced_motion: reduced,
+            reversed: m.drive.as_ref().is_some_and(|d| d.reversed),
+        });
+        while state.animation_trace.len() > 256 {
+            state.animation_trace.pop_front();
         }
     }
     let windows = &state.windows;
@@ -1558,6 +1656,7 @@ pub fn tick_at(state: &mut CompositorState, now: Instant) -> bool {
                 state.animation_trace.push_back(crate::state::AnimationTraceEntry {
                     timestamp_ms: now_ms, window_id: ws.id.0, kind: "focus".into(),
                     progress: if focus_reduced { 1.0 } else { p as f64 }, opacity: 1.0, scale: 1.0, reduced_motion: focus_reduced,
+                    reversed: false,
                 });
                 while state.animation_trace.len() > 256 { state.animation_trace.pop_front(); }
             }
@@ -1599,6 +1698,7 @@ pub fn tick_at(state: &mut CompositorState, now: Instant) -> bool {
                     opacity,
                     scale: 1.0 + offset_pct,
                     reduced_motion: ws_reduced,
+                    reversed: false,
                 });
             while state.animation_trace.len() > 256 {
                 state.animation_trace.pop_front();
@@ -2770,6 +2870,7 @@ pub fn draw_windows(
     };
     // the frame before any window: a vibrancy region blurs this (the desktop), never the windows under its own window
     let desktop: Option<Vec<u8>> = (with_clients
+        && crate::shell::glass::window_glass()
         && !state.display_modes.reduced_transparency
         && state.vibrancy.values().any(|r| !r.is_empty()))
     .then(|| pixels.to_vec());
@@ -3095,7 +3196,8 @@ pub fn draw_windows(
                 // (opacity > 0) so glass material is present from frame one, not only at rest.
                 // The vibrancy alpha is scaled by the window's current opacity so the glass fades
                 // in with the window instead of popping in at full strength when the animation ends.
-                if opacity > 0.0 && !state.display_modes.reduced_transparency {
+                // BL10072: with no window glass the regions are solid, so Reduce transparency no longer skips them
+                if opacity > 0.0 && (!state.display_modes.reduced_transparency || !crate::shell::glass::window_glass()) {
                     if let Some(regions) = state.vibrancy.get(&id) {
                         for (n, reg) in regions.iter().enumerate() {
                             let area = crate::state::Rect {
@@ -3107,6 +3209,22 @@ pub fn draw_windows(
                             // never over the window's edge: the region is inside its client rect
                             let clipped = clip_rect(area, rect);
                             if clipped.width == 0 || clipped.height == 0 {
+                                continue;
+                            }
+                            // BL10072 (design review 17 Dec): no glass anywhere in windows: the region is its solid material (the sidebar
+                            // #262628 / #F2F2F7), faded in with the window, never the blurred desktop; the corners are restored after
+                            if !crate::shell::glass::window_glass() {
+                                let c = crate::shell::glass::solid_region(reg.material, look.dark);
+                                let k = opacity.clamp(0.0, 1.0) as f32;
+                                for fy in clipped.y.max(0) as u32..((clipped.y.max(0) as u32 + clipped.height).min(h)) {
+                                    for fx in clipped.x.max(0) as u32..((clipped.x.max(0) as u32 + clipped.width).min(w)) {
+                                        let o = ((fy * w + fx) * 4) as usize;
+                                        for i in 0..3 {
+                                            pixels[o + i] = (pixels[o + i] as f32 * (1.0 - k) + c[i] as f32 * k).round() as u8;
+                                        }
+                                        pixels[o + 3] = 255;
+                                    }
+                                }
                                 continue;
                             }
                             // BL3562: dispatch on material — 0 is sidebar, 1 is popover (blur-behind for overlays like Quick Look).
@@ -3267,7 +3385,8 @@ final_alpha,
                         // the cached wallpaper backdrop in gutter areas between cards so
                         // other windows behind never show through on the CPU path (the test machine
                         // NVIDIA fallback). Matches the GPU slab-decomposition fix.
-                        let has_non_card = regions.iter().any(|r| r.material != 4);
+                        // BL10072: no wallpaper between solid cards either
+                        let has_non_card = !crate::shell::glass::window_glass() || regions.iter().any(|r| r.material != 4);
                         if !has_non_card {
                             let win_x = (ws.geometry.x * s as i32).max(0) as u32;
                             let win_y = (ws.geometry.y * s as i32).max(0) as u32;
@@ -3340,7 +3459,8 @@ final_alpha,
                 // pair of the theme: material_tier::opaque_pair), not the sharp desktop showing through the app's transparent sidebar
                 // BL5435 (astra28/motion-opening-sequence): apply during open motion (opacity > 0)
                 // so glass material is present from frame one under Reduce transparency too.
-                if opacity > 0.0 && state.display_modes.reduced_transparency {
+                // BL10072: with no window glass the solid regions above already hold the sidebar/body/card materials
+                if opacity > 0.0 && state.display_modes.reduced_transparency && crate::shell::glass::window_glass() {
                     // BL3562: under Reduce transparency, each region uses its own material's opaque approximation.
                     if let Some(regions) = state.vibrancy.get(&id) {
                         for reg in regions {
@@ -4957,7 +5077,7 @@ mod bl5435_tests {
         let src = include_str!("motion.rs");
         // The old gate was `opacity >= 1.0`; BL5435 changed it to `opacity > 0.0`.
         assert!(
-            src.contains("if opacity > 0.0 && !state.display_modes.reduced_transparency"),
+            src.contains("if opacity > 0.0 && (!state.display_modes.reduced_transparency"),
             "BL5435: vibrancy gate must use opacity > 0.0 for open motion glass"
         );
         // The Reduce transparency path must also use opacity > 0.0.
@@ -6673,6 +6793,7 @@ mod bl5316_tests {
         let mut drive = make_drive(st, id, Kind::Close, &mut plan, Some(&open), Some(pose), frame_of(&ws), dock_target(st), t_close);
         let snap = Arc::new(snapshot_opacity(&ws, st.output.buffer_scale(), &crate::shell::SsdLook::for_state(st), base * pose.alpha));
         let mut ghost = Motion {
+            id,
             kind: Kind::Close,
             start: t_close,
             reduced: plan.mode != sankasi_motion::Mode::Full,
@@ -6765,6 +6886,71 @@ mod bl5316_tests {
         let done = at(drive.settle_ms() + 20.0);
         assert!(done.done && done.opacity <= 0.003, "after the reversal ({:.0} ms) the window is gone (opacity {:.3})", drive.settle_ms(), done.opacity);
     }
+
+    /// BL5316 (loop #68, review 2026-12-17-0112 41-motion-window-interrupted 2/5: "position, scale, opacity continuity and
+    /// velocity cannot be established here"): the animation trace follows a window past its close. A close takes the surface
+    /// out of the tree at once and runs on as a ghost, and the trace only walked `motion.active`, so the record of an
+    /// interruption stopped exactly where the interruption began - nothing outside the compositor could read the reversal's
+    /// pose, let alone see that it carried on. The ghosts are traced now: after the close the record carries this window's
+    /// close frames, each marked as a reversal, each a step further down from the pose the open left on screen.
+    #[test]
+    fn bl5316_the_animation_trace_follows_an_interrupted_close() {
+        let id = WindowId(5316_201);
+        let _slow = SlowMotion::arm();
+        let mut st = interrupted_close_state(id);
+        let _clock = freeze_clock();
+        st.animation_trace.clear();
+        start(&mut st, id, Kind::Open);
+        tick_at(&mut st, now());
+        // the open is cut short 180 ms in, still opening
+        _clock.advance(Duration::from_millis(180));
+        tick_at(&mut st, now());
+        let open = st.motion.active.get(&id).cloned().expect("the open is running when it is cut short");
+        let v_open = sample(&open, now(), frame_of(&st.windows[&id]), dock_target(&st));
+        assert!(!v_open.done && v_open.opacity > 0.05 && v_open.opacity < 1.0,
+            "the open was still opening when it was cut short (alpha {:.3})", v_open.opacity);
+        let open_frames = st.animation_trace.iter().filter(|e| e.window_id == id.0).count();
+        assert!(open_frames > 0, "the open put frames on the trace");
+
+        // the session's close, the frame loop's own pass
+        let ws = st.windows.get(&id).cloned().unwrap();
+        window_closed(&mut st, &ws);
+        st.windows.remove(&id);
+        assert_eq!(st.motion.ghosts.len(), 1, "the close leaves one closing ghost");
+
+        // the window is out of the tree, yet the trace still carries its reversal
+        for _ in 0..6 {
+            _clock.advance(Duration::from_millis(16));
+            tick_at(&mut st, now());
+        }
+        let close: Vec<&crate::state::AnimationTraceEntry> = st.animation_trace.iter()
+            .filter(|e| e.window_id == id.0 && e.kind == "close")
+            .collect();
+        assert!(!close.is_empty(),
+            "the closing ghost is traced: the record ends at the interrupt without it, so an outside check cannot see the reversal");
+        assert!(close.iter().all(|e| e.reversed),
+            "every frame of the interrupted close says it is a reversal ({:?})",
+            close.iter().map(|e| e.reversed).collect::<Vec<_>>());
+        assert!(close.iter().all(|e| !e.reduced_motion), "reduce motion was off for this window");
+
+        // the recorded opacity is the pose on screen, carried down: it starts at the open's pose and goes down every frame
+        let ops = close.iter().map(|e| e.opacity).collect::<Vec<_>>();
+        assert!(ops[0] <= v_open.opacity && ops[0] > v_open.opacity - 0.05,
+            "the reversal's first traced frame is the pose the open left on screen, a frame further down ({:.3}, the open's was {:.3})",
+            ops[0], v_open.opacity);
+        for w in ops.windows(2) {
+            assert!(w[1] < w[0], "the traced close goes down every frame: {:.4} then {:.4}", w[0], w[1]);
+        }
+        let last = *ops.last().expect("traced frames");
+        assert!(last > 0.0 && last < ops[0],
+            "part way through the reversal the window is still on screen at an intermediate opacity ({last:.3} of {:.3})",
+            ops[0]);
+        // and the scale it traces is the window's own: smaller than the frame it opened into, and going down with it
+        let scales = close.iter().map(|e| e.scale).collect::<Vec<_>>();
+        assert!(scales.iter().all(|s| *s > 0.0 && *s <= 1.0 + 1e-6),
+            "the traced scale is the window's own size against its frame ({scales:?})");
+    }
+
 }
 
 #[cfg(test)]

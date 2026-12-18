@@ -6,7 +6,7 @@ use crate::{
 };
 const ID: WindowId = WindowId(1311);
 const CLIENT: [u8; 4] = [37, 61, 83, 255];
-const COLOURS: [[u8; 3]; 3] = [[232, 100, 90], [232, 180, 74], [90, 186, 168]];
+const COLOURS: [[u8; 3]; 3] = [[255, 95, 87], [254, 188, 46], [40, 200, 64]];
 
 fn scene(dark: bool, unified: bool, scale: f64) -> CompositorState {
     let mut s = CompositorState::new(OutputConfig {

@@ -39,6 +39,7 @@ mod config;
 mod debug;
 mod focusnav;
 mod app_menu;
+mod secure_entry;
 
 // BL3202: about dialog state for the terminal window.
 thread_local! {
@@ -163,6 +164,9 @@ fn main() {
         (config.width, config.height),
     )
     .expect("failed to create Wayland window");
+    // BL9984: session restore may replay a prior maximized state; Terminal
+    // always starts as a centered 80×24 window until the user maximizes it.
+    let _ = window.request_maximized(false);
 
     // BL2019: one control band. Where the compositor offers the unified title row, the tab strip, New tab and both split controls are
     // that 28 px row (the compositor draws only its round buttons, over the corner the first tab's inset keeps clear). Without the
@@ -185,7 +189,12 @@ fn main() {
     let mut renderer = Renderer::new_scaled_f(win_w.max(1), win_h.max(1), window.scale_f());
     let mut glass_white = Renderer::new(1, 1);
     // BL261: use configured font family (falls back to Inter if empty or not found).
-    let mut font = FontCache::with_family(config.font_size, &config.font_family);
+    // BL9984: saved configs from the pre-macOS layout could retain a tiny
+    // proportional font. Terminal's default is a readable monospace face and
+    // its cell metrics must be large enough for the reference 13 pt capture.
+    config.font_size = config.font_size.max(20.0);
+    let family = if config.font_family.trim().is_empty() { "DejaVu Sans Mono" } else { &config.font_family };
+    let mut font = FontCache::with_family(config.font_size, family);
     let mut tabs = TabManager::new_with_size(&config, win_w, win_h);
     // BL420: preferences dialog state — initialized from current config.
     let mut prefs = PrefsDialog::default();
@@ -195,6 +204,9 @@ fn main() {
     let mut hist = histsearch::HistorySearch::default();
     // TM5: shortcuts from the defaults plus ~/.config/sankasi/terminal-keys.json.
     let keymap = keymap::Keymap::load();
+    // BL10040: Secure Keyboard Entry as it was left; the loop applies it to the window
+    secure_entry::load_from(&secure_entry::path());
+    let mut secure_applied = false;
     // BL2977: the application menu for the top bar, and the pipe its commands come back on
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
     if let Some(rt) = &runtime_dir {
@@ -209,7 +221,11 @@ fn main() {
 
     // BL3226: restore saved session before first paint so tabs, CWDs, and scrollback
     // are visible immediately. Falls back to a single new tab if no session file exists.
-    if let Some(session) = TabManager::load_session_from_disk() {
+    // BL10040: a window that Files opened at a folder, or another window (New Window), starts one tab and leaves the saved session
+    // to the first window
+    let launch = app_menu::Launch::parse(std::env::args().skip(1));
+    let saved = if launch.fresh() { None } else { TabManager::load_session_from_disk() };
+    if let Some(session) = saved {
         debug::log(format!("BL3226: restoring {} tab(s) from disk", session.tabs.len()));
         tabs.restore_session(&session, &config);
         // Spawn shells for all restored tabs so they have live PTYs.
@@ -229,6 +245,9 @@ fn main() {
         tabs.new_tab(&config);
         {
             let tab = tabs.active_tab_mut();
+            if let Some(dir) = &launch.working_directory {
+                tab.cwd = dir.clone();
+            }
             let cols = (win_w / 8).max(40) as usize;
             let rows = (crate::tabs::grid_height(win_h) / 18).max(10) as usize;
             tab.state.resize(cols, rows);
@@ -1136,9 +1155,11 @@ fn main() {
 
                     if *pressed && *button == 0x111 {
                         // Right click: open context menu at pointer position.
+                        let link = urls::link_at_point(&tabs, renderer.size(), pointer_pos.0, pointer_pos.1);
                         let tab = tabs.active_tab_mut();
                         tab.state.close_context_menu(); // close any existing menu first
                         tab.state.open_context_menu(pointer_pos.0 as i32, pointer_pos.1 as i32);
+                        tab.state.context_link = link;
                         needs_redraw = true;
                     } else if *pressed && *button == 0x110 {
                         // BL1209: multi-click selection — double-click selects the word,
@@ -1290,6 +1311,16 @@ fn main() {
             // Discard any pending OSC 0 title — we now derive the window title from display_title.
             let _ = active.state.pending_window_title.take();
             window.set_title(&win_title);
+        }
+        // BL10040: Secure Keyboard Entry turned on or off (menu or palette): tell the compositor, and show the check in the menu
+        if secure_entry::on() != secure_applied {
+            secure_applied = secure_entry::on();
+            if !window.set_secure_input(secure_applied) {
+                debug::log(String::from("BL10040: the compositor offers no text input; Secure Keyboard Entry cannot be applied"));
+            }
+            if let Some(rt) = &runtime_dir {
+                let _ = sankasi_appmenu::publish(rt, app_menu::APP_ID, &app_menu::model(&keymap));
+            }
         }
         // every shell has exited (`exit`, Ctrl+D): the window closes, as a terminal's does
         if tabs.all_shells_exited() {
@@ -1472,7 +1503,7 @@ fn run_menu_commands(
         if id == app_menu::NEW_WINDOW {
             app_menu::new_window();
             ran += 1;
-        } else if KNOWN.contains(&id.as_str()) || id == "zoom_reset" {
+        } else if KNOWN.contains(&id.as_str()) || id == "zoom_reset" || id == secure_entry::ACTION {
             run_action(&id, config, font, tabs, clip, win, prefs);
             ran += 1;
         // BL3202: Help menu commands — handled outside run_action since they're not window actions.
@@ -1519,6 +1550,23 @@ fn run_action(
         "prev_tab" => tabs.prev_tab(),
         "split_horizontal" => tabs.split_horizontal(config),
         "split_vertical" => tabs.split_vertical(config),
+        // BL10040: Cmd+D on a Mac splits the pane top and bottom
+        "split_pane" => tabs.split_horizontal(config),
+        secure_entry::ACTION => {
+            secure_entry::toggle();
+        }
+        "new_window" => app_menu::open_new_window(),
+        // BL10040: Ctrl+Shift+Up/Down still move to a pane above or below; with none that way they jump between prompts
+        "prev_prompt" => {
+            if !tabs.focus_adjacent(KEY_UP) {
+                tabs.active_tab_mut().state.scroll_to_previous_prompt();
+            }
+        }
+        "next_prompt" => {
+            if !tabs.focus_adjacent(KEY_DOWN) {
+                tabs.active_tab_mut().state.scroll_to_next_prompt();
+            }
+        }
         "next_pane" => tabs.focus_next_pane(),
         "prev_pane" => tabs.focus_prev_pane(),
         "grow_pane" => tabs.resize_active_pane(1),
@@ -2152,7 +2200,7 @@ fn draw_frame_hover(
     // BL9958: the row's items placed by the component (clear of the traffic lights, 8 px apart) for this frame's presses.
     let _row = bl9958_row::layout_row(tabs, buf.size().0);
     // BL9984: one session uses the unified title bar; tabs appear for 2+ sessions.
-    if tabs.len() > 1 {
+    if tabs::shows_separate_tab_bar(tabs.len()) {
         draw_strip_layer(buf, theme, font, tabs, strip_glass_fill(theme, tab_bar_bg), hover, now);
     } else {
         titlerow::draw_single_session_bar(buf, theme, tabs, tab_bar_bg);
@@ -3363,7 +3411,7 @@ mod tests {
     #[test]
     fn tm6_geometry_defaults() {
         let c = TermConfig::default();
-        assert_eq!((c.width, c.height), (648, 464), "BL9984 default window fits 80x24 cells");
+        assert_eq!((c.width, c.height), (800, 696), "BL9984 default window fits 80x24 cells");
         assert!((36..=40).contains(&tabs::tab_bar_h()), "TM6 tab strip 36-40");
         assert!(tabs::TAB_W >= 150, "tabs are wide enough for a title and a close glyph");
         assert!(tabs::grid_top() - tabs::tab_bar_h() >= 8, "breathing room under the strip");
@@ -4083,16 +4131,11 @@ mod tests {
     // BL3783: updated for BL4116 redesign — context menu is now 9 items without link actions.
     #[test]
     fn context_menu_items_are_correct() {
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS.len(), 9);
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[0], "Copy");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[1], "Paste");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[2], "Select All");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[3], "Find");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[4], "Split Horizontal");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[5], "Split Vertical");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[6], "New Tab");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[7], "Close Tab");
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS[8], "Preferences");
+        // BL10040: macOS Terminal's Clear, Open URL and Look Up after Copy, Paste and Select All
+        assert_eq!(
+            TerminalState::CONTEXT_MENU_ITEMS,
+            ["Copy", "Paste", "Select All", "Clear", "Open URL", "Look Up", "Find", "Split Horizontal", "Split Vertical", "New Tab", "Close Tab", "Preferences"]
+        );
     }
 
     /// Scrollback limit setting clamps correctly.
@@ -4914,19 +4957,23 @@ mod tests {
 // BL2506: pub(crate) so bl2506_tests can verify CopyLinkAddress action resolution; Debug for panic formatting.
 #[derive(Debug)]
 // BL3783: added Find, SplitHorizontal, SplitVertical, CloseTab for BL4116 redesign menu.
-pub(crate) enum MenuAction { Copy, Paste, SelectAll, OpenLink(String), CopyLinkAddress(String), Find, SplitHorizontal, SplitVertical, NewTab, CloseTab, Preferences, ClearScrollback, Reset, RenameTab, ReopenTab, RestartShell, None }
+pub(crate) enum MenuAction { Copy, Paste, SelectAll, Open(urls::Link), LookUp(String), OpenLink(String), CopyLinkAddress(String), Find, SplitHorizontal, SplitVertical, NewTab, CloseTab, Preferences, ClearScrollback, Reset, RenameTab, ReopenTab, RestartShell, None }
 // BL3783: dispatch table updated for BL4116 redesign — 9 items, no link actions.
-pub(crate) fn menu_action(i: usize, _state: &TerminalState, _row: usize, _col: usize) -> MenuAction {
-    match i {
-        0 => MenuAction::Copy,
-        1 => MenuAction::Paste,
-        2 => MenuAction::SelectAll,
-        3 => MenuAction::Find,
-        4 => MenuAction::SplitHorizontal,
-        5 => MenuAction::SplitVertical,
-        6 => MenuAction::NewTab,
-        7 => MenuAction::CloseTab,
-        8 => MenuAction::Preferences,
+pub(crate) fn menu_action(i: usize, state: &TerminalState, _row: usize, _col: usize) -> MenuAction {
+    // BL10040: by label, so the order of CONTEXT_MENU_ITEMS is the only list
+    match TerminalState::CONTEXT_MENU_ITEMS.get(i).copied() {
+        Some("Copy") => MenuAction::Copy,
+        Some("Paste") => MenuAction::Paste,
+        Some("Select All") => MenuAction::SelectAll,
+        Some("Clear") => MenuAction::ClearScrollback,
+        Some("Open URL") => state.context_open_target().map_or(MenuAction::None, MenuAction::Open),
+        Some("Look Up") => state.lookup_text().map_or(MenuAction::None, MenuAction::LookUp),
+        Some("Find") => MenuAction::Find,
+        Some("Split Horizontal") => MenuAction::SplitHorizontal,
+        Some("Split Vertical") => MenuAction::SplitVertical,
+        Some("New Tab") => MenuAction::NewTab,
+        Some("Close Tab") => MenuAction::CloseTab,
+        Some("Preferences") => MenuAction::Preferences,
         _ => MenuAction::None,
     }
 }
@@ -4945,6 +4992,8 @@ fn run_context_action(action: MenuAction, tabs: &mut TabManager, config: &TermCo
         MenuAction::Paste => { let text = clip.read_text(); tabs.paste_active(text, config.paste_confirm_lines); }
         MenuAction::SelectAll => { tabs.select_all_active(); }
         MenuAction::OpenLink(url) => urls::open(&url),
+        MenuAction::Open(link) => urls::open_link(&link),
+        MenuAction::LookUp(text) => urls::look_up(&text),
         // BL2506: copy the URL under the cursor to the clipboard without opening it.
         MenuAction::CopyLinkAddress(url) => clip.set_text(&url),
         MenuAction::NewTab => tabs.new_tab(config),
@@ -5018,6 +5067,9 @@ mod bl4108_tests;
 #[path = "bl4710_tests.rs"]
 mod bl4710_tests;
 #[cfg(test)]
+#[path = "bl10040_tests.rs"]
+mod bl10040_tests;
+#[cfg(test)]
 #[path = "bl4716_tests.rs"]
 mod bl4716_tests;
 #[cfg(test)]
@@ -5030,6 +5082,12 @@ mod bl5292_loop66_tests;
 mod bl5292_loop74_tests;
 #[cfg(test)]
 mod bl5292_loop78_tests;
+#[cfg(test)]
+#[path = "bl5292_loop95_tests.rs"]
+mod bl5292_loop95_tests;
+#[cfg(test)]
+#[path = "bl5292_loop99_tests.rs"]
+mod bl5292_loop99_tests;
 #[cfg(test)]
 #[path = "bl9016_tests.rs"]
 mod bl9016_tests;

@@ -331,11 +331,10 @@ pub fn resize_edges_on(ws: &WindowState, x: i32, y: i32) -> u32 {
     // frame and 10 px outside it along both of its sides (-GRIP_CORNER_OUT..GRIP_IN, 14 px), so its far corner ends
     // one px past where the 6 px edge band reaches on the diagonal. A point in the square takes both of its edges
     // whatever the edges alone would say: the cursor over a corner never flickers to an edge's arrow.
-    // the side distance runs from 4 px inside the frame (-GRIP_IN) to GRIP_IN + GRIP_CORNER_OUT outside it: a 14 x 14 px
-    // square on each side of the frame corner
+    // The side distance runs from 10 px outside the frame to 4 px inside it.
     let in_square = |v: i32, c: i32, away: i32| {
         let d = (v - c) * away;
-        (d >= -GRIP_IN) && (d <= GRIP_IN + GRIP_CORNER_OUT)
+        (d >= -GRIP_CORNER_OUT) && (d <= GRIP_IN)
     };
     if in_square(x, l, 1) && in_square(y, t, 1) {
         return EDGE_TOP | EDGE_LEFT;
@@ -1637,6 +1636,7 @@ pub fn set_focus(state: &mut CompositorState, id: Option<WindowId>) {
                         opacity: 1.0,
                         scale: 1.0,
                         reduced_motion: false,
+                        reversed: false,
                     });
             }
         }
@@ -1653,6 +1653,7 @@ pub fn set_focus(state: &mut CompositorState, id: Option<WindowId>) {
                     opacity: 1.0,
                     scale: 1.0,
                     reduced_motion: false,
+                    reversed: false,
                 });
         }
         // Bound ring buffer
@@ -2018,6 +2019,45 @@ fn select_tab_from(state: &mut CompositorState, from: WindowId, to: WindowId) {
     state.pane.select_tab(to.0);
     sync_tabs(state);
     set_focus(state, Some(to));
+}
+
+/// BL9957 (Window > Merge All Windows): every ordinary window of `app` becomes one frame of tabs. The front window
+/// (most recently focused, the window switcher's order) is the shown tab and the first tab; the rest follow in the same
+/// order. Full-screen and hosted windows are left out, and an app with fewer than two windows is left as it is. The ids
+/// that joined the frame, front first; empty when nothing merged.
+pub fn merge_all_windows(state: &mut CompositorState, app: &str) -> Vec<WindowId> {
+    if app.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut ids: Vec<WindowId> = state.focus_mru().collect();
+    let mut seen: std::collections::HashSet<WindowId> = ids.iter().copied().collect();
+    let mut rest: Vec<WindowId> = state.windows.keys().copied().filter(|w| !seen.contains(w)).collect();
+    rest.sort_by_key(|w| w.0);
+    ids.extend(rest);
+    let mine: Vec<WindowId> = ids
+        .into_iter()
+        .filter(|id| {
+            let ws = &state.windows[id];
+            ws.app_id == app && !ws.fullscreen && ws.host_id.is_none()
+        })
+        .collect();
+    if mine.len() < 2 {
+        return Vec::new();
+    }
+    let target = mine[0];
+    let mut prev = target;
+    let mut merged = vec![target];
+    for &id in &mine[1..] {
+        if state.pane.tab_together(prev.0, id.0) {
+            merged.push(id);
+            prev = id;
+        }
+    }
+    // the front window is the shown tab, and the frame takes the place it had
+    state.pane.select_tab(target.0);
+    sync_tabs(state);
+    set_focus(state, Some(target));
+    merged
 }
 
 /// Takes a window out of its frame into a window of its own.
@@ -4254,6 +4294,10 @@ mod bl2416_tests;
 #[cfg(test)]
 #[path = "bl5310_tests.rs"]
 mod bl5310_tests;
+
+#[cfg(test)]
+#[path = "bl5317_tests.rs"]
+mod bl5317_tests;
 
 #[cfg(test)]
 #[path = "bl9957_tests.rs"]
@@ -8287,7 +8331,7 @@ mod bl9953_resize_band_tests {
             .collect::<Vec<_>>();
         assert!(bad.is_empty(), "the bands: {} of {} points off: {}", bad.len(), pts.len(), bad.join(", "));
         // the corners: the 14 x 14 px square at each frame corner, every point of it both of its edges
-        for d in -GRIP_OUT..=GRIP_IN + GRIP_CORNER_OUT {
+        for d in -GRIP_CORNER_OUT..=GRIP_IN {
             let e = edges(&s, L + d, T + d);
             assert_eq!(e, EDGE_TOP | EDGE_LEFT, "top-left corner at {d}, {d}");
         }

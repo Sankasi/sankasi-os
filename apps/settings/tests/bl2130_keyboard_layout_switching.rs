@@ -1,5 +1,5 @@
 //! BL2130 (settings/tests, P1): real Keyboard-pane layout switching. A French layout is added the way the Keyboard pane's Add control adds it
-//! (the real `sankasi-settings --apply keyboard-add:fr`, which writes desktop.json through the same desktop_config call), Super+Space
+//! (the real `sankasi-settings --apply keyboard-add:fr`, which writes desktop.json through the same desktop_config call), Ctrl+Space
 //! switches to it through the seat's real key path, and the compositor's real keymap changes: a physical key (the one that is `a` on the
 //! US layout) is delivered to a real Wayland client, whose own xkb state, built from the keymap the compositor sent it, makes `q` of it
 //! (AZERTY); switching back makes `a` again. The layout indicator follows each time: the compositor's switch message (HUD) and the active

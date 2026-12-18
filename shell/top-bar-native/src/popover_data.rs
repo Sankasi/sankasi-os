@@ -337,7 +337,7 @@ pub enum NotifRow {
 /// BL466: height of the clear-all button area in the title row.
 pub const NOTIF_CLEAR_ALL_H: f32 = 28.0;
 /// BL466: width of the per-notification dismiss button (right side of each item).
-pub const NOTIF_DISMISS_W: f32 = 28.0;
+pub const NOTIF_DISMISS_W: f32 = 32.0;
 /// BL3370: each row of Clear All fades out over the fast token (look-and-feel.md section 9, 140 ms); the rows start 20 ms apart, and the start
 /// offset is capped so the last row is gone by 300 ms whatever the count (BL3031's 80 ms rows within 200 ms are superseded).
 pub const NOTIF_CLEAR_ALL_FADE_MS: u64 = 140;
@@ -568,7 +568,7 @@ pub fn notif_tab_hit(w: f32, x: f32, y: f32, tab: crate::today::Tab, has_notific
 /// side of the item, below the timestamp band: the timestamp, the unread dot and the body never share a
 /// target with it, and the whole right edge of the row is no longer dismiss-ambiguous.
 pub fn notif_dismiss_rect(w: f32, item_top: f32) -> (f32, f32, f32, f32) {
-    (w - PAD - NOTIF_DISMISS_W, item_top + 12.0, NOTIF_DISMISS_W, NOTIF_DISMISS_W)
+    (w - PAD - NOTIF_DISMISS_W, item_top + 10.0, NOTIF_DISMISS_W, NOTIF_DISMISS_W)
 }
 
 /// BL466: whether (x, y) hits the dismiss button on a notification item (popup-local). BL4803: the target is
@@ -2326,7 +2326,7 @@ mod tests {
         let top = 40.0_f32;
         let (rx, ry, rw, rh) = notif_dismiss_rect(w, top);
         // the target is the painted 28×28 button at the right edge, 12 px below the item's top
-        assert_eq!((rx, ry, rw, rh), (w - PAD - NOTIF_DISMISS_W, top + 12.0, NOTIF_DISMISS_W, NOTIF_DISMISS_W));
+        assert_eq!((rx, ry, rw, rh), (w - PAD - NOTIF_DISMISS_W, top + 10.0, NOTIF_DISMISS_W, NOTIF_DISMISS_W));
         // the target is only the button: a click on the right edge above or below it is not a dismiss
         assert!(!notif_dismiss_hit(w, w - PAD - 4.0, top + 2.0, top), "above the button: not dismiss");
         assert!(!notif_dismiss_hit(w, w - PAD - 4.0, top + NOTIF_ITEM_H - 4.0, top), "below the button: not dismiss");
@@ -2916,9 +2916,9 @@ mod tests {
         let w = 360.0_f32;
         let item_top = 200.0_f32;
         // inside the dismiss button
-        assert!(super::notif_dismiss_hit(w, w - 20.0, item_top + 12.0 + 10.0, item_top));
+        assert!(super::notif_dismiss_hit(w, w - 20.0, item_top + 10.0 + 10.0, item_top));
         // left of the dismiss button misses
-        assert!(!super::notif_dismiss_hit(w, w - 50.0, item_top + 12.0 + 10.0, item_top));
+        assert!(!super::notif_dismiss_hit(w, w - 50.0, item_top + 10.0 + 10.0, item_top));
         // above the item misses
         assert!(!super::notif_dismiss_hit(w, w - 20.0, item_top - 1.0, item_top));
     }

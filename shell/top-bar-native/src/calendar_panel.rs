@@ -690,6 +690,8 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
     end
 }
 #[cfg(test)]
+#[path = "bl5605_loop58_tests.rs"]
+mod bl5605_loop58_tests;
 #[path = "bl5093_tests.rs"]
 mod bl5093_tests;
 #[cfg(test)]

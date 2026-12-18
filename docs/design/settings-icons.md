@@ -33,6 +33,8 @@ Each Settings sidebar row displays a **colorful rounded-square tile** with a whi
 | accessibility | Accessibility | #0A79AB | #0369A1 | #FFFFFF | Cyan-blue — inclusive access |
 | info | About | #64748B | #475569 | #FFFFFF | Neutral grey — informational |
 | refresh | Software Update | #F59E0B | #D97706 | #FFFFFF | Amber-gold — update/renewal |
+| lock | Lock Screen | #57534E | #44403C | #FFFFFF | Warm stone — locked metal; hue-distinct from the cool zinc/slate hardware rows (BL10006) |
+| share | Sharing / AirDrop Handoff | #C2410C | #9A3412 | #FFFFFF | Burnt orange — radiating handoff; hue-distinct from the amber update-gold and the blue connectivity rows (BL10006) |
 | search | Spotlight (BL9891) | #0EA5E9 | #0E7490 | #FFFFFF | Sky — search/spotlight beacon; hue-distinct from the cyan-blue peripheral rows |
 
 All glyph colours are `#FFFFFF`. White-on-tile contrast ≥ 4.5:1 verified for every gradient stop.

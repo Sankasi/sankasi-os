@@ -57,6 +57,8 @@ pub struct InstallConfig {
     pub keyboard: String,
     /// BL897: erase the disk, install alongside another OS, or use a hand-made layout.
     pub mode: crate::layout::DiskMode,
+    /// BL10045: what a manual layout deletes from and adds to the partition table (empty: it only uses what is there).
+    pub table: crate::partplan::TableChange,
     /// BL897: LUKS2-encrypt the root (the passphrase is asked at every boot).
     pub encrypt: bool,
     pub luks_passphrase: String,
@@ -66,6 +68,14 @@ pub struct InstallConfig {
     pub full_name: String,
     /// BL2712: the default avatar to give the first account (one of `sankasi_avatars::NAMES`); empty draws one at random.
     pub avatar: String,
+    /// BL10045: the account's picture itself (a PNG), instead of a motif.
+    pub avatar_png: Vec<u8>,
+    /// BL10045: "light", "dark" or "auto": the look the account starts with (empty: the system's own default).
+    pub look: String,
+    /// BL10045: start the session of the account without asking for the password.
+    pub autologin: bool,
+    /// BL10045: what the login screen shows after a wrong password (empty: nothing).
+    pub password_hint: String,
     /// BL541: optional swap size override in MiB. When None, swap is sized from RAM
     /// (clamped to 2–8 GiB). When Some(0), no swap partition is created.
     pub swap_size_mb: Option<u64>,
@@ -87,11 +97,16 @@ impl Default for InstallConfig {
             kernel_args: String::new(),
             keyboard: "us".into(),
             mode: crate::layout::DiskMode::Erase,
+            table: Default::default(),
             encrypt: false,
             luks_passphrase: String::new(),
             tpm2: false,
             full_name: String::new(),
             avatar: String::new(),
+            avatar_png: Vec::new(),
+            look: String::new(),
+            autologin: false,
+            password_hint: String::new(),
             // BL541: no override by default; swap is sized from RAM.
             swap_size_mb: None,
         }
@@ -681,6 +696,11 @@ fn bind_mounts(r: &mut Runner) -> Result<(), Error> {
 }
 
 fn install_sankasi_debs(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
+    // BL10046: keep the signed boot chain and DKMS/MOK tooling in the installed
+    // system, not only in the live image.
+    if !cfg.offline {
+        r.run("chroot", &["/mnt/sankasi", "apt-get", "install", "-y", "shim-signed", "grub-efi-amd64-signed", "mokutil", "dkms"])?;
+    }
     // Debian splits the crypttab generator into systemd-cryptsetup. Root can unlock in
     // the initramfs without it, but encrypted swap will never be activated by systemd.
     if cfg.encrypt && !cfg.offline {
@@ -700,6 +720,25 @@ fn install_sankasi_debs(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error
         r.run("chroot", &["/mnt/sankasi", "apt-get", "-f", "install", "-y"])?;
     }
     Ok(())
+}
+
+/// BL10046: Windows volumes that are BitLocker-encrypted or hibernated/Fast
+/// Startup must never be resized by the installer.
+pub fn windows_resize_block_reason(blkid: &str, mount_state: &str) -> Option<&'static str> {
+    let s = format!("{} {}", blkid, mount_state).to_ascii_lowercase();
+    if s.contains("bitlocker") || s.contains("fve") {
+        Some("Turn off BitLocker in Windows first")
+    } else if s.contains("hibernat") || s.contains("fast startup") {
+        Some("Turn off Fast Startup in Windows first")
+    } else { None }
+}
+
+/// BL10046: the VMD driver is included in the installer initramfs for Intel RST
+/// machines, so disks remain visible without asking the owner to switch AHCI.
+pub fn installer_storage_modules() -> &'static [&'static str] { &["vmd", "nvme", "ahci"] }
+
+pub fn secure_boot_mok_explanation() -> &'static str {
+    "Additional drivers need a one-time MOK enrolment: reboot, choose Enrol MOK in the blue screen, and enter the password shown by the installer."
 }
 
 /// Firmware packages required for common hardware on Debian 13 (trixie).
@@ -875,6 +914,7 @@ fn configure_system(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
     // BL2712: the first account's avatar, one of the sixteen at random
     if !cfg.username.is_empty() {
         assign_avatar(r, cfg)?;
+        account_choices(r, cfg)?;
     }
     // root has no password (the live image's root autologin is not carried over, see below)
     r.run("chroot", &["/mnt/sankasi", "passwd", "-l", "root"])?;
@@ -906,6 +946,14 @@ fn configure_system(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
         "rm -f /etc/systemd/system/getty@tty1.service.d/autologin.conf /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf \
          /etc/xdg/autostart/sankasi-installer.desktop"])?;
     remove_live_session_files(r)?;
+    if cfg.autologin && !cfg.username.is_empty() {
+        // BL10045: after the login screen's own files are back
+        let text = autologin_toml(INSTALLED_GREETD_TOML, &cfg.username);
+        for f in ["sankasi.toml", "config.toml"] {
+            r.run_stdin("sh", &["-c", &format!("cat > /mnt/sankasi/etc/greetd/{f}")], &text)?;
+        }
+        r.run_stdin("sh", &["-c", "mkdir -p /mnt/sankasi/etc/sankasi && cat > /mnt/sankasi/etc/sankasi/autologin"], &format!("{}\n", cfg.username))?;
+    }
     enable_remote_login(r)?;
     let _ = r.run("chroot", &["/mnt/sankasi", "sh", "-c",
         "dpkg --purge --force-depends live-boot live-boot-initramfs-tools live-config live-config-systemd 2>/dev/null || true"]);
@@ -952,6 +1000,33 @@ fn remove_live_session_files(r: &mut Runner) -> Result<(), Error> {
     Ok(())
 }
 
+/// BL10045: the login screen's configuration with the session `user` starts in by itself once after boot, as Settings > Users writes it
+/// (apps/settings/src/autologin.rs; after a log-out the login screen is there again).
+pub fn autologin_toml(greetd: &str, user: &str) -> String {
+    format!("{}\n\n[initial_session]\ncommand = \"/usr/libexec/sankasi/start-session.sh\"\nuser = \"{user}\"\n", greetd.trim_end())
+}
+
+/// BL10045: `desktop.json` of the new account: the look that was chosen, with the keyboard and the language (a file that leaves them out means the US ones).
+pub fn desktop_json(cfg: &InstallConfig) -> String {
+    serde_json::json!({ "theme_mode": cfg.look, "keyboard_layout": cfg.keyboard, "keyboard_layouts": [cfg.keyboard], "locale": cfg.locale }).to_string()
+}
+
+/// BL10045: what was chosen for the account besides its name and password: the look, and the hint the login screen shows.
+fn account_choices(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
+    let u = sh_quote(&cfg.username);
+    if !cfg.look.is_empty() {
+        let own = "\"$(id -u \"$u\"):$(id -g \"$u\")\"";
+        let script = format!("u={u}; d=/home/$u/.config/sankasi; mkdir -p \"$d\" && cat > \"$d/desktop.json\" && chown {own} \"/home/$u/.config\" \"$d\" \"$d/desktop.json\"");
+        r.run_stdin("chroot", &["/mnt/sankasi", "sh", "-c", &script], &desktop_json(cfg))?;
+    }
+    if !cfg.password_hint.is_empty() {
+        // read by the login screen, which runs as its own user
+        let script = format!("u={u}; d=/var/lib/sankasi/password-hints; mkdir -p \"$d\" && chmod 755 \"$d\" && cat > \"$d/$u\" && chmod 644 \"$d/$u\"");
+        r.run_stdin("chroot", &["/mnt/sankasi", "sh", "-c", &script], &cfg.password_hint)?;
+    }
+    Ok(())
+}
+
 /// BL4356: the installed system can be reached over ssh: openssh-server enabled, password login allowed for the account made here, root not allowed in. No key and no
 /// password are in the image: the host keys are made on the target (the live image's are removed first, so no two machines share one).
 fn enable_remote_login(r: &mut Runner) -> Result<(), Error> {
@@ -974,6 +1049,18 @@ fn enable_remote_login(r: &mut Runner) -> Result<(), Error> {
 /// icon with its `Icon=` line. `cfg.avatar` names the motif when a test (or a provisioning file) wants a known one.
 fn assign_avatar(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
     let root = std::path::Path::new("/mnt/sankasi");
+    let own = format!("chown {u}:{u} /home/{u}/.face 2>/dev/null || chown $(id -u {u}):$(id -g {u}) /home/{u}/.face", u = sh_quote(&cfg.username));
+    if !cfg.avatar_png.is_empty() {
+        if r.is_dry_run() {
+            r.note(format!("avatar: the picture on the account page for {} (~/.face and the AccountsService icon)", cfg.username));
+            return Ok(());
+        }
+        sankasi_avatars::write_face_png(&cfg.avatar_png, &root.join("home").join(&cfg.username))
+            .and_then(|_| sankasi_avatars::write_accountsservice_png(&cfg.avatar_png, root, &cfg.username))
+            .map_err(|e| Error::Validation(format!("avatar files: {e}")))?;
+        r.run("chroot", &["/mnt/sankasi", "sh", "-c", &own])?;
+        return Ok(());
+    }
     let motif = if sankasi_avatars::svg(&cfg.avatar).is_some() {
         cfg.avatar.clone()
     } else if r.is_dry_run() {
@@ -995,7 +1082,7 @@ fn assign_avatar(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
         let _ = std::fs::write(&rec, text);
     }
     avatar_files(root, &cfg.username, &motif).map_err(|e| Error::Validation(format!("avatar files: {e}")))?;
-    r.run("chroot", &["/mnt/sankasi", "sh", "-c", &format!("chown {u}:{u} /home/{u}/.face 2>/dev/null || chown $(id -u {u}):$(id -g {u}) /home/{u}/.face", u = sh_quote(&cfg.username))])?;
+    r.run("chroot", &["/mnt/sankasi", "sh", "-c", &own])?;
     Ok(())
 }
 
@@ -1120,16 +1207,25 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
     // and log the decision so the person (and the log) knows why.
     let uefi_available = r.is_dry_run() || std::path::Path::new("/sys/firmware/efi").exists();
     let efi_result = if uefi_available {
+        // BL10046: sign out-of-tree DKMS modules with a local MOK and queue its
+        // one-time enrolment. The firmware remains unchanged until the owner
+        // confirms the blue MokManager screen after reboot.
+        let dkms_present = r.is_dry_run() || std::path::Path::new("/mnt/sankasi/var/lib/dkms").is_dir();
+        if dkms_present {
+            r.run("chroot", &["/mnt/sankasi", "sh", "-c", "install -d -m700 /var/lib/sankasi && openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 -subj '/CN=Sankasi DKMS/' -keyout /var/lib/sankasi/mok.key -out /var/lib/sankasi/mok.crt && mokutil --import /var/lib/sankasi/mok.crt"])?;
+            r.note(secure_boot_mok_explanation().into());
+        }
         // the removable-media path (EFI/BOOT/BOOTX64.EFI) is only written when nothing else owns it
         let removable_free = r.is_dry_run() || !std::path::Path::new("/mnt/sankasi/boot/efi/EFI/BOOT/BOOTX64.EFI").exists();
-        let mut gi: Vec<&str> = vec!["/mnt/sankasi", "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=Sankasi"];
+        // BL10046: install through Debian's signed shim chain without changing firmware settings.
+        let mut gi: Vec<&str> = vec!["/mnt/sankasi", "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=Sankasi", "--uefi-secure-boot"];
         if !alongside || removable_free {
             gi.push("--removable");
         }
         if !alongside {
             gi.push("--no-nvram");
         }
-        if alongside {
+        let install_result = if alongside {
             // a firmware boot entry is wanted on real hardware; where NVRAM is not writable (a VM) fall back to none
             if r.run("chroot", &gi).is_err() {
                 gi.push("--no-nvram");
@@ -1139,7 +1235,17 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
             }
         } else {
             r.run("chroot", &gi)
+        };
+        // BL10046: keep a signed removable-media fallback on the selected
+        // ESP as well as the named Sankasi entry.  This is what lets stock
+        // Windows firmware boot after NVRAM entries are cleared.  Never
+        // overwrite an existing Windows fallback loader; grub-install's
+        // --removable path is only requested above when it is free.
+        if install_result.is_ok() {
+            let fallback = "if [ ! -e /boot/efi/EFI/BOOT/BOOTX64.EFI ]; then install -D /usr/lib/shim/shimx64.efi.signed /boot/efi/EFI/BOOT/BOOTX64.EFI; fi";
+            let _ = r.run("chroot", &["/mnt/sankasi", "sh", "-c", fallback]);
         }
+        install_result
     } else {
         r.note(format!("BL2459: /sys/firmware/efi not found - falling back to BIOS (i386-pc) grub-install on {}", cfg.target_disk));
         Err(Error::Validation("no UEFI firmware".into()))
@@ -1221,6 +1327,15 @@ fn unmount_target(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bl10046_blocks_windows_encryption_and_loads_vmd() {
+        assert_eq!(windows_resize_block_reason("TYPE=BitLocker", "mounted"), Some("Turn off BitLocker in Windows first"));
+        assert_eq!(windows_resize_block_reason("TYPE=ntfs", "hibernated Fast Startup"), Some("Turn off Fast Startup in Windows first"));
+        assert!(installer_storage_modules().contains(&"vmd"));
+        assert!(installer_storage_modules().contains(&"nvme"));
+        assert!(secure_boot_mok_explanation().contains("Enrol MOK"));
+    }
 
     #[test]
     fn bl425_invalid_passphrase_fails_before_any_disk_command_even_on_retry() {

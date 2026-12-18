@@ -23,7 +23,7 @@ fn run(link: &urls::Link, url_opener: &std::path::Path, editor: &std::path::Path
     let status = urls::open_command_for(link, url_opener.as_os_str(), editor.as_os_str()).status().unwrap();
     assert!(status.success());
     let which = match link {
-        urls::Link::Url(_) => url_opener,
+        urls::Link::Url(_) | urls::Link::Path(_) => url_opener,
         urls::Link::File { .. } => editor,
     };
     std::fs::read_to_string(format!("{}.args", which.display())).unwrap().lines().map(str::to_string).collect()

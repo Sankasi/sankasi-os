@@ -212,8 +212,8 @@ loud 10 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get 
     -o Dpkg::Options::=--force-confold \
     sankasi-core sankasi-installer openssh-server \
     network-manager pulseaudio dbus-user-session polkitd \
-    fonts-noto-core fonts-noto-mono fonts-noto-cjk fonts-noto-color-emoji adwaita-icon-theme \
-    linux-image-amd64 grub-efi-amd64-bin efibootmgr \
+    fonts-noto-core fonts-noto-ui-core fonts-noto-extra fonts-noto-mono fonts-noto-cjk fonts-noto-color-emoji adwaita-icon-theme \
+    linux-image-amd64 grub-efi-amd64-bin grub-efi-amd64-signed shim-signed mokutil efibootmgr \
     live-boot live-boot-initramfs-tools initramfs-tools cryptsetup cryptsetup-initramfs systemd-cryptsetup plymouth plymouth-label os-prober ntfs-3g \
     grub-efi-amd64 grub-common gdisk parted dosfstools e2fsprogs squashfs-tools util-linux sudo locales xterm \
     systemd-timesyncd wpasupplicant firmware-iwlwifi firmware-realtek firmware-atheros firmware-misc-nonfree firmware-intel-sound firmware-sof-signed
@@ -342,9 +342,34 @@ else
     mkfs.vfat -F 32 "${BUILD_DIR}/efi.img" >/dev/null 2>&1
     mount -o loop "${BUILD_DIR}/efi.img" "${BUILD_DIR}/efi-mount"
 fi
+# BL10053: an ISO's signed UEFI chain must be a real El Torito FAT image.
+# grub-mkrescue's generated unsigned core image is retained only for the BIOS
+# hybrid path; firmware enters shim -> signed gcdx64 -> MokManager from this
+# explicit efi.img.
+if [ "$BUILD_ISO" = true ]; then
+    dd if=/dev/zero of="${BUILD_DIR}/efi.img" bs=1M count=64 2>/dev/null
+    mkfs.vfat -F 32 "${BUILD_DIR}/efi.img" >/dev/null 2>&1
+    mount -o loop "${BUILD_DIR}/efi.img" "${BUILD_DIR}/efi-mount"
+fi
 mkdir -p "${BUILD_DIR}/efi-mount/EFI/BOOT"
 
-# Generate GRUB EFI binary. Modules are positional args; -p sets the
+# BL10046: use Microsoft's signed shim and Debian's signed GRUB when available.
+SIGNED_SHIM="${BUILD_DIR}/rootfs/usr/lib/shim/shimx64.efi.signed"
+SIGNED_GRUB="${BUILD_DIR}/rootfs/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed"
+[ -f "$SIGNED_GRUB" ] || SIGNED_GRUB="${BUILD_DIR}/rootfs/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
+SIGNED_MOK="${BUILD_DIR}/rootfs/usr/lib/shim/mmx64.efi.signed"
+[ -f "$SIGNED_MOK" ] || SIGNED_MOK="${BUILD_DIR}/rootfs/usr/lib/shim/mmx64.efi"
+if [ -f "$SIGNED_SHIM" ] && [ -f "$SIGNED_GRUB" ]; then
+    # BL10046: keep the removable-media path explicit.  Windows firmware
+    # looks here when no NVRAM entry exists, and shim is the Microsoft-signed
+    # first stage (never replace it with an unsigned grub-mkimage fallback).
+    cp "$SIGNED_SHIM" "${BUILD_DIR}/efi-mount/EFI/BOOT/BOOTX64.EFI"
+    cp "$SIGNED_GRUB" "${BUILD_DIR}/efi-mount/EFI/BOOT/grubx64.efi"
+    [ -f "$SIGNED_MOK" ] && cp "$SIGNED_MOK" "${BUILD_DIR}/efi-mount/EFI/BOOT/mmx64.efi"
+else
+
+# Generate GRUB EFI binary only for environments without Debian's signed
+# chain. Modules are positional args; -p sets the
 # embedded prefix so GRUB can find its modules at runtime.
 if ! grub-mkimage -O x86_64-efi \
     -p /EFI/BOOT \
@@ -354,8 +379,10 @@ if ! grub-mkimage -O x86_64-efi \
     umount "${BUILD_DIR}/efi-mount" 2>/dev/null || true
     exit 1
 fi
+fi
 
 # GRUB config
+mkdir -p "${BUILD_DIR}/efi-mount/EFI/debian"
 cat > "${BUILD_DIR}/efi-mount/EFI/BOOT/grub.cfg" <<'GRUB'
 set timeout=3
 set default=0
@@ -366,6 +393,7 @@ menuentry "Install Sankasi OS" {
     initrd /boot/initrd.img
 }
 GRUB
+cp "${BUILD_DIR}/efi-mount/EFI/BOOT/grub.cfg" "${BUILD_DIR}/efi-mount/EFI/debian/grub.cfg"
 
 # --- Step 5: Assemble final image (raw .img or hybrid .iso) ---
 if [ "$BUILD_ISO" = true ]; then
@@ -390,7 +418,10 @@ if [ "$BUILD_ISO" = true ]; then
         -noappend -comp xz -quiet 2>/dev/null
 
     # EFI bootloader — copy BEFORE unmounting efi-mount.
+    cp "${BUILD_DIR}/efi.img" "${ISO_STAGE}/EFI/BOOT/efi.img" 2>/dev/null || true
     cp "${BUILD_DIR}/efi-mount/EFI/BOOT/BOOTX64.EFI" "${ISO_STAGE}/EFI/BOOT/"
+    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/grubx64.efi" "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
+    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/mmx64.efi" "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
     cp /usr/lib/grub/x86_64-efi/*.mod "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
     mountpoint -q "${BUILD_DIR}/efi-mount" && umount "${BUILD_DIR}/efi-mount"
 
@@ -414,16 +445,23 @@ GRUB_ISO
     mkdir -p "${ISO_STAGE}/boot/grub"
     mv "${ISO_STAGE}/boot/grub/grub.cfg" "${ISO_STAGE}/boot/grub/grub.cfg" 2>/dev/null || true
 
-    # Generate the hybrid ISO with grub-mkrescue (El Torito UEFI + MBR BIOS).
-    # grub-mkrescue requires xorriso and optionally grub-pc-bin for BIOS hybrid.
-    if ! command -v grub-mkrescue &>/dev/null; then
-        echo "ERROR: grub-mkrescue not installed (install grub-common)." >&2
+    # Generate the BIOS El Torito image explicitly, then master the signed
+    # FAT efi.img as the UEFI El Torito image.  grub-mkrescue must not create
+    # a second unsigned UEFI image that Secure Boot firmware will select.
+    if ! command -v grub-mkimage &>/dev/null || ! command -v xorriso &>/dev/null; then
+        echo "ERROR: grub-mkimage and xorriso are required for hybrid ISO mastering." >&2
         exit 1
     fi
-    grub-mkrescue -o "${OUTPUT_IMG}" "${ISO_STAGE}" \
-        --modules="part_gpt fat ext2 normal boot linux search configfile iso9660 loopback squash4" \
-        -- -volid SANKASI_INSTALL \
-        2>&1 | tail -5 || true
+    mkdir -p "${ISO_STAGE}/boot/grub/i386-pc"
+    grub-mkimage -O i386-pc-eltorito -p /boot/grub \
+        -o "${ISO_STAGE}/boot/grub/i386-pc/eltorito.img" \
+        biosdisk part_msdos part_gpt fat ext2 normal boot linux search configfile iso9660 loopback squash4
+    xorriso -as mkisofs -r -V SANKASI_INSTALL -o "${OUTPUT_IMG}" \
+        -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
+        -eltorito-alt-boot -e EFI/BOOT/efi.img -no-emul-boot \
+        -isohybrid-gpt-basdat --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
+        --grub2-boot-info "${ISO_STAGE}" \
+        2>&1 | tail -5
 
     IMG_SIZE=$(du -h "${OUTPUT_IMG}" | cut -f1)
     echo ""

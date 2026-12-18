@@ -106,14 +106,15 @@ fn bl2597_power_card_includes_usb_mouse_wake_row() {
     // four idle rows, the power button (BL3708), the two lid rows (BL2565), the battery warnings and Wake on USB mouse (BL2484): nine rows.
     let dim = hit(Act::DimCycle);
     let (card_y, card_bottom) = cards.iter().copied().find(|(a, b)| dim.y >= *a && dim.y < *b).expect("the idle card");
-    // BL4198: note height is dynamic from wrapped line count; BL4614: each idle row
-    // carries a BL4515 subtitle, one extra line height per row inside the card.
+    // BL4614: each idle row carries a BL4515 subtitle, one extra line height per row inside the card.
+    // BL5302 loop #95: the guidance paragraph under Lock after idle is removed (the
+    // timeline header states the rule), so its height is no longer part of the card.
     let subtitle_extra = font.line_height().ceil() as i32;
     assert_eq!(
         card_bottom - card_y,
         // BL9005 (BL5302, BL5198): the subtitle shares the row (line height minus 4 px) and the bottom padding is 24 px
-        (9 * ROOMY_ROW_HEIGHT) as i32 + 9 * (subtitle_extra - 4) + 24 + super::wrap_guidance_text(super::IDLE_NOTE, super::IDLE_NOTE_MAX_CHARS).len() as i32 * super::IDLE_NOTE_LINE_H as i32,
-        "BL2597, BL3943, BL4046, BL4614: the idle card holds all nine laptop rows, each row's subtitle, the 12 px of bottom padding BL3943 added and the guidance line under Lock after idle"
+        (9 * ROOMY_ROW_HEIGHT) as i32 + 9 * (subtitle_extra - 4) + 24,
+        "BL2597, BL3943, BL4614: the idle card holds all nine laptop rows, each row's subtitle and the bottom padding; BL5302 loop #95: no guidance paragraph"
     );
     // The USB mouse wake toggle must be inside the card boundary.
     let usb_wake = hit(Act::UsbMouseWakeToggle);
@@ -148,12 +149,11 @@ fn bl1251_power_rows_render_normalized_copy_and_roomy_hit_targets() {
                 let dim = hit(Act::DimCycle);
                 let (card_y, card_bottom) = cards.iter().copied().find(|(a, b)| dim.y >= *a && dim.y < *b).expect("the idle card");
                 // BL3943: 12 px of bottom padding under the last idle row
-                // BL4198: note height is now dynamic from wrapped line count.
-                let bl4198_note_h = super::wrap_guidance_text(super::IDLE_NOTE, super::IDLE_NOTE_MAX_CHARS).len() as i32 * super::IDLE_NOTE_LINE_H as i32;
+                // BL5302 loop #95: the guidance paragraph is gone; its height left the card.
                 // BL4614: each idle row carries a BL4515 subtitle: one extra line height per row.
                 let subtitle_extra = font.line_height().ceil() as i32;
                 let rows_n = if battery { 9 } else { 5 };
-                assert_eq!(card_bottom - card_y, rows_n * (36 + subtitle_extra - 4) + 24 + bl4198_note_h, /* BL9005 (BL5302, BL5198) */ "BL4046, BL4614: the card holds the guidance line and each row's subtitle under Lock after idle");
+                assert_eq!(card_bottom - card_y, rows_n * (36 + subtitle_extra - 4) + 24, /* BL9005 (BL5302, BL5198) */ "BL4614: the card holds each row's subtitle; BL5302 loop #95: no guidance paragraph");
                 assert_eq!(
                     crate::desktop_config::idle_ladder(&crate::desktop_config::load()),
                     [120, 125, 130, 135],

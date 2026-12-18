@@ -876,6 +876,10 @@ let output = self.clicked_output_slot();
         let reduce = self.theme.reduce_motion;
         let configured = self.popup_configured;
         let displayed = self.popup_frame(configured);
+        // BL10015: a press whose release never reached the bar must not outlive the popover it opened.
+        if let Some((_, press)) = self.press_anim.as_mut() {
+            press.retarget(false, std::time::Instant::now(), self.theme.reduce_motion);
+        }
         if let Some(popup) = self.popup.as_mut() {
             if popup.closing_since.is_some() {
                 return;

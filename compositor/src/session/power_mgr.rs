@@ -925,6 +925,11 @@ pub fn hibernate_now() {
     let _ = std::process::Command::new("systemctl").arg("hibernate").spawn();
 }
 
+/// Restart the machine through logind.
+pub fn reboot_now() {
+    let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
+}
+
 /// Power the machine off through logind.
 pub fn power_off_now() {
     let _ = std::process::Command::new("systemctl").arg("poweroff").spawn();

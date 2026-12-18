@@ -13,7 +13,7 @@
 //! Evidence: the test machine screenshot, design review 2026-11-27-1014, build e99d912a0.
 //! Spec: docs/design/look-and-feel.md §Top Bar.
 
-use sankasi_top_bar_native::glyphs::{avatar_mark, draw_avatar_disc, draw_button_states, AvatarMark, ButtonState};
+use sankasi_top_bar_native::glyphs::{draw_avatar_disc, draw_button_states, ButtonState};
 use tiny_skia::Pixmap;
 
 /// BL1242 made the account header compact; BL1788 (review 2026-11-27-2157, later) gave the identity row the title role and a
@@ -63,15 +63,15 @@ fn bl1242_lock_is_first_user_action() {
     );
 }
 
-/// BL1242: avatar mark never produces a question mark character.
+/// BL1242: the avatar never shows a question mark: no letter, no monogram (a person is drawn). BL10045: the monogram is the toolkit's.
 #[test]
 fn bl1242_avatar_never_question_mark() {
-    assert_ne!(avatar_mark("?", "?"), AvatarMark::Initial('?'));
-    assert_ne!(avatar_mark("???", "???"), AvatarMark::Initial('?'));
-    assert_eq!(avatar_mark("", ""), AvatarMark::Silhouette);
-    assert_eq!(avatar_mark(" ", " "), AvatarMark::Silhouette);
-    assert_eq!(avatar_mark("Alice", "alice"), AvatarMark::Initial('A'));
-    assert_eq!(avatar_mark("", "bob"), AvatarMark::Initial('B'));
+    use sankasi_toolkit::login_mac::{initials, monogram};
+    assert!(monogram("?", 32).is_none() && monogram("???", 32).is_none());
+    assert!(monogram("", 32).is_none() && monogram(" ", 32).is_none());
+    assert_eq!(initials("Alice"), "A");
+    assert_eq!(initials("bob"), "B");
+    assert!(monogram("bob", 32).is_some());
 }
 
 /// BL1242: avatar disc renders a clean circular perimeter at scale 1.

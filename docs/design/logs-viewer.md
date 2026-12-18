@@ -16,9 +16,9 @@ literal hex in UI code. No gloss, no springs. Motion uses only
   `shadow` token. Inactive: e3.
 - **Title bar:** Server-side decoration, height 28 px, background `title_bar`
   token. Bottom edge: 1 px `divider` when active (`look-and-feel.md §3`).
-  Traffic-light controls left-aligned per §3.1 (close coral `#E8645A`,
-  minimize amber `#E8B44A`, maximize teal `#5ABAA8`; 12 px diameter, 16 px
-  gap, 8 px visible left padding). No app name in title bar (WN1, §3.2);
+  Traffic-light controls left-aligned per §3.1 (close `#FF5F57`, minimize
+  `#FEBC2E`, maximize `#28C840` — the BL9984 macOS set; 12 px diameter,
+  8 px gap, 20 px centre-to-centre). No app name in title bar (WN1, §3.2);
   identity shown in top bar centre as "Logs Viewer — Sankasi OS"
   (`look-and-feel.md §1.2`).
 

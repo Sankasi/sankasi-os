@@ -21,7 +21,9 @@ pub(super) struct Look {
 
 /// The one module surface of the panel: a light veil with a hairline rim, so a module reads as raised glass on the dense panel body.
 pub(super) fn module_card(pm: &mut Pixmap, r: &Row2, dark: bool, scale: f32) {
-    let (fill, rim) = if dark { (0.09, 0.14) } else { (0.50, 0.60) };
+    // BL5604: a quiet fill and hairline are enough; the previous bright rim
+    // plus child outlines made every module read as nested containers.
+    let (fill, rim) = if dark { (0.09, 0.08) } else { (0.50, 0.28) };
     fill_rounded_rect(pm, r.x, r.y, r.w, r.h, cc::RADIUS, [255, 255, 255], fill, scale);
     ring_rounded_rect(pm, r.x, r.y, r.w, r.h, cc::RADIUS, 1.0, [255, 255, 255], rim, scale);
 }
@@ -50,9 +52,9 @@ fn wide_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sanka
     if level > 0.0 {
         // BL5604 (loop #66): an active disc bleeds its accent onto the glass around it (soft halo).
         fill_circle(pm, cx, cy, cc::ROW_DISC_D / 2.0 + 4.0, theme.accent, 0.22 * level, scale);
-        fill_circle(pm, cx, cy, cc::ROW_DISC_D / 2.0, [255, 255, 255], level, scale);
+        fill_circle(pm, cx, cy, cc::ROW_DISC_D / 2.0, theme.accent, level, scale);
     }
-    glyphs::draw_glyph_sized(pm, icon, cx, cy, 16.0, if level > 0.5 { theme.accent } else { fg }, 1.0, scale);
+    glyphs::draw_glyph_sized(pm, icon, cx, cy, 16.0, if level > 0.5 { [255, 255, 255] } else { fg }, 1.0, scale);
     let x = r.x + cc::ROW_TEXT_X;
     let w = r.w - cc::ROW_TEXT_X - if chevron.is_some() { 22.0 } else { 6.0 };
     let weight = cosmic_text::Weight::SEMIBOLD;

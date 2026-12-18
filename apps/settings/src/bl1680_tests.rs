@@ -56,7 +56,7 @@ fn bl1680_the_index_going_away_shows_search_unavailable_keeps_every_pane_browsab
 
     // browsing continues: three panes by clicking the sidebar rows
     for row in [0usize, 3, 6] {
-        let y = layout::sidebar_top() + row as i32 * 36 + 10;
+        let y = layout::sidebar_top() + row as i32 * layout::SB_ROW_H + layout::SB_ROW_H / 2; // BL10003: the shared row geometry, was a hardcoded 36 px
         state.handle_click(40, y);
         assert_eq!(state.active_panel_index(), row, "sidebar navigation to pane {row} works with the index down");
         assert!(!state.is_searching(), "choosing a pane leaves the search");

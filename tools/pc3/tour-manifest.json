@@ -98,7 +98,7 @@
     {
       "id": "10-files-sidebar",
       "action": "appkeys",
-      "arg": "sankasi-files@tab tab tab tab",
+      "arg": "SANKASI_FILES_SIDEBAR_EXPANDED=1 sankasi-files@tab tab tab tab",
       "settle": 1.5
     },
     {
@@ -164,7 +164,7 @@
     {
       "id": "26-settings-power",
       "action": "settings",
-      "arg": "Power",
+      "arg": "Battery",
       "settle": 4
     },
     {
@@ -279,6 +279,18 @@
       "id": "51-typing",
       "action": "typing-proof",
       "arg": "",
+      "settle": 4
+    },
+    {
+      "id": "50-ui-kit-dark",
+      "action": "appenv",
+      "arg": "SANKASI_CONTROLS_GALLERY=dark sankasi-settings",
+      "settle": 4
+    },
+    {
+      "id": "51-ui-kit-light",
+      "action": "appenv",
+      "arg": "SANKASI_CONTROLS_GALLERY=light sankasi-settings",
       "settle": 4
     },
     {

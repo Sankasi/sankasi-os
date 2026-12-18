@@ -1163,7 +1163,9 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         .and_then(|p| Some((p, at(sw.from)?, at(sw.index)?)));
     // BL9988: Light Alt+Tab is a clean near-white sheet; only Dark uses the
     // wallpaper frost treatment.
-    let reduced = state.display_modes.reduced_transparency || !state.windows_dark;
+    // BL9988: Alt+Tab is an opaque macOS-style surface in both appearances;
+    // never sample the wallpaper through the panel.
+    let reduced = true;
     // elevation: the layered e4 shadow in the theme's darkened surface tint (never black); none with Reduce transparency.
     // depth-text-glass-rev1.md section 4.2 keeps it ("the switcher's e4 shadow is correct for lift ... no shadow change is required"): BL4031 removed
     // this call to cure a fringe outside the rounded corners, which was the GPU image's (cured since by BL4076, which clears every pixel outside the

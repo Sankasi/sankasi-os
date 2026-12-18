@@ -89,62 +89,15 @@ pub(super) fn draw(
     // layers that extended beyond the avatar's 40 px circle into the identity
     // grouping. The avatar decoration is now constrained to one circle with an
     // 8 px gap to the identity text, without changing the selected fill or rim.
-    // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
-    // with the initial in the accent's own ink; never a generic grey circle. The 1 px border ring (look-and-feel 1.3) goes over either.
+    // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one. The 1 px border ring (look-and-feel 1.3) goes over either.
     // BL9346: rim_light α 0.50 uniform per depth-text-glass §1.2 active-circle spec.
     let rim_alpha_bl9346: f32 = 0.50;
     let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, rim_alpha_bl9346);
-    // BL9286 (astra46/session-menu-avatar-disc): current-user avatar rendered
-    // as white filled circle with dark initials glyph per liquid-glass active
-    // disc language. Replaces navy accent disc that violated white-disc spec.
-    if !has_image {
-        glyphs::draw_avatar_disc(pm, cx, cy, d, [255, 255, 255], scale);
-    }
-    // BL4060 / BL3745: apply the popover's glass tint overlay to integrate the
-    // avatar into the surrounding frost. The tint colour and alpha match the
-    // popover material so the avatar reads as part of the glass surface.
-    // BL3745: the tint now applies to the default accent disc as well, not only
-    // when a picture loads — the raw accent [53,105,189] was too saturated against
-    // the frosted popover background.
-    // BL5608: removed the tint wash overlay entirely — the top-bar avatar has
-    // no tint, so applying one here made the popover avatar look duller and
-    // denser than its bar counterpart. The avatar now matches the bar's vivid
-    // appearance exactly (raw image or accent disc with rim only).
-    let _ = theme.reduce_transparency;
-    let mark = if has_image { None } else { Some(glyphs::avatar_mark(full_name, account)) };
-    match mark {
-        Some(glyphs::AvatarMark::Initial(initial)) => {
-            let saved = text.metrics;
-            text.metrics = cosmic_text::Metrics::new(18.0, 24.0);
-            let initial = initial.to_string();
-            let width = text
-                .shape_line_weight(&initial, cosmic_text::Weight::SEMIBOLD)
-                .layout_runs()
-                .map(|r| r.line_w)
-                .fold(0.0_f32, f32::max);
-            // BL9286: dark initials glyph on white disc for contrast.
-            // accent_fg is light-on-dark; white disc needs dark-on-white.
-            let glyph_color: [u8; 3] = [26, 30, 40];
-            draw_text_centred_weight_tr(
-                text,
-                pm,
-                cx - width / 2.0,
-                cy - 12.0,
-                d,
-                24.0,
-                &initial,
-                glyph_color,
-                scale,
-                cosmic_text::Weight::SEMIBOLD,
-            );
-            text.metrics = saved;
-        }
-        Some(glyphs::AvatarMark::Silhouette) => {
-            // BL9286: dark silhouette on white disc for contrast.
-            let glyph_color: [u8; 3] = [26, 30, 40];
-            glyphs::draw_silhouette(pm, cx, cy, d, glyph_color, scale)
-        }
-        None => {}
+    // BL10045 (owner, 17 Dec): without a picture, the same monogram as the installer, the login and lock screens and Settings (it
+    // replaces the white disc of BL9286); without a usable name, a person on that grey.
+    if !has_image && !super::blit_monogram(pm, cx, cy, d, full_name, account, scale) {
+        glyphs::draw_avatar_disc(pm, cx, cy, d, [151, 151, 156], scale);
+        glyphs::draw_silhouette(pm, cx, cy, d, [255, 255, 255], scale);
     }
     // One physical path for the perimeter; the 1px stroke sits inside the disc.
     let mut circle = tiny_skia::PathBuilder::new();
@@ -348,13 +301,13 @@ mod bl4060_tests {
         // BL9346: avatar is now a white disc with dark initials per depth-text-glass §1.2.
         // The disc fill must be white [255,255,255], not accent-coloured.
         // Allow ±6 tolerance for anti-aliasing blending at the glyph edge.
-        let white: [u8; 3] = [255, 255, 255];
+        let white: [u8; 3] = [147, 147, 152]; // BL10045: the monogram's grey three quarters down
         let dr = (avatar_rgb[0] as i32 - white[0] as i32).abs();
         let dg = (avatar_rgb[1] as i32 - white[1] as i32).abs();
         let db = (avatar_rgb[2] as i32 - white[2] as i32).abs();
         assert!(
             dr <= 6 && dg <= 6 && db <= 6,
-            "BL9346: avatar disc fill {:?} must be white {:?} (depth-text-glass §1.2)",
+            "BL9346: avatar disc fill {:?} must be the monogram grey {:?} (BL10045)",
             avatar_rgb, white
         );
     }
@@ -651,13 +604,13 @@ mod bl4060_tests {
         let sample_y = cy + (d * scale / 4.0) as u32;
         let px_idx = (sample_y * w + cx) as usize;
         let avatar_c = pixels[px_idx];
-        let white: [u8; 3] = [255, 255, 255];
+        let white: [u8; 3] = [147, 147, 152]; // BL10045: the monogram's grey three quarters down
         let dr = (avatar_c.red() as i32 - white[0] as i32).abs();
         let dg = (avatar_c.green() as i32 - white[1] as i32).abs();
         let db = (avatar_c.blue() as i32 - white[2] as i32).abs();
         assert!(
             dr <= 6 && dg <= 6 && db <= 6,
-            "BL9346: avatar disc fill [{},{},{}] must be white {:?} (depth-text-glass §1.2)",
+            "BL9346: avatar disc fill [{},{},{}] must be the monogram grey {:?} (BL10045)",
             avatar_c.red(), avatar_c.green(), avatar_c.blue(), white
         );
     }
@@ -808,79 +761,16 @@ mod bl9286_tests {
         (pm, scale)
     }
 
-    /// BL9286: avatar disc is white filled circle (not navy accent or dark).
-    /// Scans the upper-left quadrant for a cluster of bright white pixels
-    /// (R≥240, G≥240, B≥240) forming the avatar disc. A dark/navy disc
-    /// would produce zero such pixels in this region.
+    /// BL10045: without a picture the card shows the monogram every other place shows: white initials on soft grey.
     #[test]
-    fn bl9286_avatar_disc_is_white_filled_circle() {
-        let (pm, _scale) = render_user_menu_dark();
-        let data = pm.data();
-        let stride = pm.width() as usize * 4;
-        // Scan top-left quadrant where the account card avatar lives.
-        let mut white_count = 0u32;
-        for y in 0..(pm.height() / 2) {
-            for x in 0..(pm.width() / 2) {
-                let idx = (y as usize) * stride + (x as usize) * 4;
-                let b = data[idx] as u32;
-                let g = data[idx + 1] as u32;
-                let r = data[idx + 2] as u32;
-                if r >= 240 && g >= 240 && b >= 240 {
-                    white_count += 1;
-                }
-            }
-        }
-        // A white filled disc of diameter 36 px at scale 2 produces ~1000+
-        // bright pixels. A dark or navy disc would produce zero.
-        assert!(
-            white_count >= 500,
-            "BL9286: avatar disc must be white filled circle (found {white_count} bright pixels)"
-        );
-    }
-
-    /// BL9286: initials glyph on white disc uses dark colour for contrast.
-    /// Finds the white disc by scanning for bright pixels, then counts dark
-    /// pixels (R < 100) within that bounding box — these are the glyph.
-    #[test]
-    fn bl9286_initials_glyph_is_dark_on_white_disc() {
-        let (pm, _scale) = render_user_menu_dark();
-        let data = pm.data();
-        let stride = pm.width() as usize * 4;
-        // First find the white disc bounding box.
-        let mut min_x = u32::MAX;
-        let mut max_x = 0u32;
-        let mut min_y = u32::MAX;
-        let mut max_y = 0u32;
-        for y in 0..(pm.height() / 2) {
-            for x in 0..(pm.width() / 2) {
-                let idx = (y as usize) * stride + (x as usize) * 4;
-                let b = data[idx] as u32;
-                let g = data[idx + 1] as u32;
-                let r = data[idx + 2] as u32;
-                if r >= 240 && g >= 240 && b >= 240 {
-                    min_x = min_x.min(x);
-                    max_x = max_x.max(x);
-                    min_y = min_y.min(y);
-                    max_y = max_y.max(y);
-                }
-            }
-        }
-        assert!(max_x > min_x, "BL9286: white disc must exist");
-        // Now count dark pixels within the disc bounding box.
-        let mut dark_count = 0u32;
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                let idx = (y as usize) * stride + (x as usize) * 4;
-                let r = data[idx + 2] as u32;
-                if r < 100 {
-                    dark_count += 1;
-                }
-            }
-        }
-        assert!(
-            dark_count >= 10,
-            "BL9286: initials glyph must produce dark pixels on white disc (found {dark_count})"
-        );
+    fn bl10045_the_menu_shows_the_shared_monogram() {
+        let (pm, scale) = render_user_menu_dark();
+        let d = super::pd::USER_AVATAR;
+        let n = (d * scale).round() as u32;
+        let (left, top) = (((super::pd::PAD + super::pd::USER_CARD_INSET) * scale).round() as u32, ((super::pd::PAD + (super::pd::USER_CARD_H - d) / 2.0) * scale).round() as u32);
+        let mid: Vec<[u8; 3]> = (n / 4..n * 3 / 4).flat_map(|y| (n / 4..n * 3 / 4).map(move |x| (x, y))).map(|(x, y)| pm.pixel(left + x, top + y).unwrap()).map(|p| [p.red(), p.green(), p.blue()]).collect();
+        assert!(mid.iter().filter(|p| **p == [255, 255, 255]).count() > 20, "white letters");
+        assert!(mid.iter().filter(|p| (140..=163).contains(&p[0]) && p[2] >= p[0]).count() > mid.len() / 4, "on the soft grey");
     }
 
     /// BL9286: trigger housing in top bar uses clear glass with rim_light

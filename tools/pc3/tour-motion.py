@@ -17,18 +17,31 @@ identifiers, so `end` restores exactly what was there before, verified
 against the compositor's inspect report like bl1227-scenes.py does.
 
 Subcommands:
-  begin   install the detailed wallpaper set (A) and record the original state
-  swap    switch to wallpaper B and wait until it is observed (a new fade starts)
+  begin      install the detailed wallpaper set (A) and record the original state
+  swap       switch to wallpaper B and wait until it is observed (a new fade starts)
   reduce on|off   set reduce_motion in desktop.json (top-level and theme),
                   poke the compositor and wait for the report to reflect it
-  settled wait until no wallpaper fade is in progress (a plain, stable state)
-  end     restore the original desktop.json and remove the generated files
+  settled    wait until no wallpaper fade is in progress (a plain, stable state)
+  end        restore the original desktop.json and remove the generated files
+  check-clean  BL9997: exit 1 when desktop.json's wallpaper_per_output still
+               points at a generated bl*-motion-* wallpaper, else exit 0
+
+BL9997: a run killed by `timeout` (SIGTERM) or by any failure used to leave
+wallpaper_per_output {"HDMI-A-1": "bl4968-motion-…"} in desktop.json forever —
+PC3's captures showed the generated checkerboard from 10 Dec until the
+coordinator cleared it by hand on 16 Dec. Every step that changes desktop.json
+now arms a restore guard: at exit (atexit), on SIGTERM/SIGINT, and on any
+uncaught failure the ORIGINAL desktop.json bytes (wallpaper_per_output
+included) are written back and the generated wallpapers are removed. begin also
+refuses to run on a desktop.json that still carries a generated wallpaper, so
+a contaminated config can never be recorded as the "original".
 
 Every step verifies against the inspect report (wallpaper path stem, and the
 fade record when the report carries one) and fails loudly with a non-zero
 exit: a tour capture taken from the wrong screen is worse than a failed run.
 """
 import argparse
+import atexit
 import json
 import os
 import signal
@@ -85,6 +98,93 @@ def read_config(path):
         return json.loads(path.read_bytes() or b"{}")
     except Exception as e:
         fail("desktop.json at %s is unreadable: %s" % (path, e))
+
+
+def is_motion_wallpaper(value):
+    """BL9997: a wallpaper id this helper (or a sibling motion row) generated:
+    `bl*-motion-*`, e.g. bl4968-motion-<hex>-<seed>."""
+    s = str(value or "")
+    return s.startswith("bl") and "-motion-" in s
+
+
+def contaminated_per_output(cfg):
+    """BL9997: the (output, wallpaper) pairs of `wallpaper_per_output` that point
+    at a generated bl*-motion-* wallpaper."""
+    per = cfg.get("wallpaper_per_output")
+    if not isinstance(per, dict):
+        return []
+    return [(name, value) for name, value in per.items() if is_motion_wallpaper(value)]
+
+
+# --------------------------------------------------------------------------
+# BL9997: the restore guard. Armed by every command that writes desktop.json
+# (begin/swap/swap-to/end); on atexit, SIGTERM, SIGINT or an uncaught failure
+# it writes the ORIGINAL bytes back and removes the generated wallpapers, so a
+# killed run (screen-tour.sh wraps every call in `timeout 30`, whose SIGTERM
+# is exactly how the test machine kept the checkerboard from 10 Dec) never leaks a
+# wallpaper_per_output entry.
+# --------------------------------------------------------------------------
+_GUARD = {"armed": False, "done": False, "cfg_path": None, "original": None,
+          "existed": True, "paths": [], "keep_state": False}
+
+
+def _guard_fire():
+    if _GUARD["armed"] and not _GUARD["done"]:
+        _restore_now()
+
+
+def _restore_now():
+    g = _GUARD
+    g["done"] = True
+    try:
+        if g["existed"]:
+            write_config(g["cfg_path"], g["original"])
+        else:
+            g["cfg_path"].unlink(missing_ok=True)
+    except OSError as e:
+        sys.stderr.write("tour-motion: FAIL: could not restore %s: %s\n" % (g["cfg_path"], e))
+    for p in g["paths"]:
+        try:
+            Path(p).unlink(missing_ok=True)
+        except OSError:
+            pass
+    if not g["keep_state"]:
+        try:
+            state_path().unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _guard_signal(signum, frame):
+    _guard_fire()
+    sys.exit(128 + signum)
+
+
+def arm_guard_from_state(state):
+    """Arm the guard from a recorded motion state (swap/swap-to/end), or from
+    the values begin captured before it wrote anything."""
+    original_text = state.get("original_config") or ""
+    existed = bool(state.get("config_existed", bool(original_text.strip())))
+    _GUARD.update({
+        "armed": True, "done": False,
+        "cfg_path": Path(state["config_path"]),
+        "original": json.loads(original_text) if original_text.strip() else {},
+        "existed": existed,
+        "paths": [p for _, p in state.get("wallpapers", [])],
+        "keep_state": False,
+    })
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _guard_signal)
+        except ValueError:
+            pass  # not the main thread; atexit still covers the normal exits
+
+
+def disarm_guard():
+    _GUARD["armed"] = False
+
+
+atexit.register(_guard_fire)
 
 
 def write_config(path, value):
@@ -237,26 +337,62 @@ def save_state(state):
     p.write_text(json.dumps(state))
 
 
+def check_clean(cfg_path):
+    """BL9997: exit 1 (loud) when desktop.json still carries a generated
+    bl*-motion-* wallpaper in wallpaper_per_output; the tour's preflight and
+    begin both call this, because PC3 kept one such entry from 10 Dec."""
+    try:
+        raw = cfg_path.read_bytes()
+    except FileNotFoundError:
+        return {}  # no desktop.json yet: nothing to contaminate
+    try:
+        cfg = json.loads(raw or b"{}")
+    except Exception as e:
+        fail("desktop.json at %s is unreadable: %s" % (cfg_path, e))
+    offenders = contaminated_per_output(cfg)
+    if offenders:
+        fail("desktop.json wallpaper_per_output still points at a generated "
+             "motion wallpaper (%s); restore it before running the tour "
+             "(tour-motion.py end, or delete the wallpaper_per_output entry)"
+             % ", ".join("%s=%s" % (n, v) for n, v in offenders))
+    return cfg
+
+
+def cmd_check_clean(args):
+    check_clean(config_path())
+    print("clean")
+
+
 def cmd_begin(args):
     cfg_path = config_path()
+    # BL9997: refuse a desktop.json that a killed run left contaminated, so the
+    # contaminated bytes can never be recorded as the "original" state.
+    cfg = check_clean(cfg_path)
+    existed = cfg_path.exists()
+    original = cfg_path.read_bytes().decode("utf-8", "replace") if existed else ""
     rep = report()
     state = {
         "config_path": str(cfg_path),
-        "original_config": cfg_path.read_bytes().decode("utf-8", "replace"),
+        "original_config": original,
+        "config_existed": existed,
         "outputs": outputs_of(rep),
     }
     install_wallpapers(state, rep)
-    cfg = read_config(cfg_path)
+    # arm BEFORE the config write: a failure or a SIGTERM from here on must put
+    # the original desktop.json (wallpaper_per_output included) back
+    arm_guard_from_state(state)
     apply_wallpaper(cfg, state, 0)
     write_config(cfg_path, cfg)
     poke_compositor()
     wait_wallpaper(state["wallpapers"][0][0])
     save_state(state)
+    disarm_guard()
     print(state["wallpapers"][0][0])
 
 
 def cmd_swap(args):
     state = load_state()
+    arm_guard_from_state(state)  # BL9997: a killed swap must not leak wallpaper B
     cfg_path = Path(state["config_path"])
     cfg = read_config(cfg_path)
     apply_wallpaper(cfg, state, 1)
@@ -266,6 +402,7 @@ def cmd_swap(args):
     # poll + this poke); the tour grabs its mid-transition frame immediately
     # after this returns.
     wait_wallpaper(state["wallpapers"][1][0])
+    disarm_guard()
     print(state["wallpapers"][1][0])
 
 
@@ -279,12 +416,14 @@ def cmd_swap_to(args):
     idx = int(args.index)
     if idx < 0 or idx >= len(state.get("wallpapers", [])):
         fail("swap-to index %d out of range (have %d wallpapers)" % (idx, len(state.get("wallpapers", []))))
+    arm_guard_from_state(state)  # BL9997
     cfg_path = Path(state["config_path"])
     cfg = read_config(cfg_path)
     apply_wallpaper(cfg, state, idx)
     write_config(cfg_path, cfg)
     poke_compositor()
     wait_wallpaper(state["wallpapers"][idx][0])
+    disarm_guard()
     print(state["wallpapers"][idx][0])
 
 
@@ -322,15 +461,18 @@ def cmd_settled(args):
 
 def cmd_end(args):
     state = load_state()
+    # BL9997: end arms the same guard, so even a SIGTERM landing inside end
+    # (screen-tour.sh's `timeout 30`) still restores the original bytes,
+    # wallpaper_per_output included, and removes the generated files.
+    arm_guard_from_state(state)
     cfg_path = Path(state["config_path"])
     identifiers = {i for i, _ in state.get("wallpapers", [])}
     write_config(cfg_path, json.loads(state["original_config"]) if state["original_config"].strip() else {})
     poke_compositor()
     for identifier in identifiers:
         wait_restored(identifier)
-    for _, path in state.get("wallpapers", []):
-        Path(path).unlink(missing_ok=True)
-    state_path().unlink(missing_ok=True)
+    _restore_now()  # original bytes back, generated wallpapers and state file gone
+    disarm_guard()
     print("restored")
 
 
@@ -345,9 +487,11 @@ def main():
     red.add_argument("mode", choices=("on", "off"))
     sub.add_parser("settled", help="wait until no fade is in progress")
     sub.add_parser("end", help="restore the original desktop.json and clean up")
+    sub.add_parser("check-clean", help="BL9997: fail if desktop.json still points wallpaper_per_output at a generated motion wallpaper")
     args = p.parse_args()
     {"begin": cmd_begin, "swap": cmd_swap, "swap-to": cmd_swap_to,
-     "reduce": cmd_reduce, "settled": cmd_settled, "end": cmd_end}[args.cmd](args)
+     "reduce": cmd_reduce, "settled": cmd_settled, "end": cmd_end,
+     "check-clean": cmd_check_clean}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,14 @@ pub struct Toolbar {
     pub search_active: bool,
 }
 
+/// BL10019: the sidebar button's glyph, logical px.
+const SIDEBAR_GLYPH: i32 = 18;
+
+/// BL10019: what the sidebar button does now: it hides the open sidebar, or shows the one that is down to its icon strip.
+pub fn sidebar_toggle_label() -> &'static str {
+    if crate::layout::collapsed() { "Show Sidebar" } else { "Hide Sidebar" }
+}
+
 impl Toolbar {
     pub fn new() -> Self {
         Self { search_active: false }
@@ -158,9 +166,9 @@ impl Toolbar {
             // Transparent at rest; hover/press via control_fill overlay.
             let rect = (x_off + range.0, y_off + d.top - d.pad, range.1, (d.h + 2 * d.pad as u32) as i32);
             let st = buf.press.state(rect);
-            // Flat button body: surface token at rest, no glass/frost
-            let surface = theme.token("surface").unwrap_or(theme.bg);
-            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, rect.0 as f32, rect.1 as f32, rect.2.max(0) as f32, rect.3.max(0) as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
+            // BL5290 (loop #92, review: "nearly every action enclosed"): the nav buttons are bare
+            // chevrons at rest — the solid toolbar band is the only shape behind them; the wash
+            // capsule returns on hover and press so the control still reads as a target there.
             // Hover and press states via transparent overlay (only when enabled)
             if enabled {
                 sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32,
@@ -170,21 +178,18 @@ impl Toolbar {
         // BL89 #11: nav arrows at 18 px inside 28×28 hit targets; a button that cannot go is faint.
         // BL5510: nav_font removed — all nav icons are now vector-drawn.
 
-        // BL5206: sidebar toggle button — hamburger icon at far left, toggles
+        // BL5206: sidebar toggle button at far left, toggles
         // between expanded and collapsed (icon-only rail) sidebar state.
         if l.sidebar_toggle.1 > 0 {
             let st_rect = (x_off + l.sidebar_toggle.0, y_off + d.top - d.pad, l.sidebar_toggle.1, (d.h + 2 * d.pad as u32) as i32);
             let st_state = buf.press.state(st_rect);
             sankasi_toolkit::hover::control_fill(buf, theme, st_rect.0, st_rect.1, st_rect.2, st_rect.3, 6.0,
                 if st_state.hovered { 1.0 } else { 0.0 }, st_state.pressed);
-            // BL5510 (astra29/files-no-glyph): vector hamburger icon — three 14×2 px
-            // bars at 4 px pitch, centred in the button. Replaces font glyph ☰ which
-            // produced a "NO GLYPH" fallback box when the Inter font lacked U+2630.
-            let hx = x_off + l.sidebar_toggle.0 + (l.sidebar_toggle.1 - 14) / 2;
-            // BL5588: centred in the 28 px button (it sat in the upper half, 4 px under the top edge, touching the focus ring)
-            let hy = y_off + d.top + (d.h as i32 - 10) / 2;
-            for bar in 0..3 {
-                buf.fill_rect(hx, hy + bar * 4, 14, 2, fg);
+            // BL10019 (owner: "near the close button why is the menu with 3 horizontal bars needed?"): the sidebar.left glyph.
+            // The app's commands are in the top bar's menu; this button only shows and hides the sidebar, and now looks like it.
+            if let Some(bmp) = sankasi_toolkit::icon_theme::render_scaled("sidebar-left", SIDEBAR_GLYPH as u32, buf.scale(), fg) {
+                sankasi_toolkit::icons::blit_icon(buf, &bmp, x_off + l.sidebar_toggle.0 + (l.sidebar_toggle.1 - SIDEBAR_GLYPH) / 2,
+                    y_off + d.top + (d.h as i32 - SIDEBAR_GLYPH) / 2);
             }
             add(x_off + l.sidebar_toggle.0, y_off + d.top - d.pad, l.sidebar_toggle.1 as u32, d.h + 2 * d.pad as u32, Act::ToggleSidebar);
         }
@@ -213,29 +218,15 @@ impl Toolbar {
 
         // BL5290 (coordinator, loop #13): no divider hairlines between toolbar groups (the review read them as stray lines); gaps and glass shapes group the controls.
 
-        // BL608: breadcrumb path bar, a rounded pill in the input token (radius 8).
+        // BL608: breadcrumb path bar.
         let input = crate::layout::input_fill(theme, theme.token("surface").unwrap_or(theme.bg)); // visible on light and dark
-        // BL9554 (astra56/files-location-field-backing): remove the opaque
-        // fill override so the location field transmits the adjacent chrome
-        // sample (cream or coral backdrop). A 1 px white rim at 0.45 alpha
-        // provides containment without reducing label contrast. The toolbar
-        // surface behind the field is left unpainted so both backdrops show
-        // through; only the rim and text are drawn on top.
-        {
-            let px = x_off + l.path.0;
-            let py = y_off + d.top;
-            let pw = l.path.1.max(0) as u32;
-            let ph = d.h as u32;
-            // BL5290 (defect/10-files, loop #42): the location field is a rounded pill
-            // like its neighbours (BL608 radius 8), not a sharp rectangle: four straight
-            // 1 px edges read as a competing rectangular boundary beside the rounded
-            // search capsule and mode pills in the owner's capture. One rounded rim.
-            // BL5290 (loop #43): a true capsule (radius = height/2) like the search
-            // capsule and mode pills, not a radius-8 rectangle beside them.
-            sankasi_toolkit::glass::uniform_rim(buf, px, py, pw, ph, ph / 2, [255u8, 255u8, 255u8], 0.45);
-        }
-        // the whole bar edits the path; the segments drawn on top navigate (later registrations win)
-        add(x_off + l.path.0, y_off + d.top - d.pad, l.path.1 as u32, d.h + 2 * d.pad as u32, Act::PathEdit);
+        // BL5290 (loop #92, review: "toolbar controls have insufficient hierarchy, with
+        // nearly every action enclosed"): the location field is bare path text on the solid
+        // toolbar band — the containment rim is gone so the enclosure reads once, on the two
+        // controls that are enclosures: the search field and the view-mode segmented pill.
+        // BL10018: the empty path-bar gap is a move region. Only the visible
+        // breadcrumb labels below register controls; Ctrl+L/Go to Folder and
+        // double-click enter path editing.
         if l.path.1 < 48 {
             // A location too small for breadcrumb text still needs a visible
             // purpose. Keep the whole pill's PathEdit target and use the same
@@ -298,35 +289,37 @@ impl Toolbar {
 
 // BL608: search field, a rounded pill in the input token. BL1781: the overview has its own search field in the
         // page, so the toolbar offers none there (one search entry, not two competing ones).
+        // BL10030 (design review 17 Dec "check all components"): the toolbar's search is the shared search field — the 22 px body at
+        // radius 7, the magnifier at its left, the placeholder in the tertiary ink and the 3 pt ring while it is focused. The
+        // hit target keeps the row's rectangle, so a narrow toolbar still opens the field where it used to.
+        // BL10030: the colour the toolbar band shows, which the shared field composites its fill over.
+        let band = crate::layout::band_bg(theme);
         let overview = current_path == crate::home::PATH;
         if !overview {
-            // BL9352: flat surface search field capsule (card-glass.md §3.3).
-            fill_rounded_rect(buf, x_off + l.search.0, y_off + d.top, l.search.1.max(0) as u32, d.h as u32, d.h as u32 / 2, input);
-            add(x_off + l.search.0, y_off + d.top - d.pad, l.search.1 as u32, d.h + 2 * d.pad as u32, Act::Search);
-        }
-        // An active query remains visible even when the expanded field is
-        // narrower than the idle Search label's breakpoint.
-        if overview {
-            // no toolbar search on the overview
-        } else if self.search_active && !search_query.is_empty() {
-            let inset = if compact { 8 } else { 16 };
-            let shown = fit_label(font, search_query, l.search.1 - 2 * inset);
-            draw_text(buf, font, &shown, x_off + l.search.0 + inset, y_off + d.text, fg, false);
-        } else if l.search.1 < 120 {
-            let (cx, cy) = (x_off + l.search.0 + if compact { 9 } else { 13 }, y_off + d.top + 12);
-            sankasi_toolkit::controls::aa_circle(buf, cx as f32, cy as f32, 5.0, secondary);
-            sankasi_toolkit::controls::aa_circle(buf, cx as f32, cy as f32, 3.5, input);
-            for i in 0..5 { buf.fill_rect(cx + 3 + i, cy + 3 + i, 2, 2, secondary); }
-        } else {
-            draw_text(buf, font, "Search\u{2026}", x_off + l.search.0 + 16, y_off + d.text, muted, false);
+            let (sx, sw) = (x_off + l.search.0, l.search.1.max(0));
+            let fh = sankasi_toolkit::fields::layout::field_h();
+            let sy = y_off + d.top + (d.h as i32 - fh) / 2;
+            let ((tx, _ty, tw, _th, base), _clear) = sankasi_toolkit::fields::draw_search_field(
+                buf, theme, (sx, sy, sw, fh), search_query, self.search_active, band, false);
+            let shown = if search_query.is_empty() {
+                fit_label(font, "Search", tw)
+            } else {
+                fit_label(font, search_query, tw)
+            };
+            let ink = if search_query.is_empty() {
+                sankasi_toolkit::fields::placeholder_ink(theme, band)
+            } else {
+                sankasi_toolkit::fields::text_ink(theme, band)
+            };
+            sankasi_toolkit::text::draw_text_baseline(buf, font, tx, base, &shown, ink);
+            add(sx, y_off + d.top - d.pad, sw as u32, d.h + 2 * d.pad as u32, Act::Search);
         }
 
         // Sort: the current key, a click goes to the next (Name, Date, Size, Type).
         // BL9352: flat surface sort/cycle capsule (card-glass.md §3.3).
         // Toolbar attached to title bar → flat `surface` token, no frost.
-        { let (cx0, cw) = if l.cycle.1 > 0 { (l.cycle.0, l.cycle.1 + l.sort.1) } else { (l.sort.0, l.sort.1) };
-            let surface = theme.token("surface").unwrap_or(theme.bg);
-            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + cx0) as f32, y_off as f32 + d.top as f32, cw as f32, d.h as f32, d.h as f32 / 2.0, wc, wa); }
+        { // BL5290 (loop #92): the sort control is bare label + icon on the solid band; only the
+          // hover/press overlay marks its target, like the nav buttons.
             // Hover and press states via transparent overlay per segment
             let st_sort = buf.press.state((x_off+l.sort.0,y_off+d.top,l.sort.1,d.h as i32));
             let st_cycle = if l.cycle.1 > 0 { buf.press.state((x_off+l.cycle.0,y_off+d.top,l.cycle.1,d.h as i32)) } else { st_sort };
@@ -336,35 +329,50 @@ impl Toolbar {
                 sankasi_toolkit::hover::control_fill(buf, theme, x_off + l.cycle.0, y_off + d.top, l.cycle.1, d.h as i32, sankasi_toolkit::anim::RADIUS_MD as f32,
                     if st_cycle.hovered { 1.0 } else { 0.0 }, st_cycle.pressed);
             } }
-        // BL5510: when the sort button is too narrow for text, draw a vector
-        // up-down arrow pair instead of the ↕ font glyph which may produce a
-        // "NO GLYPH" fallback box. The full label path is unchanged.
-        let sort_compact = l.sort.1 < SORT_W;
-        let sort_text = if sort_compact { String::new() } else { format!("Sort: {sort_label}") };
-        let inset = if compact { 4 } else { 8 };
-        let sort_text = fit_label(font, &sort_text, l.sort.1 - 2 * inset);
-        if sort_compact {
-            // Vector up-down arrow pair centred in the button.
-            let sx = x_off + l.sort.0 + (l.sort.1 - 8) / 2;
-            let sy = y_off + d.arrow + 2;
-            // Up triangle (4 px wide, 4 px tall)
-            for row in 0..4i32 {
-                let hw = row;
-                buf.fill_rect(sx + 4 - hw, sy + row, (hw * 2) as u32, 1, secondary);
-            }
-            // Down triangle (4 px wide, 4 px tall)
-            for row in 0..4i32 {
-                let hw = 3 - row;
-                buf.fill_rect(sx + 4 - hw, sy + 5 + row, (hw * 2) as u32, 1, secondary);
-            }
+        // BL10030 (design review 17 Dec "check all components"): Sort is the shared macOS pop-up button — the field's 22 px shape with
+        // the value at the left and the up/down chevrons in a 16 px accent square at the right. A button too narrow for the
+        // value shows the square alone, as macOS does. The hit target keeps the row's rectangle.
+        let sort_x = x_off + l.sort.0;
+        let sort_w = l.sort.1;
+        let fh = sankasi_toolkit::fields::layout::field_h();
+        let sort_y = y_off + d.top + (d.h as i32 - fh) / 2;
+        let (sq, inset, _) = sankasi_toolkit::fields::layout::pop_up();
+        let value = if compact { sort_label } else { &format!("Sort: {sort_label}") };
+        if sort_w < sq as i32 + 2 * inset as i32 + 24 {
+            let square = sankasi_toolkit::fields::pop_up_square_rect((sort_x, sort_y, sort_w, fh));
+            sankasi_toolkit::fields::draw_pop_up_square(buf, theme, square, false);
         } else {
-            draw_text(buf, font, &sort_text, x_off + l.sort.0 + inset, y_off + d.text, secondary, false);
+            let ((tx, _ty, tw, _th, base), _square) =
+                sankasi_toolkit::fields::draw_pop_up_button(buf, theme, (sort_x, sort_y, sort_w, fh), false, false, band);
+            let shown = fit_label(font, value, tw);
+            sankasi_toolkit::text::draw_text_baseline(buf, font, tx, base, &shown, sankasi_toolkit::fields::text_ink(theme, band));
         }
         add(x_off + l.sort.0, y_off + d.top - d.pad, l.sort.1 as u32, d.h + 2 * d.pad as u32, Act::SortCycle);
 
+        // BL10029/BL10047: compact Finder-style icon segmented control.
+        if l.modes.1 > 0 {
+            let active_seg: f32 = if crate::view::compact() { 3.0 } else if columns_on { 2.0 } else if grid { 1.0 } else { 0.0 };
+            let pill_x = x_off + l.modes.0;
+            let pill_y = y_off + d.top + 3;
+            let seg_w = 28;
+            let surface = theme.token("surface").unwrap_or(theme.bg);
+            let selected = theme.token("selected").unwrap_or(input);
+            fill_rounded_rect(buf, pill_x, pill_y, 112, 22, 6, surface);
+            let glyphs = ["view-list", "view-grid", "view-sort", "view-more"];
+            for (i, glyph) in glyphs.iter().enumerate() {
+                let sx = pill_x + i as i32 * seg_w;
+                if i as f32 == active_seg { fill_rounded_rect(buf, sx + 2, pill_y + 2, 24, 18, 5, selected); }
+                if let Some(bmp) = sankasi_toolkit::icon_theme::render_scaled(glyph, 14, buf.scale(), secondary) {
+                    sankasi_toolkit::icons::blit_icon(buf, &bmp, sx + 7, pill_y + 4);
+                }
+            }
+            for (i, act) in [Act::SetView(crate::view::ViewMode::List), Act::SetView(crate::view::ViewMode::Grid), Act::SetView(crate::view::ViewMode::Details), Act::ToggleCompact].into_iter().enumerate() {
+                add(pill_x + i as i32 * seg_w, pill_y - d.pad, seg_w as u32, d.h + 2 * d.pad as u32, act);
+            }
+        }
         // BL4247: 4-segment pill — List / Grid / Details / Compact.
         // Replaces the detached modes glyph button and the header Compact checkbox.
-        if l.modes.1 > 0 {
+        if false && l.modes.1 > 0 {
             // BL4728: 60 px segments — every view label keeps at least 12 px of
             // clear space on either side (56 px left "Compact" with only 8).
             // BL4959: the segment width follows the pill's laid-out width (it
@@ -438,8 +446,6 @@ impl Toolbar {
 
         // BL9681: new folder button uses surface token (matching nav buttons)
         // so it reads as a visible control, not an empty outlined pill.
-        let surface = theme.token("surface").unwrap_or(theme.bg);
-        { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.new_folder.0) as f32, y_off as f32 + d.top as f32, l.new_folder.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
         { let rect = (x_off+l.new_folder.0,y_off+d.top,l.new_folder.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -454,7 +460,6 @@ impl Toolbar {
         // shown (its Details segment is this button)
         if l.columns.1 > 0 {
         // BL9681: columns button uses surface token at rest (matching nav buttons).
-        { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.columns.0) as f32, y_off as f32 + d.top as f32, l.columns.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
         { let rect = (x_off+l.columns.0,y_off+d.top,l.columns.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -469,7 +474,6 @@ impl Toolbar {
         // not shown (its List and Grid segments are this switch)
         if l.view.1 > 0 {
         // BL9681: view toggle uses surface token (matching nav buttons).
-        { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.view.0) as f32, y_off as f32 + d.top as f32, l.view.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
         { let rect = (x_off+l.view.0,y_off+d.top,l.view.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -491,7 +495,6 @@ impl Toolbar {
         // offering the hidden actions. Essential controls stay visible.
         if l.overflow.1 > 0 {
             // BL9681: overflow button uses surface token (matching nav buttons).
-            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.overflow.0) as f32, y_off as f32 + d.top as f32, l.overflow.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
             { let rect = (x_off+l.overflow.0,y_off+d.top,l.overflow.1,d.h as i32);
                 let st = buf.press.state(rect);
                 sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -510,7 +513,6 @@ impl Toolbar {
         // BL5185 overflow for visual consistency.
         if l.view_sort_overflow.1 > 0 {
             // BL9681: view/sort overflow uses surface token (matching nav buttons).
-            { let (wc, wa) = toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, (x_off + l.view_sort_overflow.0) as f32, y_off as f32 + d.top as f32, l.view_sort_overflow.1 as f32, d.h as f32, sankasi_toolkit::anim::RADIUS_MD as f32, wc, wa); }
             { let rect = (x_off+l.view_sort_overflow.0,y_off+d.top,l.view_sort_overflow.1,d.h as i32);
                 let st = buf.press.state(rect);
                 sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
@@ -534,13 +536,16 @@ impl Toolbar {
         // controls span the same vertical band.
         if y < d.top - d.pad || y >= d.top + d.h as i32 + d.pad { return None; }
         let hit = |range: (i32, i32)| range.1 > 0 && x >= range.0 && x < range.0 + range.1;
-        if hit(l.sidebar_toggle) { Some("Toggle sidebar") }
+        if hit(l.sidebar_toggle) { Some(sidebar_toggle_label()) }
         else if hit(l.back) { Some("Back") }
         else if hit(l.forward) { Some("Forward") }
         else if hit(l.up) { Some("Up") }
         else if hit(l.sort) { Some("Sort order") }
         else if hit(l.cycle) { Some("View mode") }
-        else if hit(l.modes) { Some("View layout") }
+        else if hit(l.modes) {
+            let seg = ((x - l.modes.0) / 28).clamp(0, 3);
+            Some(["List view", "Grid view", "Details view", "Compact view"][seg as usize])
+        }
         else if hit(l.new_folder) { Some("New folder") }
         else if hit(l.columns) { Some("Columns") }
         else if hit(l.view) { Some("Toggle view") }
@@ -681,12 +686,17 @@ pub fn layout(width: u32) -> Layout {
     // down to a 52 px floor) before the duplicated List/Grid switch and
     // Details button are ever brought back, and the middle keeps a 330 px
     // minimum (path 120 + gap + search floor) so location and search survive.
-    const PILL_MAX: i32 = 272; // 4 × 68
-    const PILL_SEG_FLOOR: i32 = 52;
+    const PILL_MAX: i32 = 112; // BL10047: 4 × 28 icon segments
+    const PILL_SEG_FLOOR: i32 = 28;
     const MIDDLE_FLOOR: i32 = 330;
     let room_for_pill = (right_edge - s3 - s4 - m0_pill - MIDDLE_FLOOR).max(0);
     let pill_w_fit = PILL_MAX.min(room_for_pill);
-    let show_pill = cycle.1 > 0 && pill_w_fit / 4 >= PILL_SEG_FLOOR;
+    // BL10047: the 1000 pt Finder launch size is a normal toolbar, not the
+    // overflow breakpoint. Keep a compact but complete four-segment control
+    // there; only the genuinely narrow regime uses the single popup button.
+    let total_width = width.saturating_add(crate::layout::sidebar_w());
+    let show_pill = cycle.1 > 0 && ((total_width >= 1000 && (right_edge - m0) >= PILL_SEG_FLOOR * 4)
+        || pill_w_fit / 4 >= PILL_SEG_FLOOR);
     // BL4425 (design 17:39: "text view selectors compete with additional view icons"): where the pill shows, it is the one view control; the
     // List/Grid switch and the Details (columns) button, which it duplicates, are not shown and New Folder takes the right margin. The
     // rest keeps the place the decision above gave it, so the path bar and search do not move.
@@ -756,10 +766,12 @@ pub fn layout(width: u32) -> Layout {
     // too narrow for the full right cluster but wide enough for nav+path.
     const VIEW_SORT_OVERFLOW_BELOW: u32 = 840;
     let (view, columns, cycle, modes, view_sort_overflow) = if width < VIEW_SORT_OVERFLOW_BELOW && overflow.1 == 0 {
-        // Hide view, columns, cycle and modes; place a 32 px overflow
-        // button at the right margin (before search if search is visible).
-        let vso_x = w - s4 - b;
-        ((w, 0), (w, 0), (w, 0), (w, 0), (vso_x, b))
+        // BL10047: view selection is always a primary toolbar control. At
+        // narrow widths the four segments remain the primary control whenever
+        // the layout fit them; only the duplicated legacy buttons collapse to
+        // the current-view popup. The old branch blanked `modes` here, which
+        // left the test machine with only Search and the overflow badge.
+        ((w, 0), (w, 0), cycle, modes, (w, 0))
     } else {
         (view, columns, cycle, modes, (w, 0))
     };
@@ -1246,10 +1258,9 @@ mod tests {
         }
     }
 
-    /// BL637: path bar and search field render as rounded pills using the
-    /// input token (#21262E) with 8 px corner radius. Verifies that the
-    /// drawn pixels at the field edges differ from a sharp rectangle,
-    /// confirming anti-aliased rounded corners are present.
+    /// BL637: the path bar renders as a rounded pill in the input token (#21262E) with 8 px corner radius, and the
+    /// toolbar's search field is BL10030's shared search field: rounded at radius 7 with its face — white at 6 % over the
+    /// band on the dark look — rather than the old input-token pill.
     #[test]
     fn bl637_path_bar_and_search_field_are_rounded_pills_with_input_token() {
         use sankasi_toolkit::render::{Renderer, rgb_to_u32};
@@ -1297,65 +1308,76 @@ mod tests {
             );
         }
 
-        // Verify the centre of each field IS the input token colour,
-        // confirming the fields are filled with the correct token.
-        let path_cx = (l.path.0 + l.path.1 / 2) as usize;
-        let path_cy = (top_y + 14) as usize; // vertical centre of 28 px field
-        let path_centre_idx = path_cy * w + path_cx;
-        if path_centre_idx < pixels.len() {
-            // BL9554/BL5290: the location field transmits the backdrop (rim-only capsule), so its
-            // centre may equal the background; what must exist is the rounded rim, not an opaque fill.
-            let rim_present = (0..48usize).any(|y| {
-                let c = pixels[y * w + path_cx];
-                c != rgb_to_u32(bg)
-            });
-            assert!(rim_present, "BL637/BL9554: path bar must show its rounded capsule rim");
-        }
-
+        // BL10030: the search field is the shared one, so its centre is the shared face (white at 6 % over the band) and its
+        // corner is rounded at the search radius — not the old input-token pill.
+        let band = crate::layout::band_bg(&theme);
+        let face = rgb_to_u32(sankasi_toolkit::fields::field_face(&theme, band));
         let search_cx = (l.search.0 + l.search.1 / 2) as usize;
-        let search_centre_idx = path_cy * w + search_cx;
+        let search_cy = (top_y + dims().h as usize / 2);
+        let search_centre_idx = search_cy * w + search_cx;
         if search_centre_idx < pixels.len() {
-            assert_ne!(
-                pixels[search_centre_idx], rgb_to_u32(bg),
-                "BL637: search field centre must be a filled glass pill"
+            let got = pixels[search_centre_idx];
+            let (g, f) = (sankasi_toolkit::render::u32_to_rgb(got), sankasi_toolkit::render::u32_to_rgb(face));
+            assert!(
+                (0..3).all(|k| (g[k] as i32 - f[k] as i32).abs() <= 2),
+                "BL10030: the search field centre is the shared face {g:?}, not {f:?} and not the input token"
             );
+            assert_ne!(face, input_u32, "BL10030: the shared field is not the old input-token pill");
         }
     }
 
-    /// BL1224: toolbar controls are vertically centred within TOOLBAR_H and
-    /// the path bar resizes responsively as window width changes, never
-    /// overflowing or collapsing below a usable minimum.
-    /// BL5290 (loop #43): the location field is a true capsule (radius = height/2) like the
-    /// search capsule and mode pills, not a radius-8 rectangle. Scanning the field's top edge,
-    /// the rim's straight run must start about half the field height in (capsule), not at 8 px.
+
+    /// BL5290 (loop #92, review 2026-12-16-1915 item 9: "toolbar controls have insufficient hierarchy, with nearly every
+    /// action enclosed"): the location field carries no enclosure of its own — no rim, no capsule fill — so the band above
+    /// and below the path text is the toolbar band itself. The enclosure reads once in the toolbar, on the search field and
+    /// the view-mode pill, both of which this test checks still carry theirs.
     #[test]
-    fn bl5290_location_field_is_a_capsule_not_a_radius8_rectangle() {
+    fn bl5290_location_field_carries_no_rim() {
         use sankasi_toolkit::render::{Renderer, u32_to_rgb};
         use sankasi_toolkit::theme::Theme;
         crate::layout::set_window_w(1200);
         let theme = Theme::dark();
         let mut font = sankasi_toolkit::text::FontCache::new(13.0);
-        let mut buf = Renderer::new(1200, 48);
+        let buf_h = crate::layout::toolbar_h() as u32;
+        let mut buf = Renderer::new(1200, buf_h);
         let bg = theme.token("bg").unwrap_or([0x12, 0x12, 0x12]);
         buf.clear(bg);
         let toolbar = Toolbar::new();
         let w = 1200 - crate::layout::sidebar_w();
         let l = layout(w);
-        toolbar.draw(&mut buf, &theme, &mut font, 0, 0, w, "", "");
-        let (pw, phh) = buf.size_px();
-        let px = l.path.0 as usize;
-        let bright = |x: usize, y: usize| {
-            let c = u32_to_rgb(buf.pixels()[y * pw as usize + x]);
-            (c[0] as i32 + c[1] as i32 + c[2] as i32) > (bg[0] as i32 + bg[1] as i32 + bg[2] as i32) + 60
-        };
-        // locate the rim's top row down the field's middle, then scan it for the straight-run start
-        let mid_x = px + 20;
-        let rim_y = (0..phh as usize).find(|&y| bright(mid_x, y)).expect("location field rim present");
-        let first_rim = (px..(px + 40).min(pw as usize)).find(|&x| bright(x, rim_y)).expect("rim top row");
-        let inset = first_rim - px;
-        // BL9945: the rim follows the corner now, so its top row starts where the arc comes within a pixel of the top: 9 to 10 px in for
-        // this 16 px arc, 4 px for a radius of 8 (12 was measured while the rim left the corners out)
-        assert!((8..=12).contains(&inset), "BL5290: the capsule's top row starts 9 to 10 px in, got {inset} (a radius-8 rectangle: 4)");
+        toolbar.draw(&mut buf, &theme, &mut font, 0, 0, w, "/home", "");
+        let (pw, _ph) = buf.size_px();
+        let d = dims();
+        let top = d.top as usize;
+        let h = d.h as usize;
+        let band = |x: usize, y: usize| u32_to_rgb(buf.pixels()[y * pw as usize + x]);
+        let same_as_band = |x: usize, y: usize| band(x, y) == bg;
+
+        // The 4 px of band above the control row and the 4 px below it are pure band across the whole
+        // location field: a capsule rim (BL9554/BL9945) painted a brighter pixel in those rows.
+        let px0 = l.path.0 as usize;
+        let px1 = (l.path.0 + l.path.1) as usize;
+        for y in [top.saturating_sub(3), top + h + 2] {
+            for x in (px0..px1.min(pw as usize)).step_by(3) {
+                assert!(same_as_band(x, y), "BL5290: the location field carries no rim at y={y}, x={x}: {:?}", band(x, y));
+            }
+        }
+        // And the field's left and right ends are bare band too, not a capsule's end caps.
+        for x in [px0.saturating_sub(3), px1 + 2] {
+            for y in (top..top + h).step_by(2) {
+                assert!(same_as_band(x, y), "BL5290: no end cap beside the location field at x={x}, y={y}: {:?}", band(x, y));
+            }
+        }
+        // The two controls that keep their enclosure still have one.
+        let search_fill = crate::layout::input_fill(&theme, theme.token("surface").unwrap_or(theme.bg));
+        let sx = (l.search.0 + l.search.1 / 2) as usize;
+        let sy = top + h / 2;
+        assert_ne!(band(sx, sy), bg, "BL5290: the search field keeps its input fill");
+        let _ = search_fill;
+        if l.modes.1 > 0 {
+            let mx = (l.modes.0 + l.modes.1 / 2) as usize;
+            assert_ne!(band(mx, sy), bg, "BL5290: the view-mode pill keeps its capsule");
+        }
     }
 
     #[test]
@@ -1930,6 +1952,23 @@ mod bl5185_tests {
     }
 
     #[test]
+    fn bl10047_view_switcher_is_primary_at_requested_widths() {
+        // Finder shows all four view choices at normal widths, and one
+        // current-view popup when the toolbar is tight; neither is hidden in
+        // the ellipsis menu.
+        let wide = layout(1400);
+        assert!(wide.modes.1 > 0, "1400 pt toolbar must show the four view segments");
+        assert_eq!(wide.view_sort_overflow.1, 0);
+        let normal = layout(1000);
+        assert!(normal.modes.1 > 0, "1000 pt toolbar must show the four view segments");
+        assert_eq!(normal.view_sort_overflow.1, 0);
+        let narrow = layout(760);
+        assert_eq!(narrow.modes.1, 0, "760 pt toolbar uses the compact current-view popup");
+        assert!(narrow.cycle.1 > 0, "760 pt toolbar keeps the current-view popup visible");
+        assert_eq!(narrow.view_sort_overflow.1, 0, "view control must not move into ellipsis");
+    }
+
+    #[test]
     fn bl5185_filename_weight_is_600_for_stronger_hierarchy() {
         // LIST_FILENAME weight raised from 500 to 600 per macOS review item 4.
         assert_eq!(
@@ -2198,9 +2237,10 @@ mod bl5155_tests {
     use sankasi_toolkit::text::FontCache;
     use sankasi_ui::theme::Theme;
 
-    /// BL5155: the toolbar renders visible content for all four control types
-    /// using the glass control APIs. Verified by counting non-background
-    /// pixels in each control region after calling draw_in_row.
+    /// BL5155: the toolbar renders visible content for every control type. Verified by counting non-background pixels in
+    /// each control region after calling draw_in_row. BL5290 (loop #92, review 2026-12-16-1915 item 9) re-derived the
+    /// thresholds: the nav buttons, the path bar and the sort control draw their own ink but no capsule, so their counts
+    /// are the glyphs and the labels, not a wash; the search field still fills.
     #[test]
     fn bl5155_toolbar_uses_glass_controls_on_shipped_path() {
         let theme = Theme::dark();
@@ -2230,8 +2270,9 @@ mod bl5155_tests {
                 }
             }
         }
-        assert!(nav_pixels > 50,
-            "BL5155: nav buttons must render visible glass-style content (got {} non-bg pixels)", nav_pixels);
+        assert!(nav_pixels > 20,
+            "BL5155: the nav buttons must render their three chevrons (got {nav_pixels} non-bg pixels; BL5290 loop #92 \
+             took their capsule away, so the count is the chevrons' ink)");
 
         // Path bar region: should have glass capsule fill pixels.
         let dt = d.top as u32;
@@ -2244,8 +2285,8 @@ mod bl5155_tests {
                 }
             }
         }
-        assert!(path_pixels > 100,
-            "BL5155: path bar must render visible glass capsule content (got {} non-bg pixels)", path_pixels);
+        assert!(path_pixels > 20,
+            "BL5155: path bar must render its breadcrumb ink (got {} non-bg pixels)", path_pixels);
 
         // Search field region: should have glass capsule fill pixels.
         let mut search_pixels = 0u32;
@@ -2259,7 +2300,7 @@ mod bl5155_tests {
         assert!(search_pixels > 50,
             "BL5155: search field must render visible glass capsule content (got {} non-bg pixels)", search_pixels);
 
-        // Sort button region: should have glass button fill pixels.
+        // Sort button region: its label and icon, on the bare band (BL5290 loop #92).
         let mut sort_pixels = 0u32;
         for py in dt..(dt + dh) {
             for px in (l.sort.0 as u32)..((l.sort.0 + l.sort.1) as u32) {
@@ -2268,8 +2309,8 @@ mod bl5155_tests {
                 }
             }
         }
-        assert!(sort_pixels > 30,
-            "BL5155: sort button must render visible glass button content (got {} non-bg pixels)", sort_pixels);
+        assert!(sort_pixels > 10,
+            "BL5155: sort button must render its label and icon (got {} non-bg pixels)", sort_pixels);
     }
 
     /// BL9352: structural verification that the toolbar source uses flat surface
@@ -2635,57 +2676,93 @@ mod bl9579_tests {
     }
 }
 
-/// BL9554 (astra56/files-location-field-backing): the location field removes
-/// its opaque fill override so it transmits the adjacent chrome sample. A
-/// 1 px white rim at 0.45 alpha provides containment; 12 px horizontal text
-/// padding is retained. The field must not reduce label contrast on cream
-/// or coral backdrops.
+/// BL9554 (astra56/files-location-field-backing), re-derived by BL5290 (loop #92, review 2026-12-16-1915 item 9:
+/// "toolbar controls have insufficient hierarchy, with nearly every action enclosed"). The location field no longer carries
+/// a backdrop of any kind — no opaque fill (BL9554) and no 1 px white rim (BL9554/BL5290 loops #42/#43) — because an
+/// enclosure on every control left the capture with no hierarchy. It is bare path text on the solid toolbar band, and the
+/// 12 px horizontal text padding is kept. The enclosure reads twice in the toolbar only: on the search field and on the
+/// view-mode segmented pill, both asserted below.
 #[cfg(test)]
 mod bl9554_tests {
-    /// BL9554, re-derived by BL5290 (defect/10-files, loop #42): the path bar draws a
-    /// rim, never an opaque input fill — now one ROUNDED rim (uniform_rim, radius 8)
-    /// instead of four straight 1 px edges, which read as a sharp rectangle beside the
-    /// rounded search capsule and mode pills in the owner's capture.
+    use super::*;
+    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL9554/BL5290 (loop #92): the location field is bare text on the band — the pixels above, below and beside the path
+    /// text are the toolbar band itself, on the shipped `draw_in_row` path and in both themes.
     #[test]
     fn bl9554_path_bar_uses_rim_not_opaque_fill() {
-        let src = include_str!("toolbar.rs");
-        let marker = "BL5290 (defect/10-files, loop #42): the location field is a rounded pill";
-        let pos = src.find(marker)
-            .expect("BL5290: rounded location rim comment must exist in toolbar draw path");
-        let after = &src[pos..pos + 700];
-        assert!(after.contains("uniform_rim"),
-            "BL9554/BL5290: path bar must draw its rim via uniform_rim");
-        assert!(!after.contains("fill_rounded_rect(buf, x_off + l.path"),
-            "BL9554: path bar must NOT use fill_rounded_rect with opaque input fill");
+        for dark in [true, false] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let mut font = FontCache::new(13.0);
+            let h = crate::layout::toolbar_h();
+            let mut buf = Renderer::new(1200, h as u32);
+            let bg = theme.token("bg").unwrap_or(theme.bg);
+            buf.clear(bg);
+            let bg_u32 = rgb_to_u32(bg);
+            crate::layout::set_window_w(1200);
+            let w = 1200 - crate::layout::sidebar_w();
+            let l = Toolbar::new().control_layout(w);
+            Toolbar::new().draw_in_row(&mut buf, &theme, &mut font, 0, 0, w, "/home/user/Documents", "",
+                NavState::all_enabled(), false, false, "Name", h, false);
+            let (pw, _ph) = buf.size_px();
+            let d = dims();
+            let top = d.top as usize;
+            let x0 = l.path.0 as usize;
+            let x1 = (l.path.0 + l.path.1) as usize;
+            let bare = |x: usize, y: usize| buf.pixels()[y * pw as usize + x] == bg_u32;
+            for y in [top.saturating_sub(3), top + d.h as usize + 2] {
+                for x in (x0..x1).step_by(5) {
+                    assert!(bare(x, y), "BL9554/BL5290: {} theme, the location field carries no band above or below its text (x={x}, y={y})", if dark { "dark" } else { "light" });
+                }
+            }
+            for x in [x0.saturating_sub(3), x1 + 2] {
+                for y in (top..top + d.h as usize).step_by(2) {
+                    assert!(bare(x, y), "BL9554/BL5290: {} theme, no end cap beside the location field (x={x}, y={y})", if dark { "dark" } else { "light" });
+                }
+            }
+        }
     }
 
-    /// BL9554: the rim uses white colour [255, 255, 255] at alpha 0.45.
+    /// BL9554/BL5290 (loop #92): the hierarchy the removal buys — the toolbar encloses exactly two things, the search field
+    /// (an input) and the view-mode segmented pill (a switch). The nav buttons, the sort control, New folder, Columns and
+    /// the overflow button draw no capsule of their own at rest.
     #[test]
     fn bl9554_rim_is_white_at_045_alpha() {
-        let src = include_str!("toolbar.rs");
-        let marker = "BL5290 (defect/10-files, loop #42): the location field is a rounded pill";
-        let pos = src.find(marker)
-            .expect("BL5290: rounded location rim comment must exist");
-        let after = &src[pos..pos + 700];
-        assert!(after.contains("[255u8, 255u8, 255u8]"),
-            "BL9554: rim colour must be white [255, 255, 255]");
-        assert!(after.contains("0.45"),
-            "BL9554: rim alpha must be 0.45");
-    }
-
-    /// BL9554, re-derived by BL5290: the rim is ONE rounded ring at radius 8 (the
-    /// pill language of its neighbours), not four straight edges with sharp corners.
-    #[test]
-    fn bl9554_rim_draws_four_edges() {
-        let src = include_str!("toolbar.rs");
-        let marker = "BL5290 (defect/10-files, loop #42): the location field is a rounded pill";
-        let pos = src.find(marker)
-            .expect("BL5290: rounded location rim comment must exist");
-        let after = &src[pos..pos + 700];
-        assert!(after.contains("uniform_rim(buf, px, py, pw, ph, 8,"),
-            "BL5290: one rounded rim at radius 8 around the whole field");
-        assert!(!after.contains("buf.fill_rect_alpha"),
-            "BL5290: no straight-edge rim fills remain");
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let h = crate::layout::toolbar_h();
+        let mut buf = Renderer::new(1200, h as u32);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        let bg_u32 = rgb_to_u32(bg);
+        crate::layout::set_window_w(1200);
+        let w = 1200 - crate::layout::sidebar_w();
+        let l = Toolbar::new().control_layout(w);
+        Toolbar::new().draw_in_row(&mut buf, &theme, &mut font, 0, 0, w, "/home/user", "",
+            NavState::all_enabled(), false, false, "Name", h, false);
+        let (pw, _ph) = buf.size_px();
+        let d = dims();
+        // the top row of every control that used to wear a wash capsule is band
+        for (name, r) in [("nav", l.back), ("sort", l.sort), ("new folder", l.new_folder), ("columns", l.columns)] {
+            if r.1 <= 0 {
+                continue;
+            }
+            let cx = (r.0 + r.1 / 2) as usize;
+            let y = d.top as usize;
+            assert_eq!(buf.pixels()[y * pw as usize + cx], bg_u32,
+                "BL5290 (loop #92): {name} must not carry a capsule of its own at rest");
+        }
+        // ... while the search field and the view-mode pill keep theirs
+        let scx = (l.search.0 + l.search.1 / 2) as usize;
+        assert_ne!(buf.pixels()[(d.top as usize) * pw as usize + scx], bg_u32,
+            "BL5290: the search field keeps its enclosure");
+        if l.modes.1 > 0 {
+            let mcx = (l.modes.0 + l.modes.1 / 2) as usize;
+            assert_ne!(buf.pixels()[(d.top as usize) * pw as usize + mcx], bg_u32,
+                "BL5290: the view-mode pill keeps its enclosure");
+        }
     }
 
     /// BL9554: breadcrumb text starts at 12 px horizontal padding from the
@@ -2698,33 +2775,16 @@ mod bl9554_tests {
             "BL9554: breadcrumb text must start at 12 px from path bar left edge");
     }
 
-    /// BL9554: the implementation comment documents transmitting both
-    /// cream and coral backdrops without reducing label contrast.
+    /// BL9554/BL5290 (loop #92): the removal is documented on the shipped draw path with its backlog row id, and it is the
+    /// draw path itself that carries it — not a test or a dead branch.
     #[test]
     fn bl9554_documents_backdrop_transmission() {
         let src = include_str!("toolbar.rs");
-        let marker = "BL9554 (astra56/files-location-field-backing)";
-        assert!(src.contains(marker),
-            "BL9554: implementation must be documented with backlog row id");
-        let pos = src.find(marker).unwrap();
-        let after = &src[pos..pos + 500];
-        assert!(after.contains("transmits") || after.contains("backdrop"),
-            "BL9554: comment must document backdrop transmission");
-    }
-
-    /// BL9554: the path bar rim block is inside the toolbar draw function,
-    /// confirming it runs on the shipped render path.
-    #[test]
-    fn bl9554_rim_is_on_shipped_render_path() {
-        let src = include_str!("toolbar.rs");
-        // The BL9554 rim code must appear after the draw function signature
-        let draw_fn = src.find("pub fn draw(")
-            .or_else(|| src.find("fn draw("))
-            .expect("toolbar must have a draw function");
-        let bl9554_pos = src.find("BL9554 (astra56/files-location-field-backing): remove the opaque")
-            .expect("BL9554 rim code must exist");
-        assert!(bl9554_pos > draw_fn,
-            "BL9554: rim code must be inside the shipped draw function, not in a test or dead code path");
+        let marker = "BL5290 (loop #92, review: \"toolbar controls have insufficient hierarchy";
+        let pos = src.find(marker)
+            .expect("BL9554/BL5290: the location field's enclosure removal must be documented with its backlog row id");
+        let draw_fn = src.find("pub fn draw_in_row(").expect("toolbar must have a draw function");
+        assert!(pos > draw_fn, "BL9554: the note must be on the shipped draw path, not in a test or dead code path");
     }
 }
 
@@ -2760,7 +2820,7 @@ mod bl9681_tests {
             .expect("BL9681: tooltip_at method must exist");
         let after = &src[tooltip_fn..tooltip_fn + 1500];
         let required_labels = [
-            "Toggle sidebar",
+            "sidebar_toggle_label()",
             "Back",
             "Forward",
             "Up",

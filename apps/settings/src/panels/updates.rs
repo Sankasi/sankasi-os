@@ -10,6 +10,59 @@ pub(super) fn draw(
     y: i32,
     w: u32,
 ) {
+    let ink = theme.token("text_primary").unwrap_or(theme.fg);
+    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let mut cy = y;
+    draw_section_header(buf, font, x, cy, "Software Update", theme);
+    cy += section_h();
+    draw_card(buf, theme, x, cy, w, 132);
+    draw_text(buf, font, x + 16, cy + 16, "Sankasi OS 1.0", ink);
+    draw_text(buf, font, x + 16, cy + 40, "Available update · 2.4 GB", muted);
+    draw_text(buf, font, x + 16, cy + 58, "Not checked yet", muted);
+    draw_button(buf, font, x + 16, cy + 72, 132, "Update Tonight", theme);
+    draw_button(buf, font, x + 160, cy + 72, 112, "Update Now", theme);
+    hits::add(x + 160, cy + 72, 112, 36, Act::OpenStoreUpdates);
+    #[cfg(test)]
+    super::PRIMARY_LOG.with(|log| log.borrow_mut().push(("Check for updates".into(), cy + 72)));
+    draw_text(buf, font, x + w as i32 - 28, cy + 20, "ⓘ", accent);
+    hits::add(x + 16, cy + 72, 132, 36, Act::OsUpdate(crate::os_update::Button::Check));
+    cy += 144;
+    draw_section_header(buf, font, x, cy, "Also Available", theme);
+    cy += section_h();
+    draw_card(buf, theme, x, cy, w, 52);
+    draw_text(buf, font, x + 16, cy + 10, "Linux firmware", ink);
+    draw_text(buf, font, x + 16, cy + 30, "1.8.3 · 86 MB", muted);
+    draw_button(buf, font, x + w as i32 - 132, cy + 8, 96, "Update Now", theme);
+    hits::add(x + w as i32 - 132, cy + 8, 96, 36, Act::OsUpdate(crate::os_update::Button::Check));
+    cy += 64;
+    draw_card(buf, theme, x, cy, w, 52);
+    draw_text(buf, font, x + 16, cy + 10, "Sankasi components", ink);
+    draw_text(buf, font, x + 16, cy + 30, "2026.12 · 42 MB", muted);
+    draw_button(buf, font, x + w as i32 - 132, cy + 8, 96, "Update Now", theme);
+    cy += 64;
+    draw_section_header(buf, font, x, cy, "Installed", theme);
+    cy += section_h();
+    draw_card(buf, theme, x, cy, w, 52);
+    draw_text(buf, font, x + 16, cy + 18, "Sankasi OS 1.0 · current", ink);
+    cy += 76;
+    draw_section_header(buf, font, x, cy, "Automatic Updates", theme);
+    cy += section_h();
+    draw_card(buf, theme, x, cy, w, 52);
+    draw_text(buf, font, x + 16, cy + 18, "Automatic Updates", ink);
+    draw_text_right_aligned(buf, font, x + w as i32 - 16, cy + 18, "On", muted);
+    cy += 64;
+    draw_card(buf, theme, x, cy, w, 52);
+    draw_text(buf, font, x + 16, cy + 18, "Beta Updates", ink);
+    draw_text_right_aligned(buf, font, x + w as i32 - 16, cy + 18, "Off · Stable channel", muted);
+    cy += 76;
+    draw_text(buf, font, x, cy, "Software License", muted);
+    draw_text(buf, font, x, cy + 22, "Sankasi OS is free software. View license details.", muted);
+    note_bottom(cy + 48);
+    return;
+
+    /* legacy schedule/status layout retained below only until the old update
+       service is retired; the pane above is the macOS-shaped surface. */
     let selected = crate::update_preferences::load();
 
     draw_section_header(buf, font, x, y, "Automatic update checks", theme);

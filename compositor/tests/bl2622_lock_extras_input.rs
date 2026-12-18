@@ -17,8 +17,8 @@ fn locked() -> (CompositorState, InputSeat) {
     let mut state = CompositorState::new(OutputConfig { name: "BL2622".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, transform: sankasi_compositor::output::Transform::Normal });
     state.active_user = "robin".into();
     idle_lock::lock_now(&mut state);
-    // the lock counts the host's login accounts: one, so Switch User is not in the Tab order of this test
-    state.lock_prompt.user_count = 1;
+    // no account to list: Switch User is not in the Tab order of this test
+    state.lock_prompt.user_count = 0;
     state.display_modes.reduced_motion = true;
     state.lock_policy = LockPolicy::Show;
     state.lock_notices = (0..3).map(|i| LockNotice { app: format!("App{i}"), summary: "s".into(), body: "b".into(), sensitive: false, time: 0 }).collect();

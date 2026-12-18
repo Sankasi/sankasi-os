@@ -808,6 +808,8 @@ pub enum ActiveDialog {
     ExtractConflict(crate::extract_ui::ConflictState),
     /// BL282: Batch rename dialog with live preview.
     BatchRename(BatchRename),
+    /// BL10062: Put Back found items whose folder is gone: recreate it, put them in Home, or choose a folder.
+    PutBack(PutBackSheet),
     /// BL418: Archive compress/extract progress dialog (reuses CopyProgress fields).
     ArchiveProgress(CopyProgress),
     /// BL81: "Open With" application chooser for one file.
@@ -1562,8 +1564,10 @@ mod dialog_tests {
 /// Mode for batch rename operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BatchRenameMode {
-    /// Find-and-replace text in filenames.
+    /// Find-and-replace text in filenames ("Replace Text").
     FindReplace,
+    /// BL10061: "Add Text": text added before or after each name (before the extension).
+    AddText,
     /// Sequential numbering with optional prefix/suffix.
     Numbering,
     /// BL539: Date-based rename with configurable format, prefix and suffix.
@@ -1583,6 +1587,30 @@ pub struct BatchRenameRow {
     pub changed: bool,
     /// Whether the preview name conflicts with another entry or existing file.
     pub conflict: bool,
+}
+
+/// BL10062: the items of a Put Back whose original folder no longer exists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PutBackSheet {
+    /// (the item in the Trash, the full path it was deleted from)
+    pub missing: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    /// how many items of the same Put Back already went back (said in the sheet)
+    pub done: usize,
+}
+
+impl PutBackSheet {
+    /// The missing folders, each once, in order.
+    pub fn folders(&self) -> Vec<std::path::PathBuf> {
+        let mut v: Vec<std::path::PathBuf> = Vec::new();
+        for (_, o) in &self.missing {
+            if let Some(p) = o.parent() {
+                if !v.iter().any(|x| x == p) {
+                    v.push(p.to_path_buf());
+                }
+            }
+        }
+        v
+    }
 }
 
 /// State for the batch rename dialog with live preview.
@@ -1620,6 +1648,14 @@ pub struct BatchRename {
     pub template_pattern: String,
     /// BL2511: Whether find-replace uses regex matching.
     pub use_regex: bool,
+    /// BL10061: the text Add Text adds.
+    pub add_text: String,
+    /// BL10061: Add Text puts it after the name (before the extension); false: before the name.
+    pub add_after: bool,
+    /// BL10061: the folder's other names (not in the batch): a destination equal to one is a conflict, not an overwrite.
+    pub others: Vec<String>,
+    /// BL10061: the field typing goes to (0 the first of the mode's fields, 1 the second).
+    pub field: usize,
 }
 
 impl BatchRename {
@@ -1651,14 +1687,91 @@ impl BatchRename {
             original_names: names,
             template_pattern: String::new(),
             use_regex: false,
+            add_text: String::new(),
+            add_after: true,
+            others: Vec::new(),
+            field: 0,
         }
+    }
+
+    /// BL10061: the batch for `names`, the folder also holding `others` (which a destination must not collide with).
+    pub fn with_others(names: Vec<String>, others: Vec<String>) -> Self {
+        let mut br = Self::new(names);
+        br.others = others;
+        br
+    }
+
+    /// BL10061: the sheet's tabs, in order: the three of the Mac's Rename Finder Items, then this one's Date and Pattern.
+    pub const TABS: [(BatchRenameMode, &'static str); 5] = [
+        (BatchRenameMode::FindReplace, "Replace Text"),
+        (BatchRenameMode::AddText, "Add Text"),
+        (BatchRenameMode::Numbering, "Format"),
+        (BatchRenameMode::Date, "Date"),
+        (BatchRenameMode::Template, "Pattern"),
+    ];
+
+    /// BL10061: the text of the active field, to type into.
+    pub fn active_text(&mut self) -> Option<&mut String> {
+        Some(match (self.mode, self.field) {
+            (BatchRenameMode::FindReplace, 0) => &mut self.find,
+            (BatchRenameMode::FindReplace, _) => &mut self.replace,
+            (BatchRenameMode::AddText, _) => &mut self.add_text,
+            (BatchRenameMode::Numbering, 0) => &mut self.number_prefix,
+            (BatchRenameMode::Date, 0) => &mut self.date_format,
+            (BatchRenameMode::Date, _) => &mut self.date_suffix,
+            (BatchRenameMode::Template, 0) => &mut self.template_pattern,
+            _ => return None,
+        })
+    }
+
+    /// BL10061: type `ch` into the active field (the Format number field takes digits).
+    pub fn type_char(&mut self, ch: char) {
+        if self.mode == BatchRenameMode::Numbering && self.field == 1 {
+            if let Some(d) = ch.to_digit(10) {
+                self.number_start = self.number_start.saturating_mul(10).saturating_add(d).min(999_999);
+            }
+        } else if let Some(t) = self.active_text() {
+            if !ch.is_control() && ch != '/' {
+                t.push(ch);
+            }
+        }
+        self.recompute_preview();
+    }
+
+    /// BL10061: Backspace in the active field.
+    pub fn backspace(&mut self) {
+        if self.mode == BatchRenameMode::Numbering && self.field == 1 {
+            self.number_start /= 10;
+        } else if let Some(t) = self.active_text() {
+            t.pop();
+        }
+        self.recompute_preview();
+    }
+
+    /// The next mode (Tab in the sheet).
+    pub fn next_mode(&self) -> BatchRenameMode {
+        let i = Self::TABS.iter().position(|(m, _)| *m == self.mode).unwrap_or(0);
+        Self::TABS[(i + 1) % Self::TABS.len()].0
     }
 
     /// Recompute preview rows based on current mode and settings.
     pub fn recompute_preview(&mut self) {
         use std::collections::HashSet;
 
+        // BL10061: a conflict is of this preview only (a flag from an earlier one kept Apply off for good)
+        for row in &mut self.rows {
+            row.conflict = false;
+        }
         match self.mode {
+            // BL10061: Add Text
+            BatchRenameMode::AddText => {
+                for row in &mut self.rows {
+                    let (stem, ext) = split_name_ext(&row.original);
+                    let new_stem = if self.add_after { format!("{stem}{}", self.add_text) } else { format!("{}{stem}", self.add_text) };
+                    row.preview = join_name_ext(&new_stem, ext);
+                    row.changed = row.preview != row.original;
+                }
+            }
             BatchRenameMode::FindReplace => {
                 if self.find.is_empty() {
                     // No find string → no changes.
@@ -1768,14 +1881,32 @@ impl BatchRename {
             }
         }
 
-        // Detect conflicts: duplicate preview names within the batch.
-        let mut seen: HashSet<String> = HashSet::new();
+        // Detect conflicts: duplicate preview names within the batch (every one of them, so the list shows both), an empty or
+        // impossible name, and (BL10061) a name another file of the folder already has.
+        let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for row in &self.rows {
+            *count.entry(row.preview.to_lowercase()).or_default() += 1;
+        }
+        let others: HashSet<String> = self.others.iter().map(|o| o.to_lowercase()).collect();
         for row in &mut self.rows {
             let key = row.preview.to_lowercase();
-            if !seen.insert(key) {
+            let bad = row.preview.trim().is_empty() || row.preview.contains('/') || row.preview == "." || row.preview == "..";
+            if count.get(&key).copied().unwrap_or(0) > 1 || bad || (row.changed && others.contains(&key)) {
                 row.conflict = true;
             }
         }
+    }
+
+    /// BL10061: why Apply is off, for the sheet's status line (None: it is on).
+    pub fn blocker(&self) -> Option<String> {
+        let dup = self.rows.iter().filter(|r| r.conflict).count();
+        if dup > 0 {
+            return Some(format!("{dup} name{} would clash - change the text so every new name is different", if dup == 1 { "" } else { "s" }));
+        }
+        if self.changed_count() == 0 {
+            return Some("No names change yet".into());
+        }
+        None
     }
 
     /// Returns true if any row has a conflict.
@@ -1791,21 +1922,46 @@ impl BatchRename {
     /// Apply the batch rename to disk, returning a list of (old_path, new_path)
     /// pairs for undo support. Caller provides the parent directory.
     pub fn apply(&self, parent: &std::path::Path) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
-        let mut results = Vec::new();
-        for row in &self.rows {
-            if !row.changed || row.conflict {
-                continue;
-            }
-            let old_path = parent.join(&row.original);
-            let new_path = parent.join(&row.preview);
-            if old_path.exists() && !new_path.exists() {
-                if std::fs::rename(&old_path, &new_path).is_ok() {
-                    results.push((old_path, new_path));
-                }
-            }
+        // BL10061: nothing is renamed while any destination clashes (all or none, as the preview promised)
+        if self.has_conflicts() {
+            return Vec::new();
         }
-        results
+        let pairs: Vec<_> = self.rows.iter().filter(|r| r.changed).map(|r| (parent.join(&r.original), parent.join(&r.preview))).collect();
+        rename_pairs(&pairs)
     }
+}
+
+/// BL10061: rename every (from, to) of a batch, in two steps (each to a hidden temporary name, then to its destination), so a batch
+/// that swaps names ("a" to "b", "b" to "a") or shifts them ("1" to "2", "2" to "3") works; a destination outside the batch that exists is
+/// never overwritten. Returns the pairs that were renamed (undo reverses them with this too).
+pub fn rename_pairs(pairs: &[(std::path::PathBuf, std::path::PathBuf)]) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    use std::collections::HashSet;
+    let sources: HashSet<&std::path::PathBuf> = pairs.iter().map(|(f, _)| f).collect();
+    let mut staged = Vec::new();
+    for (i, (from, to)) in pairs.iter().enumerate() {
+        if !from.exists() && from.symlink_metadata().is_err() {
+            continue;
+        }
+        // a destination that exists and is not itself being renamed away is someone else's file
+        if (to.exists() || to.symlink_metadata().is_ok()) && !sources.contains(to) {
+            continue;
+        }
+        let parent = from.parent().unwrap_or(std::path::Path::new("."));
+        let tmp = parent.join(format!(".sankasi-rename-{}-{i}", std::process::id()));
+        if std::fs::rename(from, &tmp).is_ok() {
+            staged.push((from.clone(), tmp, to.clone()));
+        }
+    }
+    let mut done = Vec::new();
+    for (from, tmp, to) in staged {
+        if to.symlink_metadata().is_err() && std::fs::rename(&tmp, &to).is_ok() {
+            done.push((from, to));
+        } else {
+            // its destination appeared meanwhile: back to its own name
+            let _ = std::fs::rename(&tmp, &from);
+        }
+    }
+    done
 }
 
 /// Split a filename into (stem, extension_without_dot).

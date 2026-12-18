@@ -82,8 +82,9 @@ fn restoring_into_a_name_that_now_exists_comes_back_renamed_and_never_overwrites
     let z = w.model.entries().iter().position(|e| e.name == "z.txt").unwrap();
     w.model.select_index(z);
     w.model.restore_selected_trash();
-    let Some(crate::dialogs::ActiveDialog::Panel(p)) = &w.model.active_dialog else { panic!("the restore guide explains why it cannot go back") };
-    assert!(p.lines[0].text.contains("no longer exists"), "{}", p.lines[0].text);
+    // BL10062: the Put Back sheet says the folder is gone; recreating it is an explicit choice there, never quiet
+    let Some(crate::dialogs::ActiveDialog::PutBack(p)) = &w.model.active_dialog else { panic!("the Put Back sheet explains why it cannot go back") };
+    assert_eq!(p.folders(), vec![gone.clone()]);
     assert!(!gone.exists(), "the folder is not quietly recreated");
     let item = trash_files_dir().join("z.txt");
     w.model.restore_guide_home(&item);

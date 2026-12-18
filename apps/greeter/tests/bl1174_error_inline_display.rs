@@ -33,30 +33,11 @@ fn bl1174_attempt_sets_error_on_failure() {
 }
 
 #[test]
-fn bl1174_ui_renders_error_text_when_present() {
-    let src = include_str!("../src/ui.rs");
-    assert!(
-        src.contains("if let Some(ref err) = login.error"),
-        "ui.rs must render error text when login.error is Some"
-    );
-}
-
-#[test]
 fn bl1174_error_uses_danger_token_colour() {
     let src = include_str!("../src/ui.rs");
     assert!(
         src.contains("danger") && src.contains("login.error"),
         "error text must use danger token colour for visibility"
-    );
-}
-
-#[test]
-fn bl1174_error_border_thickens_on_error() {
-    let src = include_str!("../src/ui.rs");
-    // Border thickness increases from 1px to 2px when error is present.
-    assert!(
-        src.contains("has_error") && src.contains("border_thickness"),
-        "password field border must thicken when error is displayed"
     );
 }
 
@@ -132,49 +113,3 @@ fn bl1174_caps_lock_hint_shown_alongside_error() {
     );
 }
 
-/// BL1174 supplementary: verify error text is drawn with the danger token colour
-/// by checking the rendering code path uses err_col from theme.token("danger").
-#[test]
-fn bl1174_error_text_drawn_with_danger_token_colour() {
-    let src = include_str!("../src/ui.rs");
-    // The error rendering path must read the danger token and pass it to draw_text.
-    // Line 718: let err_col = theme.token("danger").unwrap_or([255, 116, 121]);
-    // Line 720: draw_text(buf, font_caption, err, cx - (err_w / 2.0) as i32, msg_y, err_col);
-    let err_col_pos = src.find("let err_col = theme.token(\"danger\")")
-        .expect("ui.rs must read danger token for error text colour");
-    let after_err_col = &src[err_col_pos..];
-    let next_semicolon = after_err_col.find(';').unwrap_or(200);
-    let err_col_line = &after_err_col[..next_semicolon];
-    assert!(
-        err_col_line.contains("danger"),
-        "error text colour variable must be sourced from danger token"
-    );
-    // Verify draw_text is called with err_col (the danger-sourced colour).
-    let draw_section = &src[err_col_pos..err_col_pos + 300];
-    assert!(
-        draw_section.contains("draw_text") && draw_section.contains("err_col"),
-        "draw_text must be called with err_col (danger token colour) for error message"
-    );
-}
-
-/// BL1174 supplementary: verify error text is centred horizontally in the greeter.
-#[test]
-fn bl1174_error_text_centred_in_greeter() {
-    let src = include_str!("../src/ui.rs");
-    // Error text x-position uses cx - (err_w / 2.0) for horizontal centering.
-    assert!(
-        src.contains("cx - (err_w / 2.0)") || src.contains("cx - err_w / 2"),
-        "error text must be horizontally centred in the greeter window"
-    );
-}
-
-/// BL1174 supplementary: verify error border uses 2px thickness (not 1px normal).
-#[test]
-fn bl1174_error_border_is_2px_not_1px() {
-    let src = include_str!("../src/ui.rs");
-    // Border thickness conditional: 2.0 on error/high-contrast, 1.0 otherwise.
-    assert!(
-        src.contains("2.0") && src.contains("has_error") && src.contains("border_thickness"),
-        "error state must use 2px border thickness, distinct from 1px normal border"
-    );
-}

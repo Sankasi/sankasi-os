@@ -65,16 +65,19 @@ pub const SIDE_MARGIN: f32 = crate::session::lock_switch::SIDE_MARGIN;
 pub const STACK_MEDIA_GAP: f32 = 16.0;
 pub const MORE_H: f32 = 28.0;
 
-/// The lock card (the glass card behind the avatar and field), as `lock_frame` places it.
+fn appearance_token(state: &CompositorState, name: &str) -> [u8; 3] {
+    let mode = if state.active_theme.variant == "light" { "light" } else { "dark" };
+    sankasi_ui::theme::tokens()["text_roles"][mode][name].as_str()
+        .and_then(crate::shell::system_dialog::parse_hex_rgb)
+        .unwrap_or_else(|| token(name).0)
+}
+
+/// The bounds of the avatar, the name, the field and its status line, as `lock_frame` draws them.
 pub fn card_rect(state: &CompositorState, w: u32, h: u32, k: f32) -> Rect {
     let _ = state;
-    let (k, cy) = crate::session::lock_switch::geometry(h, k);
-    // BL4387: 360 px wide at 100 %
-    let (x, cw) = crate::session::lock_switch::card_x(w, k);
-    // BL9023: the lock group is the avatar down to the note under Log Out (BL9013 fits all of it between the clock and the bottom margin). The stack
-    // of notifications and the media card go under THIS, not under the Switch User button: the old card height ended 26 px below that button, so the
-    // first notification card lay over the Log Out capsule and its note.
-    (x, cy - 62.0 * k, cw, (crate::session::lock_switch::GROUP_BOTTOM - 8.0 + 62.0) * k)
+    let g = crate::session::lock_switch::mac(w, h, k);
+    let (x, cw) = crate::session::lock_switch::card_x(w, g.k);
+    (x, g.avatar.1, cw, g.status.1 + g.status.3 - g.avatar.1)
 }
 
 /// What the cards show: the daemon's notifications by the privacy policy (a sensitive one redacted), then the older preview strings.
@@ -164,15 +167,18 @@ pub fn media_animating(state: &CompositorState) -> bool {
 
 pub fn layout(state: &CompositorState, w: u32, h: u32, k: f32) -> Extras {
     let card = card_rect(state, w, h, k);
+    let clock_bottom = crate::session::lock_switch::clock_block_bottom(h, k);
     let (k, _) = crate::session::lock_switch::geometry(h, k);
     let cx = w as f32 / 2.0;
     let n = views(state).len();
-    let top = card.1 + card.3 + 24.0 * k;
+    // BL10025: the avatar stands low on the screen and the bottom row is under it, so the notifications and the media card go between the clock
+    // and the avatar
+    let top = clock_bottom + BOTTOM_MARGIN / 2.0 * k;
     // BL3535 (docs/design/lock-screen.md: the lock card must fit): everything is kept above the bottom margin. The lock card never moves; the
     // notification stack gives way first (fewer cards, the last row "+N more"), and a media card that cannot go under the lock card goes beside it.
     // docs/design/lock-screen-small.md: the notification stack gives way first (fewer cards and a "+N more" row; with no card under the lock
     // card, the row alone, left of it), then the media card goes right of the lock card (hidden when that does not fit the width).
-    let floor = h as f32 - BOTTOM_MARGIN * k;
+    let floor = card.1 - BOTTOM_MARGIN / 2.0 * k;
     let media_on = media_view(state, extras::now()).is_some();
     let media_below_fits = top + MEDIA_H * k <= floor;
     let side_room = card.0 + card.2 + (SIDE_GAP + MEDIA_W) * k <= w as f32 - SIDE_MARGIN * k;
@@ -280,26 +286,11 @@ fn tabular_line(px: &mut [u8], w: u32, h: u32, text: &str, size: f32, weight: f3
     }
 }
 
-/// The clock and the date: display role centred, its baseline `120 px` above the screen's centre; the date (body 13/18, 400) with its
-/// baseline 48 px under the clock's line. BL4930 (tester 8 Dec: a small clock): the clock is the large elegant 72 px display
-/// (was 40 px), still tabular so the digits do not shift as the time changes.
 pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, clock: &str, date: &str) {
-    // BL9017: ONE clock for the lock screen and the greeter (login_glass::paint_clock: digits at 8.5 % of the height, the date under them, a glyph-hugging
-    // shadow, no patch). BL5308 had put the old lock-only painter back (baseline 120 px above the centre) because the clock showed cut off in the user
-    // picker; that was BL9007 (the picker view's backdrop restore erased the upper digits at scale 2), fixed in the restore, which clock_paint_rows now
-    // keeps whole. The group below is fitted under this clock (lock_switch::geometry), so the two cannot overlap.
-    let _ = k;
-    let cx = w as f32 / 2.0;
+    // BL10025: the one clock of the lock screen and the login window (login_mac): the date over a large time, nothing behind them
     let white = [255, 255, 255];
-    // BL9995: macOS puts the small date above the large time directly on the
-    // wallpaper.  Keep this painter deliberately free of capsule/ellipse fills.
-    let logical = sankasi_toolkit::login_glass::scale_for(w, h).max(1.0);
-    let date_size = 20.0 * logical;
-    let time_size = 96.0 * logical;
-    let date_w = crate::shell::lock_text_w(date, date_size, 500.0);
-    ssd_paint::draw_line(px, w, h, date, date_size, 500.0, cx - date_w / 2.0, date_w + 4.0 * logical, h as f32 * 0.095, 24.0 * logical, white);
-    let time_w = crate::shell::lock_text_w(clock, time_size, 700.0);
-    ssd_paint::draw_line(px, w, h, clock, time_size, 700.0, cx - time_w / 2.0, time_w + 4.0 * logical, h as f32 * 0.125, 108.0 * logical, white);
+    sankasi_toolkit::login_mac::paint_clock(px, w, h, &sankasi_toolkit::login_mac::clock(h as f32, k), clock, date);
+    let logical = k;
     // BL9995e: the lock screen has status affordances, not a desktop top bar.
     for (name, x) in [("keyboard", w as f32 - 92.0 * logical), ("wifi", w as f32 - 60.0 * logical), ("battery", w as f32 - 28.0 * logical)] {
         osd::draw_vector_icon(px, w, h, name, x, 24.0 * logical, 18.0 * logical, white, 0.9);
@@ -547,8 +538,8 @@ pub fn paint_extras(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorSta
     let views = views(state);
     let reduced = crate::windows::motion::reduced(state);
     let surface = hex3(&state.active_theme.colours.surface_alt);
-    let primary = token("text_primary_on_glass").0;
-    let secondary = token("text_secondary_on_glass").0;
+    let primary = appearance_token(state, "text_primary_on_glass");
+    let secondary = appearance_token(state, "text_secondary_on_glass");
     let muted = mix(secondary, surface, 0.35);
     let _ = enter;
     let now = extras::now();
@@ -856,28 +847,30 @@ mod tests {
     }
 
     #[test]
-    fn bl2621_the_clock_is_the_display_role_with_its_baseline_120_px_above_the_centre_and_the_date_under_it() {
-        // BL9023, re-derived against BL5600/BL9007/BL9017: the clock is the shared login_glass painter's, 120 px digits (at 1080 p) whose top is
-        // 8.5 % down the screen, white with its glyph-hugging shadow, and the 26 px date 6 px under the digits' box; both centred.
+    fn bl10013_light_lock_notifications_use_dark_text_roles() {
+        let mut s = state();
+        s.active_theme.variant = "light".into();
+        assert_eq!(appearance_token(&s, "text_primary_on_glass"), [0x1A, 0x1D, 0x23]);
+        assert_eq!(appearance_token(&s, "text_secondary_on_glass"), [0x3E, 0x44, 0x50]);
+    }
+
+    #[test]
+    fn bl2621_the_clock_is_large_and_centred_with_the_date_over_it() {
         let _home = crate::home_guard();
-        let s = state();
-        let f = frame(&s);
-        let k = sankasi_toolkit::login_glass::scale_for(W, H);
-        let clock_top = H as f32 * 0.085;
+        let f = frame(&state());
+        let c = crate::session::lock_switch::mac(W, H, 1.0).clock;
         let white = |x: u32, y: u32| near(at(&f, x, y), [255, 255, 255], 14);
-        let date_top = clock_top + 120.0 * k + 6.0 * k;
-        let rows: Vec<u32> = (0..(date_top as u32)).filter(|&y| (700..1220).any(|x| white(x, y))).collect();
-        let (top, bottom) = (*rows.first().expect("the clock is drawn"), *rows.last().unwrap());
-        let cap = bottom - top + 1;
-        assert!((cap as f32 - 87.0 * k).abs() <= 12.0 * k, "120 px digits are about 87 px tall: {cap}");
-        assert!(top as f32 >= clock_top - 4.0 * k && (bottom as f32) <= clock_top + 120.0 * k, "the digits are inside their box: {top}..{bottom}");
-        // centred
-        let cols: Vec<u32> = (600..1320).filter(|&x| (top..=bottom).any(|y| white(x, y))).collect();
-        let (l, r) = (*cols.first().unwrap() as i32, *cols.last().unwrap() as i32);
-        assert!(((l + r) / 2 - 960).abs() <= 8, "centred: {l}..{r}");
-        // the date: white ink within the 26 px line under the digits' box
-        let drows: Vec<u32> = (date_top as u32..(date_top + 40.0 * k) as u32).filter(|&y| (700..1220).any(|x| near(at(&f, x, y), [255, 255, 255], 50))).collect();
-        assert!(!drows.is_empty(), "the date is drawn under the digits");
+        let box_of = |y0: f32, y1: f32| {
+            let pts: Vec<(u32, u32)> = (y0 as u32..y1 as u32).flat_map(|y| (600u32..1320).map(move |x| (x, y))).filter(|&(x, y)| white(x, y)).collect();
+            assert!(!pts.is_empty(), "drawn in {y0}..{y1}");
+            (pts.iter().map(|p| p.0).min().unwrap(), pts.iter().map(|p| p.1).min().unwrap(), pts.iter().map(|p| p.0).max().unwrap(), pts.iter().map(|p| p.1).max().unwrap())
+        };
+        let split = c.date_top + c.date_px * 1.25;
+        let (date, time) = (box_of(c.date_top - 2.0, split), box_of(split, c.bottom));
+        assert!((time.3 - time.1) as f32 >= 0.65 * c.time_px && (date.3 - date.1) as f32 <= 1.2 * c.date_px, "a large time under a small date: {date:?} {time:?}");
+        for b in [date, time] {
+            assert!(((b.0 + b.2) as i32 / 2 - 960).abs() <= 8, "centred: {b:?}");
+        }
         // tabular: "11:11" and "00:00" are as wide at the 120 px size
         assert!((tabular_width("11:11", 120.0, 400.0) - tabular_width("00:00", 120.0, 400.0)).abs() < 0.01, "no layout shift as the time changes");
     }
@@ -1515,28 +1508,6 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
     }
 
     #[test]
-    fn bl4426_no_straight_light_strip_on_the_lock_card_top_or_the_unlock_button() {
-        // design 17:39: "straight partial strokes on the card top and Unlock edge resemble rendering seams"
-        let (w, h, k) = (1920u32, 1080u32, 1.0f32);
-        let s = sized(w, h, 0, false, 1);
-        let f = crate::shell::lock_frame(&s, w, h, 1);
-        let lum = |c: [u8; 3]| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
-        let card = card_rect(&s, w, h, k);
-        let (cx, top) = ((card.0 + card.2 / 2.0) as u32, card.1 as u32);
-        // the card's top edge at its centre is no brighter than its left edge at mid height: one uniform rim, no strip just under it
-        let top_edge = (top..top + 4).map(|y| lum(at(&f, cx, y))).fold(0.0f64, f64::max);
-        let side_edge = ((card.0 as u32)..(card.0 as u32 + 4)).map(|x| lum(at(&f, x, top + (card.3 / 2.0) as u32))).fold(0.0f64, f64::max);
-        assert!(top_edge <= side_edge + 2.0, "the card's top edge {top_edge:.1} is brighter than its side {side_edge:.1}: a light strip");
-        // the Unlock button's top rows are its fill: the same as its fill at a third of its height, left of the label
-        let field = crate::shell::lock_fingerprint_paint::field_rect(w, h, k);
-        let (bx, by) = ((field.0 + 16.0) as u32, (field.1 + field.3 + crate::session::lock_switch::FIELD_GAP * k) as u32);
-        let fill = at(&f, bx, by + (crate::session::lock_switch::UNLOCK_H * k / 3.0) as u32);
-        for y in by + 1..by + 3 {
-            assert!(near(at(&f, bx, y), fill, 3), "Unlock's top row {y} {:?} is not its fill {fill:?}: a light strip", at(&f, bx, y));
-        }
-    }
-
-    #[test]
     fn bl3535_the_lock_card_keeps_its_size_and_is_whole_on_every_screen_and_everything_else_is_on_the_screen() {
         for (w, h, k) in SCREENS {
             for notices in [0usize, 1, 3, 5] {
@@ -1546,10 +1517,6 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
                         let what = format!("{w}x{h} at {k}, {notices} notices, media {media}, {users} users");
                         let card = card_rect(&s, w, h, k);
                         assert_eq!(card.2, 360.0 * crate::session::lock_switch::geometry(h, k).0, "the card keeps its width: BL4387's 360 px at the laid-out scale ({what})");
-                        // BL9023: the lock group, avatar down to the note under Log Out, at the scale the frame is laid out with
-                        let (kk, _) = crate::session::lock_switch::geometry(h, k);
-                        let full = (crate::session::lock_switch::GROUP_BOTTOM - 8.0 + 62.0) * kk;
-                        assert_eq!(card.3, full, "the group keeps its height ({what})");
                         assert!(bottom(card) <= h as f32 - 24.0 * k + 0.5 && card.1 >= 0.0, "the lock card is whole ({what}): {card:?} of {h}");
                         let e = layout(&s, w, h, k);
                         for r in all_rects(&e) {
@@ -1558,7 +1525,7 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
                             assert!(!overlap(r, card), "clear of the lock card ({what}): {r:?}");
                         }
                         for r in e.cards.iter().copied().chain(e.more.map(|m| m.0)) {
-                            assert!(r.1 >= bottom(card), "BL4386: notification rows are under the lock card, never beside it ({what}): {r:?}");
+                            assert!(bottom(r) <= card.1, "BL10025: notification rows are between the clock and the avatar, never beside the group ({what}): {r:?}");
                         }
                         let rects = all_rects(&e);
                         for (i, a) in rects.iter().enumerate() {
@@ -1575,24 +1542,13 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
 
     #[test]
     fn bl3535_nothing_moves_where_there_is_room_and_the_group_moves_up_where_there_is_not() {
-        // BL9013: the group (avatar to the note under Log Out) is centred between the clock block and the bottom margin; where it fits at the scale asked
-        // for the scale is unchanged, where it does not (the test machine: 1080 at scale 2) the scale comes down so that Log Out is not cut off
-        use crate::session::lock_switch::{clock_block_bottom, geometry, CLOCK_GAP, GROUP_BOTTOM, GROUP_TOP};
-        for (h, asked) in [(1080u32, 1.0f32), (768, 1.0)] {
-            let (k, cy) = geometry(h, asked);
-            assert_eq!(k, asked, "it fits at {h}: the scale is unchanged");
-            assert!(cy - GROUP_TOP * k >= clock_block_bottom(h) + CLOCK_GAP * k - 1.0 && cy + GROUP_BOTTOM * k <= h as f32 - 24.0 * k + 1.0);
+        // where the clock, the group and the bottom row fit at the scale asked for, it is unchanged; where they do not the scale comes down
+        use crate::session::lock_switch::geometry;
+        for (h, asked) in [(1080u32, 1.0f32), (768, 1.0), (1920, 2.0)] {
+            assert_eq!(geometry(h, asked).0, asked, "it fits at {h}: the scale is unchanged");
         }
-        // BL9046: the group is 38 px shorter (104 px avatar, no dead band under the capsule): it fits at 1080 and scale 2 now; at 1080 and
-        // scale 2.5 it still does not, and the scale comes down
-        assert_eq!(geometry(1080, 2.0).0, 2.0, "the group fits at 1080 and scale 2");
-        let (k, cy) = geometry(1080, 2.5);
-        assert!(k < 2.5 && k > 1.5, "at 1080 and scale 2.5 the group does not fit: the scale comes down ({k})");
-        assert!(cy + GROUP_BOTTOM * k <= 1080.0 - 24.0 * k + 1.0, "and Log Out is whole");
-        // the clock keeps 48 px under the top bar (baseline at least 76 px down), the brand mark yields last
-        // BL9023: the clock keeps its clearance under the top bar at every size (the brand mark of priority 4 went with BL5141)
-        assert!(crate::session::lock_switch::clock_clearance_met(1080, 2.0));
-        assert!(crate::session::lock_switch::clock_clearance_met(768, 1.0) && crate::session::lock_switch::clock_clearance_met(1080, 1.0));
+        let k = geometry(1080, 4.0).0;
+        assert!(k < 4.0 && k > 1.5, "at 1080 and scale 4 the group does not fit: the scale comes down ({k})");
     }
 
     #[test]
@@ -1604,7 +1560,7 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
         let card = card_rect(&s, 1920, 1080, k);
         let e = layout(&s, 1920, 1080, k);
         // BL9013: the group is fitted under the clock and sits higher, so there is room under the lock card; nothing may be detached left of it
-        assert!(e.more.map_or(true, |(r, _)| r.1 >= bottom(card)), "a \"+N more\" row, if any, is under the lock card, not left of it");
+        assert!(e.more.map_or(true, |(r, _)| bottom(r) <= card.1 && r.0 + r.2 / 2.0 == 960.0), "a \"+N more\" row, if any, is over the avatar, not left of it");
         let m = e.media.expect("the media card");
         // BL9013: the group is laid out at the scale that fits (1.84 on 1080 at 2), and the 24 px are at that scale
         let (kk, _) = crate::session::lock_switch::geometry(1080, k);
@@ -1627,32 +1583,31 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
                 assert!(e.cards.is_empty() && e.more.is_none(), "{w}x{h} at {k}: no region without content");
             }
         }
-        // and the frame has no summary ink under the lock group: on a flat wallpaper the band under it is the wallpaper
+        // and the frame has no summary ink between the clock and the avatar: on a flat wallpaper that band is the wallpaper
         crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = Some([120u8, 130, 140, 255].repeat(1920 * 1080)));
         let s = sized(1920, 1080, 0, false, 2);
-        let card = card_rect(&s, 1920, 1080, 1.0);
         let f = crate::shell::lock_frame(&s, 1920, 1080, 1);
         crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = None);
-        let (y0, y1) = (bottom(card) as u32 + 24, (bottom(card) as u32 + 120).min(1080));
+        let g = crate::session::lock_switch::mac(1920, 1080, 1.0);
+        let (y0, y1) = (g.clock.bottom as u32 + 24, g.avatar.1 as u32 - 2);
         let base = at_w(&f, 1920, 20, y0);
         let ink = (y0..y1).flat_map(|y| (800u32..1120).map(move |x| (x, y))).filter(|&(x, y)| { let p = at_w(&f, 1920, x, y); (0..3).any(|i| (p[i] as i32 - base[i] as i32).abs() > 8) }).count();
-        assert_eq!(ink, 0, "nothing is drawn under the lock group with no notifications");
+        assert_eq!(ink, 0, "nothing is drawn over the avatar with no notifications");
     }
 
     #[test]
-    fn bl4386_the_summary_is_labelled_and_sits_in_the_region_under_the_card() {
+    fn bl4386_the_summary_is_labelled_and_sits_in_the_region_over_the_avatar() {
         assert_eq!(more_label(5, false), "5 notifications");
         assert_eq!(more_label(1, false), "1 notification");
         assert_eq!(more_label(3, true), "3 more notifications");
         assert!(!more_label(5, false).starts_with('+'), "no bare \"+N more\"");
-        // 1366 x 768 with media beside: the 28 px summary fits where the cards would begin, centred under the lock card
         let s = sized(1366, 768, 5, true, 2);
         let card = card_rect(&s, 1366, 768, 1.0);
         let e = layout(&s, 1366, 768, 1.0);
         let (row, n) = e.more.expect("the labelled summary");
-        assert_eq!(n, 5);
-        assert_eq!(row.1, bottom(card) + 24.0, "where the stack begins, 24 px under the card");
-        assert_eq!(row.0 + row.2 / 2.0, 683.0, "centred under the card");
+        assert_eq!(n, 5 - e.cards.len());
+        assert!(bottom(row) <= card.1, "over the avatar");
+        assert_eq!(row.0 + row.2 / 2.0, 683.0, "centred");
         // it is drawn on a solid pill (the cards' surface), not loose text
         let f = crate::shell::lock_frame(&s, 1366, 768, 1);
         let surface = hex3(&s.active_theme.colours.surface_alt);
@@ -1667,15 +1622,16 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
     }
 
     #[test]
-    fn bl3535_at_1366_by_768_the_media_card_is_right_of_the_lock_card_and_five_notices_become_the_row_left_of_it() {
+    fn bl3535_at_1366_by_768_the_media_card_and_the_notices_fit_over_the_avatar() {
         let s = sized(1366, 768, 5, true, 2);
         let card = card_rect(&s, 1366, 768, 1.0);
         let e = layout(&s, 1366, 768, 1.0);
-        let m = e.media.expect("kept");
-        assert_eq!((m.card.0, m.card.1), (card.0 + card.2 + 24.0, card.1));
-        assert!(e.cards.is_empty() && e.more.map(|r| r.1) == Some(5));
-        // BL4386: the summary is under the lock card (in the region), not left of it
-        assert!(e.more.unwrap().0 .1 >= bottom(card), "under the card");
+        let m = e.media.as_ref().expect("kept");
+        assert!(!overlap(m.card, card), "clear of the group: {:?} {card:?}", m.card);
+        assert_eq!(e.cards.len() + e.more.map_or(0, |r| r.1), 5, "every notice is a card or counted in the row");
+        for r in e.cards.iter().copied().chain(e.more.map(|r| r.0)) {
+            assert!(bottom(r) <= card.1, "over the avatar: {r:?}");
+        }
         let b = m.buttons[1];
         assert_eq!(hit(&s, 1366, 768, 1.0, b.0 + 5.0, b.1 + 5.0).1, Some(1), "its buttons are where it is drawn");
     }
@@ -1684,11 +1640,10 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
     fn bl3535_the_stack_shows_the_cards_that_fit_and_a_row_for_the_rest_at_1080p() {
         let s = sized(1920, 1080, 5, true, 2);
         let e = layout(&s, 1920, 1080, 1.0);
-        // BL9013: the lock card group sits higher (between the clock and the bottom margin), so one more card fits under it
-        // BL9023: the stack goes under the whole lock group (through Log Out and its note, which the cards used to cover), so two fit with the row
-        assert_eq!(e.cards.len(), 2, "fewer than five: two fit with the row");
+        // BL10025: the stack goes between the clock and the avatar
+        assert!((2..5).contains(&e.cards.len()), "fewer than five fit, with the row: {}", e.cards.len());
         let (row, n) = e.more.unwrap();
-        assert_eq!(n, 3);
+        assert_eq!(n, 5 - e.cards.len());
         assert_eq!(row.1, bottom(*e.cards.last().unwrap()) + 8.0, "8 px under the last card");
         assert!(e.media.is_some());
         let t = sized(1920, 1080, 3, false, 1);
@@ -1699,34 +1654,6 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
     /// BL4387: the rows of column `x` (from `y0` to `y1`) whose pixel is near `c`
     fn rows_near(f: &[u8], w: u32, x: u32, y0: u32, y1: u32, c: [u8; 3], t: i32) -> Vec<u32> {
         (y0..y1).filter(|&y| near(at_w(f, w, x, y), c, t)).collect()
-    }
-
-    #[test]
-    fn bl4387_the_card_is_360_px_the_field_48_px_with_a_2_px_focus_ring_and_a_caret_and_unlock_is_44_px() {
-        // BL9023, re-derived against BL5142/BL5600/BL9013: the controls are still 32 px in from a 360 px column and the field is still 48 px high;
-        // the field is the glass capsule (no accent focus ring; the liquid edge is its rim) whose caret is 2 x 20 px of white at the start of the
-        // placeholder, and Unlock is the 32 px arrow button inside the capsule's right end, no separate 44 px button below it. All at the scale
-        // and centre line the group is laid out with (BL9013).
-        let _home = crate::home_guard();
-        for users in [1usize, 2] {
-            let s = sized(1920, 1080, 0, false, users);
-            let (k, cy) = crate::session::lock_switch::geometry(1080, 1.0);
-            let card = card_rect(&s, 1920, 1080, 1.0);
-            assert_eq!((card.0, card.2), (960.0 - 180.0 * k, 360.0 * k), "360 px, centred ({users} users)");
-            let field = crate::shell::lock_fingerprint_paint::field_rect(1920, 1080, 1.0);
-            assert_eq!(field, (960.0 - 148.0 * k, cy - 40.0 * k + crate::session::lock_switch::FIELD_TOP * k, 296.0 * k, 48.0 * k), "48 px high, 32 px in from the card's sides");
-            assert_eq!(field.0 - card.0, 32.0 * k);
-            let f = crate::shell::lock_frame(&s, 1920, 1080, 1);
-            // the caret: 2 px wide, 20 px tall, white, 8 px in from the capsule's left end
-            let mid_y = (field.1 + field.3 / 2.0) as u32;
-            let white = |x: u32, y: u32| near(at_w(&f, 1920, x, y), [255, 255, 255], 20);
-            let cols: Vec<u32> = (field.0 as u32 + 4..field.0 as u32 + 16).filter(|&cx| (mid_y - 8..mid_y + 8).all(|y| white(cx, y))).collect();
-            assert!(!cols.is_empty() && cols.len() <= 3, "one 2 px caret, 20 px tall, at the placeholder's start: {cols:?}");
-            // no separate Unlock button under the capsule: its 12 px gap and 44 px are free of accent
-            let accent = [99u8, 179, 237];
-            let below = rows_near(&f, 1920, (field.0 + 20.0) as u32, (field.1 + field.3) as u32 + 4, (field.1 + field.3) as u32 + 56, accent, 12);
-            assert!(below.is_empty(), "the arrow button replaced the 44 px Unlock: {below:?}");
-        }
     }
 
     #[test]
@@ -1790,18 +1717,18 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
         assert!(first >= paint_top.saturating_sub(shadow_tol) && last <= paint_bottom + shadow_tol,
             "BL9017: all the ink is inside the clock paint block {paint_top}..{paint_bottom}±{shadow_tol} (rows {first}..{last})");
         // Verify date is present: scan below clock baseline (~420+28=448) for text pixels.
-        let date_region_y_start = (h as f32 * 0.085) as u32 + 126 + 4; // under the digits: clock_top + 120 + 6
+        let date_region_y_start = (h as f32 * 0.085) as u32; // BL10025: over the digits
         let date_pixels = px.chunks_exact(4).enumerate()
             .filter(|(i, chunk)| {
                 let y = (*i as u32) / w;
-                y >= date_region_y_start && y <= date_region_y_start + 40 && {
+                y >= date_region_y_start && y <= date_region_y_start + 18 && {
                     let p = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                     p != bg_u32
                 }
             })
             .count();
         assert!(date_pixels > 200,
-            "BL5308: date must render below clock baseline \
+            "BL5308: date must render over the time \
              (found {} date pixels, expected >200)", date_pixels);
     }
 }

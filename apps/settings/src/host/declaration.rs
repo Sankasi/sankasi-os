@@ -244,9 +244,9 @@ colour = "accent"
 
     /// BL9883: Wi-Fi is declared as its own pane with a vocabulary the deep links can read.
     #[test]
-    fn loads_37_valid_builtin_declarations() {
+    fn loads_38_valid_builtin_declarations() {
         let set = PaneSet::builtin();
-        assert_eq!(set.len(), 37); // BL9900: Trackpad; BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus, BL9896-BL9969 panes; BL9891: Spotlight; BL9883: Wi-Fi
+        assert_eq!(set.len(), 38); // BL9900: Trackpad; BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus, BL9896-BL9969 panes; BL9891: Spotlight; BL9883: Wi-Fi; BL10004: Storage
         for d in set.panes() {
             assert!(panel_for(&d.id).is_some(), "declaration {} binds to no pane", d.id);
         }
@@ -323,14 +323,15 @@ colour = "accent"
             ("date-time", "Date & Time", "clock"),
             ("notifications", "Notifications", "bell"),
             ("privacy-security", "Privacy & Security", "shield"),
-            ("sankasi-assistant", "Sankasi Assistant", "key"),
+            ("sankasi-assistant", "Sankasi Assistant", "shield"),
             ("screen-time", "Screen Time", "clock"),
-            ("airdrop-handoff", "AirDrop & Handoff", "share"),
-            ("autofill-passwords", "Autofill & Passwords", "key"),
+            ("airdrop-handoff", "AirDrop & Handoff", "wifi"),
+            ("autofill-passwords", "Autofill & Passwords", "security"),
             ("sharing", "Sharing", "share"),
-            ("backups", "Backups", "key"),
+            ("backups", "Backups", "storage"),
             ("startup-disk", "Startup Disk", "settings"),
             ("transfer-reset", "Transfer & Reset", "settings"),
+            ("login-items-extensions", "Login Items & Extensions", "settings"),
             ("lock-screen", "Lock Screen", "lock"),
             ("default-apps", "Default Apps", "settings"),
             ("apps", "Apps", "shopping-bag"),
@@ -344,6 +345,8 @@ colour = "accent"
             ("biometrics", "Biometrics", "fingerprint"),
             ("focus", "Focus", "moon"),
             ("spotlight", "Spotlight", "search"),
+            // BL10004: Storage as a pane of its own.
+            ("storage", "Storage", "hdd"),
         ];
         let set = PaneSet::builtin();
         assert_eq!(set.len(), expected.len());

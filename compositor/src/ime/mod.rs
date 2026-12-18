@@ -11,7 +11,7 @@
 //! - Fcitx5 D-Bus connection stub with activate/deactivate/preedit/commit API
 //! - Per-output Indic layout registry (Hindi, Tamil, Telugu, Bengali, Marathi)
 //! - Preedit state machine with cursor position tracking
-//! - Layout switcher hotkey (Super+Space cycles enabled layouts)
+//! - Layout switcher hotkey (Ctrl+Space cycles enabled layouts)
 //! - Unit tests covering layout cycling, preedit lifecycle, and commit flow
 //!
 //! ## Design reference
@@ -149,7 +149,7 @@ impl ImeManager {
         self.enabled_layouts[self.active_layout_index]
     }
 
-    /// Cycle to the next enabled Indic layout (Super+Space handler).
+    /// Cycle to the next enabled Indic layout (Ctrl+Space handler).
     /// Returns the newly active layout.
     pub fn cycle_layout(&mut self) -> IndicLanguage {
         if self.enabled_layouts.is_empty() {

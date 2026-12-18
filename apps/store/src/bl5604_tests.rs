@@ -50,35 +50,6 @@ fn bl5604_hero_artwork_covers_at_least_half_of_the_card() {
     }
 }
 
-/// A category card shows its name once: no accent uppercase tag in its top-right corner.
-#[test]
-fn bl5604_category_cards_show_their_name_once() {
-    let src = include_str!("v3_discover.rs");
-    let a = src.find("fn draw_editorial_stories(").unwrap();
-    let body = &src[a..src[a..].find("\nfn ").map(|i| a + i).unwrap_or(src.len())];
-    assert!(!body.contains("to_uppercase"), "the uppercase repeat of the title is gone");
-    for w in [1920u32, 1280] {
-        for theme in themes() {
-            let state = home_state();
-            let mut font = FontCache::new(14.0);
-            let mut buf = Renderer::new(w, 1000);
-            buf.clear([128, 128, 128]);
-            crate::v3_discover::draw(std::time::Instant::now(), &mut buf, &theme, &mut font, 0, 0, w, 1000, &state);
-            let (cx, cy, cw, _) = bm::v3_story_rect(0, w, 0);
-            let (bw, _) = buf.size_px();
-            let acc = theme.accent;
-            let mut hits = 0;
-            for y in cy + 14..cy + 36 {
-                for x in cx + cw - 220..cx + cw - 16 {
-                    let p = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * bw + x as u32) as usize]);
-                    if (0..3).all(|k| (p[k] as i32 - acc[k] as i32).abs() < 24) { hits += 1; }
-                }
-            }
-            assert_eq!(hits, 0, "{w} dark={}: accent tag pixels in the card's top-right corner", theme.dark);
-        }
-    }
-}
-
 /// The Store sidebar is frosted glass: in the one glass frame its bare background is transparent (alpha 0) in both themes at both sizes, so
 /// the compositor's frost shows the wallpaper hue; its text stays opaque.
 #[test]

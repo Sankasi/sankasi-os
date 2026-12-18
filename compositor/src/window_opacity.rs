@@ -38,7 +38,12 @@ pub fn for_state_window(state: &CompositorState, ws: &WindowState) -> f64 {
     // map_anim progress, making the close ghost snapshot pixel-identical to the
     // settled open state. The close animation then fades from 1.0 instead of
     // from the actual on-screen opacity at the moment of interruption.
+    // BL5317 (loop #90, review 2026-12-17-0606, screen 42): under Reduce Motion the map fade is 0 ms, and x/0 was the
+    // one branch that did not treat zero as zero — the match guard `ms > 0` let the 0 ms fade fall to `_ => 1.0` while
+    // `map_anim_start` was set, which happened to read as settled, but only by accident. 0 ms is a cut: full opacity at
+    // once, on every path.
     let map_factor = match (ws.map_anim_start, ws.map_anim_ms) {
+        (Some(_), ms) if ms == 0 => 1.0,
         (Some(start), ms) if ms > 0 => {
             let elapsed = start.elapsed().as_millis();
             if elapsed >= ms { 1.0 } else { elapsed as f64 / ms as f64 }

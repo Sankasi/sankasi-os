@@ -12,6 +12,7 @@ pub const APP_ID: &str = "sankasi-camera";
 pub enum Answer {
     Allowed,
     Denied,
+    BrokerUnavailable,
 }
 
 pub fn socket_path() -> std::path::PathBuf {
@@ -33,15 +34,15 @@ pub fn parse_answer(line: &str) -> Answer {
 
 /// Ask the broker at `socket`. The first use may show the system's permission prompt, so the wait is long.
 pub fn ask_at(socket: &std::path::Path, session: &str) -> Answer {
-    let Ok(mut s) = UnixStream::connect(socket) else { return Answer::Denied };
+    let Ok(mut s) = UnixStream::connect(socket) else { return Answer::BrokerUnavailable };
     let _ = s.set_read_timeout(Some(Duration::from_secs(120)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
     if writeln!(s, "{}", request(session)).is_err() {
-        return Answer::Denied;
+        return Answer::BrokerUnavailable;
     }
     let mut line = String::new();
     if BufReader::new(s).read_line(&mut line).is_err() {
-        return Answer::Denied;
+        return Answer::BrokerUnavailable;
     }
     parse_answer(&line)
 }
@@ -58,7 +59,7 @@ pub fn ask_microphone() -> Answer {
 pub const MICROPHONE_PERMISSION: &str = "microphone.read";
 
 pub fn ask_what_at(socket: &std::path::Path, what: &str, session: &str) -> Answer {
-    let Ok(mut s) = UnixStream::connect(socket) else { return Answer::Denied };
+    let Ok(mut s) = UnixStream::connect(socket) else { return Answer::BrokerUnavailable };
     let _ = s.set_read_timeout(Some(Duration::from_secs(120)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
     if writeln!(s, "{}", request_what(what, session)).is_err() {
@@ -93,7 +94,7 @@ mod tests {
     fn a_broker_that_answers_on_its_socket_is_asked_and_a_missing_one_is_a_denial() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("p.sock");
-        assert_eq!(ask_at(&path, "s"), Answer::Denied, "no broker: closed");
+        assert_eq!(ask_at(&path, "s"), Answer::BrokerUnavailable, "no broker: closed");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let t = std::thread::spawn(move || {
             for reply in [r#"{"ok":true,"state":"allowed"}"#, r#"{"ok":true,"state":"denied"}"#] {

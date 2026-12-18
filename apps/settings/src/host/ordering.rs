@@ -81,8 +81,12 @@ impl Ordering {
                     }
                 }
                 let name = t.get("name").and_then(|i| i.as_str()).filter(|s| !s.trim().is_empty()).ok_or_else(|| oerr("name", "missing or empty"))?.to_string();
-                if name == CATCH_ALL || sections.iter().any(|s| s.name == name) {
-                    return Err(oerr("name", format!("section name \"{name}\" is reserved or repeated")));
+                if sections.iter().any(|s| s.name == name) {
+                    return Err(oerr("name", format!("section name \"{name}\" is repeated")));
+                }
+                // BL10034: a section named like the catch-all gives the catch-all its curated order, so nothing may follow it
+                if sections.last().is_some_and(|s| s.name == CATCH_ALL) {
+                    return Err(oerr("name", format!("section \"{name}\" follows \"{CATCH_ALL}\", which is always the last one")));
                 }
                 let panes = string_list(t.get("panes").ok_or_else(|| oerr("panes", format!("missing in section \"{name}\"")))?, "panes")?;
                 for p in &panes {
@@ -134,8 +138,14 @@ impl Ordering {
             }
             out.push(LaidSection { name: s.name.clone(), catch_all: false, panes: ids });
         }
-        let rest = set.panes().iter().filter(|d| !placed.contains(&d.id)).map(|d| d.id.clone()).collect();
-        out.push(LaidSection { name: CATCH_ALL.to_string(), catch_all: true, panes: rest });
+        let rest = set.panes().iter().filter(|d| !placed.contains(&d.id)).map(|d| d.id.clone());
+        match out.last_mut().filter(|s| s.name == CATCH_ALL) {
+            Some(other) => {
+                other.catch_all = true;
+                other.panes.extend(rest);
+            }
+            None => out.push(LaidSection { name: CATCH_ALL.to_string(), catch_all: true, panes: rest.collect() }),
+        }
         out
     }
 
@@ -170,11 +180,11 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_sorted_section_holds_seventeen_panes_and_renders_alphabetically() {
+    fn the_shipped_sorted_section_holds_eighteen_panes_and_renders_alphabetically() {
         let o = Ordering::builtin();
         assert_eq!(o.sections.len(), 9, "nine sections");
         assert_eq!(o.sections.iter().filter(|s| s.sorted).count(), 1, "exactly one sorted section");
-        assert_eq!(o.sections.iter().find(|s| s.sorted).unwrap().panes.len(), 17, "holding seventeen panes (BL3717: Focus joined it; BL9891: Spotlight, coordinator decisions)");
+        assert_eq!(o.sections.iter().find(|s| s.sorted).unwrap().panes.len(), 18, "holding eighteen panes (BL3717: Focus joined it; BL9891: Spotlight; BL10004: Storage, coordinator decisions)");
         let set = PaneSet::builtin();
         let laid = o.lay_out(&set, &title_of);
         let sorted = laid.iter().find(|s| o.sections.iter().any(|x| x.sorted && x.name == s.name)).unwrap();
@@ -241,6 +251,27 @@ mod tests {
         let laid = o.lay_out(&set, &title_of);
         assert_eq!(laid[0].panes, vec!["displays"]);
         assert!(laid.last().unwrap().panes.is_empty());
+    }
+
+    #[test]
+    fn bl10034_a_curated_other_section_is_the_catch_all_and_nothing_follows_it() {
+        let set = set_of(&["alpha", "newcomer", "beta"]);
+        let o = Ordering::parse("[[section]]\nname = \"One\"\npanes = [\"alpha\"]\n[[section]]\nname = \"Other\"\npanes = [\"beta\"]\n").unwrap();
+        let laid = o.lay_out(&set, &title_of);
+        assert_eq!(laid.iter().map(|s| (s.name.as_str(), s.catch_all)).collect::<Vec<_>>(), [("One", false), ("Other", true)]);
+        assert_eq!(laid[1].panes, ["beta", "newcomer"], "the curated panes first, then the pane no section names");
+        assert_eq!(Ordering::parse("[[section]]\nname = \"Other\"\npanes = []\n[[section]]\nname = \"A\"\npanes = []\n").unwrap_err().field, "name");
+        assert_eq!(Ordering::parse("[[section]]\nname = \"A\"\npanes = []\n[[section]]\nname = \"A\"\npanes = []\n").unwrap_err().field, "name");
+    }
+
+    #[test]
+    fn bl10034_the_shipped_order_parses_and_shows_every_pane_once() {
+        let set = PaneSet::builtin();
+        let mut order = Ordering::builtin().visible_order(&set, &title_of);
+        assert_eq!(order.len(), set.len());
+        order.sort();
+        order.dedup();
+        assert_eq!(order.len(), set.len());
     }
 
     #[test]

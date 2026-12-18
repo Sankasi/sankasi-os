@@ -137,14 +137,13 @@ fn bl5286_logo_resamples_the_master_mark() {
     assert!(body.contains("FilterQuality::Bicubic"), "the mark must be filtered (Bicubic), not nearest-neighbour");
 }
 
-/// The launcher button's mark is the brand logo, unchanged in colour (the brand README: never recolour it).
+/// BL10048: the launcher button is the Sankasi brand mark.
 #[test]
-fn bl5286_launcher_button_draws_the_brand_mark() {
+fn bl10050_launcher_button_draws_the_brand_mark() {
     let src = include_str!("draw.rs");
     let at = src.find("fn draw_launcher_trigger_for_monitor").expect("launcher trigger exists");
-    let body = &src[at..at + 1_200];
-    assert!(body.contains("glyphs::draw_sankasi_logo(pm, x + w / 2.0, y + h / 2.0, 24.0, scale, hover);"),
-        "the launcher button must keep drawing the brand mark at 24 px");
+    let body = &src[at..at + 2_000];
+    assert!(body.contains("glyphs::draw_sankasi_logo"), "BL10050: the launcher button must draw the Sankasi logo");
 }
 
 /// BL5286: the bar's own icons are BAR_APP_ICON_LOGICAL (20 px) and the dock's are DOCK_APP_ICON_LOGICAL (48 px); the

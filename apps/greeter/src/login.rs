@@ -34,12 +34,43 @@ pub fn is_login_account(line: &str) -> Option<(&str, u32, &str)> {
     ((1000..60000).contains(&uid) && real_shell && !system_name).then_some((name, uid, home))
 }
 
+/// BL10054: the person's full name in a /etc/passwd line: the GECOS field up to its first comma (`useradd -c "Ann Lee"` writes
+/// "Ann Lee", adduser "Ann Lee,,,"); empty when there is none.
+pub fn gecos_full_name(line: &str) -> &str {
+    line.split(':').nth(4).unwrap_or("").split(',').next().unwrap_or("").trim()
+}
+
+/// BL10054: full names by login name, as `enumerate_users` read them (a table beside the users, so `GreeterUser` keeps its shape).
+fn full_names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static T: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+pub fn remember_full_name(login: &str, full: &str) {
+    if let Ok(mut t) = full_names().lock() {
+        if full.is_empty() {
+            t.remove(login);
+        } else {
+            t.insert(login.to_string(), full.to_string());
+        }
+    }
+}
+
+impl GreeterUser {
+    /// BL10054: what the login screen shows under the picture: the full name, as on a Mac (the VM showed the login name "ann" for
+    /// "Ann Lee"), else the login name.
+    pub fn label(&self) -> String {
+        full_names().lock().ok().and_then(|t| t.get(&self.name).cloned()).unwrap_or_else(|| self.name.clone())
+    }
+}
+
 /// Enumerate local users with uid >= 1000.
 pub fn enumerate_users() -> Vec<GreeterUser> {
     let mut out = Vec::new();
     if let Ok(contents) = std::fs::read_to_string("/etc/passwd") {
         for line in contents.lines() {
             let Some((name, uid, home)) = is_login_account(line) else { continue };
+            remember_full_name(name, gecos_full_name(line));
             // BL39: resolve avatar path from AccountsService / .face conventions.
             let avatar_path = [
                 format!("/var/lib/AccountsService/icons/{}", name),
@@ -316,6 +347,22 @@ pub const COOLDOWN_THRESHOLD: u32 = 5;
 pub const COOLDOWN_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
 /// BL2523: the error message shown on wrong password, in body font 13 px with danger token.
 pub const INCORRECT_PASSWORD_MSG: &str = "Incorrect password";
+/// BL10045: where the installer keeps the hint a person wrote for their password, a file per account.
+pub const PASSWORD_HINTS: &str = "/var/lib/sankasi/password-hints";
+
+/// BL10045: the hint of `user`, one short line (empty when there is none).
+pub fn password_hint(dir: &std::path::Path, user: &str) -> String {
+    if user.is_empty() || user.contains('/') || user.starts_with('.') {
+        return String::new();
+    }
+    let text = std::fs::read_to_string(dir.join(user)).unwrap_or_default();
+    text.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string()
+}
+
+/// BL10045: what is said after a wrong password: the hint comes with it.
+pub fn with_hint(message: &str, hint: &str) -> String {
+    if hint.is_empty() { message.into() } else { format!("{message}. Hint: {hint}") }
+}
 
 impl LoginState {
     pub fn new() -> Self {
@@ -487,11 +534,11 @@ impl LoginState {
         self.lockout_remaining(self.now()).is_some()
     }
 
-    /// BL1891: the line shown while locked, in words and a time (not colour alone): "Too many failed attempts. Try again in 1:59".
+    /// BL10060: the line shown while locked uses an explicit seconds countdown so it remains actionable at every duration.
     /// It never says how many attempts failed.
     pub fn lockout_text(&self, now: std::time::Instant) -> Option<String> {
         let s = self.lockout_remaining(now)?;
-        Some(format!("Too many failed attempts. Try again in {}:{:02}", s / 60, s % 60))
+        Some(format!("Too many failed attempts. Try again in {s} seconds"))
     }
 
     /// BL1891: lift the lock once the time is up (and the message with it); true when the screen changed.
@@ -896,7 +943,7 @@ impl LoginState {
                             None => {
                                 // BL2523: use "Incorrect password" and record failure for cooldown.
                                 self.record_failure();
-                                self.error = Some(INCORRECT_PASSWORD_MSG.into());
+                                self.error = Some(with_hint(INCORRECT_PASSWORD_MSG, &password_hint(std::path::Path::new(PASSWORD_HINTS), &username)));
                                 self.clear_password();
                                 // BL4359: greetd keeps a session whose authentication failed until it is cancelled: without this every
                                 // later attempt answered "a session is already being configured" and nobody could log in after one wrong try
@@ -1503,10 +1550,10 @@ mod tests {
         assert!(state.password.is_empty(), "the disabled field takes no input");
         // the countdown is words and a time, and it falls with the clock
         let at = |secs: u64| state.lockout_text(t0 + std::time::Duration::from_secs(secs));
-        assert_eq!(at(0).as_deref(), Some("Too many failed attempts. Try again in 2:00"));
-        assert_eq!(at(1).as_deref(), Some("Too many failed attempts. Try again in 1:59"));
-        assert_eq!(at(61).as_deref(), Some("Too many failed attempts. Try again in 0:59"));
-        assert_eq!(at(119).as_deref(), Some("Too many failed attempts. Try again in 0:01"));
+        assert_eq!(at(0).as_deref(), Some("Too many failed attempts. Try again in 120 seconds"));
+        assert_eq!(at(1).as_deref(), Some("Too many failed attempts. Try again in 119 seconds"));
+        assert_eq!(at(61).as_deref(), Some("Too many failed attempts. Try again in 59 seconds"));
+        assert_eq!(at(119).as_deref(), Some("Too many failed attempts. Try again in 1 seconds"));
         // it never says how many attempts failed
         assert!(!at(0).unwrap().contains('3'));
         // at zero the field is enabled again and the message is gone

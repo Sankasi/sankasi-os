@@ -205,7 +205,7 @@ fn bl2008_a_slow_index_shows_searching_then_its_late_results_limited_and_a_silen
     assert!(state.poll_search_at(t1 + Duration::from_millis(2001)), "at 2 s the state changes");
     assert!(state.search_unavailable() && !state.search_searching(), "unavailable for that query");
     for row in [0usize, 4, 7] {
-        state.handle_click(40, crate::layout::sidebar_top() + row as i32 * 36 + 10);
+        state.handle_click(40, crate::layout::sidebar_top() + row as i32 * crate::layout::SB_ROW_H + crate::layout::SB_ROW_H / 2); // BL10003: the shared row geometry, was 36
         assert_eq!(state.active_panel_index(), row, "the sidebar stays responsive");
     }
     si::reset_backend();

@@ -252,21 +252,75 @@ pub fn draw_bar(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: Opt
 /// BL9984: macOS-style single-session title row: folder artwork followed by
 /// the live cwd, shell and grid dimensions. The app name remains owned by the
 /// desktop top bar.
+///
+/// BL5292 (loop #95 VERIFY FAIL, review 2026-12-16-2145): "Folder/path text begins underneath the traffic lights and is
+/// obscured by them." The folder artwork was blitted at x = 12 and the title drawn at x = 36, both inside the compositor's
+/// round-button cluster. The session identity now owns its own reserved slot — the row's stretch clear of the traffic lights
+/// ([session_slot]), the same stretch the row's tabs and controls are placed in — and a title too long for it is cut with an
+/// ellipsis ([clip_title]) rather than running under the buttons or off the window.
 pub fn draw_single_session_bar(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, fill: [u8; 3]) {
     let Some(tab) = tabs.active() else { return; };
+    let (slot_x, slot_w) = session_slot(crate::bl9958_row::buttons(), buf.size().0, sankasi_toolkit::titlebar_toolbar::EDGE);
     buf.fill_rect(0, 0, buf.size().0, tabs::ROW_H, fill);
-    let icon_size = 16u32;
-    ICONS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.set_scale(buf.scale());
-        if let Some(icon) = cache.get("folder", icon_size, theme.token("text_primary").unwrap_or(theme.fg)) {
-            sankasi_toolkit::icons::blit_icon(buf, &icon, 12, 6);
-        }
-    });
+    let icon_size = SESSION_ICON;
+    let with_icon = slot_w >= icon_size + SESSION_ICON_GAP;
+    if with_icon {
+        ICONS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            cache.set_scale(buf.scale());
+            if let Some(icon) = cache.get("folder", icon_size, theme.token("text_primary").unwrap_or(theme.fg)) {
+                sankasi_toolkit::icons::blit_icon(buf, &icon, slot_x, 6);
+            }
+        });
+    }
+    let text_x = slot_x + if with_icon { icon_size as i32 + SESSION_ICON_GAP as i32 } else { 0 };
+    let room = slot_w.saturating_sub(if with_icon { icon_size + SESSION_ICON_GAP } else { 0 });
     let mut font = FontCache::with_weight(13.0, 500);
-    let title = tab.macos_title();
+    let title = clip_title(&tab.macos_title(), room as f32, |s| font.measure(s));
     let baseline = sankasi_toolkit::text::baseline_for_row(&font, 0, tabs::ROW_H);
-    sankasi_toolkit::text::draw_text_baseline(buf, &mut font, 36, baseline, &title, theme.token("text_primary").unwrap_or(theme.fg));
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut font, text_x, baseline, &title, theme.token("text_primary").unwrap_or(theme.fg));
+}
+
+/// The folder artwork of the single-session title row, and the gap between it and the title.
+pub const SESSION_ICON: u32 = 16;
+pub const SESSION_ICON_GAP: u32 = 8;
+
+/// BL5292: the slot the single-session identity owns in the title row: the stretch clear of the compositor's traffic lights
+/// (the side they stand on, the room the app asks them for — never less than [tabs::UNIFIED_INSET_HINT], the same floor the
+/// row's items are laid against) and short of the window's far edge by `edge` px. Returns `(x, width)` in logical px.
+pub fn session_slot(b: sankasi_toolkit::titlebar::Buttons, width: u32, edge: u32) -> (i32, u32) {
+    let (l, r) = sankasi_toolkit::titlebar::content_pads(b, edge);
+    let hint = tabs::UNIFIED_INSET_HINT;
+    let (l, r) = match b.side {
+        sankasi_toolkit::titlebar::Side::Left => (l.max(hint), r),
+        sankasi_toolkit::titlebar::Side::Right => (l, r.max(hint)),
+    };
+    (l as i32, width.saturating_sub(l + r))
+}
+
+/// BL5292: `text` cut to `max` px wide (measured by `width_of`), with a trailing ellipsis when it does not fit.
+pub fn clip_title(text: &str, max: f32, width_of: impl Fn(&str) -> f32) -> String {
+    const ELL: &str = "…";
+    if max <= 0.0 {
+        return String::new();
+    }
+    if width_of(text) <= max {
+        return text.to_string();
+    }
+    let room = max - width_of(ELL);
+    if room <= 0.0 {
+        return String::new();
+    }
+    let mut end = 0;
+    for (i, c) in text.char_indices() {
+        if width_of(&text[..=i]) > room {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    let mut out = text[..end].trim_end().to_string();
+    out.push_str(ELL);
+    out
 }
 
 /// [draw_bar] for a row whose first tab starts `inset` px in.

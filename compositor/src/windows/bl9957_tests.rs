@@ -18,6 +18,10 @@ fn state() -> CompositorState {
     })
 }
 
+fn state_geometry(state: &mut CompositorState, id: WindowId, r: Rect) {
+    state.windows.get_mut(&id).unwrap().geometry = r;
+}
+
 fn add(state: &mut CompositorState, id: u64, title: &str, app: &str) -> WindowId {
     let id = WindowId(id);
     add_window(
@@ -242,4 +246,52 @@ fn bl9957_the_composed_title_bar_of_an_ordinary_window_has_no_tab_strip() {
         frame_merged, frame_ordinary,
         "BL9957: the merged frame is composed differently from three ordinary windows"
     );
+}
+
+/// BL9957 (Window > Merge All Windows): three windows of one app become one frame of three tabs, the front (most
+/// recently focused) window the shown tab and the first; a window of another app stays on its own.
+#[test]
+fn bl9957_merge_all_windows_of_one_app_makes_one_frame() {
+    let mut s = state();
+    let a = add(&mut s, 1, "Inbox", "org.sankasi.files");
+    let b = add(&mut s, 2, "Downloads", "org.sankasi.files");
+    let c = add(&mut s, 3, "Pictures", "org.sankasi.files");
+    let other = add(&mut s, 4, "Settings", "org.sankasi.settings");
+    for id in [a, b, c, other] {
+        // wide enough that three tabs fit at the minimum tab width
+        state_geometry(&mut s, id, Rect { x: 100, y: 80, width: 1400, height: 900 });
+    }
+    // the front window is the most recently focused one
+    set_focus(&mut s, Some(b));
+    set_focus(&mut s, Some(a));
+
+    let merged = merge_all_windows(&mut s, "org.sankasi.files");
+
+    assert_eq!(merged, vec![a, b, c], "the front window is first");
+    let groups = s.pane.tab_groups().groups();
+    assert_eq!(groups.len(), 1, "one frame of tabs");
+    assert_eq!(groups[0].members, vec![a.0, b.0, c.0]);
+    for id in [a, b, c] {
+        let ws = &s.windows[&id];
+        assert_eq!(ws.tabs.len(), 3, "every window carries the three tabs");
+        assert_eq!(tab_strip(ws).len(), 3, "the strip shows exactly the three");
+    }
+    let ws = &s.windows[&a];
+    assert!(ws.tabs[0].2, "the front window is the shown tab");
+    assert!(s.windows[&b].minimized && s.windows[&c].minimized, "the tabs behind the shown one are hidden");
+    assert!(!s.windows[&a].minimized, "the shown one is up");
+    let ws = &s.windows[&other];
+    assert!(ws.tabs.is_empty() && tab_strip(ws).is_empty(), "another app is untouched");
+}
+
+/// BL9957: Merge All Windows on an app with one window (or none) changes nothing: it stays an ordinary window.
+#[test]
+fn bl9957_merge_all_windows_of_one_window_changes_nothing() {
+    let mut s = state();
+    let only = add(&mut s, 1, "Inbox", "org.sankasi.files");
+    assert!(merge_all_windows(&mut s, "org.sankasi.files").is_empty(), "one window is not a frame");
+    assert!(merge_all_windows(&mut s, "org.sankasi.calculator").is_empty(), "an app without windows");
+    let ws = &s.windows[&only];
+    assert!(ws.tabs.is_empty() && !ws.minimized && tab_strip(ws).is_empty());
+    assert!(s.pane.tab_groups().groups().is_empty());
 }

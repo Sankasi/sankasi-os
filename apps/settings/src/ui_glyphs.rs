@@ -21,6 +21,9 @@ pub enum Glyph {
     WifiOffline,
     /// BL9883: the Wi-Fi pane's master-card glyph (the same 2 px stroke line set as wifi-offline).
     Wifi,
+    /// BL9958: the title row's Back / Forward chevrons (the 2 px round stroke of the line set above).
+    ChevronLeft,
+    ChevronRight,
 }
 
 pub const LINK_SVG: &str = include_str!("../../../design/icons/settings-ui/link.svg");
@@ -33,6 +36,9 @@ const FINGERPRINT_SVG: &str = include_str!("../../../design/icons/settings-ui/fi
 /// BL9883: the Wi-Fi glyph of the pane's master card (wifi-offline without its slash).
 pub const WIFI_SVG: &str = include_str!("../../../design/icons/settings-ui/wifi.svg");
 pub const WIFI_OFFLINE_SVG: &str = include_str!("../../../design/icons/settings-ui/wifi-offline.svg");
+/// BL9958: the title row's Back / Forward chevrons.
+pub const CHEVRON_LEFT_SVG: &str = include_str!("../../../design/icons/settings-ui/chevron-left.svg");
+pub const CHEVRON_RIGHT_SVG: &str = include_str!("../../../design/icons/settings-ui/chevron-right.svg");
 
 fn svg_of(g: Glyph) -> &'static str {
     match g {
@@ -45,6 +51,8 @@ fn svg_of(g: Glyph) -> &'static str {
         Glyph::Fingerprint => FINGERPRINT_SVG,
         Glyph::WifiOffline => WIFI_OFFLINE_SVG,
         Glyph::Wifi => WIFI_SVG,
+        Glyph::ChevronLeft => CHEVRON_LEFT_SVG,
+        Glyph::ChevronRight => CHEVRON_RIGHT_SVG,
     }
 }
 

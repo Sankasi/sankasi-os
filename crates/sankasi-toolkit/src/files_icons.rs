@@ -53,10 +53,14 @@ fn svg_24(name: &str) -> Option<&'static str> {
         "text-x-script" | "code" | "text-x-script-symbolic" => CODE_24,
         "application-x-executable" | "executable" | "application-x-executable-symbolic" => EXECUTABLE_24,
         "x-office-document" | "generic-file" | "x-office-document-symbolic" => GENERIC_FILE_24,
+        "sidebar-left" | "sidebar-left-symbolic" => SIDEBAR_LEFT_24,
         _ => return None,
     };
     Some(d)
 }
+
+// BL10019: the sidebar toggle (macOS sidebar.left): a window outline with its left column ruled off, never three bars.
+const SIDEBAR_LEFT_24: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.9" y="4.9" width="18.2" height="14.2" rx="3"/><path d="M9.2 4.9V19.1M5.5 8.4H6.6M5.5 11.4H6.6"/></g></svg>"#;
 
 // Folder family — same geometry, differentiated by tint only (§2.3).
 const FOLDER_24: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M3 7C3 5.89543 3.89543 5 5 5H9L11 7H19C20.1046 7 21 7.89543 21 9V19C21 20.1046 20.1046 21 19 21H5C3.89543 21 3 20.1046 3 19V7Z"/></svg>"#;

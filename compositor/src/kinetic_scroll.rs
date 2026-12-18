@@ -32,6 +32,9 @@ pub struct Coast {
 pub struct Kinetic {
     samples: VecDeque<(Instant, f64, f64)>,
     pub coast: Option<Coast>,
+    /// BL10033: what the scroll in progress and its coast are multiplied by on their way to the client (None: 1). The speeds above are the
+    /// finger's, whatever the client's unit is.
+    pub gain: Option<f64>,
 }
 
 /// What becomes of a libinput scroll event.

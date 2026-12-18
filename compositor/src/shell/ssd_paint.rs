@@ -2924,9 +2924,9 @@ mod tests {
 
         // btns[0] = minimize, btns[1] = maximize, btns[2] = close; positions from button_rects()
         let expected: [(usize, Rgb, &str); 3] = [
-            (0, look.ctl[0], "minimize"), // amber #E8B44A
-            (1, look.ctl[1], "maximize"), // teal #5ABAA8
-            (2, look.ctl[2], "close"),    // coral #E8645A
+            (0, look.ctl[0], "minimize"), // amber #FEBC2E
+            (1, look.ctl[1], "maximize"), // green #28C840
+            (2, look.ctl[2], "close"),    // red #FF5F57
         ];
 
         for (btn_idx, expected_color, name) in &expected {

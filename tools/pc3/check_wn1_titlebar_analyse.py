@@ -26,10 +26,12 @@ EVIDENCE_DIR = sys.argv[4]
 
 # Expected values from design/tokens.json chrome.titlebar
 EXPECTED_TITLEBAR_H = 28
+# BL5292 loop #99: the owner's BL9984 macOS identity set (design/tokens.json
+# chrome.titlebar.macos_buttons), replacing the 14 Nov coral/amber/teal set.
 BUTTON_COLORS = {
-    "close": (0xE8, 0x64, 0x5A),      # coral #E8645A
-    "minimize": (0xE8, 0xB4, 0x4A),   # amber #E8B44A
-    "maximize": (0x5A, 0xBA, 0xA8),   # teal #5ABAA8
+    "close": (0xFF, 0x5F, 0x57),      # red #FF5F57
+    "minimize": (0xFE, 0xBC, 0x2E),   # amber #FEBC2E
+    "maximize": (0x28, 0xC8, 0x40),   # green #28C840
 }
 BUTTON_DIAMETER = 12
 BUTTON_GAP = 8

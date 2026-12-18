@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 pub const LIVE_ACTIONS: &[&str] = &[
     "terminal", "files", "settings", "quick_panel", "run_dialog",
     "emoji_picker", "clipboard_history", "lock", "window_close",
-    "system-monitor",
+    "system-monitor", "launcher",
 ];
 
 /// One key combination: an evdev keycode and the modifiers that must be held (no others).

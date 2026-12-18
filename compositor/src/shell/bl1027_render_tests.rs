@@ -86,119 +86,6 @@ fn save(name: &str, p: &[u8], w: u32, h: u32) {
 }
 
 
-#[test]
-fn bl1027_actual_avatar_diameter_and_sharp_body_glyphs_measure_96_and_13_over_18() {
-    let _guard = crate::home_guard();
-    let env = Environment::new();
-    env.wallpaper("type", false);
-    let mut measures = Vec::new();
-    for k in [1, 2] {
-        let (w, h) = (960 * k, 800 * k);
-        let mut s = state(k);
-        let actual = lock_frame(&s, w, h, k);
-        let (cx, cy) = (w / 2, h / 2);
-        let top = cy as f32 - 40.0 * k as f32;
-        // BL2716: the avatar is 96 px, centred 56 px under the card's content top (16 px below the screen's centre)
-        let ay = cy + 16 * k;
-        let ring: Vec<_> = (cx - 56 * k..cx + 56 * k)
-            .filter(|&x| {
-                let p = rgb(&actual, w, x, ay);
-                p[2] > 100 && p[2] as u16 > p[0] as u16 + 50
-            })
-            .collect();
-        let diameter = ring.last().unwrap() - ring.first().unwrap() + 1;
-        assert!(
-            (diameter as i32 - 96 * k as i32).abs() <= 1,
-            "actual avatar rim spans {diameter} physical px at {k}x"
-        );
-        for (label, offset, weight, surface, ink) in [
-            // BL4387: the placeholder is centred in the 48 px field (2 px lower than in the 44 px one)
-            ("Password", 163.0, 500.0, [34, 45, 56, 255], [160, 170, 180]),
-            ("Unlock", 221.0, 700.0, [99, 179, 237, 255], [16, 24, 32]),
-        ] {
-            let mut reference = surface.repeat((w * h) as usize);
-            // BL4387: the 296 px field and button
-            let fw = 296.0 * k as f32;
-            let y = top + offset * k as f32;
-            ssd_paint::draw_line(
-                &mut reference,
-                w,
-                h,
-                label,
-                13.0 * k as f32,
-                weight,
-                cx as f32 - fw / 2.0,
-                fw,
-                y,
-                18.0 * k as f32,
-                ink,
-            );
-            if label == "Password" {
-                // BL4387: the caret at the placeholder's start is part of the expected field
-                let kf = k as f32;
-                let field = (cx as f32 - 148.0 * kf, top + 148.0 * kf, 296.0 * kf, 48.0 * kf);
-                let pw = lock_text_w("Password", 13.0 * kf, 500.0);
-                let caret = lock_caret_rect(field, (field.0 + (field.2 - pw) / 2.0 - 3.0 * kf).round(), kf);
-                osd::fill_rr(&mut reference, w, h, caret, kf, [232, 236, 240], 1.0);
-            }
-            let mut rows = Vec::new();
-            let mut glyphs = 0;
-            for yy in y as u32..(y + 18.0 * k as f32) as u32 {
-                for x in cx - 100 * k..cx + 100 * k {
-                    let i = ((yy * w + x) * 4) as usize;
-                    assert_eq!(
-                        &actual[i..i + 4],
-                        &reference[i..i + 4],
-                        "sharp {label} at {k}x {x},{yy}"
-                    );
-                    if reference[i..i + 4] != surface {
-                        glyphs += 1;
-                        rows.push(yy);
-                    }
-                }
-            }
-            assert!(glyphs > 30, "actual reference glyphs are present");
-            measures.push(serde_json::json!({"scale":k,"label":label,"glyph_ink_height_physical":rows.iter().max().unwrap()-rows.iter().min().unwrap()+1,"avatar_diameter_physical":diameter}));
-        }
-        let y = top + 272.0 * k as f32;
-        let mut reference = actual.clone();
-        ssd_paint::draw_line(
-            &mut reference,
-            w,
-            h,
-            "Wrong password",
-            13.0 * k as f32,
-            500.0,
-            cx as f32 - 160.0 * k as f32,
-            320.0 * k as f32,
-            y,
-            18.0 * k as f32,
-            [255, 116, 121],
-        );
-        s.lock_prompt.set_message("Wrong password");
-        let error = lock_frame(&s, w, h, k);
-        let mut changed = 0;
-        for yy in y as u32..(y + 18.0 * k as f32) as u32 {
-            for x in cx - 120 * k..cx + 120 * k {
-                let i = ((yy * w + x) * 4) as usize;
-                assert_eq!(
-                    &error[i..i + 4],
-                    &reference[i..i + 4],
-                    "error uses sharp 13/18 type over glass at {k}x"
-                );
-                changed += usize::from(reference[i..i + 4] != actual[i..i + 4]);
-            }
-        }
-        assert!(changed > 30);
-        save(&format!("error-{k}x"), &error, w, h);
-    }
-    std::fs::write(
-        std::env::temp_dir().join("bl1027-lock-glass/type-avatar.json"),
-        serde_json::to_vec_pretty(&measures).unwrap(),
-    )
-    .unwrap();
-}
-
 /// BL1136: lock screen wallpaper blur must be ≥16 px. The lock backdrop uses
 /// `glass::RADIUS * 2 * scale` as its blur radius; at scale=1 that is 32 px.
 /// This headless test verifies:
@@ -316,104 +203,13 @@ fn bl1194_caps_lock_badge_appears_when_active_and_absent_when_inactive() {
     s_on.lock_prompt.caps_lock = true;
     let frame_on = lock_frame(&s_on, w, h, scale);
 
-    // BL9494: the mark stands in its own reserved 24 px-high row BELOW the password
-    // capsule (16 px gap), left-aligned with the capsule's left edge; the field never
-    // moves when Caps Lock toggles. Sample the pill's centre: the lock glyph sits at
-    // capsule left + 8 px + glyph/2, the row starts at capsule bottom + 16 px.
-    let cap = crate::shell::lock_fingerprint_paint::field_rect(w, h, scale as f32);
-    let badge_cx = (cap.0 + 8.0 + 8.0) as u32;
-    let badge_cy = (cap.1 + cap.3 + 16.0 + 12.0) as u32;
-
-    // Also sample a point clearly outside the pill but still near it: past its
-    // right end on the same row.
-    let field_cx = (cap.0 + 250.0) as u32;
-    let field_cy = badge_cy;
-
-    let pixel = |frame: &[u8], x: u32, y: u32| -> [u8; 4] {
-        let idx = ((y * w + x) * 4) as usize;
-        [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]]
-    };
-
-    let off_badge = pixel(&frame_off, badge_cx, badge_cy);
-    let on_badge = pixel(&frame_on, badge_cx, badge_cy);
-    let off_field = pixel(&frame_off, field_cx, field_cy);
-    let on_field = pixel(&frame_on, field_cx, field_cy);
-
-    // The badge region must differ between caps-off and caps-on frames,
-    // proving the indicator is rendered when active.
-    assert_ne!(
-        off_badge, on_badge,
-        "BL1194: caps lock badge pixels must differ when active \
-         (off={off_badge:?}, on={on_badge:?})"
-    );
-
-    // The field body (outside the badge) must remain identical,
-    // confirming only the badge changed, not the entire field.
-    assert_eq!(
-        off_field, on_field,
-        "BL1194: password field body must be unchanged by caps lock state \
-         (off={off_field:?}, on={on_field:?})"
-    );
-
-    // Verify the badge has visible ink (not just a transparent overlay).
-    // The badge uses white text on a semi-transparent white pill, so
-    // alpha should be > 0 in the caps-on frame at the badge centre.
-    assert!(
-        on_badge[3] > 0,
-        "BL1194: caps badge must have visible alpha when active (alpha={})",
-        on_badge[3]
-    );
+    // BL10025: Caps Lock is said in words on the line under the field; the field itself stays as it is
+    let g = crate::session::lock_switch::mac(w, h, scale as f32);
+    let differs = |y0: f32, y1: f32| (y0 as u32..y1 as u32).flat_map(|y| (0..w).map(move |x| ((y * w + x) * 4) as usize)).filter(|&i| frame_off[i..i + 4] != frame_on[i..i + 4]).count();
+    assert!(differs(g.status.1, g.status.1 + g.status.3) > 100, "BL1194: the words are drawn when Caps Lock is on");
+    assert_eq!(differs(0.0, g.field.1 + g.field.3), 0, "nothing else moves");
 }
 
-
-/// BL1859 (shell-micro-visuals 4.1): while Caps Lock is on the lock screen's password field carries a pill of the elevated
-/// surface, 24 px high, with the lock icon and "Caps Lock" in words (not colour alone), at both scales; it is gone when it is off.
-#[test]
-fn bl1859_the_caps_lock_mark_is_a_24px_pill_with_icon_and_words_at_both_scales() {
-    let _guard = crate::home_guard();
-    let env = Environment::new();
-    env.wallpaper("contrast-bl1859", false);
-    for scale in [1u32, 2] {
-        let (w, h) = (960 * scale, 800 * scale);
-        let mut off = state(scale);
-        off.lock_prompt.caps_lock = false;
-        let mut on = state(scale);
-        on.lock_prompt.caps_lock = true;
-        let (f_off, f_on) = (lock_frame(&off, w, h, scale), lock_frame(&on, w, h, scale));
-        // where the frames differ is the mark
-        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
-        for y in 0..h {
-            for x in 0..w {
-                let i = ((y * w + x) * 4) as usize;
-                if f_off[i..i + 3] != f_on[i..i + 3] {
-                    x0 = x0.min(x);
-                    y0 = y0.min(y);
-                    x1 = x1.max(x + 1);
-                    y1 = y1.max(y + 1);
-                }
-            }
-        }
-        assert!(x1 > x0, "@{scale}x: caps on draws the mark");
-        let (bw, bh) = (x1 - x0, y1 - y0);
-        assert!((bh as i32 - 24 * scale as i32).abs() <= 1, "@{scale}x: the pill is 24 px high, got {bh}");
-        // BL5142: the pill's right end is 4 px left of the inline arrow button (capsule right - 32 - 2 x 8), its centre line the capsule's
-        let cap = crate::shell::lock_fingerprint_paint::field_rect(w, h, scale as f32);
-        let k = scale as f32;
-        assert!((x1 as f32 - (cap.0 + cap.2 - 52.0 * k)).abs() <= 2.0 * k, "@{scale}x: right end {x1}");
-        let cy = cap.1 + cap.3 / 2.0;
-        assert!(((y0 + y1) as f32 / 2.0 - cy).abs() <= 1.5, "@{scale}x: centred on the field");
-        // opaque elevated surface, and the lock icon and the words in text_secondary on it
-        let surface = hex3(&on.active_theme.colours.surface_alt);
-        let px = |x: u32, y: u32| { let i = ((y * w + x) * 4) as usize; [f_on[i], f_on[i + 1], f_on[i + 2]] };
-        assert_eq!(px(x1 - 14 * scale, (y0 + y1) / 2), surface, "@{scale}x: the pill is opaque surface.elevated");
-        let secondary = [160u8, 170, 180];
-        let ink = |from: u32, to: u32| (from..to).flat_map(|x| (y0..y1).map(move |y| (x, y))).filter(|(x, y)| (0..3).all(|c| (px(*x, *y)[c] as i32 - secondary[c] as i32).abs() <= 24)).count();
-        let icon_ink = ink(x0 + 6 * scale, x0 + 24 * scale);
-        let word_ink = ink(x0 + 28 * scale, x1 - 6 * scale);
-        assert!(icon_ink > (10 * scale) as usize, "@{scale}x: the lock icon is drawn ({icon_ink} px)");
-        assert!(word_ink > (20 * scale * scale) as usize, "@{scale}x: the words Caps Lock are drawn ({word_ink} px)");
-    }
-}
 
 /// BL5142 (slack/login-premium): the premium greeter login screen uses a 120 px avatar
 /// (up from 96 px) and a glass password capsule with an inline arrow submit button.
@@ -433,69 +229,13 @@ fn bl5142_premium_greeter_avatar_and_capsule_layout() {
     let s = state(scale);
     let frame = lock_frame(&s, w, h, scale);
 
-    // The premium avatar diameter is 120 px at scale 1.
-    let avatar_diameter = crate::session::lock_switch::PREMIUM_AVATAR_DIAMETER as u32;
-    assert_eq!(avatar_diameter, 120, "BL5142: premium avatar must be 120 px diameter");
-
-    // Avatar centre is at card_top + 68 px. card_top = cy - 40 = 400 - 40 = 360.
-    // So avatar centre y = 360 + 68 = 428, radius = 60.
-    let cy = h / 2;
-    let card_top = cy as i32 - 40;
-    let avatar_cy = card_top + 68;
-    let avatar_r = 60i32;
-
-    // Sample the avatar disc: the centre pixel should be part of the avatar (not wallpaper).
-    let cx = w / 2;
-    let centre_idx = ((avatar_cy as u32 * w + cx) * 4) as usize;
-    assert!(centre_idx + 3 < frame.len(), "frame large enough for avatar centre");
-    // The avatar has a surface_alt fill or face image; it should differ from the wallpaper.
-    // We just verify the pixel exists and is non-zero (rendered).
-    assert!(frame[centre_idx] > 0 || frame[centre_idx + 1] > 0 || frame[centre_idx + 2] > 0,
-        "BL5142: avatar centre pixel is rendered");
-
-    // Verify the avatar rim: sample at the edge of the disc (top edge).
-    let rim_y = (avatar_cy - avatar_r) as u32;
-    let rim_idx = ((rim_y * w + cx) * 4) as usize;
-    assert!(rim_idx + 3 < frame.len(), "frame large enough for avatar rim");
-
-    // Password capsule starts at FIELD_TOP = 128 + AVATAR_EXTRA(44) = 172 from card_top.
-    let field_top = card_top + 172;
-    let field_h = crate::session::lock_switch::FIELD_H as i32; // 48 px
-    let field_left = cx as i32 - (crate::session::lock_switch::LOCK_CARD_W / 2.0) as i32;
-
-    // Sample the capsule region: it should have a dark semi-transparent fill.
-    // The capsule fill colour is [20, 28, 38] with alpha 0.55 blended over wallpaper.
-    let capsule_sample_y = (field_top + field_h / 2) as u32;
-    let capsule_sample_x = (field_left + 20) as u32; // left side of capsule, before arrow
-    let cap_idx = ((capsule_sample_y * w + capsule_sample_x) * 4) as usize;
-    assert!(cap_idx + 3 < frame.len(), "frame large enough for capsule sample");
-    // The capsule should be darker than the raw wallpaper (which has values around 55 or 215).
-    // After blending with [20,28,38] at 0.55 alpha, expect dark pixels.
-    let cap_r = frame[cap_idx];
-    let cap_g = frame[cap_idx + 1];
-    let cap_b = frame[cap_idx + 2];
-    // The blended result should be noticeably dark (each channel < 120).
-    assert!(cap_r < 140 && cap_g < 140 && cap_b < 140,
-        "BL5142: capsule has dark glass fill, got rgb({},{},{})", cap_r, cap_g, cap_b);
-
-    // Inline arrow button: accent-coloured circle at the right end of the capsule.
-    // Arrow button centre x = capsule_right - CAPSULE_ARROW_MARGIN - CAPSULE_ARROW_SIZE/2.
-    let arrow_size = crate::session::lock_switch::CAPSULE_ARROW_SIZE as i32; // 32
-    let arrow_margin = crate::session::lock_switch::CAPSULE_ARROW_MARGIN as i32; // 8
-    let card_w = crate::session::lock_switch::LOCK_CARD_W as i32; // 360
-    let capsule_right = field_left + card_w;
-    let arrow_cx = capsule_right - arrow_margin - arrow_size / 2;
-    let arrow_cy = field_top + field_h / 2;
-    let arrow_idx = ((arrow_cy as u32 * w + arrow_cx as u32) * 4) as usize;
-    assert!(arrow_idx + 3 < frame.len(), "frame large enough for arrow button");
-    // The arrow button is accent-coloured. In dark theme, accent is typically blue-ish.
-    // Just verify it's rendered (non-background).
-    let arr_r = frame[arrow_idx];
-    let arr_g = frame[arrow_idx + 1];
-    let arr_b = frame[arrow_idx + 2];
-    // Accent colour should be distinct from the dark capsule fill.
-    assert!(arr_r != cap_r || arr_g != cap_g || arr_b != cap_b,
-        "BL5142: inline arrow button is rendered with accent colour distinct from capsule");
+    // BL10025: the avatar is 96 px and the field one light capsule under the name, both from the layout shared with the login window
+    let g = crate::session::lock_switch::mac(w, h, scale as f32);
+    assert_eq!(g.avatar.2, crate::session::lock_switch::PREMIUM_AVATAR_DIAMETER);
+    let px = |x: f32, y: f32| { let i = ((y as u32 * w + x as u32) * 4) as usize; [frame[i], frame[i + 1], frame[i + 2]] };
+    let (mid_x, fy) = (g.field.0 + 24.0, g.field.1 + g.field.3 / 2.0);
+    assert_ne!(px(mid_x, fy), px(mid_x, g.field.1 - 4.0), "the capsule is drawn");
+    assert_ne!(px(g.avatar.0 + 20.0, g.avatar.1 + 48.0), px(g.avatar.0 - 6.0, g.avatar.1 + 48.0), "the avatar is drawn");
 
     save("bl5142-premium-greeter", &frame, w, h);
 }

@@ -134,12 +134,9 @@ pub fn draw(
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let accent = theme.token("accent").unwrap_or(theme.accent);
 
-    // The title.
-    let title_y = y;
-    let mut title_font = FontCache::with_weight(16.0, 600);
-    log_text(PAGE_TITLE, x, title_y);
-    draw_text(buf, &mut title_font, x, title_y, PAGE_TITLE, ink);
-    let mut ry = title_y + title_font.line_height().ceil() as i32 + 12;
+    // Settings' shared pane header already draws the page title.  Keep this
+    // renderer focused on the content so Trackpad is not titled twice.
+    let mut ry = y;
 
     // The previews: the trackpad outline and the gesture demo, side by side.
     let gap = 12i32;
@@ -332,7 +329,7 @@ fn draw_point_and_click(
 
     // Rows, separated by hairlines with a 12 px pad at the head and foot of the card.
     let rows_h = slider_row * 2 + switch_row + popup_row * 2 + 28;
-    let card_h = rows_h + 12 + 12;
+    let card_h = rows_h + 12 + 20;
     draw_solid_card(buf, theme, x, ry, w, card_h as u32, 10);
     let cx = x + 16;
     let cw = w.saturating_sub(32);

@@ -365,7 +365,9 @@ fn bl5314_sidebar_labels_are_not_severely_truncated() {
     let (w, h) = (600u32, 700u32);
 
     let mut buf = Renderer::new(w, h);
-    buf.fill_rect(0, 0, w, h, theme.bg);
+    // BL5315: the shipped frame's root fill is the solid panel body (opaque); the test's
+    // own clear must not leave an alpha-0 margin the frame would then inherit.
+    crate::fill_solid_panel(&mut buf, true);
     // Render with Categories focus region so sidebar is visible.
     draw_frame_with_opacity(
         &mut buf, &theme, &apps, "", 0, FocusRegion::Categories,

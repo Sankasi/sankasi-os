@@ -25,44 +25,20 @@ pub fn create_toplevel(
     title: String,
     initial_geometry: Rect,
 ) {
-    crate::windows::add_window(state, id, title, initial_geometry, String::new());
-    // WN2: real xdg-shell apps open maximized by default with the top bar kept visible.
-    // This is scoped to the xdg-shell path so unit tests that call add_window directly
-    // are unaffected (they test specific geometry/state without auto-maximize).
-    let is_home = state
-        .windows
-        .get(&id)
-        .is_some_and(|ws| ws.app_id == "org.sankasi.home");
-    let is_fixed = state
-        .windows
-        .get(&id)
-        .is_some_and(|ws| !crate::windows::can_maximize(ws));
-    // Empty app_id only occurs in unit tests (real clients always set app_id via set_app_id),
-    // so we skip auto-maximize for empty app_id to preserve existing test assertions.
-    let has_app_id = state
-        .windows
-        .get(&id)
-        .is_some_and(|ws| !ws.app_id.is_empty());
-    if !is_home && !is_fixed && has_app_id {
-        let chrome = state.windows.get(&id).map(|ws| ws.chrome).unwrap_or(true);
-        let want = crate::windows::maximized_rect(state, chrome);
-        if let Some(ws) = state.windows.get_mut(&id) {
-            ws.maximized = true;
-            ws.fullscreen = false;
-            ws.geometry = want;
-        }
-        state
-            .pending_configure
-            .push((id, want.width, want.height, true));
-        tracing::info!(
-            window_id = id.0,
-            wa_x = want.x,
-            wa_y = want.y,
-            wa_w = want.width,
-            wa_h = want.height,
-            "WN2: xdg app opened maximized (top bar visible)"
-        );
+    // BL10018: restored state must never become an implicit maximize.  A saved
+    // screen-sized rect is clamped to macOS's 80% first-launch footprint and
+    // centred; explicit maximize remains a separate user action.
+    let (ow, oh) = state.primary_output().logical_size();
+    let mut geometry = initial_geometry;
+    let max_w = ow * 4 / 5;
+    let max_h = oh * 4 / 5;
+    if geometry.width >= max_w || geometry.height >= max_h {
+        geometry.width = geometry.width.min(max_w);
+        geometry.height = geometry.height.min(max_h);
+        geometry.x = (ow as i32 - geometry.width as i32).max(0) / 2;
+        geometry.y = (oh as i32 - geometry.height as i32).max(0) / 2;
     }
+    crate::windows::add_window(state, id, title, geometry, String::new());
     tracing::debug!(
         "xdg_shell::create_toplevel {:?} '{}'",
         id,
@@ -615,6 +591,17 @@ mod tests {
 
         destroy_toplevel(&mut state, id).unwrap();
         assert!(state.windows.is_empty());
+    }
+
+    #[test]
+    fn bl10018_restored_screen_sized_window_is_clamped_and_centred() {
+        let mut state = test_state();
+        let id = WindowId(18);
+        create_toplevel(&mut state, id, "Files".into(), Rect { x: 0, y: 0, width: 1920, height: 1052 });
+        let g = state.windows[&id].geometry;
+        assert_eq!((g.width, g.height), (1536, 864));
+        assert_eq!((g.x, g.y), (192, 108));
+        assert!(!state.windows[&id].maximized);
     }
 
     #[test]

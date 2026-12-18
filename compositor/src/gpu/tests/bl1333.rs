@@ -3,7 +3,7 @@ use super::bl1345::{picture, Environment};
 use super::*;
 use crate::{ssd, state::WindowId, windows};
 const ID: WindowId = WindowId(1333);
-const IDENTITIES: [[u8; 3]; 3] = [[232, 180, 74], [90, 186, 168], [232, 100, 90]];
+const IDENTITIES: [[u8; 3]; 3] = [[254, 188, 46], [40, 200, 64], [255, 95, 87]];
 fn pixel(frame: &[u8], w: u32, x: u32, y: u32) -> [u8; 3] {
     let i = ((y * w + x) * 4) as usize;
     frame[i..i + 3].try_into().unwrap()

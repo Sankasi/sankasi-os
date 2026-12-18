@@ -182,8 +182,9 @@ mod bl2754_url_open_tests {
     // The shipped code no longer has "Copy Link Address" or "Open Link" in CONTEXT_MENU_ITEMS.
     #[test]
     fn bl2754_context_menu_has_copy_and_open_link_entries() {
-        // Verify the menu has the expected 9 items per BL4116.
-        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS.len(), 9);
+        // BL10040: 12 items, Open URL among them again (it acts on the link under the click)
+        assert_eq!(TerminalState::CONTEXT_MENU_ITEMS.len(), 12);
+        assert!(TerminalState::CONTEXT_MENU_ITEMS.contains(&"Open URL"));
     }
 
     /// BL2754: OSC 8 hyperlinks are detected via the cell's hyperlink_url field and

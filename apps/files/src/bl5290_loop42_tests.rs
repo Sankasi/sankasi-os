@@ -51,30 +51,45 @@ fn bl5290_mode_segments_show_their_labels() {
     }
 }
 
-/// The location field is a rounded pill: its top edge midpoint carries the rim but the
-/// sharp corner (1,1) does not — four straight edges used to rim the corner too.
+/// BL5290 (loop #42) wanted the location field rimmed like its neighbours; BL5290 (loop #92, review 2026-12-16-1915 item 9:
+/// "toolbar controls have insufficient hierarchy, with nearly every action enclosed") removed the rim instead. What loop #42
+/// was really after — the location reading clearly against the band — is asserted here on the solid toolbar band the loop-92
+/// window paints: the breadcrumb ink holds 4.5:1 on it in both themes, and the band around the text is one flat colour.
 #[test]
 fn bl5290_location_field_rim_is_rounded() {
-    let theme = Theme::dark();
-    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
-    let width = 1400u32;
-    let mut buf = Renderer::new(width, 40);
-    let tb = crate::toolbar::Toolbar::new();
-    tb.draw(&mut buf, &theme, &mut font, 0, 0, width, "/home", "");
-    let l = crate::toolbar::layout(width);
-    let px = l.path.0 as u32;
-    let pw = l.path.1 as u32;
-    let py = ((crate::layout::toolbar_h() - 28).max(0) / 2) as u32; // dims().top
-    let base = lum(at(&buf, px + pw / 2, py + 12));
-    let edge = lum(at(&buf, px + pw / 2, py));
-    let corner = lum(at(&buf, px + 1, py + 1));
-    assert!(edge > base + 25.0, "the top edge midpoint carries the rim ({edge} vs {base})");
-    assert!(corner < base + 25.0, "the sharp corner must not carry a straight-edge rim ({corner} vs {base})");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let body = sankasi_ui::material::Material::window(dark).body;
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let width = 1400u32;
+        let mut buf = Renderer::new(width, 40);
+        buf.fill_rect(0, 0, width, 40, body);
+        let tb = crate::toolbar::Toolbar::new();
+        crate::layout::set_window_w(width);
+        let w = width - crate::layout::sidebar_w();
+        tb.draw(&mut buf, &theme, &mut font, 0, 0, w, "/home/user/Documents", "");
+        let l = crate::toolbar::layout(w);
+        let py = ((crate::layout::toolbar_h() - 28).max(0) / 2) as u32;
+        let secondary = theme.token("secondary").unwrap_or(theme.mut_);
+        for (ink_name, ink) in [("primary", theme.fg), ("secondary", secondary)] {
+            let c = sankasi_ui::theme::contrast(ink, body);
+            assert!(c >= 4.5, "BL5290 loop #92: {} theme, the breadcrumb {ink_name} ink {ink:?} on the solid band {body:?} is {c:.2}:1",
+                if dark { "dark" } else { "light" });
+        }
+        // the band above the field's text row is one flat colour: no rim, no capsule
+        let y = py.saturating_sub(2);
+        let first = at(&buf, l.path.0 as u32 + 4, y);
+        for x in (l.path.0 as u32 + 4)..(l.path.0 + l.path.1) as u32 - 4 {
+            assert_eq!(at(&buf, x, y), first, "BL5290 loop #92: the band above the location text is not flat at x={x}");
+        }
+    }
 }
 
-/// The dark-theme content card is the calmer glass the ink model assumes: over a bright
-/// wallpaper the painted card pixel matches glass_surface_over, and both filename and
-/// metadata ink hold >= 4.5:1 on the ACTUAL painted backdrop.
+/// BL5290 loop #96 (review 2026-12-16-2145 item 9: "Inset rectangular body ... fragment the enclosure",
+/// re-derived from the loop #42 calm-glass pin): since loop #92 the window body is ONE solid surface of
+/// the window material — the owner's rule of 15 Dec (BL9956) permits glass on the top bar and the app
+/// sidebar only — so the list painter blends NO veil: the frame painted with the frosted flag on and off
+/// is pixel-identical, and both filename and metadata ink hold >= 4.5:1 on the solid body.
 #[test]
 fn bl5290_dark_content_card_is_the_modeled_calm_glass() {
     let d = tempfile::tempdir().unwrap();
@@ -83,35 +98,31 @@ fn bl5290_dark_content_card_is_the_modeled_calm_glass() {
     let mut w = crate::batch2_harness::Win::new(d.path());
     let theme = Theme::dark();
     let (bw, bh) = (400u32, 300u32);
-    let mut buf = Renderer::new(bw, bh);
-    let wall = [235u8, 225, 210];
-    // stand in for the compositor's MATERIAL_CARD frost (wallpaper through the 0.42
-    // dark material tint); the app's calm layer then lands on top of it, as shipped
-    let material: [u8; 3] = [0, 1, 2].map(|k| (wall[k] as f32 * 0.58 + [18u8, 18, 24][k] as f32 * 0.42).round() as u8);
-    for p in buf.pixels_mut().iter_mut() {
-        *p = sankasi_toolkit::render::pack(material);
-    }
+    let body = sankasi_ui::material::Material::window(true).body;
     let entries = w.model.entries().to_vec();
-    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
-    let mut icons = sankasi_toolkit::icons::IconCache::new();
-    // the shipped frosted path: main.rs sets this where the vibrancy regions are declared
-    crate::view::set_view_frosted(true);
-    w.content.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, bw, bh, &entries, "", d.path().to_str().unwrap(), None, None);
-    crate::view::set_view_frosted(false);
-    // a blank spot right of the columns, inside the card
-    let (x, y) = (380u32, 120u32);
-    let actual = at(&buf, x, y);
-    let modeled = crate::view::glass_surface_over(&theme, wall);
-    for k in 0..3 {
-        assert!((actual[k] as i32 - modeled[k] as i32).abs() <= 8,
-            "painted card {actual:?} must match the modeled calm glass {modeled:?}");
-    }
+    let paint = |frosted: bool| -> Vec<u32> {
+        let mut buf = Renderer::new(bw, bh);
+        for p in buf.pixels_mut().iter_mut() {
+            *p = sankasi_toolkit::render::pack(body);
+        }
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        // the shipped frosted path: main.rs sets this where the vibrancy regions are declared
+        crate::view::set_view_frosted(frosted);
+        w.content.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, bw, bh, &entries, "", d.path().to_str().unwrap(), None, None);
+        crate::view::set_view_frosted(false);
+        buf.pixels().to_vec()
+    };
+    let frosted = paint(true);
+    let plain = paint(false);
+    assert_eq!(frosted, plain,
+        "BL5290 loop #96: the body is the one solid window surface — the frosted flag must not change a painted pixel (no veil card)");
     let meta = crate::view::secondary_text(&theme);
     let name = crate::view::primary_text(&theme);
-    assert!(sankasi_ui::theme::contrast(meta, actual) >= 4.5,
-        "metadata ink {meta:?} on actual backdrop {actual:?} = {:.2}", sankasi_ui::theme::contrast(meta, actual));
-    assert!(sankasi_ui::theme::contrast(name, actual) >= 4.5,
-        "filename ink {name:?} on actual backdrop {actual:?} = {:.2}", sankasi_ui::theme::contrast(name, actual));
+    assert!(sankasi_ui::theme::contrast(meta, body) >= 4.5,
+        "metadata ink {meta:?} on the solid body {body:?} = {:.2}", sankasi_ui::theme::contrast(meta, body));
+    assert!(sankasi_ui::theme::contrast(name, body) >= 4.5,
+        "filename ink {name:?} on the solid body {body:?} = {:.2}", sankasi_ui::theme::contrast(name, body));
 }
 
 /// The Name cell follows the folder's widest name, not 40 % of the pane: at 1920 px with

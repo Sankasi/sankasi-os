@@ -60,6 +60,30 @@ thread_local! {
     static GLASS_KEY: std::cell::Cell<Option<[u8; 3]>> = const { std::cell::Cell::new(None) };
     static GLASS_TARGET: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
     static GLASS_ROLES: std::cell::RefCell<Vec<[u8; 3]>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SOLID_FILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// BL10000 (files/body-not-solid-light-unreadable, P0): run `f` with the glass pass's page-fill substitution suppressed, so the
+/// fills inside it keep the colour they ask for in a glass pass.
+///
+/// [`glass_fill_key`] turns a page-sized fill in one of the window's surface roles into the glass key (BL4416: an app that
+/// paints its page with a fill is see-through like the root clear). A core app whose body is the owner's SOLID Appearance body
+/// has to opt out of exactly that: in the light look the owner's body is #ffffff, which is the light theme's own page role, so
+/// an un-suppressed body fill was replaced by the glass key in both passes and the whole list body came out at alpha 0 — the
+/// wallpaper showed through it. The root clear is untouched (it stays the key); only the fills inside `f` are exempt.
+pub fn with_solid_fill<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SOLID_FILL.with(|s| s.set(self.0));
+        }
+    }
+    let previous = SOLID_FILL.with(|s| {
+        s.set(true);
+        s.get()
+    });
+    let _restore = Restore(previous);
+    f()
 }
 
 /// BL4416: the colours of the theme's window surface roles (bg, panel, window, surface, sidebar): in a glass pass a large rectangle filled with one of
@@ -72,6 +96,10 @@ pub fn set_glass_roles(roles: Vec<[u8; 3]>) {
 /// the frame.
 pub fn glass_fill_key(c: [u8; 3], area_px: u64, total_px: u64) -> Option<[u8; 3]> {
     let k = glass_key()?;
+    // BL10000: a solid-body app exempts its own fills (see with_solid_fill)
+    if SOLID_FILL.with(|s| s.get()) {
+        return None;
+    }
     if area_px * 6 < total_px {
         return None;
     }

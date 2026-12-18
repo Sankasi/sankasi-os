@@ -20,16 +20,6 @@ fn bl1193_greeter_renders_session_selector_text() {
 }
 
 #[test]
-fn bl1193_session_selector_positioned_below_guest_button() {
-    let src = include_str!("../src/ui.rs");
-    // The session selector y-position is computed relative to guest_button.
-    assert!(
-        src.contains("guest_button") && src.contains("sess_y"),
-        "BL1193: session selector must be positioned relative to guest button"
-    );
-}
-
-#[test]
 fn bl1193_session_selector_is_centred() {
     let src = include_str!("../src/ui.rs");
     // BL4658: the chip width is measured into chip_w and centred inside the
@@ -61,16 +51,6 @@ fn bl1193_session_selector_uses_muted_colour() {
 }
 
 #[test]
-fn bl1193_layout_computes_session_selector_position() {
-    let src = include_str!("../src/ui.rs");
-    // The layout() function must compute session selector position.
-    assert!(
-        src.contains("Session selector text below button"),
-        "BL1193: layout must include session selector positioning comment"
-    );
-}
-
-#[test]
 fn bl1193_greeter_has_login_state_for_session_tracking() {
     let src = include_str!("../src/ui.rs");
     // The draw function receives LoginState which tracks session info.
@@ -80,12 +60,3 @@ fn bl1193_greeter_has_login_state_for_session_tracking() {
     );
 }
 
-#[test]
-fn bl1193_draw_function_renders_session_selector() {
-    let src = include_str!("../src/ui.rs");
-    // The draw function must contain the session selector rendering block.
-    assert!(
-        src.contains("--- Session selector text below button ---"),
-        "BL1193: draw() must contain session selector rendering section"
-    );
-}

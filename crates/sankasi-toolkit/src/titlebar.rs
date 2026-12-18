@@ -37,10 +37,20 @@ pub struct Buttons {
     pub row_height: u32,
 }
 
+/// The width the Sankasi compositor keeps clear of the round buttons on their side of a unified title row: the button
+/// group (96), the gap after it (8) and the Always on top pin's target with its gap (BL3375 always-on-top-pin.md 1.1:
+/// 28 + 8). The compositor clamps every `set_unified` inset up to this floor and reports exactly it in its `buttons`
+/// event, so an app's pre-event fallback must be this width too — a smaller fallback lays the row out at one x and
+/// then jumps to another when the event lands (BL5315: Files' toolbar shifted 36 px mid-open). The compositor re-exports
+/// this constant, so the floor has one source.
+pub const UNIFIED_BUTTONS_INSET: u32 = 132;
+
 impl Default for Buttons {
-    /// What the compositor says unless told otherwise (buttons at the left, 96 px kept clear, a 28 px row): used until its first event.
+    /// What the compositor says unless told otherwise (buttons at the left, the unified floor kept clear, a 28 px row):
+    /// used until its first event. The inset is [`UNIFIED_BUTTONS_INSET`], the floor the compositor clamps to and reports,
+    /// so an app laid out on the default before the event arrives is already at the position the event confirms.
     fn default() -> Self {
-        Buttons { side: Side::Left, inset: 96, row_height: 28 }
+        Buttons { side: Side::Left, inset: UNIFIED_BUTTONS_INSET, row_height: 28 }
     }
 }
 
@@ -82,6 +92,19 @@ mod tests {
         assert_eq!(content_rect(r, 1000, 12), (12, 0, 916, 28));
         assert!(on_buttons(b, 1000, 30, 10) && !on_buttons(b, 1000, 80, 10) && !on_buttons(b, 1000, 30, 40));
         assert!(on_buttons(r, 1000, 960, 10) && !on_buttons(r, 1000, 900, 10));
+    }
+
+    #[test]
+    fn bl5315_the_default_fallback_is_the_floor_the_compositor_reports() {
+        // The compositor clamps every set_unified inset up to UNIFIED_BUTTONS_INSET and reports exactly it in its
+        // `buttons` event (compositor ssd::UNIFIED_INSET re-exports this constant). An app laid out on the default
+        // before the event arrives must therefore already sit where the event confirms it: no row jump mid-open.
+        let d = Buttons::default();
+        assert_eq!(d.inset, UNIFIED_BUTTONS_INSET, "the pre-event fallback is the compositor's floor");
+        assert_eq!(d, Buttons { side: Side::Left, inset: 132, row_height: 28 });
+        // and the row an app lays out on the default starts clear of the buttons, as the event's row does
+        assert_eq!(content_rect(d, 1920, 12), content_rect(Buttons::default(), 1920, 12));
+        assert!(content_rect(d, 1920, 12).0 >= 96 + 8, "the button group and its gap stay clear");
     }
 
     #[test]

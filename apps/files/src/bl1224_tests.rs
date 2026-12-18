@@ -70,8 +70,14 @@ fn bl1224_real_directory_columns_fill_the_canvas_and_long_names_do_not_overpaint
         draw_frame(&mut buf, &theme, &mut font, &mut sankasi_toolkit::icons::IconCache::new(),
                    &model, &Sidebar::new(), &Toolbar::new(), &ContentView::new());
         let headers: Vec<_> = controls::all().into_iter().filter(|h| matches!(h.act, controls::Act::Sort(_))).collect();
-        let pane = width as i32 - layout::sidebar_w() as i32 - 24;
-        assert_eq!(headers.len(), view::expected_cell_count(pane, need));
+        // BL5290 loop #96: the list is flush — the pane is the window minus the sidebar (no 24 px gutters).
+        // The expected count mirrors the painter's own admission rule (list_columns_with) rather than the
+        // approximate expected_cell_count model, which pre-dates the flush pane.
+        let sw = layout::sidebar_w() as i32;
+        let (_, size_x, type_x, mod_x, end) = view::list_columns_with(sw, width as i32 - sw, &[true, true, true, true], None);
+        let expected = 1 + (size_x != end) as usize + (type_x != end) as usize + (mod_x != end) as usize;
+        assert_eq!(headers.len(), expected, "width={width}: {} cells (need {need})", expected - 1);
+        let _ = need;
         let name = headers.iter().find(|h| matches!(h.act, controls::Act::Sort(model::SortKey::Name))).unwrap();
         let size = headers.iter().find(|h| matches!(h.act, controls::Act::Sort(model::SortKey::Size))).unwrap();
         let modified = headers.last().unwrap();

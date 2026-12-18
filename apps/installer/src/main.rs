@@ -17,6 +17,8 @@ mod network_screen;
 mod interact;
 mod layout;
 mod screens;
+mod setup;
+mod partplan;
 mod timezone_picker;
 mod timezone_screen;
 mod zone_list;
@@ -387,6 +389,18 @@ fn main() {
 
     let args: Vec<String> = std::env::args().collect();
     let dry_run = args.iter().any(|a| a == "--dry-run");
+    // BL10045: the eight pages as pictures
+    if let Some(asked) = setup::render_all::parse(&args) {
+        let done = asked.and_then(|o| setup::render_all::run(&o).map_err(|e| format!("{}: {e}", o.dir.display())));
+        match done {
+            Ok(files) => files.iter().for_each(|f| println!("{}", f.display())),
+            Err(e) => {
+                eprintln!("sankasi-installer: {e}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     // BL917: `--tour DIR [WxH]`: a PNG of every wizard step with sample data (no window, no disk is touched)
     if let Some(i) = args.iter().position(|a| a == "--tour") {
         let dir = args.get(i + 1).cloned().unwrap_or_else(|| "installer-tour".into());
@@ -505,37 +519,28 @@ fn main() {
 
     info!("sankasi-installer starting (dry_run={})", dry_run);
 
-    // Live theme: re-reads ~/.config/sankasi/look each frame so Installer
-    // switches between light/dark without restart when desktop.json changes.
-    #[allow(unused_assignments)] // BL4845 warnings sweep
-    let mut theme = sankasi_ui::theme::current_theme();
-
     let mut window = Window::new(WindowConfig {
         title: "Install Sankasi OS".into(),
-        width: 900,
-        height: 640,
+        width: 1280,
+        height: 800,
         app_id: "sankasi-installer".into(),
     })
     .expect("failed to create Wayland window");
 
     // SC5: drawn at the window's exact scale (1.25 / 1.5 included), shown pixel for pixel
-    let mut renderer = Renderer::new_scaled_f(900, 640, window.scale_f());
-    let mut font = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
-    // BL4812: the second buffer of the shared glass pass (BL4416/BL4477): the window is
-    // drawn over black and over white and presented as premultiplied ARGB, so the root
-    // background is alpha 0 and the compositor's acrylic — the wallpaper at its ruled
-    // 38% share — is the installer's backdrop.
-    let mut glass_white = Renderer::new(1, 1);
+    let mut renderer = Renderer::new_scaled_f(1280, 800, window.scale_f());
     let mut state = if std::env::var("SANKASI_INSTALLER_DEMO").map(|v| v == "1").unwrap_or(false) { let mut s = demo_state(); s.erase_confirmation = "ERASE".into(); s.dry_run = dry_run; s } else { InstallerState::new(dry_run) };
-    let paint = |b: &mut Renderer, t: &Theme, font: &mut FontCache, state: &InstallerState| draw_frame(b, t, font, state);
-
-    // BL822: step changes slide and fade over the `normal` motion token (instant under Reduce Motion)
-    let mut prev_step = state.step;
-    let mut prev_frame: Vec<u32> = Vec::new();
-    let mut transition: Option<look::StepTransition> = None;
+    state.step = Step::Welcome;
+    // what is connected decides whether there is a Wi-Fi step, so it is looked up at once
+    state.network.refresh(false);
+    // BL10045: a page, a sheet or the other look fades in over the one before it (at once under Reduce Motion)
+    let mut shown: Option<(Step, bool, bool)> = None;
+    let mut fade: Option<(std::time::Instant, Vec<u32>)> = None;
+    let (measured_tx, measured_rx) = std::sync::mpsc::channel::<(String, Option<u64>)>();
+    let mut measuring: Option<String> = None;
     // BL918: the pointer (logical px) and the running installation
     let mut pointer: (f64, f64) = (0.0, 0.0);
-    let mut pointer_input = interact::PointerInput::default();
+    let mut pointer_input = setup::Pointer::default();
     // BL3513: the window is published to AT-SPI so that a screen reader reads it (the summary announces itself when it appears)
     let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-installer");
     let mut run: Option<InstallRun> = None;
@@ -546,11 +551,9 @@ fn main() {
     let mut stats = LoopStats::new(std::env::var("SANKASI_INSTALLER_STATS").is_ok_and(|v| v == "1"));
     while !window.is_closed() && !state.quit_requested {
         let a11y_fds: Vec<std::os::fd::RawFd> = vec![a11y.wake_fd()].into_iter().filter(|fd| *fd >= 0).collect();
-        let events = if transition.is_some() || state.language_animating() {
+        let events = if fade.is_some() || sankasi_toolkit::hover::animating(std::time::Instant::now()) {
             window.wait_events_or_fds(&a11y_fds, 16)
-        } else if state.network_probing() {
-            window.wait_events_or_fds(&a11y_fds, 100)
-        } else if run.is_some() || network_run.is_some() {
+        } else if run.is_some() || network_run.is_some() || measuring.is_some() || setup::avatar_busy(&state) {
             window.wait_events_or_fds(&a11y_fds, 250)
         } else {
             window.wait_events_or_fds(&a11y_fds, 1000)
@@ -560,7 +563,7 @@ fn main() {
         // what assistive technology asked: press Install or Back
         for req in a11y.take_requests() {
             if let sankasi_a11y::provider::Request::Activate(key) = req {
-                needs_redraw |= a11y::activate(&mut state, &key);
+                needs_redraw |= setup::activate(&mut state, &key) != interact::Outcome::None;
             }
         }
 
@@ -575,38 +578,27 @@ fn main() {
                     if (renderer.scale_f() - window.scale_f()).abs() > 1e-3 {
                         let (lw, lh) = renderer.size();
                         renderer.rescale_f(lw, lh, window.scale_f());
-                        prev_frame.clear();
+                        fade = None;
                     }
                 }
                 WindowEvent::Closed => break,
-                WindowEvent::Key { keycode, pressed, modifiers } => {
-                    // BL3511: the keyboard diagram follows the physical keys, down and up
-                    let taken = state.key_event(*keycode, *pressed);
-                    needs_redraw |= state.step == Step::KeyboardLayout;
-                    if *pressed && !taken {
-                        handle_key_mod(&mut state, *keycode, modifiers.shift);
-                        needs_redraw = true;
-                    }
+                WindowEvent::Key { keycode, pressed: true, modifiers } => {
+                    needs_redraw |= state.setup_key(*keycode, modifiers.shift) != interact::Outcome::None;
                 }
                 WindowEvent::TextInput { text } => {
-                    if state.type_text(text) != interact::Outcome::None {
+                    if state.setup_text(text) != interact::Outcome::None {
                         needs_redraw = true;
                     }
                 }
                 WindowEvent::PointerMotion { x, y } => {
                     pointer = (*x, *y);
-                    // BL3510: the language the pointer is over previews after fast (140 ms)
-                    if state.step == Step::Welcome {
-                        let over = match interact::hit_at(*x as i32, *y as i32) { Some(interact::Hit::Language(i)) => Some(i), _ => None };
-                        if over != state.hover_language {
-                            state.set_hover_language(over);
-                            needs_redraw = true;
-                        }
-                    }
-                    needs_redraw |= pointer_input.motion(&mut state, *x as i32) != interact::Outcome::None;
+                    needs_redraw |= pointer_input.motion(&mut state, *x as i32, *y as i32) != interact::Outcome::None;
                     if let Some(path) = hits_path.as_ref() {
                         let _ = std::fs::write(path, interact::dump_json(&format!("{:?}", state.step), pointer));
                     }
+                }
+                WindowEvent::Scroll { dy, .. } => {
+                    needs_redraw |= state.setup_scroll(pointer.0 as i32, pointer.1 as i32, *dy) != interact::Outcome::None;
                 }
                 WindowEvent::PointerButton { button, pressed } => {
                     if *button == 0x110 {
@@ -618,13 +610,29 @@ fn main() {
         }
 
         needs_redraw |= poll_network(&mut state, &mut network_run);
-        needs_redraw |= state.network_probe_tick(std::time::Instant::now());
+        needs_redraw |= state.setup_tick(std::time::Instant::now());
         // BL4359: a scan or connection that never answers does not leave the Network screen waiting for ever
         needs_redraw |= state.network.watchdog(std::time::Instant::now());
-        // BL3510: the language step's cross-fades redraw each frame while they run
-        if state.step == Step::Welcome {
-            state.preview_tick();
-            needs_redraw |= state.language_animating();
+        // how much the files of the other system need: a tool that only reads, on its own thread
+        if measuring.is_none() {
+            if let Some(part) = state.to_measure() {
+                if state.dry_run {
+                    state.measured(part, None);
+                    needs_redraw = true;
+                } else {
+                    measuring = Some(part.clone());
+                    let tx = measured_tx.clone();
+                    std::thread::spawn(move || {
+                        let used = setup::files_need(&part);
+                        let _ = tx.send((part, used));
+                    });
+                }
+            }
+        }
+        if let Ok((part, used)) = measured_rx.try_recv() {
+            measuring = None;
+            state.measured(part, used);
+            needs_redraw = true;
         }
 
         // BL918: Summary -> Progress starts the installation (a thread; the loop polls it); Done + Enter restarts the machine
@@ -634,6 +642,10 @@ fn main() {
             // BL2547: a Retry starts the run again from the step that failed, with the form untouched
             let resume = state.retry_resume.take();
             run = start_install(&mut state, resume);
+            if run.is_none() {
+                // it could not start: the review says why
+                state.step = Step::Summary;
+            }
             needs_redraw = true;
         }
         if let Some(r) = &run {
@@ -646,65 +658,28 @@ fn main() {
             state.install_steps.clear();
         }
 
-        if transition.is_some() {
-            needs_redraw = true; // a running transition redraws on its own 16 ms tick
-        }
-        if needs_redraw { stats.redraw(); }
+        // Auto is light by day and dark by night
+        let dark = state.look.dark(setup::hour(&state));
+        let now_shown = (state.step, setup::sheet_open(&state), dark);
+        needs_redraw |= fade.is_some() || shown != Some(now_shown);
         if needs_redraw {
-            // Live theme switch: re-read platform look file on every redraw.
-            theme = sankasi_ui::theme::current_theme();
-            draw_frame(&mut renderer, &theme, &mut font, &state);
-            if state.step != prev_step {
-                let forward = look::progress_index(state.step) >= look::progress_index(prev_step);
-                let reduce = std::env::var("SANKASI_REDUCE_MOTION").map(|v| v == "1").unwrap_or(false);
-                if !prev_frame.is_empty() && prev_frame.len() == renderer.pixels().len() {
-                    transition = Some(look::StepTransition::entering(prev_step, state.step, forward, reduce));
-                }
-                prev_step = state.step;
+            stats.redraw();
+            let theme = setup::window_theme(&sankasi_ui::theme::current_theme(), dark);
+            let before = (shown.is_some_and(|s| s != now_shown) && !theme.reduce_motion && setup::fades_into(state.step)).then(|| renderer.pixels().to_vec());
+            shown = Some(now_shown);
+            setup::draw(&mut renderer, &theme, &state);
+            if let Some(b) = before {
+                fade = Some((std::time::Instant::now(), b));
             }
-            if let Some(t) = transition {
-                let now = std::time::Instant::now();
-                if t.finished(now) {
-                    transition = None;
-                } else {
-                    let (w, h) = renderer.size_px();
-                    let mut out = renderer.pixels().to_vec();
-                    let (od, id) = t.offsets(t.progress(now));
-                    // the step's own rows (below the 56 px header and above the 56 px footer) and the slide, in physical pixels
-                    let (y0, kf) = (renderer.px(190) as usize, renderer.scale_f());
-                    let (od, id) = ((od as f32 * kf).round() as i32, (id as f32 * kf).round() as i32);
-                    look::compose_transition(&prev_frame, renderer.pixels(), &mut out, w as usize, y0, h as usize - y0, t.progress(now), od, id);
-                    window.present(&out);
-                    continue;
+            let part = fade.as_ref().map(|(since, _)| since.elapsed().as_millis() as f32 / FADE_MS).filter(|p| *p < 1.0);
+            match (part, &fade) {
+                (Some(p), Some((_, old))) if old.len() == renderer.pixels().len() => window.present(&setup::mixed(old, renderer.pixels(), p)),
+                _ => {
+                    fade = None;
+                    window.present(renderer.pixels());
                 }
             }
-            prev_frame = renderer.pixels().to_vec();
-            // BL4812: the installer's window surface goes through the shared glass path
-            // (BL4416/BL4477): when the compositor offers vibrancy and the theme allows
-            // it, the frame is drawn twice (root black, white) and presented as
-            // premultiplied ARGB with an alpha-0 root, so the compositor's acrylic —
-            // the wallpaper at its ruled 38% share — is the backdrop. The opaque
-            // fallback (no vibrancy, Reduce transparency, high contrast) stays as before.
-            // BL5172 (owner/card-glass-adopt-system-dialogs): declare the dialog body as a frosted
-            // card region (material 4) per docs/design/card-glass.md §3.2 (Dialogs: dialog body card).
-            {
-                let (rw, rh) = renderer.size();
-                let margin_x = 12u32;
-                let margin_top = 8u32;
-                let margin_bottom = 12u32;
-                let cw = rw.saturating_sub(margin_x * 2);
-                let ch = rh.saturating_sub(margin_top + margin_bottom);
-                // BL5172: declare card region only when dimensions are valid; do NOT
-                // clear regions in the else branch — present_glass saves/restores
-                // declared regions, and clearing here would wipe them on resize frames.
-                if cw > 0 && ch > 0 {
-                    window.set_vibrancy(&[(margin_x as i32, margin_top as i32, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
-                }
-            }
-            if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font, &state)) {
-                window.present(renderer.pixels());
-            }
-            a11y.publish(&a11y::window_tree(&state, renderer.size()));
+            a11y.publish(&setup::tree(&state));
             if let Some(path) = hits_path.as_ref() {
                 let _ = std::fs::write(path, interact::dump_json(&format!("{:?}", state.step), pointer));
             }
@@ -713,6 +688,9 @@ fn main() {
 
     info!("sankasi-installer exiting");
 }
+
+/// BL10045: how long a page takes to fade in.
+const FADE_MS: f32 = 180.0;
 
 /// BL4327: loop statistics, printed with `SANKASI_INSTALLER_STATS=1`.
 struct LoopStats { on: bool, since: std::time::Instant, passes: u32, events: u32, redraws: u32, redraw_events: u32, last: String }
@@ -962,6 +940,7 @@ fn poll_install(state: &mut InstallerState, run: &InstallRun) -> bool {
         if failed.is_none() {
             state.step = Step::Done;
             state.focus = 0;
+            state.focus_zone = interact::FocusZone::Primary;
         }
     }
     finished
@@ -1055,6 +1034,7 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
         Step::KeyboardLayout => 480,
         // BL4457 (design tz-spec): the 40 px search, a 12 px gap and the 384 px list
         Step::Timezone => crate::timezone_screen::SEARCH_H + crate::timezone_screen::GAP + crate::timezone_screen::LIST_H,
+        Step::Look => 320,
         Step::Summary => 620, // BL4469: four stacked groups, values wrapped not cut
         Step::Progress => 440,
         Step::Done => 380, // BL4810: room for the top margin and the wrapped chips
@@ -1179,6 +1159,7 @@ fn draw_step_content(
         Step::Timezone => screens::draw_timezone(buf, theme, font, x, y, w, h, state),
         // BL1217: network configuration step — placeholder draws a simple card.
         Step::Network => draw_network_step(buf, theme, font, x, y, w, h, state),
+        Step::Look => {}
         // BL232: summary page before install.
         Step::Summary => screens::draw_summary(buf, theme, font, x, y, w, h, state),
         Step::Progress => draw_progress(buf, theme, font, x, y, w, h, state),

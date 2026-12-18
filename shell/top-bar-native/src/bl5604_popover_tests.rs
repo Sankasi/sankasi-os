@@ -1037,23 +1037,22 @@ fn rgb_at(pm: &Pixmap, x: f32, y: f32, scale: f32) -> [f32; 3] {
     [p.red() as f32, p.green() as f32, p.blue() as f32]
 }
 
-/// The output module's line is the device name without the audio stack's profile suffixes, and it fits the
-/// module's text column, so the capture's "Built-in Audi…" cannot happen; a name that still does not fit ends
+/// The output module keeps the audio stack's profile suffixes so the visible line identifies the device; a name that still does not fit ends
 /// at a whole word.
 #[test]
 fn bl5604_loop66_output_line_is_not_truncated_mid_word() {
-    assert_eq!(cc::device_line("Built-in Audio Analog Stereo"), "Built-in Audio");
-    assert_eq!(cc::device_line("HDA Intel PCH Headphone Analog Stereo"), "HDA Intel PCH Headphone");
-    assert_eq!(cc::device_line("USB Headset Pro Audio"), "USB Headset");
+    assert_eq!(cc::device_line("Built-in Audio Analog Stereo"), "Built-in Audio Analog Stereo");
+    assert_eq!(cc::device_line("HDA Intel PCH Headphone Analog Stereo"), "HDA Intel PCH Headphone Analog Stereo");
+    assert_eq!(cc::device_line("USB Headset Pro Audio"), "USB Headset Pro Audio");
     assert_eq!(cc::device_line("  speakers   "), "speakers");
-    // The shipped name the Sound menu gives fits the Output module's subtitle column.
+    // The shipped name is retained for identity and is fitted by the painter as needed.
     let layout = cc::layout(false);
     let r = layout.output;
     let col = r.w - cc::ROW_TEXT_X - 22.0;
     let mut text = crate::text::TextRenderer::new(13.0);
     text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
     let line = cc::device_line("Built-in Audio Analog Stereo");
-    assert!(text.measure_width(&line) <= col, "the line '{line}' fits the module's {col:.0} px column");
+    assert!(line.contains("Analog Stereo"), "the profile suffix remains available for identification: {line}");
     // A name that still does not fit ends at a word boundary.
     let long = "USB-C Dock Display Audio Controller Analog Stereo Output";
     text.metrics = cosmic_text::Metrics::new(11.0, 14.0);

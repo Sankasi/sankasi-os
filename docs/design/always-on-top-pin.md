@@ -17,7 +17,7 @@ cluster immediately after the traffic-light controls:
 
 | Property | Value | Source |
 |---|---|---|
-| Horizontal position | 8 px visible right padding from the maximize/restore button's 28 × 28 hit target edge; i.e. the pin's 28 × 28 hit target begins at traffic-light cluster right edge + 8 px | `look-and-feel.md` §3.1 (traffic lights use 8 px visible left padding; same spacing rhythm applies between clusters) |
+| Horizontal position | 8 px visible right padding from the maximize/restore button's 20 × 20 hit target edge; i.e. the pin's 28 × 28 hit target begins at traffic-light cluster right edge + 8 px | `look-and-feel.md` §3.1 (BL9984 macOS metrics: 20 × 20 targets, 20 px hit inset; same spacing rhythm applies between clusters) |
 | Vertical position | Centred in the 28 px title-bar height (hit target vertically centred; glyph centred within hit target) | `look-and-feel.md` §3 |
 | Order | Traffic lights → **pin** → draggable title area | Extends §3.1 left cluster; does not intrude on §3.2 title area |
 | Reserved width | 28 px (one standard pointer target per `look-and-feel.md` §6) | §6 pointer target minimum 28 × 28 px |

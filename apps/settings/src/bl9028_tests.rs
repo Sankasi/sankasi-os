@@ -147,7 +147,7 @@ fn bl9028_the_selected_row_is_always_fully_visible_and_a_click_hits_the_row_unde
     while layout::sidebar_scroll_by(45, n, now) {}
     w.state.set_active_panel(0);
     layout::sidebar_scroll_by(10_000, n, now);
-    let y = layout::sidebar_top() + (n as i32 - 1) * 36 + 18 - layout::sidebar_scroll();
+    let y = layout::sidebar_top() + (n as i32 - 1) * layout::SB_ROW_H + layout::SB_ROW_H / 2 - layout::sidebar_scroll(); // BL10003: the shared row geometry, was 36
     assert_eq!(sidebar_row_at(100, y, n), Some(n - 1));
     w.state.handle_click(100, y);
     assert_eq!(w.state.active_panel_index(), n - 1, "the click selected the row under the pointer");

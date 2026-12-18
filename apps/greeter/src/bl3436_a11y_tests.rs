@@ -38,7 +38,7 @@ fn the_login_screen_exposes_its_controls_by_name_role_and_rect_and_never_the_pas
     for (k, n) in [("power-suspend", "Suspend"), ("power-restart", "Restart"), ("power-shutdown", "Shut down")] {
         assert_eq!((by(k).role, by(k).name.as_str()), (Role::Button, n));
     }
-    assert_eq!(by("show-hide").name, "Show password");
+    assert_eq!(by("switch-user").name, "Switch user");
     assert_eq!(by("accessibility").name, "Accessibility options");
     assert!(by("password").focused, "the password field has the focus on arrival");
     assert!(t.nodes.iter().all(|n| n.bounds.w > 0.0 && n.bounds.h > 0.0), "every control has a real rect");

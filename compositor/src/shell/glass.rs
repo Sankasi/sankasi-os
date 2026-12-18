@@ -417,7 +417,28 @@ pub fn solid_surface(kind: ShellKind, namespace: &str) -> bool {
 /// choice and `force_frost`), so a surface can only be frosted here. It is stricter than BL9971's [`solid_surface`]: both
 /// answers are used, and a surface that passes either never frosts.
 pub fn shows_blur(kind: ShellKind, _namespace: &str) -> bool {
-    matches!(kind, ShellKind::TopBar | ShellKind::Dock) && !solid_surface(kind, _namespace)
+    // BL10072: the top bar is BL10023's solid black bar, so it no longer frosts either
+    matches!(kind, ShellKind::Dock) && !solid_surface(kind, _namespace)
+}
+
+/// BL10072 (owner/no-glass-anywhere-solid-sidebars, 17 Dec 2026): NO glass anywhere in windows: sidebars, toolbars, title bars,
+/// bodies, menus, popovers and sheets are solid Light/Dark. The one switch every window-material path reads (the acrylic's
+/// opaque fallback, the declared vibrancy regions, the card-gutter wallpaper), so no window pixel can show the wallpaper.
+pub fn window_glass() -> bool {
+    false
+}
+
+/// BL10072: the solid colour a window's declared vibrancy region (material 0 sidebar, 1 popover, 2 chrome, 3 body, 4 card,
+/// 5 launcher) is filled with: the sidebar `#262628`/`#F2F2F7`, a title or toolbar and a body the window colour, the floating
+/// ones the card colour, all from [`sankasi_ui::material`].
+pub fn solid_region(material: u32, dark: bool) -> [u8; 3] {
+    use sankasi_ui::material::{material as m, SurfaceKind};
+    let kind = match material {
+        0 => SurfaceKind::Sidebar,
+        2 | 3 => SurfaceKind::Window,
+        _ => SurfaceKind::Card,
+    };
+    m(kind, dark).body
 }
 
 /// BL9956: the shell surface may draw the blurred wallpaper — the bar's glass, and nothing else. Use this in place of
@@ -5399,6 +5420,7 @@ mod bl4916_part3 {
         assert_eq!(crate::shell::switcher::blur_radius_for_test(), material_blur("switcher"));
     }
 
+    #[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
     #[test]
     fn bl4916_one_shared_material_api_serves_bar_popovers_control_centre_notifications_launcher() {
         // every consumer resolves to a table row
@@ -6414,6 +6436,7 @@ mod bl9956_tests {
     }
 
     /// BL9956: the exception — the top bar keeps its glass, and so does the dock's persistent chrome.
+    #[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
     #[test]
     fn bl9956_the_top_bar_and_dock_keep_their_glass() {
         assert!(shows_blur(ShellKind::TopBar, ""), "the top bar stays glass");

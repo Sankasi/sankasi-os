@@ -1860,6 +1860,17 @@ fn run_compositor() -> Result<()> {
         if state.lock_prompt.take_switch_request() {
             let _ = std::process::Command::new("loginctl").arg("deactivate-self").spawn();
         }
+        // BL10025: Sleep, Restart or Shut Down from the lock screen's bottom row
+        if let Some(what) = state.lock_prompt.take_power_request() {
+            use sankasi_toolkit::login_mac::BottomAction;
+            info!("lock: {} from the lock screen", what.label());
+            match what {
+                BottomAction::Sleep => session::power_mgr::suspend_now(),
+                BottomAction::Restart => session::power_mgr::reboot_now(),
+                BottomAction::ShutDown => session::power_mgr::power_off_now(),
+                BottomAction::SwitchUser => {}
+            }
+        }
         // BL2622: a card finished sliding out: it leaves the list
         if let Some(i) = state.lock_prompt.finish_dismiss(windows::motion::reduced(&state)) {
             if i < state.lock_notices.len() {
@@ -2453,6 +2464,11 @@ fn run_compositor() -> Result<()> {
             crate::windows::switch_workspace(&mut state, idx);
             info!(workspace = idx, before, after = state.pane.workspaces().len(), active = state.pane.active_workspace(), "BL761: new workspace requested via launch socket");
         }
+        // BL9957: Window > Merge All Windows from the menu bar: the app's windows join one frame of tabs
+        if let Some(app) = launch_socket::take_merge_all_request() {
+            let merged = crate::windows::merge_all_windows(&mut state, &app);
+            info!(app, merged = merged.len(), "BL9957: merged all windows of an app via launch socket");
+        }
         output_workspaces::tick_with_slots(&mut state, &wayland_socket.output_slots());
         // BL9954: the top bar is off an output a full-screen window fills
         if fullscreen_bar::step(&mut state, std::time::Instant::now()) {
@@ -2542,6 +2558,7 @@ fn run_compositor() -> Result<()> {
                                 opacity: if reduced {0.0} else {1.0},
                                 scale: 1.0,
                                 reduced_motion: reduced,
+                                reversed: false,
                             });
                         }
                     } else {
@@ -2560,6 +2577,7 @@ fn run_compositor() -> Result<()> {
                                 opacity: if reduced {1.0} else {0.0},
                                 scale: 1.0,
                                 reduced_motion: reduced,
+                                reversed: false,
                             });
                         }
                     }

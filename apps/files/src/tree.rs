@@ -4,7 +4,7 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Entry;
-use sankasi_toolkit::icons::{blit_icon, IconCache};
+use sankasi_toolkit::icons::IconCache;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -404,10 +404,7 @@ pub fn draw(state: &TreeState, buf: &mut Renderer, theme: &Theme, font: &mut Fon
         if r.entry.is_dir {
             chevron_turned(buf, cx + 2, ry + (ROW_H - 7) / 2, d.turn, muted);
         }
-        let icon = crate::view::icon_for_entry(&r.entry);
-        if let Some(bmp) = icons.get(&icon, 18, fg) {
-            blit_icon(buf, &bmp, cx + 14, ry + (ROW_H - 18) / 2);
-        }
+        crate::icon::draw_view_icon(buf, theme, icons, &r.entry, cx + 14, ry + (ROW_H - 18) / 2, 18, fg);
         let name_x = cx + 14 + 18 + 8;
         let max_w = (x + width - name_x - 12).max(0) as f32;
         let mut name = r.entry.name.clone();

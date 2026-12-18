@@ -689,7 +689,7 @@ def m_document():
 def m_unknown():
     return page("#9AA7BC", "#66748D", '<path d="M54 58a10 10 0 1 1 14 9c-3 2-4 4-4 8" fill="none" stroke="#7A879E" stroke-width="5" stroke-linecap="round"/><circle cx="64" cy="82" r="0" /><path d="M64 74h.01" stroke="#7A879E" stroke-width="6" stroke-linecap="round"/>')
 def m_folder():
-    defs = lg("fb", "#E8A33A", "#B8700C") + lg("ff", "#FFE08A", "#F5A524") + lg("fp", "#FFFFFF", "#DCE6F5") + '<filter id="fsh" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="2.4"/></filter>'
+    defs = lg("fb", "#2F63C9", "#244FA6") + lg("ff", "#7FC0FF", "#3B82F0") + lg("fp", "#FFFFFF", "#DCE6F5") + '<filter id="fsh" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="2.4"/></filter>'
     g = ('<path d="M12 36a8 8 0 0 1 8-8h28a7 7 0 0 1 5.300 2.400L58 36h50a8 8 0 0 1 8 8v52a8 8 0 0 1-8 8H20a8 8 0 0 1-8-8z" transform="translate(0 4)" fill="#000" fill-opacity="0.3" filter="url(#fsh)"/>'
          '<path d="M12 34a8 8 0 0 1 8-8h28a7 7 0 0 1 5.300 2.400L58 34h50a8 8 0 0 1 8 8v52a8 8 0 0 1-8 8H20a8 8 0 0 1-8-8z" fill="url(#fb)"/>'
          '<rect x="22" y="40" width="84" height="30" rx="3" fill="url(#fp)" transform="rotate(-2 64 55)"/>'

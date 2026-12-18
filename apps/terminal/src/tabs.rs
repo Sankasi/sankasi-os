@@ -577,10 +577,30 @@ impl Tab {
 
     /// BL9984: the single-session macOS title includes the working directory,
     /// shell and live grid dimensions instead of the duplicated app name.
+    /// BL10040: as macOS Terminal: the folder's name (the account's name at home, "/" at the root), what runs in front (`vim`
+    /// while it runs, else the shell), and the grid: "robin — bash — 80×24".
     pub fn macos_title(&self) -> String {
         let cwd = if !self.state.current_cwd.is_empty() { &self.state.current_cwd } else { &self.cwd };
-        let cwd = if cwd.is_empty() { "~" } else { cwd.as_str() };
-        format!("{cwd} — {} — {}×{}", self.title, self.state.cols, self.state.rows)
+        let home = std::env::var("HOME").unwrap_or_default();
+        let place = if cwd.is_empty() || (!home.is_empty() && cwd.trim_end_matches('/') == home.trim_end_matches('/')) {
+            std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "~".into())
+        } else {
+            std::path::Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into())
+        };
+        let running = self.foreground_name().unwrap_or_else(|| self.title.clone());
+        format!("{place} — {running} — {}×{}", self.state.cols, self.state.rows)
+    }
+
+    /// BL10040: the name of the program in front on this tab's terminal (its process group leader), when it can be read.
+    pub fn foreground_name(&self) -> Option<String> {
+        let fd = self.pty_fd?;
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group; a closed fd returns -1
+        let pgid = unsafe { libc::tcgetpgrp(fd) };
+        if pgid <= 0 {
+            return None;
+        }
+        let comm = std::fs::read_to_string(format!("/proc/{pgid}/comm")).ok()?;
+        Some(comm.trim().to_string()).filter(|c| !c.is_empty())
     }
 
     /// BL4960: the working directory's basename for the tab title (None without one).
@@ -2512,14 +2532,12 @@ impl TabManager {
     pub fn save_session(&self) -> SessionState {
         let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
             // BL3226: capture last 200 lines of scrollback as plain text.
-            let scrollback_text: Vec<String> = tab.state.scrollback.iter()
-                .rev()
-                .take(200)
-                .map(|line| line.text())
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
+            // BL10040: and the screen above the cursor's line (the output last seen; the line with the cursor is the prompt,
+            // which the new shell draws again), as macOS Terminal brings both back
+            let screen = tab.state.grid.iter().take(tab.state.cursor.0)
+                .map(|row| row.iter().map(|c| c.text()).collect::<String>().trim_end().to_string());
+            let all: Vec<String> = tab.state.scrollback.iter().map(|line| line.text()).chain(screen).collect();
+            let scrollback_text: Vec<String> = all[all.len().saturating_sub(200)..].to_vec();
             SessionTab {
                 title: tab.title.clone(),
                 cwd: tab.cwd.clone(),
@@ -3997,6 +4015,12 @@ pub fn strip_inset() -> u32 {
 pub fn tab_bar_h() -> u32 {
     ROW_H
 }
+
+/// BL10044: the separate equal-width tab bar is only present once a window has
+/// more than one session; a single session uses the title row and its always-on +.
+pub fn shows_separate_tab_bar(tab_count: usize) -> bool {
+    tab_count >= 2
+}
 /// BL9479 (astra54/terminal-zoom-readout): 28 px zoom toolbar between tab strip
 /// and terminal grid, exposing percentage readout and Increase/Decrease/Reset.
 pub const ZOOM_TOOLBAR_H: u32 = 28;
@@ -4018,6 +4042,25 @@ pub const BELL_DOT_SIZE: u32 = 6;
 /// The pixel height available to the grid below the tab strip and above the status strip.
 pub fn grid_height(win_h: u32) -> u32 {
     win_h.saturating_sub(grid_top() + STATUS_H)
+}
+
+#[cfg(test)]
+mod bl10044_tests {
+    use super::*;
+
+    #[test]
+    fn bl10044_tab_bar_only_appears_for_two_sessions_and_plus_is_always_hit() {
+        assert!(!shows_separate_tab_bar(1));
+        assert!(shows_separate_tab_bar(2));
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        for width in [480, 800, 1920] {
+            let (x, y, w, h) = tabs.new_tab_rect(width);
+            assert!(w > 0 && h > 0, "BL10044: + has a target at {width}px");
+            assert!(tabs.new_tab_hit(width, x as f64 + 1.0, y as f64 + 1.0));
+        }
+    }
 }
 
 /// BL669: what a click at (x, y) in the window hits in the tab bar: the tab's index and whether it is the close

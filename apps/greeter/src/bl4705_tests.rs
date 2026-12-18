@@ -41,8 +41,8 @@ fn bl4705_accounts_and_guest_share_hit_area_geometry() {
     let mut ui = GreeterUi::new(&login);
     ui.layout(W, H, &login);
     assert_eq!(ui.layout.avatar_row.len(), 3, "two users + guest tile");
-    let sizes: Vec<(u32, i32)> = ui.layout.avatar_row.iter().map(|&(_, _, y, w, _h)| (w, y)).collect();
-    assert!(sizes.windows(2).all(|a| a[0] == a[1]), "BL4705: every tile has identical size and row y: {:?}", sizes);
+    let sizes: Vec<(u32, i32)> = ui.layout.avatar_row.iter().filter(|t| t.0 != login.selected_user).map(|&(_, _, y, w, _h)| (w, y)).collect();
+    assert!(sizes.windows(2).all(|a| a[0] == a[1]), "BL4705: every tile beside the chosen one has identical size and row y: {:?}", sizes);
 }
 
 /// BL4705: pressed state renders distinctly from both rest and hover, on

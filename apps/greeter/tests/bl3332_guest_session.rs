@@ -77,16 +77,6 @@ fn bl3332_space_triggers_guest_session() {
     );
 }
 
-/// BL3332: ui.rs guest button rendered below sign-in button.
-#[test]
-fn bl3332_guest_button_below_signin() {
-    let src = include_str!("../src/ui.rs");
-    assert!(
-        src.contains("Guest session button below sign-in button"),
-        "ui.rs must position guest button below sign-in button"
-    );
-}
-
 /// BL3332: login.rs guest_login function creates greetd session for "guest".
 #[test]
 fn bl3332_guest_login_function() {
@@ -187,22 +177,3 @@ fn bl3332_look_and_feel_base_220ms() {
     );
 }
 
-/// BL3332: ui.rs guest button uses glass fill for material styling.
-#[test]
-fn bl3332_guest_button_glass_fill() {
-    let src = include_str!("../src/ui.rs");
-    assert!(
-        src.contains("glass::fill_rr") && src.contains("guest_bg"),
-        "ui.rs must use glass fill for guest button material styling"
-    );
-}
-
-/// BL3332: ui.rs guest button dimensions (240 px wide).
-#[test]
-fn bl3332_guest_button_dimensions() {
-    let src = include_str!("../src/ui.rs");
-    assert!(
-        src.contains("guest_w: u32 = 240"),
-        "ui.rs must set guest button width to 240 px"
-    );
-}

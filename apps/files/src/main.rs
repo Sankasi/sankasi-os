@@ -126,8 +126,18 @@ mod bl1357_tests;
 #[cfg(test)]
 mod bl5290_layout_tests;
 #[cfg(test)]
+mod bl5315_tests;
+#[cfg(test)]
 mod bl5290_loop42_tests;
 mod bl5290_loop48_tests;
+#[cfg(test)]
+mod bl5290_loop92_tests;
+#[cfg(test)]
+mod bl10000_tests;
+#[cfg(test)]
+mod bl5290_loop96_tests;
+#[cfg(test)]
+mod bl5290_loop115_tests;
 #[cfg(test)]
 mod bl5290_loop64_tests;
 #[cfg(test)]
@@ -387,7 +397,7 @@ struct DndHover {
 }
 
 /// BL4044: the pointer left the Files window (into the overview, another window, the bar): no row is under it any more. Without this the last
-/// hovered row kept its selection checkbox and quick-preview magnifier, and that stale state is what the overview's thumbnail of the window showed
+/// hovered row kept its selection checkbox, and that stale state is what the overview's thumbnail of the window showed
 /// as detached marks. True when the picture changes.
 fn pointer_left(content: &mut ContentView) -> bool {
     content.hovered_index.take().is_some()
@@ -491,6 +501,20 @@ mod sshfs;
 mod state;
 mod tenv;
 mod toolbar;
+#[cfg(test)]
+mod bl10018_tests;
+#[cfg(test)]
+mod bl10017_tests;
+#[cfg(test)]
+mod bl10019_tests;
+#[cfg(test)]
+mod bl10020_tests;
+#[cfg(test)]
+mod bl10061_tests;
+#[cfg(test)]
+mod bl10062_tests;
+#[cfg(test)]
+mod bl10022_tests;
 #[cfg(test)]
 mod bl1034_tests;
 mod view;
@@ -610,6 +634,12 @@ fn main() {
     let saved_state = state::load();
     if let Some(w) = saved_state.sidebar_w {
         layout::restore_sidebar_w(w as i64);
+    }
+    // BL5291: the review capture is an expanded-navigation shot.  The tour
+    // requests that state explicitly so a stale icon-rail preference cannot
+    // hide the labels and make the sidebar defect impossible to assess.
+    if crate::tenv::var("SANKASI_FILES_SIDEBAR_EXPANDED").ok().as_deref() == Some("1") {
+        layout::restore_sidebar_w(layout::sidebar_default() as i64);
     }
 
     let win_w = if saved_state.window.width > 0 { saved_state.window.width } else { ux_tokens::DEFAULT_WINDOW.0 };
@@ -1024,6 +1054,13 @@ fn main() {
                     }
                 }
                 // BL681: hover highlight on the list row under the pointer (content origin = sidebar 200, top 28 + 44).
+                WindowEvent::TouchDown { x, y, .. } => {
+                    let p = (*x as i32, *y as i32);
+                    if model.active_dialog.is_none() && layout::unified() && title_row_draggable(p.0, p.1) {
+                        title_arm = Some(p);
+                    }
+                }
+                WindowEvent::TouchUp => { title_arm = None; }
                 WindowEvent::PointerMotion { x, y } => {
                     pointer = (*x as i32, *y as i32);
                     // BL2632: resting on a Trash row's Original location starts the 400 ms path tooltip
@@ -1054,30 +1091,34 @@ fn main() {
                         tip_hover = under.map(|k| (k, std::time::Instant::now()));
                         needs_redraw = true;
                     }
-                    // BL1671: hovering a sidebar entry shows its volume summary in the status line.
-                    if pointer.0 >= 0 && pointer.0 < layout::sidebar_w() as i32 && pointer.1 >= layout::sidebar_top() && model.active_dialog.is_none() {
-                        if let Some(tip) = sidebar.tooltip_at(pointer.1 - layout::sidebar_top()) {
-                            if model.op_notice.as_deref() != Some(tip.as_str()) {
-                                model.op_notice = Some(tip);
-                                needs_redraw = true;
-                            }
-                        }
-                    }
-                    // BL9681: toolbar control tooltips — identify every button without guessing.
+                    // BL1671 + BL5321 (loop #66: the filesystem tooltip covered the footer for the rest of
+                    // the loop's drag): the hover notice is the pointer's, so every motion recomputes it and
+                    // a motion off its source clears it. It used to be written into `op_notice` with no
+                    // branch to take it back, which is why the volume summary stayed over the footer after
+                    // the pointer had left the window and the window was dragged across the screen.
+                    let hover_tip: Option<String> = if pointer.0 >= 0
+                        && pointer.0 < layout::sidebar_w() as i32
+                        && pointer.1 >= layout::sidebar_top()
+                        && model.active_dialog.is_none()
                     {
+                        sidebar.tooltip_at(pointer.1 - layout::sidebar_top())
+                    } else {
+                        // BL9681: toolbar control tooltips — identify every button without guessing.
                         let (ww, _) = renderer.size();
                         let (tb_x, tb_y, tb_w, tb_h) = layout::toolbar_rect(ww);
-                        if pointer.0 >= tb_x && pointer.0 < tb_x + tb_w as i32
-                            && pointer.1 >= tb_y && pointer.1 < tb_y + tb_h as i32
+                        if pointer.0 >= tb_x
+                            && pointer.0 < tb_x + tb_w as i32
+                            && pointer.1 >= tb_y
+                            && pointer.1 < tb_y + tb_h as i32
                             && model.active_dialog.is_none()
                         {
-                            if let Some(tip) = toolbar.tooltip_at(tb_w, pointer.0 - tb_x, pointer.1 - tb_y, tb_h as i32) {
-                                if model.op_notice.as_deref() != Some(tip) {
-                                    model.op_notice = Some(tip.to_string());
-                                    needs_redraw = true;
-                                }
-                            }
+                            toolbar.tooltip_at(tb_w, pointer.0 - tb_x, pointer.1 - tb_y, tb_h as i32).map(str::to_string)
+                        } else {
+                            None
                         }
+                    };
+                    if model.set_hover_notice(hover_tip) {
+                        needs_redraw = true;
                     }
                     if marquee_motion(&mut model, &content, pointer) {
                         needs_redraw = true;
@@ -1086,13 +1127,24 @@ fn main() {
                     if let Some(from) = title_arm {
                         if title_press_moved(from, pointer) {
                             title_arm = None;
+                            // BL10018: a fresh Files window may be configured
+                            // maximized by the compositor. Restore it before
+                            // issuing xdg_toplevel.move so the drag is honored
+                            // instead of being swallowed by the maximized state.
+                            if window_move_requires_restore(window.is_maximized()) {
+                                window.request_maximized(false);
+                            }
                             window.begin_window_move();
+                            // BL5321: a window on the move shows no hover notice over its footer
+                            model.drop_hover_notice();
                             debug::log("title row press: window move");
                         }
                     }
                     // BL867: the armed press has moved: the file is pulled out as a drag
                     if let Some((from, payload, serial)) = drag_arm.take() {
                         if (pointer.0 - from.0).abs().max((pointer.1 - from.1).abs()) > 6 {
+                            // BL5321: a file being dragged shows no hover notice over its footer
+                            model.drop_hover_notice();
                             let ok = window.start_drag(&["text/uri-list"], serial, &payload);
                             debug::log(format!("drag: started={} serial={} payload={:?}", ok, serial, String::from_utf8_lossy(&payload).trim()));
                         } else {
@@ -1392,7 +1444,7 @@ fn main() {
                         && model.active_dialog.is_none()
                     {
                         let control = controls::at(pointer.0, pointer.1).is_some();
-                        if title_row_hit(pointer.0, pointer.1) == RowHit::Move && !control {
+                        if (title_row_hit(pointer.0, pointer.1) == RowHit::Move || toolbar_empty_press(pointer.0, pointer.1)) && !control {
                             let now = std::time::Instant::now();
                             let double = title_click.map(|t| now.duration_since(t).as_millis() < 500).unwrap_or(false);
                             title_click = if double { None } else { Some(now) };
@@ -1456,7 +1508,7 @@ fn main() {
                 WindowEvent::DragLeave => {
                     needs_redraw |= leave_file_drag(&mut dnd, &mut content);
                 }
-                // BL4044: the pointer is gone: the row hover (checkbox, magnifier) and the sidebar hover go with it
+                // BL4044: the pointer is gone: the row hover (checkbox) and the sidebar hover go with it
                 WindowEvent::PointerLeave => {
                     // BL4127: the compositor takes the pointer off Files when the Overview opens; with SANKASI_FILES_DEBUG=1 or the files-debug flag this says it arrived
                     debug::log(format!("BL4127: wl_pointer.leave arrived: hovered_index {:?} pointer {:?}", content.hovered_index, pointer));
@@ -1585,60 +1637,10 @@ fn main() {
                 // its light tint and the compositor's material.popover glass shows through.
                 quicklook_view::set_glass_available(true);
                 let (rw, rh) = renderer.size();
-                // BL5165 (owner/card-glass-adopt-files-settings): convert Files sidebar
-                // and file list/grid container to frosted cards (material 4) per
-                // docs/design/card-glass.md §3.2. Sidebar card uses MATERIAL_CARD
-                // instead of acrylic (material 0); content area uses MATERIAL_CARD
-                // instead of MATERIAL_BODY (material 3). Gutters between cards stay
-                // clear glass (spec §2.1: 8 px card-to-card, 12 px outer margins).
-                // BL5309 VERIFY FAIL fix: reduced top/bottom margins to 0 so content
-                // card connects seamlessly to toolbar above and footer below, eliminating
-                // wallpaper gutters that disconnected content from chrome. The sidebar
-                // gutter (CARD_GUTTER=8) remains per card-glass.md §2.1. Left/right
-                // margins reduced to 4 for tighter edge connection while preserving
-                // minimal breathing room at window edges.
-                const CARD_GUTTER: u32 = 8;
-                // BL9473 (astra54/files-clear-channel-composition): distinct clear
-                // outer channels around the file container. 12 px on sides and
-                // bottom, 8 px below the toolbar. These gutters carry zero blur,
-                // tint and noise — only the wallpaper-only backdrop shows through.
-                const CARD_MARGIN_TOP: u32 = 8;
-                const CARD_MARGIN_BOTTOM: u32 = 12;
-                const CARD_MARGIN_LR: u32 = 12;
-                let sidebar_top = crate::layout::sidebar_top() as u32;
-                let statusbar_h: u32 = 28;
-                let sidebar_w = crate::layout::sidebar_w();
-                // Sidebar card: inset by margins from window edges and toolbar bottom
-                let sb_card_x = CARD_MARGIN_LR;
-                let sb_card_y = sidebar_top + CARD_MARGIN_TOP;
-                let sb_card_w = sidebar_w.saturating_sub(CARD_MARGIN_LR * 2);
-                // BL9194: extend sidebar card to window bottom to match content card
-                let sb_card_h = rh.saturating_sub(sb_card_y + CARD_MARGIN_BOTTOM);
-                let mut regions: Vec<(i32, i32, u32, u32, u32)> = Vec::new();
-                // BL9223 (astra41/files-sidebar-illumination): sidebar uses material.sidebar
-                // glass (tint 0.40/0.403, sat 1.8/1.6, blur 30/30) with 1 px rim at α 0.45
-                // dark / 0.50 light for coherent illuminated enclosure. MATERIAL_SIDEBAR
-                // (material 0) provides the dedicated sidebar glass treatment distinct from
-                // the content card's MATERIAL_CARD, with proper backdrop transmission.
-                if sb_card_w > 0 && sb_card_h > 0 {
-                    regions.push((sb_card_x as i32, sb_card_y as i32, sb_card_w, sb_card_h, sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR));
-                }
-                // BL5408 fix: content card starts 8 px past the sidebar card's visible
-                // right edge (sidebar_w - CARD_MARGIN_LR), not 8 px past the raw
-                // sidebar_w. The previous formula left a 20 px visual gap because the
-                // sidebar card's 12 px right margin was not accounted for.
-                let content_x = sidebar_w.saturating_sub(CARD_MARGIN_LR) + CARD_GUTTER;
-                let content_y = sidebar_top + CARD_MARGIN_TOP;
-                let content_w = rw.saturating_sub(content_x + CARD_MARGIN_LR);
-                // BL9194 (astra40/files-nested-framing): extend the content card
-                // vibrancy region to include the status bar area so the footer
-                // merges into the card bottom, eliminating the exposed wallpaper
-                // gutter between file list and footer. The footer draws inside
-                // the card with 12 px internal padding per card-glass §2.1.
-                let content_h = rh.saturating_sub(content_y + CARD_MARGIN_BOTTOM);
-                if content_w > 0 && content_h > 0 {
-                    regions.push((content_x as i32, content_y as i32, content_w, content_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
-                }
+                // BL5290 (loop #92, review 2026-12-16-1915 item 9, owner rule of 15 Dec / BL9956): ONE frosted region — the
+                // sidebar rail (vibrancy_regions). The frosted content card BL5165/BL5309 declared here is gone: the toolbar
+                // band, the list body and the footer band are the solid window material painted by draw_frame.
+                let mut regions: Vec<(i32, i32, u32, u32, u32)> = vibrancy_regions(rh);
                 // BL3562: when Quick Look is open, build the crate's BlurBehindRequest and declare its
                 // popover region through the vibrancy protocol so the shipped binary actually reaches
                 // crates/sankasi-blur-behind (the compositor dispatches material 1 as popover glass).
@@ -1663,11 +1665,10 @@ fn main() {
                 if window.set_vibrancy(&regions) {
                     debug::log(format!("vibrancy regions {}", regions.len()));
                 }
-                // BL4411: the whole window is glass (no sidebar region; the compositor's acrylic lies under every transparent pixel) unless an
-                // overlay that is drawn over the finished frame is up (Quick Look, the help pane), which keeps the sidebar-only matte
-                // BL5165: do NOT clear vibrancy regions here — the MATERIAL_CARD regions
-                // declared above must persist through glass_frame → present_argb so the
-                // compositor draws frosted card glass on the GPU path. Clearing them
+                // BL5290 (loop #92): only the rail is transparent, so only the rail shows the compositor's frost; everything
+                // else in the frame is the solid window material.
+                // BL5165: do NOT clear vibrancy regions here — the rail region declared above must persist through
+                // glass_frame → present_argb so the compositor draws the sidebar frost on the GPU path. Clearing them
                 // before presentation caused the set/clear flicker seen in loop 44.
                 // BL5614 (defect/32-switcher-two-files): update window title with
                 // current directory basename so two Files windows browsing different
@@ -1676,19 +1677,22 @@ fn main() {
                 {
                     let path_str = model.current_path_str();
                     // BL5614: derive contextual title from directory basename.
-                    // Root and virtual paths get plain "Files"; real directories
-                    // get "basename — Files" for switcher distinction.
-                    let title = if path_str == "/" || path_str.is_empty() {
-                        "Files".to_string()
+                    // BL5290 (loop #96, review 2026-12-16-2145 item 9: "Global identity repeats 'Files.'"):
+                    // the title bar already shows the app's name ("Files <title>"), so the BL5614
+                    // "basename — Files" suffix printed the identity twice ("Files ciyora — Files"). The
+                    // title is the directory name alone now; the switcher keeps its per-window distinction
+                    // from the basename, and Home/Overview reads "Home" like the breadcrumb's place.
+                    let title = if path_str == crate::home::PATH || path_str == "/" || path_str.is_empty() {
+                        "Home".to_string()
                     } else {
                         let dir_name = std::path::Path::new(path_str)
                             .file_name()
                             .and_then(|n| n.to_str())
-                            .unwrap_or("Files");
+                            .unwrap_or("Home");
                         if dir_name.is_empty() {
-                            "Files".to_string()
+                            "Home".to_string()
                         } else {
-                            format!("{} \u{2014} Files", dir_name)
+                            dir_name.to_string()
                         }
                     };
                     window.set_title(&title);
@@ -1731,7 +1735,7 @@ fn main() {
                 window.present(renderer.pixels());
             }
             if debug::enabled() {
-                // BL4127: which row the frame just committed shows the hover affordances on (checkbox, magnifier), and where the pointer is, on change
+                // BL4127: which row the frame just committed shows the hover checkbox on, and where the pointer is, on change
                 debug::log_on_change("files-hover", format!("BL4127: frame committed with hovered_index={:?} pointer={:?}", content.hovered_index, pointer));
                 // what the window shows, and where each control is (centres, window coordinates), for the the test machine checks
                 debug::log_on_change(
@@ -1970,6 +1974,17 @@ pub fn title_row_draggable(x: i32, y: i32) -> bool {
 /// the compositor's move grab.
 fn title_press_moved(from: (i32, i32), now: (i32, i32)) -> bool {
     (now.0 - from.0).abs().max((now.1 - from.1).abs()) > 4
+}
+
+fn window_move_requires_restore(maximized: bool) -> bool { maximized }
+
+/// BL10018: the real Files toolbar occupies the first 28 px of the surface;
+/// its path gap is intentionally draggable even before the first layout frame.
+fn toolbar_empty_press(x: i32, y: i32) -> bool {
+    if y < 0 || y >= 28 || x < 72 { return false; }
+    // BL10018: use the real registered control rects from the current frame;
+    // every remaining toolbar pixel is a move region at any window width.
+    !controls::all().iter().any(|h| x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)
 }
 
 /// Window y where content starts, including the shared header and optional strips.
@@ -2232,6 +2247,11 @@ fn handle_key_inner(model: &mut FileModel, content: &mut ContentView, toolbar: &
             }
             return;
         }
+        // BL10062: Enter on the Put Back sheet is its default, Recreate Folder
+        if key == 28 && matches!(model.active_dialog, Some(dialogs::ActiveDialog::PutBack(_))) {
+            model.put_back_recreate();
+            return;
+        }
         // BL282: Batch rename dialog key handling.
         if let Some(br) = model.batch_rename_mut() {
             match key {
@@ -2240,50 +2260,21 @@ fn handle_key_inner(model: &mut FileModel, content: &mut ContentView, toolbar: &
                     // br borrow ends at match arm boundary; apply takes &mut self
                     model.apply_batch_rename();
                 }
-                30 => {
-                    // BL539: Tab cycles through FindReplace → Numbering → Date → FindReplace.
-                    br.mode = match br.mode {
-                        dialogs::BatchRenameMode::FindReplace => dialogs::BatchRenameMode::Numbering,
-                        dialogs::BatchRenameMode::Numbering => dialogs::BatchRenameMode::Date,
-                        dialogs::BatchRenameMode::Date => dialogs::BatchRenameMode::Template,
-                        dialogs::BatchRenameMode::Template => dialogs::BatchRenameMode::FindReplace,
+                // BL10061: Tab moves to the next field, then to the next mode's first; Backspace edits the active field
+                15 => {
+                    let fields = match br.mode {
+                        dialogs::BatchRenameMode::FindReplace | dialogs::BatchRenameMode::Numbering | dialogs::BatchRenameMode::Date => 2,
+                        _ => 1,
                     };
-                    br.recompute_preview();
-                }
-                14 => {
-                    // Backspace deletes last char from the active text field.
-                    match br.mode {
-                        dialogs::BatchRenameMode::FindReplace => {
-                            if !br.find.is_empty() {
-                                br.find.pop();
-                            } else if !br.replace.is_empty() {
-                                br.replace.pop();
-                            }
-                        }
-                        dialogs::BatchRenameMode::Numbering => {
-                            if !br.number_prefix.is_empty() {
-                                br.number_prefix.pop();
-                            } else if !br.number_suffix.is_empty() {
-                                br.number_suffix.pop();
-                            }
-                        }
-                        // BL539: Date mode backspace on format/prefix/suffix fields.
-                        dialogs::BatchRenameMode::Date => {
-                            if !br.date_format.is_empty() {
-                                br.date_format.pop();
-                            } else if !br.date_prefix.is_empty() {
-                                br.date_prefix.pop();
-                            } else if !br.date_suffix.is_empty() {
-                                br.date_suffix.pop();
-                            }
-                        }
-                        // BL2511: Template mode backspace on pattern field.
-                        dialogs::BatchRenameMode::Template => {
-                            br.template_pattern.pop();
-                        }
+                    if br.field + 1 < fields {
+                        br.field += 1;
+                    } else {
+                        br.mode = br.next_mode();
+                        br.field = 0;
                     }
                     br.recompute_preview();
                 }
+                14 => br.backspace(),
                 // Printable text arrives via TextInput (see handle_text); evdev
                 // keycodes are not ASCII so they must not be turned into characters.
                 _ => {}
@@ -2807,41 +2798,8 @@ pub(crate) fn handle_text(model: &mut FileModel, text: &str) -> bool {
 
 /// Append a typed character to the active field of the batch-rename dialog.
 fn batch_rename_char(br: &mut dialogs::BatchRename, ch: char) {
-    match br.mode {
-        dialogs::BatchRenameMode::FindReplace => {
-            if !br.find.is_empty() && br.replace.is_empty() {
-                br.replace.push(ch);
-            } else {
-                br.find.push(ch);
-            }
-        }
-        dialogs::BatchRenameMode::Numbering => {
-            if ch.is_ascii_digit() {
-                if br.number_prefix.is_empty() && br.number_suffix.is_empty() {
-                    br.number_start = br.number_start.saturating_mul(10).saturating_add(ch as u32 - '0' as u32);
-                } else {
-                    br.number_suffix.push(ch);
-                }
-            } else {
-                br.number_prefix.push(ch);
-            }
-        }
-        // BL539: Date mode — type into format, then prefix, then suffix.
-        dialogs::BatchRenameMode::Date => {
-            if !br.date_format.is_empty() && br.date_prefix.is_empty() && br.date_suffix.is_empty() {
-                br.date_format.push(ch);
-            } else if !br.date_prefix.is_empty() && br.date_suffix.is_empty() {
-                br.date_prefix.push(ch);
-            } else {
-                br.date_suffix.push(ch);
-            }
-        }
-        // BL2511: Template mode character input on pattern field.
-        dialogs::BatchRenameMode::Template => {
-            br.template_pattern.push(ch);
-        }
-    }
-    br.recompute_preview();
+    // BL10061: into the active field
+    br.type_char(ch);
 }
 
 /// Dispatch a click to the appropriate region. Returns true if something changed.
@@ -2965,8 +2923,13 @@ fn dispatch_click(
         // instead of re-navigating to the same place, so the empty tail of the bar always works.
         if let controls::Act::Crumb(ref path) = act {
             if path == model.current_path_str() {
-                controls::perform(&controls::Act::PathEdit, model, toolbar, content);
-                return true;
+                if double {
+                    controls::perform(&controls::Act::PathEdit, model, toolbar, content);
+                    return true;
+                }
+                // A single click on the current title is a window move, like
+                // Finder; editing is explicit (Ctrl+L/Go to Folder) or double-click.
+                return false;
             }
         }
         // BL5206/BL5588: ToggleSidebar is performed (and the sidebar width changed) in controls::perform.
@@ -3157,7 +3120,11 @@ pub(crate) fn status_ink(theme: &Theme) -> [u8; 3] {
     if theme.dark {
         view::secondary_text(theme)
     } else {
-        sankasi_ui::theme::tune_contrast(theme.token("text_secondary_on_glass").unwrap_or(theme.mut_), [247, 248, 249], 4.5)
+        // BL10000: tuned against the acrylic's pale backing [247, 248, 249], which made the light footer's ink LIGHT — it sat
+        // on the solid #ffffff body now and would have been invisible. The footer band is the body, so the ink is tuned
+        // against the body itself and comes out dark.
+        let body = crate::view::body_fill(theme);
+        sankasi_ui::theme::tune_contrast(theme.token("text_secondary_on_glass").unwrap_or(theme.mut_), body, 4.5)
     }
 }
 
@@ -3210,6 +3177,19 @@ fn glass_frame(
     })
 }
 
+/// BL5290 (loop #92, review 2026-12-16-1915 item 9: "Toolbar, list body and footer transmit blue, purple and orange wallpaper.
+/// Only sidebar glass is permitted"; owner rule of 15 Dec, BL9956): the vibrancy regions a Files window declares. Exactly one —
+/// the sidebar rail. The content card's MATERIAL_CARD region (BL5165/BL5409) is gone: the toolbar band, the list body and the
+/// footer band take the solid window material in `draw_frame`, so nothing but the rail can transmit the wallpaper.
+fn vibrancy_regions(window_h: u32) -> Vec<(i32, i32, u32, u32, u32)> {
+    let (x, y, w, h) = crate::layout::sidebar_frost_rect(window_h);
+    let mut regions = Vec::new();
+    if w > 0 && h > 0 {
+        regions.push((x, y, w, h, sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR));
+    }
+    regions
+}
+
 fn draw_frame(
     buf: &mut Renderer,
     theme: &Theme,
@@ -3237,58 +3217,41 @@ fn draw_frame(
     let statusbar_h: u32 = 28;
 
     // Sidebar background
-    // BL9297 (astra46/files-sidebar-material-match): sidebar rail uses saturated
-    // frost matching content cards via blend_rounded with sidebar material tint
-    // (0.40 dark / 0.403 light), replacing the old flat vertical gradient that
-    // produced a much darker, more matte rail than the reference. The rail now
-    // shows saturated frost consistent with depth-text-glass §4.5 sidebar material.
-    let sidebar_bg = theme.token("sidebar").unwrap_or(theme.side);
+    // BL9297 (astra46/files-sidebar-material-match): the rail is the saturated material.sidebar frost, never the flat vertical
+    // gradient that read as a much darker, matte strip beside the reference.
     let glass = sankasi_toolkit::window_focus::glass_key().is_some();
-    // BL5290 (loop #77, defect/10-files: "The dark, muddy content surface and rectangular sidebar prevent a cohesive
-    // glass window"): on the glass pass the sidebar rail and the status strip take the SAME veil as the list card
-    // (view::window_glass_veil - the list card's dark tint at its own alpha), blended over their rects, so sidebar,
-    // list background and status area read as ONE saturated glass surface. The light theme and the high-contrast
-    // mode keep their existing surfaces.
-    if glass && !theme.hc {
-        if let Some((tint, a)) = crate::view::window_glass_veil(theme) {
-            let rail_h = h.saturating_sub(sidebar_top).saturating_sub(statusbar_h);
-            if rail_h > 0 {
-                sankasi_toolkit::glass::blend_rounded(buf, 0, sidebar_top as i32, sidebar_w, rail_h, 12, tint, a);
+    // BL5290 (loop #92, review 2026-12-16-1915 item 9, owner rule of 15 Dec): the window body is ONE solid surface — the
+    // toolbar band, the list body and the footer band take the solid window material, and only the sidebar rail stays the
+    // compositor's frost (the one permitted glass beside the top bar). The content card's MATERIAL_CARD region is gone and the
+    // glass pass no longer leaves the body transparent, so no toolbar, body or footer pixel transmits the wallpaper and the
+    // window is no longer read as inset bands. layout::body_rects is everything but layout::sidebar_frost_rect.
+    // BL10000 (files/body-not-solid-light-unreadable, P0; VERIFY FAIL of BL9825 on PC5): the body is the owner's solid
+    // Appearance token — #ffffff light, #1e1e1e dark (view::body_fill) — and it is painted in EVERY path, not only on the
+    // glass pass. PC5's private headless compositor offers no vibrancy, so its frame took the non-glass path, whose body was
+    // the theme's root token under a translucent depth gradient: that is the wallpaper-reads-through and the dark smudged
+    // edges the verify saw in light. High contrast keeps its own palette.
+    let body = crate::view::body_fill(theme);
+    if !theme.hc {
+        // BL10000: the body is exempt from the glass pass's page-fill substitution (window_focus::with_solid_fill). In the
+        // light look the owner's #ffffff IS the light theme's page role, so an ordinary fill_rect over the whole body was
+        // replaced by the glass key in BOTH passes and came out at alpha 0 — the wallpaper showed through the list body.
+        sankasi_toolkit::window_focus::with_solid_fill(|| {
+            for (x, y, rw, rh) in layout::body_rects(w, h) {
+                buf.fill_rect(x, y, rw, rh, body);
             }
-            if w > 0 && statusbar_h > 0 {
-                let strip_y = h.saturating_sub(statusbar_h);
-                sankasi_toolkit::glass::blend_rounded(buf, 0, strip_y as i32, w, statusbar_h, 12, tint, a);
-            }
-        }
+        });
     }
     if !glass && !theme.hc {
+        // BL5290 (loop #92): the rail the compositor cannot frost takes the same whole-rail rect (no inset, flush corners)
+        // as layout::sidebar_frost_rect, so the window reads the same on a compositor without vibrancy.
         let sidebar_tint: [u8; 3] = if theme.dark { [45, 48, 58] } else { [215, 218, 225] };
         let sidebar_alpha: f32 = if theme.dark { 0.40 } else { 0.403 };
-        let rail_h = h.saturating_sub(sidebar_top).saturating_sub(statusbar_h);
-        sankasi_toolkit::glass::blend_rounded(
-            buf,
-            0,
-            sidebar_top as i32,
-            sidebar_w,
-            rail_h,
-            12,
-            sidebar_tint,
-            sidebar_alpha,
-        );
+        let (rx, ry, rw, rh) = layout::sidebar_frost_rect(h);
+        sankasi_toolkit::glass::blend_rounded(buf, rx, ry, rw, rh, 0, sidebar_tint, sidebar_alpha);
     }
 
-    // BL5290 (loop #64, defect/10-files: "the large charcoal list and footer block backdrop transmission"): BL9812 painted the
-    // content body the solid Appearance token (#1e1e1e dark), the charcoal slab the screen review kept failing the window for. The
-    // list body is frosted glass: in the glass path it stays the transparent root (the compositor's MATERIAL_CARD region over the
-    // content rect is the reading surface), and in the non-glass path it keeps the window background the root was cleared to.
-    let _ = glass;
-
-    // Sidebar divider
-    // BL5221: removed the dark opaque sidebar divider stroke that crossed toolbar,
-    // table and footer. The sidebar/content boundary is now defined by the glass
-    // gutter alone — no visible line. If a visual separator is needed later, use
-    // fill_rect_alpha at 0.06 α (alpha ≈ 15) with card_rim colour.
-    let _ = glass; // suppress unused warning from removed branch
+    // BL5290 (loop #92): the list body is the solid window material painted above (glass path) or the root
+    // the frame was cleared to (non-glass path); there is no frosted card region behind it any more.
 
     // Draw sidebar content
     if glass {
@@ -3303,10 +3266,11 @@ fn draw_frame(
     // One primary action band above the column headings. Keep its separator
     // visible even on themes without an explicit divider token.
     let light = sankasi_ui::theme::luminance(theme.bg) > 0.4;
-    let tool_bg = if layout::unified() { sankasi_toolkit::anim::mix(surface, if light { [0, 0, 0] } else { [255, 255, 255] }, 0.055) } else { surface };
     let hair = theme.token("divider").unwrap_or_else(|| sankasi_toolkit::anim::mix(surface, if light { [0, 0, 0] } else { [255, 255, 255] }, 0.14));
-    // BL4411: the header band on the acrylic is the spec's dense navy backing at its footer strength
-    let tool_bg = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or(tool_bg);
+    // BL5290 (loop #92, owner rule of 15 Dec): the toolbar band is the window body's own solid colour —
+    // one unified surface with the list body and the footer band, no translucent backing over the acrylic.
+    // BL10000: the owner's solid body token in EVERY path (the non-glass path used to mix the theme surface over it).
+    let tool_bg = body;
 
     // BL4140: merge toolbar and contextual prompts into a single band.
     // Compute the total height of contextual prompts that share the toolbar surface.
@@ -3327,32 +3291,27 @@ fn draw_frame(
         // gradient began.
         let sw = sidebar_w as i32;
         let gutter: i32 = 8;
-        buf.fill_rect(0, 0, sw as u32, header_h, tool_bg);
-        if sw + gutter < w as i32 {
-            buf.fill_rect(sw + gutter, 0, w - (sw + gutter) as u32, header_h, tool_bg);
-        }
+        // BL10000: the band is the body's own solid colour, so it is exempt from the glass pass's page-fill substitution too
+        // (at a narrow window the band can be a sixth of the frame and the theme's surface is a registered role).
+        sankasi_toolkit::window_focus::with_solid_fill(|| {
+            buf.fill_rect(0, 0, sw as u32, header_h, tool_bg);
+            if sw + gutter < w as i32 {
+                buf.fill_rect(sw + gutter, 0, w - (sw + gutter) as u32, header_h, tool_bg);
+            }
+        });
         if ctx_prompt_h == 0 {
             buf.fill_rect(0, header_h as i32 - 1, sw as u32, 1, hair);
             if sw + gutter < w as i32 {
                 buf.fill_rect(sw + gutter, header_h as i32 - 1, w - (sw + gutter) as u32, 1, hair);
             }
         }
-        // BL4921: on the Liquid Glass material the toolbar band carries the rim light
-        // (brighter at the top-left, fading round the edge) and a soft bottom inner
-        // shadow, per docs/design/owner-reference/liquid-glass.md.
-        if glass {
-            sankasi_toolkit::glass::liquid_rim(buf, 0, 0, w, header_h as u32, 6);
-            sankasi_toolkit::glass::liquid_bottom_shadow(buf, 0, 0, w, header_h as u32, 6);
-        }
+        // BL5290 (loop #92): no liquid rim light or inner shadow on the toolbar band — the
+        // review read the rim as a separate framed strip over the body; the band is now the body itself.
         // WN1: application identity is in the global title, never in the decoration.
     } else {
-        buf.fill_rect(tb_x, tb_y, tb_w, tb_h, tool_bg);
+        sankasi_toolkit::window_focus::with_solid_fill(|| buf.fill_rect(tb_x, tb_y, tb_w, tb_h, tool_bg)); // BL10000: the body's solid colour
         if ctx_prompt_h == 0 {
             buf.fill_rect(tb_x, tb_y + tb_h as i32 - 1, tb_w, 1, hair);
-        }
-        if glass {
-            sankasi_toolkit::glass::liquid_rim(buf, tb_x, tb_y, tb_w, tb_h, 6);
-            sankasi_toolkit::glass::liquid_bottom_shadow(buf, tb_x, tb_y, tb_w, tb_h, 6);
         }
     }
     let (tool_x, tool_y, tool_w) = (tb_x, tb_y, tb_w);
@@ -3403,43 +3362,20 @@ fn draw_frame(
         }
     }
 
-    // BL5218 (astra27/files-card-material): in a glass pass the compositor draws
-    // frosted card material (blur 28 px, sat 1.5, tint 0.42 dark, rim 1 px
-    // text_primary × 0.08 α, radius 12 px) via the MATERIAL_CARD vibrancy regions
-    // declared in the event loop (BL5165). The app must NOT paint an opaque backing
-    // over the content area or the card glass is defeated and wallpaper detail bleeds
-    // through as sharp boundaries. The toolbar remains flat surface; the 8 px gutter
-    // between toolbar and card stays clear glass. Only the non-glass path paints the
-    // opaque bg gradient below.
-    if !glass {
-        sankasi_toolkit::anim::fill_vertical_gradient(
-            buf,
-            sidebar_w as i32 + 1,
-            content_top_y,
-            w - sidebar_w - 1,
-            h - statusbar_h - content_top_y as u32,
-            sankasi_toolkit::anim::mix(bg, [255, 255, 255], 0.035),
-            bg,
-        );
-    }
+    // BL10000 (files/body-not-solid-light-unreadable, P0): BL5290's depth gradient over the content area on the non-glass
+    // path is gone. It laid a translucent wash (the theme root mixed 3.5 % toward white, fading down) over the body from the
+    // column heading to the status bar — a second surface on top of the one solid plane draw_frame paints above, and the
+    // "dark smudged edges" and the thin arc across the corners the PC5 verify read in light. The body is ONE plane in every
+    // path now; nothing repaints it band by band.
 
-    // BL9612 (astra58/files-navigation-request-order): 16 px spinner centred in the
-    // content area when the current navigation request has been pending for ≥200 ms.
-    // Provides visual feedback that the requested destination is loading and its
-    // listing response has not yet arrived. Cleared by pump_listing on Done/Disconnect.
-    if let Some(nav_start) = model.pending_nav_start {
-        if nav_start.elapsed().as_millis() >= 200 {
-            let spinner_size: u32 = 16;
-            let sx = sidebar_w as i32 + ((w - sidebar_w) / 2) as i32 - (spinner_size / 2) as i32;
-            let sy = content_top_y + ((h - content_top_y as u32 - statusbar_h) / 2) as i32 - (spinner_size / 2) as i32;
-            let spinner_c = theme.token("accent").unwrap_or(theme.fg);
-            // Simple pulsing dot: alpha oscillates with time for motion feedback.
-            let t = nav_start.elapsed().as_secs_f32();
-            let pulse = 0.4 + 0.6 * (t * std::f32::consts::TAU * 1.5).sin().abs();
-            let a = (pulse * 255.0_f32).round() as u8;
-            buf.fill_rect_alpha(sx, sy, spinner_size, spinner_size, spinner_c, a);
-        }
-    }
+    // BL10001 (files/stray-blue-square, P1): nothing is painted over the listing for a pending
+    // navigation. BL9612 drew its feedback here — a 16 px accent block at the centre of the
+    // content area — and it stood over a folder with two files for the life of the window: the
+    // flag was cleared only by the listing worker's Done/Disconnected, and a folder under
+    // FIRST_PAGE (256) spawns no worker at all, so nothing ever cleared it. That block is the
+    // stray blue square the PC5 capture failed in dark and light. The feedback is the status
+    // strip's own spinner now (BL1756, "Loading…"), which is where this app already puts a busy
+    // listing and which can never land on top of the rows.
 
     // Content area — BL89 #10: 12 px internal padding per spec §5.3.
     let content_margin: u32 = 12;
@@ -3524,11 +3460,8 @@ fn draw_frame(
         // For now, draw the right pane background and path label; full entry rendering requires
         // a second Model or cached entries which is beyond this render pass. The model already
         // stores split_path and the keyboard/input handlers navigate it correctly.
-        // BL9387 (astra49/files-content-veil): removed flat fill_rect over the
-        // right pane content area. The compositor's MATERIAL_CARD vibrancy region
-        // (registered at line 1538) handles frosting with proper saturation and
-        // depth; an app-side opaque overlay defeated it, producing the heavy grey
-        // veil that suppressed wallpaper colour transmission.
+        // BL9387 (astra49/files-content-veil): no fill over the right pane content area — BL5290 (loop #92): the solid
+        // window material draw_frame painted there is the pane's surface.
         // BL1963: the right pane's own tab strip, under its info line
         if model.split_tab_count() > 1 {
             tabs::draw_pane(buf, theme, font, right_x, content_y + 22, right_w as u32, &model.split_tab_titles(), model.split_active_tab(), 1, None);
@@ -3542,13 +3475,10 @@ fn draw_frame(
         }
         // BL1666: each pane says whether it is read-only, how much room it has and what filesystem it is; the footer
         // says what is selected and offers Copy > and Move > from the active pane to the other.
-        // BL5305: use glass-aware backing for split pane info bars so they integrate
-        // with the frosted card material instead of painting opaque panel fills that
-        // defeat the glass effect in split view.
+        // BL5290 (loop #92, owner rule of 15 Dec): the split pane info bars take the same solid
+        // window material as the rest of the body — no glass-aware backing any more.
         {
-            let panel = sankasi_toolkit::window_focus::glass_tint(theme, FOOTER_BACKING)
-                .or_else(|| theme.token("panel"))
-                .unwrap_or(theme.panel);
+            let panel = crate::view::body_fill(theme); // BL10000: the body's own solid token
             let muted = theme.token("mut").unwrap_or(theme.mut_);
             let danger = [255, 116, 121];
             for (pane, px, pw) in [(0usize, left_x, half_w), (1usize, right_x, right_w)] {
@@ -3599,21 +3529,22 @@ fn draw_frame(
         content.columns.draw(buf, theme, font, icons, sidebar_w as i32 + 1, content_y, w as i32 - sidebar_w as i32 - 1 - pane, content_h as i32);
         content.set_painted(sidebar_w as i32 + 1, content_y, w as i32 - sidebar_w as i32 - 1 - pane, content_h as i32);
     } else {
-    // BL9584 (astra57/files-content-corner-mask): clip content to 12 px rounded path
-    // so square backing corners match the card enclosure. Gutters: 12 px side/bottom, 8 px top.
-    let clip_x = sidebar_w as i32;
-    let clip_y = content_y as i32 + 8; // 8 px top gutter
-    let clip_w = w - sidebar_w - if model.preview_open { layout::inspector_w() } else { 0 };
-    let clip_h = content_h.saturating_sub(8 + 12); // subtract top (8) and bottom (12) gutters
-    buf.push_rounded_clip(clip_x, clip_y, clip_w, clip_h, 12);
+    // BL10062: the Trash table fills every selected row (Put Back acts on all of them)
+    crate::trash_view::set_marked(&if model.in_trash() { model.selected_indices() } else { Vec::new() });
+    // BL5290 (loop #96, review 2026-12-16-2145 item 9: "Inset rectangular body, broad gutters and separate
+    // sidebar block fragment the enclosure"): the list is flush with the window now. The BL9584 rounded clip and
+    // the 12 px side / 8 px top / 12 px bottom gutters drew the body as an inset rectangle floating inside the
+    // window; since loop #92 the body IS the window's solid surface, so the list starts at the sidebar's right
+    // edge, runs to the window's right edge, and fills the space between the toolbar band and the status strip.
+    let body_w = w - sidebar_w - if model.preview_open { layout::inspector_w() } else { 0 };
     content.draw(
         buf,
         theme,
         font,
         icons,
-        sidebar_w as i32 + content_margin as i32,
+        sidebar_w as i32,
         content_y,
-        w - sidebar_w - content_margin * 2 - if model.preview_open { layout::inspector_w() } else { 0 },
+        body_w,
         content_h,
         model.entries(),
         model.search_query_text(),
@@ -3621,7 +3552,6 @@ fn draw_frame(
         model.selected_index(),
         model.directory_error.as_deref().or(model.error_message.as_deref()),
     );
-    buf.pop_rounded_clip();
     }
 
     // BL1715: every selected item is outlined, and the rubber band while it is dragged
@@ -3678,11 +3608,13 @@ fn draw_frame(
         let capsule_w = (text_w + capsule_pad * 2).min(status_end - tx);
         let capsule_x = tx;
         let capsule_r = 6u32;
-        // BL9350: card-glass fill via glass_tint at 0.42 per card-glass §1.1.
-        let card_fill = sankasi_toolkit::window_focus::glass_tint(theme, 0.42).unwrap_or([255, 255, 255]);
-        buf.fill_rounded_rect(capsule_x, status_y, capsule_w as u32, footer_h, capsule_r, card_fill);
-        // BL9350: rim_light at strength 0.45 per depth-text-glass §4.5.
-        sankasi_toolkit::glass::rim_light(buf, capsule_x, status_y, capsule_w, footer_h as i32, capsule_r as f32, 0.45);
+        // BL5290 (loop #92, owner rule of 15 Dec): the status capsule is the solid card material with the
+        // material's own 1 px hairline — no glass tint, no rim light.
+        let card_mat = sankasi_ui::material::Material::card(theme.dark);
+        buf.fill_rounded_rect(capsule_x, status_y, capsule_w as u32, footer_h, capsule_r, card_mat.body);
+        if let Some(hc) = card_mat.hairline {
+            sankasi_toolkit::glass::uniform_rim(buf, capsule_x, status_y, capsule_w as u32, footer_h, capsule_r, hc, card_mat.hairline_alpha);
+        }
     }
     sankasi_toolkit::text::draw_text_baseline(buf, font, tx, baseline_y, &status_text, status_fg);
     // BL1756: a busy listing shows an indeterminate spinner and the word "Loading" after the status text. Under Reduce motion the
@@ -3890,6 +3822,30 @@ mod tests {
         assert!(!title_press_moved((100, 14), (103, 16)), "a wobble of a few px is still a click");
         assert!(title_press_moved((100, 14), (106, 14)));
         assert!(title_press_moved((100, 14), (100, 20)));
+    }
+
+    #[test]
+    fn bl10018_maximized_window_restores_before_move() {
+        assert!(window_move_requires_restore(true), "BL10018: maximized Files must restore before xdg_toplevel.move");
+        assert!(!window_move_requires_restore(false));
+    }
+
+    #[test]
+    fn bl10018_pc3_surface_toolbar_press_at_700_16_is_move_request() {
+        assert!(toolbar_empty_press(700, 16), "the empty toolbar gap at the the test machine trace point must arm xdg_toplevel.move");
+        assert!(!toolbar_empty_press(700, 32), "content below the toolbar is not a move region");
+    }
+
+    #[test]
+    fn bl10018_toolbar_gaps_move_at_multiple_window_widths() {
+        for width in [900, 1200, 1920] {
+            layout::set_window_w(width);
+            controls::clear();
+            controls::add(96, 0, 64, 28, controls::Act::HomeScope(false));
+            controls::add(width as i32 - 180, 0, 160, 28, controls::Act::Search);
+            assert!(toolbar_empty_press(420.min(width as i32 - 200), 18), "gap must move at width {width}");
+            assert!(!toolbar_empty_press(width as i32 - 100, 18), "search control must not move at width {width}");
+        }
     }
 
     #[test]
@@ -5395,7 +5351,11 @@ mod busy {
         if let Some((on, _)) = FORCE.with(|f| f.get()) {
             return on;
         }
-        let on = model.is_loading();
+        // BL10001 (files/stray-blue-square, P1): a navigation request whose listing has not
+        // arrived is busy as well. BL9612 signalled that state with a 16 px accent block at the
+        // centre of the content area; BL10001 moved it here, into the one busy treatment the app
+        // already ships, so it can never land on top of the rows.
+        let on = model.is_loading() || model.nav_pending();
         if on {
             SINCE.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
         }
@@ -5418,6 +5378,10 @@ mod busy {
 #[cfg(test)]
 #[path = "bl1756_tests.rs"]
 mod bl1756_tests;
+
+#[cfg(test)]
+#[path = "bl10001_tests.rs"]
+mod bl10001_tests;
 
 
 #[cfg(test)]
@@ -6243,17 +6207,18 @@ mod bl5409_tests {
     /// BL9223 (astra41/files-sidebar-illumination): sidebar uses MATERIAL_SIDEBAR
     /// (material.sidebar glass) for dedicated sidebar treatment with proper
     /// backdrop transmission, distinct from content card's MATERIAL_CARD.
+    /// BL9223, re-derived by BL5290 (loop #92): the rail is still MATERIAL_SIDEBAR, and it is now the window's only
+    /// vibrancy region, so the test reads the region list the shipped path builds (`vibrancy_regions`) instead of scanning
+    /// for the old inline registration.
     #[test]
     fn bl9223_sidebar_uses_material_sidebar_not_card() {
-        let src = include_str!("main.rs");
-        // Find the sidebar region registration block.
-        let sidebar_block_start = src.find("sb_card_w > 0 && sb_card_h > 0")
-            .expect("BL9223: sidebar region registration must exist");
-        // Look at the next ~200 chars after the condition to find the material constant.
-        let block = &src[sidebar_block_start..sidebar_block_start.min(src.len()).saturating_add(200)];
-        assert!(block.contains("MATERIAL_SIDEBAR"),
-            "BL9223: sidebar must use MATERIAL_SIDEBAR for illuminated enclosure; \
-             found block: {}", &block[..block.len().min(150)]);
+        crate::layout::reset_sidebar_w();
+        let regions = crate::vibrancy_regions(900);
+        assert_eq!(regions.len(), 1, "BL9223/BL5290: the rail is the window's only vibrancy region, got {}", regions.len());
+        assert_eq!(regions[0].4, sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR,
+            "BL9223: the sidebar must use MATERIAL_SIDEBAR for illuminated enclosure");
+        assert_eq!((regions[0].0, regions[0].1, regions[0].2, regions[0].3), crate::layout::sidebar_frost_rect(900),
+            "BL9223: the frosted region is exactly the rail rect");
     }
 
     /// BL9223: sidebar rim uses α 0.45 dark / 0.50 light for coherent
@@ -6270,16 +6235,24 @@ mod bl5409_tests {
             &body[body.find("rim_a").unwrap_or(0)..body.find("rim_a").unwrap_or(0).saturating_add(80)]);
     }
 
-    /// BL5409: the content/file-list region also uses MATERIAL_CARD, ensuring
-    /// uniform frosted card treatment across sidebar and file list.
+    /// BL5409, reversed by BL5290 (loop #92, review 2026-12-16-1915 item 9: "Only sidebar glass is permitted"; owner rule
+    /// of 15 Dec, BL9956): the content/file-list region is NO LONGER a frosted MATERIAL_CARD. The file list is the solid
+    /// window body, so the test asserts the content rect is absent from the vibrancy list and that the shipped draw path
+    /// paints it with the solid window material.
     #[test]
     fn bl5409_content_region_uses_material_card() {
+        crate::layout::reset_sidebar_w();
+        for h in [600u32, 900, 1400] {
+            let regions = crate::vibrancy_regions(h);
+            assert!(!regions.iter().any(|r| r.4 == sankasi_toolkit::vibrancy::MATERIAL_CARD),
+                "BL5290 (loop #92): the content region must not declare a MATERIAL_CARD frost at {} px", h);
+        }
         let src = include_str!("main.rs");
-        let content_block = src.find("content_w > 0 && content_h > 0")
-            .expect("BL5409: content region registration must exist");
-        let block = &src[content_block..content_block.min(src.len()).saturating_add(200)];
-        assert!(block.contains("MATERIAL_CARD"),
-            "BL5409: content/file-list region must use MATERIAL_CARD for frosted card treatment");
+        let fill = src.find("for (x, y, rw, rh) in layout::body_rects(w, h)")
+            .expect("BL5290: the solid body fill must be on the shipped draw path");
+        let after = &src[fill..fill + 200];
+        assert!(after.contains("Material::window(theme.dark).body") || src.contains("let body = sankasi_ui::material::Material::window(theme.dark).body;"),
+            "BL5290: the body rects are filled with the solid window material");
     }
 
     /// BL5409: the card-glass material constants match the spec values —
@@ -6323,31 +6296,32 @@ mod bl5614_tests {
 
     /// BL5614: the title formatting logic produces correct output for various
     /// path types — regular directories, root, virtual paths, and empty strings.
+    /// BL5290 (loop #96, review 2026-12-16-2145 item 9 "Global identity repeats 'Files.'"):
+    /// re-derived — the title is the directory basename alone (no "— Files" suffix, the
+    /// title bar already carries the app name), and Home/root read "Home".
     #[test]
     fn bl5614_title_formatting_produces_correct_output_for_various_paths() {
         // Simulate the title derivation logic from the shipped code.
-        // Root and empty paths get plain "Files"; real directories get
-        // "basename — Files" for switcher contextual distinction.
         let format_title = |path: &str| -> String {
-            if path == "/" || path.is_empty() {
-                "Files".to_string()
+            if path == crate::home::PATH || path == "/" || path.is_empty() {
+                "Home".to_string()
             } else {
                 let dir_name = std::path::Path::new(path)
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("Files");
+                    .unwrap_or("Home");
                 if dir_name.is_empty() {
-                    "Files".to_string()
+                    "Home".to_string()
                 } else {
-                    format!("{} \u{2014} Files", dir_name)
+                    dir_name.to_string()
                 }
             }
         };
 
-        // Regular directory paths produce "basename — Files" format.
-        assert_eq!(format_title("/home/user/Documents"), "Documents \u{2014} Files");
-        assert_eq!(format_title("/home/user/Downloads"), "Downloads \u{2014} Files");
-        assert_eq!(format_title("/tmp"), "tmp \u{2014} Files");
+        // Regular directory paths produce the bare basename.
+        assert_eq!(format_title("/home/user/Documents"), "Documents");
+        assert_eq!(format_title("/home/user/Downloads"), "Downloads");
+        assert_eq!(format_title("/tmp"), "tmp");
 
         // Two different directories produce distinct titles — the core fix.
         let title_a = format_title("/home/user/Documents");
@@ -6356,12 +6330,19 @@ mod bl5614_tests {
             "BL5614 VERIFY FAIL: different directories must produce distinct titles; \
              got '{}' and '{}'", title_a, title_b);
 
-        // Root path falls back to plain "Files".
-        assert_eq!(format_title("/"), "Files");
+        // No title repeats the app identity: none contains "Files".
+        for p in ["/home/user/Documents", "/tmp", "sankasi://recent", "/", ""] {
+            assert!(!format_title(p).contains("Files"),
+                "BL5290: the window title must not repeat the app name 'Files' (got '{}' for '{}')", format_title(p), p);
+        }
+
+        // Root and the Home overview read "Home".
+        assert_eq!(format_title("/"), "Home");
+        assert_eq!(format_title(crate::home::PATH), "Home");
 
         // Virtual paths produce their basename as context.
-        assert_eq!(format_title("sankasi://recent"), "recent \u{2014} Files");
-        assert_eq!(format_title("sankasi://starred"), "starred \u{2014} Files");
+        assert_eq!(format_title("sankasi://recent"), "recent");
+        assert_eq!(format_title("sankasi://starred"), "starred");
     }
 }
 #[cfg(test)]
@@ -6427,25 +6408,28 @@ mod bl5309_tests {
     /// footer, eliminating wallpaper gutters that disconnected content from
     /// chrome. The sidebar gutter (8 px) remains per card-glass.md §2.1.
     #[test]
-    /// BL5309 re-derived after BL9473 (astra54/files-clear-channel-composition):
-    /// card margins are now top=8, bottom=12, LR=4 per the clear-channel spec.
-    /// The original 0/0 margins were superseded; this test verifies the current
-    /// shipped constants that connect content to toolbar/footer with the specified
-    /// spacing rather than zero-margin overlap.
+    /// BL5309 (content card margins) re-derived twice: after BL9473 to the clear-channel spec, and by BL5290 (loop #92,
+    /// review 2026-12-16-1915 item 9, owner rule of 15 Dec) to no margins at all — the content card is gone, so the
+    /// toolbar band, the list body and the footer band meet at the window's own edges. The test reads the rects the shipped
+    /// path builds; the old form scanned main.rs for the margin constants, which now also matched its own assertion text.
     fn bl5309_content_card_margins_connect_to_toolbar_and_footer() {
         let src = include_str!("main.rs");
-        // Find the vibrancy region layout code where CARD_MARGIN constants are defined.
-        let layout_section = src.find("const CARD_GUTTER: u32 = 8;")
-            .expect("BL5309: CARD_GUTTER constant must exist in main.rs");
-        let context = &src[layout_section..layout_section + 600];
-        assert!(context.contains("CARD_MARGIN_TOP: u32 = 8"),
-            "BL5309 (re-derived per BL9473): CARD_MARGIN_TOP must be 8 px below toolbar");
-        assert!(context.contains("CARD_MARGIN_BOTTOM: u32 = 12"),
-            "BL5309 (re-derived per BL9473): CARD_MARGIN_BOTTOM must be 12 px above footer");
-        assert!(context.contains("CARD_MARGIN_LR: u32 = 12"),
-            "BL5309 (re-derived per BL9473): CARD_MARGIN_LR must be 12 px per clear-channel spec");
-        assert!(context.contains("CARD_GUTTER: u32 = 8"),
-            "BL5309: CARD_GUTTER must remain 8 per card-glass.md §2.1");
+        let shipped = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(!shipped.contains("const CARD_GUTTER"),
+            "BL5309 (re-derived per BL5290 loop #92): the removed content card's gutter constant must be gone from the shipped path");
+        assert!(!shipped.contains("const CARD_MARGIN"),
+            "BL5309 (re-derived per BL5290 loop #92): the removed content card's margins must be gone from the shipped path");
+        crate::layout::reset_sidebar_w();
+        let (w, h) = (1280u32, 800u32);
+        let (rx, ry, rw, rh) = crate::layout::sidebar_frost_rect(h);
+        // the rail meets the toolbar band above and the window's bottom edge below, with no gutter
+        assert_eq!(ry as u32, crate::layout::sidebar_top() as u32, "BL5309: the rail meets the toolbar band");
+        assert_eq!(ry as u32 + rh, h, "BL5309: the rail meets the window's bottom edge");
+        assert_eq!(rx, 0, "BL5309: the rail is flush to the window's left edge");
+        // and the solid body starts where the rail ends, with no clear channel between them
+        let body = crate::layout::body_rects(w, h);
+        assert!(body.iter().any(|&(x, y, bw, bh)| x as i64 + bw as i64 == w as i64 && y as i64 == ry as i64 && y as i64 + bh as i64 == h as i64),
+            "BL5309: the body runs from the rail's right edge to the window's right and bottom edges: {body:?}");
     }
 }
 
@@ -6669,54 +6653,61 @@ mod bl9842_tests {
 
 #[cfg(test)]
 mod bl9473_tests {
-    /// BL9473: content card left/right margin is 12 px per spec.
+    /// BL9473 (astra54/files-clear-channel-composition), re-derived by BL5290 (loop #92, review 2026-12-16-1915 item 9):
+    /// the clear channels BL9473 opened around the frosted content card are gone with the card. The window's one frost is
+    /// the sidebar rail, flush to the toolbar's bottom edge, the window's left edge and the window's bottom edge, so the
+    /// "channel" between the rail and the body is the body's own edge — no gutter, no inset. These tests read the rects the
+    /// shipped path builds rather than the constants that used to live inline in main.
     #[test]
     fn bl9473_card_margin_lr_is_12px() {
-        let src = include_str!("main.rs");
-        let marker = "BL9473 (astra54/files-clear-channel-composition)";
-        assert!(src.contains(marker),
-            "BL9473: clear channel comment marker must exist in main.rs");
-        // Find the CARD_MARGIN_LR assignment near the BL9473 marker
-        let start = src.find(marker).unwrap();
-        let block = &src[start..start + 500];
-        assert!(block.contains("const CARD_MARGIN_LR: u32 = 12;"),
-            "BL9473: CARD_MARGIN_LR must be 12 px, got different value");
+        crate::layout::reset_sidebar_w();
+        let (x, _, w, _) = crate::layout::sidebar_frost_rect(900);
+        assert_eq!(x, 0, "BL9473/BL5290: the rail frost is flush to the window's left edge");
+        assert_eq!(w, crate::layout::sidebar_w(), "BL9473/BL5290: the rail frost spans the whole rail width");
     }
 
-    /// BL9473: content card bottom margin is 12 px per spec.
+    /// BL9473: the rail frost runs to the window's bottom edge.
     #[test]
     fn bl9473_card_margin_bottom_is_12px() {
-        let src = include_str!("main.rs");
-        let marker = "BL9473 (astra54/files-clear-channel-composition)";
-        let start = src.find(marker).unwrap();
-        let block = &src[start..start + 500];
-        assert!(block.contains("const CARD_MARGIN_BOTTOM: u32 = 12;"),
-            "BL9473: CARD_MARGIN_BOTTOM must be 12 px, got different value");
+        crate::layout::reset_sidebar_w();
+        let h = 900u32;
+        let (_, y, _, fh) = crate::layout::sidebar_frost_rect(h);
+        assert_eq!(y as u32 + fh, h, "BL9473/BL5290: the rail frost reaches the window's bottom edge");
     }
 
-    /// BL9473: content card top margin (below toolbar) is 8 px per spec.
+    /// BL9473: the rail frost starts at the toolbar's bottom edge, not 8 px below it.
     #[test]
     fn bl9473_card_margin_top_is_8px() {
-        let src = include_str!("main.rs");
-        let marker = "BL9473 (astra54/files-clear-channel-composition)";
-        let start = src.find(marker).unwrap();
-        let block = &src[start..start + 500];
-        assert!(block.contains("const CARD_MARGIN_TOP: u32 = 8;"),
-            "BL9473: CARD_MARGIN_TOP must be 8 px below toolbar, got different value");
+        crate::layout::reset_sidebar_w();
+        let (_, y, _, _) = crate::layout::sidebar_frost_rect(900);
+        assert_eq!(y as u32, crate::layout::sidebar_top() as u32,
+            "BL9473/BL5290: the rail frost starts where the toolbar band ends");
     }
 
-    /// BL9473: clear channels carry zero blur/tint/noise — vibrancy regions
-    /// do NOT cover the gutter areas (they are outside the card rects).
+    /// BL9473: everything the rail does not cover is solid body — the body rects tile the window exactly once and never
+    /// overlap the frost rect.
     #[test]
     fn bl9473_clear_channels_outside_vibrancy_regions() {
-        let src = include_str!("main.rs");
-        // The content card rect uses CARD_MARGIN_LR for both left offset
-        // (via content_x) and right inset (via content_w subtraction).
-        // These formulas ensure the 12 px clear channel on each side.
-        assert!(src.contains("content_x = sidebar_w.saturating_sub(CARD_MARGIN_LR) + CARD_GUTTER"),
-            "BL9473: content_x must account for CARD_MARGIN_LR and CARD_GUTTER");
-        assert!(src.contains("content_w = rw.saturating_sub(content_x + CARD_MARGIN_LR)"),
-            "BL9473: content_w must subtract CARD_MARGIN_LR from right edge");
+        crate::layout::reset_sidebar_w();
+        let (w, h) = (1280u32, 900u32);
+        let (fx, fy, fw, fh) = crate::layout::sidebar_frost_rect(h);
+        let frost = (fx as u32, fy as u32, fw, fh);
+        // coverage on a coarse grid: every cell is either frost or body, never both and never neither
+        let cell = 20u32;
+        let (cx, cy) = (w / cell, h / cell);
+        let body = crate::layout::body_rects(w, h);
+        for y in 0..cy {
+            for x in 0..cx {
+                let (px, py) = (x * cell + cell / 2, y * cell + cell / 2);
+                let in_frost = px >= frost.0 && px < frost.0 + frost.2 && py >= frost.1 && py < frost.1 + frost.3;
+                let in_body = body.iter().any(|&(bx, by, bw, bh)| {
+                    px >= bx as u32 && px < bx as u32 + bw && py >= by as u32 && py < by as u32 + bh
+                });
+                assert_ne!(in_frost, in_body,
+                    "BL9473/BL5290: the pixel ({px},{py}) is {}// — the solid body and the frost must tile the window",
+                    if in_frost { "both" } else { "neither" });
+            }
+        }
     }
 }
 mod bl9463_tests;
@@ -6772,37 +6763,41 @@ mod bl9573_tests {
 // ---------------------------------------------------------------------------
 // BL9584 (astra57/files-content-corner-mask): content area clipped to 12 px
 // rounded path with 12 px side/bottom and 8 px top gutters.
+// BL5290 loop #96 (review 2026-12-16-2145 item 9) superseded this: the body IS the
+// window's solid surface, so the list is flush — no rounded clip, no gutters.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod bl9584_tests {
-    /// BL9584: push_rounded_clip is called before content.draw with 12 px radius.
+    /// BL5290 loop #96 (re-derived from BL9584): the shipped list path carries no rounded clip
+    /// and no gutters — the list starts at the sidebar's right edge and fills to the window's edges.
     #[test]
     fn bl9584_rounded_clip_applied_around_content() {
         let src = include_str!("main.rs");
+        let marker = src.find("BL5290 (loop #96, review 2026-12-16-2145 item 9: \"Inset rectangular body")
+            .expect("the loop #96 flush-list comment must be present");
+        let context = &src[marker..marker + 900];
         assert!(
-            src.contains("push_rounded_clip") && src.contains("pop_rounded_clip"),
-            "BL9584: content drawing must be wrapped in push/pop_rounded_clip"
+            !context.contains("push_rounded_clip") && !context.contains("pop_rounded_clip"),
+            "BL5290 loop #96: the flush list path must not clip to a rounded card"
         );
-        // The clip radius must be 12 px
-        let marker = src.find("BL9584 (astra57/files-content-corner-mask)")
-            .expect("BL9584 comment marker must be present");
-        let context = &src[marker..marker + 600];
         assert!(
-            context.contains(", 12);"),
-            "BL9584: rounded clip radius must be 12 px"
+            context.contains("sidebar_w as i32,") && context.contains("body_w,"),
+            "BL5290 loop #96: the list is drawn from the sidebar's right edge across the body width"
         );
     }
 
-    /// BL9584: top gutter is 8 px, bottom gutter is 12 px.
+    /// BL5290 loop #96 (re-derived from BL9584): no top/bottom gutters — the list starts below the
+    /// header band and fills down to the status strip (the content_h the painter is given already
+    /// excludes the 28 px strip).
     #[test]
     fn bl9584_gutters_are_8_top_12_bottom() {
         let src = include_str!("main.rs");
-        let marker = src.find("BL9584 (astra57/files-content-corner-mask)")
-            .expect("BL9584 comment marker must be present");
-        let context = &src[marker..marker + 600];
+        let marker = src.find("BL5290 (loop #96, review 2026-12-16-2145 item 9: \"Inset rectangular body")
+            .expect("the loop #96 flush-list comment must be present");
+        let context = &src[marker..marker + 900];
         assert!(
-            context.contains("+ 8;") && context.contains("8 + 12"),
-            "BL9584: top gutter must be 8 px, bottom gutter must be 12 px"
+            !context.contains("+ 8;") && !context.contains("8 + 12") && !context.contains("content_margin"),
+            "BL5290 loop #96: the flush list path carries no 8/12 px gutters"
         );
     }
 
@@ -6826,20 +6821,33 @@ mod bl9584_tests {
     /// blend_rounded with saturated frost tint [45,48,58]/[215,218,225] at
     /// alpha 0.40/0.403 instead of flat vertical gradient, matching content
     /// cards per depth-text-glass §4.5 sidebar material spec.
+    /// BL9297 (astra46/files-sidebar-material-match), re-derived by BL5290 (loop #92): the rail is the saturated
+    /// material.sidebar frost on the glass path and the same saturated tint over the whole rail on a compositor that cannot
+    /// frost it — never the flat vertical gradient, and never an inset card inside the rail.
     #[test]
     fn bl9297_sidebar_rail_uses_saturated_frost_not_flat_gradient() {
         let src = include_str!("main.rs");
-        let sidebar_section = src.split("BL9297 (astra46/files-sidebar-material-match)")
-            .nth(1).expect("BL9297 sidebar fix must exist");
-        let sidebar_body = sidebar_section.split("// Sidebar divider").next().unwrap_or(sidebar_section);
-        assert!(sidebar_body.contains("blend_rounded"),
-            "BL9297: sidebar rail must use blend_rounded for saturated frost fill");
-        assert!(sidebar_body.contains("[45, 48, 58]"),
+        let marker = "BL9297 (astra46/files-sidebar-material-match)";
+        let pos = src.find(marker).expect("BL9297 sidebar fix must exist");
+        // BL10000: the window grew — the solid-body fill above it carries the row's explanation, and the unfrosted
+        // rail's blend_rounded is further down than 2600 characters from the marker now.
+        let body = &src[pos..pos + 4200];
+        assert!(body.contains("blend_rounded(buf, rx, ry, rw, rh, 0, sidebar_tint, sidebar_alpha)"),
+            "BL9297: the unfrosted rail must use blend_rounded over the whole rail rect");
+        assert!(body.contains("[45, 48, 58]"),
             "BL9297: dark sidebar tint must be [45,48,58] for saturated translucency");
-        assert!(sidebar_body.contains("0.40"),
+        assert!(body.contains("0.40"),
             "BL9297: dark sidebar alpha must be 0.40 per material.sidebar spec");
-        assert!(!sidebar_body.contains("fill_vertical_gradient"),
-            "BL9297: old flat vertical gradient must be replaced with blend_rounded");
+        assert!(!body.contains("fill_vertical_gradient"),
+            "BL9297: the old flat vertical gradient must stay gone");
+        // and the glass path leaves the rail for the compositor: the solid body covers everything but the rail
+        crate::layout::reset_sidebar_w();
+        let rects = crate::layout::body_rects(1280, 900);
+        let (fx, fy, fw, fh) = crate::layout::sidebar_frost_rect(900);
+        assert!(rects.iter().all(|&(x, y, w, h)| {
+            let (x0, y0, x1, y1) = (x as u32, y as u32, x as u32 + w, y as u32 + h);
+            x1 <= fx as u32 || x0 >= (fx + fw as i32) as u32 || y1 <= fy as u32 || y0 >= (fy + fh as i32) as u32
+        }), "BL9297/BL5290: no solid body rect may cover the frosted rail: {rects:?} vs the rail ({fx}, {fy}, {fw}, {fh})");
     }
 }
 mod bl9663_tests;

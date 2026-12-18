@@ -1372,6 +1372,13 @@ pub struct ScrollEvent {
     pub h120: Option<i32>,
 }
 
+impl ScrollEvent {
+    /// The same scroll, its distances `k` times as long (wheel steps stay steps).
+    pub fn times(self, k: f64) -> Self {
+        Self { v: self.v.map(|v| v * k), h: self.h.map(|h| h * k), ..self }
+    }
+}
+
 /// Pending keyboard event queued by InputSeat for forwarding to Wayland clients.
 /// Drained by main.rs after poll_input and forwarded via WaylandSocket::send_keyboard_key.
 #[derive(Debug, Clone)]
@@ -2927,6 +2934,13 @@ pub struct CompositorState {
     /// BL9107: the windows whose client has bound wl_touch (refreshed by the Wayland side each frame). Every other target (our
     /// apps, the top bar, the launcher, the compositor's own title bars and menus) gets the touch as an emulated pointer.
     pub touch_capable_windows: std::collections::HashSet<WindowId>,
+    /// BL10033: the X11 windows whose app reads touches itself (it loaded the XInput library: Chromium, Electron, Firefox, GTK). A pan
+    /// or a second finger there is handed over as the touch it is; a tap and a long-press stay the pointer's (BL9947).
+    pub touch_x11_windows: std::collections::HashSet<WindowId>,
+    /// BL10033: the scale X11 works at now (smithay's client scale): its scroll distances are multiplied by it.
+    pub x11_scale: f64,
+    /// BL10033: the touch in progress is its client's alone: nothing is emulated beside it.
+    pub touch_native: bool,
     /// BL9107: this single-finger touch emulates the pointer, and whether its emulated left button is held (a pan in progress).
     pub touch_emulating: bool,
     /// BL9813: the traffic light this touch went down on or within its 44 px touch target: (window, button index as
@@ -3605,6 +3619,10 @@ pub struct AnimationTraceEntry {
     pub scale: f64,
     /// Whether reduced_motion was active when this frame was composed.
     pub reduced_motion: bool,
+    /// BL5316: whether this frame belongs to a motion that interrupted another one and is walking its path back (a close
+    /// cut short by an open, and the open it reverses back). False for a motion that started from rest and for the
+    /// sleep/wake and focus samples, which are not window motions.
+    pub reversed: bool,
 }
 
 /// TS16: An in-progress workspace switch with deadline for rollback.
@@ -4037,6 +4055,7 @@ impl CompositorState {
                 opacity,
                 scale: 1.0,
                 reduced_motion: reduced,
+                reversed: false,
             });
         }
         while self.animation_trace.len() > 256 {
@@ -4229,6 +4248,9 @@ impl CompositorState {
             touch_down_at: None,
             touch_start: (0.0, 0.0),
             touch_capable_windows: Default::default(),
+            touch_x11_windows: Default::default(),
+            touch_native: false,
+            x11_scale: 1.0,
             touch_emulating: false,
             touch_light: None,
             touch_emulated_press: false,
@@ -5170,12 +5192,14 @@ mod spare_buffer_tests {
 }
 
 #[cfg(test)]
-mod or10_window_pixels_tests {
+pub(crate) mod or10_window_pixels_tests {
     use super::*;
     use crate::or10::{excluded_surface_fill, Protection, EXCLUDED_SURFACE_FILL};
     use crate::state::WindowState;
 
-    fn test_ws(protection: Protection, pixels: Vec<u8>, w: u32, h: u32) -> WindowState {
+    /// A window's state. `pub(crate)`: BL5286's idle-centre test (shell/mod.rs) puts a window on the desktop to show the
+    /// idle centre is a bare desktop's alone.
+    pub(crate) fn test_ws(protection: Protection, pixels: Vec<u8>, w: u32, h: u32) -> WindowState {
         WindowState {
             id: WindowId(99),
             title: String::new(),

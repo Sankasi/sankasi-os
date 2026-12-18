@@ -367,6 +367,13 @@ pub struct FileModel {
     paste_report: crate::ops::Report,
     /// The outcome line of the last operation ("Copied 3 items (1 MB)."), shown in the status bar until the next action.
     pub op_notice: Option<String>,
+    /// BL5321 (loop #66 review 2026-12-16-2145: "Filesystem tooltip covers the footer and should
+    /// disappear during dragging"): the hover notice of whatever the pointer rests on — the sidebar
+    /// entry's volume summary (BL1671), a toolbar control's name (BL9681). Unlike `op_notice` it is
+    /// transient: it belongs to the pointer's present position, so motion away from its source clears
+    /// it, and so does the start of a window move or a file drag. It no longer overwrites `op_notice`,
+    /// which is restored once the pointer leaves.
+    pub hover_notice: Option<String>,
     /// BL1676: an archive refused only for its expanded size; extracting it again confirms it.
     pub pending_large_archive: Option<PathBuf>,
     /// BL1673: the dry run being reviewed for approval: rule id and its planned changes.
@@ -666,6 +673,9 @@ pub struct TabState {
 pub const FIRST_PAGE: usize = 256;
 /// BL1618: entries per streamed chunk.
 const LISTING_CHUNK: usize = 2_000;
+/// BL9612: how long a navigation request may be pending before it is signalled (BL10001 keeps
+/// the delay; it moved the signal out of the content area). See [`FileModel::nav_pending`].
+pub const NAV_PENDING_DELAY_MS: u64 = 200;
 
 enum ListingMsg {
     Chunk(Vec<Entry>),
@@ -749,6 +759,16 @@ impl FileModel {
         self.listing.is_some()
     }
 
+    /// BL9612 (astra58/files-navigation-request-order): whether the current navigation request has
+    /// been pending for at least [`NAV_PENDING_DELAY_MS`], so a folder that lists in under that
+    /// never flashes an indicator. BL10001 (files/stray-blue-square, P1) keeps BL9612's delay and
+    /// moves its feedback out of the content area: the status strip's spinner is the one place a
+    /// pending navigation is signalled now, and it can no longer paint over the rows.
+    pub fn nav_pending(&self) -> bool {
+        self.pending_nav_start
+            .is_some_and(|t| t.elapsed().as_millis() >= NAV_PENDING_DELAY_MS as u128)
+    }
+
     /// BL1618: stop the background listing (navigating away does this too); the entries already shown stay.
     /// Returns the flag the worker raises once it has actually stopped enumerating.
     pub fn cancel_listing(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
@@ -767,6 +787,9 @@ impl FileModel {
             // must not overwrite B's contents.
             if job.generation != self.nav_generation {
                 self.listing = None;
+                // BL10001: a discarded job never reports a Done, so the navigation it belonged
+                // to ends with the discard — the pending flag must not outlive it.
+                self.pending_nav_start = None;
                 break;
             }
             if changed && start.elapsed().as_millis() as u64 >= budget_ms {
@@ -1117,6 +1140,7 @@ impl FileModel {
             status_line: crate::announce::StatusLine::default(),
             paste_report: Default::default(),
             op_notice: None,
+            hover_notice: None,
             pending_large_archive: None,
             rule_preview: None,
             dlp_cleared: false,
@@ -1236,6 +1260,9 @@ context_submenu: None,
         crate::cloud::on_enter(&p);
         if !p.exists() || !p.is_dir() {
             crate::debug::log(format!("navigate_to {:?} REJECTED (not a directory)", path));
+            // BL10001: the request ends here with no listing to resolve it, so nothing else
+            // will ever clear the pending flag.
+            self.pending_nav_start = None;
             return;
         }
         crate::debug::log(format!("navigate_to {:?}", path));
@@ -3467,9 +3494,9 @@ context_submenu: None,
             }
             // BL282: Batch rename undo — reverse each rename in reverse order.
             UndoAction::BatchRename { renames } => {
-                for (old_path, new_path) in renames.into_iter().rev() {
-                    let _ = std::fs::rename(&new_path, &old_path);
-                }
+                // BL10061: every name back at once (two steps, so swapped names come back too)
+                let back: Vec<_> = renames.into_iter().map(|(old_path, new_path)| (new_path, old_path)).collect();
+                crate::dialogs::rename_pairs(&back);
             }
             UndoAction::NewFolder { path } => {
                 let _ = std::fs::remove_dir_all(&path);
@@ -4637,6 +4664,20 @@ context_submenu: None,
         // BL2071: what the selected object and the place cannot do is not offered
         let (is_dir, count) = (entry_is_dir, self.selected_entries().len().max(1));
         items.retain(|i| crate::batch4::offered(i.action, is_dir, count, &entry_path, &caps));
+        // BL10061: a selection of two or more renames together, as Finder's "Rename N Items..."
+        if count >= 2 && caps.rename {
+            let at = items.iter().position(|i| i.action == crate::view::ContextAction::Rename).unwrap_or(items.len().min(2));
+            items.retain(|i| i.action != crate::view::ContextAction::Rename);
+            items.insert(at.min(items.len()), crate::view::ContextMenuItem { label: format!("Rename {count} Items\u{2026}"), icon: "edit".into(), action: crate::view::ContextAction::RenameItems });
+        }
+        // BL10062: the Trash's own menu, as Finder's: Put Back first, then Quick Look, Copy, Get Info and Delete Immediately
+        if self.in_trash() {
+            use crate::view::{ContextAction as CA, ContextMenuItem as CI};
+            let mut t = vec![CI { label: "Put Back".into(), icon: "undo".into(), action: CA::PutBack }];
+            t.extend(items.iter().filter(|i| matches!(i.action, CA::QuickLook | CA::Copy | CA::Properties)).cloned());
+            t.push(CI { label: "Delete Immediately\u{2026}".into(), icon: "trash".into(), action: CA::DeletePermanently });
+            items = t;
+        }
         for it in items.iter_mut() {
             // a place without a Trash says what Delete really does
             if it.action == crate::view::ContextAction::MoveToTrash && !caps.trash {
@@ -4797,6 +4838,10 @@ context_submenu: None,
         }
         crate::debug::log(format!("context menu action {:?}", action));
         match action {
+            // BL10061
+            A::RenameItems => self.open_batch_rename(),
+            // BL10062
+            A::PutBack => self.restore_selected_trash(),
             A::RenameBookmark => {
                 if let Some(path) = self.bookmark_menu_path.take() {
                     if let Some(bookmark) = crate::bookmarks::load_bookmarks().into_iter().find(|bookmark| bookmark.path == path) {
@@ -4907,12 +4952,19 @@ context_submenu: None,
             A::FreeUpSpace => self.offline_selected(false),
             A::ToggleStar => self.toggle_star_selected(),
             A::Properties => self.open_properties(),
+            // BL10020: no Space key release follows a menu click, so nothing is left to swallow
+            A::QuickLook => {
+                if self.quick_look.is_none() { self.toggle_quick_look(); }
+                self.preview_swallow_space = false;
+            }
             A::EmptyTrash => self.open_empty_trash_dialog(),
             // BL484: open a terminal in the current directory.
+            // BL10040: "New Terminal at Folder" opens at the folder that was right-clicked (the open one when none is)
             A::OpenTerminalHere => {
+                let folder = self.selected_entry().filter(|e| e.is_dir).map(|e| e.path.clone()).unwrap_or_else(|| self.current.clone());
                 if let Err(e) = std::process::Command::new("sankasi-terminal")
                     .arg("--working-directory")
-                    .arg(&self.current)
+                    .arg(&folder)
                     .spawn()
                 {
                     crate::debug::log(format!("BL484: failed to spawn terminal: {}", e));
@@ -5119,14 +5171,19 @@ context_submenu: None,
         self.active_dialog = None;
     }
 
-    /// BL282: Open the batch rename dialog for all entries in the current directory.
+    /// BL282: Open the batch rename dialog: BL10061, for the selected items when two or more are selected, else for every entry of the folder.
     pub fn open_batch_rename(&mut self) {
         if self.refuse_in_root_view() { return; }
-        let names: Vec<String> = self.entries().iter().map(|e| e.name.clone()).collect();
+        let all: Vec<String> = self.entries().iter().map(|e| e.name.clone()).collect();
+        let picked: Vec<String> = self.selected_entries().into_iter().map(|e| e.name).filter(|n| all.contains(n)).collect();
+        let names = if picked.len() >= 2 { picked } else { all.clone() };
         if names.is_empty() {
             return;
         }
-        let mut br = BatchRename::new(names);
+        // the folder's other names, on disk (hidden files too): a new name must not take one of them
+        let on_disk: Vec<String> = std::fs::read_dir(&self.current).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_else(|_| all.clone());
+        let others = on_disk.into_iter().filter(|n| !names.contains(n)).collect();
+        let mut br = BatchRename::with_others(names, others);
         br.recompute_preview();
         self.active_dialog = Some(ActiveDialog::BatchRename(br));
     }
@@ -5141,6 +5198,8 @@ context_submenu: None,
             }
         };
         if br.has_conflicts() || br.changed_count() == 0 {
+            // BL10061: the sheet stays, saying why (it closed with nothing done)
+            self.active_dialog = Some(ActiveDialog::BatchRename(br));
             return;
         }
         let renames = br.apply(&self.current);
@@ -5148,6 +5207,13 @@ context_submenu: None,
             self.push_undo(UndoAction::BatchRename {
                 renames: renames.clone(),
             });
+        }
+        // BL10061: a name that could not be changed on disk is said, not lost
+        let missed = br.changed_count() - renames.len();
+        if missed > 0 {
+            self.error_message = Some(format!("{missed} of {} items could not be renamed (a file with that name appeared, or the folder is read-only)", br.changed_count()));
+        } else if !renames.is_empty() {
+            self.op_notice = Some(format!("Renamed {} item{}", renames.len(), if renames.len() == 1 { "" } else { "s" }));
         }
         self.reload();
     }
@@ -5227,6 +5293,11 @@ context_submenu: None,
         if let Some(err) = self.directory_error.as_ref().or(self.error_message.as_ref()) {
             return format!("⚠ {}", err);
         }
+        // BL5321: the hover notice of the control under the pointer stands in for the status line
+        // while it lasts (and only while it lasts — see `set_hover_notice`).
+        if let Some(ref n) = self.hover_notice {
+            return n.clone();
+        }
         if let Some(ref n) = self.op_notice {
             return n.clone();
         }
@@ -5246,6 +5317,23 @@ context_submenu: None,
         let folders = entries.iter().filter(|e| e.is_dir).count();
         let files = entries.len() - folders;
         format!("{} items · {} folders, {} files", entries.len(), folders, files)
+    }
+
+    /// BL5321: rest the footer's hover notice on `text` — the tip of the sidebar entry or toolbar control
+    /// the pointer is on now — and report whether the footer has to redraw. `None` clears it.
+    pub fn set_hover_notice(&mut self, text: Option<String>) -> bool {
+        if self.hover_notice.as_deref() == text.as_deref() {
+            return false;
+        }
+        self.hover_notice = text;
+        true
+    }
+
+    /// BL5321 (loop #66: the filesystem tooltip covered the footer while the window was dragged away): a
+    /// window move or a file drag begins, or the pointer has left the window — every hover notice goes
+    /// with it, so the footer is clean for the duration of the drag. Reports whether one was cleared.
+    pub fn drop_hover_notice(&mut self) -> bool {
+        self.hover_notice.take().is_some()
     }
 
     /// BL2390: storage summary text for the status bar showing explicit "Used"
@@ -5929,7 +6017,24 @@ context_submenu: None,
     }
 
     /// Reload directory entries from disk, applying hidden filter and sort key.
+    ///
+    /// BL10001 (files/stray-blue-square, P1): this is also where a navigation stops being pending.
+    /// BL9612 cleared its pending flag only from the listing worker's Done/Disconnected, but most
+    /// navigations spawn no worker at all — a folder under [`FIRST_PAGE`] is listed in full on this
+    /// thread, and so are a virtual destination, the elevated view and a folder that cannot be
+    /// opened. Every one of those left the flag set for the life of the window, and BL9612's 16 px
+    /// accent block at the centre of the content area stood over the listing forever: the stray
+    /// blue square the PC5 capture failed on a folder with two files.
     fn reload(&mut self) {
+        self.reload_entries();
+        // No worker means the listing resolved here; nothing is left to clear the flag later.
+        if self.listing.is_none() {
+            self.pending_nav_start = None;
+        }
+    }
+
+    /// The listing itself: the first page (or all of it, synchronously) plus a worker for the rest.
+    fn reload_entries(&mut self) {
         // BL1994: the elevated listing is the helper's; reading the folder again as this user would show something else
         if self.root_view.as_ref().is_some_and(|v| v.path == self.current) {
             return;

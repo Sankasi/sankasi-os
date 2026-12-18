@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 /// The platform's default wallpaper id.
-pub const DEFAULT_WALLPAPER: &str = "aurora";
+pub const DEFAULT_WALLPAPER: &str = "sankasi-ribbon-dark";
 /// Where the shipped pictures are.
 pub const WALLPAPER_DIR: &str = "/usr/share/sankasi/wallpapers";
 /// What the session itself draws on an installed system (`SANKASI_WALLPAPER` in start-session.sh): used when the
@@ -72,14 +72,18 @@ pub fn home_from_passwd(passwd: &str, user: &str) -> Option<PathBuf> {
 
 /// The wallpaper path for `user` ("" = nobody chosen yet: the system default).
 pub fn wallpaper_for_user(user: &str) -> Option<PathBuf> {
-    // BL9996: greetd cannot read a user's private home. Settings mirrors the
-    // selected wallpaper here so the greeter can resolve it after selection.
-    let mirror = PathBuf::from("/var/lib/sankasi/greeter").join(format!("{user}.wallpaper"));
+    // BL10055: greetd cannot read a user's private home. The session mirrors
+    // the selected 2560-wide JPEG here; keep accepting the older id mirror so
+    // upgrades do not make an existing account lose its wallpaper.
     if !user.is_empty() {
-        if let Ok(id) = std::fs::read_to_string(&mirror) {
-            if let Some(path) = wallpaper_choice(&wallpaper_dir(), Some(id.trim()), None) {
-                return Some(path);
-            }
+        let mirror_dir = PathBuf::from("/var/lib/sankasi/greeter");
+        let image_mirror = mirror_dir.join(format!("{user}.jpg"));
+        if image_mirror.is_file() {
+            return Some(image_mirror);
+        }
+        let id_mirror = mirror_dir.join(format!("{user}.wallpaper"));
+        if let Ok(id) = std::fs::read_to_string(id_mirror) {
+            if let Some(path) = wallpaper_choice(&wallpaper_dir(), Some(id.trim()), None) { return Some(path); }
         }
     }
     let chosen = (!user.is_empty())
@@ -92,6 +96,22 @@ pub fn wallpaper_for_user(user: &str) -> Option<PathBuf> {
         .flatten();
     let sys = std::fs::read_to_string(SYSTEM_FILE).ok();
     wallpaper_choice(&wallpaper_dir(), chosen.as_deref(), sys.as_deref()).or_else(|| session_default(Path::new(SESSION_DEFAULT)))
+}
+
+/// Mirror the current desktop wallpaper for the greeter. The copy is kept
+/// outside the user's home because greetd runs as an unprivileged greeter.
+pub fn mirror_for_greeter(user: &str, source: &Path) -> std::io::Result<PathBuf> {
+    if user.is_empty() { return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty user")); }
+    let dir = PathBuf::from("/var/lib/sankasi/greeter");
+    std::fs::create_dir_all(&dir)?;
+    let img = image::open(source).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let width = 2560;
+    let height = ((img.height() as u64 * width as u64) / img.width().max(1) as u64) as u32;
+    let out = dir.join(format!("{user}.jpg"));
+    img.resize(width, height.max(1), image::imageops::FilterType::Lanczos3)
+        .save_with_format(&out, image::ImageFormat::Jpeg)
+        .map_err(|e| std::io::Error::other(e))?;
+    Ok(out)
 }
 
 /// The session's default picture if it is there.
@@ -196,7 +216,7 @@ mod tests {
 
     #[test]
     fn bl686_chosen_wallpaper_wins_then_system_then_default_then_fjord() {
-        let d = dir_with(&["satin.jpg", "aurora.jpg", "fjord.jpg"]);
+        let d = dir_with(&["satin.jpg", "sankasi-ribbon-dark.jpg", "fjord.jpg"]);
         let sys = d.path().join("sys.png");
         std::fs::write(&sys, b"x").unwrap();
         let sys_s = sys.to_str().unwrap();
@@ -204,9 +224,9 @@ mod tests {
         // unknown id: the system file
         assert_eq!(wallpaper_choice(d.path(), Some("nope"), Some(sys_s)), Some(sys));
         // no system file: the default
-        assert_eq!(wallpaper_choice(d.path(), None, None), Some(d.path().join("aurora.jpg")));
+        assert_eq!(wallpaper_choice(d.path(), None, None), Some(d.path().join("sankasi-ribbon-dark.jpg")));
         // a system file that is not there is skipped
-        assert_eq!(wallpaper_choice(d.path(), None, Some("/nonexistent/x.png")), Some(d.path().join("aurora.jpg")));
+        assert_eq!(wallpaper_choice(d.path(), None, Some("/nonexistent/x.png")), Some(d.path().join("sankasi-ribbon-dark.jpg")));
         // no default: fjord
         let d2 = dir_with(&["fjord.jpg"]);
         assert_eq!(wallpaper_choice(d2.path(), None, None), Some(d2.path().join("fjord.jpg")));

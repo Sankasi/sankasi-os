@@ -55,6 +55,10 @@ impl TouchGesture {
     /// so a drag never presses on the row it started on. A second finger
     /// while one is tracked is ignored.
     pub fn down(&mut self, slot: i32, x: f64, y: f64, now: Instant) -> Vec<WindowEvent> {
+        self.down_with_serial(slot, x, y, 0, now)
+    }
+
+    pub fn down_with_serial(&mut self, slot: i32, x: f64, y: f64, serial: u32, now: Instant) -> Vec<WindowEvent> {
         if self.slot.is_some() {
             return Vec::new();
         }
@@ -63,7 +67,11 @@ impl TouchGesture {
         self.down_at = Some(now);
         self.last = Some((x, y));
         self.dragging = false;
-        vec![WindowEvent::PointerMotion { x, y }]
+        if serial == 0 {
+            vec![WindowEvent::PointerMotion { x, y }]
+        } else {
+            vec![WindowEvent::TouchDown { serial, x, y }, WindowEvent::PointerMotion { x, y }]
+        }
     }
 
     /// The finger moved to (x, y). Within the slop: hover only, no scroll.

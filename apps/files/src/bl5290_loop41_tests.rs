@@ -45,12 +45,18 @@ fn bl5290_modes_pill_labels_are_visible_not_erased() {
         .filter(|h| matches!(h.act, Act::SetView(view::ViewMode::List) | Act::SetView(view::ViewMode::Grid) | Act::SetView(view::ViewMode::Details) | Act::ToggleCompact))
         .collect();
     assert_eq!(segs.len(), 4, "the four modes segments register hits");
-    let secondary = theme.token("secondary").unwrap_or(theme.mut_);
+    // BL10029: the pill is the shared macOS segmented control (controls::draw_macos_segmented),
+    // which paints theme-driven inks, not the old hand-drawn white-capsule treatment: the selected
+    // segment its contrast-checked selected foreground, the others body_text_color over the trough.
+    // The test asks for the very inks the widget paints, so it still proves loop #41's defect is
+    // gone — the label ink SURVIVES the trough and selection fills instead of being erased by them.
+    let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
+    let active_ink = sankasi_toolkit::controls::selected_row_solid_fg(&theme);
+    let idle_ink = sankasi_toolkit::text::body_text_color(theme.fg, trough);
     let (bw, _) = buf.size_px();
     for (i, h) in segs.iter().enumerate() {
-        // List (index 0) is the active white capsule with dark text; the others
-        // carry the secondary foreground on the flat surface.
-        let want = if i == 0 { [30u8, 30, 30] } else { secondary };
+        // List (index 0) is the active segment; the others carry the idle ink on the trough.
+        let want = if i == 0 { active_ink } else { idle_ink };
         let mut ink = 0u32;
         for y in (h.y + 6)..(h.y + h.h as i32 - 6) {
             for x in (h.x + 6)..(h.x + h.w as i32 - 6) {

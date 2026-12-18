@@ -65,6 +65,7 @@ pub fn set_config(key: &str, value: serde_json::Value) {
 
 enum Opened {
     Denied,
+    BrokerUnavailable,
     None,
     /// BL3444: camera device is busy / in use by another application.
     InUse,
@@ -101,6 +102,7 @@ fn spawn_open(tx: mpsc::Sender<Opened>) {
     std::thread::spawn(move || {
         let r = match permission::ask() {
             Answer::Denied => Opened::Denied,
+            Answer::BrokerUnavailable => Opened::BrokerUnavailable,
             Answer::Allowed => match list_devices().first().map(|d| (d.clone(), FfmpegCamera::open(d))) {
                 Some((d, Ok(mut c))) => {
                     // the size the person chose last time, when the camera still has it
@@ -169,6 +171,7 @@ pub fn run() {
         if let Ok(o) = rx.try_recv() {
             match o {
                 Opened::Denied => ui.access = Access::Denied,
+                Opened::BrokerUnavailable => ui.access = Access::BrokerUnavailable,
                 // BL3444: camera device busy / in use by another application.
                 Opened::InUse => ui.access = Access::InUse,
                 Opened::None => ui.access = Access::NoCamera,
@@ -291,7 +294,7 @@ pub fn run() {
         // Settings. Focus change is polled via take_focus_change() since
         // there is no WindowEvent::Focus variant.
         if let Some(true) = window.take_focus_change() {
-            if matches!(ui.access, Access::Denied | Access::InUse) && ui.camera.is_none() {
+            if matches!(ui.access, Access::Denied | Access::BrokerUnavailable | Access::InUse) && ui.camera.is_none() {
                 ui.access = Access::Checking;
                 spawn_open(tx_focus.clone());
             }

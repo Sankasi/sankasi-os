@@ -97,14 +97,26 @@ fn bl1452_inactive_bar_body_matches_active_except_hairline() {
         "BL1452: body alpha must match between active and inactive");
 }
 
-/// BL1452: bar_ink delegates to monitor_ink with state.bar_inactive, proving
-/// the glyph colour path respects the inactive flag end-to-end.
+/// BL1452 re-derived by BL10023 (owner/topbar-black-always): this used to assert that `bar_ink`
+/// delegated to `monitor_ink(&state.theme, state.bar_inactive, normal)`, i.e. that an inactive
+/// monitor's glyphs took the theme's muted token. BL10023 made the bar a constant near-black bar with
+/// white ink in both looks, so the bar no longer reads a theme token for its ink at all — the
+/// inactive monitor's dimming moved into the palette's glyph alpha. What BL1452 still owes the shell
+/// is the same guarantee in the new shape: the bar's ink path is the palette's, and the palette is the
+/// only thing dimming an inactive monitor.
 #[test]
-fn bl1452_bar_ink_delegates_to_monitor_ink_with_inactive_flag() {
+fn bl10023_bar_ink_is_the_palette_and_the_inactive_dim_is_its_alpha() {
     let source = include_str!("draw.rs");
-    // bar_ink must call monitor_ink with state.bar_inactive.
-    assert!(source.contains("monitor_ink(&state.theme, state.bar_inactive, normal)"),
-        "BL1452: bar_ink must delegate to monitor_ink with state.bar_inactive flag");
+    // the bar's ink comes from the palette, not from a theme token
+    assert!(source.contains("fn bar_ink(_state: &State) -> Rgb {\n    crate::solid_bar::BarPalette::new().ink"),
+        "BL10023: bar_ink must return the bar palette's ink");
+    assert!(!source.contains("monitor_ink(&state.theme, state.bar_inactive, normal)"),
+        "BL10023: the bar must not route its ink through the look's muted token any more");
+    // and the inactive monitor's dimming is the palette's own floor
+    let p = crate::solid_bar::BarPalette::new();
+    assert_eq!(p.ink, crate::solid_bar::BAR_INK, "an inactive monitor keeps the white ink");
+    assert_eq!(p.icon_alpha_for(false), 1.0);
+    assert_eq!(p.icon_alpha_for(true), 0.85, "an inactive monitor dims to the palette's floor");
 }
 /// BL1452: dual-output headless render comparing active vs inactive bar colours.
 /// Renders two bars side-by-side in a single frame (left = active, right = inactive)

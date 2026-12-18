@@ -208,4 +208,17 @@ mod bl9958_tests {
         assert_eq!(buttons_side(right), Side::Right);
         assert_eq!(press(&row, right, 1000, 960, 14), Press::Buttons, "the corner is the traffic lights");
     }
+
+    #[test]
+    fn bl9958_files_style_toolbar_gap_remains_draggable_at_owner_widths() {
+        for width in [900, 1200, 1920] {
+            let row = layout(b(), width, &[
+                Spec { id: 1, kind: Kind::Control, width: 180 },
+                Spec { id: 2, kind: Kind::Control, width: 220 },
+            ]);
+            let gap_x = row.items[0].rect.0 + row.items[0].rect.2 as i32 + 4;
+            assert!(draggable(&row, b(), width, gap_x, 14), "toolbar gap must move at width {width}");
+            assert!(!draggable(&row, b(), width, row.items[1].rect.0 + 10, 14));
+        }
+    }
 }

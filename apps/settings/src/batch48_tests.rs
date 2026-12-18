@@ -15,7 +15,7 @@ fn pane() -> Vec<crate::panels::hits::Hit> {
     crate::panels::hits::all()
 }
 
-/// BL4130 (a) / BL3784: on the shipped pane, the widest delay readout ("1000ms", 8 px after the delay track) ends at least 16 px before the Rate label (the rate track starts 40 px after it).
+/// BL4130 (a) / BL3784 / BL9597: on the shipped pane the Key Repeat card gives each slider one row: the Rate track above the Delay track, both after the 120 px label column and of the same width, the value column 12 px after the track.
 #[test]
 fn bl4130_the_widest_delay_readout_is_16_px_clear_of_the_rate_label() {
     let hits = pane();
@@ -23,15 +23,28 @@ fn bl4130_the_widest_delay_readout_is_16_px_clear_of_the_rate_label() {
     for h in &hits {
         match h.act {
             crate::panels::hits::Act::RepeatDelaySlider { track_x, track_w } => delay = Some((track_x, track_w)),
-            crate::panels::hits::Act::RepeatRateSlider { track_x, track_w } => rate = Some((track_x, track_w)),
+            crate::panels::hits::Act::RepeatRateSlider { track_x, .. } => rate = Some(track_x),
             _ => {}
         }
     }
-    let ((dx, dw), (rx, rw)) = (delay.expect("delay slider"), rate.expect("rate slider"));
-    // BL9899: the capture's first card places the two sliders side by side — the
-    // rate track on the left, the Delay until repeat track on the right, no overlap.
-    let _ = dw;
-    assert!(dx >= rx + rw, "the Delay track sits right of the Rate track without overlap");
+    let (dx, dw) = delay.expect("delay slider");
+    let rx = rate.expect("rate slider");
+    let (drow, rrow) = {
+        let (mut d, mut r) = (None, None);
+        for h in &hits {
+            if matches!(h.act, crate::panels::hits::Act::RepeatDelaySlider { .. }) { d = Some(h); }
+            if matches!(h.act, crate::panels::hits::Act::RepeatRateSlider { .. }) { r = Some(h); }
+        }
+        (d.unwrap(), r.unwrap())
+    };
+    // BL9597: the card gives each slider one row — the rate track above the Delay
+    // track, both after the 120 px label column, equal widths — and the value
+    // column sits 12 px after the track, so the widest readout ("1000 ms") is clear.
+    assert_eq!(dx, rx, "the Delay track starts where the Rate track does (after the label column)");
+    assert_eq!(dw, drow.w as i32, "the Delay track fills its row's flexible column");
+    assert!(drow.y > rrow.y, "the Rate row is above the Delay row");
+    let value_gap = crate::panels::keyboard::REPEAT_GAP;
+    assert!(value_gap >= 12, "the value column is {value_gap} px after the track");
 }
 
 /// BL4130 (b): the repeat sliders are still on the screen at 900x508 with the 24 px section gap after Add Source (it was 4 px so the controls cleared the footer, BL3758).

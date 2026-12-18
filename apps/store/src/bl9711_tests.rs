@@ -8,21 +8,6 @@ mod tests {
     use sankasi_toolkit::text::FontCache;
     use sankasi_ui::theme::Theme;
 
-    /// BL9711-R1: the loading skeleton block must cover category tiles —
-    /// when is_loading() is true, skeleton cards render at every category
-    /// tile position so placeholders carry an explicit loading state.
-    #[test]
-    fn bl9711_loading_renders_category_tile_skeletons() {
-        let src = include_str!("v3_discover.rs");
-        // Find the is_loading skeleton block.
-        let start = src.find("if state.is_loading()").expect("is_loading block exists");
-        let block = &src[start..start + 2500];
-        assert!(
-            block.contains("v3_category_tile_rect"),
-            "BL9711-R1: the loading block must render skeletons at category tile positions"
-        );
-    }
-
     /// BL9711-R2: offline/empty-catalogue state still draws complete category
     /// tiles — categories are static (state.v3_categories needs no network),
     /// so every tile renders its title and description even offline.

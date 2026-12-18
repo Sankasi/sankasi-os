@@ -19,18 +19,16 @@ pub const GAP: f32 = 8.0;
 // Previous 16 px placed the text against the rounded corner.
 pub const FOOTER_H: f32 = 24.0;
 
-/// BL9855 (design review 14 Dec 10:01 PM): the Android-style power row at the BOTTOM of the launcher: the account on the left; Lock,
-/// Sleep, Log Out, Restart and Shut Down as round buttons on the right, each asking first on the system dialog. Not while
+/// BL10051: the macOS-style launcher footer: account and quick utility apps on the left; Lock, Sleep and Power on the right.
+/// Each session action asks first on the system dialog. Not while
 /// searching (the compact search capsule). The grid, its footer and the shelf keep their geometry above it.
 pub const POWER_ROW_H: f32 = 52.0;
 pub const POWER_BTN_D: f32 = 32.0;
 pub const POWER_BTN_GAP: f32 = 10.0;
-pub const POWER_BUTTONS: [(&str, &str, crate::state::HubConfirmAction); 5] = [
+pub const POWER_BUTTONS: [(&str, &str, crate::state::HubConfirmAction); 3] = [
     ("lock", "Lock", crate::state::HubConfirmAction::Lock),
     ("moon", "Sleep", crate::state::HubConfirmAction::Suspend),
-    ("log-out", "Log Out", crate::state::HubConfirmAction::LogOut),
-    ("refresh-cw", "Restart", crate::state::HubConfirmAction::Restart),
-    ("power", "Shut Down", crate::state::HubConfirmAction::PowerOff),
+    ("power", "Power", crate::state::HubConfirmAction::PowerOff),
 ];
 
 /// The power row's rect (x, y, w, h) in a launcher `pw` wide whose grid part is `body_h` tall: BL9938: the whole 52 px to the
@@ -44,7 +42,7 @@ pub const POWER_AVATAR_D: f32 = 28.0;
 pub const POWER_NAME_GAP: f32 = 10.0;
 
 /// The round buttons' rects, in `POWER_BUTTONS` order, the last at the row's right end.
-pub fn power_buttons(pw: f32, body_h: f32) -> [(f32, f32, f32, f32); 5] {
+pub fn power_buttons(pw: f32, body_h: f32) -> [(f32, f32, f32, f32); 3] {
     let (x, y, w, h) = power_row_rect(pw, body_h);
     let n = POWER_BUTTONS.len() as f32;
     let x0 = x + w - n * POWER_BTN_D - (n - 1.0) * POWER_BTN_GAP;
@@ -91,9 +89,17 @@ pub const ICON_TOP: f32 = 9.0;
 pub const ICON_GAP: f32 = 8.0;
 /// Focus ring stroke width (the keyboard selection's accent outline).
 pub const RING_W: f32 = 2.0;
-/// BL9406 (astra50/launcher-settled-indicators): radius of the running-app dot
-/// centred below the icon. 2.0 px radius = 4 px diameter per spec (was 1.75).
+/// Radius of the running-app dot centred below the icon.
+/// BL9406 (astra50/launcher-settled-indicators): 2.0 px radius = 4 px diameter per spec (was 1.75).
+/// BL5286 (defect/01-desktop, review 2026-12-11-1732 "launcher dots have weak contrast"): the dot keeps its 4 px size and the
+/// spec's `accent` fill with a 1 px `text_primary` halo ([`DOT_HALO`]) instead of BL9406's white fill, which read as a
+/// speck on the tile's glass), and sits inside the tile in the label line's own slack under the icon.
 pub const DOT_R: f32 = 2.0;
+/// BL5286: the dot's `text_primary` halo ring, 1 px wide outside the 4 px accent dot (6 px across).
+pub const DOT_HALO: f32 = 1.0;
+/// BL5286: the running dot's centre below the tile's top edge: the first label line's bottom slack (18 − 4 px glyph box),
+/// centred on the icon's column. 60 px: the dot spans 57..63 px, the icon ends at 57.
+pub const DOT_Y: f32 = ICON_TOP + ICON_PX + 3.0;
 pub const LABEL_LINE_H: f32 = 18.0;
 /// BL2445: the count badge's height (shell-micro-visuals 4.2: an 18 px circle for one digit).
 pub const BADGE_D: f32 = crate::count_badge::H;
@@ -378,6 +384,11 @@ pub fn folder_slot_at(x: f32, y: f32, panel: (f32, f32, f32, f32), n: usize) -> 
 /// The title row of the panel (click to rename).
 pub fn folder_title_rect(panel: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
     (panel.0 + PANEL_PAD, panel.1 + 8.0, panel.2 - 2.0 * PANEL_PAD, 30.0)
+}
+
+/// BL10058: labelled keyboard/pointer target that returns from the folder panel to the grid.
+pub fn folder_back_rect(panel: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    (panel.0 + PANEL_PAD, panel.1 + 9.0, 68.0, 28.0)
 }
 
 pub fn in_rect(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
@@ -1339,10 +1350,17 @@ mod tests {
     fn icon_and_two_label_lines_fit_the_tile() {
         assert_eq!(ICON_PX, 48.0);
         assert!(ICON_TOP + ICON_PX + ICON_GAP + LABEL_LINE_H <= TILE_H, "icon + label overflow the tile");
+        // BL5286: the running dot sits in the label line's bottom slack: inside the tile, clear of the icon's artwork above
+        // (the 40 px art inside the 48 px square, BL9248) and of the label glyphs (a 4 px cap height sits 2..6 px down the
+        // 18 px line)
+        assert!(DOT_Y - DOT_R - DOT_HALO >= ICON_TOP + ICON_SAFE + 0.5, "the running dot clears the icon's artwork (the 40 px art of the 48 px square)");
+        assert!(DOT_Y + DOT_R + DOT_HALO <= ICON_TOP + ICON_PX + ICON_GAP + 2.0, "the running dot clears the label glyphs");
+        assert!(DOT_Y + DOT_R + DOT_HALO <= TILE_H, "the running dot is inside the tile");
         let (_, w, _) = columns(584.0);
         assert!(ICON_PX <= w);
         assert!(RING_W < TILE_H / 4.0);
         assert!(ICON_TOP + ICON_PX + ICON_GAP + LABEL_LINE_H <= TILE_H - 2.0 * DOT_R - 1.0, "the running dot clears the label");
+
     }
 
     fn cat_app(id: &str, cats: &[&str]) -> DiscoveredApp {

@@ -500,6 +500,9 @@ pub struct GpuCompositor {
     /// frame pixels drawn with a second (offset) pass, and passes of any kind, in all frames
     pub deco_add_px: u64,
     uploaded: std::collections::HashMap<u64, (usize, usize)>,
+    /// BL5321: whether the previous frame drew a snap destination overlay; a frame where it is no longer lit
+    /// is drawn in full so the overlay does not stay painted on the output
+    snap_overlay_prev: bool,
     /// the window overview's thumbnails: each window's snapshot, remade when its buffer or frame changed (SANKASI_GPU_OVERVIEW)
     ov_snaps: std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
     /// BL9807: overview thumbnails rebuilt on the CPU, and content refreshes drawn on the GPU instead (counters).
@@ -658,6 +661,7 @@ impl GpuCompositor {
             deco_pbox: Default::default(),
             deco_add_px: 0,
             uploaded: Default::default(),
+            snap_overlay_prev: false,
             ov_snaps: Default::default(),
             ov_rebuilds: 0,
             ov_gpu_refreshes: 0,
@@ -1740,6 +1744,19 @@ impl GpuCompositor {
         } else {
             damage::Plan::Full
         };
+        // BL5321 (loop #72 review 2026-12-17-0606: "No distinct destination preview is visible"): the snap
+        // destination overlay is no client surface, so the damage diff never sees it change; while a
+        // destination is lit, redraw the whole frame so the zone grows in and dissolves on screen (the CPU
+        // path paints the same overlay on every frame it composes). A frame where the overlay is no longer
+        // lit, right after one that drew it, is drawn in full too: the background then covers the last
+        // painted zone instead of leaving it on the output.
+        let snap_lit = crate::shell::snap_zone_lit(state);
+        let plan = if snap_lit || self.snap_overlay_prev {
+            damage::Plan::Full
+        } else {
+            plan
+        };
+        self.snap_overlay_prev = snap_lit;
         if plan == damage::Plan::Nothing {
             // this buffer already shows the scene: nothing is drawn, nothing is uploaded
             self.history.drawn(buf);
@@ -1994,6 +2011,24 @@ impl GpuCompositor {
                 }
             }
             self.timer.end(gl);
+            // BL5321: the solid destination bodies under the windows on the GPU path too, as the CPU frame
+            // draws them (draw_snap_preview_bodies): a premultiplied layer over the background, so the dragged
+            // window sits on its own destination; re-uploaded when the zone, its grow-in progress or the
+            // theme's accent changes.
+            if let Some((sig, px)) =
+                crate::shell::snap_zone_gpu_image(state, pw, ph, s, crate::shell::SnapZonePart::Body)
+            {
+                let lid = 24u64 << 56;
+                let key = (sig as usize, (pw * ph) as usize);
+                if self.uploaded.get(&lid) != Some(&key) || !self.scene.has_layer(lid, pw, ph) {
+                    self.scene.upload_layer(gl, lid, &px, pw, ph, None)?;
+                    self.uploaded.insert(lid, key);
+                }
+                keep.insert(lid);
+                self.timer.begin(gl, rastertime::Layer::Overlay);
+                self.scene.draw_layer(gl, lid, whole, Blend::Premul, size)?;
+                self.timer.end(gl);
+            }
             if ov_gpu {
                 // the desktop recedes under the switcher overlay glass of the desktop picture (BL2596), made as the CPU frame makes it
                 if let Some((sig, img, alpha)) = ov_scrim.clone() {
@@ -2353,7 +2388,8 @@ impl GpuCompositor {
                             // BL5151 (loop47): skip when the window has ANY non-card vibrancy
                             // region (popover, chrome, sidebar, body) — gutter BG re-draw
                             // must not overwrite their frost either.
-                            let has_non_card_vibrancy = state.vibrancy.get(&id)
+                            // BL10072: no wallpaper between solid cards either
+                            let has_non_card_vibrancy = !crate::shell::glass::window_glass() || state.vibrancy.get(&id)
                                 .is_some_and(|regions| regions.iter().any(|reg| reg.material != 4));
                             if let Some(regions) = state.vibrancy.get(&id).filter(|_| !has_non_card_vibrancy) {
                                 let win_rect = clip_to(r, pw, ph);
@@ -2538,7 +2574,8 @@ impl GpuCompositor {
                                 // BL5151 (loop47): skip when the window has ANY non-card vibrancy
                                 // region (popover, chrome, sidebar, body) — gutter BG re-draw
                                 // must not overwrite their frost either.
-                                let has_non_card_vibrancy = state.vibrancy.get(&id)
+                                // BL10072: no wallpaper between solid cards either
+                                let has_non_card_vibrancy = !crate::shell::glass::window_glass() || state.vibrancy.get(&id)
                                     .is_some_and(|regions| regions.iter().any(|reg| reg.material != 4));
                                 if let Some(regions) = state.vibrancy.get(&id).filter(|_| !has_non_card_vibrancy) {
                                     let win_rect = clip_to(r, pw, ph);
@@ -2781,6 +2818,23 @@ impl GpuCompositor {
                 // the rounded switcher is removed entirely. The single e4 switcher overlay
                 // provides sufficient visual separation without a separate dimming layer.
                 // The CPU scrim_workspace_at also returns early (switcher.rs).
+                self.timer.end(gl);
+            }
+            // BL5321: the destinations' frames and label badges above the windows on the GPU path too, as
+            // the CPU frame draws them (draw_snap_previews): the same premultiplied layer, above the windows
+            // and below the layer-shell surfaces.
+            if let Some((sig, px)) =
+                crate::shell::snap_zone_gpu_image(state, pw, ph, s, crate::shell::SnapZonePart::Frame)
+            {
+                let lid = 25u64 << 56;
+                let key = (sig as usize, (pw * ph) as usize);
+                if self.uploaded.get(&lid) != Some(&key) || !self.scene.has_layer(lid, pw, ph) {
+                    self.scene.upload_layer(gl, lid, &px, pw, ph, None)?;
+                    self.uploaded.insert(lid, key);
+                }
+                keep.insert(lid);
+                self.timer.begin(gl, rastertime::Layer::Overlay);
+                self.scene.draw_layer(gl, lid, whole, Blend::Premul, size)?;
                 self.timer.end(gl);
             }
             let mut above: Vec<_> = state
@@ -3876,6 +3930,8 @@ fn draw_vibrancy_regions(
     };
     // BL5565: if reduced_transparency is on and this window has NO card regions,
     // skip entirely (non-card materials respect the accessibility setting).
+    // BL10072: the regions are solid now, so Reduce transparency changes nothing about them
+    let reduced = reduced && crate::shell::glass::window_glass();
     if reduced && !regions.iter().any(|reg| reg.material == 4) {
         return Ok(());
     }
@@ -3936,9 +3992,18 @@ fn draw_vibrancy_regions(
         timer.begin(gl, rastertime::Layer::Blur);
         // BL3562: dispatch on material — 0 is sidebar, 1 is popover (blur-behind for overlays like Quick Look).
         let (blur_r, saturate, tint, alpha, highlight, lift, adapt) = look.vibrancy_material(reg.material);
+        // BL10072: no glass in windows: the region is its solid material at full strength (the shader's tint at alpha 1 is the
+        // colour itself), with no highlight; the blur below is kept only because the shader samples one, at the smallest radius
+        let (blur_r, tint, alpha, highlight) = if crate::shell::glass::window_glass() {
+            (blur_r, tint, alpha, highlight)
+        } else {
+            (1, crate::shell::glass::solid_region(reg.material, look.dark), 1.0, 0.0)
+        };
         // BL5565: under reduced_transparency, card regions use half the blur
         // radius so they stay frosted at lower GPU cost instead of going flat.
-        let effective_blur = if reduced && reg.material == 4 {
+        let effective_blur = if !crate::shell::glass::window_glass() {
+            1
+        } else if reduced && reg.material == 4 {
             (blur_r.max(1) / 2).max(1)
         } else {
             blur_r.max(1) * crate::shell::glass::gpu_blur_boost()

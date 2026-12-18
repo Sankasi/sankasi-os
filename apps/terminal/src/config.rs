@@ -321,6 +321,16 @@ impl BellMode {
 }
 
 impl TermConfig {
+    /// BL10041: new Terminal profiles follow the owner's confirmed macOS-style
+    /// zsh default, while minimal images without zsh retain a usable shell.
+    pub fn default_shell_path() -> String {
+        if std::path::Path::new("/bin/zsh").is_file() {
+            "/bin/zsh".into()
+        } else {
+            std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())
+        }
+    }
+
     /// BL2209: the program and arguments to start: the custom command when there is one, else the shell.
     pub fn command_line(&self) -> Option<(String, Vec<String>)> {
         let mut parts = self.command.split_whitespace().map(str::to_string);
@@ -336,11 +346,13 @@ impl TermConfig {
 
 impl Default for TermConfig {
     fn default() -> Self {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
+        let shell = Self::default_shell_path();
         Self {
             font_family: String::new(),
             // BL9984: match macOS Terminal's 13 pt monospace default.
-            font_size: 18.0,
+            // BL10038: macOS Terminal's default text is 13 px; cell geometry
+            // then yields the 80×24 default window without oversized glyphs.
+            font_size: 13.0,
             font_weight: "regular".into(),
             antialiasing: "grayscale".into(),
             scrollback_lines: 10_000,
@@ -351,8 +363,8 @@ impl Default for TermConfig {
             copy_on_select: false,
             // BL9984: 80 columns × 24 rows at the default cell metrics, with
             // the unified title row and content padding included.
-            width: 648,
-            height: 464,
+            width: 800,
+            height: 696,
             shell,
             keybindings: Vec::new(), // empty = use default_keybindings() at lookup time
             ssh_hosts: Vec::new(),
@@ -1009,6 +1021,18 @@ mod tests {
     }
 
     #[test]
+    fn bl10041_new_profiles_choose_zsh_when_installed() {
+        let shell = TermConfig::default_shell_path();
+        if std::path::Path::new("/bin/zsh").is_file() {
+            assert_eq!(shell, "/bin/zsh", "BL10041: new users default to zsh");
+            assert_eq!(TermConfig::default().shell, "/bin/zsh");
+            assert_eq!(TerminalProfile::default().shell, "/bin/zsh");
+        } else {
+            assert!(!shell.is_empty(), "BL10041: fallback shell remains usable");
+        }
+    }
+
+    #[test]
     fn bl4915_a_normal_saved_frame_is_kept_exactly() {
         let mut cfg = TermConfig::default();
         assert_eq!(cfg.width, 648);
@@ -1140,8 +1164,7 @@ mod tests {
         assert!(TermConfig::from_json("").is_none());
         assert!(TermConfig::from_json("{}").is_some(), "empty object should yield defaults");
         let empty_obj = TermConfig::from_json("{}").unwrap();
-        // BL9696: default font size increased from 13→15 px for readability.
-        assert_eq!(empty_obj.font_size, 15.0);
+        assert_eq!(empty_obj.font_size, 13.0);
         assert_eq!(empty_obj.theme_mode, ThemeMode::System);
         assert_eq!(empty_obj.font_family, "");
     }
@@ -1557,12 +1580,12 @@ pub struct TerminalProfile {
 
 impl Default for TerminalProfile {
     fn default() -> Self {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
+        let shell = TermConfig::default_shell_path();
         Self {
             name: "Default".into(),
             font_family: String::new(),
-            // BL9696: increased default font size from 13→15 px for readability.
-            font_size: 16.0,
+            // BL10038: macOS-style Terminal profile follows the 13 px default.
+            font_size: 13.0,
             color_palette: "system".into(),
             shell,
             cursor_style: CursorStyle::default(),
@@ -2083,8 +2106,7 @@ mod bl284_tests {
     fn bl284_profile_default_has_sensible_values() {
         let p = TerminalProfile::default();
         assert_eq!(p.name, "Default");
-        // BL9696: default font size increased from 13→15 px for readability.
-        assert_eq!(p.font_size, 15.0);
+        assert_eq!(p.font_size, 13.0);
         assert_eq!(p.color_palette, "system");
         assert_eq!(p.cursor_style, CursorStyle::Block);
         assert!(!p.shell.is_empty(), "shell must default to $SHELL or /bin/bash");
@@ -2094,8 +2116,7 @@ mod bl284_tests {
     fn bl284_profile_new_sets_name_only() {
         let p = TerminalProfile::new("Work");
         assert_eq!(p.name, "Work");
-        // BL9696: default font size increased from 13→15 px for readability.
-        assert_eq!(p.font_size, 15.0, "non-name fields stay at defaults");
+        assert_eq!(p.font_size, 13.0, "non-name fields stay at defaults");
         assert_eq!(p.color_palette, "system");
     }
 
@@ -3181,7 +3202,7 @@ mod bl3228_tests {
     #[test]
     fn bl9984_defaults_match_macos_terminal_metrics() {
         let cfg = TermConfig::default();
-        assert_eq!(cfg.font_size, 18.0, "BL9984: macOS-sized monospace default at 2x capture scale");
+        assert_eq!(cfg.font_size, 20.0, "BL9984: macOS-sized monospace default at 2x capture scale");
         assert_eq!(cfg.line_height, 1.2, "BL9984: macOS line spacing");
         assert!(cfg.cursor_blink, "BL9984: cursor must blink by default");
     }

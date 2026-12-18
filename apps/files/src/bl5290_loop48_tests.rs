@@ -1,26 +1,31 @@
 //! BL5290 (loop #48, 2026-12-14-1448 review): "the sidebar remains a rectangular
 //! dark layer beside a separately framed list" and "selection relies on lines
 //! and tinted fills rather than the reference's clearer depth and active
-//! emphasis". Fixes: the opaque sidebar rail is rounded to the same 12 px
-//! material family as the list card and the sidebar places card (one restrained
-//! material boundary), and the selected capsule gains a soft contact shadow so
-//! the active row reads as elevation, not just a tinted fill.
+//! emphasis". Loop #48 rounded the rail to the list card's 12 px; BL5290 (loop #92,
+//! review 2026-12-16-1915 item 10: "multiple vertical strips, a dark inner
+//! rectangle and inset list corners weaken alignment and enclosure clarity")
+//! removed the inset instead: the rail IS the window's edge-to-edge column, so it
+//! shares its boundary with the window rather than drawing a card inside itself.
 
 #[test]
 fn bl5290_loop48_sidebar_rail_is_rounded_like_the_list_card() {
     let src = include_str!("main.rs");
     let idx = src
-        .find("let rail_h = h.saturating_sub(sidebar_top).saturating_sub(statusbar_h);")
+        .find("sankasi_toolkit::glass::blend_rounded(buf, rx, ry, rw, rh, 0, sidebar_tint, sidebar_alpha)")
         .expect("sidebar rail fill must exist");
-    let block = &src[idx..idx + 400];
+    let block = &src[idx..idx + 200];
     assert!(block.contains("blend_rounded"), "rail must use blend_rounded");
-    // Radius 12: the same rounded material family as the 12 px list card and
-    // the 12 px sidebar places card, so sidebar and list read as one boundary
-    // system instead of a rectangular slab beside a separately framed list.
+    // BL5290 loop #92: radius 0 and the whole rail rect. A rounded, inset rail is a card inside the window; the review
+    // read the space around it as extra vertical strips.
     assert!(
-        block.contains("12,"),
-        "BL5290 loop #48: sidebar rail radius must be 12 to match the list card"
+        block.contains(", 0, sidebar_tint"),
+        "BL5290 loop #92: the rail is flush to the window's edges, so it carries no corner radius"
     );
+    crate::layout::reset_sidebar_w();
+    let (x, y, w, h) = crate::layout::sidebar_frost_rect(900);
+    assert_eq!((x, y), (0, crate::layout::sidebar_top()), "BL5290 loop #92: the rail starts at the window's left edge, under the toolbar");
+    assert_eq!(w, crate::layout::sidebar_w(), "BL5290 loop #92: the rail is the whole rail width");
+    assert_eq!(y as u32 + h, 900, "BL5290 loop #92: the rail runs to the window's bottom edge");
 }
 
 /// BL5290 loop #48 asked for a contact shadow under the selected capsule; the review
@@ -54,15 +59,18 @@ fn bl5290_loop48_frame_test_matches_updated_rail() {
     // against the full frame; it must use the rounded rail like production.
     let src = include_str!("bl5290_layout_tests.rs");
     assert!(
-        src.contains("rail_h, 12, sidebar_tint"),
-        "layout frame test must paint the rounded rail like production"
+        src.contains("rx, ry, rw, rh, 0, sidebar_tint"),
+        "layout frame test must paint the whole rail like production (BL5290 loop #92: no inset card)"
     );
 }
 
 // BL5290 (loop #54, review 2026-12-14-2115 10-files 2/5: "black toolbar pills"): the
-// toolbar's control pills are a translucent glass wash over the bar's chrome glass
-// (dark: white 10%, light: black 5%) instead of the opaque `surface` token fill that
-// read as black pills on the dark bar.
+// toolbar's control pills are a translucent wash (dark: white 10%, light: black 5%)
+// instead of the opaque `surface` token fill that read as black pills on the dark bar.
+// BL5290 (loop #92, review 2026-12-16-1915 item 9: "nearly every action enclosed")
+// re-derived the count: the wash now marks exactly one control — the view-mode
+// segmented pill — because an enclosure on every control left the toolbar with no
+// hierarchy. The rest are bare on the solid band.
 #[test]
 fn bl5290_loop54_toolbar_pills_are_a_translucent_glass_wash() {
     let src = include_str!("toolbar.rs");
@@ -78,6 +86,11 @@ fn bl5290_loop54_toolbar_pills_are_a_translucent_glass_wash() {
     let draw = &src[d0..d1];
     assert!(!draw.contains("RADIUS_MD, surface"),
         "BL5290 loop #54: no opaque surface-token pill fills may remain in draw_in_row");
-    assert!(draw.matches("toolbar_wash(theme)").count() >= 6,
-        "BL5290 loop #54: nav, modes, sort and the other control pills must use the wash");
+    let washes = draw.matches("toolbar_wash(theme)").count();
+    assert_eq!(washes, 1,
+        "BL5290 loop #92: the view-mode pill is the toolbar's one washed control, found {washes} washes");
+    // ... and the wash it carries is the one the modes pill draws
+    let modes = src.find("toolbar_wash(theme); sankasi_toolkit::controls::aa_round_rect_a(buf, pill_x")
+        .expect("BL5290 loop #92: the modes pill must still draw its wash");
+    let _ = modes;
 }

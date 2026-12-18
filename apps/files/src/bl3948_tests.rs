@@ -31,7 +31,10 @@ fn footer_right_pixels(model: &FileModel) -> u32 {
     let footer_x_start = w - 200;
     // BL4236: statusbar fills with window bg (draw_frame uses window_focus::root(window)),
     // not sidebar colour. Match what draw_frame actually paints.
-    let bg = theme.token("window").unwrap_or(theme.panel);
+    // BL10000 (files/body-not-solid-light-unreadable, P0): the footer band is the owner's solid body now
+    // (draw_frame fills layout::body_rects with it in every path), so that — not the theme's window token — is the
+    // background a storage meter would have to stand out against.
+    let bg = crate::view::body_fill(&theme);
     let bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
     let mut non_bg = 0u32;
     for y in footer_y_start..h {

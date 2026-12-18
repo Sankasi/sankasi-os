@@ -404,7 +404,8 @@ def live_gui_install(a):
         gmode = getattr(a, "mode", "erase")
         if gmode in ("alongside", "manual"):
             # a disk that is not blank, made before the GUI looks at the disks
-            vm.send("bash /mnt/host/live-prep-%s.sh 2>&1 | tail -3\n" % gmode)
+            # the window asks for 22 GB for Sankasi at least, so the other system has to be large enough to give them
+            vm.send("OLD_GB=44 bash /mnt/host/live-prep-%s.sh 2>&1 | tail -3\n" % gmode)
             if not vm.expect(r"PREP_FINISHED_42", 180):
                 result["reason"] = "could not prepare the disk for the " + gmode + " test"
                 return result
@@ -425,127 +426,106 @@ def live_gui_install(a):
         result["window_origin"] = origin[:]
         shot("s01-welcome")
 
-        # 1. language: click the Deutsch chip, then Enter
+        # BL10045: the pages in their order. Each is left by Enter or by its accent button; only the review's Install changes the disk.
+        # 1. language: click English (United Kingdom), then Enter (its keyboard types the test passwords as the serial console does)
         h = wait_step("Welcome")
-        if not h or not click_on(h, "Language(2)"):
+        if not h or not click_on(h, "Language(1)"):
             return result
         time.sleep(1)
         shot("s02-language-chosen")
         vm.key("ret")
-        # 2. the disk: click the first disk, then the Next button
+        # 2. keyboard and time zone come from the language; search for another city and come back
+        h = wait_step("KeyboardLayout")
+        if not h:
+            return result
+        vm.key("tab")
+        vm.type_text("berlin")
+        time.sleep(0.8)
+        shot("s03-region")
+        vm.key("ret")
+        # 3. the network page is only there without a connection; this test installs from the ISO's offline payload
+        end = time.time() + 25
+        while time.time() < end:
+            h = hits()
+            if h and h.get("step") in ("Network", "DiskSelect"):
+                break
+            time.sleep(1)
+        if h and h.get("step") == "Network":
+            shot("s04-network")
+            if not click_on(h, "NetworkOffline"):
+                return result
+        # 4. the disk, and how it is used
         h = wait_step("DiskSelect")
         if not h or not click_on(h, "Disk(0)"):
             return result
         time.sleep(1)
-        shot("s03-disk")
         h = hits()
-        if not click_on(h, "Next"):
+        if not h or not click_on(h, {"manual": "Mode(1)", "alongside": "Mode(2)"}.get(gmode, "Mode(0)")):
             return result
-        # 3. installation type: erase (click), alongside (Enter on the default, the disk has another system) or manual (click)
-        h = wait_step("PartitionMode")
-        if not h or not click_on(h, "Mode(1)" if gmode == "manual" else "Mode(0)"):
-            return result
-        shot("s04-type")
-        vm.key("ret")
-        if gmode == "alongside":
-            h = wait_step("InstallAlongside")
-            if not h or not click_on(h, "Os(0)"):
-                return result
-            time.sleep(1)
-            shot("s04b-alongside")
-            vm.key("ret")
+        time.sleep(1)
+        shot("s05-disk")
         if gmode == "manual":
-            h = wait_step("ManualPartition")
-            if not h:
+            if not wait_step("ManualPartition"):
                 return result
-            shot("s04b-manual-before")
-            # partition 1: / -> /boot/efi (two clicks), partition 2: / (one), partition 3: swap (four)
-            for name, times in (("PartMount(0)", 2), ("PartMount(1)", 1), ("PartMount(2)", 4)):
-                for _ in range(times):
-                    if not click_on(h, name):
+            shot("s05b-manual-before")
+            # the three partitions there are: startup, the system, swap (partplan.rs Use::ALL: 1 root, 2 EFI, 4 swap)
+            for slot, use in ((0, 2), (1, 1), (2, 4)):
+                for name in (f"PartSlot({slot})", "PartEdit", "PartPopup(0)", f"PartUse({use})", "SheetOk"):
+                    time.sleep(0.8)
+                    h = hits()
+                    if not h or not click_on(h, name):
                         return result
-                    time.sleep(0.5)
             time.sleep(1)
-            shot("s04c-manual-set")
-            vm.key("ret")
-        # 4. erase: click the field, type ERASE, tick encryption by mouse when asked
-        if gmode != "manual":  # a layout made by hand has no erase confirmation (nothing is wiped)
-            h = wait_step("ConfirmErase")
-            if not h or not click_on(h, "Focus(0)"):
-                return result
-            vm.type_text("ERASE")
-            time.sleep(0.8)
-            if a.encrypt:
-                h = hits()
-                if not click_on(h, "ToggleEncrypt"):
-                    return result
-                time.sleep(0.8)
-            shot("s05-erase-typed")
-            vm.key("ret")
-            if a.encrypt:
-                h = wait_step("LuksPassphrase")
-                if not h or not click_on(h, "Focus(0)"):
-                    return result
-                # A rejected short passphrase must leave the real wizard on this screen.
-                vm.type_text("short")
-                vm.key("tab")
-                vm.type_text("short")
-                vm.key("ret")
-                time.sleep(1)
-                h = hits()
-                if not h or h.get("step") != "LuksPassphrase":
-                    result["reason"] = "the passphrase screen accepted a short passphrase"
-                    return result
-                shot("s05a-short-rejected")
-                for field in (0, 1):
-                    if not click_on(h, f"Focus({field})"):
-                        return result
-                    for _ in range(5):
-                        vm.key("backspace")
-                        time.sleep(0.12)
-                    vm.type_text(a.luks)
-                shot("s05b-passphrase")
-                vm.key("ret")
-        # 5. account: type by keyboard, Tab between the fields
+            shot("s05c-manual-set")
+        vm.key("ret")
+        # 5. account: type by keyboard, Tab between the fields (the account name follows the full name)
         h = wait_step("UserSetup")
         if not h or not click_on(h, "Focus(0)"):
             return result
         vm.type_text("Ann Lee")
         vm.key("tab")
         vm.key("tab")
-        vm.type_text("ann-pc")
+        vm.type_text(a.password)
         vm.key("tab")
         vm.type_text(a.password)
         time.sleep(0.8)
         shot("s06-account")
         vm.key("ret")
-        # 6. keyboard layout and time zone: type to filter, Enter
-        h = wait_step("KeyboardLayout")
-        if not h:
+        # 6. the look: the window follows at once
+        h = wait_step("Look")
+        if not h or not click_on(h, "Look(1)"):
             return result
-        vm.type_text("german")
-        time.sleep(0.8)
-        shot("s07-keyboard")
+        time.sleep(1)
+        shot("s07-look")
         vm.key("ret")
-        h = wait_step("Timezone")
-        if not h:
-            return result
-        vm.type_text("berlin")
-        time.sleep(0.8)
-        shot("s08-timezone")
-        vm.key("ret")
-        # The network page is optional; this test installs from the ISO's offline payload.
-        h = wait_step("Network")
-        if not h or not click_on(h, "Next"):
-            return result
-        shot("s08b-network")
-        # 7. summary, then the install
+        # 7. the review, with encryption, then the install
         h = wait_step("Summary")
         if not h:
             return result
-        shot("s09-summary")
+        shot("s08-review")
+        if a.encrypt and gmode == "erase":
+            if not click_on(h, "ToggleEncrypt"):
+                return result
+            if not wait_step("LuksPassphrase"):
+                return result
+            # two that differ must leave the sheet open
+            vm.type_text(a.luks)
+            vm.key("tab")
+            vm.type_text(a.luks[:-1])
+            vm.key("ret")
+            time.sleep(1)
+            h = hits()
+            if not h or h.get("step") != "LuksPassphrase":
+                result["reason"] = "the passphrase sheet accepted two passphrases that differ"
+                return result
+            shot("s08a-different-rejected")
+            vm.type_text(a.luks[-1])
+            shot("s08b-passphrase")
+            vm.key("ret")
+            if not wait_step("Summary"):
+                return result
         h = hits()
-        if not click_on(h, "Next"):
+        if not h or not click_on(h, "Next"):
             return result
         t0 = time.time()
         h = wait_step("Progress", 30)
@@ -590,7 +570,7 @@ def live_gui_install(a):
                 result["reason"] = f"the layout made by hand is not what was chosen: {chk}"
                 return result
         h = hits()
-        if not h or not click_on(h, "Next"):  # Restart
+        if not h or not click_on(h, "Reboot"):
             return result
         time.sleep(5)
         shot("s12-restarting")
@@ -601,9 +581,25 @@ def live_gui_install(a):
         vm.kill()
 
 
+def login_look(get, w, h):
+    """BL10025: the login window's layout, as a pixel reader `get(x, y) -> (r, g, b)` sees it: there is no blue button any more. White ink in the
+    middle of the top (the large clock) with none beside it, and white ink in the middle of the bottom edge (Sleep, Restart, Shut Down) with none
+    at its left. Returns (found, the four shares of white)."""
+    def white(x0, y0, x1, y1):
+        n = t = 0
+        for y in range(int(y0 * h), int(y1 * h), max(1, h // 540)):
+            for x in range(int(x0 * w), int(x1 * w), max(1, w // 960)):
+                t += 1
+                n += min(get(x, y)[:3]) >= 240
+        return n / max(t, 1)
+    clock, beside = white(0.34, 0.08, 0.66, 0.24), white(0.10, 0.08, 0.28, 0.24)
+    row, left = white(0.36, 0.90, 0.64, 0.995), white(0.14, 0.90, 0.28, 0.995)
+    return (0.02 < clock < 0.5 and beside < 0.002 and 0.0015 < row < 0.2 and left < 0.002), (clock, beside, row, left)
+
+
 def greeter_visible(png):
-    """The screen shows the Sankasi greeter: a lit, non-uniform picture (the wallpaper is far from black) with the login card's
-    accent-blue "Log In" button (the platform accent #3569BD) in the middle band. (No OCR is installed; this is the check that the
+    """The screen shows the Sankasi greeter: a lit, non-uniform picture (the wallpaper is far from black) with the login window's
+    clock and bottom row (BL10025), or the accent-blue "Log In" button (#3569BD) builds before it have in the middle band. (No OCR is installed; this is the check that the
     graphical session, not a text console or a black screen, is on the display.)"""
     try:
         from PIL import Image
@@ -616,7 +612,9 @@ def greeter_visible(png):
     lit = sum(1 for p in px if max(p) > 40) / len(px)
     mid = im.crop((w // 4, h // 4, 3 * w // 4, 3 * h // 4)).resize((w // 16, h // 16))
     blue = sum(1 for (r, g, b) in mid.getdata() if abs(r - 0x35) < 28 and abs(g - 0x69) < 28 and abs(b - 0xBD) < 40)
-    return (lit > 0.5 and blue > 20), f"lit={lit:.2f} accent_pixels={blue}"
+    at = im.load()
+    look, shares = login_look(lambda x, y: at[x, y], w, h)
+    return (lit > 0.5 and (look or blue > 20)), f"lit={lit:.2f} accent_pixels={blue} login_look={look} {shares}"
 
 
 def session_visible(png, greeter_png=None):
@@ -632,7 +630,8 @@ def session_visible(png, greeter_png=None):
     # mistakes Welcome's lower-right Next button for the login button after a successful login.
     card = im.crop((w // 3, h // 2, 2 * w // 3, 3 * h // 4))
     btn = sum(1 for (r, g, b) in card.getdata() if abs(r - 0x35) < 12 and abs(g - 0x69) < 12 and abs(b - 0xBD) < 12)
-    ok_g = btn > 3000
+    at = im.load()
+    ok_g = btn > 3000 or login_look(lambda x, y: at[x, y], w, h)[0]
     # the session's top bar: a strip across the top (28 px at 1080p) with white icons and the clock on it; a window may cover the
     # wallpaper (the first-boot Welcome or another app), so the bar is the evidence, not the wallpaper
     strip = im.crop((0, 2, w, max(h // 40, 8))).convert("L")

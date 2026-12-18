@@ -86,6 +86,15 @@ pub enum Act {
     Timezone(String),
     /// Date & Time: show the previous (-1) or next (+1) page of time zones
     TimezonePage(i32),
+    /// BL9907 (owner/settings-mac-general-date-time): the macOS Date & Time pane — the capture's cards (the automatic
+    /// date and time with its Source and Set…, the date and time value, the 24-hour switch, the automatic time zone with
+    /// the Time zone and Time zone city rows) and the help button.
+    /// The "Date and time" row: the clock now, typed by hand through the date and time edits while NTP is off.
+    DateTimeValue,
+    /// The pane's help button: the page's help topic in the Help app.
+    DateTimeHelp,
+    /// The zone picker's Earlier / Later buttons (the offset of the zone list).
+    DateTimeTzPage(i32),
     // Privacy & Security
     IdleLockCycle,
     /// BL1846: the Trash retention rule: Never, 7, 30, 90 days.
@@ -138,6 +147,10 @@ pub enum Act {
     MenuBarSuggestions,
     MenuBarAddControls,
     MenuBarClockOptions,
+    /// BL9890: a "Menu Bar Controls" checkbox row; carries the control's word.
+    MenuBarButton(usize),
+    /// BL9890: the popup of a control's right-hand button (Show When Active, Battery Options…); carries the word.
+    MenuBarButtonOption(String),
     /// BL3299: the nth queued crash report: try again now, pause or resume, delete; and take the last delete back.
     DiagRetry(usize),
     DiagPause(usize),
@@ -273,6 +286,10 @@ pub enum Act {
     /// BL3380: live preview field for keyboard repeat rate/delay.
     RepeatPreview { delay_ms: u32, rate: u32 },
     Vrr,
+    /// BL9889: the Displays footer's "Advanced…" — show or hide the monitor's secondary controls.
+    DisplayAdvanced,
+    /// BL9889: the Displays footer's "Night Shift…" — our Night Light card (the row names it "Night Shift…").
+    DisplayNightShift,
     // Display (per monitor, by connector name)
     Identify,
     MakePrimary(String),
@@ -442,6 +459,8 @@ pub enum Act {
     CopyReport,
     /// BL2118: show or hide the About build identifier in full.
     BuildIdentifier,
+    /// BL10031: open the Controls Gallery window (the link beside Technical details, shown while they are open).
+    ControlsGallery,
     /// BL1858: save the system report to Documents and show it in Files
     SaveReport,
     /// About: start editing the device name (from Users: switches to About first)
@@ -627,6 +646,10 @@ pub enum Act {
     SpotlightPrivacy,
     /// The Files row's information button: expand or collapse the note on where files come from.
     SpotlightFilesInfo,
+    /// BL9599 (astra57/keyboard-contextual-help-density): a Keyboard section's 28 px Help target — the section's
+    /// prose in a pop-over — and the pop-over's Close button.
+    KeyboardHelp(&'static str),
+    KeyboardHelpClose,
 }
 
 #[derive(Clone, Debug)]
@@ -935,6 +958,12 @@ pub fn take_nav() -> Option<usize> {
 
 pub fn perform(act: &Act) -> Result<String, String> {
     record(act);
+    // BL9599: any action other than a section's own Help target closes the help pop-over; the Keyboard pane's page
+    // draw reads the noted action to decide whether its open pop-over stays when the target is pressed again.
+    if !matches!(act, Act::KeyboardHelp(_)) {
+        super::keyboard::note_action(act.clone(), false);
+        super::keyboard::close_help();
+    }
     // BL4389: a click on the shortcuts search field focuses it; anything else the pointer does leaves it
     SHORTCUT_SEARCH_FOCUS.with(|f| f.set(matches!(act, Act::SearchShortcuts(_))));
     #[cfg(test)]
@@ -1117,30 +1146,33 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let on = !crate::system_info::ntp_enabled();
             let r = crate::system_info::set_ntp(on);
             if let Err(e) = &r {
-                super::datetime::set_note(super::datetime::explain(e), false);
+                super::datetime_mac::set_note(super::datetime_mac::explain(e), false);
             }
             r.map(|_| format!("ntp {on}"))
         }
+        // BL9907: the Time zone row opens the picker's search field
         Act::TzSearch => {
-            super::datetime::begin_search();
+            super::datetime_mac::begin(super::datetime_mac::Edit::Zone);
             Ok("time zone search".into())
         }
         Act::AutoTimezone => {
             let on = crate::system_info::automatic_timezone() != crate::system_info::AutoTimezone::On;
             let r = crate::system_info::set_automatic_timezone(on);
             if let Err(e) = &r {
-                super::datetime::set_note(super::datetime::explain(e), false);
+                super::datetime_mac::set_note(super::datetime_mac::explain(e), false);
             }
             r.map(|_| format!("automatic time zone {on}"))
         }
+        // BL1837's manual Date and Time fields: the capture types them through the Date and time row
         Act::DateEdit => {
-            super::datetime::begin_field(super::datetime::Field::Date);
+            super::datetime_mac::begin(super::datetime_mac::Edit::Date);
             Ok("edit date".into())
         }
         Act::TimeEdit => {
-            super::datetime::begin_field(super::datetime::Field::Time);
+            super::datetime_mac::begin(super::datetime_mac::Edit::Time);
             Ok("edit time".into())
         }
+        // BL2629's clock format radios: the capture's 24-hour switch is the same desktop.json choice
         Act::ClockFormatPick(i) => {
             let f = crate::pane_values::ClockFormat::ALL[(*i as usize).min(3)];
             match crate::system_info::set_clock_format(f) {
@@ -1171,8 +1203,28 @@ pub fn perform(act: &Act) -> Result<String, String> {
             Ok(format!("battery percentage in the bar {}", if cfg.show_battery_percentage { "on" } else { "off" }))
         }
         Act::NtpServerEdit => {
-            super::datetime::begin_server();
+            // BL9907: the Source row's Set… button types the server in the pane
+            super::datetime_mac::begin(super::datetime_mac::Edit::Server);
             Ok("edit NTP server".into())
+        }
+        // BL9907: the Date and time row is typed by hand while the time service is off
+        Act::DateTimeValue => {
+            if crate::system_info::ntp_enabled() {
+                super::datetime_mac::set_note("Turn off Set time and date automatically to set the date and time by hand.".into(), false);
+                Ok("the date and time are kept automatically".into())
+            } else {
+                super::datetime_mac::begin(super::datetime_mac::Edit::Date);
+                Ok("edit date and time".into())
+            }
+        }
+        Act::DateTimeHelp => {
+            let (url, _fallback) = crate::panels::settings_links::resolve_help_url("date-time", &[]);
+            crate::external_open::xdg_open(&url).map_err(|e| format!("could not open help: {e}"))?;
+            Ok(format!("opened {url}"))
+        }
+        Act::DateTimeTzPage(d) => {
+            super::datetime_mac::move_tz_page(*d);
+            Ok(format!("time zone page {d:+}"))
         }
         Act::Hour24 => {
             let on = !crate::system_info::use_24h();
@@ -1182,7 +1234,8 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::TZ_PAGE.with(|p| p.set(p.get() + d));
             Ok(format!("time zone page {d:+}"))
         }
-        Act::Timezone(tz) => super::datetime::apply_timezone(tz),
+        // BL9907: the picker's rows and the search's best match go through the macOS pane
+        Act::Timezone(tz) => super::datetime_mac::apply_timezone(tz),
         Act::IdleLockCycle => {
             let next = next_idle_step(&IDLE_LOCK_STEPS, 2);
             dc::set_idle_lock_timeout(next).map(|_| format!("idle lock {}", idle_lock_label(next)))
@@ -1502,6 +1555,12 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let on = !dc::load().vrr_enabled;
             dc::set_vrr_enabled(on).map(|_| format!("vrr {on}"))
         }
+        // BL9889: the footer's "Advanced…" shows or hides the monitor's secondary controls; it is the pane's own
+        // view state, so nothing is written to desktop.json.
+        Act::DisplayAdvanced => Ok(if super::toggle_display_advanced() { "advanced shown" } else { "advanced hidden" }.into()),
+        // BL9889: the scroll itself belongs to the pane's view state (SettingsState::handle_click); here only the click
+        // is answered, so the footer button never falls through as an unknown action.
+        Act::DisplayNightShift => Ok("night shift".into()),
         Act::AccessToggle(which) => {
             let path = crate::accessibility::AccessibilityState::default_config_path();
             let mut st = crate::accessibility::AccessibilityState::load(&path);
@@ -1721,6 +1780,22 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::keyboard::close_popup();
             Ok("popup closed".into())
         }
+        Act::KeyboardHelp(id) => {
+            // BL9599: opening a section's Help target replaces whatever pop-over was open; any other action
+            // (Escape included) closed it above, and pressing the same target again is the toggle.
+            let anchor = all()
+                .into_iter()
+                .find(|h| matches!(h.act, Act::KeyboardHelp(i) if i == *id))
+                .map(|h| (h.x, h.y, h.w.max(0) as u32, h.h.max(0) as u32))
+                .unwrap_or((0, 0, 0, 0));
+            super::keyboard::note_action(act.clone(), true);
+            super::keyboard::toggle_help(id, anchor);
+            Ok(format!("{} help opened", id))
+        }
+        Act::KeyboardHelpClose => {
+            super::keyboard::close_help();
+            Ok("keyboard help closed".into())
+        }
         Act::KeyboardSheet(sheet) => {
             super::keyboard::set_sheet(*sheet);
             Ok(match sheet {
@@ -1892,6 +1967,12 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::ReportIdentifiers => {
             let on = crate::system_report::toggle_identifiers();
             Ok(format!("report identifiers {}", if on { "included" } else { "left out" }))
+        }
+        Act::ControlsGallery => {
+            if !cfg!(test) {
+                crate::controls_gallery::open().map_err(|e| format!("the Controls Gallery did not open: {e}"))?;
+            }
+            Ok("controls gallery opened".into())
         }
         Act::BuildIdentifier => { super::toggle_build_identifier(); Ok("build identifier toggled".into()) }
         // BL9638: toggle report content preview disclosure above System Report actions.
@@ -2158,29 +2239,55 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let next = crate::power::next_lid_word(&dc::load().lid_close_action_ac);
             { let cfg = dc::load(); crate::power::apply_idle_lid_policy(cfg.suspend_timeout_secs, &cfg.lid_close_action, next).map(|_| format!("lid-ac {next}")) }
         }
-        // BL9890: the Menu bar cards. The three popups open anchored on their row; the two switches and the
-        // "Clock Options…" choice write their key of desktop.json.
+        // BL9890: the Menu bar cards. The popups open anchored on their row; the switches write their key of
+        // desktop.json; a control checkbox writes the control in or out of the menu bar (Act::MenuBarButton).
+        Act::MenuBarButton(i) => {
+            let rows = crate::panels::menu_bar::control_rows();
+            match rows.get(*i).map(|r| r.word) {
+                Some(word) => {
+                    let json = dc::desktop_json();
+                    let on = !crate::panels::menu_bar::controls_in(&json).iter().any(|c| c == word);
+                    crate::panels::menu_bar::set_control_shown(word, on)
+                        .map(|_| format!("menu bar control {word} {on}"))
+                }
+                None => Ok(String::new()),
+            }
+        }
+        // a control row's right-hand button: only the rows with options open a popup (Clock Options…, Show When Active)
+        Act::MenuBarButtonOption(word) => {
+            let target = all().into_iter().find_map(|h| match &h.act {
+                Act::MenuBarButtonOption(w) if w == word => Some((h.x, h.y, h.w, h.h)),
+                _ => None,
+            });
+            match (target, crate::panels::menu_bar::CONTROL_ROWS.iter().find(|r| r.word == word.as_str())) {
+                (Some(t), Some(row)) if row.has_options() => {
+                    crate::panels::menu_bar::open_option(word, t);
+                    Ok(String::new())
+                }
+                _ => Err(format!("no {word} button in the menu bar")),
+            }
+        }
         Act::MenuBarAutoHide => {
             if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarAutoHide)) {
-                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::AutoHide, (h.x, h.y, h.w, h.h));
+                crate::panels::menu_bar::open(&crate::panels::menu_bar::Which::AutoHide, (h.x, h.y, h.w, h.h));
             }
             Ok(String::new())
         }
         Act::MenuBarRecent => {
             if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarRecent)) {
-                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::Recent, (h.x, h.y, h.w, h.h));
+                crate::panels::menu_bar::open(&crate::panels::menu_bar::Which::Recent, (h.x, h.y, h.w, h.h));
             }
             Ok(String::new())
         }
         Act::MenuBarAddControls => {
             if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarAddControls)) {
-                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::AddControls, (h.x, h.y, h.w, h.h));
+                crate::panels::menu_bar::open(&crate::panels::menu_bar::Which::AddControls, (h.x, h.y, h.w, h.h));
             }
             Ok(String::new())
         }
         Act::MenuBarClockOptions => {
             if let Some(h) = all().into_iter().find(|h| matches!(h.act, Act::MenuBarClockOptions)) {
-                crate::panels::menu_bar::open(crate::panels::menu_bar::Which::Clock, (h.x, h.y, h.w, h.h));
+                crate::panels::menu_bar::open_option("clock", (h.x, h.y, h.w, h.h));
             }
             Ok(String::new())
         }

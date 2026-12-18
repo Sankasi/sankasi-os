@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # tools/vm/check-installer-gui.sh: the installer WIZARD by hand, on the build host (never the test machine): the live ISO boots under UEFI at 1920x1080, the
 # installer GUI starts in a real compositor session, and a script presses real keys and clicks real pointer events (QMP
-# input-send-event: the path a person's keyboard and mouse take) from the Welcome screen to Restart: language by click, disk by click,
-# ERASE typed, account typed with Tab between fields, keyboard layout and time zone typed, Summary, the install runs from the GUI
+# input-send-event: the path a person's keyboard and mouse take) from the Welcome screen to Restart: language by click, time zone typed, disk and
+# the way it is used by click, account typed with Tab between fields, the look by click, the review, the install runs from the GUI
 # (not the unattended path), Restart. Then the disk is booted: (unlock,) greeter login as the account that was typed, session, Welcome.
 # Evidence: screendumps of every step in $VM_DIR/gui-install/evidence-<time>/ and a contact sheet.
 # Outputs exactly: PASS installer-gui <evidence> (runtime Ns) or FAIL installer-gui <reason>
@@ -39,7 +39,7 @@ TCG=""; SCALE=1
 if [ "$FORCE_TCG" = 1 ] || ! [ -w /dev/kvm ]; then TCG="--tcg"; SCALE=3; fi
 cp "$INSTALLER_BIN" "$WORK/share/sankasi-installer"
 DISK="$WORK/disk.qcow2"; rm -f "$DISK" "$WORK/OVMF_VARS.fd"
-qemu-img create -f qcow2 "$DISK" 16G >/dev/null || fail "qemu-img failed"
+qemu-img create -f qcow2 "$DISK" 48G >/dev/null || fail "qemu-img failed"
 LUKS="correct-horse-1234"; PW="sankasi-test"
 EXTRA=(); UNLOCK=(); [ "$ENCRYPT" = 1 ] && { EXTRA=(--encrypt --luks "$LUKS"); UNLOCK=(--unlock "$LUKS" --unlock-keyboard --check-encrypted-swap --username ann); }
 python3 "$REPO_ROOT/tools/vm/qemu_drive.py" live-gui-install --mode "$GMODE" --iso "$ISO" --disk "$DISK" --share "$WORK/share" --out "$WORK" $TCG "${EXTRA[@]}" \

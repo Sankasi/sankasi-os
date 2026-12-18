@@ -3,6 +3,8 @@
 pub mod bar;
 /// BL9890: the menu bar choices of Settings > Appearance (background, recent items) the bar itself applies.
 pub mod menu_bar_prefs;
+/// BL10007 (owner/topbar-solid-no-islands): the one full-width solid bar's surface, colours and demo switch.
+pub mod solid_bar;
 pub mod privacy;
 pub mod audio_devices;
 pub mod inspect_a11y;
@@ -42,3 +44,13 @@ pub mod bl3276_rtl_shell;
 
 #[cfg(test)]
 mod bl3322_tests;
+/// BL10002 (topbar/light-title-tray-unreadable, P0): the row's acceptance floor pinned on the
+/// one solid bar BL10007 shipped (ink contrast on the solid body, both looks, no wallpaper margin).
+#[cfg(test)]
+#[path = "bl10002_tests.rs"]
+mod bl10002_tests;
+/// BL10023 (owner/topbar-black-always, P0): the bar is one near-black bar with white ink in both
+/// looks — identical pixels under Light and Dark, the overflow chevron at >= 4.5:1.
+#[cfg(test)]
+#[path = "bl10023_tests.rs"]
+mod bl10023_tests;

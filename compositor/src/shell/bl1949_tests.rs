@@ -96,7 +96,7 @@ fn bl2234_the_lock_card_casts_e4_normally_and_no_shadow_under_reduce_transparenc
     let _home = crate::home_guard();
     let normal = lock_frame(&lock_state(false), W, H, 1);
     let reduced = lock_frame(&lock_state(true), W, H, 1);
-    for offset in 2..60 {
+    for offset in 2..24 { // down to the bottom row, whose discs Reduce transparency does change
         let (n, r) = (shadow_luminance_at_offset(&normal, W, H, offset), shadow_luminance_at_offset(&reduced, W, H, offset));
         assert!((n - r).abs() < 0.01, "BL5600: no card, so no shadow that Reduce transparency could remove, {offset} px under it ({n:.2} vs {r:.2})");
     }

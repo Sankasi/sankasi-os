@@ -15,7 +15,7 @@ Both apps use the standard window frame from `look-and-feel.md` §3.
 |---|---|---|
 | Title bar height | 28 px | `look-and-feel.md` §3 |
 | Title bar background | `title_bar` token | `look-and-feel.md` §3 |
-| Traffic-light buttons | 12 px diameter, 16 px gap, 8 px left padding | `look-and-feel.md` §3.1 |
+| Traffic-light buttons | 12 px diameter, 8 px gap (20 px c-to-c), 20 px hit inset | `look-and-feel.md` §3.1 |
 | Active window shadow | e4 (`depth-text-glass-rev1.md` §1.1) | `look-and-feel.md` §8 |
 | Window radius | `lg` = 14 px | `look-and-feel.md` §7 |
 | Body text | 13 px / 18 px line-height, weight 400 | `look-and-feel.md` §5 |

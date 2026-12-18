@@ -17,8 +17,7 @@ mod tests {
 
     /// Draw the shipped unified frame with keyboard focus on the search field (focus_visible set, as
     /// focusnav does the moment a key press moves focus there).
-    fn unified_frame_with_search_focused(state: &SettingsState) -> Renderer {
-        let theme = Theme::dark();
+    fn unified_frame_with_search_focused(state: &SettingsState, theme: &Theme) -> Renderer {
         let mut font = sankasi_toolkit::text::FontCache::new(sankasi_toolkit::BODY_SIZE);
         let mut fm = FocusManager::new();
         layout::set_unified(true);
@@ -47,20 +46,35 @@ mod tests {
         buf
     }
 
+    /// The rect the shipped title row draws the Search field at and draws its ring on (main.rs draw_title_row): the
+    /// toolbar item the component laid out, or, until the first frame, the sidebar's field slot.
+    fn shipped_search_rect() -> (i32, i32, i32, i32) {
+        crate::title_row_rect(layout::ToolItem::Search)
+            .map(|r| (r.0, r.1, r.2 as i32, r.3 as i32))
+            .unwrap_or_else(layout::search_field)
+    }
+
     #[test]
     fn bl5296_focused_search_field_renders_its_ring_in_the_shipped_frame() {
-        let state = SettingsState::new();
-        let theme = Theme::dark();
-        let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
-        let (fx, fy, fw, fh) = layout::search_field();
-        let buf = unified_frame_with_search_focused(&state);
-        let px = |x: u32, y: u32| buf.pixels()[(y * 1040 + x) as usize];
-        // draw_focus_ring_themed insets its 2 px band by 2: the ring's left band sits at fx+2..fx+4
-        let mid_y = (fy + fh / 2) as u32;
-        assert_eq!(px(fx as u32 + 2, mid_y), ring, "the focused Search field carries the focus ring");
-        assert_eq!(px(fx as u32 + 3, mid_y), ring, "the ring is the crisp 2 px stroke");
-        // the ring is inside the field, clear of the field's own edge
-        assert!(fx + 4 < fx + fw, "the ring sits inside the field bounds");
+        for theme in [Theme::dark(), Theme::light()] {
+            let dark = theme.dark;
+            let mut state = SettingsState::new();
+            let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+            let buf = unified_frame_with_search_focused(&state, &theme);
+            // read the rect the shipped frame laid out and drew on (the title row is laid out by that frame)
+            let (fx, fy, fw, fh) = shipped_search_rect();
+            let px = |x: i32, y: i32| buf.pixels()[(y as u32 * 1040 + x as u32) as usize];
+            // draw_focus_ring_themed insets its 2 px band by 2: the ring's left band sits at fx+2..fx+4, inside the
+            // field frame the title row paints under it
+            let mid_y = fy + fh / 2;
+            assert_eq!(px(fx + 2, mid_y), ring, "dark={dark}: the focused Search field carries the focus ring at x {}", fx + 2);
+            assert_eq!(px(fx + 3, mid_y), ring, "dark={dark}: the ring is the crisp 2 px stroke");
+            assert_ne!(px(fx + 4, mid_y), ring, "dark={dark}: the field's interior is clear of the ring");
+            // and the ring stays inside the field: nothing ring-coloured left of it or below the field's bottom band
+            assert!(fx + 4 < fx + fw, "dark={dark}: the ring sits inside the field bounds");
+            assert_ne!(px(fx + 1, mid_y), ring, "dark={dark}: the field's own left edge is not ring");
+            assert_ne!(px(fx + fw - 1, mid_y), ring, "dark={dark}: the field's own right edge is not ring");
+        }
     }
 
     #[test]
@@ -68,10 +82,10 @@ mod tests {
         let state = SettingsState::new();
         let theme = Theme::dark();
         let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
-        let (fx, _fy, _fw, fh) = layout::search_field();
         let buf = frame(&state);
-        let px = |x: u32, y: u32| buf.pixels()[(y * 1040 + x) as usize];
-        let mid_y = (layout::search_field().1 + fh / 2) as u32;
-        assert_ne!(px(fx as u32 + 2, mid_y), ring, "an unfocused Search field never carries the keyboard ring");
+        let (fx, fy, _fw, fh) = shipped_search_rect();
+        let px = |x: i32, y: i32| buf.pixels()[(y as u32 * 1040 + x as u32) as usize];
+        let mid_y = fy + fh / 2;
+        assert_ne!(px(fx + 2, mid_y), ring, "an unfocused Search field never carries the keyboard ring");
     }
 }

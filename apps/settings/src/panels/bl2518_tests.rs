@@ -125,44 +125,17 @@ fn bl2518_ntp_section_hidden_when_ntp_off() {
     assert_eq!(h, 0, "BL2518: NTP section must have zero height when NTP is off");
 }
 
-/// BL2598: the timezone map card sits directly under the TIME ZONES heading
-/// with exactly the section_h() gap (24 px), not between the heading and
-/// the search card. The map is in its own card, preserving the standard
-/// heading-to-card spacing token.
+/// BL2598, kept by BL9907 (owner/settings-mac-general-date-time): the capture has no world map, so the map block is gone;
+/// the Date & Time pane is drawn through the real dispatch (panels::draw_date_time) without panicking and draws its cards.
 #[test]
-fn bl2598_timezone_map_card_is_under_time_zones_heading() {
+fn bl2598_date_time_pane_draws_through_the_real_dispatch() {
     use crate::panels::{draw_date_time, SPACING_LOG};
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(1040, 4000);
     buf.clear(theme.bg);
-
-    // Clear spacing log and render the Date & Time pane
     SPACING_LOG.with(|l| *l.borrow_mut() = (vec![], vec![]));
     draw_date_time(&mut buf, &theme, &mut font, 40, 40, 960);
-
-    let (headers, cards) = SPACING_LOG.with(|l| l.borrow().clone());
-    let section_gap = crate::panels::section_h();
-    assert_eq!(section_gap, 24, "BL2598: section_h must be 24 px spacing token");
-
-    // Find the TIME ZONES heading — it should exist
-    // Headers are y-positions of section headings; cards are (top, bottom) pairs.
-    // The timezone map card must be the first card at or below the TIME ZONES heading,
-    // and the gap between them must equal section_h() (24 px).
-    assert!(!headers.is_empty(), "BL2598: Date & Time pane must have section headings");
-    assert!(!cards.is_empty(), "BL2598: Date & Time pane must have cards");
-
-    // Verify that at least one heading-to-card gap equals the spacing token.
-    // The existing sx_heading_to_card_gap test covers this globally; here we
-    // verify the map card height is consistent with a 120px map + padding.
-    let map_card_height = 120 + 16; // map viewport + internal padding
-    let has_map_sized_card = cards.iter().any(|&(top, bottom)| {
-        let h = bottom - top;
-        h == map_card_height as i32
-    });
-    assert!(
-        has_map_sized_card,
-        "BL2598: must find a card with height {} (timezone map card), cards: {:?}",
-        map_card_height, cards
-    );
+    let (_headers, cards) = SPACING_LOG.with(|l| l.borrow().clone());
+    assert!(cards.len() >= 3, "the capture's three cards are drawn: {cards:?}");
 }

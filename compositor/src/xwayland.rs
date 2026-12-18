@@ -36,6 +36,21 @@ pub fn is_x11_window(id: WindowId) -> bool {
     id.0 >= X11_WINDOW_ID_START
 }
 
+/// BL10033: does this X11 app read touches itself? X11 does not say, so the process does: the toolkits that take XInput 2 touches (Chromium
+/// and Electron, GTK, Qt) have the XInput library loaded; xterm and the old ones do not. Firefox and Java load it and read no touches with it
+/// (Firefox does when MOZ_USE_XINPUT2=1 is set).
+pub fn reads_touches(pid: u32) -> bool {
+    let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).unwrap_or_default();
+    touches_by(&String::from_utf8_lossy(&read("maps")), &read("environ"))
+}
+
+fn touches_by(maps: &str, environ: &[u8]) -> bool {
+    let loaded = |lib: &str| maps.contains(lib);
+    (loaded("/libXi.so") || loaded("/libxcb-xinput.so"))
+        && !loaded("/libawt_xawt.so")
+        && (!loaded("/libxul.so") || environ.split(|b| *b == 0).any(|v| v == b"MOZ_USE_XINPUT2=1"))
+}
+
 /// Unique identifier for an XWayland server instance.
 /// Per-client mode (recommended in docs §3.1) assigns one instance per X11 app;
 /// rootful mode uses a single shared instance. We default to per-client.
@@ -719,6 +734,18 @@ pub struct XWaylandStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bl10033_the_libraries_of_an_app_say_whether_it_reads_touches() {
+        let maps = |libs: &[&str]| libs.iter().map(|l| format!("7f0 r-xp 0 00:0 1 /usr/lib/{l}\n")).collect::<String>();
+        assert!(touches_by(&maps(&["libX11.so.6", "libXi.so.6.1.0"]), b""), "Chromium, Electron, GTK");
+        assert!(touches_by(&maps(&["libxcb-xinput.so.0"]), b""), "Qt");
+        assert!(!touches_by(&maps(&["libX11.so.6"]), b""), "xterm");
+        assert!(!touches_by(&maps(&["libXi.so.6", "libawt_xawt.so"]), b""), "Java");
+        let firefox = maps(&["libXi.so.6", "libxul.so"]);
+        assert!(!touches_by(&firefox, b"A=1\0") && touches_by(&firefox, b"A=1\0MOZ_USE_XINPUT2=1\0"));
+        assert!(!reads_touches(0));
+    }
     use crate::state::{CompositorState, OutputConfig};
 
     fn test_output() -> OutputConfig {

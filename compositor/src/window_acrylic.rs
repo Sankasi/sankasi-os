@@ -166,6 +166,10 @@ pub fn glass_mode() -> String {
     if let Some(m) = MODE_OVERRIDE.with(|m| m.borrow().clone()) {
         return m;
     }
+    // BL10072: the owner's rule of 17 Dec, no glass anywhere in windows: desktop.json's "clear" and "frosted" no longer apply
+    if !crate::shell::glass::window_glass() {
+        return "solid".to_string();
+    }
     static CACHE: std::sync::Mutex<(Option<std::time::SystemTime>, String)> = std::sync::Mutex::new((None, String::new()));
     let Some(path) = crate::config::platform_files::desktop_settings_path() else {
         return "solid".to_string();
@@ -313,14 +317,19 @@ pub fn shade(blurred: [u8; 3], cloud: f32, grain: f32, t: &Tokens, solid_mix: f3
 
 /// BL4433: whether windows get the opaque fallback (`solid`) instead of the glass: under Reduce transparency and under Increase contrast
 /// (accessibility: a title bar that follows the wallpaper is not a high-contrast surface; the earlier chrome made both opaque too).
+/// BL10072 (design review 17 Dec: "why did the glass theme come back in all windows? it should be the dark/light theme"): no window
+/// is glass any more, so every window takes the opaque material, whatever the accessibility modes say.
 pub fn solid_fallback(modes: &crate::state::DisplayModes) -> bool {
-    modes.reduced_transparency || modes.increased_contrast
+    let _ = modes;
+    !crate::shell::glass::window_glass()
 }
 
 /// The opaque fallback (Reduce transparency): the tint lifted 10% toward white, a flat colour of the glass's hue that keeps the text's contrast.
+/// BL10072: what a window leaves transparent (its sidebar columns, a title bar the compositor draws) is the solid sidebar
+/// material, `#262628` dark / `#F2F2F7` light ([`sankasi_ui::material`]), never a wallpaper tint.
 pub fn solid(t: &Tokens) -> [u8; 3] {
-    let c = |v: f32| ((v + (1.0 - v) * 0.10) * 255.0).round() as u8;
-    [c(t.tint[0]), c(t.tint[1]), c(t.tint[2])]
+    let luma = 0.2126 * t.tint[0] + 0.7152 * t.tint[1] + 0.0722 * t.tint[2];
+    sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Sidebar, luma < 0.5).body
 }
 
 /// The cloud field for a screen of `w` x `h` native px, at 1/8 resolution (`gw` x `gh` samples, stretched over the

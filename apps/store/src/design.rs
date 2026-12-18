@@ -612,7 +612,8 @@ pub fn button_themed_enabled_r(buf: &mut Renderer, theme: &Theme, font: &mut Fon
     // solid opaque plate interrupting the glass system. Secondary buttons
     // keep their existing treatment.
     if primary {
-        blend_rounded(buf, x, y, w, h, r, bg, 0.85);
+        // BL10069: a disabled primary (Install with too little space, or offline) is a faint accent, not the live one
+        blend_rounded(buf, x, y, w, h, r, bg, if enabled { 0.85 } else { 0.35 });
     } else {
         let level = if enabled { sankasi_toolkit::hover::level(buf, (x, y, w, h), theme.reduce_motion) } else { 0.0 };
         let pressed = enabled && buf.press.state((x, y, w, h)).pressed;

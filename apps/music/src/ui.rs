@@ -1258,30 +1258,17 @@ impl MusicUi {
     /// BL5261 (astra27/music-glass): progress and volume sliders use white fill
     /// with sun/speaker end icons per liquid-glass.md §Media tile sliders.
     fn draw_slider(&mut self, buf: &mut Renderer, theme: &Theme, r: Rect, frac: f32, thumb: bool, left_glyph: Option<&str>, right_glyph: Option<&str>) {
+        let _ = thumb;
         // End icons sit outside the track, inset by their own width.
         let icon_sz: i32 = 14;
         let gap = 4;
         let track_x = r.0 + if left_glyph.is_some() { icon_sz + gap } else { 0 };
         let track_w = r.2 - if left_glyph.is_some() { icon_sz + gap } else { 0 } - if right_glyph.is_some() { icon_sz + gap } else { 0 };
         let ty = r.1 + r.3 / 2 - 2;
-        // White-filled track per liquid-glass.md (not accent).
-        let track_bg = mix(tok(theme, "surface"), [255, 255, 255], 0.18);
-        rrect(buf, (track_x, ty, track_w, 4), 2.0, track_bg);
-        let filled = (track_w as f32 * frac.clamp(0.0, 1.0)).round() as i32;
-        if filled > 0 {
-            rrect(buf, (track_x, ty, filled.max(4), 4), 2.0, [255, 255, 255]);
-        }
-        if thumb {
-            aa_circle(buf, (track_x + filled) as f32, (ty + 2) as f32, 6.0, [255, 255, 255]);
-        }
-        // Sun/speaker end icons in muted secondary ink.
-        let icon_ink = tok(theme, "text_secondary");
-        if let Some(g) = left_glyph {
-            self.glyphs.draw(buf, g, icon_sz as u32, r.0, r.1 + (r.3 - icon_sz) / 2, icon_ink);
-        }
-        if let Some(g) = right_glyph {
-            self.glyphs.draw(buf, g, icon_sz as u32, r.0 + r.2 - icon_sz, r.1 + (r.3 - icon_sz) / 2, icon_ink);
-        }
+        sankasi_toolkit::controls::draw_slider_media(buf, theme, track_x, ty, track_w, frac, false);
+        // Shared toolkit owns all track and thumb pixels; only endpoint glyphs remain app-specific.
+        if let Some(g) = left_glyph { self.glyphs.draw(buf, g, icon_sz as u32, r.0, r.1 + (r.3 - icon_sz) / 2, tok(theme, "text_secondary")); }
+        if let Some(g) = right_glyph { self.glyphs.draw(buf, g, icon_sz as u32, r.0 + r.2 - icon_sz, r.1 + (r.3 - icon_sz) / 2, tok(theme, "text_secondary")); }
     }
 
     fn draw_bar(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {

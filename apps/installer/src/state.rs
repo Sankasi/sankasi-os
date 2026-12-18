@@ -31,6 +31,8 @@ pub enum Step {
     /// BL1217: network configuration step — Wi-Fi/Ethernet setup during installation.
     Network,
     /// BL232: summary page showing disk, partitions, user, locale before install.
+    /// BL10045: Light, Dark or Auto for the new account.
+    Look,
     Summary,
     Progress,
     Done,
@@ -65,6 +67,7 @@ impl Step {
             Step::Privacy => Step::KeyboardLayout,
             // BL4741: the keyboard comes before the account
             Step::KeyboardLayout => Step::UserSetup,
+            Step::Look => Step::Summary,
             Step::Summary => Step::Progress,
             Step::Progress => Step::Done,
             Step::Done => Step::Done,
@@ -92,7 +95,8 @@ impl Step {
             Step::KeyboardLayout => Step::Network,
             Step::Privacy => Step::KeyboardLayout,
             Step::UserSetup => Step::KeyboardLayout,
-            Step::Summary => Step::UserSetup,
+            Step::Look => Step::UserSetup,
+            Step::Summary => Step::Look,
             Step::Progress => Step::ConfirmErase,
             Step::Done => Step::Progress,
         }
@@ -118,6 +122,7 @@ impl Step {
             Step::KeyboardLayout => "Keyboard Layout",
             Step::Timezone => "Choose your time zone",
             Step::Network => "Connect to the internet",
+            Step::Look => "Choose your look",
             Step::Summary => "Review & Install",
             Step::Progress => "Installing Sankasi OS",
             Step::Done => "You're ready",
@@ -777,6 +782,40 @@ pub struct InstallerState {
     /// BL2546: the anonymous usage statistics choice: None until the person has toggled the switch (it shows off; BL4320: Next works whatever it is, off unless turned on; it stayed
     /// disabled), then Some(on) for good: turning it off again is still a choice.
     pub telemetry_choice: Option<bool>,
+    /// BL10045: a key moved the focus, so buttons and switches show their ring (a text field always shows where typing goes).
+    pub focus_visible: bool,
+    /// BL10045: the look the new account starts with; the installer wears it from the moment it is picked.
+    pub look: crate::setup::Look,
+    /// BL10045: the computer was connected already, so the Wi-Fi step is not one of the steps.
+    pub wifi_skipped: bool,
+    /// BL10045: the sheet that asks for a network's password is open.
+    pub wifi_sheet: bool,
+    /// BL10045: the partitions of "Advanced partitioning", as the person wants them.
+    pub plan: Option<crate::partplan::Plan>,
+    /// BL10045: what the other system's files need, by partition, once it has been measured (bytes).
+    pub os_used: std::collections::HashMap<String, u64>,
+    /// BL10045: partitions whose files could not be measured (the install looks again before it changes anything).
+    pub os_unknown: std::collections::HashSet<String>,
+    /// BL10045: the first row shown of the layouts and of the time zones, once they have been scrolled.
+    pub list_top: [Option<usize>; 2],
+    /// BL10045: the part of a row the wheel has turned and the list has not moved.
+    pub scroll_rest: f64,
+    /// BL10045: join the chosen network as soon as the search for networks is done; and when that was last started.
+    pub join_waits: bool,
+    pub network_looked: Option<std::time::Instant>,
+    /// BL10054: the page a Review row opened: going on from it comes back to Review instead of walking every later step.
+    pub review_edit: Option<crate::setup::Page>,
+    /// BL10045: the account's picture, and the sheet that changes it while it is open.
+    pub avatar: crate::setup::AvatarChoice,
+    pub avatar_sheet: Option<crate::setup::AvatarSheet>,
+    /// BL10045: the physical key that was pressed last, and whether Shift was held: the session types with the US layout, the person with theirs.
+    pub last_key: Option<(u32, bool)>,
+    /// BL10045: what the new partitions of this install are named by.
+    pub table_token: String,
+    /// BL10045: the size field of "Install alongside": Sankasi's space in GB, as typed.
+    pub space_text: String,
+    /// BL10045: the password hint (optional), as typed.
+    pub password_hint: String,
     /// BL3432: real-time user account validation state — wired into type_text/backspace
     /// so the shipped binary exercises username format checks, duplicate detection,
     /// password strength meter updates and error caption tokens on every keystroke.
@@ -824,6 +863,24 @@ impl InstallerState {
             erase_confirmation: String::new(),
             restart_requested: false,
             quit_requested: false,
+            look: crate::setup::Look::Auto,
+            wifi_skipped: false,
+            wifi_sheet: false,
+            plan: None,
+            os_used: Default::default(),
+            os_unknown: Default::default(),
+            list_top: [None; 2],
+            scroll_rest: 0.0,
+            join_waits: false,
+            network_looked: None,
+            review_edit: None,
+            last_key: None,
+            avatar: crate::setup::AvatarChoice::suggested(sankasi_avatars::random_seed()),
+            avatar_sheet: None,
+            table_token: String::new(),
+            space_text: String::new(),
+            password_hint: String::new(),
+            focus_visible: false,
             erase_acknowledged: false,
             install_steps: Vec::new(),
             failed_step_index: None,
@@ -1285,6 +1342,10 @@ impl InstallerState {
             }
             // BL232: Summary advances to Progress and generates the install plan.
             // BL521: validate disk space before proceeding — refuse if < 8 GB.
+            Step::Look => {
+                self.step = Step::Summary;
+                true
+            }
             Step::Summary => self.begin_install(),
             Step::Progress => {
                 self.step = Step::Done;
@@ -1615,7 +1676,9 @@ impl InstallerState {
     pub fn to_install_config(&self) -> Option<crate::install::InstallConfig> {
         use crate::layout::{DiskMode, MountSpec};
         let disk = self.disks.get(self.selected_disk?)?;
-        let mode = if self.partition_mode == PartitionMode::Manual {
+        let mode = if let Some(plan) = self.plan.as_ref().filter(|_| self.partition_mode == PartitionMode::Manual) {
+            DiskMode::Manual(plan.specs())
+        } else if self.partition_mode == PartitionMode::Manual {
             DiskMode::Manual(
                 self.manual_partitions
                     .iter()
@@ -1643,9 +1706,19 @@ impl InstallerState {
             locale: self.locale.clone(),
             offline: self.offline || std::path::Path::new("/run/live/medium/live/filesystem.squashfs").exists(),
             mode,
+            table: self.plan.as_ref().filter(|_| self.partition_mode == PartitionMode::Manual).map(|p| p.table(&self.table_token)).unwrap_or_default(),
+            look: match self.look {
+                crate::setup::Look::Light => "light",
+                crate::setup::Look::Dark => "dark",
+                crate::setup::Look::Auto => "auto",
+            }
+            .into(),
+            autologin: self.user.autologin && !self.user.oem,
+            password_hint: self.password_hint.trim().to_string(),
             encrypt: self.encrypt,
             luks_passphrase: if self.encrypt { self.luks_passphrase.clone() } else { String::new() },
             // BL4317: the avatar the person picked on the Account step (one of the sixteen motifs) instead of a random draw
+            avatar_png: crate::setup::account_picture(self),
             avatar: sankasi_avatars::NAMES[(self.user.avatar_index as usize) % sankasi_avatars::NAMES.len()].to_string(),
             ..Default::default()
         };
@@ -2174,6 +2247,8 @@ pub fn live_medium_disk_with_backing(proc_mounts: &str, backing: impl Fn(&str) -
 /// truncating, unless the model already starts with the vendor.
 pub fn disk_full_model(vendor: &str, model: &str) -> String {
     let v = vendor.trim();
+    // BL10054: a virtio disk's `device/vendor` is the PCI vendor number ("0x1af4"), not a name: the VM showed "0x1af4" as the disk
+    let v = if v.starts_with("0x") && v[2..].chars().all(|c| c.is_ascii_hexdigit()) { "" } else { v };
     let m = model.trim();
     if v.is_empty() {
         m.to_string()
@@ -3936,9 +4011,9 @@ mod tests {
             if *step == Step::Intro || *step == Step::Welcome {
                 assert_eq!(prev, Step::Intro, "the first screens stay at the first");
             }
-            // Summary goes back to the account (BL4741: the keyboard sits before it).
+            // BL10045: the review goes back to the look.
             if *step == Step::Summary {
-                assert_eq!(prev, Step::UserSetup, "Summary.prev() returns to the account (BL4741: the keyboard is before it)");
+                assert_eq!(prev, Step::Look, "BL10045: the review comes after the look");
             }
             // Progress goes back to Summary.
             if *step == Step::Progress {

@@ -4,7 +4,7 @@
 //! a heading click sorts by that column and a second click reverses.
 
 use crate::model::Entry;
-use sankasi_toolkit::icons::{blit_icon, IconCache};
+use sankasi_toolkit::icons::IconCache;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -376,10 +376,7 @@ pub fn draw(st: &DetailsState, entries: &[Entry], selected: Option<usize>, tags_
         let tags = tags_of(&e.path);
         for &(c, cx, cw) in &xs {
             if c == Column::Name {
-                let icon = crate::view::icon_for_entry(e);
-                if let Some(bmp) = icons.get(&icon, 18, fg) {
-                    blit_icon(buf, &bmp, x + cx, ry + (rh - 18) / 2);
-                }
+                crate::icon::draw_view_icon(buf, theme, icons, e, x + cx, ry + (rh - 18) / 2, 18, fg);
                 let name = crate::view::fit_cell_text(font, &e.name, cw - 26);
                 if st.density.two_line() {
                     let top = sankasi_toolkit::text::baseline_for_row(font, ry + 2, (rh / 2) as u32);

@@ -67,7 +67,7 @@ fn measure(
     renderer: &str,
 ) {
     // Literal §3.1 identities, in the production rect array's min/max/close order.
-    let identities = [[232, 180, 74], [90, 186, 168], [232, 100, 90]];
+    let identities = [[254, 188, 46], [40, 200, 64], [255, 95, 87]];
     let width = 600 * scale;
     for (i, rect) in crate::ssd::button_rects(&s.windows[&id]).iter().enumerate() {
         let (x, y) = (rect.x + 14, rect.y + 14);

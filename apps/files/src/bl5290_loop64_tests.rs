@@ -27,27 +27,31 @@ fn px(buf: &Renderer, w: u32, x: u32, y: u32) -> [u8; 3] {
     sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * w + x) as usize])
 }
 
-/// The list body is not the solid appearance slab in either theme: no blank spot inside the list card is the #1e1e1e / #ffffff token.
+/// BL5290 (loop #64, defect/10-files 2/5) wanted the list body NOT to be the solid appearance slab, so the dark list card
+/// was a translucent tint over the compositor's MATERIAL_CARD frost. BL9825 (owner/core-apps-solid-appearance), BL5290 loop
+/// #92 (owner rule of 15 Dec) and BL10000 (files/body-not-solid-light-unreadable, P0 — PC5's verify saw the wallpaper through
+/// the body) superseded that: the body IS the owner's solid slab, #1e1e1e dark and #ffffff light, in every path. This test is
+/// re-pinned to the rule that stands; the old "not a solid slab" assertion is gone with the row that asked for it.
 #[test]
 fn bl5290_loop64_the_list_body_is_not_a_solid_slab() {
     for (w, h) in [(1920u32, 1080u32), (1280, 800)] {
         for dark in [true, false] {
-            let theme = if dark { Theme::dark() } else { Theme::light() };
             let token = if dark { sankasi_toolkit::solid::DARK_CONTENT } else { sankasi_toolkit::solid::LIGHT_CONTENT };
             let frosted = frame(w, h, dark, true);
-            // right of the widest name, inside the list card, clear of the metadata columns
+            // right of the widest name, inside the body, clear of the metadata columns
             for (x, y) in [(w - 120, h / 2), (w - 60, h - 60), (w / 2 + 300, h / 3)] {
                 let a = px(&frosted, w, x, y);
-                let _ = theme;
-                assert!(a != token, "{w}x{h}: list body at ({x},{y}) still paints the solid {token:?} over the frosted window");
+                assert_eq!(a, token, "BL10000: {w}x{h} list body at ({x},{y}) is not the owner's solid {token:?}");
             }
         }
     }
 }
 
-/// The dark list card transmits the backdrop: over a bright wallpaper the painted card is the wallpaper's frost under the dark tint —
-/// it differs from the wallpaper (the tint dims it) but keeps 42 % of the wallpaper (the tint is translucent, not a slab), and it
-/// equals exactly the surface the ink system is tuned against (`glass_surface_over` == `dark_card_reading_surface`).
+/// BL5290 loop #96 (review 2026-12-16-2145 item 9, re-derived from the loop #64 transmission pin): the owner's
+/// rule of 15 Dec (BL9956) and loop #92 made the window body the ONE solid material — backdrop transmission is
+/// prohibited outside the sidebar — so the "transmits the backdrop" requirement is superseded. What remains is
+/// pinned here: the painter blends no veil (the frosted flag changes no pixel), and the ink holds >= 4.5:1 on
+/// the solid body it now reads against.
 #[test]
 fn bl5290_loop64_the_dark_list_card_transmits_the_backdrop() {
     let d = tempfile::tempdir().unwrap();
@@ -56,38 +60,31 @@ fn bl5290_loop64_the_dark_list_card_transmits_the_backdrop() {
     let mut w = crate::batch2_harness::Win::new(d.path());
     let theme = Theme::dark();
     let (bw, bh) = (400u32, 300u32);
-    let mut buf = Renderer::new(bw, bh);
-    let wall = [235u8, 225, 210];
-    // stand in for the compositor's MATERIAL_CARD frost (wallpaper through the dark material tint)
-    let material: [u8; 3] = [0, 1, 2].map(|k| (wall[k] as f32 * 0.58 + [18u8, 18, 24][k] as f32 * 0.42).round() as u8);
-    for p in buf.pixels_mut().iter_mut() {
-        *p = sankasi_toolkit::render::pack(material);
-    }
+    let body = sankasi_ui::material::Material::window(true).body;
     let entries = w.model.entries().to_vec();
-    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
-    let mut icons = sankasi_toolkit::icons::IconCache::new();
-    crate::view::set_view_frosted(true);
-    w.content.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, bw, bh, &entries, "", d.path().to_str().unwrap(), None, None);
-    crate::view::set_view_frosted(false);
-    let (x, y) = (380u32, 120u32);
-    let actual = crate::view::dark_card_reading_surface(&theme, wall);
-    let modeled = crate::view::glass_surface_over(&theme, wall);
-    assert_eq!(actual, modeled, "the modeled reading surface and the dark-card surface must be one number");
-    let painted = px(&buf, bw, x, y);
-    let tint = crate::view::list_card_tint_dark(&theme);
-    let expected: [u8; 3] = [0, 1, 2].map(|k| (material[k] as f32 * (1.0 - crate::view::LIST_CARD_TINT_ALPHA_DARK)
-        + tint[k] as f32 * crate::view::LIST_CARD_TINT_ALPHA_DARK).round() as u8);
-    for k in 0..3 {
-        assert!((painted[k] as i32 - expected[k] as i32).abs() <= 2,
-            "the dark card must be the tint blended over the frost {expected:?}, got {painted:?}");
-        // transmission: 42 % of the wallpaper survives the tint, so the card is clearly not the slab (wall dimmed, not replaced)
-        assert!(painted[k] < material[k], "the card lost the wallpaper it should transmit at channel {k}");
-    }
-    // and the surface the ink reads is the dark one the ink is tuned against
+    let paint = |frosted: bool| -> Vec<u32> {
+        let mut buf = Renderer::new(bw, bh);
+        for p in buf.pixels_mut().iter_mut() {
+            *p = sankasi_toolkit::render::pack(body);
+        }
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        crate::view::set_view_frosted(frosted);
+        w.content.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, bw, bh, &entries, "", d.path().to_str().unwrap(), None, None);
+        crate::view::set_view_frosted(false);
+        buf.pixels().to_vec()
+    };
+    assert_eq!(paint(true), paint(false),
+        "BL5290 loop #96: the solid body must not depend on the frosted flag (no veil card)");
+    // the ink is readable on the solid body, and the modeled reading surface stays the one number the sidebar's
+    // frosted ink is tuned against
+    let wall = [235u8, 225, 210];
+    assert_eq!(crate::view::dark_card_reading_surface(&theme, wall), crate::view::glass_surface_over(&theme, wall),
+        "the modeled reading surface and the dark-card surface must be one number");
     let meta = crate::view::secondary_text(&theme);
     let name = crate::view::primary_text(&theme);
-    assert!(sankasi_ui::theme::contrast(meta, expected) >= 4.5,
-        "metadata ink {meta:?} on the card {expected:?} = {:.2}", sankasi_ui::theme::contrast(meta, expected));
-    assert!(sankasi_ui::theme::contrast(name, expected) >= 4.5,
-        "filename ink {name:?} on the card {expected:?} = {:.2}", sankasi_ui::theme::contrast(name, expected));
+    assert!(sankasi_ui::theme::contrast(meta, body) >= 4.5,
+        "metadata ink {meta:?} on the solid body {body:?} = {:.2}", sankasi_ui::theme::contrast(meta, body));
+    assert!(sankasi_ui::theme::contrast(name, body) >= 4.5,
+        "filename ink {name:?} on the solid body {body:?} = {:.2}", sankasi_ui::theme::contrast(name, body));
 }

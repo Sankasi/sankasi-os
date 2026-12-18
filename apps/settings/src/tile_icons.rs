@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 /// The tile's logical size.
-pub(crate) const TILE_PX: u32 = 20;
+pub(crate) const TILE_PX: u32 = 22;
 
 fn dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -61,7 +61,10 @@ mod tests {
             "user", "image", "keyboard", "palette", "palette", "mouse", "clock",
             "bell", "shield", "settings", "shopping-bag", "play", "printer",
             "printer", "globe", "accessibility", "info", "refresh", "wifi",
-            "shield", "moon", "storage", "biometrics",
+            "shield", "moon", "storage", "biometrics", "security",
+            // BL10006: the Lock Screen and Sharing rows ask for "lock" and
+            // "share"; the tiles must exist and carry glyph pixels.
+            "lock", "share",
         ];
         let mut missing = Vec::new();
         let mut placeholder = Vec::new();
@@ -86,5 +89,31 @@ mod tests {
             "BL4250: sidebar icons missing SVG files: {:?}", missing);
         assert!(placeholder.is_empty(),
             "BL4250: sidebar icons render as placeholder (< 20% glyph pixels): {:?}", placeholder);
+    }
+
+    /// BL10006 (settings/sidebar-icons-lock-sharing-blank): the Lock Screen and
+    /// Sharing sidebar rows (and the AirDrop Handoff row, which shares the
+    /// "share" tile) render real tiles, not the plain placeholder square the
+    /// PC5 capture caught. Exercises the shipped loader — the same
+    /// `tile_icons::draw` call the sidebar makes in main.rs — at both scales:
+    /// the tile file must exist, rasterise, carry glyph pixels and draw.
+    #[test]
+    fn bl10006_lock_and_share_tiles_render_glyphs() {
+        for (row, icon) in [("Lock Screen", "lock"), ("Sharing", "share"), ("AirDrop Handoff", "share")] {
+            for &scale in &[1u32, 2] {
+                let path = path_of(icon);
+                assert!(path.is_some(), "BL10006: the {icon} tile SVG is missing ({row} row, scale {scale})");
+                let bmp = render(icon, scale).unwrap_or_else(|| panic!("BL10006: the {icon} tile does not rasterise ({row} row, scale {scale})"));
+                let total = (bmp.width * bmp.height) as usize;
+                assert!(total > 0, "BL10006: the {icon} tile rasterised empty ({row} row, scale {scale})");
+                let visible = bmp.pixels.chunks(4).filter(|px| px.len() == 4 && px[3] > 0).count();
+                assert!(visible * 5 >= total,
+                    "BL10006: the {icon} tile for the {row} row renders as a placeholder at scale {scale} ({visible} of {total} px glyph)");
+                // and the shipped draw path reports success (no placeholder square)
+                let mut buf = sankasi_toolkit::render::Renderer::new(24, 24);
+                assert!(draw(&mut buf, icon, 0, 0),
+                    "BL10006: draw() fell back to the placeholder square for {icon} ({row} row, scale {scale})");
+            }
+        }
     }
 }

@@ -2,7 +2,7 @@
 # BL308: acquire the test machine-wide input lock
 SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 . "${SCRIPT_DIR}/pc3-input-lock.sh"
-# WN1 Titlebar: measure title bar height 28 px, button colours coral/amber/teal,
+# WN1 Titlebar: measure title bar height 28 px, button colours (macOS set: #FF5F57/#FEBC2E/#28C840),
 # no app name in the title bar, from a the test machine screenshot; standalone, PASS/FAIL.
 #
 # Run on the test machine over ssh as user sankasi with WAYLAND_DISPLAY=wayland-0.

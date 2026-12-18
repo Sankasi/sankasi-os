@@ -18,10 +18,12 @@ fn bl9192_group_header_h_provides_minimum_8px_gap() {
 }
 
 /// BL9192: draw_section_header uses text_secondary_on_glass token for heading colour.
+/// BL5291 (loop #66): the heading treatment moved into `draw_heading_text` (the one treatment
+/// shared by the group headings and the Network disclosure); the scan follows it there.
 #[test]
 fn bl9192_heading_uses_text_secondary_on_glass() {
     let src = include_str!("sidebar.rs");
-    let fn_start = src.find("fn draw_section_header(").expect("draw_section_header must exist");
+    let fn_start = src.find("fn draw_heading_text(").expect("draw_heading_text must exist");
     let after = &src[fn_start..];
     let mut depth = 0i32;
     let mut fn_end = 0usize;

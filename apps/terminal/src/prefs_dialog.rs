@@ -36,6 +36,23 @@ pub enum Field {
     BellMode,
     /// BL3228: programming ligatures toggle (on/off).
     Ligatures,
+    /// BL10040: the shell new tabs open with (macOS Terminal's "Shells open with"), from /etc/shells.
+    Shell,
+}
+
+/// BL10040: the shells to choose from: the login shells /etc/shells lists that are there, each once, with the one in use first
+/// when the file does not list it.
+pub fn shell_options(etc_shells: &str, current: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if !current.is_empty() {
+        out.push(current.to_string());
+    }
+    for l in etc_shells.lines().map(str::trim) {
+        if l.starts_with('/') && !out.iter().any(|s| s == l) && std::path::Path::new(l).is_file() {
+            out.push(l.to_string());
+        }
+    }
+    out
 }
 
 /// (section, label, field) in display order.
@@ -54,13 +71,16 @@ pub const ROWS: &[(&str, &str, Field)] = &[
     ("Behaviour", "Copy on select", Field::CopyOnSelect),
     ("Behaviour", "Confirm paste of N+ lines", Field::PasteConfirm),
     ("Behaviour", "Bell", Field::BellMode),
+    ("Behaviour", "Shell", Field::Shell),
  // BL3228: ligature toggle in Appearance section.
  ("Appearance", "Ligatures", Field::Ligatures),
 ];
 
 // BL3040: 6 built-in colour schemes for the picker (derived from design tokens).
+// BL10040: macOS Terminal's profiles first (Basic follows Light/Dark as System does); Catppuccin stays in PALETTE_NAMES and
+// works from the config, the picker's 4 x 2 grid holds 8.
 pub const SCHEMES: &[&str] = &[
-    "system", "solarized-dark", "nord", "dracula", "gruvbox", "catppuccin",
+    "system", "basic", "clear-dark", "pro", "solarized-dark", "nord", "dracula", "gruvbox",
 ];
 
 /// BL2751: font weight options for the preferences dropdown.
@@ -189,6 +209,7 @@ impl PrefsDialog {
             Field::BellMode => c.bell_mode.label().to_string(),
             // BL3228: ligature toggle display.
             Field::Ligatures => if c.ligatures { "On".to_string() } else { "Off".to_string() },
+            Field::Shell => if c.shell.is_empty() { crate::config::TermConfig::default_shell_path() } else { c.shell.clone() },
         }
     }
 
@@ -237,6 +258,15 @@ impl PrefsDialog {
             // BL3228: toggle ligatures on/off.
             Field::Ligatures => {
                 c.ligatures = !c.ligatures;
+            }
+            Field::Shell => {
+                let current = if c.shell.is_empty() { crate::config::TermConfig::default_shell_path() } else { c.shell.clone() };
+                let mut all = shell_options(&std::fs::read_to_string("/etc/shells").unwrap_or_default(), &current);
+                all.sort();
+                let i = all.iter().position(|s| *s == current).unwrap_or(0) as i32;
+                if let Some(next) = all.get((i + dir).rem_euclid(all.len().max(1) as i32) as usize) {
+                    c.shell = next.clone();
+                }
             }
         }
         let changed = format!("{before:?}") != format!("{c:?}");
@@ -1059,11 +1089,11 @@ mod tests {
         assert_eq!(d.working.cursor_style, CursorStyle::Block, "wraps");
         select(&mut d, Field::ColourScheme);
         d.key(106, false, false, false);
-        // the schemes the dialog cycles: system, solarized-dark, nord, dracula, gruvbox, catppuccin
-        assert_eq!(d.working.color_palette, "solarized-dark");
+        // the schemes the dialog cycles (BL10040): system, basic, clear-dark, pro, solarized-dark, nord, dracula, gruvbox
+        assert_eq!(d.working.color_palette, "basic");
         d.key(105, false, false, false);
         d.key(105, false, false, false);
-        assert_eq!(d.working.color_palette, "catppuccin", "wraps backwards");
+        assert_eq!(d.working.color_palette, "gruvbox", "wraps backwards");
     }
 
     #[test]
@@ -1121,7 +1151,7 @@ mod tests {
         for (_, _, f) in ROWS {
             assert!(!d.value_text(*f).is_empty());
         }
-        assert_eq!(ROWS.len(), 14, "BL2750 to BL2753 added rows to the original ten");
+        assert_eq!(ROWS.len(), 15, "BL2750 to BL2753 added rows to the original ten, BL10040 the Shell");
     }
 
     // ── BL544: Shortcuts tab tests ───────────────────────────────────────

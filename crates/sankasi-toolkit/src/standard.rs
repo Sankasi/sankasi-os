@@ -101,11 +101,10 @@ pub fn switch_track(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
         return disabled_face(dark);
     }
     match (on, dark) {
-        (true, true) => rgb(0x3569BD),
-        (true, false) => rgb(0x2868C7),
-        (false, true) => rgb(0x353639),
-        // BL4971: was rgb(0xE9EDF2) — invisible on the light window (contrast 1.13:1 against the 0xFBFCFD card)
-        (false, false) => rgb(0x596371),
+        (true, true) => rgb(0x0A84FF),
+        (true, false) => rgb(0x007AFF),
+        (false, true) => rgb(0x787880),
+        (false, false) => rgb(0xA8A8B0),
     }
 }
 
@@ -217,7 +216,18 @@ mod tests {
         // and the white knob still reads on it (the same rule the design B5 test applies to the dark theme)
         assert!(contrast(knob, track) >= 3.0, "the light off knob reads on the track");
         // dark theme keeps the BL4726 values
-        assert_eq!(switch_track(false, true, true), rgb(0x353639));
+        assert_eq!(switch_track(false, true, true), rgb(0x787880));
         assert_eq!(switch_knob(false, true, true), [255, 255, 255]);
+    }
+
+    #[test]
+    fn bl10027_macos_toggle_palette_and_geometry() {
+        assert_eq!(crate::controls::SWITCH_W, 38);
+        assert_eq!(crate::controls::SWITCH_H, 22);
+        assert_eq!(crate::controls::spec::switch_knob(), 18.0);
+        assert_eq!(switch_track(false, true, true), rgb(0x787880));
+        assert_eq!(switch_track(false, true, false), rgb(0xA8A8B0));
+        assert_eq!(switch_track(true, true, true), rgb(0x0A84FF));
+        assert_eq!(switch_track(true, true, false), rgb(0x007AFF));
     }
 }

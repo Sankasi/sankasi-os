@@ -166,23 +166,18 @@ pub fn draw_popover_slider(pm: &mut Pixmap, x: f32, cy: f32, w: f32, frac: f32, 
     sankasi_toolkit::controls_skia::draw_slider(pm, scale, theme, x, cy - sankasi_toolkit::controls::spec::slider_track() / 2.0, w, frac);
 }
 
+/// BL10026: Control Centre sliders are a 28 pt capsule with no thumb.
+pub fn draw_control_capsule_slider(pm: &mut Pixmap, x: f32, cy: f32, w: f32, frac: f32, theme: &sankasi_ui::theme::Theme, scale: f32) {
+    sankasi_toolkit::controls_skia::draw_slider_capsule(pm, scale, theme, x, cy - 14.0, w, frac);
+}
+
 /// BL1284: exact volume-popover silhouette: radius8 pill track and a radius 8
 /// circular thumb (16 px, look-and-feel section 2.4; BL1284's radius 10 is superseded). Keep the existing tokens, hit row and value mapping.
 fn draw_volume_slider(pm: &mut Pixmap, x: f32, cy: f32, w: f32, frac: f32,
     theme: &sankasi_ui::theme::Theme, scale: f32) {
-    let value = frac.clamp(0.0, 1.0);
-    let track = sankasi_toolkit::anim::mix(sankasi_toolkit::controls::raised(theme), theme.fg, 0.16);
-    let accent = theme.token("accent").unwrap_or(theme.accent);
-    fill_rounded_rect(pm, x, cy - 10.0, w, 20.0, 10.0, track, 1.0, scale);
-    let cx = (x + w * value).clamp(x + 10.0, x + w - 10.0);
-    // BL1526: the accent fill ends at the thumb centre, and the thumb and its shadow ring share the track centre row
-    if value > 0.0 {
-        fill_rounded_rect(pm, x, cy - 10.0, (cx - x).max(20.0), 20.0, 10.0, accent, 1.0, scale);
-    }
-    // BL4203: pill thumb with no border stroke per spec §2.4. The previous
-    // shadow ring at radius 9 around the white fill at radius 8 produced a
-    // visible 1 px hard outline. Removed; the thumb is a clean white pill.
-    fill_circle(pm, cx, cy, 8.0, [255; 3], 1.0, scale);
+    // BL10032: the menu slider is the shared Control Centre capsule, not a
+    // second knob-style indicator.
+    draw_control_capsule_slider(pm, x, cy, w, frac, theme, scale);
 }
 
 #[cfg(test)]
@@ -699,12 +694,13 @@ pub fn draw_accent_disc(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, accent: Rgb, 
 /// icon size), else the icon theme through the bar's icon cache (PNG or SVG), else the bar's own set, else a box. A
 /// NeedsAttention item gets an accent dot.
 fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, key: &str, icon_name: &str, scale: f32, ha: f64) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     let item = state.tray_state.item(key);
     let mut drawn = false;
     if let Some(it) = item.as_ref() {
         // BL9800 (owner: one consistent macOS-style tray): a third-party item (Claude, Slack) is drawn as a template, its
         // shape in the bar's ink like the system glyphs, at the tray's one optical size
-        let ink = bar_ink(state, state.theme.token("text_primary").unwrap_or(state.theme.fg));
+        let ink = bar_ink(state);
         // BL9802: the item's own art is drawn larger, cropped to its ink and fitted to the tray's 16 px of ink, centred:
         // an icon with transparent margins no longer looks smaller (or a full-bleed one bigger) than the system glyphs
         let big = (32.0 * scale).round() as u32;
@@ -714,7 +710,7 @@ fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32,
             if let Some(w) = tray_item_fit_as(pm, &mut t, ex, ey, ew, ph, None, scale) {
                 TRAY_INK_W.with(|m| m.borrow_mut().insert(key.to_string(), w));
                 if it.status == "NeedsAttention" {
-                    fill_circle(pm, ex + ew - 7.0, ey + 7.0, 3.0, state.theme.accent, 1.0, scale);
+                    fill_circle(pm, ex + ew - 7.0, ey + 7.0, 3.0, pal.ink, 1.0, scale);
                 }
                 return;
             }
@@ -746,7 +742,7 @@ fn draw_tray_icon(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32,
         draw_icon_button_animated_kind(state, pm, ex, ey, ew, ph, name, false, scale, ha, ButtonKind::Tray);
     }
     if item.as_ref().is_some_and(|i| i.status == "NeedsAttention") {
-        fill_circle(pm, ex + ew - 7.0, ey + 7.0, 3.0, state.theme.accent, 1.0, scale);
+        fill_circle(pm, ex + ew - 7.0, ey + 7.0, 3.0, pal.ink, 1.0, scale);
     }
 }
 
@@ -817,7 +813,8 @@ thread_local! {
 }
 
 /// BL9802, BL9873: the battery body (w, h) in logical px, as tall as the other tray glyphs.
-pub(crate) const BATTERY_BODY: (f32, f32) = (27.0, 16.0);
+/// BL10042: macOS-sized top-bar battery glyph (25×12 pt), including its terminal.
+pub(crate) const BATTERY_BODY: (f32, f32) = (25.0, 12.0);
 /// BL9873: the terminal right of the body: the gap before it, its width and its height.
 const BATTERY_NUB: (f32, f32, f32) = (1.0, 2.0, 6.0);
 /// BL9873: between the percentage (when it is shown) and the battery.
@@ -828,6 +825,20 @@ pub(crate) const CHEVRON_INK_H: f32 = 8.0;
 pub(crate) const TRAY_ART_MAX_W: f32 = 22.0;
 /// BL9802: the clock's unread dot and the 3 px before it: in the padding after the text (BL9952).
 pub(crate) const CLOCK_DOT_W: f32 = 8.0;
+/// BL5286 (loop #104): the clock's unread badge is §1.3's 6 px dot — 3 px radius, 6 px across.
+pub(crate) const CLOCK_UNREAD_DOT_R: f32 = 3.0;
+
+/// BL5286 (defect/01-desktop, review 2026-12-17-0606 loop #104: "the unread dot is blue rather than the specified danger
+/// colour"): the clock's unread badge, §1.3's "badge dot (6 px, `danger`) when unread". It sits in the pad after the time
+/// (BL9952), so the time never moves when the badge comes or goes, and it is the `danger` token — never the accent. Split out
+/// of [`draw_date_time`] (the shipped caller) so the pixel test renders the very path the bar runs.
+pub(crate) fn paint_clock_unread_dot(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, x: f32, y: f32, w: f32, h: f32, scale: f32) {
+    let danger = theme.token("danger").unwrap_or(theme.fg);
+    let r = CLOCK_UNREAD_DOT_R;
+    let cx = x + w - crate::bar::ISLAND_INK_PAD + CLOCK_DOT_W - r;
+    let cy = y + h / 2.0 - r - 3.0;
+    fill_circle(pm, cx, cy, r, danger, 1.0, scale);
+}
 
 /// BL9802: the battery's ink width: the body and its terminal. The plug and the bolt are cut out of the body (BL9873).
 pub(crate) const BATTERY_INK_W: f32 = BATTERY_BODY.0 + BATTERY_NUB.0 + BATTERY_NUB.1;
@@ -883,7 +894,7 @@ pub(crate) fn island_ink_w(state: &State, e: &crate::bar::Element, scale: f32) -
         Element::ShowDesktop => Some(glyphs::BAR_ICON_PX),
         Element::ControlCenter => Some(17.0),
         Element::OskButton { .. } => glyphs::bar_glyph_ink_w("keyboard", scale),
-        Element::OverflowChevron => glyphs::bar_glyph_ink_w_h("chevron-down", scale, CHEVRON_INK_H),
+        Element::OverflowChevron => glyphs::bar_glyph_ink_w_h("chevron-left", scale, CHEVRON_INK_H),
         Element::Power { percent, .. } if state.system.battery_available =>
             Some(BATTERY_INK_W + if crate::bar::battery_percent_shown() { battery_label_w(*percent) + BATTERY_LABEL_GAP } else { 0.0 }),
         // BL9917: the arcs a lower level does not draw keep their space, so the tray does not move with the volume
@@ -1722,10 +1733,10 @@ pub fn draw_cc_tile_bg(pm: &mut Pixmap, r: &crate::control_center::Row2, st: cra
     // CC tiles. Replaces BL9210's 0.50/0.55 which over-brightened edges.
     let rim_alpha = if dark { 0.45 } else { 0.50 };
     match st {
-        // BL5250: active toggles are white-filled with dark glyph per liquid-glass.md.
-        // The white capsule provides maximum contrast for the dark icon inside.
+        // BL5604: active toggles use the shared accent language, avoiding a
+        // nested white disc that reads like a second control surface.
         TileState::On => {
-            fill_rounded_rect(pm, r.x, r.y, r.w, r.h, tile_r, [255, 255, 255], 1.0, scale);
+            fill_rounded_rect(pm, r.x, r.y, r.w, r.h, tile_r, _accent, 1.0, scale);
             // BL9210: bright luminous rim at α 0.50/0.55 per owner reference.
             ring_rounded_rect(pm, r.x, r.y, r.w, r.h, tile_r, 1.0, ring, rim_alpha, scale);
         }
@@ -1852,7 +1863,7 @@ pub fn draw_cc_glass_slider(pm: &mut Pixmap, x: f32, cy: f32, w: f32, frac: f32,
     if fill_w > 0.0 {
         // BL5604: the value's glass, tinted toward the foreground so it reads as filled against the trough in both looks,
         // with the capsule's luminous white rim; not the opaque white slab the loops called "dominant"
-        fill_rounded_rect(pm, x, cy - 11.0, fill_w, 22.0, 11.0, theme.fg, 0.34, scale);
+        fill_rounded_rect(pm, x, cy - 11.0, fill_w, 22.0, 11.0, theme.accent, 0.90, scale);
         ring_rounded_rect(pm, x, cy - 11.0, fill_w, 22.0, 11.0, 1.0, [255, 255, 255], if theme.dark { 0.55 } else { 0.35 }, scale);
     }
     fill_circle(pm, cx, cy, 9.0, theme.fg, 0.25, scale);
@@ -1868,17 +1879,7 @@ pub fn draw_switch(pm: &mut Pixmap, x: f32, y: f32, on: bool, theme: &sankasi_ui
 
 /// §2.4 switch shared by every status toggle, including DND's animated travel.
 pub(crate) fn draw_status_switch(pm: &mut Pixmap, x: f32, y: f32, position: f32, theme: &sankasi_ui::theme::Theme, scale: f32) {
-    let t = position.clamp(0.0, 1.0);
-    // BL1711: the same off track as the Settings switch and the same white knob
-    // travelling the same inset to inset; only the status size (36 x 20) differs.
-    // BL4726 (design loop 7): the off track is the standard neutral track (the
-    // Settings switch drew it; the status switch kept the blue-tinted token),
-    // so both switches read the same off state again.
-    let off = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
-    let mix = |a: Rgb, b: Rgb| std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8);
-    let (w, h, thumb) = (crate::status_menu::TOGGLE_W, crate::status_menu::TOGGLE_H, crate::status_menu::TOGGLE_THUMB);
-    fill_rounded_rect(pm, x, y, w, h, h / 2.0, mix(off, theme.accent), 1.0, scale);
-    fill_circle(pm, x + h / 2.0 + (w - h) * t, y + h / 2.0, thumb / 2.0, [255; 3], 1.0, scale);
+    sankasi_toolkit::controls_skia::draw_switch(pm, scale, theme, x, y, position.clamp(0.0, 1.0));
 }
 
 thread_local! {
@@ -2024,6 +2025,11 @@ pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRend
     let fg = theme.token("text_primary").unwrap_or(theme.fg);
     let grey = theme.token("text_secondary_on_glass").unwrap_or_else(|| theme.token("text_secondary").unwrap_or(theme.mut_));
     let saved = text.metrics;
+    // BL5609 (loop #90, defect/04-bar-volume "Strong outer edging and text shadows reduce typographic clarity"): the Sound
+    // menu is a solid `sankasi_ui::material` panel (BL9956), not glass, so its ink gets no glass shadow — one crisp
+    // typographic layer on a flat body. The flag is restored for whatever paints after this menu.
+    let saved_shadow = text.glass_shadow;
+    text.glass_shadow = false;
     let body = cosmic_text::Metrics::new(13.0, 16.0);
     let caption = cosmic_text::Metrics::new(11.0, 14.0);
     let hilite_w = pw - 2.0 * sm::HILITE_INSET;
@@ -2032,38 +2038,45 @@ pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRend
         fill_rounded_rect(pm, sm::HILITE_INSET, r.top + 1.0, hilite_w, r.h - 2.0, 6.0, [255, 255, 255], 0.12, scale);
     };
 
-    // header: "Sound" 13 pt semibold (typed digits trail it)
+    // BL5609 (loop #90: "Percentage is absent from the heading"): the heading carries the level, as the Control Centre's
+    // volume row does — the name at the left, the value right-aligned on the same line ("Sound    60%"). Muted reads
+    // "Muted"; digits being typed for an exact percentage replace the value until they commit.
     text.metrics = body;
-    draw_text_centred_weight_tr(text, pm, sm::PAD + 2.0, lay.header.top, pw - 2.0 * sm::PAD, lay.header.h, "Sound", fg, scale, cosmic_text::Weight::SEMIBOLD);
-    if let Some(t) = &p.typed {
-        let s = format!("{t}_%");
-        let tw = text.measure_width(&s);
-        draw_text_centred_tr(text, pm, pw - sm::PAD - 2.0 - tw, lay.header.top, tw + 2.0, lay.header.h, &s, grey, scale);
-    }
+    let cx = sm::content_x();
+    let cw = pw - 2.0 * sm::content_x();
+    let value = match &p.typed {
+        Some(t) => format!("{t}_%"),
+        None if lay.empty => "\u{2014}".to_string(),
+        None if p.muted => "Muted".to_string(),
+        None => format!("{}%", p.level.min(100)),
+    };
+    draw_text_centred_weight_tr(text, pm, cx, lay.header.top, cw, lay.header.h, "Sound", fg, scale, cosmic_text::Weight::SEMIBOLD);
+    let vw = text.measure_width(&value);
+    draw_text_centred_tr(text, pm, cx + cw - vw, lay.header.top, vw + 2.0, lay.header.h, &value, grey, scale);
 
-    // the output slider: a full-width 22 px capsule, filled to the level, the knob at its end, the speaker inside it
+    // BL5609: the output slider is the Control Centre's own capsule, painted by the same shared function, and the speaker
+    // stands in its own column at the left instead of inside the capsule's round end.
     let (tx, ty, tw, th) = sm::track_rect(lay);
     let enabled = !lay.empty;
-    fill_rounded_rect(pm, tx, ty, tw, th, th / 2.0, theme.fg, if enabled { 0.16 } else { 0.08 }, scale);
-    // BL9917: the bar's speaker, small enough to stand whole in the capsule's round end
-    let glyph = Speaker::of(p.level, p.muted);
-    const SPEAKER_H: f32 = 11.0;
-    let speaker_x = tx + 4.0 + speaker::width(SPEAKER_H) / 2.0;
+    let lvl = if p.muted || !enabled { 0.0 } else { p.level.min(100) as f32 / 100.0 };
     if enabled {
-        let lvl = if p.muted { 0.0 } else { p.level.min(100) as f32 / 100.0 };
-        let fill = (th + (tw - th) * lvl).min(tw);
-        let fill_c: Rgb = if p.muted { grey } else { [255, 255, 255] };
-        fill_rounded_rect(pm, tx, ty, fill, th, th / 2.0, fill_c, if p.muted { 0.5 } else { 0.92 }, scale);
-        // the knob: a white disc with a faint edge at the fill's end
-        let kx = tx + fill - th / 2.0;
-        fill_circle(pm, kx, ty + th / 2.0, th / 2.0, [255, 255, 255], 1.0, scale);
-        stroke_circle(pm, kx, ty + th / 2.0, th / 2.0 - 0.5, 1.0, [0, 0, 0], 0.18, scale);
-        // dark on the white of the fill or, muted, of the knob, which then stands under it (BL9917: it was white on white)
-        let ink: Rgb = [40, 40, 48];
-        speaker::draw(pm, glyph, speaker_x, ty + th / 2.0, SPEAKER_H, ink, 0.9, scale);
+        draw_control_capsule_slider(pm, tx, ty + th / 2.0, tw, lvl, theme, scale);
     } else {
-        speaker::draw(pm, glyph, speaker_x, ty + th / 2.0, SPEAKER_H, grey, 0.6, scale);
+        // no output device: the same capsule, veiled, so the row reads as unavailable and not as an empty slider
+        let pad = 2.0f32;
+        let vw = ((tw + 2.0 * pad) * scale).ceil() as u32;
+        let vh = ((th + 2.0 * pad) * scale).ceil() as u32;
+        if let Some(mut veil) = Pixmap::new(vw.max(1), vh.max(1)) {
+            draw_control_capsule_slider(&mut veil, pad, pad + th / 2.0, tw, 0.0, theme, scale);
+            let opacity = tiny_skia::PixmapPaint { opacity: 0.35, ..Default::default() };
+            pm.draw_pixmap(((tx - pad) * scale).round() as i32, ((ty - pad) * scale).round() as i32, veil.as_ref(), &opacity, tiny_skia::Transform::identity(), None);
+        }
     }
+    // BL9917 (kept): the bar's one speaker, whole, in the row's own ink beside the capsule
+    let glyph = Speaker::of(p.level, p.muted);
+    const SPEAKER_H: f32 = 14.0;
+    let speaker_ink = if enabled { fg } else { grey };
+    speaker::draw(pm, glyph, sm::icon_cx(), ty + th / 2.0, SPEAKER_H, speaker_ink, if enabled { 1.0 } else { 0.5 }, scale);
 
     for &s in &lay.seps {
         fill_rect(pm, sm::PAD, s + (sm::SEP_H / 2.0).floor(), pw - 2.0 * sm::PAD, 1.0, theme.fg, 0.16, scale);
@@ -2103,7 +2116,9 @@ pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRend
             }
             let name_x = sm::PAD + 2.0 + sm::GLYPH + 8.0;
             let trail = 26.0;
-            let name = fit_volume_label(text, &sm::device_label(sink, p.sinks), pw - name_x - sm::PAD - trail);
+            // BL5609: the name is fitted by `sound_menu::fit_name`, which keeps a sink's bracketed profile — the part that
+            // tells two devices apart — whole instead of cutting it off with a tail ellipsis.
+            let name = sm::fit_name(&sm::device_label(sink, p.sinks), pw - name_x - sm::PAD - trail, &mut |s| text.measure_width(s));
             draw_text_centred_tr(text, pm, name_x, r.top + (r.h - 18.0) / 2.0, pw - name_x - sm::PAD - trail, 18.0, &name, fg, scale);
             if sink.is_default {
                 glyphs::draw_glyph_sized(pm, "check", pw - sm::PAD - 2.0 - 7.0, mid, 14.0, fg, 1.0, scale);
@@ -2116,6 +2131,7 @@ pub(crate) fn paint_sound_menu(pm: &mut Pixmap, text: &mut crate::text::TextRend
     }
     draw_text_centred_tr(text, pm, sm::PAD + 2.0, lay.footer.top, pw - 2.0 * sm::PAD, lay.footer.h, sm::FOOTER, fg, scale);
     text.metrics = saved;
+    text.glass_shadow = saved_shadow;
 }
 
 /// BL9860: the Tahoe battery menu, painted from `battery_menu::layout` (the press, keyboard and size use the same layout).
@@ -2998,20 +3014,20 @@ fn monitor_ink(theme: &sankasi_ui::theme::Theme, inactive: bool, normal: Rgb) ->
     if inactive { theme.mut_ } else { normal }
 }
 
-fn bar_ink(state: &State, normal: Rgb) -> Rgb {
-    monitor_ink(&state.theme, state.bar_inactive, normal)
+/// BL10023 (owner/topbar-black-always): the bar's ink is the palette's white, and nothing else.
+/// BL1308 muted an inactive monitor's glyphs with the theme's `mut_` token; on the always-black bar
+/// there is no muted token to borrow, so the dimming is the palette's 0.85 glyph alpha instead
+/// (`BarPalette::icon_alpha_for`) and the ink itself is the same white in both looks.
+fn bar_ink(_state: &State) -> Rgb {
+    crate::solid_bar::BarPalette::new().ink
 }
 
-/// BL4086: the GLYPH-only colour for a right-cluster status icon from its
-/// category hue (top stop). Falls back to mono `theme.fg` when the category
-/// is unknown or the palette has not loaded. Inactive monitors still get the
-/// muted token so disabled glyphs never carry full saturation.
-fn bar_category_ink(theme: &sankasi_ui::theme::Theme, inactive: bool, category: &str) -> Rgb {
-    let hue = sankasi_ui::theme::icon_category_hue(category)
-        .and_then(|h| theme.icon_hue(h))
-        .map(|(top, _)| top)
-        .unwrap_or(theme.fg);
-    monitor_ink(theme, inactive, hue)
+/// BL4086 gave a right-cluster status icon the hue of its category. BL10023 retires that on the bar:
+/// the maintainers wants the bar's icons to be the palette's white ("white ink ... icons at 0.85-1.0
+/// alpha"), and a category hue resolved through `theme.icon_hue` would make the bar follow the look.
+/// The arguments are kept in the signature so the call sites still say what the icon is.
+fn bar_category_ink(_theme: &sankasi_ui::theme::Theme, _inactive: bool, _category: &str) -> Rgb {
+    crate::solid_bar::BarPalette::new().ink
 }
 
 #[cfg(test)]
@@ -3034,87 +3050,47 @@ mod bl1814_tests;
 #[path = "bl9151_tests.rs"]
 mod bl9151_tests;
 
-/// BL1316: title_bar tint at the shared chrome opacity over a 16 px backdrop
-/// blur. Foreground remains sharp; Reduce transparency sends a solid surface.
-/// The compositor supplies elevation outside the client buffer.
-/// BL9608 (topbar/split-islands-and-overflow) + BL9797 (owner/title-no-island): the top
-/// bar is two floating 3D glass islands with clear wallpaper between them. Left island =
-/// launcher + apps; right island = tray + status + clock. The window title is PLAIN TEXT
-/// centred on the output between the islands, with no glass island of its own. Each island:
-/// 8 px from screen edges, 6 px from top, rounded corners (8 px radius), chrome glass
-/// material with rim_light and e1 shadow beneath. No background in the middle.
+#[cfg(test)]
+#[path = "bl10007_tests.rs"]
+mod bl10007_tests;
+
+/// BL10023 (owner/topbar-black-always): ONE full-width solid NEAR-BLACK bar in both looks — `#1C1C1E`
+/// opaque with white ink and a `rgba(255,255,255,0.08)` bottom hairline, whatever the system look
+/// (design review 16 Dec 9:33 PM MST: "or let us keep black bar always irrespective of dark/light theme?").
+/// BL10007's light-look variant (`#F5F5F7` at 95 %) is retired. The colours come from
+/// [`crate::solid_bar::BarPalette`], which takes no theme, so this function reads no look either; the
+/// login intro/outro (BL9609) still fades the one bar as a whole.
 fn draw_bar_background(state: &State, pixmap: &mut Pixmap, pw: f32, ph: f32, scale: f32) {
     // BL9890: "Show menu bar background" off — the bar paints no background of its own (the ink sits straight on the
-    // wallpaper), so neither island is drawn; the 1 px hairline that separates the row from the content stays.
+    // wallpaper), so the body is not drawn; the 1 px hairline that separates the row from the content stays.
+    // BL10023: the hairline is the bar's own, not the look's border token.
     if !state.menu_bar.background {
-        let border = state.theme.x.get("border").copied().unwrap_or(state.theme.line);
-        let edge = material_value("chrome", "edge_alpha", state.theme.dark, 0.4);
-        fill_rect(pixmap, 0.0, ph - 1.0, pw, 1.0, border, if state.bar_inactive { edge * 0.6 } else { edge }, scale);
+        let p = crate::solid_bar::BarPalette::new();
+        let (hair, hair_a) = p.hairline;
+        let edge = hair_a * if state.bar_inactive { p.icon_alpha_muted } else { 1.0 };
+        fill_rect(pixmap, 0.0, ph - 1.0, pw, 1.0, hair, edge, scale);
         return;
     }
-    use crate::bar::Element;
-    let elements = &state.layout.elements;
-    // BL9789 (owner/title-separate-centre-island) + BL9797 (owner/title-no-island): TWO glass
-    // islands — left = launcher + app icons (+ overflow), right = tray + status + clock — and
-    // the window title as PLAIN TEXT centred on the output between them, with no island of its
-    // own. The title is NOT part of the left apps island (owner: "it should be in the middle"),
-    // and it wears no glass (owner: "we dont need a island for app title").
-    let left_end = elements.iter()
-        .filter(|(e, ..)| matches!(e, Element::AppGrid | Element::MenuBarTitles { .. }
-            | Element::AppIcon { .. } | Element::AppOverflow { .. }))
-        .map(|(_, x, _, w)| x + w)
-        .fold(0.0_f32, f32::max);
-    // Right island starts at the tray / status / clock cluster.
-    let right_start = elements.iter()
-        .filter(|(e, ..)| !matches!(e, Element::AppGrid | Element::MenuBarTitles { .. }
-            | Element::AppIcon { .. } | Element::CentreTitle { .. }
-            | Element::AppOverflow { .. }))
-        .map(|(_, x, ..)| *x)
-        .fold(pw, f32::min);
-    let theme = &state.theme;
-    let dark = theme.dark;
-    let tint_alpha = bar_body_tint_alpha(dark, theme.reduce_transparency);
-    let tint_rgb = bar_tint_colour(theme);
-    let rim_alpha = if dark { 0.45_f32 } else { 0.50_f32 };
-
-    // BL9609 (topbar/login-intro-animation): compute intro/outro progress
-    // for island slide + fade animation. Intro: islands slide in from edges;
-    // outro: islands slide out. Reduce Motion: simple cross-fade only.
-    let reduced = theme.reduce_motion;
+    // BL9609 (topbar/login-intro-animation): the one bar fades in over 380 ms (200 ms under Reduce Motion)
+    // and out over 350 ms (200 ms); at rest the factor is 1.
+    let reduced = state.theme.reduce_motion;
     let now = std::time::Instant::now();
-    // Intro progress: 0.0 → 1.0 over 380 ms (or 200 ms reduced).
+    let progress = |since: Option<std::time::Instant>, full_ms: f32| since.map_or(0.0_f32, |start| {
+        let elapsed_ms = now.saturating_duration_since(start).as_secs_f32() * 1000.0;
+        let duration_ms = if reduced { 200.0 } else { full_ms };
+        (elapsed_ms / duration_ms).min(1.0)
+    });
     let intro_p = state.bar_intro_started.map_or(1.0_f32, |since| {
         let elapsed_ms = now.saturating_duration_since(since).as_secs_f32() * 1000.0;
         let duration_ms = if reduced { 200.0 } else { 380.0 };
         (elapsed_ms / duration_ms).min(1.0)
     });
-    // Outro progress: 0.0 → 1.0 over 350 ms (or 200 ms reduced).
-    let outro_p = state.bar_outro_started.map_or(0.0_f32, |since| {
-        let elapsed_ms = now.saturating_duration_since(since).as_secs_f32() * 1000.0;
-        let duration_ms = if reduced { 200.0 } else { 350.0 };
-        (elapsed_ms / duration_ms).min(1.0)
-    });
-    // Standard ease-out curve for smooth deceleration.
+    let outro_p = progress(state.bar_outro_started, 350.0);
     let ease = |t: f32| -> f32 { 1.0 - (1.0 - t).powi(3) };
-    let intro_eased = ease(intro_p);
-    let outro_eased = ease(outro_p);
+    let anim_alpha = ease(intro_p) * (1.0 - ease(outro_p));
 
-    // Combined animation factor: intro slides in, outro slides out.
-    // When both are idle (intro=1, outro=0), factor=1 (fully visible).
-    let anim_alpha = if reduced {
-        // Reduce Motion: simple cross-fade, no slide.
-        intro_eased * (1.0 - outro_eased)
-    } else {
-        intro_eased * (1.0 - outro_eased)
-    };
-    // Slide offset: intro slides from off-screen, outro slides back out.
-    let left_slide = if reduced { 0.0 } else { (1.0 - intro_eased) * (-pw) + outro_eased * (-pw) };
-    let right_slide = if reduced { 0.0 } else { (1.0 - intro_eased) * pw + outro_eased * pw };
-
-    // Apply animation-modulated alpha to tint.
-    let anim_tint_alpha = tint_alpha * anim_alpha;
-
-    paint_bar_islands(pixmap, pw, ph, scale, left_end, right_start, dark, tint_rgb, anim_tint_alpha, anim_alpha, left_slide, right_slide);
+    // BL10023: no `dark` argument — the bar has no look to follow.
+    crate::solid_bar::paint_solid_bar(pixmap, pw, ph, scale, anim_alpha);
 }
 
 /// BL9797 (owner/title-no-island): the bar's TWO glass islands — left = launcher + app icons
@@ -3319,9 +3295,9 @@ pub(crate) fn draw_cc_circle_tile(pm: &mut Pixmap, text: &mut crate::text::TextR
     let glyph_colour = if on_level > 0.5 { [26, 30, 40] } else { theme.fg };
     glyphs::draw_glyph_sized(pm, icon, cx, cy, 18.0, glyph_colour, 1.0, scale);
     let label_ink = theme.token("text_secondary_on_glass").unwrap_or(label_ink); // BL9211
-    // BL9936: the caption at 11 px, so "Night Light" and "Dark Mode" stand inside their cell with room at both ends
+    // BL5604: 10 px captions leave breathing room for the two-word labels.
     let saved = text.metrics;
-    text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
+    text.metrics = cosmic_text::Metrics::new(10.0, 13.0);
     if wide {
         // BL5604: the wide row's caption, left-aligned beside the disc on the disc's line, as the grid's wide rows draw theirs
         draw_text_centred_weight_tr(text, pm, r.x + cc::ROW_TEXT_X, cy - 8.0, r.w - cc::ROW_TEXT_X - 6.0, 16.0, title, label_ink, scale, cosmic_text::Weight::SEMIBOLD);
@@ -3596,42 +3572,10 @@ pub(crate) fn pad_under_bar_ink(pm: &mut Pixmap, bare: &Pixmap, theme: &sankasi_
 /// text with no backdrop, border, blur or shadow plate behind the title, and the 7 px
 /// feathered tint halo under the glyphs read exactly as that plate.
 pub(crate) fn pad_under_bar_ink_except(pm: &mut Pixmap, bare: &Pixmap, theme: &sankasi_ui::theme::Theme, ph: f32, scale: f32, except: Option<(f32, f32, f32, f32)>) {
-    if theme.reduce_transparency { return; }
-    let (body, text) = (bar_body_tint_alpha(theme.dark, false), bar_text_tint_alpha(theme.dark));
-    if text <= body + 0.005 || pm.width() != bare.width() { return; }
-    let extra = 1.0 - (1.0 - text) / (1.0 - body).max(0.01);
-    let w = pm.width() as usize;
-    let h = ((ph * scale).round() as usize).min(pm.height() as usize).min(bare.height() as usize);
-    if w == 0 || h == 0 { return; }
-    let (cur, base) = (pm.data(), bare.data());
-    let ink: Vec<f32> = (0..w * h)
-        .map(|i| if (0..4).any(|c| (cur[i * 4 + c] as i32 - base[i * 4 + c] as i32).abs() > 6) { 1.0 } else { 0.0 })
-        .collect();
-    if !ink.iter().any(|&v| v > 0.0) { return; }
-    let r = ((7.0 * scale).round() as usize).max(1);
-    let weight = box_blur(&box_blur(&ink, w, h, r, true), w, h, r, false);
-    // BL9804: zero the halo inside the exempt rect (the centre title slot) so the
-    // title sits on the plain bar background — no plate around it.
-    let weight = if let Some((ex_, ey_, ew_, eh_)) = except {
-        let (x0, y0) = ((ex_.max(0.0) * scale) as usize, (ey_.max(0.0) * scale) as usize);
-        let (x1, y1) = (((ex_ + ew_).min(w as f32) * scale) as usize, ((ey_ + eh_).min(h as f32) * scale) as usize);
-        let mut wv = weight;
-        for y in y0..y1.min(h) {
-            for x in x0..x1.min(w) {
-                wv[y * w + x] = 0.0;
-            }
-        }
-        wv
-    } else { weight };
-    let tint = bar_tint_colour(theme);
-    let data = pm.data_mut();
-    for (i, wv) in weight.iter().enumerate() {
-        if ink[i] > 0.0 || *wv <= 0.0 { continue; }
-        let a = extra * (wv * 2.5).min(1.0);
-        let px = &mut data[i * 4..i * 4 + 4];
-        for c in 0..3 { px[c] = (px[c] as f32 * (1.0 - a) + tint[c] as f32 * a).round() as u8; }
-        px[3] = (px[3] as f32 * (1.0 - a) + 255.0 * a).round() as u8;
-    }
+    // BL10007 (owner/topbar-solid-no-islands): the bar is one solid surface — there is no bright body tint to
+    // raise under the ink, so the halo is gone with the glass. The signature stays so the call sites and the
+    // BL9804 centre-title exemption read unchanged.
+    let _ = (pm, bare, theme, ph, scale, except);
 }
 
 /// A box blur of radius `r` along rows (`horizontal`) or columns of a `w` x `h` field (running sums).
@@ -3800,6 +3744,9 @@ pub fn draw_bar_for_output(state: &mut State, ob: &mut OutputBar) {
 }
 
 fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
+    // BL10023 (owner/topbar-black-always): the bar paints from its own palette, never from the
+    // look — the maintainers wants one black bar whatever the theme.
+    let pal = crate::solid_bar::BarPalette::new();
     // SC5: the exact scale (wp_fractional_scale_v1): round(logical x scale) pixels at buffer scale 1 with a viewport
     // destination, or the whole-scale buffer as before
     let sf = ob.frac.exact(ob.scale);
@@ -3830,7 +3777,7 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
     // BL2826: persistent amber banner for try/live mode sessions.
     if state.live_session {
         let banner_h: f32 = 32.0;
-        let warning = state.theme.token("warning").unwrap_or([237, 170, 56]);
+        let warning = pal.warn;
         // Warning background at 15% alpha per spec.
         fill_rect(&mut pixmap, 0.0, 0.0, pw, banner_h, warning, 0.15, scale);
         // Banner text centred vertically.
@@ -3840,14 +3787,14 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
         let tx = (pw - tw) / 2.0 - 60.0; // offset left to make room for button
         #[allow(unused_variables)] // BL4845 warnings sweep
         let ty = (banner_h - 13.0) / 2.0 + 13.0; // baseline
-        let fg = state.theme.fg;
+        let fg = pal.ink;
         draw_text_centred_tr(&mut banner_font, &mut pixmap, tx.max(8.0), 0.0, tw, banner_h, text, fg, scale);
         // "Install Now" button: accent fill, 24 px height, right-aligned.
         let btn_w: f32 = 100.0;
         let btn_h: f32 = 24.0;
         let btn_x = pw - btn_w - 12.0;
         let btn_y = (banner_h - btn_h) / 2.0;
-        let accent = state.theme.token("accent").unwrap_or([100, 140, 200]);
+        let accent = pal.ink; // BL10023: the bar is the palette, not the look
         fill_rounded_rect(&mut pixmap, btn_x, btn_y, btn_w, btn_h, 4.0, accent, 1.0, scale);
         // Button label centred.
         let btn_text = "Install Now";
@@ -3884,6 +3831,8 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
     // BL9805 (design review 14 Dec 5:37 PM): the slot is ONE compact menu button right after the Sankasi logo.
     state.layout.has_app_menu = true;
     // BL5144: pass top bar clock mode for compact clock display.
+    // BL10007: the demo/test switch SANKASI_TOPBAR_FORCE_OVERFLOW=1 collapses both overflow groups
+    state.layout.force_overflow = crate::solid_bar::force_overflow();
     state.layout.compute_with_power_and_mode(
         pw,
         ph,
@@ -3974,103 +3923,9 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
         (h, press)
     }).collect();
 
-    // BL9064 (astra30/desktop-bar-capsule-geometry): render status groups as
-    // independent capsules with radius = height/2, 8 px horizontal gutter
-    // between groups, clear glass channel showing sharp wallpaper per
-    // card-glass §2.2. Each capsule uses material.bar with e3 shadow.
-    // Groups: left cluster (AppGrid..AppIcon/AppOverflow), right cluster
-    // (everything after CLUSTER_SEP gap). The bar background already fills
-    // the full strip; capsules are drawn ON TOP with their own tint + rim
-    // so they read as suspended glass pills over the wallpaper channel.
-    {
-        use crate::bar::{BAR_BTN_H, BAR_HEIGHT};
-        let capsule_h = BAR_BTN_H; // 24 px logical
-        let capsule_r = capsule_h / 2.0; // radius = height/2
-        let capsule_y = (ph - capsule_h) / 2.0; // vertically centred in 36 px bar
-        let gutter = 8.0_f32; // 8 px clear gutter between capsules
-        // Identify group boundaries by element type transitions.
-        // Left cluster: AppGrid, AppMenu, AppIcon*, AppOverflow
-        // Right cluster: everything else (ShowDesktop, Privacy*, DateTime, User, etc.)
-        let mut groups: Vec<(f32, f32)> = Vec::new(); // (start_x, end_x) per group
-        let mut grp_start: Option<f32> = None;
-        let mut grp_end: f32 = 0.0;
-        let mut in_left = true;
-        for (_elem, ex, _ey, ew) in &elements {
-            let ex = *ex;
-            let ew = *ew;
-            let is_left = matches!(_elem,
-                Element::AppGrid | Element::MenuBarTitles { .. } |
-                Element::AppIcon { .. } | Element::AppOverflow { .. });
-            if is_left != in_left {
-                // Transition: close current group, start new one with gutter.
-                if let Some(s) = grp_start {
-                    groups.push((s, grp_end));
-                }
-                grp_start = Some(ex);
-                grp_end = ex + ew;
-                in_left = is_left;
-            } else {
-                if grp_start.is_none() { grp_start = Some(ex); }
-                grp_end = (ex + ew).max(grp_end);
-            }
-        }
-        if let Some(s) = grp_start {
-            groups.push((s, grp_end));
-        }
-        // Draw each group as a glass capsule with e3 shadow.
-        let bar_tint = bar_tint_colour(&state.theme);
-        let tint_a = bar_tint_alpha(state.theme.dark, state.theme.reduce_transparency);
-        let inactive_k = if state.bar_inactive { 0.6 } else { 1.0 };
-        for &(gx0, gx1) in &groups {
-            let cw = gx1 - gx0;
-            if cw < 1.0 { continue; }
-            // E3 shadow: dark (1/2/0.24), light (14/28/0.28) per spec.
-            if !state.theme.reduce_transparency {
-                let (sox, soy, sa) = if state.theme.dark {
-                    (1.0_f32, 2.0_f32, 0.24_f32)
-                } else {
-                    (14.0_f32, 28.0_f32, 0.28_f32)
-                };
-                fill_rounded_rect(&mut pixmap,
-                    gx0 + sox, capsule_y + soy, cw, capsule_h,
-                    capsule_r, [0, 0, 0], sa * inactive_k, scale);
-            }
-            // Capsule fill: bar tint at chrome opacity. BL5286 loop 2026-12-15-0051:
-            // the pale silver bodies read as metallic — the tint is deepened (1.35x,
-            // capped) so the capsules carry saturated glass colour, not washed chrome.
-            let deep_a = (tint_a * 1.35 * inactive_k).min(0.92);
-            fill_rounded_rect(&mut pixmap, gx0, capsule_y, cw, capsule_h,
-                capsule_r, bar_tint, deep_a, scale);
-            // BL9143 (astra36/desktop-bar-capsule-depth): GPU/privacy capsules
-            // use material.bar rim_light (α 0.10 uniform) so they transmit
-            // backdrop colour with a consistent illuminated rim, matching the
-            // other bar controls. Replaces CAPSULE_EDGE_MATERIAL (control_centre
-            // rim_light 0.5) which produced dark centres and weak rims.
-            if !state.theme.reduce_transparency {
-                // BL9206 (astra41/bar-status-housing-rim): status housing capsules use
-                // material.bar rim_light (0.55 bright luminous glass per BL9151) so they
-                // transmit backdrop colour with a bright specular rim matching the owner
-                // direction. Replaces hardcoded 0.10/0.14 fallback which produced dense
-                // grey-brown blocks with weak perimeter lighting.
-                let rim = material_value("bar", "rim_light", state.theme.dark, 0.55) * inactive_k;
-                // BL5286 (loop 2026-12-14-2303, 01-desktop 2/5): the uniform rim read as a
-                // thin flat outline ("thin uniform outlines lack the reference's sculpted
-                // rim lighting"). A sculpted rim instead: white light entering at the top
-                // of the pill and fading down the sides, plus a soft dark gather along
-                // the lower inside edge so the capsule reads as a lit, curved glass pill.
-                // BL5286 loop 2026-12-15-0051: the rim was broad (lit the whole side).
-                // A precisely curved rim instead: the white light is concentrated in the
-                // top curve of the pill (gone by mid-height) and the dark gather sits
-                // only in the lower third, so the highlight follows the capsule's arc.
-                ring_rounded_rect_vfade(&mut pixmap, gx0 + 0.5, capsule_y + 0.5, cw - 1.0, capsule_h - 1.0,
-                    (capsule_r - 0.5).max(0.5), 1.0, [255, 255, 255],
-                    (capsule_y + 0.5, rim), (capsule_y + 0.5 + capsule_h * 0.45, 0.0), scale);
-                ring_rounded_rect_vfade(&mut pixmap, gx0 + 0.5, capsule_y + 0.5, cw - 1.0, capsule_h - 1.0,
-                    (capsule_r - 0.5).max(0.5), 1.0, [0, 0, 0],
-                    (capsule_y + 0.5 + capsule_h * 0.55, 0.0), (capsule_y + 0.5 + capsule_h - 1.0, 0.22 * inactive_k), scale);
-            }
-        }
-    }
+    // BL10007 (owner/topbar-solid-no-islands): no capsule backgrounds behind the status groups — the bar is
+    // ONE solid surface and hover/open are the subtle rounded highlight of draw_element_states (BL9064's
+    // per-group glass capsules with e3 shadows are removed with the island design).
 
     // Draw each element (clone to avoid borrow conflict)
     for (idx, (elem, x, y, ew)) in elements.iter().enumerate() {
@@ -4090,12 +3945,26 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
                 // BL9805 (design review 14 Dec 5:37 PM): ONE compact menu button right after the Sankasi logo; it opens the
                 // focused app's menus (File >, Edit >, View >, Window >, Help >). Half opacity with no app focused.
                 let open = state.popup_kind() == Some(crate::popup::PopupKind::AppMenu);
-                let ink = bar_ink(state, if open { state.theme.accent } else { state.theme.fg });
+                let ink = bar_ink(state);
                 glyphs::draw_bar_glyph_h(&mut pixmap, "app-menu", ex + ew / 2.0, ey + ph / 2.0, ink, if menu_disabled { 0.5 } else { 1.0 }, scale, glyphs::MENU_BTN_INK_PX);
+                // BL9915: the hint expands over the centre title area without
+                // changing layout, so existing bar controls never jump.
+                if let (Some(hint), Element::MenuBarTitles { titles }) = (&state.menu_hint, elem) {
+                    if hint.phase != crate::menu_hint::Phase::Idle && hint.phase != crate::menu_hint::Phase::Glow {
+                        let alpha = hint.progress();
+                        let mut tx = ex + ew + 8.0;
+                        for title in titles.iter().take(6) {
+                            draw_text_direct(&mut state.text, &mut pixmap, tx, ey + 5.0, title, ink, alpha * 0.7, cosmic_text::Weight::MEDIUM, 12.0, scale);
+                            tx += measure_text_direct(&mut state.text, title, cosmic_text::Weight::MEDIUM, 12.0, scale) + 14.0;
+                        }
+                    } else if hint.phase == crate::menu_hint::Phase::Glow {
+                        fill_rounded_rect(&mut pixmap, ex + 3.0, ey + 3.0, ew - 6.0, ph - 6.0, 6.0, pal.press, 1.0, scale); // BL10072: the 0.18 tone, not a 0.35 white glow
+                    }
+                }
             }
             Element::AppIcon { app_id, label, icon, active, running, demands_attention, .. } => {
                 // BL1703/BL1704: one shared painter for the slot, the running dot / focused indicator and the attention mark.
-                let (accent, warn) = (state.theme.accent, state.theme.warn);
+                let (accent, warn) = (pal.ink, pal.warn);
                 // BL9607 (topbar/app-icons-hover-magnify): macOS-dock-style hover
                 // magnification — hovered icon scales to 1.6×, neighbours to 1.25×,
                 // spring ease over 160 ms via the existing `ha` animation parameter.
@@ -4119,14 +3988,14 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
                 paint_app_icon_sized(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, scale, icon_logical);
                 // the Store's icon carries the number of pending updates (red when some are security updates)
                 if let (Some((total, security)), true) = (state.updates_badge, crate::updates_badge::is_store(app_id)) {
-                    draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
+                    draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::updates_badge::label(total), if security > 0 { pal.danger } else { pal.ink }, scale);
                 }
                 // BL3242: per-app notification count badge (a red pill 18 px tall,
                 // white 12 px number) at top-right of 32 px icon. Updates within
                 // 80 ms (instant token) per look-and-feel.md §9.
                 let unread_here = crate::notif_badges::unread_for(&state.notifications, app_id);
                 if unread_here > 0 {
-                    draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::notif_badges::label(unread_here), state.theme.danger, scale);
+                    draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::notif_badges::label(unread_here), pal.danger, scale);
                 }
             }
             // BL9606 (astra57/bar-focused-app-name): two-part centre title —
@@ -4153,7 +4022,7 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
                     match state.capture_elapsed {
                         // BL1823, shell-micro-visuals.md 3.1: the recording chip: danger at 16 %, a red dot, the time, the stop square
                         Some(secs) => draw_recording_chip(state, &mut pixmap, ex, ey, ew, ph, secs, scale),
-                        None => fill_circle(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, 4.0, state.theme.danger, 1.0, scale),
+                        None => fill_circle(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, 4.0, pal.danger, 1.0, scale),
                     }
                 }
             }
@@ -4205,7 +4074,7 @@ Element::Wifi { signal_level, .. } => {
                 let btn_y = ey + (ph - crate::bar::BAR_BTN_H) / 2.0;
                 // BL9800: the Control Centre glyph is the two-switch glyph of macOS, flat like every tray glyph
                 paint_icon_button_fill(&mut pixmap, &state.theme, ex, btn_y, ew, crate::bar::BAR_BTN_H, open, ha, scale, ButtonKind::Tray);
-                glyphs::draw_control_centre_glyph(&mut pixmap, ex + ew / 2.0, btn_y + crate::bar::BAR_BTN_H / 2.0, bar_ink(state, state.theme.token("text_primary").unwrap_or(state.theme.fg)), scale);
+                glyphs::draw_control_centre_glyph(&mut pixmap, ex + ew / 2.0, btn_y + crate::bar::BAR_BTN_H / 2.0, bar_ink(state), scale);
             }
             Element::DateTime(text) => {
                 // BL5401: centre a BAR_BTN_H capsule within the slot so the
@@ -4219,26 +4088,26 @@ Element::Wifi { signal_level, .. } => {
             Element::KeyboardLayout(layout) => {
                 // Keyboard layout indicator: uppercase short code (e.g. "US", "DE")
                 // Drawn as centred text within the hit target area.
-                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, layout, state.theme.fg, scale);
+                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, layout, pal.ink, scale);
             }
             // BL9701: on-screen keyboard toggle button for touch devices.
             Element::OskButton { active } => {
                 // BL9800: the bar's own keyboard glyph at the tray size, not a text character of another weight
-                let color = if *active { state.theme.token("accent").unwrap_or(state.theme.fg) } else { bar_ink(state, state.theme.token("text_primary").unwrap_or(state.theme.fg)) };
+                let color = if *active { pal.ink } else { bar_ink(state) };
                 glyphs::draw_bar_glyph(&mut pixmap, "keyboard", ex + ew / 2.0, ey + ph / 2.0, color, 1.0, scale);
             }
             // BL2732: input method indicator abbreviation (e.g. "EN", "中", "あ")
             Element::InputMethod(abbrev) => {
-                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, abbrev, state.theme.fg, scale);
+                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, abbrev, pal.ink, scale);
             }
             // BL2479: the latched modifiers: the keyboard glyph, then their names
             Element::StickyKeys(names) => {
-                glyphs::draw_glyph(&mut pixmap, "keyboard", ex + 9.0, ey + ph / 2.0, bar_ink(state, state.theme.fg), 1.0, scale);
-                draw_text_centred(state, &mut pixmap, ex + 22.0, ey, ew - 22.0, ph, names, state.theme.fg, scale);
+                glyphs::draw_glyph(&mut pixmap, "keyboard", ex + 9.0, ey + ph / 2.0, bar_ink(state), 1.0, scale);
+                draw_text_centred(state, &mut pixmap, ex + 22.0, ey, ew - 22.0, ph, names, pal.ink, scale);
             }
             Element::GpuWarning(sw) => draw_gpu_warning(state, &mut pixmap, ex, ey, ew, ph, *sw, scale),
             Element::ShowDesktop => {
-                glyphs::draw_show_desktop_icon(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, bar_ink(state, state.theme.fg), 1.0, scale);
+                glyphs::draw_show_desktop_icon(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, bar_ink(state), 1.0, scale);
             }
             Element::TrayIcon { bus_name, icon_name, .. } => {
                 // BL5401: centre a BAR_BTN_H capsule within the slot so tray
@@ -4246,19 +4115,21 @@ Element::Wifi { signal_level, .. } => {
  let btn_y = ey + (ph - crate::bar::BAR_BTN_H) / 2.0;
  draw_tray_icon(state, &mut pixmap, ex, btn_y, ew, crate::bar::BAR_BTN_H, bus_name, icon_name, scale, ha);
             }
-            // BL329: overflow chevron — right-pointing triangle indicating collapsed icons.
+            // BL329 overflow chevron; BL10007 (owner/topbar-solid-no-islands): a left-pointing mark left of
+            // the system icons — the hidden tray icons lie to its left.
             Element::OverflowChevron => {
                 let open = matches!(state.popup_kind(), Some(crate::popup::PopupKind::TrayOverflow));
-                glyphs::draw_bar_glyph_h(&mut pixmap, "chevron-down", ex + ew / 2.0, ey + ph / 2.0, bar_ink(state, if open { state.theme.accent } else { state.theme.fg }), 1.0, scale, CHEVRON_INK_H);
+                glyphs::draw_bar_glyph_h(&mut pixmap, "chevron-left", ex + ew / 2.0, ey + ph / 2.0, bar_ink(state), 1.0, scale, CHEVRON_INK_H);
             }
             // BL1528: "+N" for the open apps that do not fit; same ink and text drawing as the other bar text items.
             Element::Privacy { kind, .. } => {
-                paint_privacy_glyph(&mut pixmap, state.theme.dark, *kind, ex, ey, ew, ph, scale);
+                paint_privacy_glyph(&mut pixmap, true, *kind, ex, ey, ew, ph, scale);
             }
             Element::AppOverflow { count } => {
                 let open = matches!(state.popup_kind(), Some(crate::popup::PopupKind::AppOverflow));
-                let col = bar_ink(state, if open { state.theme.accent } else { state.theme.fg });
-                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, &format!("+{}", count), col, scale);
+                let col = bar_ink(state);
+                // BL10007 (owner/topbar-solid-no-islands): a right-pointing » chevron with a small count badge
+                paint_app_overflow_chevron(state, &mut pixmap, ex, ey, ew, ph, *count, col, scale);
             }
             // BL4929: the media capsule in the per-output frame path too
             #[allow(unreachable_patterns)] // BL4845 warnings sweep
@@ -4316,6 +4187,9 @@ pub fn draw_bar(state: &mut State) {
 }
 
 fn draw_bar_inner(state: &mut State) {
+    // BL10023 (owner/topbar-black-always): the bar paints from its own palette, never from the
+    // look — the maintainers wants one black bar whatever the theme.
+    let pal = crate::solid_bar::BarPalette::new();
     // BL3276: apply current locale's layout direction to the toolkit so
     // mirror_x, mirror_rect and flip_icon reflect the active direction.
     // The returned bool signals a direction change (the compositor would
@@ -4378,6 +4252,8 @@ fn draw_bar_inner(state: &mut State) {
     // BL9805 (design review 14 Dec 5:37 PM): the slot is ONE compact menu button right after the Sankasi logo.
     state.layout.has_app_menu = true;
     // BL5144: pass top bar clock mode for compact clock display.
+    // BL10007: the demo/test switch SANKASI_TOPBAR_FORCE_OVERFLOW=1 collapses both overflow groups
+    state.layout.force_overflow = crate::solid_bar::force_overflow();
     state.layout.compute_with_power_and_mode(
         pw,
         ph,
@@ -4475,7 +4351,7 @@ fn draw_bar_inner(state: &mut State) {
                 // BL9805 (design review 14 Dec 5:37 PM): ONE compact menu button right after the Sankasi logo; it opens the
                 // focused app's menus (File >, Edit >, View >, Window >, Help >). Half opacity with no app focused.
                 let open = state.popup_kind() == Some(crate::popup::PopupKind::AppMenu);
-                let ink = bar_ink(state, if open { state.theme.accent } else { state.theme.fg });
+                let ink = bar_ink(state);
                 glyphs::draw_bar_glyph_h(&mut pixmap, "app-menu", ex + ew / 2.0, ey + ph / 2.0, ink, if menu_disabled { 0.5 } else { 1.0 }, scale, glyphs::MENU_BTN_INK_PX);
             }
             Element::AppIcon { app_id, label, icon, active, running, demands_attention, .. } => {
@@ -4483,13 +4359,13 @@ fn draw_bar_inner(state: &mut State) {
                 // slot at rest (the enlarged icon, its badges and the caption are the overlay's).
                 if !state.dock_covers(state.primary_output.clone(), idx) {
                     // BL1703/BL1704: as above; the old top-right workspace-count badge is gone from the icon silhouette.
-                    let (accent, warn) = (state.theme.accent, state.theme.warn);
+                    let (accent, warn) = (pal.ink, pal.warn);
                     paint_app_icon(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, scale);
                     // the Store's icon carries the number of pending updates (red when some are security updates)
                     if let (Some((total, security)), true) = (state.updates_badge, crate::updates_badge::is_store(app_id)) {
                         let saved_metrics = state.text.metrics;
                         state.text.metrics = cosmic_text::Metrics::new(8.0, 8.0 * 1.2);
-                        draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
+                        draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::updates_badge::label(total), if security > 0 { pal.danger } else { pal.ink }, scale);
                         state.text.metrics = saved_metrics;
                     }
                     // BL3242: per-app notification count badge (a red pill 18 px tall,
@@ -4497,7 +4373,7 @@ fn draw_bar_inner(state: &mut State) {
                     // 80 ms (instant token) per look-and-feel.md §9.
                     let unread_here = crate::notif_badges::unread_for(&state.notifications, app_id);
                     if unread_here > 0 {
-                        draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::notif_badges::label(unread_here), state.theme.danger, scale);
+                        draw_count_badge(state, &mut pixmap, ex + ew, app_badge_cy(ey, ph), &crate::notif_badges::label(unread_here), pal.danger, scale);
                     }
                 }
             }
@@ -4524,7 +4400,7 @@ fn draw_bar_inner(state: &mut State) {
                     match state.capture_elapsed {
                         // BL1823, shell-micro-visuals.md 3.1: the recording chip: danger at 16 %, a red dot, the time, the stop square
                         Some(secs) => draw_recording_chip(state, &mut pixmap, ex, ey, ew, ph, secs, scale),
-                        None => fill_circle(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, 4.0, state.theme.danger, 1.0, scale),
+                        None => fill_circle(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, 4.0, pal.danger, 1.0, scale),
                     }
                 }
             }
@@ -4576,7 +4452,7 @@ Element::Wifi { signal_level, .. } => {
                 let btn_y = ey + (ph - crate::bar::BAR_BTN_H) / 2.0;
                 // BL9800: the Control Centre glyph is the two-switch glyph of macOS, flat like every tray glyph
                 paint_icon_button_fill(&mut pixmap, &state.theme, ex, btn_y, ew, crate::bar::BAR_BTN_H, open, ha, scale, ButtonKind::Tray);
-                glyphs::draw_control_centre_glyph(&mut pixmap, ex + ew / 2.0, btn_y + crate::bar::BAR_BTN_H / 2.0, bar_ink(state, state.theme.token("text_primary").unwrap_or(state.theme.fg)), scale);
+                glyphs::draw_control_centre_glyph(&mut pixmap, ex + ew / 2.0, btn_y + crate::bar::BAR_BTN_H / 2.0, bar_ink(state), scale);
             }
             Element::DateTime(text) => {
                 // Spec §1.3: date/time uses text_primary, not text_muted; BL702: tabular figures
@@ -4584,26 +4460,26 @@ Element::Wifi { signal_level, .. } => {
             }
             Element::KeyboardLayout(layout) => {
                 // Keyboard layout indicator: uppercase short code (e.g. "US", "DE")
-                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, layout, state.theme.fg, scale);
+                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, layout, pal.ink, scale);
             }
             // BL9701: on-screen keyboard toggle button for touch devices.
             Element::OskButton { active } => {
                 // BL9800: the bar's own keyboard glyph at the tray size, not a text character of another weight
-                let color = if *active { state.theme.token("accent").unwrap_or(state.theme.fg) } else { bar_ink(state, state.theme.token("text_primary").unwrap_or(state.theme.fg)) };
+                let color = if *active { pal.ink } else { bar_ink(state) };
                 glyphs::draw_bar_glyph(&mut pixmap, "keyboard", ex + ew / 2.0, ey + ph / 2.0, color, 1.0, scale);
             }
             // BL2732: input method indicator abbreviation (e.g. "EN", "中", "あ")
             Element::InputMethod(abbrev) => {
-                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, abbrev, state.theme.fg, scale);
+                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, abbrev, pal.ink, scale);
             }
             // BL2479: the latched modifiers: the keyboard glyph, then their names
             Element::StickyKeys(names) => {
-                glyphs::draw_glyph(&mut pixmap, "keyboard", ex + 9.0, ey + ph / 2.0, bar_ink(state, state.theme.fg), 1.0, scale);
-                draw_text_centred(state, &mut pixmap, ex + 22.0, ey, ew - 22.0, ph, names, state.theme.fg, scale);
+                glyphs::draw_glyph(&mut pixmap, "keyboard", ex + 9.0, ey + ph / 2.0, bar_ink(state), 1.0, scale);
+                draw_text_centred(state, &mut pixmap, ex + 22.0, ey, ew - 22.0, ph, names, pal.ink, scale);
             }
             Element::GpuWarning(sw) => draw_gpu_warning(state, &mut pixmap, ex, ey, ew, ph, *sw, scale),
             Element::ShowDesktop => {
-                glyphs::draw_show_desktop_icon(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, bar_ink(state, state.theme.fg), 1.0, scale);
+                glyphs::draw_show_desktop_icon(&mut pixmap, ex + ew / 2.0, ey + ph / 2.0, bar_ink(state), 1.0, scale);
             }
             Element::TrayIcon { bus_name, icon_name, .. } => {
                 // BL5401: centre a BAR_BTN_H capsule within the slot so tray
@@ -4611,19 +4487,21 @@ Element::Wifi { signal_level, .. } => {
  let btn_y = ey + (ph - crate::bar::BAR_BTN_H) / 2.0;
  draw_tray_icon(state, &mut pixmap, ex, btn_y, ew, crate::bar::BAR_BTN_H, bus_name, icon_name, scale, ha);
             }
-            // BL329: overflow chevron — right-pointing triangle indicating collapsed icons.
+            // BL329 overflow chevron; BL10007 (owner/topbar-solid-no-islands): a left-pointing mark left of
+            // the system icons — the hidden tray icons lie to its left.
             Element::OverflowChevron => {
                 let open = matches!(state.popup_kind(), Some(crate::popup::PopupKind::TrayOverflow));
-                glyphs::draw_bar_glyph_h(&mut pixmap, "chevron-down", ex + ew / 2.0, ey + ph / 2.0, bar_ink(state, if open { state.theme.accent } else { state.theme.fg }), 1.0, scale, CHEVRON_INK_H);
+                glyphs::draw_bar_glyph_h(&mut pixmap, "chevron-left", ex + ew / 2.0, ey + ph / 2.0, bar_ink(state), 1.0, scale, CHEVRON_INK_H);
             }
             // BL1528: "+N" for the open apps that do not fit; same ink and text drawing as the other bar text items.
             Element::Privacy { kind, .. } => {
-                paint_privacy_glyph(&mut pixmap, state.theme.dark, *kind, ex, ey, ew, ph, scale);
+                paint_privacy_glyph(&mut pixmap, true, *kind, ex, ey, ew, ph, scale);
             }
             Element::AppOverflow { count } => {
                 let open = matches!(state.popup_kind(), Some(crate::popup::PopupKind::AppOverflow));
-                let col = bar_ink(state, if open { state.theme.accent } else { state.theme.fg });
-                draw_text_centred(state, &mut pixmap, ex, ey, ew, ph, &format!("+{}", count), col, scale);
+                let col = bar_ink(state);
+                // BL10007 (owner/topbar-solid-no-islands): a right-pointing » chevron with a small count badge
+                paint_app_overflow_chevron(state, &mut pixmap, ex, ey, ew, ph, *count, col, scale);
             }
             // BL4929: the media capsule in the per-output frame path too
             Element::Media { playing, title } => {
@@ -4693,7 +4571,7 @@ Element::Wifi { signal_level, .. } => {
         // Background: panel token at full opacity, 4px radius
         fill_rounded_rect(&mut pixmap, tx, ty, tip_w, tip_h, 4.0, state.theme.panel, 1.0, scale);
         // Text: foreground colour, centred in the tooltip rect
-        draw_text_centred(state, &mut pixmap, tx, ty, tip_w, tip_h, label, state.theme.fg, scale);
+        draw_text_centred(state, &mut pixmap, tx, ty, tip_w, tip_h, label, pal.ink, scale);
     }
 
     // Draw popup if one is open and dirty
@@ -4797,6 +4675,7 @@ pub(crate) fn chip_geometry(ex: f32, y: f32, ew: f32, k: f32) -> ChipGeometry {
 /// dot, 6 px, the elapsed time `HH:MM:SS` in mono 12 px tabular-nums, 4 px, and the stop button (the `stop-square` glyph in a 28 px target
 /// with a hover fill). It enters over 140 ms, opacity and scale 0.96 to 1.0; under Reduce motion it is there at once, at full size.
 fn draw_recording_chip(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, secs: u64, scale: f32) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     let enter = match state.capture_chip_at {
         Some(t) if !state.theme.reduce_motion => (t.elapsed().as_secs_f32() / 0.14).clamp(0.0, 1.0),
         _ => 1.0,
@@ -4804,14 +4683,14 @@ fn draw_recording_chip(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew:
     let k = 0.96 + 0.04 * enter;
     let y = ey + (ph - 28.0) / 2.0;
     let g = chip_geometry(ex, y, ew, k);
-    let danger = state.theme.danger;
+    let danger = pal.danger;
     fill_rounded_rect(pm, g.pill.0, g.pill.1, g.pill.2, g.pill.3, 14.0 * k, danger, 0.16 * enter, scale);
     fill_circle(pm, g.dot_centre.0, g.dot_centre.1, g.dot_r, danger, enter, scale);
     let text = format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
     draw_text_centred(state, pm, g.time_box.0, g.time_box.1, g.time_box.2, g.time_box.3, &text, danger, scale);
     let t = g.stop_target;
     if state.pointer_x as f32 >= t.0 && (state.pointer_x as f32) < t.0 + t.2 && (state.pointer_y as f32) < ph {
-        fill_rounded_rect(pm, t.0, t.1, t.2, t.3, 8.0 * k, state.theme.hover, 0.10, scale);
+        fill_rounded_rect(pm, t.0, t.1, t.2, t.3, 8.0 * k, pal.ink, 0.10, scale);
     }
     let q = g.stop_glyph;
     fill_rounded_rect(pm, q.0, q.1, q.2, q.3, 1.0 * k, danger, enter, scale);
@@ -4859,6 +4738,32 @@ fn stroke_circle(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, sw: f32, color: Rgb,
 /// now-playing title in text_secondary, and — only while the pointer is over it — play/pause and skip-forward
 /// controls revealed over the `motion.duration.fast` token (140 ms, standard ease; BL593's hover alpha carries
 /// the reveal). The pill's tint is the bar's own glass (bar_tint) so it reads as one material with the bar.
+/// BL10007 (owner/topbar-solid-no-islands): the app row's overflow trigger — a » (the chevron-right glyph
+/// drawn twice, APP_OVERFLOW_CHEVRON_SPACING apart, the pair shifted APP_OVERFLOW_CHEVRON_SHIFT px left of the
+/// slot centre) with the hidden app count as a small badge at the slot's top-right. The chevron opens the
+/// hidden-apps popover (BL1528).
+fn paint_app_overflow_chevron(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32,
+    count: u32, col: Rgb, scale: f32) {
+    use crate::solid_bar::{APP_OVERFLOW_BADGE_INK_PX, APP_OVERFLOW_BADGE_TOP, APP_OVERFLOW_CHEVRON_SHIFT, APP_OVERFLOW_CHEVRON_SPACING};
+    let cy = ey + ph / 2.0;
+    let cx = ex + ew / 2.0 - APP_OVERFLOW_CHEVRON_SHIFT;
+    for dx in [-APP_OVERFLOW_CHEVRON_SPACING / 2.0, APP_OVERFLOW_CHEVRON_SPACING / 2.0] {
+        glyphs::draw_bar_glyph_h(pm, "chevron-right", cx + dx, cy, col, 1.0, scale, CHEVRON_INK_H);
+    }
+    // the small count badge: the number in 10 px ink, right-aligned at the slot's top-right
+    let label = count.to_string();
+    let lw = {
+        let cell = std::cell::RefCell::new(&mut state.text);
+        let w = cell.borrow_mut().measure_width(&label);
+        w
+    };
+    let saved = state.text.metrics;
+    state.text.metrics = cosmic_text::Metrics::new(APP_OVERFLOW_BADGE_INK_PX, APP_OVERFLOW_BADGE_INK_PX + 3.0);
+    draw_text_centred(state, pm, ex + ew - lw - 1.0, ey + APP_OVERFLOW_BADGE_TOP, lw + 2.0, APP_OVERFLOW_BADGE_INK_PX + 4.0,
+        &label, col, scale);
+    state.text.metrics = saved;
+}
+
 fn draw_media_capsule(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, playing: bool, title: &str, scale: f32, ha: f64) {
     let hover = ha as f32;
     let y = ey + (ph - 28.0) / 2.0;
@@ -4866,11 +4771,11 @@ fn draw_media_capsule(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: 
     // glass treatment — tint fill at 0.32 α transmitting backdrop colour with a
     // uniform rim highlight at α 0.10. Replaces the previous opaque fill + hard
     // line outline that read as a dark solid pill rather than illuminated glass.
-    let base = state.theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-    fill_rounded_rect(pm, ex, y, ew, 28.0, 14.0, base, 0.32, scale);
-    bar_capsule_edge(pm, state.theme.dark, ex, y, ew, 28.0, 14.0, scale);
-    let fg = bar_ink(state, state.theme.fg);
-    let mut_ink = bar_ink(state, state.theme.mut_);
+    // BL10007 (owner/topbar-solid-no-islands): the media capsule's glass pill is gone — the note glyph and the
+    // title sit straight on the solid bar, and the hover controls fade in over the bar like every other item.
+    let _ = (state.theme.dark, ex, y, ew);
+    let fg = bar_ink(state);
+    let mut_ink = bar_ink(state);
     // the note glyph marks media; while playing its opacity breathes gently (a 1 s sine, skipped under Reduce Motion)
     static MEDIA_PULSE_T: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let t = MEDIA_PULSE_T.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
@@ -4933,23 +4838,19 @@ fn draw_avatar_circle(
 /// housings, so the avatar has consistent visual weight with outlined capsules.
 /// Hover fill follows the other bar buttons.
 fn draw_user_button(state: &mut State, pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32, scale: f32, hover: f64) {
-    // BL9671 (pc5audit/global-status-bar): unify the user/profile capsule with
-    // other status items — same pill shape (h/2 radius), same glass fill
-    // (surface_elevated at 0.32 α), same hover wash. Replaces the prior
-    // outline-only rounded-rect (radius 6) that read as inconsistent.
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
+    // BL9671 (pc5audit/global-status-bar): the user/profile button is treated like the other status items
+    // (BL10072: flat at rest, the bar's solid hover tone).
     const AVATAR: f32 = 18.0; // BL9792: the avatar disc joins the uniform 18 px tray box
-    let r = ph / 2.0; // pill shape matching other status capsules
-    let base = state.theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-    fill_rounded_rect(pm, ex, ey, ew, ph, r, base, 0.32, scale);
+    // BL10072: flat at rest like every bar item; hover is the solid 12 % tone of the bar, radius 6
     if hover > 0.001 {
-        let hover_color = state.theme.token("hover").unwrap_or(state.theme.hover);
-        fill_rounded_rect(pm, ex, ey, ew, ph, r, hover_color, (0.08 * hover as f32).clamp(0.0, 0.08), scale);
+        fill_rounded_rect(pm, ex, ey, ew, ph, crate::solid_bar::TONE_RADIUS, pal.hover, hover.clamp(0.0, 1.0) as f32, scale);
     }
     let ax = ex + (ew - AVATAR) / 2.0;
     let ay = ey + (ph - AVATAR) / 2.0;
     // Owner fix (macOS Tahoe): clean avatar circle, no dark smudge ring.
     // Photo avatars render as a clean clipped circle with no visible border.
-    let border = state.theme.token("border").unwrap_or([60, 65, 73]);
+    let border = pal.ink;
     let path = state.system.avatar_path.clone();
     // Clean circle: rim_alpha 0.0 removes the dark outline that caused the smudge.
     if !path.is_empty() && blit_avatar_circle_rim(pm, ax, ay, AVATAR, &path, scale, border, 0.0) {
@@ -4979,9 +4880,7 @@ fn draw_cc_session_row(state: &mut State, pm: &mut Pixmap, r: &crate::control_ce
     }
 }
 
-/// BL9855: the launcher's bottom row: the account on the left, Lock / Sleep / Log Out / Restart / Shut Down round buttons on the
-/// right (Shut Down in the danger colour), a hairline along its top. BL9938: the avatar, the name and the buttons share the row's
-/// middle line, and the row has the grid's side padding.
+/// BL10051: the live launcher's macOS-style footer: account, four quick utility apps, then filled Lock / Sleep / Power buttons.
 pub(crate) fn draw_launcher_power_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, inactive: bool, full_name: &str, user_name: &str, pw: f32, body_h: f32, scale: f32) {
     use crate::launcher_grid as lg;
     let (x, y, w, h) = lg::power_row_rect(pw, body_h);
@@ -4989,8 +4888,9 @@ pub(crate) fn draw_launcher_power_row(pm: &mut Pixmap, text: &mut crate::text::T
     let line = if theme.dark { [255, 255, 255] } else { [0, 0, 0] };
     fill_rounded_rect(pm, x, y, w, 1.0, 0.0, line, 0.10, scale);
     let d = lg::POWER_AVATAR_D;
-    paint_avatar_fallback(pm, text, theme, inactive, full_name, user_name, x + d / 2.0, cy, d, scale);
+    paint_avatar_fallback(pm, theme, inactive, full_name, user_name, x + d / 2.0, cy, d, scale);
     let buttons = lg::power_buttons(pw, body_h);
+    let utility = ["settings", "folder", "shopping-bag", "terminal"];
     let name_x = x + d + lg::POWER_NAME_GAP;
     let saved = text.metrics;
     text.metrics = cosmic_text::Metrics::new(13.0, 18.0);
@@ -5002,34 +4902,34 @@ pub(crate) fn draw_launcher_power_row(pm: &mut Pixmap, text: &mut crate::text::T
     };
     crate::count_badge::line_centred(pm, text, name_x, cy, &shown, cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
     text.metrics = saved;
+    let utility_start = (name_x + 116.0).min(buttons[0].0 - 176.0);
+    for (i, icon) in utility.iter().enumerate() {
+        let ux = utility_start + i as f32 * 32.0;
+        let uy = y + 14.0;
+        // BL10051: utility labels are tooltips only; the footer is a clean 24 pt icon row with 8 pt gaps.
+        glyphs::draw_glyph(pm, icon, ux + 12.0, uy + 12.0, theme.fg, 1.35, scale);
+    }
     for (&(bx, by, bw, bh), (icon, _, action)) in buttons.iter().zip(lg::POWER_BUTTONS.iter()) {
-        fill_rounded_rect(pm, bx, by, bw, bh, bw / 2.0, line, 0.10, scale);
-        let ink = if *action == crate::state::HubConfirmAction::PowerOff { theme.danger } else { theme.fg };
-        glyphs::draw_glyph(pm, icon, bx + bw / 2.0, by + bh / 2.0, ink, 1.0, scale);
+        fill_rounded_rect(pm, bx, by, bw, bh, bw / 2.0, line, 0.0, scale);
+        glyphs::draw_glyph(pm, icon, bx + bw / 2.0, by + bh / 2.0, theme.fg, 1.0, scale);
     }
 }
 
 /// The avatar without a photo, of the signed-in user ([`paint_avatar_fallback`]).
 fn draw_avatar_fallback(state: &mut State, pm: &mut Pixmap, cx: f32, cy: f32, d: f32, scale: f32) {
-    paint_avatar_fallback(pm, &mut state.text, &state.theme, state.bar_inactive, &state.system.user_full_name, &state.system.user_name, cx, cy, d, scale);
+    paint_avatar_fallback(pm, &state.theme, state.bar_inactive, &state.system.user_full_name, &state.system.user_name, cx, cy, d, scale);
 }
 
-/// The avatar without a photo: a neutral disc (the `selected` surface, not the accent) with the user's initial, or a person
-/// silhouette when there is no usable name (design review 26 Nov: no brown disc, no "?").
+/// The avatar without a photo: the account's monogram, or a person silhouette on a neutral disc when there is no usable name (design
+/// review 26 Nov: no brown disc, no "?").
 #[allow(clippy::too_many_arguments)]
-fn paint_avatar_fallback(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, inactive: bool, full_name: &str, user_name: &str, cx: f32, cy: f32, d: f32, scale: f32) {
+fn paint_avatar_fallback(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, inactive: bool, full_name: &str, user_name: &str, cx: f32, cy: f32, d: f32, scale: f32) {
+    if blit_monogram(pm, cx, cy, d, full_name, user_name, scale) {
+        return;
+    }
     let disc = theme.token("selected").unwrap_or(theme.hover);
     glyphs::draw_avatar_disc(pm, cx, cy, d, disc, scale);
-    match glyphs::avatar_mark(full_name, user_name) {
-        glyphs::AvatarMark::Initial(c) => {
-            let saved = text.metrics;
-            text.metrics = cosmic_text::Metrics::new(d * 0.55, d * 0.55 * 1.2);
-            // BL9938: the initial's own ink in the middle of the disc
-            crate::count_badge::ink_centred(pm, text, cx, cy, &c.to_string(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
-            text.metrics = saved;
-        }
-        glyphs::AvatarMark::Silhouette => glyphs::draw_silhouette(pm, cx, cy, d, monitor_ink(theme, inactive, mix_rgb(disc, theme.fg, 0.75)), scale),
-    }
+    glyphs::draw_silhouette(pm, cx, cy, d, monitor_ink(theme, inactive, mix_rgb(disc, theme.fg, 0.75)), scale);
 }
 
 /// Pure avatar blit: decode PNG at `path`, clip to a circle of `size` logical
@@ -5051,6 +4951,29 @@ pub(crate) fn blit_avatar_circle(
 /// 0.14 light (`material.switcher.edge_definition`), a flat stroke with no feathering: softness through transparency, not a solid ring.
 pub(crate) fn avatar_rim_alpha(dark: bool) -> f32 {
     sankasi_ui::theme::tokens()["material"]["switcher"]["edge_definition"][if dark { "dark" } else { "light" }].as_f64().unwrap_or(if dark { 0.10 } else { 0.14 }) as f32
+}
+
+/// A square picture through the round hole of an avatar, centred at (cx, cy).
+fn blit_disc(pm: &mut Pixmap, pic: &Pixmap, cx: f32, cy: f32, scale: f32) -> bool {
+    let Some(mut mask) = tiny_skia::Mask::new(pm.width(), pm.height()) else { return false };
+    let r = pic.width() as f32 / 2.0;
+    let mut hole = PathBuilder::new();
+    hole.push_circle(cx * scale, cy * scale, r);
+    let Some(hole) = hole.finish() else { return false };
+    mask.fill_path(&hole, FillRule::Winding, true, Transform::identity());
+    let (x, y) = ((cx * scale - r).round() as i32, (cy * scale - r).round() as i32);
+    pm.draw_pixmap(x, y, pic.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), Some(&mask));
+    true
+}
+
+/// BL10045: the account's monogram, the same as in the installer, the login and lock screens and Settings: white initials on soft grey.
+/// False when neither name has a letter (the person silhouette is drawn then).
+pub(crate) fn blit_monogram(pm: &mut Pixmap, cx: f32, cy: f32, d: f32, full_name: &str, user_name: &str, scale: f32) -> bool {
+    let n = (d * scale).round() as u32;
+    let Some(px) = [full_name, user_name].iter().find_map(|name| sankasi_toolkit::login_mac::monogram(name, n)) else { return false };
+    let Some(size) = tiny_skia::IntSize::from_wh(n, n) else { return false };
+    // opaque: premultiplied as it is
+    Pixmap::from_vec(px, size).is_some_and(|pic| blit_disc(pm, &pic, cx, cy, scale))
 }
 
 /// `blit_avatar_circle` with the rim at `rim_alpha` (1.0 is the solid ring of BL644).
@@ -5080,7 +5003,7 @@ pub(crate) fn blit_avatar_circle_rim(
         let info = reader.next_frame(&mut buf).ok()?;
         let pixels = &buf[..info.buffer_size()];
 
-        // Convert to RGBA pixmap, scaling to target size via nearest-neighbour.
+        // Convert to RGBA pixmap, scaling to target size.
         let src_w = info.width;
         let src_h = info.height;
         if src_w == 0 || src_h == 0 {
@@ -5095,23 +5018,36 @@ pub(crate) fn blit_avatar_circle_rim(
         };
         let mut avatar = Pixmap::new(px_size, px_size)?;
         let dst_pixels = avatar.pixels_mut();
+        // the mean of the source px under each px: a detailed picture does not sparkle at 40 px
+        let span = |d: u32, of: u32| -> (u32, u32) {
+            let a = (d as u64 * of as u64 / px_size as u64) as u32;
+            (a, (((d + 1) as u64 * of as u64).div_ceil(px_size as u64) as u32).clamp(a + 1, of))
+        };
+        if pixels.len() < src_w as usize * src_h as usize * chans {
+            return None;
+        }
         for dy in 0..px_size {
             for dx in 0..px_size {
-                let sx = ((dx as f32 / px_size as f32) * src_w as f32) as u32;
-                let sy = ((dy as f32 / px_size as f32) * src_h as f32) as u32;
-                let si = ((sy.min(src_h - 1) * src_w + sx.min(src_w - 1)) as usize) * chans;
-                let di = (dy * px_size + dx) as usize;
-                if si + chans > pixels.len() || di >= dst_pixels.len() {
-                    continue;
+                let ((x0, x1), (y0, y1)) = (span(dx, src_w), span(dy, src_h));
+                let mut sum = [0u64; 4];
+                for sy in y0..y1 {
+                    for sx in x0..x1 {
+                        let p = &pixels[(sy as usize * src_w as usize + sx as usize) * chans..][..chans];
+                        let (r, g, b, a) = match chans {
+                            1 => (p[0], p[0], p[0], 255),
+                            2 => (p[0], p[0], p[0], p[1]),
+                            3 => (p[0], p[1], p[2], 255),
+                            _ => (p[0], p[1], p[2], p[3]),
+                        };
+                        for (s, c) in sum.iter_mut().zip([r as u64 * a as u64, g as u64 * a as u64, b as u64 * a as u64, a as u64]) {
+                            *s += c;
+                        }
+                    }
                 }
-                let p = &pixels[si..si + chans];
-                let (r, g, b, a) = match chans {
-                    1 => (p[0], p[0], p[0], 255),
-                    2 => (p[0], p[0], p[0], p[1]),
-                    3 => (p[0], p[1], p[2], 255),
-                    _ => (p[0], p[1], p[2], p[3]),
-                };
-                dst_pixels[di] = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+                let a = sum[3].max(1);
+                let mean = |v: u64| ((v + a / 2) / a) as u8;
+                let alpha = (sum[3] / (((x1 - x0) * (y1 - y0)) as u64)) as u8;
+                dst_pixels[(dy * px_size + dx) as usize] = tiny_skia::ColorU8::from_rgba(mean(sum[0]), mean(sum[1]), mean(sum[2]), alpha).premultiply();
             }
         }
         Some(avatar)
@@ -5119,48 +5055,14 @@ pub(crate) fn blit_avatar_circle_rim(
 
     match loaded {
         Some(avatar) => {
-            // Create circular clip mask.
-            let mut mask = match tiny_skia::Mask::new(pm.width(), pm.height()) {
-                Some(m) => m,
-                None => return false,
-            };
-            // BL3922: soften avatar rim to match popover enclosure radius (md=10 px)
-            // instead of a perfect circle, use a rounded rectangle with RADIUS_MD.
-            let r = px_size as f32 / 2.0;
-            let ox = (x * scale).round();
-            let oy = (y * scale).round();
-            let radius_md = (sankasi_toolkit::anim::RADIUS_MD as f32 * scale).min(r);
-            if let Some(rr) = sankasi_toolkit::controls_skia::round_rect_path(
-                scale, x, y, px_size as f32 / scale, px_size as f32 / scale, radius_md / scale,
-            ) {
-                mask.fill_path(&rr, FillRule::Winding, true, Transform::identity());
+            let (cx, cy) = (x + size / 2.0, y + size / 2.0);
+            if !blit_disc(pm, &avatar, cx, cy, scale) {
+                return false;
             }
-            pm.draw_pixmap(
-                ox as i32,
-                oy as i32,
-                avatar.as_ref(),
-                &tiny_skia::PixmapPaint::default(),
-                Transform::identity(),
-                Some(&mask),
-            );
-            // BL3922: 1px border ring as rounded rect matching popover radius (md=10 px).
-            let outer_w = px_size as f32 / scale;
-            let inner_w = outer_w - 2.0;
-            let radius_md = sankasi_toolkit::anim::RADIUS_MD as f32;
-            let cx_l = ox / scale;
-            let cy_l = oy / scale;
+            // the 1 px rim, inside the disc's edge
             let mut pb = PathBuilder::new();
-            if let Some(outer) = sankasi_toolkit::controls_skia::round_rect_path(
-                scale, cx_l, cy_l, outer_w, outer_w, radius_md.min(outer_w / 2.0),
-            ) {
-                pb.push_path(&outer);
-            }
-            if let Some(inner) = sankasi_toolkit::controls_skia::round_rect_path(
-                scale, cx_l + 1.0, cy_l + 1.0, inner_w, inner_w,
-                (radius_md - 1.0).max(0.0).min(inner_w / 2.0),
-            ) {
-                pb.push_path(&inner);
-            }
+            pb.push_circle(cx * scale, cy * scale, px_size as f32 / 2.0);
+            pb.push_circle(cx * scale, cy * scale, (px_size as f32 / 2.0 - scale).max(0.5));
             if let Some(ring) = pb.finish() {
                 let mut rp = Paint::default();
                 rp.set_color(skia_color(border_col, rim_alpha));
@@ -5531,12 +5433,13 @@ pub(crate) fn draw_spinner(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, colour: Rg
 /// BL1777: the bell. Any unread notification shows one 6 px danger dot at its corner, clear of the bell's outline.
 /// BL3475: when `dnd_active` is true, a diagonal slash overlay is drawn over the bell icon to indicate Do Not Disturb.
 pub(crate) fn paint_bell_button(theme: &sankasi_ui::theme::Theme, inactive: bool, pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, bell_icon: &str, unread: u32, scale: f32, hover_alpha: f64, dnd_active: bool) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     paint_status_button(theme, inactive, pm, x, y, w, h, bell_icon, "notifications-symbolic", scale, hover_alpha, None);
-    glyphs::draw_notification_dot(pm, x, y, w, h, unread, theme.danger, scale);
+    glyphs::draw_notification_dot(pm, x, y, w, h, unread, pal.danger, scale);
     // BL3475: diagonal slash overlay indicating DND is active.
     if dnd_active {
         let mut paint = tiny_skia::Paint::default();
-        paint.set_color_rgba8(theme.mut_[0], theme.mut_[1], theme.mut_[2], 200);
+        paint.set_color_rgba8(pal.ink[0], pal.ink[1], pal.ink[2], 200);
         paint.anti_alias = true;
         let pad = 6.0 * scale;
         let mut path = tiny_skia::PathBuilder::new();
@@ -5548,13 +5451,15 @@ pub(crate) fn paint_bell_button(theme: &sankasi_ui::theme::Theme, inactive: bool
     }
 }
 
-/// BL9972: app badges are centred on the icon tile's top-right corner.  This
+/// BL10014: app badges are compact and anchored at the icon tile's top-right corner.  This
 /// is shared by X11 and Wayland app slots, including both output render paths.
 fn app_badge_cy(ey: f32, ph: f32) -> f32 {
     let (top, height) = app_tile_rect(ey, ph, BAR_APP_ICON_LOGICAL);
-    // BL9989: centre the 18 px badge on the icon tile, not its top edge;
-    // centring on `top` put the upper half outside the bar.
-    top + height / 2.0
+    // BL9989: clamp both edges to the actual bar, not just the icon tile. This
+    // prevents the badge being clipped when a fractional-scale tile reaches
+    // the top edge of the layer surface.
+    let r = crate::count_badge::H / 2.0;
+    (top + r).clamp(r, ph - r).min(top + height - r).max(top + r)
 }
 
 #[cfg(test)]
@@ -5565,8 +5470,10 @@ mod bl9972_badge_tests {
     fn bl9972_badge_is_centred_on_app_tile_top_right_and_readable() {
         let (ey, ph, right) = (2.0, 28.0, 64.0);
         let cy = app_badge_cy(ey, ph);
-        assert_eq!(cy, app_tile_rect(ey, ph, BAR_APP_ICON_LOGICAL).0);
-        assert_eq!(cy, ey + ph / 2.0, "badge centre is inside the app tile and bar");
+        let (top, height) = app_tile_rect(ey, ph, BAR_APP_ICON_LOGICAL);
+        assert_eq!(cy, top + crate::count_badge::H / 2.0);
+        assert!(cy - crate::count_badge::H / 2.0 >= top);
+        assert!(cy + crate::count_badge::H / 2.0 <= top + height);
 
         let scale = 2.0;
         let mut pm = Pixmap::new(160, 80).unwrap();
@@ -5583,6 +5490,19 @@ mod bl9972_badge_tests {
             }
         }
         assert!(red && white, "BL9972: top-right badge must remain readable over orange app art");
+    }
+}
+
+#[cfg(test)]
+mod bl9989_badge_bounds_tests {
+    use super::*;
+    #[test]
+    fn bl9989_badge_stays_inside_bar_at_fractional_edges() {
+        for (ey, ph) in [(0.0, 28.0), (0.5, 28.0), (2.0, 28.0)] {
+            let cy = app_badge_cy(ey, ph);
+            let r = crate::count_badge::H / 2.0;
+            assert!(cy - r >= 0.0 && cy + r <= ph, "badge clipped at ey={ey}: cy={cy}, r={r}, ph={ph}");
+        }
     }
 }
 
@@ -5802,6 +5722,7 @@ fn paint_app_icon_sized(
     app_id: &str, label: &str, icon: &str, active: bool, running: bool, demands_attention: bool, scale: f32,
     icon_logical: f32,
 ) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     // BL9774: the tile stands 4 px in from the bar's top and bottom (it filled the whole 28 px slot)
     let (ty, th) = app_tile_rect(ey, ph, BAR_APP_ICON_LOGICAL.min(icon_logical));
     draw_app_slot_sized(icons, text, accent, pm, ex, ty, ew, th, app_id, label, icon, active || demands_attention, scale, icon_logical);
@@ -5837,7 +5758,7 @@ fn draw_app_button(
     state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32,
     app_id: &str, icon: &str, active: bool, scale: f32, _hover_anim: f64,
 ) {
-    let accent = state.theme.accent;
+    let accent = crate::solid_bar::BarPalette::new().ink; // BL10023: the bar ink is the palette
     draw_app_slot(&mut state.app_icons, &mut state.text, accent, pm, x, y, w, h, app_id, icon, active, scale);
 }
 
@@ -5981,21 +5902,21 @@ pub(crate) fn liquid_capsule_edge(pm: &mut Pixmap, dark: bool, x: f32, y: f32, w
 /// a bright white disk instead of the old accent fill.
 /// BL9537: whether this button is a tray/SNI icon that should render without
 /// a capsule at rest (plain glyph on bar glass, no fill/stroke/pill).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ButtonKind {
-    /// Standard status button: gets capsule fill + edge when active.
+    /// Standard status button. BL10072: flat at rest, the 12 % tone on hover, the 18 % tone when open.
     Status,
-    /// Tray/SNI icon: no capsule at rest; hover = soft wash; active = white disc.
+    /// Tray/SNI icon: the same as a status button since BL10072.
     Tray,
 }
 
-fn paint_icon_button_fill(
+pub(crate) fn paint_icon_button_fill(
     pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme,
     x: f32, y: f32, w: f32, h: f32, active: bool, hover_anim: f64, scale: f32,
     kind: ButtonKind,
 ) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     // BL5179: circular capsule radius — full pill shape for square buttons.
-    let r = (w.min(h)) / 2.0;
     // BL9537 (topbar/tray-capsules-and-edge-lines): tray icons at rest are
     // plain flat glyphs on the bar glass with NO capsule, NO stroke, NO pill.
     // Only hover produces a soft translucent wash; active/open gets a white
@@ -6004,53 +5925,22 @@ fn paint_icon_button_fill(
     // the status buttons of the tray island — a 28 px rest capsule behind an
     // 18 px glyph made every tray item's bounding box 28 px and read as mixed
     // sizes. Hover/pressed wash and the active disc remain.
-    if matches!(kind, ButtonKind::Tray | ButtonKind::Status) && !active {
-        // Hover wash only — no fill, no edge, no capsule.
-        if hover_anim > 0.0 {
-            let hover_color = theme.token("hover").unwrap_or(theme.hover);
-            fill_rounded_rect(pm, x, y, w, h, r, hover_color, 0.08 * hover_anim as f32, scale);
-        }
-        return;
-    }
-    // BL5210 (astra27/topbar-rim-light): glass capsule fill uses tint 0.32 α
-    // per liquid-glass.md spec (blur 48 px, sat 1.6, tint 0.32). The previous
-    // 0.55/0.70 alphas made controls read as matte dark shapes rather than
-    // illuminated glass. Active state lifts to 0.40 α for visual distinction
-    // while staying within the liquid-glass transparency range.
-    let base = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
-    let fill_alpha: f32 = if active { 0.40 } else { 0.32 };
-    let fill = if active {
-        // Lift toward white by 18% when active, matching glass_control.
-        [
-            ((base[0] as f32 * 0.82 + 255.0 * 0.18).round() as u8),
-            ((base[1] as f32 * 0.82 + 255.0 * 0.18).round() as u8),
-            ((base[2] as f32 * 0.82 + 255.0 * 0.18).round() as u8),
-        ]
-    } else {
-        base
-    };
-    fill_rounded_rect(pm, x, y, w, h, r, fill, fill_alpha, scale);
-    // BL9368 (astra49/desktop-bar-glyphs): inactive status glyphs are clear glass
-    // with white glyph and NO surrounding stroke per liquid-glass.md. Only active
-    // states carry the capsule rim; inactive buttons transmit backdrop cleanly.
-    if active {
-        bar_capsule_edge(pm, theme.dark, x, y, w, h, r, scale);
-    }
-    // Hover wash on top of the glass capsule (non-active only).
-    if hover_anim > 0.0 && !active {
-        let hover_color = theme.token("hover").unwrap_or(theme.hover);
-        fill_rounded_rect(pm, x, y, w, h, r, hover_color, 0.08 * hover_anim as f32, scale);
-    }
-    // Active state: thin white wash over the whole control.
-    if active {
-        fill_rounded_rect(pm, x, y, w, h, r, [255, 255, 255], 0.10, scale);
+    // BL10072 (design review 17 Dec: "Top bar hover changes to a white background, it does not fit well"): every bar button is
+    // flat at rest; hover is the solid rgba(255,255,255,0.12) tone of the black bar and open/active the 0.18 tone, radius
+    // 6. The glass capsule, its lifted active disc and its white wash are retired.
+    let _ = (kind, theme);
+    let tone = if active { pal.press } else { pal.hover };
+    let amount = if active { 1.0 } else { hover_anim.clamp(0.0, 1.0) as f32 };
+    if amount > 0.0 {
+        fill_rounded_rect(pm, x, y, w, h, crate::solid_bar::TONE_RADIUS, tone, amount, scale);
     }
 }
 
 /// BL4703: the one active-state fill alpha every bar button shares (icon
 /// buttons and app slots alike), so the pressed/open state has the same
 /// weight everywhere on the bar.
-pub(crate) const ACTIVE_FILL_ALPHA: f32 = 0.22;
+/// BL10072: 0.18, the owner's pressed/open tone (`rgba(255,255,255,0.18)` on the black bar; it was 0.22).
+pub(crate) const ACTIVE_FILL_ALPHA: f32 = crate::solid_bar::PRESS_INK_ALPHA;
 
 fn draw_icon_button_inner(
     theme: &sankasi_ui::theme::Theme,
@@ -6107,18 +5997,22 @@ fn draw_icon_button_inner(
     }
 }
 
-/// Paint the hover, pressed and keyboard-focus states of bar button `idx` (rounded, `hover` / `selected` / `focus_ring` tokens,
-/// look-and-feel section 4). Hover and press are independent animation channels.
+/// Paint the hover, pressed and keyboard-focus states of bar button `idx` (the bar's ink at the hover and the
+/// pressed amount, BL10023's [`crate::solid_bar::BarPalette`], and the `focus_ring` token, look-and-feel section 4).
+/// Hover and press are independent animation channels.
 #[allow(unused_variables)] // BL4845 warnings sweep
 fn draw_element_states(state: &State, pm: &mut Pixmap, idx: usize, elem: &Element, ex: f32, ey: f32, ew: f32, ph: f32, anim: f64, press: f64, disabled: bool, scale: f32) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023
     if matches!(elem, Element::CentreTitle { .. } | Element::StickyKeys(_) | Element::GpuWarning(_) | Element::Capture { .. }) {
         return;
     }
     let st = crate::motion::button_state(anim, press, disabled);
-    let hover = state.theme.token("hover").unwrap_or(state.theme.hover);
-    let selected = state.theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+    // BL10072: hover is the solid 12 % tone of the black bar (eased in by the hover amount), never the white ink at full strength
+    let hover = pal.hover;
+    // BL10015: the pressed state is the bar's own white ink at 16 % over its body (BarPalette::press), not a white disk.
+    let pressed = pal.press;
     let ring = sankasi_toolkit::controls::focus_ring_outer(&state.theme);
-    glyphs::draw_button_states(pm, ex, ey, ew, ph, st, hover, selected, ring, scale);
+    glyphs::draw_button_states(pm, ex, ey, ew, ph, st, hover, pressed, ring, scale);
 }
 
 /// Keep focus above icon and open-state fills so it cannot be painted over.
@@ -6179,6 +6073,7 @@ fn danger_ink_on_glass(danger: Rgb, tint: Rgb, fill_alpha: f32, panel_bg: Rgb) -
 // BL9654: ac_online threads sysfs AC state for plugged-in glyph variants.
 fn draw_power_status(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32,
     battery: bool, charging: bool, percent: u8, ac_online: bool, scale: f32, hover: f64) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     // BL9802: the slot as laid out (the island packs it by the battery's ink), not a fixed 28 px box
     let btn = w;
     if battery {
@@ -6193,7 +6088,7 @@ fn draw_power_status(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32,
         draw_icon_button_animated(state, pm, x, y, btn, h, icon, false, scale, hover);
     }
     // BL1856: an installed update waits for a restart: a dot on the power button, where the restart is
-    glyphs::draw_update_dot(pm, x, y, btn, h, state.updates_restart, state.theme.accent, scale);
+    glyphs::draw_update_dot(pm, x, y, btn, h, state.updates_restart, pal.ink, scale);
     let _ = w;
 }
 
@@ -6201,7 +6096,8 @@ fn draw_power_status(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32,
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_labelled_battery(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, inactive: bool,
     x: f32, y: f32, w: f32, h: f32, charging: bool, percent: u8, ac_online: bool, scale: f32, hover: f64) {
-    let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(theme.fg));
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
+    let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(pal.ink));
     paint_icon_button_fill(pm, theme, x, y, w, h, false, hover, scale, ButtonKind::Status);
     let lw = battery_label_w(percent);
     let left = x + (w - lw - BATTERY_LABEL_GAP - BATTERY_INK_W) / 2.0;
@@ -6220,8 +6116,9 @@ pub(crate) fn paint_labelled_battery(pm: &mut Pixmap, theme: &sankasi_ui::theme:
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_battery_glyph(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, inactive: bool,
     x: f32, y: f32, w: f32, h: f32, charging: bool, percent: u8, ac_online: bool, scale: f32, hover: f64) {
+    let pal = crate::solid_bar::BarPalette::new(); // BL10023: the bar paints from its own palette
     use sankasi_toolkit::controls_skia::round_rect_path;
-    let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(theme.fg));
+    let ink = monitor_ink(theme, inactive, theme.token("text_primary").unwrap_or(pal.ink));
     paint_icon_button_fill(pm, theme, x, y, w, h, false, hover, scale, ButtonKind::Status);
     let (bw, bh) = BATTERY_BODY;
     let (gap, nw, nh) = BATTERY_NUB;
@@ -6313,9 +6210,12 @@ fn draw_date_time(
         || state.tooltip_hovered.as_deref() == Some("datetime");
     // BL9800: unread notifications: a small dot at the clock's right (the bell is gone)
     // BL9952: in the space after the text (its slot is packed by the text's ink alone), so the time does not move when it comes or goes
+    // BL5286 (loop #104: "the unread dot is blue rather than the specified danger colour"): §1.3 writes the unread badge as a
+    // 6 px `danger` dot, so it is the danger token, not the accent.
     let dot = state.notification_unread > 0 && !text.is_empty();
     if dot {
-        fill_circle(pm, x + w - crate::bar::ISLAND_INK_PAD + CLOCK_DOT_W - 2.5, y + h / 2.0 - 5.0, 2.5, state.theme.accent, 1.0, scale);
+        // BL5286 (loop #104): §1.3's 6 px `danger` dot, not BL10023's palette ink and never the accent.
+        paint_clock_unread_dot(pm, &state.theme, x, y, w, h, scale);
     }
     // BL9793 (owner/clock-no-pill): the time is plain text in the tray island
     // like macOS — no outline, no separate capsule at rest. The hover/pressed
@@ -6348,7 +6248,7 @@ fn draw_date_time(
     let color = if active {
         [0u8, 0, 0] // dark text on white active capsule
     } else {
-        bar_ink(state, state.theme.fg)
+        bar_ink(state)
     };
     // BL5144: icon-only mode draws a clock glyph instead of text.
     if text.is_empty() {
@@ -6519,7 +6419,7 @@ fn draw_text_centred_weight(
     scale: f32,
     weight: cosmic_text::Weight,
 ) {
-    let color = bar_ink(state, color);
+    let color = bar_ink(state);
     draw_text_centred_weight_tr(&mut state.text, pm, x, y, w, h, text, color, scale, weight);
 }
 
@@ -7002,6 +6902,18 @@ pub(crate) fn launcher_tile_glass(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f3
     ring_rounded_rect(pm, x, y, w, h, LAUNCHER_TILE_R, 1.0, ink, rim, scale);
 }
 
+/// BL5286 (defect/01-desktop, review 2026-12-11-1732 "launcher dots have weak contrast"): the launcher's running-app dot —
+/// the spec's 4 px `accent` dot (look-and-feel §2.2) with a 1 px `text_primary` halo, the same ink as the tile labels — at
+/// (`cx`, `cy`) popup-local. BL9406's white fill read as a speck of the glass on a 48 px icon; the accent core carries the
+/// hue and the halo keeps its edge on the tile's tint in Light and Dark alike. The dot sits inside the tile under the icon
+/// ([`launcher_grid::DOT_Y`]), never in the gap under it where another row's icon follows.
+pub(crate) fn launcher_running_dot(pm: &mut Pixmap, cx: f32, cy: f32, halo: Rgb, accent: Rgb, scale: f32) {
+    let r = crate::launcher_grid::DOT_R;
+    let ring = r + crate::launcher_grid::DOT_HALO;
+    fill_rounded_rect(pm, cx - ring, cy - ring, ring * 2.0, ring * 2.0, ring, halo, 1.0, scale);
+    fill_rounded_rect(pm, cx - r, cy - r, r * 2.0, r * 2.0, r, accent, 1.0, scale);
+}
+
 /// A tile's content (icon or initial tile, running dot, single-line name with the search underline) at (tx, ty), `tw` wide:
 /// shared by the grid, the tile being dragged and the folder panel.
 fn draw_tile_content(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, label: &str, icon: &str, app_id: &str, running: bool, tx: f32, ty: f32, tw: f32, scale: f32, query: &str, lines: &[String], label_size: f32, label_fg: Rgb) {
@@ -7023,13 +6935,10 @@ fn draw_tile_content(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, label: &str, ic
                         draw_text_centred_tr(ctx.text, pixmap, ix, iy, ip, ip, &letter, ctx.accent, scale);
                         ctx.text.metrics = saved;
                     }
-                    // BL9406 (astra50/launcher-settled-indicators): 4 px white dot
-                    // indicator centred below the icon for running apps. Replaces
-                    // accent-coloured dot so the indicator is visible against any
-                    // wallpaper hue transmitted through the glass backdrop.
+                    // BL9406 (astra50/launcher-settled-indicators): 4 px dot indicator
+                    // centred below the icon for running apps (BL5286: accent with a halo, inside the tile).
                     if running {
-                        let (dx, dy) = (ix + crate::launcher_grid::ICON_PX / 2.0, iy + crate::launcher_grid::ICON_PX + crate::launcher_grid::DOT_R + 1.0);
-                        fill_rounded_rect(pixmap, dx - crate::launcher_grid::DOT_R, dy - crate::launcher_grid::DOT_R, crate::launcher_grid::DOT_R * 2.0, crate::launcher_grid::DOT_R * 2.0, crate::launcher_grid::DOT_R, [255, 255, 255], 1.0, scale);
+                        launcher_running_dot(pixmap, ix + crate::launcher_grid::ICON_PX / 2.0, ty + crate::launcher_grid::DOT_Y, ctx.fg, ctx.accent, scale);
                     }
                     // BL1812/BL5088: the Terminal group tile's count badge — how many emulators the
                     // group holds — on the icon's top-right corner (BL9937).
@@ -7134,8 +7043,13 @@ fn draw_folder_panel(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f3
         fill_rounded_rect(l, panel.0, panel.1, panel.2, panel.3, 16.0, ctx.line, 1.0, scale);
         fill_rounded_rect(l, panel.0 + 1.0, panel.1 + 1.0, panel.2 - 2.0, panel.3 - 2.0, 15.0, ctx.panel, 0.98, scale);
         // the title: the name, or a box with the name being typed and a caret
-        let tr = crate::launcher_grid::folder_title_rect(panel);
         let saved = ctx.text.metrics;
+        let tr0 = crate::launcher_grid::folder_title_rect(panel);
+        let back = crate::launcher_grid::folder_back_rect(panel);
+        fill_rounded_rect(l, back.0, back.1, back.2, back.3, 8.0, ctx.hover_c, 0.18, scale);
+        ctx.text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
+        draw_text_centred_tr(ctx.text, l, back.0, back.1, back.2, back.3, "Back", ctx.fg, scale);
+        let tr = (tr0.0 + 76.0, tr0.1, (tr0.2 - 76.0).max(40.0), tr0.3);
         ctx.text.metrics = cosmic_text::Metrics::new(15.0, 20.0);
         match &fv.rename {
             Some(t) => {
@@ -8246,17 +8160,26 @@ fn draw_app_menu_with_model(state: &mut State, pixmap: &mut Pixmap, l: &crate::a
     }
     // the open submenu
     if let Some(g) = sub {
-        if let (Some(group), Some((_, _, rows))) = (model.groups.get(g), l.subs.get(g)) {
+        if let (Some(group), Some((ptop, ph, rows))) = (model.groups.get(g), l.subs.get(g)) {
             for (i, (item, r)) in group.items.iter().zip(rows.iter()).enumerate() {
+                // BL10057: a long submenu scrolls inside its panel; a row out of it is not painted
+                if !crate::app_menu::on_panel(r, *ptop, *ph) {
+                    continue;
+                }
                 if item.separator {
                     fill_rounded_rect(pixmap, l.sub_x + 12.0, r.top + 4.0, l.sub_w - 24.0, 1.0, 0.5, theme_mut, 0.3, scale);
                     continue;
                 }
                 let selected = state.app_menu_sub_sel == i as i32 && item.enabled;
                 let (x, w) = (l.sub_x + 4.0, l.sub_w - 8.0);
-                draw_row_chrome(pixmap, x, r.top, w, r.h, selected, false, &state.theme, scale);
+                // BL10057: the selection is a 6 px (sm) pill: the row sits 4 px inside the menu's 10 px (md) panel, and
+                // the corner scale's own note is "menu md 10 - inset 4 = pill sm 6" (design/tokens.json radius.role.note)
+                let sel_r = sankasi_toolkit::controls::spec::radius("sm");
+                if selected {
+                    sankasi_toolkit::controls_skia::draw_selected_row_surface(pixmap, scale, &state.theme, x, r.top, w, r.h, sel_r);
+                }
                 if selected && kbd {
-                    kbd_ring(state, pixmap, x, r.top, w, r.h, row_radius(), scale);
+                    kbd_ring(state, pixmap, x, r.top, w, r.h, sel_r, scale);
                 }
                 // a disabled item: the muted ink and no hover
                 // BL9805: a disabled row in the muted ink taken toward the panel, so it reads as unavailable
@@ -8548,7 +8471,9 @@ pub fn draw_popup(state: &mut State) {
     // so captures show the panel with identifiable elevation depth. E2 spec:
     // dark (1/2/0.24), light (14/28/0.28) per card-glass §4.4.
     // BL9373: not for the launcher — the compositor draws its e3 shadow; this rect doubled it (heavy lower edge).
-    let shadow = if state.theme.dark { (1.0_f32, 2.0_f32, 0.24_f32) } else { (14.0_f32, 28.0_f32, 0.28_f32) };
+    // BL9987: the light menu must have only a tight soft elevation shadow;
+    // the old 14x28 offset painted a second grey slab behind Files menus.
+    let shadow = if state.theme.dark { (1.0_f32, 2.0_f32, 0.24_f32) } else { (2.0_f32, 4.0_f32, 0.14_f32) };
     // BL9856 (design review 14 Dec 10:01 PM: "why app menu starts with 2 columns and weird bg"): the app menu's surface is wide enough
     // for a submenu that is not open yet; a shadow over ALL of it was a dark, frosted second column. Its panels carry their own.
     let app_menu_panels = kind == crate::popup::PopupKind::AppMenu && state.app_menu_model().is_some();
@@ -8556,7 +8481,8 @@ pub fn draw_popup(state: &mut State) {
         popover_body_shadow(&mut pixmap, (pw, ph), radius, shadow, scale);
     }
     // BL2965: the app menu with a model paints a panel for the top column and one for the open submenu; the rest of the surface is clear
-    let app_menu_layout = if kind == crate::popup::PopupKind::AppMenu { state.app_menu_model().map(|m| crate::app_menu::layout(Some(&m), state.focused_app_has_actions)) } else { None };
+    // BL10057: the scrolled layout — the open submenu shows the selection, and the panels are drawn where the hits are
+    let app_menu_layout = if kind == crate::popup::PopupKind::AppMenu { state.app_menu_model().map(|m| crate::app_menu::view(Some(&m), state.focused_app_has_actions, state.app_menu_sub, state.app_menu_sub_sel)) } else { None };
     if let Some(l) = &app_menu_layout {
         for (px, py, pwid, phei) in crate::app_menu::panels(l, state.app_menu_sub) {
             if !state.theme.reduce_transparency {
@@ -9887,27 +9813,17 @@ mod bl644_tests {
 mod bl9671_tests {
     use super::*;
 
-    /// BL9671: the user/profile button uses the same pill-shaped glass fill
-    /// (surface_elevated at 0.32 α, radius = h/2) as other status items,
-    /// replacing the prior outline-only rounded-rect with radius 6.
+    /// BL9671 + BL10072: the user/profile button is treated like every other status item: flat at rest (the 0.32 white
+    /// glass capsule is retired) and, hovered, the bar's solid 12 % tone at radius 6.
     #[test]
     fn bl9671_user_button_uses_unified_glass_capsule() {
         let src = include_str!("draw.rs");
-        // Find the draw_user_button function body.
         let fn_start = src.find("fn draw_user_button(")
             .expect("draw_user_button must exist");
-        let fn_body = &src[fn_start..fn_start + 800];
-        // Must use pill shape (ph / 2.0) not fixed radius 6.0.
-        assert!(fn_body.contains("ph / 2.0"),
-            "BL9671: user button must use pill radius (ph / 2.0), not fixed radius");
-        assert!(!fn_body.contains(", 6.0,"),
-            "BL9671: user button must not use fixed radius 6.0");
-        // Must use glass fill (fill_rounded_rect) not just outline (ring_rounded_rect).
-        assert!(fn_body.contains("fill_rounded_rect"),
-            "BL9671: user button must have glass fill via fill_rounded_rect");
-        // Must use 0.32 alpha matching other status capsules.
-        assert!(fn_body.contains("0.32"),
-            "BL9671: user button fill alpha must be 0.32 to match status capsules");
+        let fn_body = &src[fn_start..fn_start + 900];
+        assert!(fn_body.contains("crate::solid_bar::TONE_RADIUS, pal.hover"),
+            "BL10072: the user button hovers with the bar's tone at radius 6");
+        assert!(!fn_body.contains("0.32"), "BL10072: no 0.32 white capsule at rest");
     }
 
     /// BL9671: all right-cluster status elements share BAR_BTN_H height
@@ -10435,7 +10351,7 @@ mod a12_control_center_pixel_tests {
 
 /// The launcher grid rendered into a plain pixmap (no Wayland): an icon in every tile, nothing between tiles, a focus ring.
 #[cfg(test)]
-mod launcher_pixel_tests {
+pub(crate) mod launcher_pixel_tests {
     use super::*;
     use crate::launcher_grid as lg;
 
@@ -10491,6 +10407,27 @@ mod launcher_pixel_tests {
             panel: BG,
             line: [0x3A, 0x40, 0x4A],
             rows: vec![], drag: None, combine: None, folders: vec![], folder: None, shelf: None, shelf_hover: None, shelf_press: None, shelf_focus: None, launching: None, error: None, danger: [200, 60, 60], updates_badge: None,
+            hover_start: None,
+        };
+        draw_launcher(&mut ctx, &mut pm, pw, ph, scale);
+        (pm, scale)
+    }
+
+    /// BL5286: the grid in a look (`Theme::dark()` / `Theme::light()`), `running` app ids running, at `scale`.
+    pub(crate) fn render_theme(theme: &sankasi_ui::theme::Theme, scale: f32, n: usize, running: &[&str]) -> (Pixmap, f32) {
+        let (pw, ph) = (584.0_f32, 480.0_f32);
+        let mut pm = Pixmap::new((pw * scale) as u32, (ph * scale) as u32).unwrap();
+        pm.fill(if theme.dark { Color::from_rgba8(0x19, 0x1D, 0x23, 255) } else { Color::from_rgba8(0xF2, 0xF3, 0xF5, 255) });
+        let list = apps(n);
+        let mut text = crate::text::TextRenderer::new(13.0);
+        let mut icons = crate::app_icons::IconCache::default();
+        let run: Vec<String> = running.iter().map(|s| (*s).to_string()).collect();
+        let mut ctx = LauncherCtx {
+            text: &mut text, icons: &mut icons, apps: &list, query: "", tab: 0, recents: &[], scroll: 0.0, scrolling: false, scroll_to: None,
+            hover: None, press: None, selected_raw: -1, running: run, reduce_motion: true, fg: theme.fg, mut_: theme.mut_,
+            accent: theme.accent, hover_c: theme.hover, sel: SelectionSpec::from_theme(theme), menu: None, menu_hover: None,
+            menu_pinned: false, info: None, menu_edge_alpha: 0.12, panel: if theme.dark { BG } else { [0xF2, 0xF3, 0xF5] }, line: theme.line, rows: vec![], drag: None,
+            combine: None, folders: vec![], folder: None, shelf: None, shelf_hover: None, shelf_press: None, shelf_focus: None, launching: None, error: None, danger: [200, 60, 60], updates_badge: None,
             hover_start: None,
         };
         draw_launcher(&mut ctx, &mut pm, pw, ph, scale);
@@ -10570,8 +10507,9 @@ mod launcher_pixel_tests {
         assert!(!differs(px(&pm, ux + 1.5, uy + uh / 2.0 + 4.0, s)), "an unselected tile has no ring");
     }
 
-    /// BL4396: the running dot is anchored to the icon's bottom centre, not the
-    /// tile centre, so it tracks the app glyph rather than floating in space.
+    /// BL4396: the running dot is anchored to the icon's column, not the tile centre, so it tracks the app glyph rather
+    /// than floating in space. BL5286: it sits in the tile under the icon ([`lg::DOT_Y`]) as the spec's accent dot with a
+    /// text_primary halo, and no other tile shows one.
     #[test]
     fn bl4396_running_dot_is_anchored_to_the_icon() {
         let (pm, s) = render(1.0, -1, 30);
@@ -10579,15 +10517,13 @@ mod launcher_pixel_tests {
         let (tx, ty, tw, _th) = lg::tile_rect(1, 584.0);
         // Icon is centred horizontally in the tile; dot sits just below it.
         let ix = tx + (tw - lg::ICON_PX) / 2.0;
-        let iy = ty + lg::ICON_TOP;
         let dx = ix + lg::ICON_PX / 2.0;
-        let dy = iy + lg::ICON_PX + lg::DOT_R + 1.0;
+        let dy = ty + lg::DOT_Y;
         assert!(near(px(&pm, dx, dy, s)), "dot anchored to icon at ({dx}, {dy})");
         let (ux, uy, uw, _uh) = lg::tile_rect(0, 584.0);
         let uix = ux + (uw - lg::ICON_PX) / 2.0;
-        let uiy = uy + lg::ICON_TOP;
         let udx = uix + lg::ICON_PX / 2.0;
-        let udy = uiy + lg::ICON_PX + lg::DOT_R + 1.0;
+        let udy = uy + lg::DOT_Y;
         assert!(!near(px(&pm, udx, udy, s)), "no dot under a non-running app");
     }
 
@@ -12544,10 +12480,9 @@ fn draw_launcher_trigger_for_monitor(pm: &mut Pixmap, theme: &sankasi_ui::theme:
     if let Some(fill) = app_grid_fill(open, theme.token("selected")) {
         fill_rounded_rect(pm, x, y, w, h, 6.0, fill, 1.0, scale);
     }
-    // BL9645 (topbar/sankasi-launcher-logo): Sankasi ribbon-knot brand logo
-    // replaces the nine-dot hamburger glyph. Flat rendering with soft glass
-    // hover glow; no depth or shadow. Logo is 24 px within the 32 px target.
-    glyphs::draw_sankasi_logo(pm, x + w / 2.0, y + h / 2.0, 24.0, scale, hover);
+    // BL10048: restore the Sankasi brand mark at the bar's left edge. The
+    // generic nine-dot app-grid glyph is not the product logo.
+    glyphs::draw_sankasi_logo(pm, x + w / 2.0, y + h / 2.0, 22.0, scale, hover);
 }
 
 #[cfg(test)]
@@ -12572,6 +12507,9 @@ mod bl5286_loop75_tests;
 #[cfg(test)]
 #[path = "bl5286_loop76_tests.rs"]
 mod bl5286_loop76_tests;
+#[cfg(test)]
+#[path = "bl5286_loop104_tests.rs"]
+mod bl5286_loop104_tests;
 
 
 #[cfg(test)]
@@ -17478,38 +17416,30 @@ mod bl5452_tests {
         let ring = theme.token("text_primary").unwrap_or(theme.fg);
         // Draw an active (On) tile via the shipped draw_cc_tile_bg path.
         draw_cc_tile_bg(&mut pm, &r, crate::control_center::TileState::On, false, accent, hover, ring, scale);
-        // Check centre pixel is white (RGB > 200 each), not accent-coloured.
+        // BL5604: active utility tiles use the same accent fill as other controls.
         let pw = pm.width() as usize;
         let pixels = pm.data();
         let cx = (w as usize / 2);
         let cy = (h as usize / 2);
         let idx = (cy * pw + cx) * 4;
         let (pr, pg, pb) = (pixels[idx], pixels[idx + 1], pixels[idx + 2]);
-        assert!(pr > 200 && pg > 200 && pb > 200,
-            "BL5452: active tile centre must be white (RGB >200), got [{}, {}, {}]",
+        assert!(pr == accent[0] && pg == accent[1] && pb == accent[2],
+            "BL5604: active tile centre must use accent, got [{}, {}, {}]",
             pr, pg, pb);
-        // Verify it's NOT the accent colour (which would indicate the old bug).
-        assert!(!(pr == accent[0] && pg == accent[1] && pb == accent[2]),
-            "BL5452: active tile must NOT use accent fill [{}, {}, {}]",
-            accent[0], accent[1], accent[2]);
+        assert_eq!([pr, pg, pb], accent, "BL5604: active tile must not regress to a white disc");
     }
 
-    /// BL5452: verify the Airplane tile cross-fade overlay uses white
-    /// [255,255,255] instead of accent, matching the source code fix.
+    /// BL5604: active utility tile cross-fade uses the shared accent language.
     #[test]
-    fn bl5452_airplane_crossfade_uses_white_not_accent() {
+    fn bl5604_airplane_crossfade_uses_accent_not_white() {
         let src = include_str!("draw.rs");
         // Find the Airplane cross-fade block near the airplane_tile check.
         // BL5604 (newer): the cross-fade is the white disc of the circle tile (on_level), not a whole-tile white fill
-        let airplane_block = src.find("fill_circle(&mut pixmap, cx, cy, cr, [255, 255, 255], on_level")
-            .expect("BL5452/BL5604: Airplane cross-fade white disc must exist");
+        let airplane_block = src.find("fill_circle(pm, cx, cy, cr, theme.accent, 1.0")
+            .expect("BL5604: active circle must use accent fill");
         let block_end = src[airplane_block..].find('}').map(|i| airplane_block + i).unwrap_or(src.len());
         let block = &src[airplane_block..block_end];
-        // Must use [255, 255, 255] (white), not theme_accent.
-        assert!(block.contains("[255, 255, 255]"),
-            "BL5452: Airplane cross-fade must use white [255,255,255] fill");
-        assert!(!block.contains("theme_accent"),
-            "BL5452: Airplane cross-fade must NOT use theme_accent");
+        assert!(block.contains("theme.accent"), "BL5604: active circle must use theme accent");
     }
 }
 
@@ -18624,55 +18554,32 @@ mod bl9253_tests {
  }
 }
 
-mod bl9064_tests {
-    /// BL9064 (astra30/desktop-bar-capsule-geometry): status groups render as
-    /// independent capsules with radius = height/2, separated by 8 px gutters.
-    /// Verifies shipped source contains capsule rendering code with correct
-    /// geometry parameters (BAR_BTN_H/2 radius, e3 shadow values).
+/// BL9064's per-group glass capsules are REMOVED by BL10007 (owner/topbar-solid-no-islands):
+/// the bar is one solid surface, so the shipped code must no longer render capsule backgrounds
+/// behind the status groups, and the tests that pinned that geometry are retired with it.
+mod bl10007_capsule_removal_tests {
+    /// BL10007: the group-capsule block (BL9064's "capsule-geometry" section) is gone from the shipped bar.
     #[test]
-    fn bl9064_status_groups_render_as_capsules_with_correct_geometry() {
+    fn bl10007_group_capsules_are_gone_from_the_shipped_bar() {
         let src = include_str!("draw.rs");
-        let section = src.find("BL9064 (astra30/desktop-bar-capsule-geometry)")
-            .expect("BL9064 capsule geometry comment must exist in shipped code");
-        let block = &src[section..section + 3000];
-        // Capsule radius = height/2 (BAR_BTN_H / 2.0)
-        assert!(block.contains("capsule_h / 2.0"),
-            "BL9064: capsule radius must be height/2");
-        // E3 shadow dark: 1/2/0.24
-        assert!(block.contains("0.24_f32"),
-            "BL9064: dark e3 shadow alpha must be 0.24");
-        // E3 shadow light: 14/28/0.28
-        assert!(block.contains("0.28_f32"),
-            "BL9064: light e3 shadow alpha must be 0.28");
-        // 8 px gutter between capsules
-        assert!(block.contains("8.0_f32") || block.contains("gutter"),
-            "BL9064: 8 px gutter constant must be defined");
+        // the needle is assembled so this assertion does not contain the marker it looks for
+        let needle = format!("BL9064 (astra30/desktop-bar-{}", "capsule-geometry)");
+        assert!(!src.contains(&needle),
+            "BL10007: the per-group glass capsules must be removed with the island design");
+        // the group loop that drew the capsules over the background is gone from the bar path
+        // (the needle is assembled so this assertion does not contain the marker it looks for)
+        let needle = format!("let capsule_h = BAR_{}", "BTN_H;");
+        assert!(!src.contains(&needle),
+            "BL10007: no group-capsule geometry may remain in the bar path");
     }
 
-    /// BL9064: capsules are vertically centred in the 36 px bar using
-    /// BAR_BTN_H (24 px) so they have 6 px padding above and below.
+    /// BL10007: hover and the open state remain the only group backgrounds — the subtle rounded
+    /// highlight the shared button painter draws per element.
     #[test]
-    fn bl9064_capsules_are_vertically_centred_in_bar() {
+    fn bl10007_hover_is_the_only_group_background() {
         let src = include_str!("draw.rs");
-        let section = src.find("BL9064 (astra30/desktop-bar-capsule-geometry)")
-            .expect("BL9064 capsule geometry comment must exist");
-        let block = &src[section..section + 3000];
-        assert!(block.contains("(ph - capsule_h) / 2.0"),
-            "BL9064: capsules must be vertically centred: (ph - capsule_h) / 2.0");
-    }
-
-    /// BL9064: left cluster (AppGrid, AppMenu, AppIcon, AppOverflow) and
-    /// right cluster are identified as separate groups for capsule rendering.
-    #[test]
-    fn bl9064_left_and_right_clusters_identified_as_separate_groups() {
-        let src = include_str!("draw.rs");
-        let section = src.find("BL9064 (astra30/desktop-bar-capsule-geometry)")
-            .expect("BL9064 capsule geometry comment must exist");
-        let block = &src[section..section + 3000];
-        assert!(block.contains("Element::AppGrid") && block.contains("Element::MenuBarTitles"),
-            "BL9064: left cluster must include AppGrid and AppMenu");
-        assert!(block.contains("is_left"),
-            "BL9064: group boundary detection must distinguish left/right clusters");
+        assert!(src.contains("glyphs::draw_button_states(pm, ex, ey, ew, ph, st, hover, pressed, ring, scale);"),
+            "BL10007: draw_element_states must keep drawing the hover/press highlight");
     }
 }
 
@@ -19323,37 +19230,37 @@ mod bl9111_tests {
     /// solid white (#FFFFFF) fill with zero transparency and dark glyph.
     /// Inactive tiles use clear glass with white glyph per liquid-glass rule.
     #[test]
-    fn bl9184_active_cc_circle_is_solid_white_with_dark_glyph() {
+    fn bl9184_active_cc_circle_uses_accent_with_readable_glyph() {
         use crate::control_center::Row2;
         let theme = sankasi_ui::theme::Theme::dark();
         let r = Row2 { x: 10.0, y: 10.0, w: 60.0, h: 78.0 };
         let mut pm = Pixmap::new(80, 100).unwrap();
         pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 255));
         let mut text = crate::text::TextRenderer::new(13.0);
-        // on_level = 1.0 → fully active (solid white disc).
+        // on_level = 1.0 → fully active (solid accent disc).
         draw_cc_circle_tile(&mut pm, &mut text, &theme, &r, "bluetooth-symbolic", "Bluetooth", 1.0, theme.fg, 1.0);
         // Disc centre: cx = r.x + r.w/2 = 40, cy = r.y + CIRCLE_DISC_TOP + CIRCLE_D/2.
         let cx = (r.x + r.w / 2.0) as u32;
         let cy = (r.y + crate::control_center::CIRCLE_DISC_TOP + crate::control_center::CIRCLE_D / 2.0) as u32;
         let pw = pm.width() as usize;
         let pixels = pm.data();
-        // Sample a 12×12 block around disc centre for white pixels (R>240, G>240, B>240, A>250).
-        let mut white_count = 0usize;
+        // Sample a 12×12 block around disc centre for accent pixels.
+        let mut accent_count = 0usize;
         for dy in 0..12usize {
             for dx in 0..12usize {
                 let py = (cy as usize).saturating_sub(6) + dy;
                 let px = (cx as usize).saturating_sub(6) + dx;
                 if py < pm.height() as usize && px < pw {
                     let idx = (py * pw + px) * 4;
-                    if pixels[idx] > 240 && pixels[idx + 1] > 240 && pixels[idx + 2] > 240 && pixels[idx + 3] > 250 {
-                        white_count += 1;
+                    if pixels[idx] == theme.accent[0] && pixels[idx + 1] == theme.accent[1] && pixels[idx + 2] == theme.accent[2] && pixels[idx + 3] > 250 {
+                        accent_count += 1;
                     }
                 }
             }
         }
         assert!(
-            white_count >= 30,
-            "BL9184: active CC circle must have ≥30 solid white pixels at centre (got {white_count}), proving #FFFFFF fill with zero transparency"
+            accent_count >= 30,
+            "BL5604: active CC circle must have ≥30 solid accent pixels at centre (got {accent_count})"
         );
         // BL9184 core requirement verified above: ≥30 solid white pixels at
         // disc centre proves #FFFFFF fill with zero transparency. The dark
@@ -19532,15 +19439,15 @@ mod bl9152_tests {
 /// luminous glass per BL9151) for consistent bright glass treatment.
 #[cfg(test)]
 mod bl9177_tests {
-    /// BL9206: status housing capsules must use material.bar rim_light with
-    /// 0.55 fallback (bright luminous glass per BL9151), not the old 0.10/0.14.
+    /// BL9206's status housing rim is retired by BL10007 (owner/topbar-solid-no-islands): the bar is one
+    /// solid surface, so the housing capsule and its material.bar rim_light 0.55 fallback are gone.
     #[test]
-    fn bl9206_status_housing_rim_uses_bright_glass_fallback() {
+    fn bl9206_status_housing_rim_is_gone_with_the_capsules() {
         let src = include_str!("draw.rs");
-        // The status housing capsule rim must use 0.55 fallback for bright glass.
+        let needle = format!("material_value(\"bar\", \"rim_light\", state.theme.dark, {}", "0.55)");
         assert!(
-            src.contains("material_value(\"bar\", \"rim_light\", state.theme.dark, 0.55)"),
-            "BL9206: status housing capsules must use material.bar rim_light with 0.55 bright glass fallback"
+            !src.contains(&needle),
+            "BL10007: the status housing rim_light 0.55 must be removed with the capsule design"
         );
     }
 
@@ -20826,40 +20733,58 @@ mod bl9440_tests {
 mod bl9406_tests {
     use super::*;
 
-    /// BL9406: running-app dot radius is 2.0 px (4 px diameter) per spec.
+    /// BL9406: running-app dot radius is 2.0 px (4 px diameter) per spec; BL5286 keeps the size and restores the spec's
+    /// `accent` fill with a 1 px `text_primary` halo (launcher_grid::DOT_HALO), which reads on the tile's glass in both looks.
     #[test]
     fn bl9406_running_dot_radius_is_2px() {
         assert_eq!(crate::launcher_grid::DOT_R, 2.0,
             "BL9406: DOT_R must be 2.0 px (4 px diameter), got {}", crate::launcher_grid::DOT_R);
     }
 
-    /// BL9406: running-app dot uses white [255,255,255] colour, not accent.
+    /// BL9406: the running-app dot is filled, opaque and the spec's `accent` colour, ringed by its halo. Verified on the
+    /// shipped draw path: the launcher grid with one running app, in the Dark and the Light look, at 1x and 2x.
     #[test]
-    fn bl9406_running_dot_is_white() {
-        // Verify via the shipped draw_tile_content source: the running dot
-        // fill_rounded_rect call after the BL9406 marker uses [255, 255, 255].
-        // We search for the unique combination of DOT_R and white fill in the
-        // same fill_rounded_rect call, which only appears in the running dot path.
+    fn bl9406_running_dot_is_accent() {
+        use tiny_skia::Pixmap;
         let src = include_str!("draw.rs");
-        // Find the fill_rounded_rect call that uses DOT_R dimensions AND white colour.
-        // This pattern is unique to the BL9406 running dot — no other fill_rounded_rect
-        // in draw.rs combines DOT_R sizing with [255, 255, 255].
-        let needle = "crate::launcher_grid::DOT_R, [255, 255, 255]";
-        assert!(src.contains(needle),
-            "BL9406: running dot fill_rounded_rect must use DOT_R with white [255, 255, 255]");
+        let needle = "pub(crate) fn launcher_running_dot(";
+        assert!(src.contains(needle), "BL9406: the running dot has one painter for every grid");
+        for dark in [true, false] {
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            for scale in [1.0_f32, 2.0] {
+                let (pm, s) = crate::draw::launcher_pixel_tests::render_theme(&theme, scale, 8, &["app1"]);
+                let (tx, ty, tw, _) = crate::launcher_grid::tile_rect(1, 584.0);
+                let cx = tx + (tw - crate::launcher_grid::ICON_PX) / 2.0 + crate::launcher_grid::ICON_PX / 2.0;
+                let cy = ty + crate::launcher_grid::DOT_Y;
+                let at = |x: f32, y: f32| { let p = pm.pixel((x * scale) as u32, (y * scale) as u32).unwrap(); [p.red(), p.green(), p.blue(), p.alpha()] };
+                let core = at(cx, cy);
+                let accent = theme.accent;
+                let d = |c: [u8; 4]| (0..3).map(|i| (c[i] as i32 - accent[i] as i32).unsigned_abs() as i32).sum::<i32>();
+                assert!(core[3] > 250 && d(core) < 60, "BL5286: the dot's core is the opaque accent on {} at {scale}x: {core:?} vs {accent:?}", if dark { "dark" } else { "light" });
+                let ring = crate::launcher_grid::DOT_R + crate::launcher_grid::DOT_HALO - crate::launcher_grid::DOT_HALO / 2.0;
+                let halo = at(cx + ring, cy);
+                let fg = theme.fg;
+                let dh = |t: [u8; 3]| (0..3).map(|i| (halo[i] as i32 - t[i] as i32).unsigned_abs() as i32).sum::<i32>();
+                // the label's soft shadow tints the halo a little: it is still nearer the label's ink than any other ink of the bar
+                assert!(dh(fg) < 120 && dh(fg) < dh(theme.mut_), "BL5286: the dot's halo is text_primary on {} at {scale}x: {halo:?} vs {fg:?}", if dark { "dark" } else { "light" });
+            }
+        }
     }
 
-    /// BL9406: running dot is centred below icon (anchored to icon bottom edge).
+    /// BL9406: the running dot is centred on the icon's column and below the icon; BL5286: inside the tile (BL9406 put it
+    /// in the 8 px gap under the icon, where a tile below follows at 16 px pitch and its own icon sits 9 px down).
     #[test]
     fn bl9406_running_dot_centred_below_icon() {
         let src = include_str!("draw.rs");
         let fn_start = src.find("fn draw_tile_content(").expect("draw_tile_content exists");
-        let fn_end = src[fn_start..].find("\n/// A folder").unwrap_or(src[fn_start..].len());
+        let fn_end = src[fn_start..].find("\n/// A folder tile's icon").unwrap_or(src[fn_start..].len());
         let body = &src[fn_start..fn_start + fn_end];
         assert!(body.contains("ix + crate::launcher_grid::ICON_PX / 2.0"),
             "BL9406: running dot x must be centred on icon (ix + ICON_PX/2)");
-        assert!(body.contains("iy + crate::launcher_grid::ICON_PX + crate::launcher_grid::DOT_R"),
-            "BL9406: running dot y must be below icon bottom edge");
+        assert!(body.contains("ty + crate::launcher_grid::DOT_Y"),
+            "BL9406/BL5286: running dot y must be the tile's DOT_Y, below the icon");
+        assert!(crate::launcher_grid::DOT_Y + crate::launcher_grid::DOT_R + crate::launcher_grid::DOT_HALO < crate::launcher_grid::TILE_H,
+            "BL5286: the dot is inside the tile");
     }
 
     /// BL9406: grid tile labels use ctx.fg (text_primary) for contrast.

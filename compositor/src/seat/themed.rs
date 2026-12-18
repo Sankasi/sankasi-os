@@ -118,29 +118,79 @@ pub fn busy_now() -> bool {
 
 /// What the client under the pointer asked for. A change asks for a redraw (`take_dirty`).
 pub fn set_client_shape(shape: Shape) {
+    let bitmap_under_rim = matches!(shape, Shape::Surface(..)) && rim_shape().is_some();
     let mut g = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
     if *g != shape {
         *g = shape;
-        DIRTY.store(true, Ordering::Relaxed);
+        // BL10008: a client bitmap under a rim in force is the rim's arrow, so a bitmap arriving there is not a change
+        // (set_rim_shape marks the leaving/entering side); every other shape change is
+        if !bitmap_under_rim {
+            DIRTY.store(true, Ordering::Relaxed);
+        }
     }
 }
 
 /// BL9953 (owner: "resize cursors flicker/missing and edge grabs unreliable"): the shape the compositor draws over a
 /// window's resize rim (the edge or corner's double arrow), set by the input handler on every pointer motion. It wins
 /// over the client's named shape — the rim is outside the client's surface, so whatever the app asked for is not what
-/// is under the pointer — and never over a hidden or bitmap pointer. A change asks for a redraw.
+/// is under the pointer — and over the client's bitmap (BL10008: Xwayland always sets one, so the rim used to lose and
+/// the client's arrow stayed over every edge and corner). It never wins over a hidden pointer. A change asks for a
+/// redraw.
+///
+/// BL10008: a client bitmap pointer (`Shape::Surface`) is the pointer only OUTSIDE the rim; over the rim the rim shape
+/// is. Entering or leaving the rim under a bitmap is therefore a change to the pointer, even though the bitmap itself
+/// does not move, so the rim change is checked against the pointer in force (`pointer() != before`), not against the
+/// shape alone.
 static RIM: Mutex<Option<&'static str>> = Mutex::new(None);
 
 pub fn set_rim_shape(name: Option<&'static str>) {
-    let mut g = RIM.lock().unwrap_or_else(|e| e.into_inner());
-    if g.as_deref() != name {
-        *g = name;
+    let before = pointer();
+    let changed = {
+        let mut g = RIM.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = g.as_deref() != name;
+        if changed {
+            *g = name;
+        }
+        changed
+    };
+    // BL10008: a bitmap pointer under a rim change that moves the pointer (bitmap <-> rim arrow) is a change to draw
+    if changed || before != pointer() {
         DIRTY.store(true, Ordering::Relaxed);
     }
 }
 
 pub fn rim_shape() -> Option<&'static str> {
     *RIM.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the pointer is now, one answer for every drawing path (BL10008).
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub enum Pointer {
+    /// nothing is drawn (the client hid the pointer)
+    Hidden,
+    /// the compositor's own shape (`current_name`): the rim's double arrow (BL9953), the client's named shape, the
+    /// default arrow. The rim wins over the client's named shape (BL9953) and over the client's bitmap (BL10008:
+    /// Xwayland always sets one, so a leftover client arrow used to stay over every edge and corner).
+    Themed,
+    /// the client's bitmap is the pointer, outside the rim: drawn at its own size (BL10008)
+    ClientBitmap,
+}
+
+/// What the pointer is now, given the rim shape in force (BL10008; `rim` is the input handler's resize-rim answer).
+pub fn pointer_with(rim: Option<&str>) -> Pointer {
+    let shape = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    let over_rim = rim.is_some();
+    match &*shape {
+        Shape::Hidden => Pointer::Hidden,
+        // a client bitmap under the rim shows the rim's arrow; its own bitmap is drawn only outside the rim
+        Shape::Surface(..) if !over_rim => Pointer::ClientBitmap,
+        _ => Pointer::Themed,
+    }
+}
+
+/// What the pointer is now (BL10008).
+pub fn pointer() -> Pointer {
+    pointer_with(rim_shape())
 }
 
 /// True once after the shape, variant or size changed behind the compositor's back.
@@ -151,18 +201,18 @@ pub fn take_dirty() -> bool {
 /// The XCursor name drawn now: `progress` while an app starts, else (BL9953) the compositor's rim shape over a window's
 /// resize rim, else the client's shape, else `default`.
 pub fn current_name(busy: bool) -> String {
-    if busy {
-        return "progress".into();
-    }
-    let shape = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
-    if !matches!(&*shape, Shape::Surface(..) | Shape::Hidden) {
-        if let Some(rim) = rim_shape() {
-            return rim.to_string();
-        }
-    }
-    match &*shape {
-        Shape::Named(n) => n.clone(),
-        _ => "default".into(),
+    // BL10008: a client bitmap outside the rim has no theme name (the caller draws the bitmap); hidden is not drawn
+    match pointer() {
+        // OR14: the startup feedback's `progress` pointer (busy), a themed pointer
+        Pointer::Themed if busy => return "progress".into(),
+        Pointer::Themed => match rim_shape() {
+            Some(name) => name.to_string(),
+            None => match &*SHAPE.lock().unwrap_or_else(|e| e.into_inner()) {
+                Shape::Named(n) => n.clone(),
+                _ => "default".into(),
+            },
+        },
+        Pointer::Hidden | Pointer::ClientBitmap => "default".into(),
     }
 }
 
@@ -253,11 +303,28 @@ pub fn frame_at(delays: &[u32], t_ms: u64) -> usize {
 /// The sprite to draw now for pointer size `size` at scale `k`, with the shape's fallback to the default arrow; None when
 /// the themed pointer is off, hidden by the client, or the theme has neither.
 pub fn current_sprite(size: u32, k: f32, busy: bool) -> Option<Arc<Sprite>> {
-    if !enabled() || hidden() {
+    if !enabled() {
         return None;
     }
-    // A client's bitmap already reflects its requested size. Only convert buffer
-    // pixels to output pixels; Settings size is for compositor-owned shapes.
+    // BL10008: hidden, the client's bitmap (its own size) or a themed shape - one decision for the GPU layer, the
+    // CPU frame and the damage box.
+    match pointer() {
+        Pointer::Hidden => return None,
+        // the client's bitmap already reflects its requested size. Only convert buffer
+        // pixels to output pixels; Settings size is for compositor-owned shapes.
+        Pointer::ClientBitmap => return client_bitmap_sprite(k),
+        Pointer::Themed => {
+            let want = want_px(size, k);
+            let all = frames(&current_name(busy), want, dark_variant()).or_else(|| frames("default", want, dark_variant()))?;
+            let delays: Vec<u32> = all.iter().map(|s| s.delay_ms).collect();
+            let i = frame_at(&delays, clock_ms());
+            Some(Arc::new(all[i].clone()))
+        }
+    }
+}
+
+/// A client bitmap pointer, converted from buffer pixels to output pixels at scale `k` (BL10008).
+fn client_bitmap_sprite(k: f32) -> Option<Arc<Sprite>> {
     if let Shape::Surface(src, buffer_scale) = &*SHAPE.lock().unwrap_or_else(|e| e.into_inner()) {
         let f = k / (*buffer_scale).max(1) as f32;
         let w = (src.w as f32 * f).round().max(1.0) as u32;
@@ -271,26 +338,32 @@ pub fn current_sprite(size: u32, k: f32, busy: bool) -> Option<Arc<Sprite>> {
             }, tiny_skia::Transform::from_scale(w as f32 / src.w as f32, h as f32 / src.h as f32), None);
             rgba = dst.take();
         }
-        return Some(Arc::new(Sprite {
+        Some(Arc::new(Sprite {
             rgba, w, h, xhot: (src.xhot as f32 * k).round() as i32,
             yhot: (src.yhot as f32 * k).round() as i32, delay_ms: 0,
-        }));
+        }))
+    } else {
+        None
     }
-    let want = want_px(size, k);
-    let dark = dark_variant();
-    let name = current_name(busy);
-    let all = frames(&name, want, dark).or_else(|| frames("default", want, dark))?;
-    let delays: Vec<u32> = all.iter().map(|s| s.delay_ms).collect();
-    let i = frame_at(&delays, clock_ms());
-    Some(Arc::new(all[i].clone()))
 }
 
 /// Whether the pointer shown now is animated, and when its next frame is due (ms from now); None for a still pointer.
 pub fn next_frame_in(size: u32, k: f32, busy: bool) -> Option<u64> {
-    if !enabled() || hidden() || matches!(&*SHAPE.lock().unwrap_or_else(|e| e.into_inner()), Shape::Surface(..)) {
+    if !enabled() {
         return None;
     }
-    let all = frames(&current_name(busy), want_px(size, k), dark_variant())?;
+    match pointer() {
+        // hidden, and a client bitmap outside the rim (BL10008): still, nothing to animate
+        Pointer::Hidden | Pointer::ClientBitmap => return None,
+        Pointer::Themed => {
+            let all = frames(&current_name(busy), want_px(size, k), dark_variant())?;
+            frame_due_in(&all)
+        }
+    }
+}
+
+/// When the next frame of `all` is due (ms from now); None for a still pointer.
+fn frame_due_in(all: &[Sprite]) -> Option<u64> {
     let delays: Vec<u32> = all.iter().map(|s| s.delay_ms).collect();
     let total: u64 = delays.iter().map(|&d| d as u64).sum();
     if delays.len() < 2 || total == 0 {
@@ -313,7 +386,11 @@ pub fn frame_changed(size: u32, k: f32, busy: bool) -> bool {
         LAST_FRAME.store(u64::MAX, Ordering::Relaxed);
         return false;
     }
-    let all = match frames(&current_name(busy), want_px(size, k), dark_variant()) {
+    if !matches!(pointer(), Pointer::Themed) {
+        return false;
+    }
+    let name = current_name(busy);
+    let all = match frames(&name, want_px(size, k), dark_variant()) {
         Some(a) => a,
         None => return false,
     };
@@ -470,6 +547,77 @@ mod tests {
         set_client_shape(Shape::Hidden);
         set_rim_shape(Some("ns-resize"));
         assert_eq!(current_name(false), "default", "a hidden pointer is not drawn over by the rim");
+        set_rim_shape(None);
+        set_client_shape(Shape::Default);
+    }
+
+    /// BL10008 (VERIFY FAIL of BL9953, owner/x11-resize-cursor-wrong): Xwayland always sets a bitmap pointer, so the
+    /// rim used to lose to it (`current_name` never let the rim win over `Shape::Surface`): on Claude and Slack the
+    /// owner saw the client's leftover arrow on every edge and corner. Over the rim the compositor's double arrow now
+    /// wins over a client bitmap too — still never over a hidden pointer, and the bitmap is its own pointer outside the rim.
+    #[test]
+    fn bl10008_the_rim_shape_wins_over_a_client_bitmap_and_never_over_a_hidden_pointer() {
+        let _g = on();
+        let bitmap = |x: i32| Shape::Surface(Arc::new(Sprite { rgba: vec![1, 2, 3, 255], w: 8, h: 16, xhot: x, yhot: 0, delay_ms: 0 }), 1);
+        // outside the rim: the client's bitmap is the pointer, at its own size
+        set_client_shape(bitmap(0));
+        set_rim_shape(None);
+        assert!(matches!(pointer(), Pointer::ClientBitmap));
+        assert_eq!(current_sprite(24, 1.0, false).unwrap().w, 8, "the bitmap's own size");
+        // over the rim (the input handler's resize-rim answer, set on every pointer motion): the double arrow wins
+        set_rim_shape(Some("ew-resize"));
+        assert!(matches!(pointer(), Pointer::Themed), "the rim beats the client bitmap");
+        assert_eq!(current_name(false), "ew-resize");
+        // a bitmap that arrives under the rim in force is the same pointer (the rim arrow), not a redraw
+        take_dirty();
+        set_client_shape(bitmap(3));
+        assert!(!take_dirty(), "a bitmap arriving under the rim does not change the pointer");
+        assert!(matches!(pointer(), Pointer::Themed));
+        // leaving the rim: back to the client's bitmap, and that crossing is a redraw
+        take_dirty();
+        set_rim_shape(None);
+        assert!(take_dirty(), "bitmap <- rim is a change to draw");
+        assert!(matches!(pointer(), Pointer::ClientBitmap));
+        assert_eq!(current_sprite(24, 1.0, false).unwrap().w, 8);
+        // a bitmap entering under the rim in force: the same answer, and the side that moves the pointer is dirty
+        set_client_shape(bitmap(0));
+        take_dirty();
+        set_rim_shape(Some("ns-resize"));
+        assert!(take_dirty());
+        assert_eq!(current_name(false), "ns-resize");
+        // still never over a hidden pointer
+        set_client_shape(Shape::Hidden);
+        assert!(hidden());
+        assert!(matches!(pointer(), Pointer::Hidden), "a hidden pointer stays hidden under the rim");
+        assert!(current_sprite(24, 1.0, false).is_none(), "nothing is drawn for a hidden pointer");
+        set_rim_shape(None);
+        assert_eq!(current_sprite(24, 1.0, false), None);
+        set_client_shape(Shape::Default);
+        set_rim_shape(None);
+    }
+
+    /// BL10008: the bitmap answer is given a rim explicitly, so the input handler's resize path (which sets the rim and
+    /// asks what the pointer is) agrees with the stored rim; and every drawing path (GPU layer image, CPU frame,
+    /// damage box) reads the same `pointer()`.
+    #[test]
+    fn bl10008_pointer_with_rim_and_the_drawing_paths_agree() {
+        let _g = on();
+        let bitmap = Shape::Surface(Arc::new(Sprite { rgba: vec![9; 8 * 8 * 4], w: 8, h: 8, xhot: 0, yhot: 0, delay_ms: 0 }), 1);
+        set_client_shape(bitmap);
+        assert!(matches!(pointer_with(Some("ew-resize")), Pointer::Themed));
+        assert!(matches!(pointer_with(None), Pointer::ClientBitmap));
+        set_rim_shape(Some("ew-resize"));
+        // the three drawing paths ask the same question
+        assert!(matches!(pointer(), Pointer::Themed));
+        assert_eq!(current_name(false), "ew-resize");
+        let (at, img, w, h) = image_at(100.0, 100.0, 1.0, 24, false).unwrap();
+        if !theme_missing() {
+            let arrow = frames("default", 24, dark_variant()).unwrap();
+            assert_eq!(w, 24, "the themed pointer at the Settings size");
+            assert_ne!(img, arrow[0].rgba, "not the leftover arrow");
+            let s = current_sprite(24, 1.0, false).unwrap();
+            assert_eq!((at.0 + s.xhot, at.1 + s.yhot), (100, 100));
+        }
         set_rim_shape(None);
         set_client_shape(Shape::Default);
     }

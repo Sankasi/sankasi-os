@@ -210,30 +210,39 @@ pub fn draw(
     let mut ry = status_y + font.line_height().ceil() as i32 + 14;
 
     // Card 1: Low Power Mode, with the right popup showing the current choice.
+    // BL5302 (defect/26-settings-power, loop #95, review 2026-12-16-2145):
+    // "Low Power Mode and profiles overlap conceptually". On a machine with no
+    // battery Low Power Mode is nothing but a wrapper over the power profile
+    // (see the Help pop-up's mapping), so the page showed the same choice as
+    // its own card and the profiles list below it. The row — and its hit —
+    // belongs to a machine that HAS a battery; the profiles list is the one
+    // control a desktop gets.
     let lpm_h = 44u32;
-    draw_card(buf, theme, x, ry, w, lpm_h);
-    let lpm_ty = row_text_y(font, ry, lpm_h);
-    draw_text(buf, font, x + 12, lpm_ty, "Low Power Mode", theme.fg);
-    let capsule_w = 108u32;
-    let capsule_h = 24u32;
-    let cap_x = x + w as i32 - capsule_w as i32 - 12;
-    let cap_y = ry + (lpm_h as i32 - capsule_h as i32) / 2;
-    let capsule_bg = theme.token("surface_variant").unwrap_or(theme.panel);
-    buf.fill_rounded_rect(cap_x, cap_y, capsule_w, capsule_h, 6, capsule_bg);
-    draw_text(
-        buf,
-        font,
-        cap_x + 10,
-        cap_y + (capsule_h as i32 - font.line_height().ceil() as i32) / 2,
-        lpm.label(),
-        muted,
-    );
-    // The up/down chevron capsule of a popup button.
-    let chev_cx = cap_x + capsule_w as i32 - 14;
-    let chev_cy = cap_y + capsule_h as i32 / 2;
-    draw_up_down_chevron(buf, chev_cx, chev_cy, muted);
-    hits::add(x, ry, w, lpm_h, Act::BatteryLowPowerCycle);
-    ry += lpm_h as i32 + 12;
+    if has_battery {
+        draw_card(buf, theme, x, ry, w, lpm_h);
+        let lpm_ty = row_text_y(font, ry, lpm_h);
+        draw_text(buf, font, x + 12, lpm_ty, "Low Power Mode", theme.fg);
+        let capsule_w = 108u32;
+        let capsule_h = 24u32;
+        let cap_x = x + w as i32 - capsule_w as i32 - 12;
+        let cap_y = ry + (lpm_h as i32 - capsule_h as i32) / 2;
+        let capsule_bg = theme.token("surface_variant").unwrap_or(theme.panel);
+        buf.fill_rounded_rect(cap_x, cap_y, capsule_w, capsule_h, 6, capsule_bg);
+        draw_text(
+            buf,
+            font,
+            cap_x + 10,
+            cap_y + (capsule_h as i32 - font.line_height().ceil() as i32) / 2,
+            lpm.label(),
+            muted,
+        );
+        // The up/down chevron capsule of a popup button.
+        let chev_cx = cap_x + capsule_w as i32 - 14;
+        let chev_cy = cap_y + capsule_h as i32 / 2;
+        draw_up_down_chevron(buf, chev_cx, chev_cy, muted);
+        hits::add(x, ry, w, lpm_h, Act::BatteryLowPowerCycle);
+        ry += lpm_h as i32 + 12;
+    }
 
     // Card 2: Battery Health (secondary grade + information button) and Charging (information button). A machine
     // with no battery gets no card at all (BL5302 loop #76, 26-settings-power: "Irrelevant battery geometry pushes
@@ -774,18 +783,20 @@ pub fn popup_lines(kind: InfoPopup) -> (String, Vec<String>) {
             let bat = crate::power::get_battery_state();
             let cfg = crate::desktop_config::load();
             let title = "Charging".to_string();
-            let mut lines = vec![crate::power::charging_status(&bat)];
             if !bat.present {
-                lines.push("A desktop has no battery to charge; it runs on the power adapter.".into());
+                return (title, vec!["No battery — this computer runs on power adapter.".into()]);
             } else if cfg.battery_charge_threshold_stop > 0 || cfg.battery_charge_threshold_start > 0 {
+                let mut lines = vec![crate::power::charging_status(&bat)];
                 if cfg.battery_charge_threshold_stop > 0 {
                     lines.push(format!("Charging pauses at {}% and resumes below {}%.", cfg.battery_charge_threshold_stop, cfg.battery_charge_threshold_start.max(1)));
                 }
                 lines.push("The charge limits live in the power controls further down this pane.".into());
+                return (title, lines);
             } else {
+                let mut lines = vec![crate::power::charging_status(&bat)];
                 lines.push("No charge limit is set; charging runs to 100% unless the firmware holds it.".into());
+                return (title, lines);
             }
-            (title, lines)
         }
         InfoPopup::Options => (
             "Options…".into(),
@@ -972,16 +983,33 @@ mod tests {
         crate::power::remove_fake_battery_history();
         let mut buf = render(976);
         let bottom = draw_page(&mut buf);
-        // The usage control is gone (there is no usage to choose a range for) but the controls that still
-        // apply — Low Power Mode and the information pop-ups — stay.
+        // The usage control is gone (there is no usage to choose a range for) and the information pop-ups go with
+        // the Health/Charging card they sat on; Low Power Mode goes too (BL5302 loop #95, review 2026-12-16-2145:
+        // "Low Power Mode and profiles overlap conceptually" — on a machine with no battery it only re-states the
+        // power-profile mapping the Power profiles radios below the Battery page already offer).
         let acts: Vec<Act> = hits::all().into_iter().map(|h| h.act).collect();
         assert!(
             !acts.contains(&Act::BatteryUsageRange(0)),
             "a desktop has no usage graph range to choose"
         );
+        assert!(
+            !acts.contains(&Act::BatteryLowPowerCycle),
+            "a desktop has no Low Power Mode card: the Power profiles list is its one control"
+        );
+        assert!(acts.contains(&Act::BatteryOptions));
+        assert!(bottom > 16);
+    }
+
+    /// BL5302 loop #95: a machine WITH a battery keeps its Low Power Mode card and hit.
+    #[test]
+    fn the_laptop_page_keeps_the_low_power_mode_row() {
+        let _pm = crate::power::install_fake_power(laptop());
+        let _hist = FakeHistoryGuard::install();
+        let mut buf = render(976);
+        draw_page(&mut buf);
+        let acts: Vec<Act> = hits::all().into_iter().map(|h| h.act).collect();
         assert!(acts.contains(&Act::BatteryLowPowerCycle));
         assert!(acts.contains(&Act::BatteryHealthInfo));
-        assert!(bottom > 16);
     }
 
     #[test]

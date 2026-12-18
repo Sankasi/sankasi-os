@@ -7,9 +7,9 @@ use crate::text::TextRenderer;
 use cosmic_text::{Buffer, Metrics, Weight};
 use tiny_skia::Pixmap;
 
-pub const H: f32 = 18.0;
-pub const PAD_X: f32 = 6.0;
-pub const FONT: f32 = 12.0;
+pub const H: f32 = 14.0;
+pub const PAD_X: f32 = 4.0;
+pub const FONT: f32 = 10.0;
 pub const WHITE: [u8; 3] = [255, 255, 255];
 
 /// The coverage from which a pixel counts as ink: a faint antialiased fringe does not pull the number off centre.

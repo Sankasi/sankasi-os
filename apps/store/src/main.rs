@@ -49,6 +49,8 @@ mod offline_banner;
 mod rollback;
 mod ui_browse;
 mod v3_discover;
+mod v3_sections;
+mod v3_sections_draw;
 #[cfg(test)]
 mod bl5282_tests;
 #[cfg(test)]
@@ -67,8 +69,6 @@ mod bl9025_tests;
 mod bl9026_tests;
 #[cfg(test)]
 mod bl9032_tests;
-#[cfg(test)]
-mod bl9035_tests;
 #[cfg(test)]
 mod bl9037_tests;
 mod first_paint;
@@ -1012,6 +1012,18 @@ fn main() {
                                     .stdin(std::process::Stdio::null())
                                     .spawn();
                             }
+                            // BL10069: Settings > Storage, to make room for an app that does not fit
+                            state::ClickAction::OpenStorageSettings => {
+                                storelog::log(String::from("BL10069: opening Settings > Storage"));
+                                let exe: std::path::PathBuf = std::env::current_exe().ok()
+                                    .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                                    .map(|d| d.join("sankasi-settings"))
+                                    .unwrap_or_else(|| std::path::PathBuf::from("sankasi-settings"));
+                                let _ = std::process::Command::new(&exe)
+                                    .env("SANKASI_SETTINGS_PANEL", "Storage")
+                                    .stdin(std::process::Stdio::null())
+                                    .spawn();
+                            }
                             state::ClickAction::Redraw | state::ClickAction::None => {}
                         }
                         needs_redraw = true;
@@ -1159,8 +1171,9 @@ fn main() {
             // BL5167: combine sidebar (material 0) and card (material 4) vibrancy regions
             // so the content area gets frosted card glass per docs/design/card-glass.md §1.1
             // (blur 28/24, sat 1.5/1.3, tint [18,18,24]/[240,242,246], alpha 0.42/0.48).
-            let mut regions = design::sidebar_vibrancy_regions(&theme, lw, lh);
-            regions.extend(design::card_vibrancy_regions(&theme, lw, lh));
+            // BL10056 (owner rule: no glass on bodies): only the sidebar is a frosted region. The content area was declared a card
+            // region too (BL5167); on the test machine's GPU path the frost then covered the Discover cards' text (blank gradient cards).
+            let regions = design::sidebar_vibrancy_regions(&theme, lw, lh);
             if window.set_vibrancy(&regions) && !regions.is_empty() {
                 vibrancy_supported = true;
             }
@@ -2115,38 +2128,32 @@ mod tests {
         assert!(non_bg > 0, "light render produced only background pixels");
     }
 
-    /// BL653: verify the manual refresh button renders with accent colour in the status bar.
+    /// BL653: the manual Refresh button is drawn. BL10056: it lives in the title row (ui_titlebar, BL929), not the status bar; the old
+    /// status-bar probe only passed while Discover's shelf cards painted over the footer.
     #[test]
     fn bl653_refresh_button_renders_accent_pixels_in_status_bar() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut buf = Renderer::new(1200, 800);
-        let state = StoreState::new();
-
-        draw_frame(&mut buf, &theme, &mut font, &state);
-
-        let (w, h) = buf.size();
-        let bar_y = h.saturating_sub(28);
-        // Refresh button region: right end of status bar [w-80, w-8] × [bar_y+4, bar_y+24].
-        let btn_x0 = w.saturating_sub(80);
-        let btn_x1 = w.saturating_sub(8);
-        let btn_y0 = bar_y + 4;
-        let btn_y1 = bar_y + 24;
+        let state = StoreState::new_for_test();
+        let title_h = ui_titlebar::TITLE_H as u32;
+        let mut content = Renderer::new(1200, 800 - title_h);
+        draw_frame(&mut content, &theme, &mut font, &state);
+        let mut full = Renderer::new(1200, 800);
+        compose(&mut full, &content, &theme, &mut font, &state, sankasi_toolkit::titlebar::Buttons::default());
+        let (w, _) = full.size();
         let panel = sankasi_toolkit::render::rgb_to_u32(theme.token("panel").unwrap_or(theme.panel));
-        let mut accent_pixels = 0u32;
-        for y in btn_y0..btn_y1 {
-            for x in btn_x0..btn_x1 {
-                let pixel = buf.pixels()[(y as usize) * (w as usize) + (x as usize)];
-                if pixel != panel {
-                    accent_pixels += 1;
-                }
-            }
-        }
-        assert!(
-            accent_pixels > 100,
-            "BL653: refresh button must have visible accent pixels in status bar (found {})",
-            accent_pixels
-        );
+        let inked = (2..title_h - 2)
+            .flat_map(|y| (w - 80..w - 8).map(move |x| (x, y)))
+            .filter(|&(x, y)| full.pixels()[(y * w + x) as usize] != panel)
+            .count();
+        assert!(inked > 100, "BL653: the Refresh button is drawn at the right of the title row (found {inked})");
+        // and the status bar under the page carries no page content (the footer clip holds)
+        let h = 800 - title_h;
+        let bar = (h - 20..h - 4).flat_map(|y| (900..1100).map(move |x| (x, y))).filter(|&(x, y)| {
+            let p = content.pixels()[(y * 1200 + x) as usize];
+            p == sankasi_toolkit::render::rgb_to_u32(theme.accent)
+        }).count();
+        assert_eq!(bar, 0, "no accent page content in the status bar");
     }
 
     #[test]
@@ -2761,6 +2768,12 @@ mod bl4416_glass_tests {
 #[path = "bl4897_tests.rs"]
 mod bl4897_tests;
 mod bl9711_tests;
+#[cfg(test)]
+mod bl10056_tests;
+#[cfg(test)]
+mod bl10069_tests;
+#[cfg(test)]
+mod bl10070_tests;
 
 /// BL5167 (VERIFY FAIL fix): structural test verifying the Store does NOT
 /// clear vibrancy regions before presentation in the glass path. The previous

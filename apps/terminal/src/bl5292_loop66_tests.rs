@@ -88,6 +88,10 @@ fn bl5292_loop66_every_strip_control_is_one_flat_capsule() {
 fn bl5292_loop66_the_capsules_carry_no_metallic_bevel() {
     let theme = Theme::dark();
     let mut tabs = TabManager::new_with_size(&TermConfig::default(), W, H);
+    // BL5292 (loop #95): two sessions, so the strip's capsules are painted. With one session the app paints the
+    // single-session title row (BL9984) and no capsule exists in the band, so the check read flat fill and the session
+    // identity that now sits clear of the traffic lights tripped it instead.
+    tabs.new_tab(&TermConfig::default());
     tabs.new_tab(&TermConfig::default());
     let buf = render(&tabs, &theme);
 

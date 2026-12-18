@@ -87,6 +87,7 @@ fn bl5601_a_text_heavy_rear_window_adds_nothing_inside_the_front_window_on_cpu_a
 
 /// BL5603 (owner, the test laptop): a static desktop makes no backdrop uploads after the first frame: the wallpaper picture (or the uniform fallback) is
 /// uploaded once per picture and size, not every frame per glass surface (8 MB at 1080p over a shared-memory laptop GPU).
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 #[serial_test::serial(gpu)]
 fn bl5603_a_static_desktop_uploads_its_backdrop_once() {

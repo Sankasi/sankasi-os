@@ -4,44 +4,40 @@
 //! for heavily frosted backdrop matching the reference; the content card keeps
 //! MATERIAL_CARD (material 4). Clear gutters between them (§2.1).
 
-/// BL5165 + BL5313: the Files main loop declares MATERIAL_SIDEBAR for the sidebar
-/// card (heavily frosted) and MATERIAL_CARD for the content card. Both materials
-/// must be present in the vibrancy region builder.
+/// BL5165 + BL5313, reversed by BL5290 (loop #92, review 2026-12-16-1915 items 9 and 10: "Toolbar, list body and footer
+/// transmit ... wallpaper. Only sidebar glass is permitted"; owner rule of 15 Dec, BL9956): Files declares MATERIAL_SIDEBAR
+/// for the whole sidebar rail and NOTHING else. The content card's MATERIAL_CARD region is gone — the file list, the toolbar
+/// band and the footer band are the solid window material — and the card-glass gutter constants go with it.
 #[test]
 fn bl5165_files_declares_card_material_for_sidebar_and_content() {
+    crate::layout::reset_sidebar_w();
+    let regions = crate::vibrancy_regions(900);
+    assert_eq!(regions.len(), 1,
+        "BL5290 loop #92: the window declares {} vibrancy regions; the rail is the only glass Files may keep", regions.len());
+    assert_eq!(regions[0].4, sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR,
+        "BL5165/BL5313: the sidebar rail keeps its heavily frosted MATERIAL_SIDEBAR");
     let main_rs = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
     )
     .expect("apps/files/src/main.rs must exist");
-
-    // The sidebar card region must use MATERIAL_SIDEBAR (material 0) for heavy frost
+    let shipped = main_rs.split("#[cfg(test)]").next().unwrap_or(&main_rs);
     assert!(
-        // BL5165/BL5164 (newer than BL5313): the sidebar card is MATERIAL_CARD (frosted card with clear gutters), see the next test.
-        main_rs.contains("sb_card_x as i32, sb_card_y as i32, sb_card_w, sb_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD"),
-        "BL5165: the Files sidebar card must declare a MATERIAL_CARD vibrancy region.",
+        !shipped.contains("sankasi_toolkit::vibrancy::MATERIAL_CARD"),
+        "BL5290 loop #92: the content card's MATERIAL_CARD region must be gone from the shipped part of apps/files/src/main.rs",
     );
-
-    // The content card region must use MATERIAL_CARD (material 4)
-    assert!(
-        main_rs.contains("sankasi_toolkit::vibrancy::MATERIAL_CARD"),
-        "BL5165: Files content area must declare vibrancy region with MATERIAL_CARD \
-         (material 4) for frosted card glass per docs/design/card-glass.md §3.2. \
-         Found no MATERIAL_CARD usage in apps/files/src/main.rs.",
-    );
-
-    // The old MATERIAL_BODY usage for the content area must be replaced
     assert!(
         !main_rs.contains("sankasi_toolkit::vibrancy::MATERIAL_BODY"),
-        "BL5165: Files content area must use MATERIAL_CARD, not MATERIAL_BODY. \
-         Found MATERIAL_BODY still present in apps/files/src/main.rs.",
+        "BL5165: Files content area must not use MATERIAL_BODY.",
     );
-
-    // Gutter constants from spec §2.1 must be present
     assert!(
-        main_rs.contains("CARD_GUTTER") && main_rs.contains("CARD_MARGIN"),
-        "BL5165: Files card region declarations must use gutter/margin \
-         constants matching docs/design/card-glass.md §2.1 (8 px card-to-card, \
-         12 px outer margins).",
+        !shipped.contains("CARD_GUTTER") && !shipped.contains("CARD_MARGIN"),
+        "BL5290 loop #92: the card-glass gutter constants belong to the removed content card; the rail is flush",
+    );
+    // and the body the review saw transmitting the wallpaper is the solid window material
+    assert!(
+        main_rs.contains("sankasi_ui::material::Material::window(theme.dark).body")
+            && main_rs.contains("layout::body_rects(w, h)"),
+        "BL5290 loop #92: draw_frame must fill layout::body_rects with the solid window material",
     );
 }
 
@@ -78,33 +74,23 @@ fn bl5165_files_main_loop_overrides_sidebar_with_card_material() {
         card_region_pushes,
     );
 }
-/// BL5218 (astra27/files-card-material): in a glass pass the file list container
-/// must NOT paint an opaque backing over the content area — the compositor draws
-/// frosted card material via MATERIAL_CARD vibrancy regions instead. Verified by
-/// source inspection of the shipped draw_frame code path.
+/// BL5218 (astra27/files-card-material) kept the content area free of an opaque backing so the compositor's MATERIAL_CARD
+/// frost could show through. BL5290 loop #92 removed that card region and BL10000 (files/body-not-solid-light-unreadable,
+/// P0) finished it: the body is the owner's SOLID Appearance token in EVERY path — the glass pass, the opaque pass a host
+/// without vibrancy takes, and high contrast alike — so there is no path-specific backing left to inspect. Re-pinned to the
+/// invariant that stands: the shipped draw path fills `layout::body_rects` with the body token and paints no gradient over it.
 #[test]
 fn bl5218_glass_path_does_not_paint_opaque_content_backing() {
     let src = include_str!("main.rs");
-    // The old BACKING_CARD fill was removed from the glass path; only the non-glass
-    // path paints the opaque bg gradient. Verify the glass path no longer fills
-    // the content area with an opaque backing.
-    assert!(src.contains("BL5218"),
-        "BL5218: draw_frame must reference the card-material fix");
-    // The glass path condition is now `if !glass` (non-glass only), not `if glass`.
-    // Find the BL5218 comment block and verify the condition after it is `if !glass`.
-    let bl5218_pos = src.find("BL5218").expect("BL5218 comment must exist");
-    let after_comment = &src[bl5218_pos..];
-    let next_if = after_comment.find("if !glass").expect("BL5218: glass path must skip opaque backing");
-    // Ensure there's no `if glass {` between the BL5218 comment and the `if !glass`
-    let between = &after_comment[..next_if];
-    assert!(!between.contains("if glass {"),
-        "BL5218: glass path must NOT enter an opaque backing fill block");
+    assert!(src.contains("layout::body_rects(w, h)"),
+        "BL10000: draw_frame must fill layout::body_rects with the solid body in every path");
+    assert!(!src.contains("fill_vertical_gradient("),
+        "BL10000: the non-glass depth gradient over the content area must stay gone — the body is one plane");
 }
-/// BL5218 (astra27/files-card-material): real rendering verification — in a glass
-/// pass the content area pixels must differ from the opaque pass, proving the
-/// compositor's frosted card material shows through instead of an opaque backing.
-/// The glass key simulates wallpaper tint washing through transparent pixels;
-/// without it the app paints the same opaque gradient in both passes.
+/// BL10000 (files/body-not-solid-light-unreadable, P0), re-pinning BL5218's rendering check: the glass and the opaque pass
+/// now paint the SAME solid body, which is exactly what makes the body opaque in the premultiplied frame (two passes that
+/// agree on a pixel give it alpha 255, so the compositor's material — the wallpaper — never reaches it). BL5218 demanded the
+/// two passes DIFFER, which was only true while the non-glass path painted its gradient card over the body.
 #[test]
 fn bl5218_glass_pass_content_pixels_differ_from_opaque() {
     use sankasi_toolkit::render::Renderer;
@@ -144,13 +130,16 @@ fn bl5218_glass_pass_content_pixels_differ_from_opaque() {
     let opaque_px = opx[idx];
     let glass_px = gpx[idx];
 
-    // In the glass pass the root fill is the key colour (transparent marker),
-    // so the content area pixel must differ from the opaque pass where the
-    // bg gradient is painted. A match means the opaque backing was not skipped.
-    assert_ne!(
-        opaque_px, glass_px,
-        "BL5218: glass pass content pixel at ({sample_x},{sample_y}) must differ from opaque pass \
-         (both are {opaque_px:#010x}) — opaque backing was not skipped in glass pass"
+    // BL10000: both passes paint the owner's solid body over the content area, so the two agree there — and a pixel the
+    // two passes agree on is the pixel the premultiplied frame carries at alpha 255, which is what stops the wallpaper.
+    let body = sankasi_toolkit::render::rgb_to_u32(crate::view::body_fill(&theme));
+    assert_eq!(
+        opaque_px, body,
+        "BL10000: the opaque pass content pixel at ({sample_x},{sample_y}) is {opaque_px:#010x}, not the owner's solid body {body:#010x}"
+    );
+    assert_eq!(
+        glass_px, body,
+        "BL10000: the glass pass content pixel at ({sample_x},{sample_y}) is {glass_px:#010x}, not the owner's solid body {body:#010x}"
     );
 }
 

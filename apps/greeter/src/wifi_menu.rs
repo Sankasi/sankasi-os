@@ -37,6 +37,18 @@ pub enum Radio {
     Off,
     /// no Wi-Fi device at all
     NoAdapter,
+    /// BL10054: no Wi-Fi device, and connected by cable (the VM said "No Wi-Fi Adapter" while it was online)
+    Wired,
+}
+
+/// BL10054: what `nmcli -t -f TYPE,STATE device` says about the radio: None when there is a Wi-Fi device (ask it), else wired
+/// when a cable is connected, or no adapter.
+pub fn radio_from_devices(devices: &str) -> Option<Radio> {
+    let rows: Vec<(&str, &str)> = devices.lines().map(|l| l.trim().split_once(':').unwrap_or((l.trim(), ""))).collect();
+    if rows.iter().any(|(t, _)| *t == "wifi") {
+        return None;
+    }
+    Some(if rows.iter().any(|(t, s)| *t == "ethernet" && s.starts_with("connected")) { Radio::Wired } else { Radio::NoAdapter })
 }
 
 /// Why a join failed.
@@ -326,6 +338,7 @@ impl WifiMenu {
         match self.radio {
             Radio::Unknown => fallback.to_string(),
             Radio::NoAdapter => "No Wi-Fi Adapter".into(),
+            Radio::Wired => "Ethernet".into(),
             Radio::Off => "Wi-Fi Off".into(),
             Radio::On => self.connected().map(str::to_string).unwrap_or_else(|| "Not Connected".into()),
         }
@@ -474,7 +487,7 @@ impl WifiMenu {
         // the trigger: a 16 px Wi-Fi glyph and the words, 32 px high, radius 6
         let shown = fit(body, &label, 160.0);
         let tw = body.measure(&shown).ceil() as i32;
-        let with_glyph = self.radio != Radio::Unknown;
+        let with_glyph = !matches!(self.radio, Radio::Unknown | Radio::Wired);
         let trig_w = 8 + if with_glyph { 16 + 6 } else { 0 } + tw + 8;
         let tr: Rect = (w - INSET - trig_w, INSET - 8, trig_w as u32, TRIGGER_H);
         self.trigger.set(tr);
@@ -646,6 +659,7 @@ impl WifiMenu {
     fn state_line(&self) -> Option<(&'static str, bool)> {
         match self.radio {
             Radio::NoAdapter => Some(("No Wi-Fi adapter", false)),
+            Radio::Wired => Some(("Connected by Ethernet", false)),
             Radio::Off => Some(("Wi-Fi is off", false)),
             _ if self.scanning => Some(("Scanning\u{2026}", false)),
             _ if self.error.is_some() => Some(("Couldn\u{2019}t look for networks", true)),
@@ -695,9 +709,8 @@ fn nmcli(args: &[&str]) -> Result<String, String> {
 
 impl Backend for NetworkManager {
     fn scan(&self) -> Result<(Radio, Vec<Network>), String> {
-        let devices = nmcli(&["-t", "-f", "TYPE", "device"])?;
-        if !devices.lines().any(|l| l.trim() == "wifi") {
-            return Ok((Radio::NoAdapter, Vec::new()));
+        if let Some(radio) = radio_from_devices(&nmcli(&["-t", "-f", "TYPE,STATE", "device"])?) {
+            return Ok((radio, Vec::new()));
         }
         if nmcli(&["-t", "-f", "WIFI", "radio"])?.trim() != "enabled" {
             return Ok((Radio::Off, Vec::new()));

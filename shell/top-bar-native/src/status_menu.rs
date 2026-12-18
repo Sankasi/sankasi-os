@@ -17,9 +17,9 @@ pub const SECTION_GAP: f32 = 12.0;
 /// look-and-feel section 2.4 (and network-flows.md, screen-recording.md): 36 px rows, a 36 x 20 track, a 16 px thumb. BL3079's 48 x 28 broke
 /// the spec (coordinator ruling 30 Nov, BL3213).
 pub const TOGGLE_ROW_H: f32 = 36.0;
-pub const TOGGLE_W: f32 = 36.0;
-pub const TOGGLE_H: f32 = 20.0;
-pub const TOGGLE_THUMB: f32 = 16.0;
+pub const TOGGLE_W: f32 = 38.0;
+pub const TOGGLE_H: f32 = 22.0;
+pub const TOGGLE_THUMB: f32 = 18.0;
 pub fn toggle_rect(x: f32, y: f32, width: f32) -> (f32, f32, f32, f32) {
     (
         x + width - TOGGLE_W,

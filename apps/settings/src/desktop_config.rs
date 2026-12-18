@@ -5678,9 +5678,9 @@ mod bl564_keyboard_shortcuts_pane_tests {
         // Super+L is the lock chord (the table and the configured lock)
         let p = shortcut_problem(&others, "screenshot", 38, false, false, true, false).unwrap();
         assert!(p.contains("lock") && p.contains("Lock session"), "{p}");
-        // Super+Space is the table's launcher/layout switch: another action may not take it
+        // Super+Space is Spotlight: another action may not take it
         let p = shortcut_problem(&[], "window_close", 57, false, false, true, false).unwrap();
-        assert!(p.contains("Switch keyboard layout") && p.contains("launcher"), "{p}");
+        assert!(p.contains("Spotlight") && p.contains("launcher"), "{p}");
         // Alt+Tab (table, no action id) is also protected
         let p = shortcut_problem(&[], "window_close", 15, false, false, false, true).unwrap();
         assert!(p.contains("Alt+Tab"), "{p}");
@@ -5696,7 +5696,7 @@ mod bl564_keyboard_shortcuts_pane_tests {
             sc("workspace_prev", 104, true, false, false, false),
             sc("window_close", 17, false, true, false, false),    // Shift+W
             sc("window_maximize", 38, false, false, false, false), // L
-            sc("launcher", 57, false, false, true, false),        // Super+Space (the default)
+            sc("launcher", 57, false, false, true, false),        // Super+Space (Spotlight)
             sc("app_menu", 38, false, false, false, true),        // Alt+L
         ];
         let (clean, repaired) = sanitized_shortcuts(stale);
@@ -5731,7 +5731,7 @@ mod bl564_keyboard_shortcuts_pane_tests {
         cfg.shortcuts = default_shortcuts();
         save(&cfg).unwrap();
         assert!(rebind_shortcut("terminal", 38, false, false, false, false).is_err(), "bare L");
-        assert!(rebind_shortcut("window_close", 57, false, false, true, false).is_err(), "Super+Space belongs to the layout switch");
+        assert!(rebind_shortcut("window_close", 57, false, false, true, false).is_err(), "Super+Space belongs to Spotlight");
         assert!(rebind_shortcut("screenshot", 59, true, false, false, true).is_err(), "screenshot is not a live action yet");
         let after = load();
         assert_eq!(after.shortcuts, default_shortcuts(), "a refused rebind changes nothing");

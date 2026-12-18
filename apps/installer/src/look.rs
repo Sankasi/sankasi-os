@@ -289,6 +289,7 @@ pub fn subtitle(step: Step) -> &'static str {
         Step::Privacy => "Your choices help improve Sankasi OS.",
         Step::KeyboardLayout => "Pick the layout you type with.",
         Step::Timezone => "Suggested from your language and region.",
+        Step::Look => "You can change it at any time in Settings.",
         Step::Summary => "Check everything before the installation starts.",
         Step::Progress => "",
         Step::Done => "Sankasi OS is installed.",

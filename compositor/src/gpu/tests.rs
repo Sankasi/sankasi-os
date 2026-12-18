@@ -2302,6 +2302,7 @@ fn timer_queries_deliver_frames_late_and_never_break_drawing() {
 }
 
 /// A window changing far from the dock does not blur the dock's backdrop again; one under it does.
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 #[serial_test::serial(gpu)]
 fn a_panel_is_blurred_again_only_when_something_under_it_changed() {
@@ -6242,4 +6243,96 @@ fn bl5178_gpu_card_has_rim_and_shadow() {
     let bottom_diff = (bottom_gpu - bottom_cpu).unsigned_abs();
     assert!(bottom_diff < 30,
         "BL5178: Card GPU bottom ({bottom_gpu}) must match CPU ({bottom_cpu}), diff={bottom_diff}");
+}
+
+/// BL5321 (defect/44-snap-preview, P0, loop #72 review 2026-12-17-0606: "No distinct destination preview
+/// is visible"): the GPU layered frame — the path real machines compose on — now draws the snap destination
+/// the CPU compose has always drawn: the solid body under the windows and the closed frame + label badge
+/// above them. Before this the GPU path never painted it, so every CPU-path test passed while the review
+/// captures on real machines showed a floating window and no destination. Measured on the shipped
+/// `GpuCompositor::frame` against the wallpaper and against the CPU compose (`capture_screenshot`).
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5321_gpu_frame_shows_the_snap_destination() {
+    let (w, h) = (960u32, 540u32);
+    let wp = [40u8, 44, 50, 255];
+    let mut s = CompositorState::new(OutputConfig {
+        name: "BL5321".into(),
+        physical_size: (w, h),
+        scale: 1.0,
+        refresh_hz: 60,
+        transform: crate::output::Transform::Normal,
+    });
+    s.windows_dark = true;
+    s.active_theme = crate::theme::Theme::default();
+    // reduced motion settles the grow-in at once: the grab sees the full-strength preview
+    s.display_modes.reduced_motion = true;
+    crate::layer_shell::register_layer_surface(
+        &mut s,
+        crate::state::ShellSurfaceId(53210),
+        ShellKind::DesktopSurface,
+        Rect { x: 0, y: 0, width: w, height: h },
+        1, 0, None, "bl5321-wp".into(),
+    );
+    {
+        let ss = s.shell_surfaces.get_mut(&crate::state::ShellSurfaceId(53210)).unwrap();
+        ss.client_drawn = true;
+        ss.client_pixels = Some(ClientBufferPixels { width: w, height: h, scale: 1, pixels: wp.repeat((w * h) as usize) });
+    }
+    // the dragged window, held right of the left zone's badge band, with a settled Left preview
+    add_window(&mut s, 53211, (20, 120), (260, 220), true);
+    {
+        let wid = crate::state::WindowId(53211);
+        let ws = s.windows.get_mut(&wid).unwrap();
+        ws.snap_preview = Some(crate::state::SnapPreview::Left);
+        ws.drag_pointer_origin = Some((16, 270));
+        ws.map_anim_start = None;
+    }
+    s.motion.snap_preview_at.insert(
+        crate::state::WindowId(53211),
+        (crate::state::SnapPreview::Left, std::time::Instant::now() - std::time::Duration::from_secs(1)),
+    );
+    s.motion.active.clear();
+    s.motion.ghosts.clear();
+
+    let Some(mut g) = gpu(w, h) else {
+        assert!(
+            std::env::var_os("SANKASI_REQUIRE_GPU_TESTS").is_none(),
+            "required headless EGL unavailable for the BL5321 GPU frame test"
+        );
+        return;
+    };
+    g.frame(&s, true, 0).unwrap();
+    let gpu_frame = g.read_offscreen().unwrap();
+    let cpu = capture_screenshot(&s).unwrap();
+    let px = |f: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * w + x) * 4) as usize;
+        [f[i], f[i + 1], f[i + 2], f[i + 3]]
+    };
+
+    // the body: inside the left half's enclosure, clear of the dragged window (x 20..280), of the frame
+    // bands (y 8..16) and of the badge (centre 240, 270)
+    let (bx, by) = (400u32, 300u32);
+    let gpx = px(&gpu_frame, bx, by);
+    let cpx = px(&cpu, bx, by);
+    assert!(gpx != wp, "the GPU frame must show the destination body, got {gpx:?} over {wp:?}");
+    let drift = (0..3).map(|k| (gpx[k] as i32 - cpx[k] as i32).unsigned_abs()).sum::<u32>();
+    assert!(drift <= 12, "the GPU body {gpx:?} must match the CPU compose {cpx:?} (drift {drift})");
+
+    // the enclosure's top band (the zone inset 8 px, stroked 6 px: y 8..14) reads on the GPU frame too
+    let rim = px(&gpu_frame, 400, 10);
+    let rim_cpu = px(&cpu, 400, 10);
+    assert!(rim != wp, "the GPU frame must paint the destination rim, got {rim:?}");
+    let r_drift = (0..3).map(|k| (rim[k] as i32 - rim_cpu[k] as i32).unsigned_abs()).sum::<u32>();
+    assert!(r_drift <= 12, "the GPU rim {rim:?} must match the CPU compose {rim_cpu:?} (drift {r_drift})");
+
+    // no destination lit: no overlay left in the GPU frame (the layer is not kept, nothing stale shows)
+    let ws = s.windows.get_mut(&crate::state::WindowId(53211)).unwrap();
+    ws.snap_preview = None;
+    ws.drag_pointer_origin = None;
+    s.motion.snap_preview_at.clear();
+    g.frame(&s, true, 0).unwrap();
+    let gpu2 = g.read_offscreen().unwrap();
+    assert_eq!(px(&gpu2, bx, by), wp, "no lit destination means no body on the GPU frame");
+    assert_eq!(px(&gpu2, 400, 10), wp, "no lit destination means no rim on the GPU frame");
 }

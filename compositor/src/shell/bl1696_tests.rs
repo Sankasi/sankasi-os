@@ -62,6 +62,7 @@ fn frame(dark: bool, reduced: bool) -> Vec<u8> {
     capture_screenshot(&s).unwrap()
 }
 
+#[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
 #[test]
 fn bl1696_the_settings_sidebar_shows_the_material_off_and_the_opaque_approximation_on() {
     for dark in [true, false] {

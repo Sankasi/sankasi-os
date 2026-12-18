@@ -49,18 +49,18 @@ fn bl2520_ten_users_renders_five_visible_avatars_with_scroll_arrows() {
  let row = ui.avatar_row();
  assert_eq!(row.len(), 5, "must render exactly 5 visible avatars for 10 users, got {}", row.len());
 
- // Each avatar must be 64×64 px.
+ // BL10025: the chosen user's avatar is 96 px, the others 64.
  for &(idx, _x, _y, w, h) in &row {
- assert_eq!(w, 64, "avatar {} width must be 64, got {}", idx, w);
- assert_eq!(h, 64, "avatar {} height must be 64, got {}", idx, h);
+ let d = if idx == login.selected_user { 96 } else { 64 };
+ assert_eq!((w, h), (d, d), "avatar {idx}");
  }
 
- // Avatars must have 8 px gaps between them.
+ // Avatars must have 24 px gaps between them.
  for i in 1..row.len() {
  let prev_right = row[i - 1].1 + row[i - 1].3 as i32;
  let curr_left = row[i].1;
  let gap = curr_left - prev_right;
- assert_eq!(gap, 8, "gap between avatar {} and {} must be 8 px, got {}", i - 1, i, gap);
+ assert_eq!(gap, 24, "gap between avatar {} and {} must be 24 px, got {}", i - 1, i, gap);
  }
 
  // With 10 users and offset 0, right scroll arrow must exist and left must not.

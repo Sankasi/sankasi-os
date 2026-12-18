@@ -248,7 +248,7 @@ pub(crate) fn avatar_open() -> Option<String> {
 }
 
 thread_local! {
-    /// BL2713: the picker's keyboard focus: a default avatar (0..16), or the "Choose a photo" button (16); None until a key is used.
+    /// BL2713: the picker's keyboard focus: a default avatar (0..DEFAULT_AVATARS), or the "Choose a photo" button (DEFAULT_AVATARS); None until a key is used.
     static AVATAR_FOCUS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
@@ -257,7 +257,7 @@ pub(crate) fn avatar_focus() -> Option<usize> {
 }
 
 /// The picker's keys (docs/design/avatars.md 6.3): Left and Right move along a row, Up and Down between rows, Home and End to the first and
-/// last avatar, Tab through the sixteen and the "Choose a photo" button, Enter or Space choose, Escape closes. True when the picker took the key.
+/// last avatar, Tab through the twelve and the "Choose a photo" button, Enter or Space choose, Escape closes. True when the picker took the key.
 fn avatar_key(code: u32, user: &str) -> bool {
     const CHOOSE: usize = DEFAULT_AVATARS;
     let cur = avatar_focus();
@@ -323,17 +323,20 @@ pub(crate) fn begin_avatar(user: &str) {
     NOTE.with(|n| *n.borrow_mut() = None);
 }
 
-/// The default avatars (BL2713, docs/design/avatars.md): the design team's sixteen flat illustrations, shown in the picker as a 4 x 4 grid.
-pub(crate) const DEFAULT_AVATARS: usize = sankasi_avatars::NAMES.len();
+/// The default avatars: design review 17 Dec 4:10 PM, the installer's 12 Suggestions (sankasi_avatars::gallery), shown as a 4 x 3 grid, so a
+/// new account here starts the same way as the first one did in the installer.
+pub(crate) const DEFAULT_AVATARS: usize = sankasi_avatars::gallery::SUGGESTIONS.len();
+
+/// Rows of the 4-wide default grid.
+pub(crate) const AVATAR_ROWS: usize = DEFAULT_AVATARS.div_ceil(4);
 
 /// Default avatar number `i` as a 512 px square picture (transparent outside its circle).
 pub(crate) fn builtin_avatar(i: usize) -> image::RgbaImage {
-    let name = sankasi_avatars::NAMES[i % DEFAULT_AVATARS];
-    let raw = sankasi_avatars::render_rgba(name, 512).unwrap_or_else(|| vec![0; 512 * 512 * 4]);
+    let raw = sankasi_avatars::gallery::picture_rgba(i % DEFAULT_AVATARS, 512).unwrap_or_else(|| vec![0; 512 * 512 * 4]);
     image::RgbaImage::from_raw(512, 512, raw).unwrap_or_else(|| image::RgbaImage::new(512, 512))
 }
 
-/// Default avatar `i` at `size` px, kept (the picker draws sixteen of them every frame).
+/// Default avatar `i` at `size` px, kept (the picker draws twelve of them every frame).
 pub(crate) fn avatar_icon(i: usize, size: u32) -> std::rc::Rc<image::RgbaImage> {
     thread_local! {
         static ICONS: std::cell::RefCell<std::collections::HashMap<(usize, u32), std::rc::Rc<image::RgbaImage>>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -341,7 +344,7 @@ pub(crate) fn avatar_icon(i: usize, size: u32) -> std::rc::Rc<image::RgbaImage> 
     if let Some(hit) = ICONS.with(|c| c.borrow().get(&(i, size)).cloned()) {
         return hit;
     }
-    let raw = sankasi_avatars::render_rgba(sankasi_avatars::NAMES[i % DEFAULT_AVATARS], size).unwrap_or_else(|| vec![0; (size * size * 4) as usize]);
+    let raw = sankasi_avatars::gallery::picture_rgba(i % DEFAULT_AVATARS, size).unwrap_or_else(|| vec![0; (size * size * 4) as usize]);
     let img = std::rc::Rc::new(image::RgbaImage::from_raw(size, size, raw).unwrap_or_else(|| image::RgbaImage::new(size, size)));
     ICONS.with(|c| c.borrow_mut().insert((i, size), img.clone()));
     img
@@ -358,7 +361,7 @@ pub(crate) fn selected_default(user: &str) -> Option<usize> {
         return None;
     }
     let name = std::fs::read_to_string(selected_file()?).ok()?;
-    sankasi_avatars::NAMES.iter().position(|n| *n == name.trim())
+    sankasi_avatars::gallery::suggestion_index(&name)
 }
 
 fn remember_default(user: &str, i: Option<usize>) {
@@ -366,12 +369,12 @@ fn remember_default(user: &str, i: Option<usize>) {
         return;
     }
     match i {
-        Some(i) => crate::avatar_choice::save(sankasi_avatars::NAMES[i % DEFAULT_AVATARS]),
+        Some(i) => crate::avatar_choice::save(sankasi_avatars::gallery::SUGGESTIONS[i % DEFAULT_AVATARS]),
         None => crate::avatar_choice::clear(),
     }
 }
 
-/// A new account gets one of the sixteen at random, none given out twice on this machine until all have been (spec 3): the machine's record
+/// A new account gets one of the 12 Suggestions at random (design review 17 Dec, as the installer does), none given out twice on this machine until all have been (spec 3): the machine's record
 /// of the motifs, the picture to ~/.face (for the signed-in account) and to the account's AccountsService icon. Returns the motif.
 pub(crate) fn assign_default_avatar(user: &str) -> Result<&'static str, String> {
     // a test keeps its own record (the machine's and the person's are never touched by the suite)
@@ -380,8 +383,8 @@ pub(crate) fn assign_default_avatar(user: &str) -> Result<&'static str, String> 
     let state = std::path::PathBuf::from(crate::tenv::var("HOME").unwrap_or_else(|_| std::env::temp_dir().display().to_string())).join(".sankasi-test-assigned-avatars").join("assigned-avatars");
     #[cfg(not(test))]
     let state = sankasi_avatars::state_path();
-    let name = sankasi_avatars::assign_random(&state, sankasi_avatars::random_seed()).map_err(|e| format!("could not record the avatar: {e}"))?;
-    let i = sankasi_avatars::NAMES.iter().position(|n| *n == name).unwrap_or(0);
+    let name = sankasi_avatars::assign_random_in(&state, sankasi_avatars::random_seed(), &sankasi_avatars::gallery::SUGGESTIONS).map_err(|e| format!("could not record the avatar: {e}"))?;
+    let i = sankasi_avatars::gallery::suggestion_index(name).unwrap_or(0);
     write_avatar(user, &image::DynamicImage::ImageRgba8(builtin_avatar(i)))?;
     remember_default(user, Some(i));
     Ok(name)
@@ -865,7 +868,7 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
             }
             hits::add(tx, ty, ADD_AVATAR_TILE, ADD_AVATAR_TILE, Act::AvatarPick(i));
         }
-        fy = grid_y + 4 * (grid_tile + grid_gap);
+        fy = grid_y + AVATAR_ROWS as i32 * (grid_tile + grid_gap);
 
         // Hints and error below the grid.
         let mut lines: Vec<(String, [u8; 3])> = Vec::new();
@@ -938,11 +941,12 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     if let Some(user) = avatar_open() {
         draw_section_header(buf, font, x, cy, "PROFILE PICTURE", theme);
         cy += section_h();
-        // docs/design/avatars.md 6: the current picture, 96 px, a 1 px border ring; under it the 4 x 4 grid of the sixteen defaults, 48 px
+        // docs/design/avatars.md 6: the current picture, 96 px, a 1 px border ring; under it the 4 x 3 grid of the twelve Suggestions, 48 px
         // each with 8 px between (216 px wide, centred); the chosen default has a 2 px accent ring; then the choose button
         let (preview, tile, gap) = (96i32, 48i32, 8i32);
         let grid_w = 4 * tile + 3 * gap;
-        let card_h = 12 + preview + 12 + grid_w + 12;
+        let grid_h = AVATAR_ROWS as i32 * tile + (AVATAR_ROWS as i32 - 1) * gap;
+        let card_h = 12 + preview + 12 + grid_h + 12;
         draw_card(buf, theme, x, cy, w, card_h as u32);
         let centre = x + w as i32 / 2;
         let border = theme.token("border").unwrap_or([41, 46, 54]);

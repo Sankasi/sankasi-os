@@ -1703,3 +1703,22 @@ pub fn lock_clock_style_of(cfg: &dc::DesktopConfig) -> &str {
 #[cfg(test)]
 #[path = "bl5501_tests.rs"]
 mod bl5501_tests;
+
+/// BL10005 (settings/wallpaper-empty-categories): the macOS-style Wallpaper layout's sections — the title a pane shows
+/// and the pictures that belong under it. "Landscape" is the shipped `sk-` pictures and "Cityscape" the other shipped
+/// pictures that are neither dynamic nor the person's own (`vivid-*`, `obsidian-*`, `fluid-*`, `liquid-glass-*`);
+/// neither is split by key substring (the capture's "Show All (0)": no shipped picture carries "landscape" or
+/// "cityscape" in its name), so every shipped picture is under one of the two sections. "Your Photos" is the person's
+/// own, always shown (with its "Add Photo…" way out even when empty); "Dynamic Wallpapers" the dynamic families.
+pub fn mac_sections(entries: &[Entry]) -> [(&'static str, Vec<&Entry>); 4] {
+    fn pick<'a>(entries: &'a [Entry], f: impl Fn(&Entry) -> bool) -> Vec<&'a Entry> {
+        entries.iter().filter(|e| f(e)).collect()
+    }
+    let pick = |f: fn(&Entry) -> bool| pick(entries, f);
+    [
+        ("Dynamic Wallpapers", pick(|e| e.group == Group::Dynamic)),
+        ("Your Photos", pick(|e| e.group == Group::Photos)),
+        ("Landscape", pick(|e| e.group == Group::Sankasi && e.id.starts_with("sk-"))),
+        ("Cityscape", pick(|e| e.group == Group::Sankasi && !e.id.starts_with("sk-"))),
+    ]
+}

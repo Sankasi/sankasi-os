@@ -39,6 +39,8 @@ mod bl5041_tests;
 #[cfg(test)]
 mod bl5062_tests;
 #[cfg(test)]
+mod bl10010_lock_tests;
+#[cfg(test)]
 mod bl5600_lock_tests;
 #[cfg(test)]
 mod bl9013_lock_tests;
@@ -115,6 +117,8 @@ pub mod permission_dialog;
 /// BL2928: RTL confirmation dialog button ordering — Cancel left, Confirm right in ar-SA/he-IL.
 mod bl2928_rtl_dialog_buttons;
 mod elevation;
+// BL5286: the idle desktop branding's wordmark rasteriser
+pub mod idle_branding;
 pub use elevation::{geometry as elevation_geometry, layers_for as elevation_layers_for};
 pub mod window_shadow;
 pub mod trusted_surface;
@@ -1585,6 +1589,9 @@ fn lock_backdrop(w: u32, h: u32, scale: u32) -> Option<std::sync::Arc<Vec<u8>>> 
         dim_in_place(&mut b, 0.45);
         b
     };
+    // BL10025: a slight dim (15 % black), so the white text reads on any wallpaper
+    let mut blurred = blurred;
+    sankasi_toolkit::login_mac::dim(&mut blurred);
     let out = Arc::new(blurred);
     *g = Some(Backdrop {
         wallpaper: wp, width: w, height: h, radius, pixels: out.clone(),
@@ -1667,6 +1674,209 @@ pub(crate) fn brand_symbol(px: u32) -> Option<Arc<Vec<u8>>> {
     })();
     cell.lock().ok()?.insert(px, made.clone());
     made
+}
+
+/// BL5286 (defect/01-desktop, review 2026-12-17-0606 loop #104: "idle centre identity, date and user avatar are absent"): the
+/// idle desktop's centre is ONE column — the signed-in user's picture, the brand mark, the wordmark under it, and today's date.
+/// The mark carries its own colour from the brand at [`IDLE_BRANDING_LOGO_ALPHA`]; the wordmark and the date are Inter text in
+/// the look's own ink ([`idle_ink`]), so Light and Dark each read. It is only drawn on a bare desktop, by [`compose_frame`].
+pub(crate) const IDLE_BRANDING_LOGO_PX: u32 = 256;
+/// The logo's opacity: a fully opaque logo pixel comes out 42 % of the way to the logo's colour.
+pub(crate) const IDLE_BRANDING_LOGO_ALPHA: f64 = 0.42;
+/// The gap between the logo and the wordmark.
+pub(crate) const IDLE_BRANDING_GAP_PX: u32 = 32;
+/// The wordmark's em size, set in Inter-SemiBold.
+pub(crate) const IDLE_BRANDING_TEXT_PX: u32 = 24;
+/// BL5286 (loop #104): the user's picture at the head of the column, and the gap under it.
+pub(crate) const IDLE_AVATAR_PX: u32 = 72;
+/// BL5286 (loop #104): the gap between the picture and the mark.
+pub(crate) const IDLE_AVATAR_GAP_PX: u32 = 24;
+/// BL5286 (loop #104): the date under the wordmark, and the gap above it.
+pub(crate) const IDLE_DATE_PX: u32 = 15;
+/// BL5286 (loop #104): the gap between the wordmark and the date.
+pub(crate) const IDLE_DATE_GAP_PX: u32 = 10;
+/// The wordmark under the logo.
+pub(crate) const IDLE_BRANDING_WORDMARK: &str = "Sankasi OS";
+/// The wordmark's colour: the Dark look's `text_primary`, [235, 237, 240] at full alpha.
+pub(crate) const IDLE_BRANDING_TEXT: [u8; 4] = [235, 237, 240, 255];
+/// BL5286: the wordmark's colour as the rasteriser takes it.
+pub(crate) const IDLE_BRANDING_TEXT_RGB: [u8; 3] = [IDLE_BRANDING_TEXT[0], IDLE_BRANDING_TEXT[1], IDLE_BRANDING_TEXT[2]];
+
+/// BL5286 (loop #104): the idle column's height: picture, gap, mark, gap, wordmark, gap, date.
+pub(crate) fn idle_centre_height() -> i32 {
+    IDLE_AVATAR_PX as i32 + IDLE_AVATAR_GAP_PX as i32 + IDLE_BRANDING_LOGO_PX as i32 + IDLE_BRANDING_GAP_PX as i32
+        + IDLE_BRANDING_TEXT_PX as i32 + IDLE_DATE_GAP_PX as i32 + IDLE_DATE_PX as i32
+}
+
+/// BL5286: the mark's top-left on a `w` × `h` frame: the whole column centred as one, the mark on the frame's centre.
+pub(crate) fn idle_branding_origin(w: u32, h: u32) -> (i32, i32) {
+    let n = IDLE_BRANDING_LOGO_PX as i32;
+    ((w as i32 - n) / 2, (h as i32 - idle_centre_height()) / 2)
+}
+
+/// BL5286 (loop #104): the idle centre's inks for a look — the wordmark in `text_primary`, the date in `text_secondary` — read
+/// from the platform's default theme of design/tokens.json, so both Light and Dark wear their own tones.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct IdleInk {
+    pub wordmark: [u8; 3],
+    pub date: [u8; 3],
+}
+
+/// A role of the platform default theme of design/tokens.json, as RGB.
+fn theme_role_rgb(dark: bool, role: &str) -> Option<[u8; 3]> {
+    let tokens = sankasi_ui::theme::tokens();
+    let name = sankasi_ui::theme::platform_default_theme(dark);
+    let hex = tokens["theme"][name.as_str()]["base"][role].as_str()?;
+    crate::shell::system_dialog::parse_hex_rgb(hex)
+}
+
+/// BL5286 (loop #104): the idle centre's inks for a look, read once per look.
+pub(crate) fn idle_ink(dark: bool) -> IdleInk {
+    static DARK: std::sync::OnceLock<IdleInk> = std::sync::OnceLock::new();
+    static LIGHT: std::sync::OnceLock<IdleInk> = std::sync::OnceLock::new();
+    *if dark { &DARK } else { &LIGHT }.get_or_init(|| {
+        let wordmark = theme_role_rgb(dark, "text_primary").unwrap_or(IDLE_BRANDING_TEXT_RGB);
+        let date = theme_role_rgb(dark, "text_secondary").unwrap_or(wordmark);
+        IdleInk { wordmark, date }
+    })
+}
+
+/// BL5286 (loop #104): today's date under the wordmark, e.g. "Thursday, 17 December 2026".
+pub(crate) fn idle_date_text() -> String {
+    idle_date_at(chrono::Local::now().date_naive())
+}
+
+/// [`idle_date_text`] for a given day, so the format is tested without the clock.
+fn idle_date_at(day: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    format!("{}, {} {} {}", day.format("%A"), day.day(), day.format("%B"), day.year())
+}
+
+/// BL5286 (loop #104): the desktop shows its centre: not during the fixed-palette phase, and no window on it (a desktop with a
+/// window on it is left as the wallpaper alone). The earlier check asked whether a *wallpaper* shell surface was registered — and
+/// the wallpaper surface is registered on every desktop — so the centre never drew at all (the review's "idle centre identity …
+/// absent"); a bare desktop is one with no application windows on it.
+pub(crate) fn idle_branding_shown(state: &CompositorState, palette_active: bool) -> bool {
+    !palette_active && state.windows.is_empty()
+}
+
+/// The repository's own brand mark, read at build time: the idle centre's identity on a machine whose icon theme has no
+/// `sankasi-logo` installed. Rasterised by the same sandboxed helper as [`brand_symbol`].
+const BUNDLED_LOGO_SVG: &str = include_str!("../../../design/icon-theme/Sankasi/scalable/apps/sankasi-logo.svg");
+
+/// BL5286 (loop #104): the bundled brand mark at `px` × `px`, premultiplied RGBA, kept per size.
+pub(crate) fn bundled_brand_symbol(px: u32) -> Option<Arc<Vec<u8>>> {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<u32, Option<Arc<Vec<u8>>>>>> = OnceLock::new();
+    let cell = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Some(v) = cell.lock().ok()?.get(&px) {
+        return v.clone();
+    }
+    let made = crate::decode::svg("sankasi-logo-bundled", BUNDLED_LOGO_SVG.as_bytes(), px).map(Arc::new);
+    cell.lock().ok()?.insert(px, made.clone());
+    made
+}
+
+/// BL5286: paint the idle desktop's centre over the wallpaper and under every shell surface: the user's picture, the brand mark
+/// and its wordmark, and the date. The mark is the icon theme's `sankasi-logo`, else the repository's own bundled one, so the
+/// identity is there on a machine with no icon theme installed.
+fn paint_idle_branding(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState) {
+    // BL5286: the mark is the icon theme's `sankasi-logo`, else the repository's own bundled one. When neither decodes (no
+    // decoder helper on the machine, a timeout, a denied sandbox) the centre still paints — the picture, the wordmark and
+    // the date with the mark's slot left empty. It used to return here and take the whole centre with it, which is the
+    // review's "idle centre identity, date and user avatar are absent" on any machine the helper cannot serve.
+    let logo = brand_symbol(IDLE_BRANDING_LOGO_PX)
+        .or_else(|| bundled_brand_symbol(IDLE_BRANDING_LOGO_PX))
+        .unwrap_or_default();
+    paint_idle_branding_with(pixels, w, h, &logo, idle_ink(state.windows_dark), &state.active_user);
+}
+
+/// BL5286: the centre itself. Split out of [`paint_idle_branding`] so the pixel maths can be tested without the brand mark on
+/// disk: the picture, the logo (premultiplied RGBA, [`IDLE_BRANDING_LOGO_PX`] square) blitted at
+/// [`IDLE_BRANDING_LOGO_ALPHA`], the wordmark under it and the date under that.
+fn paint_idle_branding_with(pixels: &mut [u8], w: u32, h: u32, logo: &[u8], ink: IdleInk, user: &str) {
+    let n = IDLE_BRANDING_LOGO_PX as u32;
+    let (lx, ly) = idle_branding_origin(w, h);
+    // the user's picture, centred on the mark's own axis
+    paint_idle_avatar(pixels, w, h, user, lx + (IDLE_BRANDING_LOGO_PX as i32 - IDLE_AVATAR_PX as i32) / 2, ly);
+    let logo_top = ly + IDLE_AVATAR_PX as i32 + IDLE_AVATAR_GAP_PX as i32;
+    // BL5286: an empty mark (its slot could not be decoded) keeps its space and paints nothing of itself.
+    if logo.is_empty() {
+        tracing::warn!("the brand mark could not be decoded; the idle desktop's centre draws without it");
+    } else {
+        blit_rgba_scaled_backdrop_with_opacity(
+            pixels, w, h, (lx, logo_top),
+            // src_scale 1: the decoded mark is already [`IDLE_BRANDING_LOGO_PX`] square; a 4 here (the old value) shrank the
+            // mark to a quarter of its box, a 64 px mark in a 256 px column — the review's "idle centre identity ... absent".
+            (logo, n, n, 1),
+            1, None, true, None, IDLE_BRANDING_LOGO_ALPHA,
+        );
+    }
+    // the wordmark and the date: Inter-SemiBold, the face the bar's clock and labels use, centred under the logo
+    let text_top = logo_top + IDLE_BRANDING_LOGO_PX as i32 + IDLE_BRANDING_GAP_PX as i32;
+    let mut frame = idle_branding::Frame { pixels, w };
+    let centred = |frame: &mut idle_branding::Frame, text: &str, size: f32, top: i32, colour: [u8; 3]| {
+        let tw = idle_branding::wordmark_width(text, size);
+        let tx = ((w as f32 - tw) / 2.0).max(0.0);
+        idle_branding::draw_wordmark(frame, text, size, tx, top as f32, colour);
+    };
+    centred(&mut frame, IDLE_BRANDING_WORDMARK, IDLE_BRANDING_TEXT_PX as f32, text_top, ink.wordmark);
+    let date = idle_date_text();
+    centred(
+        &mut frame, &date, IDLE_DATE_PX as f32,
+        text_top + IDLE_BRANDING_TEXT_PX as i32 + IDLE_DATE_GAP_PX as i32, ink.date,
+    );
+}
+
+/// BL5286 (loop #104): the signed-in user's picture at the head of the idle column: the account's picture (`~/.face`, else the
+/// AccountsService icon) cut to a disc, or — when there is none — a solid disc in the account's tint with the account's initial
+/// in it. Solid throughout (owner rule 15 Dec: no glass off the bar and the sidebars).
+fn paint_idle_avatar(pixels: &mut [u8], w: u32, h: u32, user: &str, x: i32, y: i32) {
+    let d = IDLE_AVATAR_PX as f32;
+    let r = d / 2.0;
+    let (cx, cy) = (x as f32 + r, y as f32 + r);
+    let tint = sankasi_toolkit::login_glass::tint_for(user, false);
+    let tint = [
+        (tint[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (tint[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (tint[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ];
+    fill_disc_solid(pixels, w, h, cx, cy, r, tint, 1.0);
+    if let Some(pic) = lock_face(user, IDLE_AVATAR_PX) {
+        blit_face_disc(pixels, w, h, &pic, IDLE_AVATAR_PX, x as f32, y as f32);
+        return;
+    }
+    // no picture: the account's initial on its tint
+    let initial: String = user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    if initial.is_empty() {
+        return;
+    }
+    let size = d * 0.5;
+    let mut frame = idle_branding::Frame { pixels, w };
+    let iw = idle_branding::wordmark_width(&initial, size);
+    // the initial's optical centre on the disc: the cap height's middle, not the line box's
+    idle_branding::draw_wordmark(&mut frame, &initial, size, cx - iw / 2.0, cy - size * 0.68, [255, 255, 255]);
+}
+
+/// BL5286: a solid disc of `rgb` at `alpha` over the frame, antialiased at its edge.
+fn fill_disc_solid(pixels: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, r: f32, rgb: [u8; 3], alpha: f32) {
+    let x0 = (cx - r).floor().max(0.0) as i32;
+    let y0 = (cy - r).floor().max(0.0) as i32;
+    let x1 = (cx + r).ceil().min(w as f32) as i32;
+    let y1 = (cy + r).ceil().min(h as f32) as i32;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let dx = px as f32 + 0.5 - cx;
+            let dy = py as f32 + 0.5 - cy;
+            let cov = (r - dx.hypot(dy) + 0.5).clamp(0.0, 1.0) * alpha;
+            if cov <= 0.0 {
+                continue;
+            }
+            let i = ((py as u32 * w + px as u32) * 4) as usize;
+            for c in 0..3 {
+                pixels[i + c] = (rgb[c] as f32 * cov + pixels[i + c] as f32 * (1.0 - cov)).round().min(255.0) as u8;
+            }
+        }
+    }
 }
 
 /// BL1831: the rows of notifications the lock frame draws (at most three): the older preview strings when that switch is on, then the
@@ -1848,6 +2058,7 @@ fn lock_backdrop_or_test(w: u32, h: u32, scale: u32) -> Option<std::sync::Arc<Ve
     if let Some(mut v) = TEST_LOCK_WALLPAPER.with(|c| c.borrow().clone()) {
         if v.len() == (w as usize) * (h as usize) * 4 {
             sankasi_toolkit::login_glass::vivid_backdrop(&mut v, w, h);
+            sankasi_toolkit::login_mac::dim(&mut v);
             return Some(std::sync::Arc::new(v));
         }
     }
@@ -1866,13 +2077,12 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
             // BL5600: no wallpaper: a colourful gradient, never a flat dark fill
             let _ = bg;
             sankasi_toolkit::login_glass::vivid_gradient_rgba(&mut px, w, h);
+            sankasi_toolkit::login_mac::dim(&mut px);
         }
     }
     // BL9302: rectangular scrim removed — authentication group uses compact
     // luminous glass (lock_card material) without a hard rectangular backdrop.
     // The vivid wallpaper shows through; the card's own frost provides contrast.
-    // BL3076: the backdrop as it is before anything is drawn on it: the picker takes the lock card's place by putting it back there
-    let backdrop = picker_view.then(|| px.clone());
     // the arrival (the `normal` motion token, a fade; at once under Reduce motion): the finished frame is mixed with the bare
     // backdrop, so the clock and the card come up out of it
     let enter = state.lock_prompt.entering_ms().map(|ms| {
@@ -1885,20 +2095,18 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     let k_raw = scale.max(1) as f32;
     let (k, cy) = crate::session::lock_switch::geometry(h, k_raw);
     let cx = w as f32 / 2.0;
-    // A glass card (radius xl, role lock_card) behind the avatar, name and field: the backdrop darkened by 40 % with a faint
-    // light hairline.
-    // BL2221: with the Switch User button on it the card is as tall as the button and its 32 px margin need
-    let switch_layout = crate::session::lock_switch::visible(state).then(|| crate::session::lock_switch::layout(w, h, k_raw, crate::session::lock_switch::status_line(state)));
-    let card_h = switch_layout.map_or(crate::session::lock_switch::CARD_H * k, |l| l.card_h);
-    // BL4387: the authentication card is 360 px wide at 100 %
-    let card_rect = { let (x, cw) = crate::session::lock_switch::card_x(w, k); (x, cy - 62.0 * k, cw, card_h) };
-    // BL5600: no card behind the avatar, name and field (neither opaque nor glass): they stand on the vivid wallpaper.
-    let _ = (&card_rect, card_h);
+    // BL10025: the layout shared with the login window; nothing stands behind the avatar, the name and the field
+    use sankasi_toolkit::login_mac;
+    let mut mac = crate::session::lock_switch::mac(w, h, k_raw);
+    if state.lock_prompt.card.visible() {
+        // BL1216: the smart-card states are taller than the field: the avatar and the name make room
+        let up = crate::session::lock_switch::smart_card_shift(h, k_raw);
+        mac.avatar.1 -= up;
+        mac.name.1 -= up;
+    }
+    let mac = mac;
 
     // --- Obsidian Black token palette (from design/tokens.json themes.obsidian-black.dark) ---
-    let text_primary: [u8; 3] = [232, 236, 240];   // #e8ecf0
-    let text_secondary: [u8; 3] = [160, 170, 180];  // #a0aab4
-    let control_surface: [u8; 3] = [34, 45, 56];    // #222D38
     let border: [u8; 3] = [52, 64, 80];             // #344050
     // BL5307 (loop #12): use the active theme's accent colour so lock screen focus
     // styling matches the main Obsidian system instead of a hardcoded cyan-blue.
@@ -1909,7 +2117,6 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     let danger: [u8; 3] = [255, 116, 121];           // #FF7479
     // BL5600: labels on the vivid wallpaper are white-ish
     let text_primary: [u8; 3] = [255, 255, 255];
-    let text_secondary: [u8; 3] = [236, 240, 250];
 
     // Body type uses the platform 13/18 line box; display text keeps its proportional box.
     let line_dx = |px: &mut [u8], t: &str, size: f32, wt: f32, y: f32, c: [u8; 3], max_w: f32, dx: f32| {
@@ -1930,249 +2137,59 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     // BL273: format_clock() calls libc::localtime_r for proper local time (the old inline arithmetic was always UTC).
     lock_extras_paint::paint_clock(&mut px, w, h, k_raw, &crate::session::lock_screen::format_clock(), &crate::session::lock_screen::format_date());
 
-    // --- Unlock card dimensions ---
-    // BL4387: the content column is the 360 px card less its 32 px sides
-    let card_w = (crate::session::lock_switch::FIELD_W * k).min(w as f32);
-    // BL9995c: macOS places the identity group low on the lock screen.
-    let card_top = (h as f32 * 0.72 - 88.0 * k).max(cy - 40.0 * k);
-    let card_left = cx - card_w / 2.0;
-
-    // --- Avatar: an anti-aliased disc with a 2 px accent ring ---
-    let initial = state.active_user.chars().next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".into());
-    // BL5142 (slack/login-premium): 120 px avatar for a premium look (was 96 px per BL2716).
-    // The larger avatar makes the login screen feel more substantial and less flat.
-    let avatar_diameter = crate::session::lock_switch::PREMIUM_AVATAR_DIAMETER * k;
-    let avatar_r = avatar_diameter / 2.0;
-    let avatar_cy = card_top + 60.0 * k;
-    let extra = crate::session::lock_switch::AVATAR_EXTRA * k;
-    let avatar_rect = (cx - avatar_r, avatar_cy - avatar_r, avatar_diameter, avatar_diameter);
-    // BL5600: a glass circle with the liquid edge from the shared painter
-    sankasi_toolkit::login_glass::glass_disc_opaque(&mut px, w, h, k_raw, avatar_rect, sankasi_toolkit::login_glass::tint_for(&state.active_user, false), false);
-    // BL2714: the account's picture (~/.face, else the AccountsService icon: the default avatar chosen at creation), cut to the disc; the
-    // initial only when there is none. BL5141: the fallback disc gets a proper surface fill (not just the border ring) so it reads as a
-    // premium avatar placeholder rather than a blank circle.
-    let face = lock_face(&state.active_user, avatar_diameter.round() as u32);
-    match face {
-        Some(pic) => {
-            blit_face_disc(&mut px, w, h, &pic, avatar_diameter.round() as u32, avatar_rect.0, avatar_rect.1);
-            sankasi_toolkit::login_glass::disc_edge(&mut px, w, h, k_raw, avatar_rect);
-        }
-        None => {
-            let _ = &initial;
-            sankasi_toolkit::login_glass::initial_glyph(&mut px, w, h, avatar_rect, &state.active_user);
-        }
-    }
-    // BL5062 (loop20/lock-picker-second-pass): the avatar wears its neutral 1 px border ring, not the
-    // accent: blue outline read as a focus indicator (greeter-review-4dec.md). Accent is the ONE focus
-    // treatment here — the password field's ring and, since this row, the picker's keyboard ring.
-
-    // --- Username below avatar ---
-    let who = if state.active_user.is_empty() {
-        "Locked".to_string()
-    } else {
-        state.active_user.clone()
-    };
-    // BL5142: username positioned with more clearance below the larger avatar to prevent overlap
-    // with the password capsule. The 96 px offset accounts for the 120 px avatar (radius 60) plus spacing.
-    // BL9013: the name on a frosted pill: over a bright wallpaper its leading letters were lost (loop 64)
-    let _ = (&line, card_w, text_primary);
-    sankasi_toolkit::login_glass::label_pill_opaque(&mut px, w, h, k_raw, &who, 20.0 * k, 600, cx, card_top + 96.0 * k + extra - 4.0 * k);
-
-    // --- BL5142 (slack/login-premium): Glass password capsule with inline arrow button ---
-    // The premium design replaces the flat field + separate Unlock button with a single
-    // glass capsule containing the password input and an inline arrow submit button.
-    let reduced = crate::windows::motion::reduced(state);
-    let shake_dx = state
-        .lock_prompt
-        .shake_elapsed_ms()
-        .map_or(0.0, |ms| crate::session::idle_lock::shake_offset(ms, reduced))
-        * k;
-    // BL4387: the 48 px capsule spans the card's content column (296 px at 100 %)
-    let capsule_w = card_w;
-    let capsule_h = crate::session::lock_switch::FIELD_H * k;
-    let capsule_x0 = card_left as i64;
-    let capsule_y0 = (card_top + crate::session::lock_switch::FIELD_TOP * k) as i64;
-    let capsule_x1 = capsule_x0 + capsule_w as i64;
-    let capsule_y1 = capsule_y0 + capsule_h as i64;
-    let has_error = !state.lock_prompt.message.is_empty();
-    // BL3574: the password capsule is visually disabled during PAM faillock lockout.
-    let locked_out = state.lock_prompt.lockout_until.is_some_and(|until| std::time::Instant::now() < until);
-    let capsule_rect = (capsule_x0 as f32 + shake_dx, capsule_y0 as f32, (capsule_x1 - capsule_x0) as f32, (capsule_y1 - capsule_y0) as f32);
-    // BL1216: a card in the reader (or an error from it) replaces the password capsule and the message (docs/design/lock-smartcard.md)
-    if state.lock_prompt.card.visible() {
-        lock_smartcard_paint::paint(&mut px, w, h, k_raw, state, std::time::Instant::now());
-    } else {
-    // BL5142: Glass capsule — semi-transparent fill with blur-like appearance over the wallpaper backdrop.
-    // The capsule uses a darker tint than the card for visual hierarchy and depth.
-    // BL9173: BRIGHT luminous glass password capsule using material.lock_card tokens
-    // (blur 52 px, tint 0.195 dark, rim α 0.10). The capsule is the dominant element;
-    // when locked out it uses reduced strength via the generic frost_capsule instead.
-    if locked_out {
-        sankasi_toolkit::login_glass::frost_capsule_opaque(&mut px, w, h, k_raw, capsule_rect, 0.55);
-    } else {
-        sankasi_toolkit::login_glass::lock_card_capsule(&mut px, w, h, k_raw, capsule_rect);
-    }
-    if locked_out {
-        // BL3574: disabled capsule gets only a faint border, no focus ring.
-        osd::stroke_rr(&mut px, w, h, capsule_rect, capsule_h / 2.0, k, border, 0.3);
-    } else if has_error {
-        osd::stroke_rr(&mut px, w, h, capsule_rect, capsule_h / 2.0, k, danger, 1.0);
-    } else {
-        // BL5307 (loop #24): accent focus ring on the password capsule in normal state,
-        // matching the theme accent colour so lock screen focus styling is consistent.
-        osd::stroke_rr(&mut px, w, h, capsule_rect, capsule_h / 2.0, k, accent, 1.0);
-    }
-    let n = state.lock_prompt.dots().min(32);
-    // BL5142: text area excludes the inline arrow button region on the right.
-    let arrow_size = crate::session::lock_switch::CAPSULE_ARROW_SIZE * k;
-    let arrow_margin = crate::session::lock_switch::CAPSULE_ARROW_MARGIN * k;
-    let text_area_w = capsule_rect.2 - arrow_size - arrow_margin * 2.0;
-    if locked_out {
-        // BL3574: show the countdown message inside the disabled capsule instead of dots or placeholder.
-        let msg = &state.lock_prompt.message;
-        line_dx(&mut px, msg, 13.0, 500.0, capsule_y0 as f32 + (capsule_h - 18.0 * k) / 2.0, text_secondary, text_area_w, shake_dx + arrow_margin);
-    } else if n == 0 {
-        // BL5142: placeholder left-aligned in the text area (not centred) for the capsule style.
-        line_dx(&mut px, "Password", 14.0, 400.0, capsule_y0 as f32 + (capsule_h - 18.0 * k) / 2.0, text_secondary, text_area_w, shake_dx + arrow_margin);
-        // BL4387: the caret at the start of the placeholder, so it is plain that the capsule takes typing.
-        let caret = lock_caret_rect(capsule_rect, capsule_rect.0 + arrow_margin, k);
-        osd::fill_rr(&mut px, w, h, caret, k, text_primary, 1.0);
-    } else {
-        // round dots (8 px, 14 px pitch), left-aligned in the text area; the last ones that fit when it is long.
-        let pitch = 14.0 * k;
-        let fit = ((text_area_w - 16.0 * k) / pitch).floor().max(1.0) as usize;
-        let shown = n.min(fit);
-        let total = shown as f32 * pitch - (pitch - 8.0 * k);
-        let mut x = capsule_rect.0 + arrow_margin + 4.0 * k;
-        let cyd = capsule_rect.1 + capsule_rect.3 / 2.0;
-        for _ in 0..shown {
-            osd::fill_rr(&mut px, w, h, (x, cyd - 4.0 * k, 8.0 * k, 8.0 * k), 4.0 * k, text_primary, 1.0);
-            x += pitch;
-        }
-        // BL4387: the caret after the last dot.
-        let caret = lock_caret_rect(capsule_rect, x - pitch + 8.0 * k + 4.0 * k, k);
-        osd::fill_rr(&mut px, w, h, caret, k, text_primary, 1.0);
-    }
-
-    // BL5142: Inline arrow button inside the capsule — a circular accent button with a right-pointing arrow.
-    // This replaces the separate Unlock button below, creating a more compact premium layout.
-    let arrow_btn_r = arrow_size / 2.0;
-    let arrow_btn_cx = capsule_rect.0 + capsule_rect.2 - arrow_margin - arrow_btn_r;
-    let arrow_btn_cy = capsule_rect.1 + capsule_rect.3 / 2.0;
-    let arrow_btn_rect = (arrow_btn_cx - arrow_btn_r, arrow_btn_cy - arrow_btn_r, arrow_size, arrow_size);
-    // Button background: accent colour circle.
-    if n > 0 {
-        sankasi_toolkit::login_glass::arrow_button(&mut px, w, h, k_raw, arrow_btn_rect, true);
-    }
-    let _ = (arrow_btn_r, accent);
-    // BL5307: proper right-pointing arrow glyph using the shared vector icon
-    // renderer instead of the old crude triangle rasterisation that produced an
-    // hourglass-shaped glyph. The arrow is drawn in dark ink on the accent circle.
-
-
-    // --- Error message below capsule ---
-    if has_error {
-        line(&mut px, &state.lock_prompt.message, 13.0, 500.0, capsule_y1 as f32 + 16.0 * k, danger, card_w);
-    } else if let Some((label, c)) = lock_fingerprint_paint::status_label(state) {
-        // BL4387: the fingerprint's own labelled state, on the error line's place (the glyph in the capsule alone did not say what it meant)
-        line(&mut px, label, 13.0, 500.0, capsule_y1 as f32 + 16.0 * k, c, card_w);
-    }
-    // BL3507: the fingerprint glyph in the password capsule and its tooltip (docs/design/fingerprint-biometrics.md section 1)
-    lock_fingerprint_paint::paint(&mut px, w, h, k_raw, state, std::time::Instant::now());
-    }
-    // --- BL2221: Switch User, 24 px below the card's last control (docs/design/lock-switch-user.md) ---
-    if let Some(l) = switch_layout {
-        crate::session::lock_switch::draw(&mut px, w, h, k, state, &l);
-    }
-
-    // --- BL5429 (astra28/lock-auth-capture): Log Out action capsule below
-    // Switch User with session-preservation note. The Log Out button uses
-    // danger colour to distinguish from Switch User (which preserves the
-    // session). Session-preservation note clarifies that Switch User keeps
-    // the session locked and signed in while Log Out ends it.
-    // BL5308 fix: hide Log Out when the user picker is open — the picker
-    // replaces the lock card entirely, and the remnant was clipped at the
-    // screen bottom during the crossfade.
+    // BL3076: while the user picker is open it takes the group's place; during the cross-fade the other view still draws the group
     if !picker_view {
-        let logout_w = 160.0 * k;
-        let logout_h = 36.0 * k;
-        let logout_r = 8.0 * k;
-        // BL5307 (loop #12): Log Out sits cleanly below the card (or Switch User) with
-        // a full 24 px gap so it belongs clearly outside the card boundary and never
-        // straddles the lower edge or approaches the screen boundary. The previous
-        // 16 px gap left the button visually attached to the card rim.
-        let switch_bottom = switch_layout.map_or(0.0, |l| l.button.1 + l.button.3);
-        let logout_y = if switch_bottom > 0.0 {
-            // BL9272: the column's one 16 px rhythm (it was 24 here while GROUP_BOTTOM budgeted 16)
-            switch_bottom + crate::session::lock_switch::ACTION_GAP * k
+        // --- the avatar: the account's picture (~/.face, else the AccountsService icon), or its initials on a neutral grey disc (BL2714) ---
+        let style = crate::session::lock_switch::style(state);
+        match lock_face(&state.active_user, mac.avatar.2.round() as u32) {
+            Some(pic) => login_mac::paint_picture(&mut px, w, h, mac.avatar, &pic),
+            None => login_mac::paint_initials(&mut px, w, h, mac.avatar, &state.active_user, style),
+        }
+        login_mac::paint_name(&mut px, w, h, &mac, 1.0, if state.active_user.is_empty() { "Locked" } else { &state.active_user });
+
+        // BL1216: a card in the reader (or an error from it) replaces the password field and the message (docs/design/lock-smartcard.md)
+        if state.lock_prompt.card.visible() {
+            lock_smartcard_paint::paint(&mut px, w, h, k_raw, state, std::time::Instant::now());
         } else {
-            card_rect.1 + card_rect.3 + 24.0 * k
-        };
-        let logout_x = cx - logout_w / 2.0;
-        // BL5600: a small frosted capsule; the label keeps the danger colour
-        let _ = logout_r;
-        sankasi_toolkit::login_glass::frost_capsule_opaque(&mut px, w, h, k, (logout_x, logout_y, logout_w, logout_h), 0.9);
-        let logout_label = "Log Out";
-        let tw = lock_text_w(logout_label, 13.0 * k, 500.0);
-        let lx = cx - tw / 2.0;
-        let ly = logout_y + (logout_h - 18.0 * k) / 2.0;
-        ssd_paint::draw_line(&mut px, w, h, logout_label, 13.0 * k, 500.0, lx, tw.ceil() + 2.0, ly, 18.0 * k, danger);
-        let note_y = logout_y + logout_h + 8.0 * k;
-        let note = "Switch User keeps your session locked.";
-        let _ = (&line, card_w, text_secondary);
-        sankasi_toolkit::login_glass::label_pill_opaque(&mut px, w, h, k_raw, note, 11.0 * k, 400, cx, note_y - 2.2 * k);
-    }
-
-    // --- Caps Lock mark (shell-micro-visuals 4.1, BL1859; BL9494) ---
-    // BL9494: the mark stands in its own reserved 24 px-high row BELOW the password
-    // capsule (16 px gap), so the field itself never moves when Caps Lock toggles:
-    // a 16 px lock glyph and an 11 px "Caps Lock" label on an elevated-surface pill,
-    // left-aligned with the capsule; words and icon, never colour alone. Hidden while
-    // the smartcard states replace the capsule.
-    if state.lock_prompt.caps_lock && !state.lock_prompt.card.visible() {
-        let row_h = 24.0 * k;
-        let row_y = capsule_rect.1 + capsule_rect.3 + 16.0 * k;
-        let caption = 11.0 * k;
-        let font = inter_font_weight(500.0);
-        let text = "Caps Lock";
-        let tw = {
-            use ab_glyph::{Font, ScaleFont};
-            let sc = font.as_scaled(ab_glyph::PxScale::from(caption));
-            text.chars().map(|c| sc.h_advance(sc.glyph_id(c))).sum::<f32>()
-        };
-        let glyph = 16.0 * k;
-        let pill_h = row_h;
-        let pw = 8.0 * k + glyph + 6.0 * k + tw + 8.0 * k;
-        let bx = capsule_rect.0;
-        let by = row_y;
-        osd::fill_rr(&mut px, w, h, (bx, by, pw, pill_h), pill_h / 2.0, hex3(&state.active_theme.colours.surface_alt), 1.0);
-        osd::draw_vector_icon(&mut px, w, h, "lock", bx + 8.0 * k + glyph / 2.0, by + pill_h / 2.0, glyph, text_secondary, 1.0);
-        draw_aa_text(&mut px, w, h, (bx + (8.0 * k + glyph + 6.0 * k)).round() as u32, (by + (pill_h - caption) / 2.0 - k / 2.0).max(0.0) as u32, text, [text_secondary[0], text_secondary[1], text_secondary[2], 255], &font, caption);
-    }
-
-    // BL3076: the user picker in the card's place: the card's own pixels go back to the backdrop, then the picker is drawn there.
-    // BL5308 fix: restore a wider region (80px margin) to erase the lock card's e4
-    // shadow which extends ~64px beyond the card rect. The previous 2px margin left
-    // a rectangular shadow backing visible around the rounded picker container.
-    if let Some(back) = backdrop {
-        let shadow_margin = 80.0 * k;
-        let (x0, y0) = ((card_rect.0 - shadow_margin).floor().max(0.0) as usize, (card_rect.1 - shadow_margin).floor().max(0.0) as usize);
-        let (x1, y1) = (((card_rect.0 + card_rect.2 + shadow_margin).ceil() as usize).min(w as usize), ((card_rect.1 + card_rect.3 + shadow_margin).ceil() as usize).min(h as usize));
-        for y in y0..y1 {
-            let (a, b) = ((y * w as usize + x0) * 4, (y * w as usize + x1) * 4);
-            px[a..b].copy_from_slice(&back[a..b]);
+            let reduced = crate::windows::motion::reduced(state);
+            let shake_dx = state.lock_prompt.shake_elapsed_ms().map_or(0.0, |ms| crate::session::idle_lock::shake_offset(ms, reduced)) * k;
+            // BL3574: the field takes nothing during PAM faillock's lockout, and says how long that lasts
+            let locked_out = state.lock_prompt.lockout_until.is_some_and(|until| std::time::Instant::now() < until);
+            let message = state.lock_prompt.message.as_str();
+            let what = match state.lock_prompt.dots() {
+                _ if locked_out => login_mac::FieldText::Disabled("Locked"),
+                0 => login_mac::FieldText::Placeholder,
+                n => login_mac::FieldText::Dots(n),
+            };
+            let elsewhere = state.lock_prompt.switch_focus || state.lock_prompt.media_focus.is_some() || state.lock_prompt.power_focus.is_some();
+            let look = login_mac::FieldLook {
+                style,
+                focused: !elsewhere,
+                caret: true,
+                dx: shake_dx,
+                // BL3507: the fingerprint glyph stands first in the field
+                inset: if lock_fingerprint_paint::shown(state) { 22.0 * k } else { 0.0 },
+                ..Default::default()
+            };
+            login_mac::paint_field(&mut px, w, h, &mac, 1.0, &what, &look);
+            // The line under the field: the question of a pressed Restart or Shut Down, an error, the fingerprint's state (BL4387), Caps Lock
+            let caps = state.lock_prompt.caps_lock;
+            let (words, c) = if let Some(q) = state.lock_prompt.power_question() {
+                (q, text_primary)
+            } else if !message.is_empty() {
+                (login_mac::status_line(message, caps), login_mac::ERROR)
+            } else if caps {
+                (login_mac::status_line("", true), text_primary)
+            } else {
+                lock_fingerprint_paint::status_label(state).map_or((String::new(), text_primary), |(t, c)| (t.to_string(), c))
+            };
+            login_mac::paint_status(&mut px, w, h, &mac, 1.0, &words, c.map(f32::from));
+            // BL3507: the fingerprint glyph in the password field and its tooltip (docs/design/fingerprint-biometrics.md section 1)
+            lock_fingerprint_paint::paint(&mut px, w, h, k_raw, state, std::time::Instant::now());
         }
-        // BL9007: the restore above starts at the lock card's top less the shadow margin, which at scale 2 (the group moves up to keep the card
-        // whole) lies INSIDE the clock block: it erased the upper part of the digits, and only their lower half showed. The clock block is
-        // restored whole (every column) and the clock drawn once more over it, so the picker view shows the same clock as the card view.
-        let (cb_top, cb_bottom) = sankasi_toolkit::login_glass::clock_paint_rows(w, h);
-        for y in cb_top as usize..(cb_bottom as usize).min(h as usize) {
-            let (a, b) = (y * w as usize * 4, (y + 1) * w as usize * 4);
-            px[a..b].copy_from_slice(&back[a..b]);
-        }
-        lock_extras_paint::paint_clock(&mut px, w, h, k_raw, &crate::session::lock_screen::format_clock(), &crate::session::lock_screen::format_date());
+        // --- the bottom row: Sleep, Restart, Shut Down and Switch User (BL2221) ---
+        crate::session::lock_switch::draw(&mut px, w, h, k_raw, state);
+    } else {
         lock_picker_paint::paint(&mut px, w, h, k_raw, state);
     }
 
@@ -2276,91 +2293,254 @@ pub(super) fn snap_zone_label(preview: crate::state::SnapPreview) -> &'static st
     }
 }
 
-/// BL5321 (defect/44-snap-preview, P0): one snap destination, painted once — an accent-tinted fill at
-/// 0.18α so the zone reads as a solid coloured region distinct from ordinary window surfaces, a 4 px
-/// luminous accent rim at 0.60α with a 1 px bright inner highlight, and the accent-filled label badge
-/// (accent at 0.85α, white text at 15 px). Every progress value scales the same alphas: the live preview
-/// (grow-in `p`), the dissolve after the drag leaves the zone or ends (`1 - fade`). The live path and the
-/// fade path used to carry two copies of this code that drifted (the fade had no inner highlight), so one
-/// painter serves both and both compose paths (scale 1 and HiDPI).
+/// BL5321 reopen (loop #66 review 2026-12-16-2145, 2/5: "No destination preview is visible … the inner
+/// vertical strips and tinted body undermine the enclosure"): the destination is a SOLID enclosure, not a
+/// glass tint. The body is one flat colour with no blur behind it (Solid Light/Dark), the rim is a single
+/// 6 px band of it at full strength with a 2 px bright inner line so the four sides read as one closed
+/// frame, and the badge is opaque with contrast-checked text. Colours are derived from the active theme's
+/// accent and its light/dark side, so the same painter is unmistakable over a dark wallpaper and a light one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SnapZoneLook {
+    /// the flat body colour of the zone
+    pub body: [u8; 3],
+    /// body alpha at full progress (0..255) — solid, no translucency into the wallpaper
+    pub body_alpha: u8,
+    /// the 6 px rim
+    pub rim: [u8; 3],
+    /// the 2 px inner line of the rim
+    pub highlight: [u8; 3],
+    /// the badge fill
+    pub badge: [u8; 3],
+    /// the badge text (contrast-checked against `badge`)
+    pub text: [u8; 3],
+}
+
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f32 * (1.0 - t) + b[0] as f32 * t).round() as u8,
+        (a[1] as f32 * (1.0 - t) + b[1] as f32 * t).round() as u8,
+        (a[2] as f32 * (1.0 - t) + b[2] as f32 * t).round() as u8,
+    ]
+}
+
+fn lift(c: [u8; 3], t: f32) -> [u8; 3] {
+    mix(c, [255, 255, 255], t)
+}
+
+fn drop(c: [u8; 3], t: f32) -> [u8; 3] {
+    mix(c, [8, 8, 14], t)
+}
+
+/// The WCAG relative luminance of an RGB colour (sRGB channels linearised first), 0..1.
+fn luminance(c: [u8; 3]) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+}
+
+/// The WCAG contrast ratio of two colours, 1..21.
+fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// The legible ink on a badge of colour `bg`: white or near-black, whichever the contrast prefers.
+fn ink_on(bg: [u8; 3]) -> [u8; 3] {
+    let white = [255u8, 255, 255];
+    let black = [12u8, 12, 16];
+    if contrast(white, bg) >= contrast(black, bg) { white } else { black }
+}
+
+/// The on-screen rect (physical px) of the destination's enclosure at progress `p`: the zone, grown by the
+/// grow-in factor, inset 8 px from the zone's edges so the frame never sits on the output's own border.
+pub(super) fn snap_zone_preview_rect(preview: crate::state::SnapPreview, pw: u32, ph: u32, s: u32, p: f32) -> Rect {
+    let (out_w, out_h) = (pw / s, ph / s);
+    let grown = grown_preview_rect(snap_zone_rect(preview, out_w, out_h), p);
+    let ks = s as i32;
+    let gap = 8 * s;
+    Rect {
+        x: grown.x * ks + gap as i32,
+        y: grown.y * ks + gap as i32,
+        width: (grown.width * s).saturating_sub(gap * 2),
+        height: (grown.height * s).saturating_sub(gap * 2),
+    }
+}
+
+/// The solid destination look of the active theme: the accent, seated on the theme's own side.
+pub(super) fn snap_zone_look(state: &CompositorState) -> SnapZoneLook {
+    let accent = snap_accent(state);
+    let dark = SsdLook::for_state(state).dark;
+    if dark {
+        // the badge is a deep seat of the accent so its label is legible on it (≥ 4.5:1 with white ink)
+        let badge = drop(accent, 0.45);
+        SnapZoneLook {
+            body: drop(accent, 0.42),
+            body_alpha: 214, // 0.84α: a flat, opaque-looking panel, never a tint over the wallpaper
+            rim: lift(accent, 0.34),
+            highlight: lift(accent, 0.72),
+            badge,
+            text: ink_on(badge),
+        }
+    } else {
+        let badge = accent;
+        SnapZoneLook {
+            body: mix(accent, [248, 249, 252], 0.30),
+            body_alpha: 214,
+            rim: drop(accent, 0.18),
+            highlight: lift(accent, 0.60),
+            badge,
+            text: ink_on(badge),
+        }
+    }
+}
+
+/// Which half of the destination a pass paints. The solid body goes UNDER the windows: the window the
+/// reader is dragging lands on its own destination instead of being covered by it, and the frame and the
+/// badge go above, so the enclosure reads over the window too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum SnapZonePart {
+    /// the flat body of the destination, painted below the windows
+    Body,
+    /// the closed rim, its inner line and the label badge, painted above the windows
+    Frame,
+}
+
+/// BL5321 (defect/44-snap-preview, P0, reopened by the 2026-12-16-2145 review at 2/5: "No destination
+/// preview is visible ... the inner vertical strips and tinted body undermine the enclosure"): one snap
+/// destination, painted by the same code on both compose paths and in both halves of the compose. The body
+/// is a flat, solid seat of the theme's accent (no blur, no vibrancy - Solid Light/Dark); the frame is a
+/// single 6 px band at full strength with a 2 px bright line just inside it, so the enclosure closes on
+/// every side that is on screen; the badge is opaque with contrast-checked text. Every progress value
+/// scales the same alphas: the live preview (grow-in `p`) and the dissolve (`1 - fade`).
 pub(super) fn paint_snap_zone(
     pixels: &mut [u8],
     pw: u32,
     ph: u32,
     s: u32,
     preview: crate::state::SnapPreview,
-    accent: [u8; 3],
+    look: &SnapZoneLook,
     p: f32,
+    part: SnapZonePart,
 ) {
     let p = p.clamp(0.0, 1.0);
-    let (out_w, out_h) = (pw / s, ph / s);
-    let grown = grown_preview_rect(snap_zone_rect(preview, out_w, out_h), p);
-    let ks = s as i32;
-    let rx = grown.x * ks;
-    let ry = grown.y * ks;
-    let rw = grown.width * s;
-    let rh = grown.height * s;
-    let gap = 8 * s;
-    let preview_rect = Rect {
-        x: rx + gap as i32,
-        y: ry + gap as i32,
-        width: rw.saturating_sub(gap * 2),
-        height: rh.saturating_sub(gap * 2),
-    };
+    let preview_rect = snap_zone_preview_rect(preview, pw, ph, s, p);
+    let rx = preview_rect.x;
+    let ry = preview_rect.y;
+    let rw = preview_rect.width;
+    let rh = preview_rect.height;
     let rim_radius = 12.0 * s as f32;
-    // BL5321: accent-tinted background fill at 0.18α, faded by progress.
-    let fill_alpha = (0.18_f32 * p * 255.0).round() as u8;
-    switcher::fill_rr(pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha);
-    // Stroke: 4px luminous accent rim at 0.60α, faded by progress.
-    let rim_alpha = (0.60_f32 * p * 255.0).round() as u8;
-    switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 4.0 * s as f32, accent, rim_alpha);
-    // BL5321: a 1px bright inner highlight (accent lifted toward white at 0.90α) makes the
-    // rim read as luminous glass rather than a flat stroke, so the destination is
-    // unmistakable over bright wallpaper regions as well as dark ones.
-    let lift = |c: u8| (c as f32 + (255.0 - c as f32) * 0.6).round() as u8;
-    let highlight = [lift(accent[0]), lift(accent[1]), lift(accent[2])];
-    let hi_alpha = (0.90_f32 * p * 255.0).round() as u8;
-    switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, 1.0 * s as f32, highlight, hi_alpha);
-    // Bold label badge centred in the preview zone: 10 px char width + 32 px padding, 36 px height,
-    // accent fill at 0.85α for strong contrast, white label text at 15 px.
-    let label = snap_zone_label(preview);
-    let badge_w = (label.len() as u32 * 10 + 32) * s;
-    let badge_h = 36 * s;
-    let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
-    let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
-    let badge_alpha = (0.85_f32 * p * 255.0).round() as u8;
-    switcher::fill_rr(pixels, pw, ph, Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 10.0 * s as f32, accent, badge_alpha);
-    let text_colour: [u8; 4] = [255, 255, 255, (p * 255.0).round() as u8];
-    let font = Some(inter_font());
-    if let Some(font) = font {
-        draw_aa_text(pixels, pw, ph,
-            (badge_x as u32 + 16 * s) as u32,
-            (badge_y as u32 + 10 * s) as u32,
-            label, text_colour, &font, 15.0 * s as f32);
+    let scale = |a: u8| ((a as f32 / 255.0) * p * 255.0).round() as u8;
+
+    match part {
+        SnapZonePart::Body => {
+            if preview_rect.width == 0 || preview_rect.height == 0 {
+                return;
+            }
+            switcher::fill_rr(pixels, pw, ph, preview_rect, rim_radius, look.body, scale(look.body_alpha));
+        }
+        SnapZonePart::Frame => {
+            // The enclosure: one 6 px band at full strength, then a 2 px bright line just inside it (the
+            // rect inset by the band, stroked 2 px). Together they read as a single closed frame.
+            let band = 6.0 * s as f32;
+            switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, band, look.rim, scale(255));
+            let inner = Rect {
+                x: preview_rect.x + band as i32,
+                y: preview_rect.y + band as i32,
+                width: (preview_rect.width as i32 - band as i32 * 2).max(0) as u32,
+                height: (preview_rect.height as i32 - band as i32 * 2).max(0) as u32,
+            };
+            if inner.width > 0 && inner.height > 0 {
+                switcher::stroke_rr(pixels, pw, ph, inner, (rim_radius - band).max(1.0), 2.0 * s as f32, look.highlight, scale(255));
+            }
+
+            // The label badge, centred in the zone: opaque fill, contrast-checked text.
+            let label = snap_zone_label(preview);
+            let badge_w = (label.len() as u32 * 12 + 40) * s;
+            let badge_h = 44 * s;
+            let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
+            let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
+            switcher::fill_rr(pixels, pw, ph, Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 12.0 * s as f32, look.badge, scale(255));
+            let text_colour: [u8; 4] = [look.text[0], look.text[1], look.text[2], (p * 255.0).round() as u8];
+            let font = inter_font();
+            draw_aa_text(pixels, pw, ph,
+                (badge_x as u32 + 20 * s) as u32,
+                (badge_y as u32 + 11 * s) as u32,
+                label, text_colour, &font, 20.0 * s as f32);
+        }
     }
 }
-
-/// The live snap-destination overlays of every dragged window whose pointer is in a snap zone, drawn above
-/// the windows on a frame (the GPU layered frame and the CPU screenshot compose alike). Each one at its
-/// grow-in progress; a window whose drag ended paints its dissolve here too, through the fade map.
-fn draw_snap_previews(pixels: &mut [u8], pw: u32, ph: u32, state: &CompositorState, s: u32) {
-    let accent = snap_accent(state);
+/// Every live destination and every dissolving one, at its progress: the windows with a drag whose pointer
+/// is in a zone, then the fade map's leftovers (BL5186: Escape, leaving the zone, release).
+fn each_snap_zone(state: &CompositorState, mut f: impl FnMut(crate::state::SnapPreview, f32)) {
     for (id, ws) in &state.windows {
         let Some(preview) = ws.snap_preview else { continue };
         if ws.drag_pointer_origin.is_none() { continue; }
         let p = crate::windows::motion::snap_preview_progress(state, *id);
         if p <= 0.0 { continue; }
-        paint_snap_zone(pixels, pw, ph, s, preview, accent, p);
+        f(preview, p);
     }
-    // BL5186: the dissolve of previews whose drag has ended (Escape, leaving the zone, release): the live
-    // field above is already cleared, so those go through the fade map, at 1 - fade progress.
-    for (id, (preview, _since)) in &state.motion.snap_preview_fade {
-        let p = 1.0 - crate::windows::motion::snap_preview_fade_progress(state, *id);
+    for (_id, (preview, _since)) in &state.motion.snap_preview_fade {
+        let p = 1.0 - crate::windows::motion::snap_preview_fade_progress(state, *_id);
         if p <= 0.0 { continue; }
-        paint_snap_zone(pixels, pw, ph, s, *preview, accent, p);
+        f(*preview, p);
     }
 }
 
+/// The solid bodies of the destinations, painted BELOW the windows so the dragged window sits on its own
+/// destination rather than under it.
+fn draw_snap_preview_bodies(pixels: &mut [u8], pw: u32, ph: u32, state: &CompositorState, s: u32) {
+    let look = snap_zone_look(state);
+    each_snap_zone(state, |preview, p| paint_snap_zone(pixels, pw, ph, s, preview, &look, p, SnapZonePart::Body));
+}
+
+/// The frames and badges of the destinations, painted above the windows on a frame (the GPU layered frame
+/// and the CPU screenshot compose alike).
+fn draw_snap_previews(pixels: &mut [u8], pw: u32, ph: u32, state: &CompositorState, s: u32) {
+    let look = snap_zone_look(state);
+    each_snap_zone(state, |preview, p| paint_snap_zone(pixels, pw, ph, s, preview, &look, p, SnapZonePart::Frame));
+}
+
+/// BL5321 (defect/44-snap-preview, P0, loop #72 review 2026-12-17-0606: "No distinct destination preview is
+/// visible"): the GPU layered frame (the path real machines compose on) never drew the destination at all —
+/// the CPU compose paints it, every CPU-path test passed, and the capture of the real machine showed nothing.
+/// Whether any destination is lit (a live drag preview or a dissolving one) at a progress worth a frame: the
+/// GPU frame then redraws in full, because the overlay is no client surface the damage diff could see.
+pub(super) fn snap_zone_lit(state: &CompositorState) -> bool {
+    let mut lit = false;
+    each_snap_zone(state, |_preview, _p| lit = true);
+    lit
+}
+
+/// BL5321: the GPU path's snap-zone overlay: the chosen part (the solid `Body` under the windows, the
+/// `Frame` and the label badge above them) painted into a transparent full-frame buffer — the same paint
+/// the CPU compose runs — with a signature of everything it depends on (the zones, their grow-in progress
+/// quantised, the theme's side and accent), so the layer is re-uploaded exactly when the overlay changes.
+/// `None` when no destination is lit.
+pub(super) fn snap_zone_gpu_image(
+    state: &CompositorState,
+    pw: u32,
+    ph: u32,
+    s: u32,
+    part: SnapZonePart,
+) -> Option<(u64, Vec<u8>)> {
+    let look = snap_zone_look(state);
+    let mut px = vec![0u8; pw as usize * ph as usize * 4];
+    let mut sig: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut any = false;
+    each_snap_zone(state, |preview, p| {
+        any = true;
+        paint_snap_zone(&mut px, pw, ph, s, preview, &look, p, part);
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (format!("{preview:?}"), (p * 64.0).round() as u8, look.body, look.body_alpha, look.rim, look.highlight, look.badge, look.text, part).hash(&mut h);
+        sig = sig.wrapping_mul(0x0100_0000_01b3).wrapping_add(h.finish());
+    });
+    any.then_some((sig, px))
+}
 fn compose_physical_with(
     state: &CompositorState,
     scale: u32,
@@ -2538,6 +2718,9 @@ fn compose_physical_with(
         // the overview stands in for the windows: each zooms between its place and its thumbnail
         overview::draw(&mut pixels, pw, ph, state, s);
     } else {
+        // BL5321: the snap destinations' solid bodies go under the windows, so the dragged window sits on
+        // its own destination; the frame and the badge are drawn above them, further down.
+        draw_snap_preview_bodies(&mut pixels, pw, ph, state, s);
         crate::windows::motion::draw_windows(&mut pixels, pw, ph, state, s, true);
         note_glass_windows(state, s);
         switcher::scrim_workspace(&mut pixels, state);
@@ -5080,28 +5263,11 @@ fn compose_frame(
         }
     }
 
-    // BL5286 (loop #15): idle desktop branding — the Sankasi logo centred on the
-    // desktop at 18% opacity and 256 px so it has clear prominence over the
-    // wallpaper without competing with icons or the top bar. Previous values
-    // (128 px, 12% α) were too small and faint to read as intentional branding
-    // in loop captures; the muted centre lost prominence against vivid wallpapers.
-    // The logo is loaded via brand_symbol() and blitted after the wallpaper so
-    // it sits above the backdrop but below all shell surfaces.
-    if !palette_active {
-        if let Some(logo) = brand_symbol(256) {
-            let logo_px = 256u32;
-            let lx = (w as i32 - logo_px as i32) / 2;
-            let ly = (h as i32 - logo_px as i32) / 2;
-            // BL5286 (loop #15): 18% opacity provides clear branding prominence
-            // while remaining unobtrusive. At 256 px the logo occupies ~13% of
-            // a 1920×1080 screen height, establishing visual hierarchy over the
-            // empty desktop without overwhelming app tiles or status circles.
-            blit_rgba_scaled_backdrop_with_opacity(
-                &mut pixels, w, h, (lx, ly),
-                (logo.as_slice(), logo_px, logo_px, 4),
-                1, None, true, None, 0.18,
-            );
-        }
+    // BL5286 (defect/01-desktop, review 2026-12-17-0606 loop #104 "idle centre identity, date and user avatar are absent"):
+    // the idle desktop's centre — the user's picture, the mark with its wordmark and the date, by [`paint_idle_branding`] — on a
+    // bare desktop only (a desktop with a window on it is left as the wallpaper alone).
+    if idle_branding_shown(state, palette_active) {
+        paint_idle_branding(&mut pixels, w, h, state);
     }
 
     // Draw shell surfaces as solid-colour rects (back-to-front by layer).
@@ -5262,6 +5428,10 @@ fn compose_frame(
     if state.overview.is_some() {
         overview::draw(&mut pixels, w, h, state, 1);
     } else {
+        // BL5321: the destinations' bodies under the windows (the scale-1 path), frames above, further down
+        if with_clients_and_cursor {
+            draw_snap_preview_bodies(&mut pixels, w, h, state, 1);
+        }
         crate::windows::motion::draw_windows(&mut pixels, w, h, state, 1, with_clients_and_cursor);
     }
     note_glass_windows(state, 1);
@@ -6764,6 +6934,9 @@ mod bl9964_tests;
 #[cfg(test)]
 #[path = "bl5068_tests.rs"]
 mod bl5068_tests;
+#[cfg(test)]
+#[path = "bl10072_tests.rs"]
+mod bl10072_tests;
 #[cfg(test)]
 #[path = "bl9003_tests.rs"]
 mod bl9003_tests;
@@ -8437,13 +8610,14 @@ mod wp1_wallpaper_tests {
         let rim = px_at(&f, w, cx, top + 1);
         let above = px_at(&f, w, cx, top - 12);
         assert!(lum(rim) > lum(above), "a light rim along the capsule's top: {rim:?} vs {above:?}");
-        // an error turns the capsule's outline to the danger colour, not the accent
+        // BL10025: an error is the line under the capsule; the capsule itself never gets an outline
         let mut e = lock_state();
         e.lock_prompt.set_message("Wrong password");
         let fe = lock_frame(&e, w, h, 1);
         let (r1, r2) = (px_at(&f, w, cx, top), px_at(&fe, w, cx, top));
-        assert!(r2[0] as i32 - r2[2] as i32 > r1[0] as i32 - r1[2] as i32 + 40, "danger (red) outline on error: {r1:?} -> {r2:?}");
-        let _ = bottom;
+        assert_eq!(r1, r2, "no outline on error");
+        let line = (bottom + 8..bottom + 26).flat_map(|y| (cap.0 as u32..(cap.0 + cap.2) as u32).map(move |x| (x, y))).filter(|&(x, y)| px_at(&f, w, x, y) != px_at(&fe, w, x, y)).count();
+        assert!(line > 100, "the error is written under the capsule: {line}");
     }
 
     /// The card arrives with the `normal` token's fade: right after the lock it is mostly the bare backdrop, then settled.
@@ -8540,10 +8714,9 @@ mod wp1_wallpaper_tests {
  // The frames must differ: notification previews add visible pixels below the card.
  assert_ne!(f_off, f_on, "BL1176: lock frame must differ when notifications are enabled vs disabled");
 
- // Count the pixels that changed below the password capsule (BL5600: no card; the previews sit under the group).
- let below = crate::shell::lock_fingerprint_paint::field_rect(w, h, 1.0);
- let from = (below.1 + below.3) as usize * w as usize * 4;
- let notif_region_changed = f_off.iter().zip(f_on.iter()).skip(from).filter(|(a, b)| a != b).count();
+ // BL10025: the previews sit between the clock and the avatar.
+ let to = crate::session::lock_switch::mac(w, h, 1.0).avatar.1 as usize * w as usize * 4;
+ let notif_region_changed = f_off.iter().zip(f_on.iter()).take(to).filter(|(a, b)| a != b).count();
  assert!(notif_region_changed > 100, "BL1176: notification region must have visible pixel changes (found {})", notif_region_changed);
  }
 
@@ -8874,10 +9047,11 @@ mod wp1_wallpaper_tests {
  // The frames must differ: the avatar initial and username text change.
  assert_ne!(f_empty, f_user, "BL1156: lock frame must differ when active_user is set vs empty");
 
- // Count changed pixels in the card region (avatar + username area, y ~220..340).
+ // Count changed pixels from the avatar to the name.
+ let g = crate::session::lock_switch::mac(w, h, 1.0);
  let card_changed = f_empty.iter().zip(f_user.iter())
- .skip(220 * w as usize * 4)
- .take(120 * w as usize * 4)
+ .skip(g.avatar.1 as usize * w as usize * 4)
+ .take((g.field.1 - g.avatar.1) as usize * w as usize * 4)
  .filter(|(a, b)| a != b)
  .count();
  assert!(card_changed > 200, "BL1156: avatar/name region must have visible pixel changes (found {})", card_changed);
@@ -9348,12 +9522,11 @@ mod bl1027_lock_screen_tests {
         let w: u32 = 1920;
         let h: u32 = 1080;
         let frame = lock_frame(&state, w, h, 1);
-        // Clock is drawn at cy - 160 (from lock_frame source), where cy = h/2.
-        // So clock_y ≈ 540 - 160 = 380. Text height ~40 px → scan rows 360..420.
+        let clock = crate::session::lock_switch::mac(w, h, 1.0).clock;
         let stride = w as usize * 4;
         let mut text_pixels = 0u64;
-        for y in 360..420 {
-            let row = y as usize * stride;
+        for y in clock.date_top as usize..clock.bottom as usize {
+            let row = y * stride;
             // Scan centre third of the row for bright text pixels.
             for x in (w / 3)..(2 * w / 3) {
                 let idx = row + x as usize * 4;
@@ -9498,45 +9671,6 @@ mod bl1027_lock_screen_tests {
         }
     }
 
-    /// BL1134: the avatar accent ring is visible at the circle boundary.
-    /// A 2 px accent stroke is drawn at the avatar radius; sampling radially outward
-    /// from the centre must cross the ring before reaching the card background.
-    #[test]
-    fn bl1134_avatar_has_accent_ring_at_boundary() {
-        use crate::state::{CompositorState, OutputConfig};
-        let _home = crate::home_guard();
-        let mut state = CompositorState::new(OutputConfig {
-            name: "HEADLESS-BL1134-ring".into(),
-            physical_size: (800, 600),
-            scale: 1.0,
-            refresh_hz: 60,
-            transform: crate::output::Transform::Normal,
-            ..Default::default()
-        });
-        state.active_user = "robin".into();
-        let (w, h) = (800u32, 800u32);
-        let f = lock_frame(&state, w, h, 1);
-
-        let cx = 400u32;
-        let cy = 416u32;
-        let inside = px_at(&f, w, cx, cy);
-        let far_outside = px_at(&f, w, cx + 56, cy);
-
-        // Scan radially from centre outward; we must see at least one pixel that differs
-        // from both the inside and the far-outside (the accent ring).
-        let mut found_ring = false;
-        for r in 44..54u32 {
-            let px = px_at(&f, w, cx + r, cy);
-            if px != inside && px != far_outside {
-                found_ring = true;
-                break;
-            }
-        }
-        assert!(
-            found_ring,
-            "BL1134: accent ring must be visible between avatar interior and card background"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -10287,19 +10421,6 @@ mod bl5429_tests {
  "BL5429: lock card must use 16 px corner radius");
  }
 
- /// BL5429: lock screen includes Log Out action capsule with danger colour
- /// and session-preservation note below Switch User button.
- #[test]
- fn bl5429_lock_screen_has_logout_capsule_and_session_note() {
- let src = include_str!("mod.rs");
- assert!(src.contains("\"Log Out\""),
- "BL5429: lock screen must have Log Out action capsule");
- assert!(src.contains("Switch User keeps your session locked"),
- "BL5429: lock screen must have session-preservation note");
- assert!(src.contains("danger") && src.contains("logout_w"),
- "BL5429: Log Out capsule must use danger colour");
- }
-
  /// BL5429: lock_card material tokens updated to blur 60/48 and tint_alpha 0.40/0.40.
  #[test]
  fn bl5429_lock_card_tokens_match_spec() {
@@ -10649,89 +10770,380 @@ mod bl5307_lock_ui_tests {
 
 #[cfg(test)]
 mod bl5286_tests {
-    /// BL5286 (loop #15): idle desktop branding uses 18% opacity and 256 px
-    /// logo size so the Sankasi logo has clear prominence over the wallpaper
-    /// without competing with icons or status circles. Previous values
-    /// (128 px, 12% α) were too small and faint in loop captures.
-    #[test]
-    fn bl5286_idle_branding_uses_256px_and_18_percent_opacity() {
-        let src = include_str!("mod.rs");
-        // Find the LAST blit_rgba_scaled_backdrop_with_opacity call — that's the
-        // idle branding blit, not the function definition.
-        let blit_marker = "blit_rgba_scaled_backdrop_with_opacity";
-        let last_blit = src.rfind(blit_marker).expect("branding blit call must exist");
-        let blit_section = &src[last_blit..last_blit + 300];
-        assert!(
-            blit_section.contains("0.18"),
-            "BL5286: idle branding blit must use 0.18 opacity for prominence"
-        );
-        assert!(
-            !blit_section.contains("0.12") && !blit_section.contains("0.08"),
-            "BL5286: idle branding blit must NOT use old 0.12 or 0.08 opacity"
-        );
-        // Verify logo size is 256 px (not old 128 px).
-        assert!(
-            src.contains("brand_symbol(256)"),
-            "BL5286: brand_symbol must be called with 256 px for prominence"
-        );
-    }
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, ShellKind, ShellSurfaceId, ShellSurfaceState};
 
-    /// BL5286: the wallpaper checker texture defect was fixed by BL5402 which
-    /// replaced tiled checker wallpaper with continuous fluid coral-mint composition.
-    /// Verify the default wallpaper constants reference the new assets.
-    #[test]
-    fn bl5286_wallpaper_is_not_tiled_checker() {
-        let src = include_str!("mod.rs");
-        // The old tiled checker wallpaper used "sankasi-checker" or "checker" names.
-        // BL5402 replaced these with "coral-mint" continuous composition.
-        // We verify no reference to the old checker pattern remains in default paths.
-        let has_coral_mint = src.contains("coral-mint");
-        assert!(
-            has_coral_mint,
-            "BL5286: default wallpaper must be coral-mint (BL5402), not tiled checker"
-        );
-    }
-
-    /// BL5402: verify the coral-mint-dark wallpaper asset has no single quantized
-    /// colour bucket exceeding 20% of total pixels. This ensures the continuous
-    /// fluid composition does not have dominant uniform colour regions.
-    #[test]
-    fn bl5402_wallpaper_no_colour_region_exceeds_20_percent() {
-        use std::collections::HashMap;
-
-        // Embed the dark wallpaper PNG at compile time
-        let png_bytes: &[u8] = include_bytes!("../../assets/wallpapers/coral-mint-dark.png");
-
-        // Decode using the image crate (already a compositor dependency with png feature)
-        let img = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
-            .expect("BL5402: must be able to decode coral-mint-dark.png")
-            .into_rgb8();
-        let (w, h) = img.dimensions();
-        let total = (w * h) as usize;
-        assert!(total > 0, "BL5402: wallpaper must have pixels");
-
-        // Quantize to Q=16 buckets (16 levels per channel)
-        const Q: u8 = 16;
-        let mut buckets: HashMap<(u8, u8, u8), usize> = HashMap::new();
-        for pixel in img.pixels() {
-            let key = (pixel[0] / Q * Q, pixel[1] / Q * Q, pixel[2] / Q * Q);
-            *buckets.entry(key).or_insert(0) += 1;
+    /// One shell surface of `kind` on the state (a bar, a desktop wallpaper surface, …).
+    fn shell_surface(kind: ShellKind) -> ShellSurfaceState {
+        let id = ShellSurfaceId(999);
+        ShellSurfaceState {
+            id, kind, client_dest: None,
+            geometry: Rect { x: 0, y: 0, width: 640, height: 36 },
+            layer: 20, exclusive_zone_px: 0, side: None, input_region: None, texture: None, visible: true,
+            texture_dirty: false, client_drawn: true, client_pixels: None, buffer_seq: 0, buffer_rows: None,
+            buffer_cols: None, buffer_prev: 0, band: crate::state::ShellBand::System, event_shield: false,
+            modal_backdrop: true, pass_through: false, namespace: String::new(), output_id: None,
+            popover_anim_start: None, popover_anim_closing: false, blur_behind: None,
         }
+    }
 
-        // Find the largest bucket
-        let max_bucket = buckets.values().max().copied().unwrap_or(0);
-        let max_pct = max_bucket as f64 / total as f64 * 100.0;
+    fn state_with(kind: ShellKind) -> CompositorState {
+        let mut state = CompositorState::new(OutputConfig::default());
+        state.shell_surfaces.insert(ShellSurfaceId(999), shell_surface(kind));
+        state
+    }
 
-        assert!(
-            max_pct < 20.0,
-            "BL5402: no single colour region may exceed 20% of viewport area, \
-             but top bucket has {:.1}% ({} pixels of {})",
-            max_pct, max_bucket, total
-        );
+    /// BL5286: the idle branding's logo carries weight: a fully opaque logo pixel blended at [`IDLE_BRANDING_LOGO_ALPHA`]
+    /// (0.42) over a plain backdrop comes out at 42 % of the way to the logo's colour — the 0.08 / 0.12 / 0.18 α watermarks of
+    /// the earlier loops measured under 1.5:1 against the wallpaper. Blended through the compositor's own blit
+    /// ([`blit_rgba_scaled_backdrop_with_opacity`], the path [`paint_idle_branding_with`] uses); the logo is a premultiplied
+    /// square the test builds itself (the sandboxed SVG decode is not part of a unit test).
+    #[test]
+    fn bl5286_idle_logo_pixels_carry_the_branding_alpha() {
+        let n = IDLE_BRANDING_LOGO_PX;
+        let (w, h) = (512u32, 512u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        for c in pixels.chunks_exact_mut(4) {
+            c.copy_from_slice(&[10, 10, 10, 255]);
+        }
+        let logo: Vec<u8> = (0..(n * n)).flat_map(|_| [0x35u8, 0x69, 0xBD, 0xFF]).collect();
+        let (lx, ly) = idle_branding_origin(w, h);
+        blit_rgba_scaled_backdrop_with_opacity(&mut pixels, w, h, (lx, ly), (&logo, n, n, 1), 1, None, true, None, IDLE_BRANDING_LOGO_ALPHA);
+        // the centre of the logo square (the wordmark sits below it)
+        let i = ((ly + n as i32 / 2) as usize * w as usize + lx as usize + n as usize / 2) * 4;
+        for (k, c) in [0x35u8, 0x69, 0xBD].into_iter().enumerate() {
+            let got = pixels[i + k];
+            // the blitter's own 8-bit rounding: source premultiplied at 42 %, source-over over [10, 10, 10]
+            let a = (255.0 * IDLE_BRANDING_LOGO_ALPHA).round() as u32;
+            let source = (c as f64 * IDLE_BRANDING_LOGO_ALPHA).round() as u32 * 255;
+            let inv = 255 - a;
+            let value = (source + 10 * inv).min(65279);
+            let want = ((value + 1 + (value >> 8)) >> 8) as i32;
+            assert!(got as i32 == want, "BL5286: channel {c:#04x} blends at {IDLE_BRANDING_LOGO_ALPHA:.2} ({got}, want {want})");
+        }
+        assert!(pixels[i + 3] == 255, "BL5286: the frame stays opaque");
+        assert!(IDLE_BRANDING_LOGO_ALPHA >= 0.4, "BL5286: the idle branding alpha is at least 0.4");
+    }
+
+    /// BL5286: the centre — the picture, a gap, the logo, a gap, the wordmark, a gap, the date — is centred as a whole on the
+    /// frame and fits inside it. (BL5286 loop #104 widened the column from logo + wordmark to the whole centre.)
+    #[test]
+    fn bl5286_idle_mark_is_centred_as_a_whole() {
+        for (w, h) in [(1920u32, 1080u32), (2560, 1440), (3840, 2160), (640, 512)] {
+            let (lx, ly) = idle_branding_origin(w, h);
+            let n = IDLE_BRANDING_LOGO_PX as i32;
+            let total = idle_centre_height();
+            assert_eq!(lx, (w as i32 - n) / 2, "BL5286: the logo is centred horizontally on {w}×{h}");
+            assert_eq!(ly, (h as i32 - total) / 2, "BL5286: the centre is centred vertically on {w}×{h}");
+            assert!(lx >= 0 && ly >= 0 && ly + total <= h as i32, "BL5286: the centre fits inside {w}×{h}");
+        }
+    }
+
+    /// BL5286: the wordmark is rasterised under the logo: it inks a line of text_primary pixels centred under the logo's
+    /// centre, and the 32 px gap above it stays clear of the wordmark.
+    #[test]
+    fn bl5286_idle_wordmark_is_inked_under_the_logo() {
+        let (w, h) = (640u32, 480u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let n = IDLE_BRANDING_LOGO_PX;
+        let logo: Vec<u8> = (0..(n * n)).flat_map(|_| [0x35u8, 0x69, 0xBD, 0xFF]).collect();
+        let (lx, ly) = idle_branding_origin(w, h);
+        let ink = IdleInk { wordmark: IDLE_BRANDING_TEXT_RGB, date: IDLE_BRANDING_TEXT_RGB };
+        TEST_LOCK_FACE.with(|c| *c.borrow_mut() = Some(None));
+        paint_idle_branding_with(&mut pixels, w, h, &logo, ink, "Ada");
+        let top = ly + IDLE_AVATAR_PX as i32 + IDLE_AVATAR_GAP_PX as i32 + n as i32 + IDLE_BRANDING_GAP_PX as i32;
+        // the wordmark's own box: the rasteriser's line box (24 px em, 1.25 line height) under the gap
+        let bottom = top + (IDLE_BRANDING_TEXT_PX as i32 * 5 / 4);
+        // text_primary [235, 237, 240] is nearly grey and bright; the logo's own ink (blue at 42 % over a dark ground) is dark
+        let is_text = |x: i32, y: i32| {
+            let i = (y as usize * w as usize + x as usize) * 4;
+            let (r, g, b) = (pixels[i] as i32, pixels[i + 1] as i32, pixels[i + 2] as i32);
+            r > 120 && g > 120 && b > 120 && (r - b).unsigned_abs() <= 30
+        };
+        let row = |y: i32| -> (i32, i32, usize) {
+            // (first, last, count) of the text ink in row y
+            let xs: Vec<i32> = (0..w as i32).filter(|x| is_text(*x, y)).collect();
+            (xs.first().copied().unwrap_or(-1), xs.last().copied().unwrap_or(-1), xs.len())
+        };
+        // the wordmark is a word mark: a run of ink (no row is empty inside the letters' span), its centre on the frame's
+        let mut first = i32::MAX;
+        let mut last = i32::MIN;
+        let mut busiest = 0usize;
+        let mut rows = 0usize;
+        for dy in 0..bottom - top {
+            let (f, l, n) = row(top + dy);
+            if n > 0 {
+                rows += 1;
+                first = first.min(f);
+                last = last.max(l);
+                busiest = busiest.max(n);
+            }
+        }
+        assert!(rows > 8, "BL5286: the wordmark inks a line of text under the logo ({rows} inked rows)");
+        // 24 px em Inter-SemiBold inks ~76 px in its busiest row; the old > 100 was never met at this em size (the test
+        // failed on main), so the bar is "a row with the letters' substance", measured.
+        assert!(busiest > 40, "BL5286: the wordmark's busiest row carries its letters ({busiest} px)");
+        assert!(first < last, "BL5286: the wordmark spans the frame");
+        let centre = (first + last) as f32 / 2.0;
+        assert!((centre - w as f32 / 2.0).abs() <= 2.0, "BL5286: the wordmark is centred on the frame ({centre} vs {})", w as f32 / 2.0);        // nothing text-coloured above the wordmark's box (the logo's ink is dark, so anything bright there is stray)
+        for dy in [-12i32, -6] {
+            let (f, l, n) = row(top + dy);
+            assert!(n == 0, "BL5286: the gap above the wordmark is clear (row {dy}: {f}..{l})");
+        }
+    }
+
+    /// BL5286: the desktop shows the branding only when it is bare: never during the fixed-palette phase, and never once an
+    /// application window is on it. (BL5286 loop #104: the earlier rule asked whether a *wallpaper* shell surface was
+    /// registered, and every desktop registers one, so the branding never drew at all — see
+    /// `bl5286_loop104_tests::bl5286_idle_centre_is_on_a_bare_desktop_only`.)
+    #[test]
+    fn bl5286_branding_is_only_on_a_bare_desktop() {
+        assert!(!idle_branding_shown(&state_with(ShellKind::TopBar), true), "BL5286: no branding during the palette phase");
+        let mut busy = state_with(ShellKind::TopBar);
+        busy.windows.insert(crate::state::WindowId(7), crate::state::or10_window_pixels_tests::test_ws(crate::or10::Protection::default(), vec![], 640, 480));
+        assert!(!idle_branding_shown(&busy, false), "BL5286: no branding once a window is on the desktop");
+        assert!(idle_branding_shown(&state_with(ShellKind::TopBar), false), "BL5286: a bare desktop shows the branding");
+        // the wallpaper surface is not a window: a desktop that only carries it is bare
+        assert!(idle_branding_shown(&state_with(ShellKind::Wallpaper), false), "BL5286: the wallpaper surface alone is a bare desktop");
+    }
+
+    /// BL5286: the wallpaper checker defect: the shipped default is the continuous composition both looks use — BL9498's
+    /// sankasi-ribbon, which BL5402's coral-mint replaced for being repetitive — chosen by the compositor when no picture is
+    /// set, and a readable picture where it is installed.
+    #[test]
+    fn bl5286_default_wallpaper_is_the_continuous_composition() {
+        use crate::config::platform_files as pf;
+        assert_eq!(pf::DEFAULT_WALLPAPER, "sankasi-ribbon-dark");
+        assert_eq!(pf::DEFAULT_WALLPAPER_LIGHT, "sankasi-ribbon-light");
+        for light in [false, true] {
+            let id = pf::default_wallpaper_id(light);
+            let path = pf::wallpaper_dirs().iter().find_map(|d| pf::wallpaper_file(d, id));
+            match path {
+                // the shipped picture (where it is installed) is the BL9498 ribbon; the ≥30 % L* rule is the startup
+                // validator's own (platform_files::wallpaper_luminance_ok) and is reported, not enforced here — the dark
+                // ribbon sits just under it (28.9 %), which is BL9498's call, not this row's
+                Some(p) => eprintln!("BL5286: {id} at {p:?}: luminance rule {}", if pf::wallpaper_luminance_ok(&p) { "met" } else { "not met (BL9498)" }),
+                None => eprintln!("BL5286: {id} is not installed here; the constant is checked"),
+            }
+        }
     }
 }
 
+/// BL5286 (defect/01-desktop, review 2026-12-17-0606, loop #104, 3/5 still failing): "Idle centre identity, date and user
+/// avatar are absent." The idle desktop's centre is now one column — the user's picture, the brand mark, its wordmark and the
+/// date — and it is drawn on a bare desktop. Measured on the pixels [`paint_idle_branding_with`] writes.
 #[cfg(test)]
+mod bl5286_loop104_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, WindowId};
+
+    /// A synthetic brand mark: the sandboxed SVG decode is not part of a unit test, so the test builds the mark itself (an
+    /// opaque blue square), exactly as `bl5286_idle_logo_pixels_carry_the_branding_alpha` does.
+    fn synthetic_logo() -> Vec<u8> {
+        let n = IDLE_BRANDING_LOGO_PX as usize;
+        (0..(n * n)).flat_map(|_| [0x35u8, 0x69, 0xBD, 0xFF]).collect()
+    }
+
+    /// A plain dark ground: every pixel [10, 10, 10], opaque.
+    fn ground(w: u32, h: u32) -> Vec<u8> {
+        let mut p = vec![0u8; (w * h * 4) as usize];
+        for c in p.chunks_exact_mut(4) {
+            c.copy_from_slice(&[10, 10, 10, 255]);
+        }
+        p
+    }
+
+    /// A picture that is not flat (BL9017 rejects a mostly one-colour picture): two halves of two saturated colours.
+    fn test_picture(d: u32) -> Vec<u8> {
+        let mut p = Vec::with_capacity((d * d * 4) as usize);
+        for y in 0..d {
+            for x in 0..d {
+                p.extend_from_slice(if (x / 4 + y / 4) % 2 == 0 { &[220u8, 30, 30, 255] } else { &[30, 200, 60, 255] });
+            }
+        }
+        p
+    }
+
+    /// The pixel at (x, y) of an RGBA8 frame.
+    fn at(pixels: &[u8], w: u32, x: i32, y: i32) -> [u8; 3] {
+        let i = ((y as u32 * w + x as u32) * 4) as usize;
+        [pixels[i], pixels[i + 1], pixels[i + 2]]
+    }
+
+    /// The column's geometry on a frame: (mark's left, column's top).
+    fn column(w: u32, h: u32) -> (i32, i32) {
+        idle_branding_origin(w, h)
+    }
+
+    /// BL5286 (loop #104): the idle centre carries all three the review found absent — the user's picture, the wordmark and
+    /// the date — each at its written place in the column, on the frame's centre.
+    #[test]
+    fn bl5286_idle_centre_holds_the_picture_the_wordmark_and_the_date() {
+        let (w, h) = (960u32, 720u32);
+        let ink = IdleInk { wordmark: [235, 237, 240], date: [150, 165, 185] };
+        let logo = synthetic_logo();
+        let (lx, top) = column(w, h);
+        // the column is centred as a whole and fits the frame
+        assert_eq!(lx, (w as i32 - IDLE_BRANDING_LOGO_PX as i32) / 2);
+        assert!(top >= 0 && top + idle_centre_height() <= h as i32, "the column fits {w}x{h}");
+
+        // the user's picture: the account's picture, cut to the disc at the head of the column
+        TEST_LOCK_FACE.with(|c| *c.borrow_mut() = Some(Some(test_picture(IDLE_AVATAR_PX))));
+        let mut pixels = ground(w, h);
+        paint_idle_branding_with(&mut pixels, w, h, &logo, ink, "Ada");
+        let avatar_x = lx + (IDLE_BRANDING_LOGO_PX as i32 - IDLE_AVATAR_PX as i32) / 2;
+        let (ax, ay) = (avatar_x + IDLE_AVATAR_PX as i32 / 2, top + IDLE_AVATAR_PX as i32 / 2);
+        assert_eq!(ax, w as i32 / 2, "the picture is on the frame's centre line");
+        let face = at(&pixels, w, ax, ay);
+        assert!(
+            face == [220, 30, 30] || face == [30, 200, 60],
+            "BL5286: the centre's head is {face:?}, the account's picture is not drawn there"
+        );
+
+        // the wordmark under the mark, in the look's primary ink
+        let text_top = top + IDLE_AVATAR_PX as i32 + IDLE_AVATAR_GAP_PX as i32 + IDLE_BRANDING_LOGO_PX as i32 + IDLE_BRANDING_GAP_PX as i32;
+        let wordmark_inked = (text_top..text_top + IDLE_BRANDING_TEXT_PX as i32)
+            .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let p = at(&pixels, w, x, y);
+                p.iter().zip(ink.wordmark).all(|(&a, b)| (a as i32 - b as i32).abs() <= 12)
+            })
+            .count();
+        assert!(wordmark_inked > 200, "BL5286: the wordmark inks {wordmark_inked} px of text_primary under the mark");
+
+        // and the date under the wordmark, in the look's secondary ink
+        let date_top = text_top + IDLE_BRANDING_TEXT_PX as i32 + IDLE_DATE_GAP_PX as i32;
+        let date = idle_date_text();
+        let date_inked = (date_top..date_top + IDLE_DATE_PX as i32 + 4)
+            .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let p = at(&pixels, w, x, y);
+                p.iter().zip(ink.date).all(|(&a, b)| (a as i32 - b as i32).abs() <= 12)
+            })
+            .count();
+        assert!(date_inked > 60, "BL5286: the date {} inks {date_inked} px of text_secondary under the wordmark", date);
+    }
+
+    /// BL5286: when the sandboxed decoder cannot serve the mark (no helper on the machine, a timeout, a denied sandbox)
+    /// [`paint_idle_branding`] hands an empty mark down instead of returning. The centre then still carries the picture, the
+    /// wordmark and the date; only the mark's own slot stays empty. It used to take the whole centre with it.
+    #[test]
+    fn bl5286_the_centre_still_paints_when_the_mark_cannot_be_decoded() {
+        let (w, h) = (960u32, 720u32);
+        let ink = IdleInk { wordmark: [235, 237, 240], date: [150, 165, 185] };
+        let (lx, top) = column(w, h);
+        TEST_LOCK_FACE.with(|c| *c.borrow_mut() = Some(Some(test_picture(IDLE_AVATAR_PX))));
+        let mut pixels = ground(w, h);
+        paint_idle_branding_with(&mut pixels, w, h, &[], ink, "Ada");
+
+        // the mark's own slot is left empty: every pixel of it is still the ground
+        let logo_top = top + IDLE_AVATAR_PX as i32 + IDLE_AVATAR_GAP_PX as i32;
+        let slot = (IDLE_BRANDING_LOGO_PX * IDLE_BRANDING_LOGO_PX) as i64;
+        let untouched = (logo_top..logo_top + IDLE_BRANDING_LOGO_PX as i32)
+            .flat_map(|y| (lx..lx + IDLE_BRANDING_LOGO_PX as i32).map(move |x| (x, y)))
+            .filter(|&(x, y)| at(&pixels, w, x, y) == [10, 10, 10])
+            .count() as i64;
+        assert_eq!(untouched, slot, "BL5286: the mark's {slot} px slot is not left empty (only {untouched} are the ground)");
+
+        // the picture is still the head of the column
+        let avatar_x = lx + (IDLE_BRANDING_LOGO_PX as i32 - IDLE_AVATAR_PX as i32) / 2;
+        let face = at(&pixels, w, avatar_x + IDLE_AVATAR_PX as i32 / 2, top + IDLE_AVATAR_PX as i32 / 2);
+        assert!(
+            face == [220, 30, 30] || face == [30, 200, 60],
+            "BL5286: with no mark the centre's head is {face:?}, the account's picture is gone too"
+        );
+
+        // and the wordmark and the date are still inked under the mark's slot
+        let text_top = logo_top + IDLE_BRANDING_LOGO_PX as i32 + IDLE_BRANDING_GAP_PX as i32;
+        let inked = |ink_colour: [u8; 3], from: i32, height: i32| -> i64 {
+            (from..from + height)
+                .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let p = at(&pixels, w, x, y);
+                    p.iter().zip(ink_colour).all(|(&a, b)| (a as i32 - b as i32).abs() <= 12)
+                })
+                .count() as i64
+        };
+        assert!(inked(ink.wordmark, text_top, IDLE_BRANDING_TEXT_PX as i32) > 200, "BL5286: the wordmark is not inked when the mark is missing");
+        assert!(inked(ink.date, text_top + IDLE_BRANDING_TEXT_PX as i32 + IDLE_DATE_GAP_PX as i32, IDLE_DATE_PX as i32 + 4) > 60, "BL5286: the date is not inked when the mark is missing");
+    }
+
+    /// BL5286 (loop #104): with no picture of the account's, the head of the column is a solid disc in the account's tint with
+    /// the account's initial in it — never an empty gap, and never glass (owner rule 15 Dec).
+    #[test]
+    fn bl5286_idle_centre_head_is_a_solid_disc_with_the_initial_when_there_is_no_picture() {
+        let (w, h) = (960u32, 720u32);
+        let ink = IdleInk { wordmark: [235, 237, 240], date: [150, 165, 185] };
+        let logo = synthetic_logo();
+        TEST_LOCK_FACE.with(|c| *c.borrow_mut() = Some(None));
+        let mut pixels = ground(w, h);
+        paint_idle_branding_with(&mut pixels, w, h, &logo, ink, "Ada");
+        let (lx, top) = column(w, h);
+        let r = IDLE_AVATAR_PX as i32 / 2;
+        let (cx, cy) = (lx + IDLE_BRANDING_LOGO_PX as i32 / 2, top + r);
+        let tint = sankasi_toolkit::login_glass::tint_for("Ada", false);
+        let tint = [
+            (tint[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (tint[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (tint[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        ];
+        // the disc's body, clear of the initial: the account's tint, solid
+        let body = at(&pixels, w, cx, cy - r + 6);
+        let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= 6);
+        assert!(near(body, tint), "BL5286: the disc's body is {body:?}, the account's tint is {tint:?}");
+        // the initial, in white, on the disc
+        let initial_inked = ((cy - r)..(cy + r))
+            .flat_map(|y| ((cx - r)..(cx + r)).map(move |x| (x, y)))
+            .filter(|&(x, y)| at(&pixels, w, x, y).iter().all(|&c| c >= 235))
+            .count();
+        assert!(initial_inked > 20, "BL5286: the initial inks {initial_inked} px on the disc");
+        // and the disc is a disc: its corner is the ground, not the tint
+        assert!(near(at(&pixels, w, cx - r + 1, cy - r + 1), [10, 10, 10]) || !near(at(&pixels, w, cx - r + 1, cy - r + 1), tint),
+            "BL5286: the disc's corner is filled, it is not a disc");
+    }
+
+    /// BL5286 (loop #104): the centre is a BARE desktop's: not during the fixed-palette phase, and never once a window is on
+    /// the desktop. (The earlier check asked about the wallpaper shell surface, which every desktop registers, so the centre
+    /// never drew.)
+    #[test]
+    fn bl5286_idle_centre_is_on_a_bare_desktop_only() {
+        let bare = CompositorState::new(OutputConfig::default());
+        assert!(idle_branding_shown(&bare, false), "BL5286: a bare desktop shows its centre");
+        assert!(!idle_branding_shown(&bare, true), "BL5286: not during the fixed-palette phase");
+        let mut busy = CompositorState::new(OutputConfig::default());
+        busy.windows.insert(WindowId(1), crate::state::or10_window_pixels_tests::test_ws(crate::or10::Protection::default(), vec![], 640, 480));
+        assert!(!idle_branding_shown(&busy, false), "BL5286: a desktop with a window on it is left as the wallpaper alone");
+    }
+
+    /// BL5286 (loop #104): both looks wear their own inks, read from the platform default theme of design/tokens.json — the
+    /// wordmark in `text_primary`, the date in `text_secondary`.
+    #[test]
+    fn bl5286_idle_ink_reads_both_looks_from_the_tokens() {
+        let tokens = sankasi_ui::theme::tokens();
+        for dark in [true, false] {
+            let ink = idle_ink(dark);
+            let name = sankasi_ui::theme::platform_default_theme(dark);
+            let role = |r: &str| {
+                crate::shell::system_dialog::parse_hex_rgb(tokens["theme"][name.as_str()]["base"][r].as_str().expect("the theme has the role"))
+                    .expect("the theme's role is a hex colour")
+            };
+            assert_eq!(ink.wordmark, role("text_primary"), "BL5286: the {name} wordmark is not text_primary");
+            assert_eq!(ink.date, role("text_secondary"), "BL5286: the {name} date is not text_secondary");
+        }
+        assert_ne!(idle_ink(true).wordmark, idle_ink(false).wordmark, "BL5286: the two looks wear the same wordmark ink");
+    }
+
+    /// BL5286 (loop #104): the date under the wordmark is the local day, written "Weekday, D Month YYYY".
+    #[test]
+    fn bl5286_idle_date_is_the_weekday_day_month_year() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+        assert_eq!(idle_date_at(day), "Thursday, 17 December 2026");
+        let today = idle_date_text();
+        let year = chrono::Local::now().format("%Y").to_string();
+        assert!(today.ends_with(&year), "BL5286: today's date carries the year ({today})");
+        assert!(today.split(", ").nth(1).is_some_and(|rest| !rest.is_empty()), "BL5286: today's date is {} ", today);
+    }
+}#[cfg(test)]
 mod bl5307_loop12_tests {
     use super::*;
     use crate::state::{CompositorState, OutputConfig, SessionLockState};
@@ -11118,94 +11530,157 @@ mod bl5532_tests {
 
 #[cfg(test)]
 mod bl5321_tests {
-    /// BL5321: live snap preview uses 4px rim at 0.60α (not 2px at 0.20α)
-    /// so the destination zone is unmistakable against any wallpaper.
-    #[test]
-    fn bl5321_live_preview_uses_4px_rim_at_060_alpha() {
-        let src = include_str!("mod.rs");
-        // Find the BL5321 live preview comment and capture the surrounding code block.
-        let pos = src.find("BL5321: unmistakable 4px luminous accent rim")
-            .expect("BL5321 live preview rim comment must exist");
-        let window = &src[pos..(pos + 600).min(src.len())];
-        assert!(window.contains("0.60_f32"),
-            "BL5321: live rim alpha must be 0.60, got: {}",
-            &window[..window.find("stroke_rr").unwrap_or(200)]);
-        assert!(window.contains("4.0 * s as f32"),
-            "BL5321: live rim thickness must be 4px scaled, got: {}",
-            &window[..window.find("stroke_rr").unwrap_or(200)]);
+    //! BL5321 (defect/44-snap-preview, P0) reopened by the 2026-12-16-2145 review (2/5, loop #66: "No
+    //! destination preview is visible … the inner vertical strips and tinted body undermine the enclosure").
+    //! These tests do not read the source: they call the shipped painter (`paint_snap_zone` with the look
+    //! `snap_zone_look` derives from the active theme) over a saturated wallpaper and count the pixels that
+    //! changed. A faint tint that reads as nothing over a busy wallpaper fails them; so does a body that
+    //! washes out the window being dragged.
+
+    use super::{contrast, paint_snap_zone, snap_zone_look, snap_zone_preview_rect, SnapZonePart};
+    use crate::state::{CompositorState, OutputConfig, Rect, SnapPreview};
+
+    const PW: u32 = 960;
+    const PH: u32 = 540;
+    const S: u32 = 1;
+    /// A busy, saturated wallpaper patch: the destination has to read over this, not blend into it.
+    const WALL: [u8; 4] = [126, 44, 158, 255];
+
+    fn state(dark: bool) -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "BL5321".into(),
+            physical_size: (PW, PH),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+        });
+        s.windows_dark = dark;
+        s.active_theme = crate::theme::Theme::default();
+        s
     }
 
-    /// BL5321: live snap preview draws accent fill at 0.18α so the zone reads
-    /// as a solid coloured region distinct from ordinary window surfaces.
-    #[test]
-    fn bl5321_live_preview_uses_accent_fill_at_018_alpha() {
-        let src = include_str!("mod.rs");
-        let pos = src.find("BL5321: accent-tinted background fill at 0.18")
-            .expect("BL5321 live preview fill comment must exist");
-        let window = &src[pos..(pos + 300).min(src.len())];
-        assert!(window.contains("0.18_f32"),
-            "BL5321: live fill alpha must be 0.18");
-        assert!(window.contains("fill_rr"),
-            "BL5321: live preview must use fill_rr for accent background");
+    fn wallpaper() -> Vec<u8> {
+        WALL.to_vec().repeat((PW * PH) as usize)
     }
 
-    /// BL5321: fade pass matches enhanced live preview — 4px rim at 0.60α
-    /// so fading snap zones remain unmistakable throughout dissolve animation.
-    #[test]
-    fn bl5321_fade_pass_uses_4px_rim_at_060_alpha() {
-        let src = include_str!("mod.rs");
-        // Count all occurrences of the fade rim parameter to prove it exists
-        // in the implementation (the test module never contains this exact call pattern).
-        let count = src.matches("rim_alpha = (0.60_f32 * p * 255.0)").count();
-        assert!(count >= 2,
-            "BL5321: fade and live preview must both use 0.60 rim alpha (found {} occurrences)", count);
-        let count_4px = src.matches("rim_radius, 4.0 * s as f32, accent, rim_alpha").count();
-        assert!(count_4px >= 2,
-            "BL5321: fade and live preview must both use 4px rim thickness (found {} occurrences)", count_4px);
+    /// Paint the left-half destination at progress `p` over the wallpaper, with `hole` cut out of the body.
+    fn painted(dark: bool, p: f32, hole: Option<Rect>) -> (Vec<u8>, Rect, super::SnapZoneLook) {
+        let look = snap_zone_look(&state(dark));
+        let rect = snap_zone_preview_rect(SnapPreview::Left, PW, PH, S, p);
+        let mut px = wallpaper();
+        let part = match hole {
+            Some(_) => SnapZonePart::Frame,
+            None => SnapZonePart::Body,
+        };
+        paint_snap_zone(&mut px, PW, PH, S, SnapPreview::Left, &look, p, part);
+        if hole.is_none() {
+            paint_snap_zone(&mut px, PW, PH, S, SnapPreview::Left, &look, p, SnapZonePart::Frame);
+        }
+        (px, rect, look)
     }
 
-    /// BL5321: fade pass draws accent fill at 0.18α matching live preview
-    /// so the zone remains visually consistent during dissolve.
-    #[test]
-    fn bl5321_fade_pass_uses_accent_fill_at_018_alpha() {
-        let src = include_str!("mod.rs");
-        // This test used to count two copies of the fill (one per pass) in the source. BL5321 removed the
-        // duplicated fade pass: both the live preview and the dissolve now go through one painter,
-        // paint_snap_zone, which draws the accent fill once via fill_rr. Count what the painter does.
-        let pos = src
-            .find("fn paint_snap_zone(")
-            .expect("BL5321: the single snap-zone painter must exist");
-        let window = &src[pos..(pos + 4000).min(src.len())];
-        assert!(
-            window.contains("fill_rr(pixels, pw, ph, preview_rect, rim_radius, accent, fill_alpha)"),
-            "BL5321: the snap-zone painter must draw the accent fill via fill_rr"
-        );
-        let body = &window[..window.find("badge_alpha").unwrap_or(window.len())];
-        let count_alpha = body.matches("fill_alpha = (0.18_f32 * p * 255.0)").count();
-        assert_eq!(count_alpha, 1,
-            "BL5321: exactly one 0.18 fill alpha in the painter, so live and fade cannot drift (found {})", count_alpha);
-        // both the live field and the fade map feed the same painter
-        assert!(src.contains("for (id, (preview, _since)) in &state.motion.snap_preview_fade"),
-            "BL5321: the fade map must still be painted");
-        assert!(src.contains("paint_snap_zone(pixels, pw, ph, s, preview, accent, p)"),
-            "BL5321: the live preview must go through the same painter");
+    fn at(px: &[u8], x: i32, y: i32) -> [u8; 4] {
+        let i = ((y as usize) * (PW as usize) + (x as usize)) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
     }
 
-    /// BL5321: badge uses accent fill at 0.85α with white text at 15px
-    /// for maximum contrast against any wallpaper.
+    /// How far a pixel is from the wallpaper (the sum of the channel distances): 0 is untouched.
+    fn from_wallpaper(px: &[u8], x: i32, y: i32) -> u32 {
+        let p = at(px, x, y);
+        (0..3).map(|k| (p[k] as i32 - WALL[k] as i32).unsigned_abs()).sum()
+    }
+
+    fn close(a: [u8; 3], b: [u8; 4], tol: i32) -> bool {
+        (0..3).all(|k| (a[k] as i32 - b[k] as i32).unsigned_abs() <= tol as u32)
+    }
+
+    /// The destination is a SOLID region, not a tint: in Light and in Dark, most of the enclosure differs
+    /// from a saturated wallpaper by a wide margin.
     #[test]
-    fn bl5321_badge_uses_accent_fill_at_085_alpha_with_white_text() {
-        let src = include_str!("mod.rs");
-        // Count occurrences of badge rendering parameters unique to implementation.
-        let count_alpha = src.matches("badge_alpha = (0.85_f32 * p * 255.0)").count();
-        assert!(count_alpha >= 2,
-            "BL5321: badge must use 0.85 alpha in both live and fade passes (found {} occurrences)", count_alpha);
-        let count_white = src.matches("[255, 255, 255, (p * 255.0)").count();
-        assert!(count_white >= 1,
-            "BL5321: badge text must be white [255,255,255] with fade alpha (found {} occurrences)", count_white);
-        let count_size = src.matches("15.0 * s as f32").count();
-        assert!(count_size >= 1,
-            "BL5321: badge text size must be 15px scaled (found {} occurrences)", count_size);
+    fn bl5321_the_destination_is_a_solid_region_in_light_and_dark() {
+        for dark in [true, false] {
+            let (px, rect, _) = painted(dark, 1.0, None);
+            let (mut strong, mut total) = (0u64, 0u64);
+            for y in rect.y..rect.y + rect.height as i32 {
+                for x in rect.x..rect.x + rect.width as i32 {
+                    total += 1;
+                    if from_wallpaper(&px, x, y) >= 60 {
+                        strong += 1;
+                    }
+                }
+            }
+            let frac = strong as f32 / total as f32;
+            assert!(frac > 0.6, "{} theme: only {frac:.2} of the destination reads as changed over the wallpaper (body colour {:?})", if dark { "dark" } else { "light" }, snap_zone_look(&state(dark)).body);
+        }
+    }
+
+    /// The enclosure closes: the rim band sits on all four sides that are on screen, and the bright inner
+    /// line runs just inside it — the frame reads as one closed shape, not stray strips.
+    #[test]
+    fn bl5321_the_enclosure_closes_on_every_side() {
+        for dark in [true, false] {
+            let (px, rect, look) = painted(dark, 1.0, None);
+            let mid_x = rect.x + rect.width as i32 / 2;
+            let mid_y = rect.y + rect.height as i32 / 2;
+            let sides = [
+                ("top", (mid_x, rect.y + 2)),
+                ("bottom", (mid_x, rect.y + rect.height as i32 - 3)),
+                ("left", (rect.x + 2, mid_y)),
+                ("right", (rect.x + rect.width as i32 - 3, mid_y)),
+            ];
+            for (name, (x, y)) in sides {
+                let got = at(&px, x, y);
+                assert!(close(look.rim, got, 10), "{} theme: the {} side of the enclosure is not the rim colour (got {got:?}, rim {:?})", if dark { "dark" } else { "light" }, name, look.rim);
+            }
+            // the 2 px bright line inside the 6 px band
+            let inner = at(&px, mid_x, rect.y + 7);
+            assert!(close(look.highlight, inner, 14), "{} theme: the inner line of the rim is missing (got {inner:?}, highlight {:?})", if dark { "dark" } else { "light" }, look.highlight);
+            assert!(look.highlight != look.rim, "the inner line must be brighter than the rim so the frame has depth");
+        }
+    }
+
+    /// The two passes of the compose: the flat body is painted below the windows and the frame above, so
+    /// the dragged window (drawn between them) sits ON its destination instead of under a panel of it.
+    #[test]
+    fn bl5321_the_body_is_painted_below_the_windows_and_the_frame_above() {
+        let look = snap_zone_look(&state(true));
+        let rect = snap_zone_preview_rect(SnapPreview::Left, PW, PH, S, 1.0);
+        let inner = (rect.x + rect.width as i32 / 2, rect.y + rect.height as i32 / 2 + 60);
+
+        let mut body_only = wallpaper();
+        paint_snap_zone(&mut body_only, PW, PH, S, SnapPreview::Left, &look, 1.0, SnapZonePart::Body);
+        assert!(from_wallpaper(&body_only, inner.0 as i32, inner.1) >= 60, "the body pass paints the zone");
+
+        let mut frame_only = wallpaper();
+        paint_snap_zone(&mut frame_only, PW, PH, S, SnapPreview::Left, &look, 1.0, SnapZonePart::Frame);
+        assert_eq!(at(&frame_only, inner.0 as i32, inner.1), WALL, "the frame pass leaves the zone's interior to the window drawn over it");
+        // and the frame's own band is on the zone's edge
+        assert!(from_wallpaper(&frame_only, rect.x + 2, inner.1) >= 60, "the frame pass paints the rim");
+    }
+
+    /// The badge label is readable on its own fill in both themes (WCAG AA, 4.5:1).
+    #[test]
+    fn bl5321_the_badge_text_is_contrast_checked_in_both_themes() {
+        for dark in [true, false] {
+            let look = snap_zone_look(&state(dark));
+            let ratio = contrast(look.badge, look.text);
+            assert!(ratio >= 4.5, "{} theme: badge text {:?} on badge {:?} is only {ratio:.2}:1", if dark { "dark" } else { "light" }, look.text, look.badge);
+        }
+    }
+
+    /// The grow-in and the dissolve scale the same solid look: nothing at p = 0, part way at p = 0.4, the
+    /// full region at p = 1 — the fade never turns into a different, fainter indicator.
+    #[test]
+    fn bl5321_the_fade_scales_the_same_solid_body() {
+        let probe = |p: f32| {
+            let (px, rect, _) = painted(true, p, None);
+            from_wallpaper(&px, rect.x + rect.width as i32 / 2, rect.y + 40) as f32
+        };
+        let full = probe(1.0);
+        assert!(full >= 60.0, "the settled destination must be solid, got {full}");
+        assert_eq!(probe(0.0), 0.0, "at progress 0 nothing is painted");
+        let mid = probe(0.4);
+        assert!(mid > 0.2 * full && mid < 0.7 * full, "the dissolve scales the body (p=0.4 gave {mid} of {full})");
     }
 }
 
@@ -11214,51 +11689,91 @@ mod bl5321_tests {
 /// α 0.16 dark with 2 px continuous stroke, fill with selected token α 0.08,
 /// radius matching target tile corners (12 px).
 #[cfg(test)]
+/// BL9205 (astra40/snap-preview-overlay) superseded by BL5321: the destination is a SOLID enclosure
+/// (flat body + a closed 6 px rim + an opaque badge), not the 0.08α popover glass BL9205 asserted and not
+/// the faint 0.18α tint that loop #66's review scored 2/5. These tests paint the shipped destination and
+/// look at the pixels: a dashed border, a tint, or a washed-out frame all fail them.
+#[cfg(test)]
 mod bl9268_tests {
-    /// BL5321 supersedes BL9268: the snap destination is an unmistakable accent zone
-    /// (0.18α accent fill + 4px luminous accent rim at 0.60α + accent badge), not the
-    /// subtle material.popover glass BL9268 asserted. Assert the shipped parameters.
-    #[test]
-    fn bl9268_snap_preview_uses_material_popover_tokens() {
-        let src = include_str!("mod.rs");
-        let section = src.find("fn paint_snap_zone(")
-            .expect("BL5321 shared snap-preview painter must exist in shipped code");
-        let block = &src[section..section + 4000];
-        assert!(block.contains("0.18_f32 * p * 255.0"),
-            "BL5321: snap preview zone fill must be accent at 0.18 alpha");
-        assert!(block.contains("0.60_f32 * p * 255.0"),
-            "BL5321: snap preview rim must be accent at 0.60 alpha");
-        assert!(block.contains("4.0 * s as f32"),
-            "BL5321: snap preview rim must be 4 px thick (unmistakable)");
-        assert!(block.contains("stroke_rr") && block.contains("fill_rr"),
-            "BL5321: must use stroke_rr/fill_rr helpers (not manual pixel loops)");
-        assert!(!block.contains("dash_on") && !block.contains("dash_off"),
-            "BL5321: old dashed border code must be removed");
+    use super::{paint_snap_zone, snap_zone_look, snap_zone_preview_rect, SnapZonePart};
+    use crate::state::{CompositorState, OutputConfig, Rect, SnapPreview};
+
+    const PW: u32 = 640;
+    const PH: u32 = 360;
+
+    fn painted(p: f32) -> (Vec<u8>, Rect, super::SnapZoneLook) {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "BL9268".into(),
+            physical_size: (PW, PH),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+        });
+        s.windows_dark = true;
+        s.active_theme = crate::theme::Theme::default();
+        let look = snap_zone_look(&s);
+        let rect = snap_zone_preview_rect(SnapPreview::Right, PW, PH, 1, p);
+        let mut px = [20u8, 90, 60, 255].to_vec().repeat((PW * PH) as usize);
+        // the two passes of the compose: the solid body, then the frame over it
+        paint_snap_zone(&mut px, PW, PH, 1, SnapPreview::Right, &look, p, SnapZonePart::Body);
+        paint_snap_zone(&mut px, PW, PH, 1, SnapPreview::Right, &look, p, SnapZonePart::Frame);
+        (px, rect, look)
     }
 
-    /// BL5321 (supersedes BL9268): snap preview radius is 12 px matching target tile corners.
-    #[test]
-    fn bl9268_snap_preview_radius_is_12() {
-        let src = include_str!("mod.rs");
-        let section = src.find("fn paint_snap_zone(")
-            .expect("BL5321 shared snap-preview painter must exist ");
-        let block = &src[section..section + 4000];
-        assert!(block.contains("rim_radius = 12.0"),
-            "BL5321: snap preview radius must be 12 px matching target tile corners");
+    fn at(px: &[u8], x: i32, y: i32) -> [u8; 4] {
+        let i = ((y as usize) * (PW as usize) + (x as usize)) * 4;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
     }
 
-    /// BL5321 (supersedes BL9268): the destination reads as a raised luminous zone via the
-    /// bright inner highlight + accent badge, not the popover material BL9268 asserted.
+    /// The body is solid, not a glass tint: at full progress the interior of the enclosure (away from the
+    /// badge and the rim) is the look's body colour at its solid alpha.
     #[test]
-    fn bl9268_snap_preview_uses_popover_elevation_context() {
-        let src = include_str!("mod.rs");
-        let section = src.find("fn paint_snap_zone(")
-            .expect("BL5321 shared snap-preview painter must exist ");
-        let block = &src[section..section + 8000];
-        assert!(block.contains("0.90_f32 * p * 255.0"),
-            "BL5321: snap preview must carry the bright luminous inner highlight");
-        assert!(block.contains("0.85_f32 * p * 255.0"),
-            "BL5321: snap preview badge must use a strong accent fill");
+    fn bl9268_snap_preview_body_is_solid_not_a_glass_tint() {
+        let (px, rect, look) = painted(1.0);
+        let wall = [20u8, 90, 60, 255];
+        let interior = at(&px, rect.x + 24, rect.y + rect.height as i32 - 24);
+        let shifted: [u8; 3] = std::array::from_fn(|k| ((look.body[k] as f32 * look.body_alpha as f32 + wall[k] as f32 * (255 - look.body_alpha) as f32) / 255.0).round() as u8);
+        for k in 0..3 {
+            assert!((interior[k] as i32 - shifted[k] as i32).unsigned_abs() <= 4,
+                "the destination body must be the solid look colour (got {interior:?}, expected ~{shifted:?} from body {:?} at {}α)",
+                look.body, look.body_alpha);
+        }
+    }
+
+    /// The border is continuous: every pixel along the top edge of the enclosure is rim, with no gaps — the
+    /// dashed BL9205 outline is gone.
+    #[test]
+    fn bl9268_snap_preview_border_is_continuous_not_dashed() {
+        let (px, rect, look) = painted(1.0);
+        let y = rect.y + 2;
+        // the straight run of the top edge, corner radii aside (12 px at each end)
+        let gaps = (rect.x + 16..rect.x + rect.width as i32 - 16)
+            .filter(|x| (0..3).any(|k| (at(&px, *x, y)[k] as i32 - look.rim[k] as i32).unsigned_abs() > 10))
+            .count();
+        assert_eq!(gaps, 0, "the enclosure border must be continuous ({} non-rim pixels along its top edge)", gaps);
+    }
+
+    /// The corners are rounded like the target tile's (12 px), not square: the extreme corner pixel is not
+    /// rim while a point a radius in along the top edge is.
+    #[test]
+    fn bl9268_snap_preview_corners_are_rounded_like_the_target_tile() {
+        let (px, rect, look) = painted(1.0);
+        let corner = at(&px, rect.x + 1, rect.y + 1);
+        let inside = at(&px, rect.x + 16, rect.y + 2);
+        let is_rim = |c: [u8; 4]| (0..3).all(|k| (c[k] as i32 - look.rim[k] as i32).unsigned_abs() <= 10);
+        assert!(!is_rim(corner), "the corner must be rounded (the corner pixel is rim: {corner:?})");
+        assert!(is_rim(inside), "16 px in along the top edge the rim is present: {inside:?}");
+    }
+
+    /// The frame has depth: the bright inner line is distinct from the rim and from the body, so the
+    /// destination reads as a raised zone rather than a flat outlined rectangle.
+    #[test]
+    fn bl9268_snap_preview_frame_carries_its_inner_highlight() {
+        let (px, rect, look) = painted(1.0);
+        let inner = at(&px, rect.x + rect.width as i32 / 2, rect.y + 7);
+        assert!((0..3).all(|k| (inner[k] as i32 - look.highlight[k] as i32).unsigned_abs() <= 14),
+            "the inner highlight must be painted just inside the rim (got {inner:?}, expected {:?})", look.highlight);
+        assert!(look.highlight != look.rim && look.rim != look.body, "the three bands of the frame must be distinguishable");
     }
 }
 

@@ -1,6 +1,6 @@
 //! BL9947: a finger on an X11 window (the Claude desktop app, Slack) did nothing: Xwayland takes wl_touch for every X11 app, so the windows
-//! counted as touch-aware and got no pointer click, and Electron drops the XInput 2 touches Xwayland makes of it. Run against the real
-//! Xwayland: an xterm with mouse reporting on writes down every button press, release and wheel step it gets.
+//! counted as touch-aware and got no pointer click. A tap is a click for every X11 app; a drag scrolls one that does not read touches (one
+//! that does gets the touch: BL10033). Run against the real Xwayland: an xterm with mouse reporting on writes down every button press, release and wheel step it gets.
 use super::{server::WaylandDisplay, WaylandSocket};
 use crate::{
     input::{CollectedEvent, InputSeat},
@@ -15,7 +15,7 @@ use std::{
 
 const NAME: &str = "wayland_socket::bl9947::a_finger_taps_and_scrolls_an_x11_window";
 
-struct Client(Child);
+pub(super) struct Client(pub(super) Child);
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -23,21 +23,21 @@ impl Drop for Client {
     }
 }
 
-struct Rig {
-    socket: WaylandSocket,
-    state: CompositorState,
-    seat: InputSeat,
-    began: Instant,
-    heard: PathBuf,
+pub(super) struct Rig {
+    pub(super) socket: WaylandSocket,
+    pub(super) state: CompositorState,
+    pub(super) seat: InputSeat,
+    pub(super) began: Instant,
+    pub(super) heard: PathBuf,
 }
 
 impl Rig {
-    fn display(&mut self) -> &mut WaylandDisplay {
+    pub(super) fn display(&mut self) -> &mut WaylandDisplay {
         self.socket.wayland_display.as_mut().unwrap()
     }
 
     /// One pass of the main loop, in its order.
-    fn turn(&mut self) {
+    pub(super) fn turn(&mut self) {
         self.socket.deliver_pointer_events(&mut self.state);
         self.socket.send_touch_events(&mut self.state);
         let display = self.socket.wayland_display.as_mut().unwrap();
@@ -52,7 +52,7 @@ impl Rig {
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    fn until(&mut self, what: &str, done: impl Fn(&mut Rig) -> bool) {
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&mut Rig) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(15);
         while !done(self) {
             assert!(Instant::now() < deadline, "timed out: {what}; the app heard {:?}", self.reports());
@@ -134,7 +134,7 @@ fn a_finger_taps_and_scrolls_an_x11_window() {
 
     // a finger dragged up scrolls, with no button held: the wheel goes down
     let mut drag = vec![CollectedEvent::TouchDown { slot: 0, x, y, time: 3000 }];
-    drag.extend((1..=12).map(|i| CollectedEvent::TouchMotion { slot: 0, x, y: y - 10.0 * i as f64, time: 3000 + 16 * i }));
+    drag.extend((1..=12).map(|i| CollectedEvent::TouchMotion { slot: 0, x, y: y - 16.0 * i as f64, time: 3000 + 16 * i }));
     drag.push(CollectedEvent::TouchUp { slot: 0, time: 3300 });
     rig.touch(drag);
     let scrolled = rig.reports()[2..].to_vec();

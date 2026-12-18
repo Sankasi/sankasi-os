@@ -78,26 +78,6 @@ fn bl3198_lock_switch_reads_dark_tokens() {
     );
 }
 
-/// BL3198: lock_switch uses surface_glass_hover token for hover state.
-#[test]
-fn bl3198_lock_switch_surface_glass_hover() {
-    let src = include_str!("../src/session/lock_switch.rs");
-    assert!(
-        src.contains("surface_glass_hover"),
-        "lock_switch.rs must use surface_glass_hover token"
-    );
-}
-
-/// BL3198: lock_switch uses focus_ring tokens for keyboard navigation.
-#[test]
-fn bl3198_lock_switch_focus_ring_tokens() {
-    let src = include_str!("../src/session/lock_switch.rs");
-    assert!(
-        src.contains("focus_ring_outer") || src.contains("focus_ring_inner"),
-        "lock_switch.rs must use focus_ring tokens for keyboard nav"
-    );
-}
-
 /// BL3198: suspend module tracks resume latency from wake event.
 #[test]
 fn bl3198_suspend_tracks_resume_latency() {

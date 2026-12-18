@@ -496,6 +496,7 @@ mod bl1551_integration_tests {
         panic!("the panel never settled: {last:?}");
     }
 
+    #[ignore = "BL10072: no glass anywhere in windows (design review 17 Dec): this pins the withdrawn frost"]
     #[test]
     fn bl1551_render_loop_blurs_a_static_glass_panel_once_over_120_idle_frames() {
         let mut st = state();

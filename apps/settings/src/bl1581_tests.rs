@@ -65,13 +65,13 @@ fn bl1581_row_with_summary_shows_summary_text() {
     // Its row starts at sidebar_top + 1 * 36. The summary is right-aligned
     // near the sidebar's right edge (x > 180). Verify non-background pixels
     // exist in the right third of that row, proving summary text was drawn.
-    let row_y = layout::sidebar_top() + 36; // second row (Network)
+    let row_y = layout::sidebar_top() + layout::SB_ROW_H; // second row (Network); BL10003: the shared row geometry
     let (w, _) = buf.size();
 
     // The label "Network" occupies roughly x=48..100. Summary "On" is drawn
     // right-aligned near x=200+. The right 60px should have ink from the
     // summary text.
-    let right_ink = ink_in_band(&buf, row_y, row_y + 36, w - 60, w, theme.bg);
+    let right_ink = ink_in_band(&buf, row_y, row_y + layout::SB_ROW_H, w - 60, w, theme.bg);
     assert!(
         right_ink > 5,
         "BL1581: Network row must show summary text in right third \
@@ -92,11 +92,11 @@ fn bl1581_row_without_summary_does_not_reserve_space() {
     // significantly more ink than the summary row in the same region,
     // proving no extra space is reserved for absent summaries.
     let display_y = layout::sidebar_top();
-    let network_y = layout::sidebar_top() + 36;
+    let network_y = layout::sidebar_top() + layout::SB_ROW_H;
 
     // Sample the right 40px (excluding hairline border at w-1).
-    let display_ink = ink_in_band(&buf, display_y, display_y + 36, w - 40, w - 1, theme.bg);
-    let network_ink = ink_in_band(&buf, network_y, network_y + 36, w - 40, w - 1, theme.bg);
+    let display_ink = ink_in_band(&buf, display_y, display_y + layout::SB_ROW_H, w - 40, w - 1, theme.bg);
+    let network_ink = ink_in_band(&buf, network_y, network_y + layout::SB_ROW_H, w - 40, w - 1, theme.bg);
 
     // The no-summary row should have LESS or equal ink than the summary
     // row (which has summary text ink on top of the same wash).
@@ -119,7 +119,7 @@ fn bl1581_sidebar_hit_test_never_produces_toggle_action() {
     // checking that pointer_down on any sidebar row only changes the
     // active panel index, never triggers a control action.
     for row in 0..count {
-        let y = top + (row as i32 * 36) + 18; // centre of each row
+        let y = top + (row as i32 * layout::SB_ROW_H) + layout::SB_ROW_H / 2; // centre of each row (BL10003: the shared geometry, was 36)
         let x = 120; // middle of sidebar width
         let hit = sidebar_row_at(x, y, count);
         assert!(
@@ -174,8 +174,8 @@ fn bl5302_loop73_sidebar_label_never_overlaps_summary() {
     let bg = theme.bg;
     let labels = SettingsState::new().panel_labels();
     let bt = labels.iter().position(|l| l.eq_ignore_ascii_case("Bluetooth")).expect("Bluetooth row exists");
-    let row_y = layout::sidebar_top() + (bt as i32 * 36);
-    if row_y + 36 > h as i32 { return; } // row scrolled out of the viewport: nothing to measure
+    let row_y = layout::sidebar_top() + (bt as i32 * layout::SB_ROW_H);
+    if row_y + layout::SB_ROW_H > h as i32 { return; } // row scrolled out of the viewport: nothing to measure
     let tx = 20 + 20 + 8; // icon_x 20 + icon slot 20 + 8 px gap (draw_sidebar_layer)
     let summary_w = font.measure("Off").max(font.measure("On")) as i32;
     let summary_left = 240 - 12 - summary_w;
@@ -299,7 +299,7 @@ fn bl5302_loop76_rendered_network_status_sits_clear_of_the_label() {
     );
     let labels = SettingsState::new().panel_labels();
     let i = labels.iter().position(|l| l.eq_ignore_ascii_case("Network")).expect("row exists");
-    let y = layout::sidebar_top() + (i as i32 * 36);
+    let y = layout::sidebar_top() + (i as i32 * layout::SB_ROW_H);
     let status_w = font.measure("Not connected").ceil() as i32;
     let status_x = sw - 12 - status_w;
     let status_wd = sidebar_label_fit(sw, crate::sidebar_text_x(0), status_w);

@@ -40,6 +40,8 @@ pub const PANE_LINKS: &[PaneLink] = &[
     PaneLink { pane_id: "notifications", topic: "notifications", fallback_category: "Settings" },
     // BL9891: the Spotlight page's "About Search & Privacy…" link.
     PaneLink { pane_id: "spotlight", topic: "search-privacy", fallback_category: "Settings" },
+    // BL9907: the Date & Time page's help button.
+    PaneLink { pane_id: "date-time", topic: "date-and-time", fallback_category: "Settings" },
 ];
 
 /// Resolve the help URL for a given pane identifier.

@@ -154,6 +154,8 @@ pub struct State {
     pub focused_app_exec: String,
     /// BL115: true when the focused app's .desktop has Actions= entries.
     pub focused_app_has_actions: bool,
+    /// BL9915: transient app-menu teaching hint.
+    pub menu_hint: Option<crate::menu_hint::Hint>,
     /// BL2965: the focused app's published menu model (re-read on focus change and when the file changes), the open group's submenu and its
     /// selected row, and the letters typed to select a row.
     pub app_menu_cache: std::cell::RefCell<crate::app_menu::Cache>,
@@ -1369,6 +1371,7 @@ hub_workspace_indices: vec![0],
             last_active_window_id: None,
             focused_app_exec: String::new(),
             focused_app_has_actions: false,
+            menu_hint: None,
             app_menu_cache: Default::default(),
             app_menu_reg: crate::appmenu_registrar::AppMenuShared::new(),
             app_menu_sub: None,
@@ -5383,6 +5386,10 @@ impl State {
                 self.close_folder_commit();
                 return;
             }
+            if crate::launcher_grid::in_rect(crate::launcher_grid::folder_back_rect(panel), x, y) {
+                self.close_folder_commit();
+                return;
+            }
             if let Some(i) = crate::launcher_grid::folder_member_at(x, y, panel, members.len()) {
                 if let Some(f) = self.launcher_folder.as_mut() {
                     f.press = Some(i);
@@ -6214,7 +6221,8 @@ impl State {
             if matches!(kind, crate::popup::PopupKind::AppMenu) {
                 // BL2965: with the app's model: a group opens its submenu, a submenu row sends its command, the block is as before
                 if let Some(model) = self.app_menu_model() {
-                    let l = crate::app_menu::layout(Some(&model), self.focused_app_has_actions);
+                    // BL10057: the scrolled layout, so a row the pointer sees is the row it hits
+                    let l = crate::app_menu::view(Some(&model), self.focused_app_has_actions, self.app_menu_sub, self.app_menu_sub_sel);
                     match crate::app_menu::hit(&l, self.app_menu_sub, x, y) {
                         Some(crate::app_menu::Hit::Group(g)) => self.app_menu_open_sub(g),
                         Some(crate::app_menu::Hit::Block(i)) => {

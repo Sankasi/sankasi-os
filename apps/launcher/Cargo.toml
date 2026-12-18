@@ -6,6 +6,8 @@ edition = "2021"
 
 [dependencies]
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+# BL5317: the launcher panel takes the solid popover material from the one central material API (owner rule 15 Dec / BL9956)
+sankasi-ui = { path = "../../crates/sankasi-ui" }
 sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
 sankasi-a11y = { path = "../../crates/sankasi-a11y" }
 serde_json = "1"

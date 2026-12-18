@@ -18,8 +18,14 @@ fn draw_greeter(ui: &GreeterUi, w: u32, h: u32, login: &LoginState) -> Renderer 
     buf
 }
 
-/// BL4516: the Guest avatar tile is a rounded rectangle (radius 8 px), not a circle,
-/// so it is visually distinct from user tiles while sharing the same size.
+/// BL4516 (re-derived under BL10012): the Guest avatar tile is visibly drawn —
+/// its body pixels differ from the backdrop above it. The original probe sampled
+/// the bounding-box corner to prove a rounded rect (radius 8) against a circle;
+/// BL5600 restored the Guest tile to the glass disc the user tiles use, so the
+/// corner is backdrop by design, and the old corner-vs-backdrop check only ever
+/// passed on the noise of the buggy-stride wallpaper blur (BL10012 fixed the
+/// stride, and a correctly blurred wallpaper is smooth where the tile sits).
+/// The shipped, checkable property is the tile's own body: the disc centre.
 #[test]
 fn bl4516_guest_avatar_is_flattened_not_circular() {
     let mut login = LoginState::new();
@@ -30,21 +36,19 @@ fn bl4516_guest_avatar_is_flattened_not_circular() {
     // The guest tile is the last entry in avatar_row when allow_guest is true.
     assert!(!ui.layout.avatar_row.is_empty(), "BL4516: avatar_row must have entries when allow_guest");
     let guest_idx = ui.layout.avatar_row.len() - 1;
-    let (_, gx, gy, _gw, _gh) = ui.layout.avatar_row[guest_idx];
+    let (_, gx, gy, gw, _gh) = ui.layout.avatar_row[guest_idx];
     let buf = draw_greeter(&ui, w, h, &login);
-    // Sample the corner pixel just inside the bounding box at top-left.
-    // A circle with radius r=gw/2 would have no fill at (gx+3, gy+3) because
-    // that point is outside the inscribed circle for a 64px tile (r=32).
-    // A rounded rect with radius 8 fills that corner.
+    // The backdrop above the tile vs the tile's own disc centre: the tile must
+    // paint something of its own there (glass tint + Guest glyph).
     let bg_idx = ((gy as u32).saturating_sub(4) * w + gx as u32) as usize;
-    let corner_idx = ((gy as u32 + 3) * w + gx as u32 + 3) as usize;
+    let centre_idx = ((gy as u32 + gw / 2) * w + gx as u32 + gw / 2) as usize;
     let px = buf.pixels();
     let bg = px.get(bg_idx).copied().unwrap_or(0);
-    let corner = px.get(corner_idx).copied().unwrap_or(0);
+    let centre = px.get(centre_idx).copied().unwrap_or(0);
     assert_ne!(
-        corner, bg,
-        "BL4516: Guest tile corner pixel {:?} must differ from background {:?} (flattened, not circular)",
-        corner, bg
+        centre, bg,
+        "BL4516: Guest tile centre pixel {:?} must differ from the backdrop {:?} above it (the tile is drawn)",
+        centre, bg
     );
 }
 
@@ -65,7 +69,7 @@ fn bl4516_account_tiles_have_visible_hover_state() {
     let mut ui_hv = GreeterUi::new(&login);
     ui_hv.layout(w, h, &login);
     let guest_idx = ui_hv.layout.avatar_row.len() - 1;
-    ui_hv.hovered_avatar = Some(guest_idx);
+    ui_hv.hovered_avatar = Some(ui_hv.layout.avatar_row[guest_idx].0);
     let buf_hv = draw_greeter(&ui_hv, w, h, &login);
     // The centre pixel of the hovered guest tile must differ from the non-hovered version.
     let (_, ax, ay, aw, ah) = ui_hv.layout.avatar_row[guest_idx];

@@ -37,6 +37,10 @@ sankasi-focus = { path = "../../crates/sankasi-focus" }
 sankasi-shortcuts = { path = "../../crates/sankasi-shortcuts" }
 sankasi-solar = { path = "../../crates/sankasi-solar" }
 sankasi-slideshow = { path = "../../crates/sankasi-slideshow" }
+# BL1370: render persisted Settings choices through the actual compositor. BL9844: the pane's preview and selection mark
+# ask the same crate's wallpaper resolution (shell::wallpaper_choice_for) the desktop itself uses, so it is a real
+# dependency of the binary now, not only of its tests.
+sankasi-compositor = { path = "../../compositor" }
 sankasi-updates = { path = "../../crates/sankasi-updates" }
 sankasi-system-errors = { path = "../../crates/sankasi-system-errors" }
 sankasi-preinstall-manifest = { path = "../../crates/sankasi-preinstall-manifest" }
@@ -78,8 +82,6 @@ sankasi-test-timing = { path = "../../crates/test-timing" }
 sankasi-permissions = { path = "../../crates/permissions" }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 hex = "0.4"
-# BL1370: render persisted Settings choices through the actual compositor.
-sankasi-compositor = { path = "../../compositor" }
 # the real portal backend, for the Add photo test through the real xdg-desktop-portal frontend
 sankasi-portal = { path = "../portal" }
 # BL2130: a real Wayland client (xdg window, wl_keyboard) and its own xkb state for the layout switching session test

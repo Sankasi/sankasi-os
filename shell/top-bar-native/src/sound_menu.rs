@@ -15,9 +15,18 @@ pub const HILITE_INSET: f32 = crate::wifi_menu::HILITE_INSET;
 pub const TOP: f32 = crate::wifi_menu::TOP;
 pub const BOTTOM: f32 = crate::wifi_menu::BOTTOM;
 pub const HEADER_H: f32 = crate::wifi_menu::HEADER_H;
-/// The slider's row; its track is a 22 px capsule centred in it.
+/// The slider's row; its track is the shared Control Centre capsule centred in it.
 pub const SLIDER_H: f32 = 32.0;
-pub const TRACK_H: f32 = 22.0;
+/// BL5609 (loop #90, defect/04-bar-volume "White slider treatment differs from Control Centre and Settings"): the track is the
+/// Control Centre's own 28 px capsule — the height `sankasi_toolkit::controls_skia::draw_slider_capsule` paints — not a second,
+/// bespoke 22 px capsule with a knob the Control Centre does not have.
+pub const TRACK_H: f32 = 28.0;
+/// BL5609: the speaker's own 24 px column at the track's left, as Control Centre's volume row has (its `ICON_COL_W`): the
+/// glyph stands beside the capsule in the row's ink instead of inside its round end, where a white glyph on a white fill
+/// (BL9917) or a dark one on an empty track had no surface to read against.
+pub const ICON_COL: f32 = 24.0;
+/// The gap between that column and the capsule.
+pub const ICON_GAP: f32 = 8.0;
 pub const SECTION_H: f32 = crate::wifi_menu::SECTION_H;
 pub const SEP_H: f32 = crate::wifi_menu::SEP_H;
 /// A device row (and the no-device row).
@@ -61,9 +70,27 @@ pub fn layout(devices: usize) -> Layout {
     Layout { header, slider, output_label, devices: rows, empty: devices == 0, seps, footer, height: y.ceil() as u32 }
 }
 
-/// The slider's track (the full width inside the padding), as the shared volume geometry the click and drag use.
+/// The content box the header, the slider and the rows share: the panel's padding plus the painter's 2 px inset.
+pub fn content_x() -> f32 {
+    PAD + 2.0
+}
+
+/// The speaker column's centre x, on the capsule's centre line.
+pub fn icon_cx() -> f32 {
+    content_x() + ICON_COL / 2.0
+}
+
+/// The slider's track, as the shared volume geometry the click and drag use: from after the speaker column to the content
+/// box's right edge (BL5609: the Control Centre row's column + gap + track, so a click maps to the same level the painter
+/// shows).
 pub fn track(lay: &Layout) -> crate::volume_slider::VolumeTrack {
-    crate::volume_slider::VolumeTrack { row_top: lay.slider.top, row_h: lay.slider.h, x: PAD, w: W as f32 - 2.0 * PAD }
+    let x = content_x() + ICON_COL + ICON_GAP;
+    crate::volume_slider::VolumeTrack {
+        row_top: lay.slider.top,
+        row_h: lay.slider.h,
+        x,
+        w: W as f32 - content_x() - x,
+    }
 }
 
 /// The track capsule (x, y, w, h).
@@ -121,6 +148,76 @@ pub fn device_label(sink: &crate::dbus::AudioSink, sinks: &[crate::dbus::AudioSi
     sink.name.clone()
 }
 
+/// BL5609 (loop #90, defect/04-bar-volume "Technical device names truncate before their distinguishing details"): a sink's
+/// name fitted to the row's width. The audio stack appends the profile in brackets — "Built-in Audio Digital Stereo
+/// (IEC958)", "TU106 High Definition Audio Controller Digital Stereo (HDMI)" — and a tail ellipsis cut exactly there, which
+/// is the part that tells two devices apart. So the bracketed detail is kept whole and the head in front of it is elided in
+/// its middle; a name with no bracket is elided in the middle the same way.
+pub fn fit_name(label: &str, width: f32, measure: &mut dyn FnMut(&str) -> f32) -> String {
+    if measure(label) <= width {
+        return label.to_string();
+    }
+    if let Some(i) = label.rfind('(') {
+        let head = label[..i].trim_end();
+        let tail = label[i..].trim();
+        if !head.is_empty() && !tail.is_empty() && measure(tail) <= width {
+            let head_w = width - measure(tail) - measure(" ");
+            let head = elide_middle(head, head_w.max(0.0), measure);
+            return format!("{head} {tail}");
+        }
+    }
+    elide_middle(label, width.max(0.0), measure)
+}
+
+/// `s` shortened to `width` by dropping its middle and leaving one ellipsis, on word boundaries: the split nearest the
+/// middle whose two halves both fit wins, so a name reads "Radeon High… Digital Stereo", never half a word. With no split
+/// that fits, the longest whole-word head that fits stands with the ellipsis.
+fn elide_middle(s: &str, width: f32, measure: &mut dyn FnMut(&str) -> f32) -> String {
+    let ell = "\u{2026}";
+    let (ew, gap) = (measure(ell), measure(" "));
+    let words: Vec<&str> = s.split(' ').filter(|w| !w.is_empty()).collect();
+    // the most whole words that fit either side of the ellipsis, and of those the most balanced split
+    let mut best: Option<(usize, usize, String)> = None;
+    for i in 1..words.len() {
+        let head = words[..i].join(" ");
+        let hw = measure(&head);
+        if hw + ew > width {
+            break;
+        }
+        for j in (1..=words.len() - i).rev() {
+            let tail = words[words.len() - j..].join(" ");
+            let w = hw + ew + gap + measure(&tail);
+            if w > width {
+                continue;
+            }
+            let better = match best.as_ref() {
+                None => true,
+                Some((bk, bj, _)) => (i + j, i.abs_diff(j)) > (*bk + *bj, bk.abs_diff(*bj)),
+            };
+            if better {
+                best = Some((i, j, format!("{head}{ell} {tail}")));
+            }
+            break;
+        }
+    }
+    if let Some((_, _, c)) = best {
+        return c;
+    }
+    // nothing splits: the longest whole-word head that fits, with the ellipsis after it
+    let mut head = String::new();
+    for (n, w) in words.iter().enumerate() {
+        let cand = if head.is_empty() { (*w).to_string() } else { format!("{head} {w}") };
+        if measure(&cand) + ew > width {
+            if n == 0 {
+                return ell.to_string();
+            }
+            break;
+        }
+        head = cand;
+    }
+    format!("{head}{ell}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,8 +230,11 @@ mod tests {
         assert_eq!(W, 300);
         assert_eq!(PAD, 12.0);
         assert_eq!(lay.header.h, 28.0);
+        // BL5609: the speaker's column, then the gap, then the capsule to the content box's right edge
         let t = track(&lay);
-        assert_eq!((t.x, t.x + t.w), (PAD, W as f32 - PAD), "the slider is full width inside the padding");
+        assert_eq!(t.x, content_x() + ICON_COL + ICON_GAP, "the capsule starts after the speaker column");
+        assert_eq!(t.x + t.w, W as f32 - content_x(), "the capsule ends at the content box");
+        assert_eq!(TRACK_H, 28.0, "the Control Centre capsule's own height");
         assert_eq!(lay.devices.len(), 3);
         assert!(lay.devices.iter().all(|r| (24.0..=28.0).contains(&r.h)));
         assert_eq!(lay.seps.len(), 2);
@@ -217,11 +317,18 @@ mod tests {
         assert!(ink(&pm, check_x, lay.devices[0]) > 8, "the selected device is checked");
         assert_eq!(ink(&pm, check_x, lay.devices[1]), 0, "the other is not");
         assert!(ink(&pm, PAD + 2.0, lay.devices[1]) > 8, "each row has its 16 px icon");
-        // the speaker glyph inside the slider's filled part: dark ink on the white fill
+        // BL5609: the speaker stands in its own column left of the capsule, in the row's ink; the capsule is the shared
+        // Control Centre one, 28 px tall
         let (tx, ty, _, th) = track_rect(&lay);
-        let dark = (0..14).flat_map(|dx| (4..18).map(move |dy| (dx, dy)))
-            .filter(|(dx, dy)| px(&pm, tx + 4.0 + *dx as f32, ty + *dy as f32).iter().all(|c| *c < 120)).count();
-        assert!(dark > 6 && th == TRACK_H, "a speaker inside the slider ({dark})");
+        assert_eq!(th, TRACK_H, "the shared Control Centre capsule height");
+        let cx = icon_cx();
+        let glyph_ink = (0..16).flat_map(|dx| (-8..8).map(move |dy| (dx, dy)))
+            .filter(|(dx, dy)| {
+                let c = px(&pm, cx - 8.0 + *dx as f32, ty + th / 2.0 + *dy as f32);
+                c.iter().all(|v| *v > 120)
+            })
+            .count();
+        assert!(glyph_ink > 6 && cx + 8.0 < tx, "a speaker beside the slider ({glyph_ink})");
         // a contained hover highlight on a device row
         let (hovered, _) = render(&sinks, Some((150.0, lay.devices[1].top + 12.0)));
         assert_ne!(px(&hovered, 200.0, lay.devices[1].top + 3.0), px(&pm, 200.0, lay.devices[1].top + 3.0), "highlighted");

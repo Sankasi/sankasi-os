@@ -3,6 +3,7 @@
 //! the Unlock button, and what is announced: the line under the field (an assertive alert, e.g. "Incorrect password") and Caps Lock
 //! (a polite status). The tree is part of the inspection report (`session_lock.a11y`) and is built from the same state the frame is.
 use crate::state::CompositorState;
+use sankasi_toolkit::login_mac::BottomAction;
 use serde_json::{json, Value};
 
 /// What the card says it is for: the locked user's name, or "Locked" when none is known (as the frame draws it).
@@ -16,7 +17,7 @@ pub fn tree(state: &CompositorState) -> Value {
     let typed = state.lock_prompt.dots();
     let mut card = vec![
         json!({
-            "role": "textbox", "name": "Password", "protected": true, "focused": !state.lock_prompt.switch_focus,
+            "role": "textbox", "name": "Password", "protected": true, "focused": !state.lock_prompt.switch_focus && state.lock_prompt.power_focus.is_none(),
             "description": if typed == 1 { "1 character typed".to_string() } else { format!("{typed} characters typed") },
         }),
         json!({"role": "button", "name": "Unlock", "enabled": typed > 0}),
@@ -29,6 +30,13 @@ pub fn tree(state: &CompositorState) -> Value {
             b["description"] = json!(format!("{n} users available"));
         }
         card.push(b);
+    }
+    // BL10025: the rest of the bottom row
+    for a in [BottomAction::Sleep, BottomAction::Restart, BottomAction::ShutDown] {
+        card.push(json!({"role": "button", "name": a.label(), "enabled": true, "focused": state.lock_prompt.power_focus == Some(a)}));
+    }
+    if let Some(q) = state.lock_prompt.power_question() {
+        card.push(json!({"role": "alert", "live": "assertive", "name": q}));
     }
     if !state.lock_prompt.message.is_empty() {
         card.push(json!({"role": "alert", "live": "assertive", "name": state.lock_prompt.message}));

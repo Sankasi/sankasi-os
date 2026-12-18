@@ -579,7 +579,7 @@ pub struct DesktopConfig {
     pub keyboard_layout: String,
     /// BL380: ordered list of enabled keyboard layouts for cycling (e.g. ["us", "de", "fr"]).
     /// When empty, falls back to `[keyboard_layout]`. Settings > Keyboard manages this list;
-    /// Super+Space cycles through it via KeymapState::cycle_layout().
+    /// Ctrl+Space cycles through it via KeymapState::cycle_layout(); Super+Space opens Spotlight.
     #[serde(default)]
     pub keyboard_layouts: Vec<String>,
     /// CA3: theme mode — "dark" (default), "light", or "auto" (follow system).

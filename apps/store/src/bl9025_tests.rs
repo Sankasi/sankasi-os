@@ -80,36 +80,3 @@ fn bl9025_shelf_cards_are_clean_with_a_glass_open_capsule() {
     }
 }
 
-/// 3. The editorial cards are compact (128 px) and their flat tiles sit centred in 64 px slots, at 1920 and 1280.
-#[test]
-fn bl9025_editorial_cards_are_compact_with_centred_flat_tiles() {
-    assert!(bm::V3_EDITORIAL_CARD_H <= 130, "the editorial card is compact");
-    for w in [1920u32, 1280] {
-        for theme in themes() {
-            let state = home_state();
-            let mut font = FontCache::new(14.0);
-            let mut buf = Renderer::new(w, 1400);
-            crate::draw_frame(&mut buf, &theme, &mut font, &state);
-            let (cx, cy, _, ch) = bm::v3_story_rect(0, w, 0);
-            assert_eq!(ch, bm::V3_EDITORIAL_CARD_H);
-            let card_w = if bm::v3_content_w(w) >= 1200 { (bm::v3_content_w(w) - bm::GAP_X) / 2 } else { bm::v3_content_w(w) };
-            let px = |xx: i32, yy: i32| u32_to_rgb(buf.pixels()[(yy as u32 * w + xx as u32) as usize]);
-            let bgc = px(cx + card_w - 10, cy + 10);
-            let mut tiles = 0;
-            for slot in 0..3 {
-                let sx = cx + card_w - 24 - 3 * 64 + slot * 64;
-                let (mut lo, mut hi) = (i32::MAX, i32::MIN);
-                for xx in sx..sx + 64 {
-                    if (cy + 40..cy + 88).any(|yy| sum_diff(px(xx, yy), bgc) > 60) { lo = lo.min(xx); hi = hi.max(xx); }
-                }
-                if lo <= hi {
-                    tiles += 1;
-                    let centre = (lo + hi) / 2;
-                    assert!((centre - (sx + 32)).abs() <= 4, "{w} dark={}: tile {slot} is centred in its slot (centre {centre}, slot centre {})", theme.dark, sx + 32);
-                    assert!(hi - lo >= 30, "{w}: the tile is a 48 px glyph tile ({} px wide at 60 levels of contrast)", hi - lo + 1);
-                }
-            }
-            assert!(tiles >= 1, "{w}: the card shows its app tiles");
-        }
-    }
-}

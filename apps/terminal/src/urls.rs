@@ -113,6 +113,8 @@ pub fn clear(tabs: &mut TabManager) {
 pub enum Link {
     Url(String),
     File { path: String, line: u32 },
+    /// BL10040: a file or folder named without a line: it opens in its default app (a folder in Files), as Cmd+double-click on a Mac.
+    Path(String),
 }
 
 impl Link {
@@ -121,6 +123,7 @@ impl Link {
         match self {
             Link::Url(u) => u.clone(),
             Link::File { path, line } => format!("{path}:{line}"),
+            Link::Path(path) => path.clone(),
         }
     }
 }
@@ -133,10 +136,14 @@ pub fn scheme_allowed(url: &str) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "ftp" | "ftps" | "mailto" | "file" | "sankasi-settings" | "settings"))
 }
 
-/// A path token with a line number that names an existing file (relative paths from the shell's directory), as a link.
+/// A path token that names an existing file with a line number, or (BL10040) any existing file or folder (relative paths from the
+/// shell's directory), as a link.
 fn file_link_at(s: &TerminalState, row: usize, col: usize) -> Option<(usize, usize, Link)> {
     let (start, end, token) = s.path_token_at(row, col)?;
-    let (path, line) = crate::term::split_line_suffix(&token)?;
+    let (path, line) = match crate::term::split_line_suffix(&token) {
+        Some((p, l)) => (p, Some(l)),
+        None => (token.as_str(), None),
+    };
     let resolved = if let Some(rest) = path.strip_prefix("~/") {
         std::path::PathBuf::from(std::env::var_os("HOME")?).join(rest)
     } else if path.starts_with('/') {
@@ -146,7 +153,35 @@ fn file_link_at(s: &TerminalState, row: usize, col: usize) -> Option<(usize, usi
     } else {
         std::path::Path::new(&s.current_cwd).join(path)
     };
-    resolved.is_file().then(|| (start, end, Link::File { path: resolved.to_string_lossy().into_owned(), line }))
+    let path = resolved.to_string_lossy().into_owned();
+    match line {
+        Some(line) if resolved.is_file() => Some((start, end, Link::File { path, line })),
+        // a missing file with a number after it may still be a file named so ("notes:3" is rare; the colon case is covered above)
+        Some(_) => None,
+        None => resolved.exists().then_some((start, end, Link::Path(path))),
+    }
+}
+
+/// BL10040: the link under the point (x, y) of the window, in whichever pane it is.
+pub fn link_at_point(tabs: &TabManager, size: (u32, u32), x: f64, y: f64) -> Option<Link> {
+    let (pane, row, col) = cell_in_panes(tabs, size, x, y)?;
+    link_in(state(tabs, pane)?, row, col)
+}
+
+/// BL10040: Look Up: Spotlight opens with `text` in its search field (the seed file and marker the compositor's Super+Space
+/// and type-to-search use, in `runtime`/sankasi). True when they were written.
+pub fn look_up_in(runtime: &std::path::Path, text: &str) -> bool {
+    let dir = runtime.join("sankasi");
+    std::fs::create_dir_all(&dir).is_ok()
+        && std::fs::write(dir.join("launcher-search"), text).is_ok()
+        && std::fs::write(dir.join("spotlight-open"), b"1").is_ok()
+}
+
+pub fn look_up(text: &str) {
+    let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
+    if look_up_in(std::path::Path::new(&rt), text) {
+        let _ = std::process::Command::new("sankasi-launcher").spawn();
+    }
 }
 
 /// The link under a cell: a URL (OSC 8 hyperlinks too) whose scheme may be opened, else a file path with a line number.
@@ -164,6 +199,11 @@ pub fn open_command_for(link: &Link, url_opener: &std::ffi::OsStr, editor: &std:
         Link::File { path, line } => {
             let mut c = std::process::Command::new(editor);
             c.arg(path).arg("--line").arg(line.to_string());
+            c
+        }
+        Link::Path(path) => {
+            let mut c = std::process::Command::new(url_opener);
+            c.arg(path);
             c
         }
     }

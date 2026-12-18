@@ -232,12 +232,13 @@ fn keycap(pixels: &mut [u8], w: u32, h: u32, s: u32, x: u32, y: u32, cap: &crate
 fn card(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect, sc: &Shortcut, state: &CompositorState, a: f32, ink: [u8; 3]) {
     // the cluster: caps left to right with 4 px between, centred in the card, in the upper region; the label 6 px under it
     // BL5110: each cap uses its own uniform width; cluster centres the variable-width run inside the card.
-    let total: u32 = sc.caps.iter().map(|c| keycap_width(c)).sum::<u32>() * s + (sc.caps.len().saturating_sub(1) as u32) * 4 * s;
+    // BL9988: keep adjacent shortcut keycaps visually separate at 1x.
+    let total: u32 = sc.caps.iter().map(|c| keycap_width(c)).sum::<u32>() * s + (sc.caps.len().saturating_sub(1) as u32) * 8 * s;
     let mut x = r.0 + (r.2.saturating_sub(total)) / 2;
     let y = r.1 + 14 * s;
     for c in &sc.caps {
         keycap(pixels, w, h, s, x, y, c, state, a, ink);
-        x += (keycap_width(c) + 4) * s;
+        x += (keycap_width(c) + 8) * s;
     }
     let px = 11.0 * s as f32;
     let label = truncate(&sc.label, 104.0 * s as f32, px);

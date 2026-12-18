@@ -178,21 +178,11 @@ fn bl9368_status_glyph_spacing_is_8px() {
 
 #[test]
 fn bl9368_paint_icon_button_fill_skips_rim_when_inactive() {
-    // Verify the shipped code path conditionally calls bar_capsule_edge only for active state
+    // BL10072: the capsule rim is gone in every state (the bar items are flat solid tones), so there is no rim to skip
     let src = include_str!("draw.rs");
     let fn_start = src.find("fn paint_icon_button_fill(").expect("paint_icon_button_fill exists");
-    let fn_body = &src[fn_start..];
-    // Find the bar_capsule_edge call — it must be inside an `if active` block
-    let capsule_call = fn_body.find("bar_capsule_edge(").expect("bar_capsule_edge call exists in paint_icon_button_fill");
-    let before_call = &fn_body[..capsule_call];
-    // The most recent conditional before the call should be `if active`
-    let last_if = before_call.rfind("if active").expect("BL9368: bar_capsule_edge must be gated by `if active`");
-    // Ensure there's no closing brace between the `if active` and the call
-    let between = &before_call[last_if..];
-    assert!(
-        !between.contains('}'),
-        "BL9368: bar_capsule_edge must be inside the `if active` block, not after it"
-    );
+    let fn_body = &src[fn_start..fn_start + src[fn_start..].find("\n}\n").unwrap()];
+    assert!(!fn_body.contains("bar_capsule_edge("), "BL10072: no capsule rim on a bar button");
 }
 
 #[test]

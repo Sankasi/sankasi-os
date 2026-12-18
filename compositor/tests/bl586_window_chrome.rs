@@ -98,10 +98,12 @@ fn bl586_titlebar_surface_divider_and_control_pixels() {
                         sentinel,
                         "{label}: chrome must not paint client content"
                     );
+                    // BL5292 loop #99: the macOS metrics — centres at the 20 px hit
+                    // insets' middles (30, 50, 70), identity colours #FF5F57/#FEBC2E/#28C840.
                     for (index, x, color) in [
-                        (2, 14, [232, 100, 90]),
-                        (0, 42, [232, 180, 74]),
-                        (1, 70, [90, 186, 168]),
+                        (2, 30, [255, 95, 87]),
+                        (0, 50, [254, 188, 46]),
+                        (1, 70, [40, 200, 64]),
                     ] {
                         let actual = pixel(&frame, width, x * scale, 14 * scale);
                         if focused {

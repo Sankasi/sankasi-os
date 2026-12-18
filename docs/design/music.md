@@ -31,7 +31,7 @@ below are quoted from the token definitions for reference only.
 | Title bar height | 28 px | `look-and-feel.md` §3 |
 | Title bar background | `title_bar` token, glass: blur 32 px, sat 0.65, tint α 0.72 dark | `depth-text-glass-rev1.md` §2.1 |
 | Title bar noise | Luminance-only α 0.010 | `depth-text-glass-rev1.md` §1.1 |
-| Traffic lights | 12 px diameter, 16 px gap (28 px c-to-c), 8 px left padding | `look-and-feel.md` §3.1 |
+| Traffic lights | 12 px diameter, 8 px gap (20 px c-to-c), 20 px hit inset | `look-and-feel.md` §3.1 |
 | Traffic-light colours | Close `#E8645A`, Minimize `#E8B44A`, Maximize `#5ABAA8` | `look-and-feel.md` §3.1 |
 | Title area | No app name (WN1); drag region | `look-and-feel.md` §3.2, §12 |
 

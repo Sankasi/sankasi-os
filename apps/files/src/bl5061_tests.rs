@@ -85,8 +85,10 @@ fn bl5061_toolbar_and_sidebar_depth_at_wide_and_snapped_widths() {
         let buf = frame(w, &crate::model::FileModel::new());
         let (pw, _) = buf.size_px();
         let at = |x: u32, y: u32| u32_to_rgb(buf.pixels()[(y * pw + x) as usize]);
-        let surface = theme.token("surface").unwrap_or(theme.bg);
-        let band = crate::layout::band_bg(&theme);
+        // BL10000 (files/body-not-solid-light-unreadable, P0): the toolbar band is the owner's solid body — one
+        // surface with the list body and the footer band in every path — so the body token, not layout::band_bg's
+        // theme surface, is the colour the band carries.
+        let band = crate::view::body_fill(&theme);
         let top = crate::layout::sidebar_top() as u32;
         // the toolbar band is painted its band colour: most of the band rect
         // (controls carve out a minority) matches band_bg
@@ -103,8 +105,7 @@ fn bl5061_toolbar_and_sidebar_depth_at_wide_and_snapped_widths() {
                     .count()
             })
             .sum::<usize>();
-        assert!(matched * 2 > total, "{label}: the toolbar band carries the band colour ({matched}/{total} px)");
-        assert_eq!(band, surface, "{label}: the opaque non-unified band is the surface fill (the depth comes from the divider)");
+        assert!(matched * 2 > total, "{label}: the toolbar band carries the body colour ({matched}/{total} px)");
         // the sidebar divider separates sidebar from canvas at the sidebar edge
         let sw = crate::layout::sidebar_w();
         let divider_y = top + 100;

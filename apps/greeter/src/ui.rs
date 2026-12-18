@@ -10,9 +10,6 @@
 #[path = "bl1154_tests.rs"]
 mod bl1154_tests;
 #[cfg(test)]
-#[path = "bl4704_tests.rs"]
-mod bl4704_tests;
-#[cfg(test)]
 #[path = "bl4367_tests.rs"]
 mod bl4367_tests;
 #[cfg(test)]
@@ -87,6 +84,8 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::{Rgb, Theme};
 
+use sankasi_toolkit::login_mac;
+
 use crate::login::LoginState;
 use crate::power::PowerAction;
 
@@ -129,17 +128,12 @@ struct Layout {
     avatar_r: u32,
     /// Password field rect (x, y, w, h).
     password_field: (i32, i32, u32, u32),
-    /// Show/hide password toggle button rect.
-    show_hide_btn: (i32, i32, u32, u32),
-    /// Sign-in button rect.
+    /// The submit arrow inside the field's right end (drawn once something is typed).
     sign_in_button: (i32, i32, u32, u32),
-    /// BL542: Guest session button rect (below sign-in button).
+    /// BL542: the Guest session: its avatar beside the user's (empty when guests are not allowed).
     guest_button: (i32, i32, u32, u32),
     /// BL1890: the session selector line under the buttons; a click or F3 chooses the next session.
     session_selector: (i32, i32, u32, u32),
-    /// User selector prev/next arrows (left, right) — only when >1 user.
-    user_prev: Option<(i32, i32, u32, u32)>,
-    user_next: Option<(i32, i32, u32, u32)>,
     /// BL2520: horizontal avatar row rects for each visible user (index → rect).
     avatar_row: Vec<(usize, i32, i32, u32, u32)>,
     /// BL2520: scroll-left arrow rect when overflow exists on the left.
@@ -152,8 +146,7 @@ struct Layout {
     power_shutdown: (i32, i32, u32, u32),
     /// BL2522: keyboard layout indicator rect (8 px left of power button cluster).
     kbd_layout_indicator: Option<(i32, i32, u32, u32)>,
-    /// BL5307: secondary action buttons below session selector (Log Out, Switch User).
-    log_out_button: Option<(i32, i32, u32, u32)>,
+    /// BL10025: Switch User, the last control of the bottom row; only when there is somebody to switch to.
     switch_user_button: Option<(i32, i32, u32, u32)>,
 }
 
@@ -274,16 +267,14 @@ pub struct GreeterUi {
     accessibility_hovered: bool,
     surface_size: (u32, u32),
     large_fonts: std::cell::RefCell<Option<LargeFonts>>,
+    /// BL10025: the account pictures, by path and size.
+    #[allow(clippy::type_complexity)]
+    faces: std::cell::RefCell<std::collections::HashMap<(String, u32), Option<std::rc::Rc<Vec<u8>>>>>,
     sign_in_hovered: bool,
     /// Whether the password is shown in plaintext (show/hide toggle).
     pub password_visible: bool,
-    show_hide_hovered: bool,
     /// Accessibility settings (high-contrast, large-text, on-screen keyboard).
     pub accessibility: AccessibilitySettings,
-    /// BL5252: index into LANG_OPTIONS for the currently selected language (Cell for interior mutability in &self draw).
-    selected_lang_index: std::cell::Cell<usize>,
-    /// BL5252: index into TZ_OPTIONS for the currently selected timezone (Cell for interior mutability in &self draw).
-    selected_tz_index: std::cell::Cell<usize>,
     /// Currently focused accessibility toggle index (0=high-contrast, 1=large-text, 2=OSK).
     a11y_focus: usize,
     /// Whether the accessibility panel is open (activated from the bottom bar).
@@ -352,9 +343,24 @@ struct WallpaperCache {
 /// contents with balanced padding; the row of the other users stays 64 px.
 /// BL5142: larger avatar radius for a premium look (was 40).
 // BL5307 (loop #18): reduced from 48 to 36 so avatar no longer dominates composition
-pub const AVATAR_R: u32 = 36;
+pub const AVATAR_R: u32 = 48;
+/// BL10025: the tiles of the other users beside the chosen avatar, and the gap between them (logical px).
+const TILE: u32 = 64;
+const TILE_GAP: i32 = 24;
 /// BL4358 (the test laptop): the picture of an account: the AccountsService icon (/var/lib/AccountsService/icons/<name>) has no file extension, and `image::open`
 /// decides the format by the extension, so every installer-written picture failed to load and the letter showed. The format is read from the bytes.
+/// The Suggestion (one of the installer's 12 pictures) an account without a picture shows, `n` px a side, straight RGBA; kept.
+pub fn suggestion_face(username: &str, n: u32) -> Option<std::rc::Rc<Vec<u8>>> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<(usize, u32), Option<std::rc::Rc<Vec<u8>>>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    if n == 0 {
+        return None;
+    }
+    let i = sankasi_avatars::gallery::suggestion_for(username);
+    CACHE.with(|c| c.borrow_mut().entry((i, n)).or_insert_with(|| sankasi_avatars::gallery::picture_rgba(i, n).map(std::rc::Rc::new)).clone())
+}
+
 pub fn load_avatar_image(path: &str) -> Option<image::DynamicImage> {
     image::io::Reader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()
 }
@@ -395,11 +401,6 @@ pub const SHAKE_CYCLES: u32 = 3;
 /// BL3169: greeter exit fade duration — `instant` token (80 ms) opacity-only per look-and-feel.md §9 dialog exit.
 #[cfg(test)]
 pub const GREETER_EXIT_MS: u64 = 80;
-
-/// BL5252: available language options for the greeter setup selector.
-const LANG_OPTIONS: &[&str] = &["English", "Español", "Français", "Deutsch", "日本語"];
-/// BL5252: available timezone options for the greeter setup selector.
-const TZ_OPTIONS: &[&str] = &["UTC+00:00", "UTC-05:00", "UTC+01:00", "UTC+05:30", "UTC+09:00"];
 
 /// BL3169: horizontal offset for the password field shake animation at `elapsed_ms`.
 /// Returns 0 when the animation is complete or under Reduce Motion. Uses `geometry.emphasis`
@@ -517,8 +518,15 @@ pub fn box_blur_rgba8(pixels: &mut [u32], w: u32, h: u32, radius: u32) {
     // Three passes of separable box blur (horizontal then vertical each pass).
     for _ in 0..3 {
         for horizontal in [true, false] {
-            let src: Vec<f32> = ch[0].clone(); // snapshot first channel as template length
             let (line_len, num_lines) = if horizontal { (w as usize, h as usize) } else { (h as usize, w as usize) };
+            // BL10012 (greeter/wallpaper-smeared-black-third): the row stride of
+            // the row-major buffer is ALWAYS the width. The vertical pass used to
+            // take the height (line_len of that pass) as its stride, so column
+            // `line` read `j * h + line` — rows scattered across the whole buffer
+            // and only w/h of the rows ever filled: at 2560x1600 the login
+            // wallpaper smeared sideways into a repeating pattern with the bottom
+            // 37 % of the screen left black.
+            let stride = w as usize;
             for c in 0..3 {
                 let s = &ch[c];
                 let mut d = vec![0.0f32; len];
@@ -528,16 +536,15 @@ pub fn box_blur_rgba8(pixels: &mut [u32], w: u32, h: u32, radius: u32) {
                         let hi = (i + r).min(line_len as i32 - 1) as usize;
                         let mut acc = 0.0f32;
                         for j in lo..=hi {
-                            let idx = if horizontal { line * line_len + j } else { j * line_len + line };
+                            let idx = if horizontal { line * stride + j } else { j * stride + line };
                             acc += s[idx];
                         }
-                        let idx = if horizontal { line * line_len + i as usize } else { i as usize * line_len + line };
+                        let idx = if horizontal { line * stride + i as usize } else { i as usize * stride + line };
                         d[idx] = acc / (hi - lo + 1) as f32;
                     }
                 }
                 ch[c] = d;
             }
-            let _ = src; // suppress unused warning
         }
     }
     // Write blurred channels back into the pixel buffer.
@@ -580,10 +587,10 @@ impl GreeterUi {
         let path = crate::wallpaper::wallpaper_for_user(user)
             .or_else(|| crate::wallpaper::session_default(std::path::Path::new(crate::wallpaper::SESSION_DEFAULT)));
         let mut pixels = path.and_then(|p| crate::wallpaper::load_scaled(&p, w, h));
-        // BL5142: apply box blur to the loaded wallpaper for the premium frosted
-        // backdrop. Radius 12 gives a soft frost without destroying colour detail.
+        // BL10055: macOS-style greeter treatment: one cached 48 px blur. The
+        // separate 32% black dim is applied by login_mac::dim_argb below.
         if let Some(ref mut px) = pixels {
-            box_blur_rgba8(px, w, h, 12);
+            box_blur_rgba8(px, w, h, 48);
         }
         // Update cache with the blurred pixels.
         *self._wallpaper.borrow_mut() = Some(WallpaperCache {
@@ -598,6 +605,14 @@ impl GreeterUi {
         } else {
             false
         }
+    }
+
+    /// The picture at `path`, `n` px square (straight RGBA), read once; None when there is none that can be read.
+    fn face(&self, path: &str, n: u32) -> Option<std::rc::Rc<Vec<u8>>> {
+        self.faces.borrow_mut().entry((path.to_string(), n)).or_insert_with(|| {
+            let img = load_avatar_image(path)?;
+            Some(std::rc::Rc::new(img.resize_to_fill(n, n, image::imageops::FilterType::Triangle).to_rgba8().into_raw()))
+        }).clone()
     }
 
     /// BL874: re-read the clock and the network/battery state; true when anything changed (so the caller redraws).
@@ -658,12 +673,9 @@ impl GreeterUi {
                 avatar_cy: 0,
                 avatar_r: 48,
                 password_field: (0, 0, 320, 44),
-                show_hide_btn: (0, 0, 32, 32),
                 sign_in_button: (0, 0, 320, 40),
                 guest_button: (0, 0, 240, 32),
                 session_selector: (0, 0, 240, 20),
-                user_prev: None,
-                user_next: None,
                 avatar_row: Vec::new(),
                 avatar_scroll_left: None,
                 avatar_scroll_right: None,
@@ -671,7 +683,6 @@ impl GreeterUi {
                 power_restart: (0, 0, 100, 32),
                 power_shutdown: (0, 0, 100, 32),
                 kbd_layout_indicator: None,
-                log_out_button: None,
                 switch_user_button: None,
             },
             shake_dx: 0,
@@ -689,12 +700,10 @@ impl GreeterUi {
             accessibility_hovered: false,
             surface_size: (3840, 2160),
             large_fonts: std::cell::RefCell::new(None),
+            faces: Default::default(),
             sign_in_hovered: false,
             password_visible: false,
-            show_hide_hovered: false,
             accessibility: AccessibilitySettings::default(),
-            selected_lang_index: std::cell::Cell::new(0),
-            selected_tz_index: std::cell::Cell::new(0),
             a11y_focus: 0,
             a11y_panel_open: false,
             // BL3333: announce greeter purpose on load for screen readers.
@@ -775,171 +784,90 @@ impl GreeterUi {
         self.surface_size = (width, height);
         let large = self.accessibility.large_text;
         let cx = (width / 2) as i32;
-        let cy = (height / 2) as i32;
-
-        // Card dimensions matching refreshed mockup: 600×340 centred.
-        // BL5017: the card never exceeds the window — on a narrow surface (half-screen
-        // or small display) the fixed 600 px card overflowed both edges and the 320 px
-        // login column with it; it now clamps to the window minus a 24 px gutter each
-        // side, and the 320 px column follows the card.
-        let card_w: u32 = 600u32.min(width.saturating_sub(48)).max(320);
-        // BL5142: the card fits its contents with the larger avatar (96 px diameter) and
-        // increased spacing to prevent overlap: 32 px top pad, 96 px avatar, 24 px gap,
-        // 30 px username, 48 px field, 16 px, 48 px button, 12 px, 32 px guest, 24 px bottom pad.
-        // Small: 32+48+24+30+48+16+48+12+32+24 = 314 content + 48 extra breathing room = 362.
-        // Large: 32+48+24+46+58+16+56+12+44+24 = 360 content + 78 extra breathing room = 438.
-        let card_h: u32 = if large { 438 } else { 362 };
-        let card_x = cx - (card_w / 2) as i32;
-        let card_y = cy - (card_h / 2) as i32 + 20; // shifted down slightly for wordmark above
-        self.layout.card = (card_x, card_y, card_w, card_h);
-
-        // BL5142: larger avatar circle at top of card (r=48, was 40) for premium look.
-        self.layout.avatar_r = AVATAR_R;
+        // BL10025: every place comes from the layout shared with the lock screen (sankasi_toolkit::login_mac)
+        let choice = login.users.len() + login.allow_guest as usize > 1;
+        let g = login_mac::geometry(width as f32, height as f32, 1.0, if large { 1.5 } else { 1.0 }, if choice { 4 } else { 3 });
+        let r = |r: (f32, f32, f32, f32)| (r.0.round() as i32, r.1.round() as i32, r.2.round() as u32, r.3.round() as u32);
+        self.layout.avatar_r = (g.avatar.2 / 2.0).round() as u32;
         self.layout.avatar_cx = cx;
-        self.layout.avatar_cy = card_y + 32 + AVATAR_R as i32; // BL5142: 32 px top pad (was 24)
+        self.layout.avatar_cy = (g.avatar.1 + g.avatar.3 / 2.0).round() as i32;
+        self.layout.password_field = r(g.field);
+        self.layout.sign_in_button = r(g.arrow);
+        // the group's bounds, from the avatar to the status line; nothing is drawn there
+        let card_w = (g.name.2.round() as u32).min(width);
+        let card_y = g.avatar.1.round() as i32;
+        self.layout.card = (cx - card_w as i32 / 2, card_y, card_w, (g.status.1 + g.status.3 - g.avatar.1).round() as u32);
+        self.layout.power_suspend = r(g.actions[0]);
+        self.layout.power_restart = r(g.actions[1]);
+        self.layout.power_shutdown = r(g.actions[2]);
+        self.layout.switch_user_button = g.actions.get(3).map(|a| r(*a));
 
-        // BL4368: the login stack is a column: the password field and the Log In button share
-        // one width (320 px on a full card, BL4368), which follows the card on a narrow surface
-        // (BL5017): it clamps to the card's inner width so neither control overflows the glass.
-        let content_w: u32 = 320u32.min(card_w.saturating_sub(48)).max(280);
-        let content_x = cx - (content_w / 2) as i32;
-        // BL5142: 24 px under the avatar (was 20) to prevent overlap with larger avatar.
-        let mut content_y = self.layout.avatar_cy + self.layout.avatar_r as i32 + 24;
-
-        // BL5142: username label with increased spacing (30 px, was 26) to prevent overlap.
-        content_y += if large { 46 } else { 30 };
-
-        // BL5142: glass password capsule (48px tall, was 44) with inline arrow button for premium look.
-        let field_h: u32 = if large { 58 } else { 48 };
-        self.layout.password_field = (content_x, content_y, content_w, field_h);
-
-        // BL5142: show/hide toggle button (arrow icon, right side of password field, larger for premium feel).
-        let toggle_size: u32 = if large { 52 } else { 36 };
-        self.layout.show_hide_btn = (
-            content_x + content_w as i32 - toggle_size as i32 - 6,
-            content_y + (field_h - toggle_size) as i32 / 2,
-            toggle_size,
-            toggle_size,
-        );
-        content_y += field_h as i32 + 16; // BL4368: 16 px between the field and the button
-
-        // BL5142: sign-in button ("Log In", larger capsule for premium look, 48px tall was 44).
-        let btn_w: u32 = content_w;
-        let btn_h: u32 = if large { 56 } else { 48 };
-        let btn_x = cx - (btn_w / 2) as i32;
-        self.layout.sign_in_button = (btn_x, content_y, btn_w, btn_h);
-        content_y += btn_h as i32 + 12; // BL4704: the extra 16 px below the Unlock/Log In button was dead space; 12 px now
-
-        // BL542: Guest session button below sign-in button.
-        let guest_w: u32 = 240;
-        let guest_h: u32 = if !login.allow_guest { 0 } else if large { 44 } else { 32 };
-        let guest_x = cx - (guest_w / 2) as i32;
-        self.layout.guest_button = (guest_x, content_y, guest_w, guest_h);
-
-        // Session selector text below button.
-        // BL1890: the control that chooses the session is a chip in the bottom bar (the card has no free row for it: the
-        // power buttons take the bottom of the card); the line in the card names the chosen session.
-        // BL4319: reserve a distinct footer row immediately above the power controls.
-        // The old screen-height placement could collide with Restart at short/card layouts.
-        // BL4369 (greeter-review-4dec.md): the power row is a bottom-centre row of
-        // the SCREEN, 48 px above the bottom edge, with minimum 72x44 px targets
-        // and 24 px gaps - no longer the bottom of the login card.
-        let pwr_w: u32 = 88;
-        let pwr_h: u32 = 44;
-        let pwr_gap: i32 = 24;
-        let pwr_total = 3 * pwr_w as i32 + 2 * pwr_gap;
-        let pwr_start_x = cx - pwr_total / 2;
-        let pwr_y = height as i32 - 48 - pwr_h as i32;
-        self.layout.session_selector = (cx - 110, pwr_y - 34, 220, 28);
-
-        // BL5307: secondary action buttons (Log Out, Switch User) between session selector
-        // and power row. Two 140 px capsules side by side with 16 px gap, centred.
-        let sec_w: u32 = 140;
-        let sec_h: u32 = if large { 40 } else { 32 };
-        let sec_gap: i32 = 16;
-        let sec_total = 2 * sec_w as i32 + sec_gap;
-        let sec_start_x = cx - sec_total / 2;
-        // BL5307: increased gap from 8 to 16 px so footer has breathing room
-        let sec_y = self.layout.session_selector.1 + self.layout.session_selector.3 as i32 + 16;
-        self.layout.log_out_button = Some((sec_start_x, sec_y, sec_w, sec_h));
-        self.layout.switch_user_button = Some((sec_start_x + sec_w as i32 + sec_gap, sec_y, sec_w, sec_h));
-        self.layout.power_suspend = (pwr_start_x, pwr_y, pwr_w, pwr_h);
-        self.layout.power_restart = (pwr_start_x + pwr_w as i32 + pwr_gap, pwr_y, pwr_w, pwr_h);
-        self.layout.power_shutdown = (pwr_start_x + 2 * (pwr_w as i32 + pwr_gap), pwr_y, pwr_w, pwr_h);
-
-        // BL4371 (greeter-review-4dec.md): the keyboard layout indicator is a borderless
-        // bottom-left utility, 24 px from the left and bottom edges, 44 px-high target.
-        if !login.keyboard_layouts.is_empty() {
-            self.layout.kbd_layout_indicator = Some((24, height as i32 - 24 - 44, 44, 44));
+        // BL4371: the keyboard layout is a borderless bottom-left utility, 24 px from the edges, a 44 px target
+        self.layout.kbd_layout_indicator = (!login.keyboard_layouts.is_empty()).then_some((24, height as i32 - 24 - 44, 44, 44));
+        // BL1890: the session chip stands beside it, or over it where the bottom row leaves no room (a narrow window)
+        let sess_w: u32 = 220;
+        self.layout.session_selector = if 84 + sess_w as i32 + 16 <= self.layout.power_suspend.0 {
+            (84, height as i32 - 24 - 36, sess_w, 28)
         } else {
-            self.layout.kbd_layout_indicator = None;
-        }
+            (24, height as i32 - 24 - 44 - 36, sess_w, 28)
+        };
 
-        // BL2520: horizontal scrollable avatar row above the card for multi-user selection.
-        // Up to 8 visible 64×64 px circles with 8 px gap; overflow shows gradient fade + arrow.
+        // BL2520, BL10025: with more than one user the others stand beside the chosen one's avatar, those before it on its left and those after it
+        // on its right, so the same person is never drawn twice and nothing covers the avatar. At most 5 show; the arrows scroll the rest.
         self.layout.avatar_row.clear();
         self.layout.avatar_scroll_left = None;
         self.layout.avatar_scroll_right = None;
-        self.layout.user_prev = None;
-        self.layout.user_next = None;
-        if login.users.len() > 1 {
-            let av_size: u32 = 64;
-            let av_gap: u32 = 8;
+        self.layout.guest_button = (0, 0, 0, 0);
+        let n = login.users.len();
+        let first = if n > 1 {
             // BL3331: max visible tiles 5 per design decision; scroll reveals rest.
-            let max_visible: usize = 5;
-            let total_users = login.users.len();
-            // Clamp scroll offset so we don't scroll past the end.
-            let max_offset = total_users.saturating_sub(max_visible);
-            if self.avatar_scroll_offset > max_offset {
-                self.avatar_scroll_offset = max_offset;
-            }
-            let visible_count = max_visible.min(total_users);
-            let row_w = visible_count as u32 * av_size + (visible_count as u32 - 1) * av_gap;
-            let row_x = cx - row_w as i32 / 2;
-            // Position the row above the card with 16 px clearance.
-            // BL5307 (loop #39 VERIFY FAIL): row pulled closer to the clock so
-            // the vertical gap between clock and accounts no longer weakens the
-            // composition (16 px clearance under the date's halo was too wide).
-            let row_y = card_y - av_size as i32 - 8;
-            for vi in 0..visible_count {
-                let user_idx = self.avatar_scroll_offset + vi;
-                let ax = row_x + vi as i32 * (av_size as i32 + av_gap as i32);
-                self.layout.avatar_row.push((user_idx, ax, row_y, av_size, av_size));
-            }
-            // Scroll arrows when overflow exists.
-            let arrow_w: u32 = 28;
-            let arrow_h: u32 = 28;
-            let arrow_y = row_y + (av_size as i32 - arrow_h as i32) / 2;
-            if self.avatar_scroll_offset > 0 {
-                self.layout.avatar_scroll_left = Some((row_x - arrow_w as i32 - 8, arrow_y, arrow_w, arrow_h));
-            }
-            if self.avatar_scroll_offset + visible_count < total_users {
-                self.layout.avatar_scroll_right = Some((row_x + row_w as i32 + 8, arrow_y, arrow_w, arrow_h));
-            }
-        }
-
-        // BL3332: Guest session tile appears after user tiles when allow-guest is enabled.
-        // Uses the same size and styling as user avatar tiles for visual consistency.
+            let visible = 5.min(n);
+            self.avatar_scroll_offset = self.avatar_scroll_offset.min(n - visible);
+            self.avatar_scroll_offset..self.avatar_scroll_offset + visible
+        } else {
+            0..0
+        };
+        let more_right = first.end < n && n > 1;
+        let mut entries: Vec<usize> = first.clone().collect();
         if login.allow_guest {
-            let av_size: u32 = 64;
-            let av_gap: u32 = 8;
-            let guest_idx = login.users.len(); // virtual index after all real users
-            let existing_count = self.layout.avatar_row.len();
-            let row_x = if existing_count > 0 {
-                // Place after the last visible user tile.
-                let &(_, last_x, _, last_w, _) = self.layout.avatar_row.last().unwrap();
-                last_x + last_w as i32 + av_gap as i32
-            } else {
-                // No users: centre the guest tile.
-                cx - av_size as i32 / 2
-            };
-            let row_y = if existing_count > 0 {
-                self.layout.avatar_row[0].2
-            } else {
-                card_y - av_size as i32 - 8 // BL5307 (loop #39): tighter clock grouping
-            };
-            self.layout.avatar_row.push((guest_idx, row_x, row_y, av_size, av_size));
+            entries.push(n); // the guest's index comes after all real users
         }
+        let size = TILE.min(g.avatar.2 as u32);
+        let gap = TILE_GAP;
+        let (av, mid) = (r(g.avatar), self.layout.avatar_cy);
+        let ty = mid - size as i32 / 2;
+        let before = entries.iter().filter(|i| **i < login.selected_user).count() as i32;
+        let (mut left, mut right) = (0, 0);
+        for i in entries {
+            let rect = if i == login.selected_user {
+                av
+            } else if i < login.selected_user {
+                left += 1;
+                (av.0 - (before - left + 1) * (size as i32 + gap), ty, size, size)
+            } else {
+                right += 1;
+                (av.0 + av.2 as i32 + gap + (right - 1) * (size as i32 + gap), ty, size, size)
+            };
+            if i == n {
+                self.layout.guest_button = rect;
+            }
+            self.layout.avatar_row.push((i, rect.0, rect.1, rect.2, rect.3));
+        }
+        // Scroll arrows when there are more.
+        let arrow = |x: i32| (x, mid - 14, 28, 28);
+        if first.start > 0 {
+            let x = self.layout.avatar_row.iter().map(|t| t.1).min().unwrap_or(av.0).min(av.0);
+            self.layout.avatar_scroll_left = Some(arrow(x - gap - 28));
+        }
+        if more_right {
+            let x = self.layout.avatar_row.iter().map(|t| t.1 + t.3 as i32).max().unwrap_or(0).max(av.0 + av.2 as i32);
+            self.layout.avatar_scroll_right = Some(arrow(x + gap));
+        }
+    }
+
+    /// BL10025: the chosen user changed, so the avatars beside the field did too.
+    fn relayout(&mut self, login: &LoginState) {
+        self.layout(self.surface_size.0, self.surface_size.1, login);
     }
 
     /// Draw the full greeter frame.
@@ -948,31 +876,6 @@ impl GreeterUi {
     /// glass card (600×340) with accent-ringed avatar, username, password field
     /// with eye toggle, "Log In" button, session selector, bottom bar with
     /// other-user/accessibility/power, and caps-lock/error hints.
-    /// BL1859: the persistent Caps Lock mark in the password field: 24 px high (taller for large text), radius pill.
-    pub(crate) fn mark_rect(&self, font_caption: &mut FontCache) -> (i32, i32, u32, u32) {
-        let (_px, py, pw, ph) = self.layout.password_field;
-        let _ = pw;
-        let (bx, ..) = self.layout.show_hide_btn;
-        let text_w = font_caption.measure("Caps Lock").ceil() as u32;
-        let h = (24u32).max(font_caption.line_height().ceil() as u32 + 8).min(ph);
-        let w = 8 + 14 + 6 + text_w + 8;
-        (bx - 8 - w as i32, py + (ph as i32 - h as i32) / 2, w, h)
-    }
-
-    fn draw_caps_mark(&self, buf: &mut Renderer, theme: &Theme, font_caption: &mut FontCache, hc: bool) {
-        let (mx, my, mw, mh) = self.mark_rect(font_caption);
-        let fill: Rgb = if hc { [0, 0, 0] } else { theme.token("toolbar").unwrap_or(theme.panel) };
-        let secondary: Rgb = if hc { [255, 255, 255] } else { theme.token("text_secondary").unwrap_or(theme.mut_) };
-        crate::glass::fill_rr(buf, (mx as f32, my as f32, mw as f32, mh as f32), mh as f32 / 2.0, fill, 1.0);
-        if hc {
-            crate::glass::stroke_rr(buf, (mx as f32, my as f32, mw as f32, mh as f32), mh as f32 / 2.0, 1.0, secondary, 1.0);
-        }
-        if let Some(bmp) = sankasi_toolkit::icon_theme::render_scaled("lock-symbolic", 14, buf.scale(), secondary) {
-            sankasi_toolkit::icons::blit_icon(buf, &bmp, mx + 8, my + (mh as i32 - 14) / 2);
-        }
-        draw_text(buf, font_caption, "Caps Lock", mx + 8 + 14 + 6, my + (mh as i32 - font_caption.line_height().ceil() as i32) / 2, secondary);
-    }
-
     pub fn draw(
         &self,
         buf: &mut Renderer,
@@ -1000,7 +903,7 @@ impl GreeterUi {
         &self,
         buf: &mut Renderer,
         theme: &Theme,
-        font_display: &mut FontCache,
+        _font_display: &mut FontCache,
         font_headline: &mut FontCache,
         font_body: &mut FontCache,
         font_caption: &mut FontCache,
@@ -1016,27 +919,44 @@ impl GreeterUi {
         let hc_border: Rgb = [255, 255, 255];
         let hc_accent: Rgb = [255, 255, 0]; // yellow for focus/selection in HC
 
-        // --- BL5142: blurred wallpaper backdrop for premium look. Falls back to
-        // matte gradient when no wallpaper is available, high contrast is on, or
-        // software rendering is active (no GPU blur possible).
-        // BL5600: software rendering (no GPU, e.g. a VM) gets the same Liquid Glass design; only the expensive wallpaper
-        // blur is skipped (the colourful gradient stands in), so the BL3401 time budget holds.
-        let sw_bg = self.software && !hc;
+        // --- BL10055: the greeter always presents treated wallpaper. The
+        // shipped default art is selected by wallpaper_for_user when no user
+        // mirror exists; a flat gradient is never used as a login backdrop.
+        let sw_bg = false;
         let sw = false;
         if hc {
             // High contrast keeps pure black.
             buf.clear(hc_bg);
         } else if sw_bg {
-            login_backdrop(buf);
+            buf.clear([12, 14, 18]);
         } else {
             // Try to load and render the user's wallpaper with CPU-side blur.
             let wp_loaded = self.load_and_draw_wallpaper(buf, login.selected_username());
-            // BL5600: a vivid, softly blurred wallpaper (no grey wash); a colourful gradient when there is none
+            // Keep the default art visible; no gradient fallback on login.
             let (bw, bh) = buf.size_px();
             if !wp_loaded {
-                login_backdrop(buf);
+                buf.clear([12, 14, 18]);
             } else {
                 sankasi_toolkit::login_glass::vivid_backdrop_argb(buf.pixels_mut(), bw, bh);
+            }
+        }
+        // BL10025: a slight dim (15 % black), so the white text reads on any wallpaper
+        if !hc {
+            login_mac::dim_argb(buf.pixels_mut());
+            // BL10055: a soft lower-third vignette keeps the avatar/name area
+            // legible without a card or a hard edge over the wallpaper.
+            let (vw, vh) = buf.size_px();
+            let px = buf.pixels_mut();
+            for y in 0..vh {
+                let bottom = ((y as f32 / vh as f32) - 0.55).max(0.0) / 0.45;
+                let factor = 1.0 - 0.22 * bottom.clamp(0.0, 1.0);
+                for x in 0..vw {
+                    let i = (y * vw + x) as usize;
+                    let p = px[i];
+                    px[i] = (((((p >> 16) & 0xff) as f32 * factor) as u32) << 16)
+                        | (((((p >> 8) & 0xff) as f32 * factor) as u32) << 8)
+                        | ((p & 0xff) as f32 * factor) as u32;
+                }
             }
         }
         let muted = if hc { hc_fg } else if sw { theme.token("mut").unwrap_or([146, 156, 168]) } else { [238, 242, 252] };
@@ -1062,660 +982,119 @@ impl GreeterUi {
 
         // BL4333: no logo or wordmark on the greeter — element inventory is {time, picture, name, field, icon}.
 
-        // BL4358 (design login spec, owner): no card: the picture, the name and the field sit straight on the wallpaper.
-        let (_card_x, card_y, card_w, _card_h) = self.layout.card;
-
-        // BL5307: clock repositioned closer to card so it no longer dominates the
-        // composition. Time at card_y - 140 (was -190), date at card_y - 80 (was -115),
-        // reducing vertical spread by ~50 px so avatar and clock share focus equally.
+        // BL10025: the clock, the avatars, the name, the field and its status line, and the bottom row, as the lock screen draws them
+        // (sankasi_toolkit::login_mac); nothing stands behind any of them.
+        let text = if self.accessibility.large_text { 1.5 } else { 1.0 };
+        let style = if hc { login_mac::Style::HighContrast } else if theme.reduce_transparency { login_mac::Style::Opaque } else { login_mac::Style::Clear };
+        let sc = buf.scale_f();
+        let (bw, bh) = buf.size_px();
+        let n_actions = if self.layout.switch_user_button.is_some() { 4 } else { 3 };
+        let g = login_mac::geometry(bw as f32, bh as f32, sc, text, n_actions);
         {
             let (date, time) = self.clock_text.split_once("  ").unwrap_or(("", self.clock_text.as_str()));
-            let tcol = if hc { hc_fg } else { theme.token("fg_strong").unwrap_or([244, 246, 249]) };
-            if hc || sw {
-                let tw = font_display.measure(time);
-                let time_y = card_y - 110; // BL5307 (loop #18): tighter grouping, was -140
-                draw_text(buf, font_display, time, cx - (tw / 2.0) as i32, time_y, tcol);
-                let dcol = if hc { hc_fg } else { theme.token("text_secondary").unwrap_or(theme.mut_) };
-                let dw = font_caption.measure(date);
-                let date_y = card_y - 60; // BL5307 (loop #18): tighter grouping, was -80
-                draw_text(buf, font_caption, date, cx - (dw / 2.0) as i32, date_y, dcol);
-            } else {
-                // BL5600: the large clock and the date, fully on screen, from the shared painter
-                let (bw, bh) = buf.size_px();
-                let k = sankasi_toolkit::login_glass::scale_for(bw, bh);
-                let top = bh as f32 * 0.085;
-                sankasi_toolkit::login_glass::argb_pass(buf.pixels_mut(), bw, bh, (0, 0, bw, (bh as f32 * 0.34) as u32), |px, rw, rh, _, _| {
-                    sankasi_toolkit::login_glass::paint_clock_at(px, rw, rh, k, time, date, top);
-                });
-            }
+            sankasi_toolkit::login_glass::argb_pass(buf.pixels_mut(), bw, bh, (0, 0, bw, (g.clock.bottom + 0.3 * g.clock.time_px).ceil() as u32), |px, rw, rh, _, _| {
+                login_mac::paint_clock(px, rw, rh, &g.clock, time, date);
+            });
         }
-
-        // BL5554 (astra29/greeter-glass): frosted glass authentication card centred
-        // on screen behind the avatar row, password field and session selector.
-        // Blur 52 px, sat 1.7, tint 0.30, 12 px radius, 1 px luminous rim.
-        // Backdrop blur suppresses all background content so controls read as
-        // one unified glass surface. Replaces the BL5600 "no card" layout.
-        if !hc && !sw {
-            let card_pad_x: i32 = 40;
-            let card_pad_top: i32 = 20;
-            let card_pad_bot: i32 = 30;
-            // Card spans from above the avatar row to below the session selector.
-            let av_top = self.layout.avatar_row.first()
-                .map(|&(_, _, ay, _, _)| ay)
-                .unwrap_or(card_y);
-            let sess_bot = self.layout.session_selector.1 + self.layout.session_selector.3 as i32;
-            let card_rect = (
-                cx - (card_w as i32) / 2 + card_pad_x,
-                av_top - card_pad_top,
-                card_w - 2 * card_pad_x as u32,
-                (sess_bot - av_top + card_pad_top + card_pad_bot) as u32,
-            );
-            glass_pass(buf, (card_rect.0 as f32, card_rect.1 as f32, card_rect.2 as f32, card_rect.3 as f32),
-                |px, w, h, k, rr| sankasi_toolkit::login_glass::auth_card(px, w, h, k, rr));
-        }
-
-        let _ = card_w;
-
-        // BL2520: horizontal scrollable avatar row above the card for multi-user selection.
-        let av_row_fill = if hc { [40, 40, 40] } else { theme.token("avatar_bg").unwrap_or([39, 58, 86]) };
-        let av_row_accent = if hc { hc_accent } else { theme.token("accent").unwrap_or([53, 105, 189]) };
-        for &(user_idx, ax, ay, aw, ah) in &self.layout.avatar_row.clone() {
-            // BL3332: the guest tile uses a virtual index equal to users.len().
-            // Render it with a distinct "G" initial and muted styling; skip user-specific logic.
-            if user_idx == login.users.len() && login.allow_guest {
-                let r = aw as f32 / 2.0;
-                let _acx = ax as f32 + r;
-                let _acy = ay as f32 + r;
-                // BL4516: flatten the Guest avatar — a rounded rectangle (radius 8 px) instead
-                // of a circle so it is visually distinct from user tiles while sharing the
-                // same size and alignment. Unified hover and focus states below.
-                let guest_fill = if hc { [40, 40, 40] } else { theme.token("surface").unwrap_or([30, 34, 40]) };
-                let guest_hovered = self.hovered_avatar == Some(user_idx);
-                let guest_bg = if guest_hovered {
-                    if hc { [60, 60, 60] } else { theme.token("hover").unwrap_or([37, 42, 50]) }
-                } else {
-                    guest_fill
-                };
-                if hc {
-                    crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, guest_bg, 1.0);
-                } else {
-                    // BL5600: the Guest tile is a glass circle like the others, with the person glyph
-                    glass_pass(buf, (ax as f32, ay as f32, aw as f32, ah as f32), |px, w, h, k, rr| {
-                        use sankasi_toolkit::login_glass as lg;
-                        lg::glass_disc(px, w, h, k, rr, lg::tint_for("", true), false);
-                        lg::guest_glyph(px, w, h, rr);
-                        if guest_hovered { lg::wash(px, w, h, rr, 0.16); }
-                    });
-                }
-                // BL4705: pressed state on the Guest tile, same treatment as user tiles.
-                if hc && self.pressed_avatar == Some(user_idx) {
-                    let pressed_col = if hc { [80, 80, 80] } else { theme.token("active").unwrap_or([28, 36, 46]) };
-                    crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, pressed_col, 1.0);
-                }
-                // BL4832: the resting Guest border recedes — a soft mix of line and surface that
-                // does not read as the selected accent ring; hover, press and focus still answer.
-                let guest_border = if hc {
-                    hc_border
-                } else {
-                    sankasi_toolkit::anim::mix(theme.token("line").unwrap_or([60, 65, 75]), theme.token("surface").unwrap_or([30, 34, 40]), 0.6)
-                };
-                if hc {
-                    crate::glass::stroke_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, 1.0, guest_border, 1.0);
-                }
-                // BL4516: keyboard-focus ring on the Guest tile, matching user tiles' treatment
-                // but using the flattened radius so it sits correctly on the rounded rect.
-                // BL4516: the Guest tile is focused when Avatar focus is active and this
-                // is the guest entry (user_idx == users.len()). No is_selected variable exists
-                // in this branch; the guest tile is always the last avatar_row entry.
-                // BL4705: the Guest tile is keyboard-focused only when navigation
-                // actually landed on it (LoginFocus::Guest), not whenever Avatar
-                // focus is active — otherwise it showed a ring beside a user tile's.
-                let is_guest_kb_focused = self.login_focus == LoginFocus::Guest;
-                if is_guest_kb_focused {
-                    let focus_col = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or([255, 180, 50]) };
-                    // BL4516: reduced focus halo — 1.5 px stroke at 2 px outset (was 2 px at 5 px)
-                    crate::glass::stroke_rr(buf, (ax as f32 - 2.0, ay as f32 - 2.0, aw as f32 + 4.0, ah as f32 + 4.0), 10.0, 1.5, focus_col, 1.0);
-                }
-                // BL4462: use the native avatar-default-symbolic icon instead of a
-                // procedural "G" so the guest tile matches every other Sankasi surface
-                // that shows an anonymous/default user. Fall back to the old "G" only
-                // when the icon theme cannot supply the glyph (e.g. missing asset).
-                let init_col = if hc { hc_fg } else { theme.token("mut").unwrap_or([146, 156, 168]) };
-                let icon_size = (aw.min(ah) as f32 * 0.55).round().max(16.0) as u32;
-                let drew_icon = !hc || sankasi_toolkit::icon_theme::render_scaled("avatar-default-symbolic", icon_size, buf.scale(), init_col)
-                    .map(|bmp| {
-                        let ix = ax + (aw as i32 - bmp.width as i32) / 2;
-                        let iy = ay + (ah as i32 - bmp.height as i32) / 2;
-                        sankasi_toolkit::icons::blit_icon(buf, &bmp, ix, iy);
-                    })
-                    .is_some();
-                if !drew_icon {
-                    let gw = font_body.measure("G");
-                    draw_text(buf, font_body, "G", ax + (aw as i32 - gw as i32) / 2, ay + (ah as i32) / 2 - 6, init_col);
-                }
-                continue;
-            }
-            let is_selected = user_idx == login.selected_user;
-            if sw {
-                // BL3401: the users as a text list: the name, the chosen one in the accent with a rule under it
-                let uname = login.users.get(user_idx).map(|u| u.name.as_str()).unwrap_or("?");
-                let shown: String = if font_caption.measure(uname) > aw as f32 { uname.chars().take(8).collect::<String>() + "\u{2026}" } else { uname.to_string() };
-                let tw = font_caption.measure(&shown);
-                let col = if is_selected { theme.token("accent").unwrap_or([53, 105, 189]) } else { theme.token("fg_strong").unwrap_or([244, 246, 249]) };
-                draw_text(buf, font_caption, &shown, ax + (aw as i32 - tw as i32) / 2, ay + (ah as i32) / 2 - 6, col);
-                if is_selected {
-                    buf.fill_rect(ax + 4, ay + ah as i32 / 2 + 12, aw.saturating_sub(8), 2, col);
-                }
-                continue;
-            }
-            let r = aw as f32 / 2.0;
-            let acx = ax as f32 + r;
-            let acy = ay as f32 + r;
-            // Selected user gets an accent ring; others get a muted border.
-            if is_selected {
-                let ring_r = r + 2.0;
-                if hc {
-                    crate::glass::fill_rr(buf, (acx - ring_r, acy - ring_r, 2.0 * ring_r, 2.0 * ring_r), ring_r, av_row_accent, 1.0);
-                }
-                // BL3168: auto-login countdown ring around the pre-selected avatar.
-                if let (Some(secs), Some(start)) = (self.auto_login_countdown, self.auto_login_start) {
-                    let elapsed = start.elapsed().as_secs_f64();
-                    let total: f64 = 10.0; // BL3168: 10 s default countdown
-                    let frac = ((total - elapsed) / total).clamp(0.0, 1.0);
-                    let countdown_r: f32 = 40.0; // radius 40 px per spec
-                    let stroke: f32 = 3.0; // stroke 3 px per spec
-                    // Draw circular progress arc as a series of small rects (no arc primitive available).
-                    let steps = 64;
-                    for s in 0..steps {
-                        let angle_frac = s as f32 / steps as f32;
-                        if angle_frac > frac as f32 { break; }
-                        let angle = std::f32::consts::FRAC_PI_2 - angle_frac * 2.0 * std::f32::consts::PI;
-                        let outer = countdown_r + stroke / 2.0;
-                        let px = acx + outer * angle.cos();
-                        let py = acy - outer * angle.sin();
-                        crate::glass::fill_rr(buf, (px - stroke / 2.0, py - stroke / 2.0, stroke, stroke), stroke / 2.0, av_row_accent, 1.0);
-                    }
-                    // Remaining seconds centred inside the ring in headline tabular-nums.
-                    let remaining = secs.max(1);
-                    let label = format!("{}", remaining);
-                    let lw = font_headline.measure(&label);
-                    let label_col = if hc { hc_fg } else { theme.token("fg_strong").unwrap_or([244, 246, 249]) };
-                    draw_text(buf, font_headline, &label, acx as i32 - (lw as i32) / 2, acy as i32 - 7, label_col);
-                }
-            }
-            // BL4465: visible hover fill on the tile under the pointer.
-            let is_hovered = self.hovered_avatar == Some(user_idx);
-            let uname = login.users.get(user_idx).map(|u| u.name.as_str()).unwrap_or("?");
-            if hc {
-                if is_hovered && !is_selected {
-                    crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), r, [60, 60, 60], 1.0);
-                }
-                crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), r, av_row_fill, 1.0);
-                if self.pressed_avatar == Some(user_idx) {
-                    crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), r, [80, 80, 80], 1.0);
-                }
-                let initial = uname.chars().next().unwrap_or('?').to_uppercase().to_string();
-                let init_w = font_body.measure(&initial);
-                draw_text(buf, font_body, &initial, ax + (aw as i32 - init_w as i32) / 2, ay + (ah as i32) / 2 - 6, hc_fg);
-            } else {
-                // BL9234 (astra41/lock-user-picker-rings): selected account
-                // uses solid white circle (64 px) with dark glyph via
-                // active_initial_disc; unselected accounts use clear glass
-                // circle with 1 px rim at α 0.45 and white glyph via
-                // glass_disc. Removes the competing outer accent ring that
-                // undermined the selected white avatar's visual weight.
-                let pressed = self.pressed_avatar == Some(user_idx);
-                glass_pass(buf, (ax as f32, ay as f32, aw as f32, ah as f32), |px, w, h, k, rr| {
-                    use sankasi_toolkit::login_glass as lg;
-                    let tint = lg::tint_for(uname, false);
-                    lg::glass_disc(px, w, h, k, rr, tint, is_selected);
-                    if is_selected {
-                        lg::active_initial_disc(px, w, h, k, rr, uname, tint);
-                    } else {
-                        lg::initial_glyph(px, w, h, rr, uname);
-                    }
-                    if is_hovered && !is_selected { lg::wash(px, w, h, rr, 0.16); }
-                    if pressed { lg::press_dim(px, w, h, rr, 0.22); }
-                });
-            }
-            // BL4516: reduced keyboard-focus ring — 1.5 px stroke at r+3 (was 2 px at r+5)
-            // so the halo is visible but not heavy, matching the flattened Guest tile treatment.
-            let is_kb_focused = self.login_focus == LoginFocus::Avatar && is_selected;
-            if is_kb_focused {
-                let focus_col = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or([255, 180, 50]) };
-                let focus_r = r + 3.0;
-                crate::glass::stroke_rr(buf, (acx - focus_r, acy - focus_r, 2.0 * focus_r, 2.0 * focus_r), focus_r, 1.5, focus_col, 1.0);
-            }
-        }
-        // Scroll arrows for overflow.
-        if let Some((ax, ay, aw, ah)) = self.layout.avatar_scroll_left {
-            draw_arrow(buf, ax, ay, aw, ah, true, muted);
-        }
-        if let Some((ax, ay, aw, ah)) = self.layout.avatar_scroll_right {
-            draw_arrow(buf, ax, ay, aw, ah, false, muted);
-        }
-        // Gradient fade at edges when overflow exists.
-        if self.layout.avatar_scroll_left.is_some() || self.layout.avatar_scroll_right.is_some() {
-            if let Some(&(_, first_x, row_y, _, _)) = self.layout.avatar_row.first() {
-                if let Some(&(_, last_x, _, last_w, _)) = self.layout.avatar_row.last() {
-                    let fade_w: u32 = 32;
-                    let bg = if hc { [0, 0, 0] } else { theme.token("overlay").unwrap_or([21, 24, 29]) };
-                    if self.layout.avatar_scroll_left.is_some() {
-                        for dx in 0..fade_w {
-                            let alpha = (dx as f32 / fade_w as f32).min(1.0);
-                            let px = first_x - fade_w as i32 + dx as i32;
-                            crate::glass::fill_rr(buf, (px as f32, row_y as f32, 1.0, 64.0), 0.0, bg, alpha);
-                        }
-                    }
-                    if self.layout.avatar_scroll_right.is_some() {
-                        let right_edge = last_x + last_w as i32;
-                        for dx in 0..fade_w {
-                            let alpha = ((fade_w - dx) as f32 / fade_w as f32).min(1.0);
-                            let px = right_edge + dx as i32;
-                            crate::glass::fill_rr(buf, (px as f32, row_y as f32, 1.0, 64.0), 0.0, bg, alpha);
-                        }
-                    }
-                }
-            }
-        }
-
-        // --- Avatar circle (BL4372: no outline; the 2 px accent ring is reserved for keyboard focus on interactive controls) ---
-        let av_cx = self.layout.avatar_cx;
-        let av_cy = self.layout.avatar_cy;
-        let av_r = self.layout.avatar_r;
         let accent = if hc { hc_accent } else { theme.token("accent").unwrap_or([53, 105, 189]) };
-        let avatar_fill = if hc { [40, 40, 40] } else { theme.token("avatar_bg").unwrap_or([39, 58, 86]) };
-        // Inner filled circle — with avatar image if available, else solid fill + initial.
-        let username = login.selected_username();
         let text_primary = if hc { hc_fg } else { theme.token("fg_strong").unwrap_or([244, 246, 249]) };
-        let selected_user = login.users.get(login.selected_user);
-        let avatar_loaded = selected_user
-            .and_then(|u| u.avatar_path.as_ref())
-            .filter(|_| !sw)
-            .and_then(|path| {
-                let img = load_avatar_image(path)?;
-                // SC5: the picture is drawn at the avatar's physical size (exact scale), centred on the physical grid
-                let (av_cx, av_cy) = (buf.px(av_cx), buf.px(av_cy));
-                let av_r = ((av_r as f32 * buf.scale_f()).round() as u32).max(1);
-                let diameter = av_r * 2;
-                let resized = img.resize_exact(diameter, diameter, image::imageops::FilterType::Triangle);
-                let rgba = resized.to_rgba8();
-                let (buf_w, buf_h) = buf.size_px();
-                let pixels = buf.pixels_mut();
-                let r_sq = (av_r as i32).pow(2);
-                for dy in -(av_r as i32)..=(av_r as i32) {
-                    let dx_span_sq = r_sq - dy.pow(2);
-                    if dx_span_sq <= 0 { continue; }
-                    let half = (dx_span_sq as f32).sqrt() as i32;
-                    let screen_y = av_cy + dy;
-                    if screen_y < 0 || screen_y >= buf_h as i32 { continue; }
-                    let img_y = (dy + av_r as i32) as u32;
-                    if img_y >= diameter { continue; } // BL4359: the row at +r is one past the picture (it panicked the first time a picture was really drawn)
-                    for dx in -half..=half {
-                        let screen_x = av_cx + dx;
-                        if screen_x < 0 || screen_x >= buf_w as i32 { continue; }
-                        let img_x = (dx + av_r as i32) as u32;
-                        if img_x >= diameter { continue; }
-                        let px = rgba.get_pixel(img_x, img_y);
-                        if px[3] == 0 { continue; }
-                        let idx = (screen_y as u32 * buf_w + screen_x as u32) as usize;
-                        if idx < pixels.len() {
-                            pixels[idx] = ((px[3] as u32) << 24)
-                                | ((px[0] as u32) << 16)
-                                | ((px[1] as u32) << 8)
-                                | (px[2] as u32);
-                        }
-                    }
-                }
-                Some(())
-            });
-        if avatar_loaded.is_some() && !hc && !sw {
-            // BL9243: e3 shadow matching BL9209 top-bar avatar for consistent
-            // visual weight across shell surfaces (dark: offset 1/2, alpha 0.24).
-            let r = av_r as f32;
-            let d = 2.0 * r;
-            buf.fill_rounded_rect(
-                (av_cx as f32 - r + 1.0) as i32,
-                (av_cy as f32 - r + 2.0) as i32,
-                d as u32, d as u32,
-                (d / 2.0) as u32, [0, 0, 0],
-            );
-            // BL5600: a picture gets the liquid edge too
-            glass_pass(buf, (av_cx as f32 - r, av_cy as f32 - r, d, d), |px, w, h, k, rr| {
-                sankasi_toolkit::login_glass::disc_edge(px, w, h, k, rr);
-            });
-        }
-        if avatar_loaded.is_none() && !sw {
-            // Fallback: solid fill + user initial.
-            let r = av_r as f32;
-            if hc {
-                crate::glass::fill_rr(buf, (av_cx as f32 - r, av_cy as f32 - r, 2.0 * r, 2.0 * r), r, avatar_fill, 1.0);
-                let initial = username.chars().next().unwrap_or('?').to_uppercase().to_string();
-                let init_w = font_headline.measure(&initial);
-                draw_text(buf, font_headline, &initial, av_cx - (init_w / 2.0) as i32, av_cy - 8, text_primary);
-            } else {
-                // BL9243: e3 shadow matching BL9209 top-bar avatar for consistent
-                // visual weight across shell surfaces (dark: offset 1/2, alpha 0.24).
-                let d = 2.0 * r;
-                buf.fill_rounded_rect(
-                    (av_cx as f32 - r + 1.0) as i32,
-                    (av_cy as f32 - r + 2.0) as i32,
-                    d as u32, d as u32,
-                    (d / 2.0) as u32, [0, 0, 0],
-                );
-                // BL5600: a glass disc with the liquid edge and the initial
-                let uname = username.clone();
-                glass_pass(buf, (av_cx as f32 - r, av_cy as f32 - r, d, d), |px, w, h, k, rr| {
-                    use sankasi_toolkit::login_glass as lg;
-                    lg::glass_disc(px, w, h, k, rr, lg::tint_for(&uname, false), false);
-                    lg::initial_glyph(px, w, h, rr, &uname);
-                });
-            }
-        }
-
-        // --- Username below avatar ---
-        if !username.is_empty() {
-            // BL686: the user name is the 18 px headline.
-            let un_w = font_headline.measure(&username);
-            let un_x = cx - (un_w / 2.0) as i32;
-            let un_y = av_cy + av_r as i32 + 20;
-            if hc || sw {
-                draw_text(buf, font_headline, &username, un_x, un_y, text_primary);
-            } else {
-                // BL9013: the name on a frosted pill, a stable reading surface over any wallpaper
-               // BL5307 (loop #39 VERIFY FAIL): name capsule is measured to the
-                // actual text width (min 220 px, max 340 px) instead of the fixed
-                // 340 px block, so it never collides with adjacent controls.
-                let un_pw = (font_headline.measure(&username) * buf.scale_f()).ceil() as i32;
-                let pill_w = (un_pw + 80).clamp(220, 340);
-                let region = ((cx - pill_w / 2) as f32, (un_y - 8) as f32, pill_w as f32, 44.0);
-                let name = username.clone();
-                glass_pass(buf, region, |px, w, h, k, rr| {
-                    sankasi_toolkit::login_glass::label_pill(px, w, h, k, &name, 18.0 * k, 600, rr.0 + rr.2 / 2.0, rr.1 + 6.0 * k);
-                });
-            }
-
-            // User navigation arrows when multiple users.
-            if login.users.len() > 1 {
-                if let Some((ax, ay, aw, ah)) = self.layout.user_prev {
-                    draw_arrow(buf, ax, ay, aw, ah, true, muted);
-                }
-                if let Some((ax, ay, aw, ah)) = self.layout.user_next {
-                    draw_arrow(buf, ax, ay, aw, ah, false, muted);
-                }
-            }
-        }
-
-        // --- Password field ---
-        let (px, py, pw, ph) = self.layout.password_field;
+        // BL10054: the full name over the field, as on a Mac
+        let username = login.users.get(login.selected_user).map(|u| u.label()).unwrap_or_else(|| login.selected_username().to_string());
         let now = login.now();
         let lock_text = login.lockout_text(now);
         let locked = lock_text.is_some();
-        let has_error = login.error.is_some() || locked;
-        // Error border must be visually distinct from the default border for
-        // headless render tests. Use danger token (bright red) which differs
-        // significantly from the dark default border [41,46,54].
-        let field_border = if hc {
-            hc_border
-        } else if has_error {
-            theme.token("danger").unwrap_or([255, 80, 80])
-        } else {
-            theme.token("border").unwrap_or([41, 46, 54])
-        };
-        let field_bg = if hc { [0, 0, 0] } else if locked { theme.token("panel").unwrap_or([33, 38, 46]) } else { theme.token("input_bg").unwrap_or([33, 38, 46]) };
-        // Rounded field (radius md), the border 1 px (2 px on error); it shakes sideways after a wrong password.
-        // BL4930 (Liquid Glass owner reference): the password field is a full capsule (radius = height/2) with a
-        // translucent glass fill (55 %) so the wallpaper shows through it, a 1 px boundary, and a top rim highlight.
-        let sx = self.shake_dx;
-        let field = ((px + sx) as f32, py as f32, pw as f32, ph as f32);
-        let cap_r = field.3 / 2.0;
-        let glass_fill = if hc { field_bg } else { sankasi_toolkit::anim::mix(field_bg, [255, 255, 255], 0.10) };
-        // BL4930: Reduce transparency keeps the field opaque (the person asked for no see-through).
-        let translucent = !hc && !theme.reduce_transparency;
-        if translucent && !sw {
-            // BL5600: a frosted capsule with the liquid edge from the shared painter
-            glass_pass(buf, field, |px, w, h, k, rr| sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 1.0));
-        } else {
-            crate::glass::fill_rr(buf, field, cap_r, glass_fill, if translucent { 0.55 } else { 1.0 });
-        }
-        let border_thickness: f32 = if has_error || hc { 2.0 } else { 1.0 };
-        if !translucent || sw || has_error {
-            crate::glass::stroke_rr(buf, field, cap_r, border_thickness, field_border, 1.0);
-        }
-        // BL4930: the glass rim — a 1 px inner light bar along the capsule's top, brightest at the top-left.
-        if translucent && sw {
-            let rim = theme.token("fg_strong").unwrap_or([244, 246, 249]);
-            crate::glass::fill_rr(buf, (field.0 + 3.0, field.1 + 2.0, (field.2 - 6.0).max(4.0), 2.0), 2.0, rim, 0.35);
-        }
-        // BL4516: reduced keyboard-focus treatment on the password field — 1.5 px stroke
-        // (was 2 px) so the halo is visible but not heavy, matching the avatar tile reduction.
-        if !locked && self.login_focus == LoginFocus::Password {
-            let focus = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or(accent) };
-            crate::glass::stroke_rr(buf, field, cap_r, 1.5, focus, 1.0);
-        }
 
-        // Password text: masked dots or placeholder.
-        let display_pw = if self.password_visible {
-            login.password.clone()
-        } else if login.password.is_empty() {
-            String::new()
-        } else {
-            "•".repeat(login.password.len().min(32))
-        };
-        let pw_col = if login.password.is_empty() {
-            muted
-        } else {
-            text_primary
-        };
-        // BL5142: vertical centering offset for the larger password capsule (was hardcoded 14).
-        let text_y_offset = (ph as i32 - font_body.line_height().ceil() as i32) / 2;
-        if locked {
-            // BL1891: the disabled field says so in words
-            draw_text(buf, font_body, "Locked", px + sx + 16, py + text_y_offset, muted);
-        } else if login.password.is_empty() && !self.password_visible {
-            // BL4380: the placeholder dims to text_tertiary while the field is focused
-            let ph_col = if self.login_focus == LoginFocus::Password && !hc {
-                if sw { theme.token("text_tertiary").unwrap_or(pw_col) } else { [196, 203, 226] }
-            } else {
-                pw_col
-            };
-            draw_text(buf, font_body, "Password", px + sx + 16, py + text_y_offset, ph_col);
-        } else {
-            draw_text(buf, font_body, &display_pw, px + sx + 16, py + text_y_offset, pw_col);
-        }
-        // BL4380: the 2 px insertion caret blinks (530 ms on / off, solid while typing) in the focused field
-        // BL4832: the caret sits after whatever ink is in the field — the placeholder included — so a
-        // focused empty field never draws the caret on top of the "Password" placeholder text.
-        if !locked && self.login_focus == LoginFocus::Password {
-            let caret_after = if login.password.is_empty() && !self.password_visible { "Password" } else { display_pw.as_str() };
-            let caret_x = px + sx + 16 + font_body.measure(caret_after) as i32 + 2;
-            let on = sankasi_toolkit::controls::caret_blink_on(now, self.last_typing);
-            // BL5142: caret height scales with the larger capsule.
-            let caret_h = (ph as i32 - 24).max(16);
-            let caret_y = py + (ph as i32 - caret_h) / 2;
-            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, caret_y, caret_h, on);
-        }
-
-        // --- BL5142: Show/hide password toggle as inline arrow button inside the capsule ---
-        // A circular glass button with an arrow icon (→ when hidden, ↓ when visible) for premium feel.
-        let (tx, ty, tw, th) = self.layout.show_hide_btn;
-        let tx = tx + sx;
-        // Glass circle background for the inline button.
-        let btn_r = (tw.min(th)) as f32 / 2.0;
-        let btn_fill = if self.show_hide_hovered {
-            sankasi_toolkit::anim::mix(accent, [255, 255, 255], 0.25)
-        } else {
-            sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or([30, 34, 40]), [255, 255, 255], 0.12)
-        };
-        if hc || sw {
-            crate::glass::fill_rr(buf, (tx as f32, ty as f32, tw as f32, th as f32), btn_r, btn_fill, 0.85);
-        } else {
-            // BL5600: the round arrow button of the capsule (lit once something is typed)
-            let live = !login.password.is_empty() || self.show_hide_hovered;
-            glass_pass(buf, (tx as f32, ty as f32, tw as f32, th as f32), |px, w, h, k, rr| {
-                sankasi_toolkit::login_glass::arrow_button(px, w, h, k, rr, live);
+        // the avatars: the chosen user's, and the others beside it
+        let tiles: Vec<(usize, (f32, f32, f32, f32))> = self.layout.avatar_row.iter().filter(|t| t.0 != login.selected_user)
+            .map(|&(i, x, y, tw, th)| (i, (x as f32 * sc, y as f32 * sc, tw as f32 * sc, th as f32 * sc))).collect();
+        let chosen = std::iter::once((login.selected_user, g.avatar));
+        for (i, r) in chosen.chain(tiles) {
+            let guest = i == login.users.len() && login.allow_guest;
+            let user = login.users.get(i);
+            let label = user.map(|u| u.label()).unwrap_or_default();
+            let name = label.as_str();
+            // design review 17 Dec: an account with no picture of its own shows its Suggestion (Settings shows the same one), not initials
+            let face = user.and_then(|u| u.avatar_path.as_deref()).and_then(|p| self.face(p, r.2.round() as u32))
+                .or_else(|| user.and_then(|u| suggestion_face(&u.name, r.2.round() as u32)));
+            let selected = i == login.selected_user;
+            let focused = (guest && self.login_focus == LoginFocus::Guest) || (!guest && selected && self.login_focus == LoginFocus::Avatar);
+            // (a click on the chosen user does nothing; one on the Guest starts its session, chosen or not)
+            let (hovered, pressed) = ((!selected || guest) && self.hovered_avatar == Some(i), self.pressed_avatar == Some(i));
+            px_pass(buf, r, 48.0 * sc, |px, w, h, r| {
+                use sankasi_toolkit::login_glass as lg;
+                match &face {
+                    Some(pic) => login_mac::paint_picture(px, w, h, r, pic),
+                    None if guest => login_mac::paint_guest(px, w, h, r, style),
+                    None => login_mac::paint_initials(px, w, h, r, name, style),
+                }
+                if hovered { lg::wash(px, w, h, r, 0.20); }
+                if pressed { lg::press_dim(px, w, h, r, 0.28); }
+                if focused { login_mac::paint_focus(px, w, h, g.k, r, style); }
+                if !selected {
+                    let caption = if guest { "Guest" } else { name };
+                    let line = (r.0 - 4.0 * sc, r.1 + r.3 + 6.0 * sc, r.2 + 8.0 * sc, login_mac::LABEL_LINE * sc);
+                    login_mac::text_in(px, w, h, line, caption, login_mac::LABEL_PX * sc, 500, [255.0; 3]);
+                }
             });
         }
-        // Arrow icon: → (hidden) or ↓ (visible), centered in the button.
-        let arrow = if self.password_visible { "\u{2193}" } else { "\u{2192}" };
-        let arrow_col = if self.show_hide_hovered { [255, 255, 255] } else { text_primary };
-        let aw = font_body.measure(arrow);
-        let ax = tx + ((tw as f32 - aw) / 2.0) as i32;
-        let ay = ty + ((th as i32 - font_body.line_height().ceil() as i32) / 2);
-        if hc || sw {
-            draw_text(buf, font_body, arrow, ax, ay, arrow_col);
+        // BL3168: the auto-login countdown runs round the chosen avatar, the seconds left in it
+        if let (Some(secs), Some(start)) = (self.auto_login_countdown, self.auto_login_start) {
+            let frac = ((10.0 - start.elapsed().as_secs_f64()) / 10.0).clamp(0.0, 1.0);
+            let (acx, acy) = (self.layout.avatar_cx as f32, self.layout.avatar_cy as f32);
+            let ring = self.layout.avatar_r as f32 + 5.0;
+            for s in 0..=(frac * 180.0) as u32 {
+                let a = std::f32::consts::FRAC_PI_2 - s as f32 / 180.0 * std::f32::consts::TAU;
+                crate::glass::fill_rr(buf, (acx + ring * a.cos() - 1.5, acy - ring * a.sin() - 1.5, 3.0, 3.0), 1.5, accent, 1.0);
+            }
+            let label = format!("Signing in, {}", secs.max(1));
+            let lw = font_caption.measure(&label);
+            draw_text(buf, font_caption, &label, cx - (lw / 2.0) as i32, self.layout.avatar_cy - self.layout.avatar_r as i32 - 30, text_primary);
         }
 
-        // --- "Log In" button (accent colour, white text) ---
-        let (bx, by, bw, bh) = self.layout.sign_in_button;
-        let btn_bg: Rgb = if hc {
-            hc_border // white button in HC
-        } else if self.sign_in_hovered {
-            [(accent[0] as u16 + 30).min(255) as u8, (accent[1] as u16 + 30).min(255) as u8, (accent[2] as u16 + 30).min(255) as u8]
+        // the name, the field and the line under it
+        let typed = login.password.chars().count();
+        let what = if locked {
+            login_mac::FieldText::Disabled("Locked") // BL1891: the disabled field says so in words
+        } else if typed == 0 {
+            login_mac::FieldText::Placeholder
+        } else if self.password_visible {
+            login_mac::FieldText::Plain(&login.password)
         } else {
-            accent
+            login_mac::FieldText::Dots(typed)
         };
-        let btn_bg = sankasi_toolkit::press::fill(buf, theme, (bx,by,bw as i32,bh as i32), btn_bg, true);
-        // BL4930 (Liquid Glass owner reference): the sign-in button is a full capsule (radius = height/2), not the old 10 px card.
-        if hc || sw {
-            crate::glass::fill_rr(buf, (bx as f32, by as f32, bw as f32, bh as f32), bh as f32 / 2.0, btn_bg, 1.0);
-        } else {
-            // BL5600: a frosted capsule washed with the accent (the primary action)
-            glass_pass(buf, (bx as f32, by as f32, bw as f32, bh as f32), |px, w, h, k, rr| {
-                let t = [btn_bg[0] as f32, btn_bg[1] as f32, btn_bg[2] as f32];
-                sankasi_toolkit::login_glass::tinted_capsule(px, w, h, k, rr, t, 1.0);
-            });
-        }
-        // BL4368: visible keyboard-focus treatment on the Log In button (the same 2 px ring the other controls get).
-        if self.login_focus == LoginFocus::SignIn {
-            let focus = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or(accent) };
-            crate::glass::stroke_rr(buf, (bx as f32, by as f32, bw as f32, bh as f32), bh as f32 / 2.0, 2.0, focus, 1.0);
-        }
-        let btn_fg: Rgb = if hc { [0, 0, 0] } else { [255, 255, 255] };
-        let lbl = "Log In";
-        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
-            font_body.role_scale(), |headline| {
-                let lbl_w=headline.measure(lbl);
-                draw_text(buf,headline,lbl,bx+((bw as f32-lbl_w)/2.0) as i32,by+12,btn_fg);
-            });
+        let look = login_mac::FieldLook {
+            style,
+            focused: !locked && self.login_focus == LoginFocus::Password,
+            caret: sankasi_toolkit::controls::caret_blink_on(now, self.last_typing),
+            dx: self.shake_dx as f32 * sc,
+            inset: 0.0,
+            arrow_hover: self.sign_in_hovered,
+            arrow_focused: self.login_focus == LoginFocus::SignIn,
+        };
+        // BL1891: while locked the line is the countdown ("Try again in 1:59"); BL4891: "Authenticating…" while greetd checks the password, so a slow
+        // check is not mistaken for a dead click. Caps Lock is said here too, beside an error as well: it is the likeliest reason for one.
+        let (line, line_col) = match (lock_text.as_deref().or(login.error.as_deref()), login.authenticating) {
+            (Some(e), _) => (login_mac::status_line(e, login.caps_lock), login_mac::ERROR),
+            (None, true) => ("Signing in\u{2026}".to_string(), [255, 255, 255]),
+            (None, false) => (login_mac::status_line("", login.caps_lock), [255, 255, 255]),
+        };
+        let group = (g.name.0, g.name.1, g.name.2, g.status.1 + g.status.3 - g.name.1);
+        px_pass_at(buf, group, 24.0 * sc, |px, w, h, dx, dy| {
+            let g = g.shifted(dx, dy);
+            login_mac::paint_name(px, w, h, &g, text, &username);
+            login_mac::paint_field(px, w, h, &g, text, &what, &look);
+            login_mac::paint_status(px, w, h, &g, text, &line, line_col.map(f32::from));
+        });
 
-        // --- BL542: Guest session button (muted outline style, below Log In) ---
-        if login.allow_guest {
-            let (gx, gy, gw, gh) = self.layout.guest_button;
-            let guest_bg: Rgb = if hc { hc_border } else if self.guest_hovered { theme.hover } else { theme.panel };
-            let guest_fg: Rgb = if hc { [0, 0, 0] } else { theme.fg };
-            let guest_bg = sankasi_toolkit::press::fill(buf, theme, (gx,gy,gw as i32,gh as i32), guest_bg, false);
-            crate::glass::fill_rr(buf, (gx as f32, gy as f32, gw as f32, gh as f32), 8.0, guest_bg, 1.0);
-            if self.login_focus == LoginFocus::Guest {
-                let focus = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or(accent) };
-                crate::glass::stroke_rr(buf, (gx as f32, gy as f32, gw as f32, gh as f32), 8.0, 2.0, focus, 1.0);
-            }
-            let glbl = "Guest Session";
-            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
-                font_body.role_scale(), |headline| {
-                    let glbl_w=headline.measure(glbl);
-                    draw_text(buf,headline,glbl,gx+((gw as f32-glbl_w)/2.0) as i32,gy+9,guest_fg);
-                });
+        // the bottom row: Sleep, Restart, Shut Down and Switch User
+        for (i, (what, r)) in login_mac::BottomAction::ALL.into_iter().zip(g.actions.iter()).enumerate() {
+            let look = login_mac::ActionLook { style, hover: self.hovered_power == Some(i), ..Default::default() };
+            px_pass(buf, *r, 24.0 * sc, |px, w, h, r| login_mac::paint_action(px, w, h, &g, text, r, what, what.label(), &look));
         }
 
-        // --- Session selector text below button ---
-        let sess_y = self.layout.session_selector.1;
-        // BL4359: the session is named once, by the chip below (it is drawn when there is a choice): no second line over it
-
-        // --- Error message ---
-        let message_gap = if self.accessibility.large_text { 28 } else { 20 };
-        let mut msg_y = sess_y + message_gap;
-        // BL1891: while locked the line is the countdown ("Try again in 1:59"): words and a time, not colour alone
-        if let Some(ref lt) = lock_text {
-            let lock_col = theme.token("danger").unwrap_or([255, 116, 121]);
-            let lt_w = font_caption.measure(lt);
-            draw_text(buf, font_caption, lt, cx - (lt_w / 2.0) as i32, msg_y, lock_col);
-            msg_y += message_gap;
-        }
-        if let Some(ref err) = login.error {
-            let err_col = theme.token("danger").unwrap_or([255, 116, 121]);
-            let err_w = font_caption.measure(err);
-            draw_text(buf, font_caption, err, cx - (err_w / 2.0) as i32, msg_y, err_col);
-            msg_y += message_gap;
-            // BL330: announce password errors for screen readers.
-            // Only update when the error text actually changed to avoid re-announcing
-            // every frame; callers should clear sr_announcement after consuming it.
-            if self.sr_announcement != *err {
-                // sr_announcement is &self here; we set it in handle_key/login paths.
-                // The draw path just reads it; the mutation happens in handle_key below.
-            }
-        }
-
-        // --- Caps Lock mark (shell-micro-visuals 4.1, BL1859) ---
-        // A pill of the elevated surface, opaque, with the lock icon and "Caps Lock" in the caption size in the secondary text
-        // colour; it stays in the password field (left of the show/hide button) while Caps Lock is on. Words and icon, never colour alone.
-        let _ = msg_y;
-        if login.caps_lock {
-            self.draw_caps_mark(buf, theme, font_caption, hc);
-        }
-
-        // BL4891: unmistakable authentication state — while greetd is checking the
-        // password the line under the field says "Authenticating…" in words, so a
-        // slow PAM check is never mistaken for a dead click. It replaces the error
-        // line's spot (no error can be showing while an attempt is in flight).
-        if login.authenticating {
-            let busy_col = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-            let busy = "Authenticating…";
-            let bw = font_caption.measure(busy);
-            draw_text(buf, font_caption, busy, cx - (bw / 2.0) as i32, msg_y, busy_col);
-        }
-
-        // --- BL5307: secondary action buttons (Log Out, Switch User) ---
-        // BL5307: Log Out has a danger-tinted rim for distinct confirmation context,
-        // visually separating it from the neutral Switch User capsule.
-        if let Some((lx, ly, lw, lh)) = self.layout.log_out_button {
-            let lo_fill = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or([30, 34, 40]), [255, 255, 255], 0.10);
-            if hc || sw {
-                crate::glass::fill_rr(buf, (lx as f32, ly as f32, lw as f32, lh as f32), lh as f32 / 2.0, lo_fill, 0.85);
-            } else {
-                glass_pass(buf, (lx as f32, ly as f32, lw as f32, lh as f32), |px, w, h, k, rr| {
-                    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85);
-                });
-            }
-            // BL5307: danger-tinted rim on Log Out for distinct confirmation context.
-            let danger = theme.token("danger").unwrap_or([200, 60, 60]);
-            crate::glass::stroke_rr(buf, (lx as f32, ly as f32, lw as f32, lh as f32), lh as f32 / 2.0, 1.5, danger, 0.70);
-            let lo_lbl = "Log Out";
-            let lo_w = font_caption.measure(lo_lbl);
-            let lo_y = ly + (lh as i32 - font_caption.line_height().ceil() as i32) / 2;
-            // BL5307 (loop #18): danger-coloured label for contrast against grey housing
-            draw_text(buf, font_caption, lo_lbl, lx + (lw as i32 - lo_w as i32) / 2, lo_y, danger);
-        }
-        if let Some((sx, sy, suw, sh)) = self.layout.switch_user_button {
-            let su_fill = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or([30, 34, 40]), [255, 255, 255], 0.10);
-            if hc || sw {
-                crate::glass::fill_rr(buf, (sx as f32, sy as f32, suw as f32, sh as f32), sh as f32 / 2.0, su_fill, 0.85);
-            } else {
-                glass_pass(buf, (sx as f32, sy as f32, suw as f32, sh as f32), |px, w, h, k, rr| {
-                    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85);
-                });
-            }
-            let su_lbl = "Switch User";
-            let su_w = font_caption.measure(su_lbl);
-            let su_y = sy + (sh as i32 - font_caption.line_height().ceil() as i32) / 2;
-            draw_text(buf, font_caption, su_lbl, sx + (suw as i32 - su_w as i32) / 2, su_y, text_primary);
-        }
-
-        // --- Bottom area (BL4367: no strip — the controls sit straight on the gradient) ---
-        let bot_h: u32 = 40;
-        let bot_y = h as i32 - bot_h as i32;
-        if hc {
-            buf.fill_rect(0, bot_y, w, 2, hc_border);
-        }
-        if login.users.len() > 1 {
-            draw_text(buf, font_caption, "Other user…", 24, bot_y + 14, muted);
-        }
+        // --- Bottom corners: the session, the keyboard layout and Accessibility, plain text on the wallpaper ---
         let accessibility = accessibility_layout(w, h, self.accessibility.large_text);
         let (ax, ay, aw, ah) = accessibility.button;
-        if !hc && !sw {
-            // BL5600: a small frosted capsule
-            glass_pass(buf, (ax as f32, ay as f32, aw as f32, ah as f32), |px, w, h, k, rr| sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85));
-        }
         sankasi_toolkit::press::draw(buf, theme, (ax,ay,aw as i32,ah as i32), 6);
         if self.accessibility_hovered || self.accessibility_button_focused {
             crate::glass::stroke_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 6.0, 2.0, accent, 1.0);
@@ -1739,18 +1118,6 @@ impl GreeterUi {
             } else {
                 format!("Session: {}", login.session_name())
             };
-            // BL9244 (pc5/greeter-session-selector-glass-capsule): session selector
-            // uses frosted glass capsule with rim highlight and backdrop transmission
-            // per liquid-glass.md line 6 ("pill and circle geometry, full capsules
-            // radius=height/2"), not an opaque matte dropdown.
-            if !hc && !sw {
-                glass_pass(buf, (sel_x as f32, sel_y as f32, sel_w as f32, sel_h as f32), |px, w, h, k, rr| {
-                    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85);
-                });
-                // 1 px rim highlight for visible glass contour
-                let rim_col = theme.token("text_primary").unwrap_or(theme.fg);
-                crate::glass::stroke_rr(buf, (sel_x as f32, sel_y as f32, sel_w as f32, sel_h as f32), sel_h as f32 / 2.0, 1.0, rim_col, 0.10);
-            }
             if focused {
                 crate::glass::stroke_rr(buf, (sel_x as f32, sel_y as f32, sel_w as f32, sel_h as f32), 8.0, 2.0, accent, 1.0);
             }
@@ -1782,33 +1149,9 @@ impl GreeterUi {
         if let Some((kx, ky, kw, kh)) = self.layout.kbd_layout_indicator {
             let abbr = login.current_keyboard_layout_abbr();
             let kbd_fg = if hc { hc_fg } else if sw { theme.token("text_secondary").unwrap_or([184, 191, 202]) } else { [238, 242, 252] };
-            if !hc && !sw {
-                // BL5600: the layout as a small frosted capsule
-                let (cw, ch) = (kw.max(56) as f32, (kh as f32).min(36.0));
-                glass_pass(buf, (kx as f32 + (kw as f32 - cw) / 2.0, ky as f32 + (kh as f32 - ch) / 2.0, cw, ch), |px, w, h, k, rr| sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85));
-            }
             let aw = font_caption.measure(abbr);
             let ay2 = ky + ((kh as f32 - font_caption.line_height()) / 2.0) as i32;
             draw_text(buf, font_caption, abbr, kx + ((kw as f32 - aw) / 2.0) as i32, ay2, kbd_fg);
-        }
-
-        // --- Power buttons (bottom-centre of card, smaller) ---
-        let labels = ["Sleep", "Restart", "Shut Down"]; // BL4369: exactly Sleep per greeter-review-4dec.md
-        let rects = [self.layout.power_suspend, self.layout.power_restart, self.layout.power_shutdown];
-        let hover_fill = theme.token("hover");
-        for (i, &(rx, ry, rw, rh)) in rects.iter().enumerate() {
-            if self.hovered_power == Some(i) {
-                if let Some(hf) = hover_fill {
-                    buf.fill_rect(rx, ry, rw, rh, hf);
-                }
-            }
-            if !hc && !sw {
-                // BL5600: each power action is a small frosted capsule
-                glass_pass(buf, (rx as f32, ry as f32, rw as f32, rh as f32), |px, w, h, k, rr| sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85));
-            }
-            sankasi_toolkit::press::draw(buf, theme, (rx,ry,rw as i32,rh as i32), 6);
-            let tw_m = font_caption.measure(labels[i]);
-            draw_text(buf, font_caption, labels[i], rx + ((rw as f32 - tw_m) / 2.0) as i32, ry + ((rh as f32 - font_caption.line_height()) / 2.0) as i32, muted);
         }
 
         // --- BL330/BL2692: On-Screen Keyboard (rendered AFTER bottom bar so keys are visible) ---
@@ -1932,7 +1275,6 @@ impl GreeterUi {
         self.guest_hovered = false;
         self.hovered_avatar = None;
         self.pressed_avatar = None;
-        self.show_hide_hovered = false;
         self.hovered_power = None;
         self.sr_announcement = "Accessibility. High Contrast".into();
     }
@@ -1976,7 +1318,7 @@ impl GreeterUi {
         let mut nodes = Vec::new();
         // User tiles as role="button"
         for &(user_idx, ax, ay, aw, ah) in &self.layout.avatar_row {
-            let name = login.users.get(user_idx).map(|u| u.name.as_str()).unwrap_or("Unknown");
+            let name = login.users.get(user_idx).map(|u| u.label()).unwrap_or_else(|| "Unknown".into());
             let selected = if user_idx == login.selected_user { ", selected" } else { "" };
             nodes.push(("button", format!("User {}{}", name, selected), (ax, ay, aw, ah)));
         }
@@ -2182,6 +1524,7 @@ impl GreeterUi {
                 if login.allow_guest && self.login_focus == LoginFocus::Guest {
                     self.login_focus = LoginFocus::Avatar;
                     login.selected_user = login.users.len().saturating_sub(1);
+                    self.relayout(login);
                     login.clear_password();
                     login.error = None;
                     if let Some(u) = login.users.get(login.selected_user) {
@@ -2191,6 +1534,7 @@ impl GreeterUi {
                 }
                 self.login_focus = LoginFocus::Avatar;
                 login.prev_user();
+                self.relayout(login);
                 // BL330: announce selected user for screen readers.
                 if let Some(u) = login.users.get(login.selected_user) {
                     self.sr_announcement = format!("User {}, {} of {}", u.name, login.selected_user + 1, login.users.len());
@@ -2208,6 +1552,7 @@ impl GreeterUi {
                 }
                 self.login_focus = LoginFocus::Avatar;
                 login.next_user();
+                self.relayout(login);
                 // BL330: announce selected user for screen readers.
                 if let Some(u) = login.users.get(login.selected_user) {
                     self.sr_announcement = format!("User {}, {} of {}", u.name, login.selected_user + 1, login.users.len());
@@ -2262,7 +1607,7 @@ impl GreeterUi {
         let l = &self.layout;
         let mut t = Tree { app_id: "sankasi-greeter".into(), window_title: "Sign in".into(), nodes: Vec::new(), meta: Default::default() };
         if !self.clock_text.is_empty() {
-            t.nodes.push(node("clock", Role::Label, self.clock_text.clone(), (l.card.0, l.card.1 - 24, l.card.2, 20), false, false));
+            t.nodes.push(node("clock", Role::Label, self.clock_text.clone(), (l.card.0, (self.surface_size.1 as f32 * 0.085) as i32, l.card.2, 120), false, false));
         }
         let who = login.selected_username().to_string();
         for (i, x, y, w, h) in &l.avatar_row {
@@ -2276,7 +1621,6 @@ impl GreeterUi {
         // the characters typed are not readable by assistive technology: the field says how many it holds, never what
         pw.text = Some(TextContent { text: String::new(), caret: 0, selection: None });
         t.nodes.push(pw);
-        t.nodes.push(node("show-hide", Role::Button, if self.password_visible { "Hide password".into() } else { "Show password".into() }, l.show_hide_btn, false, false));
         t.nodes.push(node("sign-in", Role::Button, "Sign in".into(), l.sign_in_button, self.login_focus == LoginFocus::SignIn, false));
         if login.allow_guest {
             t.nodes.push(node("guest", Role::Button, "Guest session".into(), l.guest_button, self.login_focus == LoginFocus::Guest, false));
@@ -2309,10 +1653,13 @@ impl GreeterUi {
         for (key, name, r) in [("power-suspend", "Suspend", l.power_suspend), ("power-restart", "Restart", l.power_restart), ("power-shutdown", "Shut down", l.power_shutdown)] {
             t.nodes.push(node(key, Role::Button, name.into(), r, false, false));
         }
+        if let Some(r) = l.switch_user_button {
+            t.nodes.push(node("switch-user", Role::Button, "Switch user".into(), r, false, false));
+        }
         let al = accessibility_layout(self.surface_size.0, self.surface_size.1, self.accessibility.large_text);
         t.nodes.push(node("accessibility", Role::Button, "Accessibility options".into(), al.button, self.accessibility_button_focused, self.a11y_panel_open));
         if let Some(e) = &login.error {
-            let mut n = node("error", Role::Alert, e.clone(), (l.card.0, l.card.1 + l.card.3 as i32 - 28, l.card.2, 24), false, false);
+            let mut n = node("error", Role::Alert, e.clone(), (l.card.0, l.password_field.1 + l.password_field.3 as i32 + 8, l.card.2, 18), false, false);
             n.text = Some(TextContent { text: e.clone(), caret: 0, selection: None });
             t.nodes.push(n);
         }
@@ -2434,18 +1781,12 @@ impl GreeterUi {
             changed = true;
         }
 
-        // Show/hide password toggle hover.
-        let sh_hover = hit(ix, iy, self.layout.show_hide_btn);
-        if sh_hover != self.show_hide_hovered {
-            self.show_hide_hovered = sh_hover;
-            changed = true;
-        }
-
         // Power buttons hover.
         let rects = [
             self.layout.power_suspend,
             self.layout.power_restart,
             self.layout.power_shutdown,
+            self.layout.switch_user_button.unwrap_or((0, 0, 0, 0)),
         ];
         let mut new_power = None;
         for (i, r) in rects.iter().enumerate() {
@@ -2543,7 +1884,8 @@ impl GreeterUi {
             self.open_accessibility();
             return Action::Redraw;
         }
-        if hit(x, y, self.layout.password_field) && !hit(x, y, self.layout.show_hide_btn) {
+        // the arrow is there once something is typed; before that its place is part of the field
+        if hit(x, y, self.layout.password_field) && !(self.sign_in_hovered && !login.password.is_empty()) {
             self.accessibility_button_focused = false;
             self.login_focus = LoginFocus::Password;
             return Action::Redraw;
@@ -2552,34 +1894,6 @@ impl GreeterUi {
         if let Some(r) = self.layout.kbd_layout_indicator {
             if hit(x, y, r) {
                 login.next_keyboard_layout();
-                return Action::Redraw;
-            }
-        }
-        // BL5252: language/timezone selector click cycles through options.
-        // Recompute selector rects from card layout (same geometry as draw_with_fonts).
-        {
-            let (cx, cy, cw, ch) = self.layout.card;
-            let backdrop_w: u32 = 420u32.min(cw.saturating_sub(32)).max(300);
-            let backdrop_h: u32 = 340;
-            let backdrop_x = cx + (cw as i32 - backdrop_w as i32) / 2;
-            let backdrop_y = cy + 10;
-            let welcome_y = backdrop_y + 24;
-            let cap_h: u32 = 32;
-            let cap_w: u32 = 120;
-            let lang_x = backdrop_x + 24;
-            let lang_y = welcome_y + 40;
-            let tz_x = lang_x + cap_w as i32 + 12;
-            let tz_w: u32 = 140;
-            // Language selector hit test.
-            if hit(x, y, (lang_x, lang_y, cap_w, cap_h)) {
-                let next = (self.selected_lang_index.get() + 1) % LANG_OPTIONS.len();
-                self.selected_lang_index.set(next);
-                return Action::Redraw;
-            }
-            // Timezone selector hit test.
-            if hit(x, y, (tz_x, lang_y, tz_w, cap_h)) {
-                let next = (self.selected_tz_index.get() + 1) % TZ_OPTIONS.len();
-                self.selected_tz_index.set(next);
                 return Action::Redraw;
             }
         }
@@ -2594,25 +1908,19 @@ impl GreeterUi {
             self.login_focus = LoginFocus::SignIn;
             return Action::LoginAttempt;
         }
-        // BL5142: inline arrow button submits the password (like pressing Enter)
-        // when there is input; only toggles visibility when the field is empty.
-        // The previous behaviour (always toggling visibility) made the button
-        // useless for login — testers expected it to submit.
-        if self.show_hide_hovered {
-            self.accessibility_button_focused = false;
-            self.login_focus = LoginFocus::Password;
-            if !login.password.is_empty() {
-                return Action::LoginAttempt;
-            }
-            self.password_visible = !self.password_visible;
-            return Action::Redraw;
-        }
         if let Some(idx) = self.hovered_power {
             let act = match idx {
                 0 => PowerAction::Suspend,
                 1 => PowerAction::Reboot,
                 2 => PowerAction::Shutdown,
-                _ => return Action::None,
+                // BL10025: Switch User goes to the next person, the keyboard on the avatars (Up and Down go on from there)
+                _ => {
+                    if self.login_focus != LoginFocus::Guest {
+                        self.login_focus = LoginFocus::Avatar;
+                    }
+                    const KEY_DOWN: u32 = 108;
+                    return self.handle_key(KEY_DOWN, Default::default(), login);
+                }
             };
             return Action::Power(act);
         }
@@ -2641,7 +1949,13 @@ impl GreeterUi {
                     self.sr_announcement = "Guest Session".into();
                     return Action::GuestSession;
                 }
+                if login.selected_user != user_idx {
+                    // what was typed for one person is never sent for another
+                    login.clear_password();
+                    login.error = None;
+                }
                 login.selected_user = user_idx;
+                self.relayout(login);
                 // BL3331: click on tile focuses password field.
                 self.login_focus = LoginFocus::Password;
                 self.sr_announcement = format!("User {}, {} of {}", login.users[user_idx].name, user_idx + 1, login.users.len());
@@ -2651,12 +1965,14 @@ impl GreeterUi {
         if let Some(r) = self.layout.avatar_scroll_left {
             if hit(x, y, r) {
                 self.avatar_scroll_offset = self.avatar_scroll_offset.saturating_sub(1);
+                self.relayout(login);
                 return Action::Redraw;
             }
         }
         if let Some(r) = self.layout.avatar_scroll_right {
             if hit(x, y, r) {
                 self.avatar_scroll_offset += 1;
+                self.relayout(login);
                 return Action::Redraw;
             }
         }
@@ -2688,6 +2004,19 @@ fn glass_pass(buf: &mut Renderer, r: (f32, f32, f32, f32), f: impl FnOnce(&mut [
     sankasi_toolkit::login_glass::argb_pass(buf.pixels_mut(), bw, bh, region, |px, rw, rh, ox, oy| {
         f(px, rw, rh, sc, (x - ox as f32, y - oy as f32, w, h));
     });
+}
+
+/// BL10025: draw with the painters of `login_mac` round the device-px rect `r`: `f` gets an RGBA copy of it with `m` px around, and `r` in that copy.
+fn px_pass(buf: &mut Renderer, r: (f32, f32, f32, f32), m: f32, f: impl FnOnce(&mut [u8], u32, u32, (f32, f32, f32, f32))) {
+    px_pass_at(buf, r, m, |px, w, h, dx, dy| f(px, w, h, (r.0 + dx, r.1 + dy, r.2, r.3)));
+}
+
+/// [`px_pass`] giving the offset to add to a frame position instead.
+fn px_pass_at(buf: &mut Renderer, r: (f32, f32, f32, f32), m: f32, f: impl FnOnce(&mut [u8], u32, u32, f32, f32)) {
+    let (bw, bh) = buf.size_px();
+    let (x, y) = ((r.0 - m).floor(), (r.1 - m).floor());
+    let region = (x as i32, y as i32, (r.0 + r.2 + m - x).ceil() as u32, (r.1 + r.3 + m - y).ceil() as u32);
+    sankasi_toolkit::login_glass::argb_pass(buf.pixels_mut(), bw, bh, region, |px, w, h, ox, oy| f(px, w, h, -(ox as f32), -(oy as f32)));
 }
 
 fn hit(x: i32, y: i32, rect: (i32, i32, u32, u32)) -> bool {
@@ -2856,21 +2185,13 @@ mod tests {
         let ui = GreeterUi::new(&login);
         // BL2520 replaced the prev / next arrows with the horizontal avatar row: one 64 px circle per user
         assert_eq!(ui.layout.avatar_row.len(), 2, "the avatar row has one circle per user");
-        assert!(ui.layout.user_prev.is_none() && ui.layout.user_next.is_none(), "the old prev/next arrows are gone");
     }
 
     #[test]
-    fn layout_hides_user_arrows_for_single_user() {
+    fn layout_has_one_avatar_and_no_scroll_arrows_for_a_single_user() {
         let login = test_login_state();
         let ui = GreeterUi::new(&login);
-        assert!(
-            ui.layout.user_prev.is_none(),
-            "prev arrow must be hidden for single user"
-        );
-        assert!(
-            ui.layout.user_next.is_none(),
-            "next arrow must be hidden for single user"
-        );
+        assert!(ui.layout.avatar_scroll_left.is_none() && ui.layout.avatar_scroll_right.is_none());
     }
 
     /// Helper: render the greeter and count the pixels that differ from the frame's own backdrop (BL686: the
@@ -3230,16 +2551,9 @@ mod bl686_tests {
         ui.layout(1920, 1080, &login);
         // BL5142: avatar grew to 96 px (radius 48) for premium look.
         assert_eq!(ui.layout.avatar_r, 48);
-        // BL5142: 32 px under the card's top edge; the username and password field follow it with 24 + 30 px
-        let (_, card_y, _, card_h) = ui.layout.card;
-        assert_eq!(ui.layout.avatar_cy - 36 - card_y, 32); // BL5307: AVATAR_R reduced to 36
-        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 36 + 24 + 30); // BL5307: AVATAR_R reduced to 36
-        assert_eq!(card_h, 362, "BL5142: the card fits its contents with larger avatar");
-        // BL4369: the power row is a bottom-centre row of the screen (48 px above
-        // the bottom edge), no longer the bottom of the card.
-        let (_, _, _, pwr_h) = ui.layout.power_suspend;
-        assert!(ui.layout.power_suspend.1 + pwr_h as i32 <= 1080, "the power buttons fit the screen");
-        assert_eq!(ui.layout.power_suspend.1 + pwr_h as i32 + 48, 1080, "the power row is 48 px above the bottom edge");
+        // BL10025: the avatar at 72 % of the height; the power controls are whole
+        assert!((ui.layout.avatar_cy - 1080 * 72 / 100).abs() <= 1);
+        assert!(ui.layout.power_suspend.1 + ui.layout.power_suspend.3 as i32 <= 1080, "the power buttons fit the screen");
     }
 
     #[test]
@@ -3766,21 +3080,6 @@ mod bl255_tests {
 mod bl1213_tests;
 
 #[cfg(test)]
-#[path = "../../../tools/test-support/bl1347.rs"]
-mod bl1347_support;
-
-#[test]
-fn bl1347_greeter_guest_uses_selected_pixels() {
- for t in [Theme::dark(),Theme::light()] {
-  let mut login=LoginState::new();login.allow_guest=true;let mut ui=GreeterUi::new(&login);ui.layout(1280,800,&login);
-  let r=ui.layout.guest_button;
-  let (mut fd,mut fh,mut fb,mut fc)=(FontCache::new(40.0),FontCache::new(13.0),FontCache::new(13.0),FontCache::new(12.0));
-  bl1347_support::exercise(if t.dark {"greeter-dark"} else {"greeter-light"},&t,(r.0,r.1,r.2 as i32,r.3 as i32),(1280,800),
-   |b| ui.draw(b,&t,&mut fd,&mut fh,&mut fb,&mut fc,&login));
- }
-}
-
-#[cfg(test)]
 mod bl1354_typography_tests {
     use super::*;
     #[test]
@@ -3935,27 +3234,11 @@ mod bl1174_render_tests {
     }
 
     #[test]
-    fn bl1174_error_text_appears_as_danger_coloured_pixels() {
-        let buf_err = render(&login_with_error());
-        let buf_ok = render(&login_without_error());
-
-        // BL4658: error text is drawn at msg_y = sess_y + message_gap, where
-        // sess_y = pwr_y - 34 and pwr_y = h - 48 - pwr_h. At 1920×1080 this
-        // places msg_y around 974. Scan the central band y=940..1040 to cover it.
-        let (cx, y0, y1) = (960u32, 940u32, 1040u32);
-        let x0 = cx - 200;
-        let x1 = cx + 200;
-
-        let d_err = count_danger_px(&buf_err, x0, x1, y0, y1, 40);
-        let d_ok = count_danger_px(&buf_ok, x0, x1, y0, y1, 40);
-
-        assert!(
-            d_err > d_ok + 10,
-            "BL1174: error state must show more danger pixels than ok \
-             (err={}, ok={})",
-            d_err,
-            d_ok
-        );
+    fn bl1174_the_error_is_written_under_the_field() {
+        let (err, ok) = (render(&login_with_error()), render(&login_without_error()));
+        let g = login_mac::geometry(1920.0, 1080.0, 1.0, 1.0, 3);
+        let n = (g.status.1 as u32..(g.status.1 + g.status.3) as u32).flat_map(|y| (760u32..1160).map(move |x| (x, y))).filter(|&(x, y)| rgb_at(&err, x, y) != rgb_at(&ok, x, y)).count();
+        assert!(n > 100, "BL1174: the error's words are under the field ({n} px)");
     }
 
     #[test]
@@ -3978,69 +3261,6 @@ mod bl1174_render_tests {
         );
     }
 
-    #[test]
-    fn bl1174_error_border_uses_danger_colour_not_normal_border() {
-        // Render with layout so we can read the actual password_field rect.
-        let login_err = login_with_error();
-        let login_ok = login_without_error();
-        let mut ui_err = GreeterUi::new(&login_err);
-        let mut ui_ok = GreeterUi::new(&login_ok);
-        // BL4658: move focus off the password field so the BL4516 focus ring
-        // (accent colour) does not overwrite the danger border we are testing.
-        ui_err.login_focus = LoginFocus::SignIn;
-        ui_ok.login_focus = LoginFocus::SignIn;
-        let (w, h) = (1920u32, 1080u32);
-        ui_err.layout(w, h, &login_err);
-        ui_ok.layout(w, h, &login_ok);
-
-        let (px, py, pw, ph) = ui_err.layout.password_field;
-        // BL4658: sample along the bottom border edge where the danger stroke
-        // is most visible. The field is drawn with stroke_rr which paints a
-        // rounded-rect border; sample at py + ph - 2 (inner bottom edge).
-        let fy = (py as u32) + ph - 2;
-        let fx_start = px as u32 + 10;
-        let fx_end = fx_start + pw.min(60);
-
-        let mut buf_err = Renderer::new(w, h);
-        let mut buf_ok = Renderer::new(w, h);
-        let theme = Theme::dark();
-        let (mut fd, mut fh, mut fb, mut fc) = (
-            FontCache::new(40.0),
-            FontCache::new(13.0),
-            FontCache::new(13.0),
-            FontCache::new(12.0),
-        );
-        ui_err.draw(&mut buf_err, &theme, &mut fd, &mut fh, &mut fb, &mut fc, &login_err);
-        let (mut fd2, mut fh2, mut fb2, mut fc2) = (
-            FontCache::new(40.0),
-            FontCache::new(13.0),
-            FontCache::new(13.0),
-            FontCache::new(12.0),
-        );
-        ui_ok.draw(&mut buf_ok, &theme, &mut fd2, &mut fh2, &mut fb2, &mut fc2, &login_ok);
-
-        let mut de = 0u32;
-        let mut dok = 0u32;
-        for x in fx_start..fx_end {
-            let [re, ge, be] = rgb_at(&buf_err, x, fy);
-            let [ro, go, bo] = rgb_at(&buf_ok, x, fy);
-            if re > ge.saturating_add(30) && re > be.saturating_add(30) {
-                de += 1;
-            }
-            if ro > go.saturating_add(30) && ro > bo.saturating_add(30) {
-                dok += 1;
-            }
-        }
-
-        assert!(
-            de > dok,
-            "BL1174: error border must use danger colour \
-             (err_danger={}, ok_danger={}, field_y={})",
-            de,
-            dok,
-            fy
-        );
-    }
 }
 
 /// BL1155: Lock screen password field — headless tests verifying input masking
@@ -4413,7 +3633,7 @@ mod bl4319_tests {
     use crate::login::{GreeterUser, LoginState};
 
     #[test]
-    fn footer_rows_are_separate_and_session_is_above_power_controls() {
+    fn the_session_is_clear_of_the_power_controls() {
         let login = LoginState {
             users: vec![GreeterUser { name: "alice".into(), uid: 1000, avatar_path: None }],
             selected_user: 0,
@@ -4421,10 +3641,8 @@ mod bl4319_tests {
         };
         let mut ui = GreeterUi::new(&login);
         ui.layout(1920, 1080, &login);
-        let session_bottom = ui.layout.session_selector.1 + ui.layout.session_selector.3 as i32;
-        assert!(session_bottom < ui.layout.power_restart.1,
-            "BL4319: Session row must not overlap Restart (session bottom {}, restart y {})",
-            session_bottom, ui.layout.power_restart.1);
+        let (s, p) = (ui.layout.session_selector, ui.layout.power_suspend);
+        assert!(s.0 + s.2 as i32 <= p.0 || s.1 + s.3 as i32 <= p.1, "BL4319: the session must not overlap the power controls ({s:?}, {p:?})");
         assert!(ui.layout.power_restart.0 > ui.layout.power_suspend.0);
     }
 }
@@ -4612,27 +3830,6 @@ mod bl5252_tests {
     use sankasi_toolkit::text::FontCache;
     use sankasi_ui::theme::Theme;
 
-    /// BL5252: the greeter backdrop uses tint alpha 0.34 and radius 20 px
-    /// matching the lock screen glass material specification.
-    #[test]
-    fn bl5252_greeter_card_uses_lock_screen_glass_parameters() {
-        let src = include_str!("ui.rs");
-        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
-        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
-        let draw_body = &src[draw_start..draw_end];
-        // BL5600 supersedes the BL5252 card: no card (opaque or glass) behind the controls any more
-        assert!(
-            draw_body.contains("no card behind the controls"),
-            "BL5600: the greeter has no card behind the controls"
-        );
-        assert!(
-            !draw_body.contains("20.0, glass_tint, 0.34"),
-            "BL5600: the glass card fill is gone"
-        );
-    }
-
-
-
     /// BL5142: the greeter draw path calls load_and_draw_wallpaper instead of
     /// unconditionally painting the matte gradient, so a real wallpaper file
     /// produces a blurred backdrop rather than the flat dark gradient.
@@ -4693,7 +3890,7 @@ mod bl5252_tests {
         // BL5600: the wallpaper is softly blurred and enlivened, so it stays green but is not the exact pixel
         let corner_px = buf.pixels()[0] & 0xFFFFFF;
         let (r, g, b) = ((corner_px >> 16) & 0xFF, (corner_px >> 8) & 0xFF, corner_px & 0xFF);
-        assert!(g > 200 && g > r + 100 && g > b + 100,
+        assert!(g > 170 && g > r + 100 && g > b + 100,
             "BL5142: greeter must render the wallpaper (green) as backdrop, not a gradient ({:#x})", corner_px);
     }
 
@@ -4715,79 +3912,21 @@ mod bl5252_tests {
         );
     }
 
-    /// BL5252 (fixes VERIFY FAIL): behavioral test proving language and timezone
-    /// selectors are functional controls that cycle through options on click,
-    /// not hard-coded decorations. Uses Cell-based indices so no &mut self
-    /// is needed on draw.
+    /// BL5142 BL10025: the arrow in the field submits what is typed, and does nothing while the field is empty (it is not drawn then).
     #[test]
-    fn bl5252_selectors_cycle_on_click() {
+    fn bl5142_the_arrow_submits_only_what_is_typed() {
         let mut login = LoginState::new();
         let mut ui = GreeterUi::new(&login);
-        // Verify initial state.
-        assert_eq!(ui.selected_lang_index.get(), 0, "BL5252: initial lang index must be 0");
-        assert_eq!(ui.selected_tz_index.get(), 0, "BL5252: initial tz index must be 0");
-        // Simulate click on language selector by setting last_click coords
-        // to the centre of the computed lang capsule rect, then calling handle_click.
-        // The rect is recomputed in handle_click from card layout.
-        let (cx, cy, cw, _ch) = ui.layout.card;
-        let backdrop_w: u32 = 420u32.min(cw.saturating_sub(32)).max(300);
-        let backdrop_x = cx + (cw as i32 - backdrop_w as i32) / 2;
-        let backdrop_y = cy + 10;
-        let welcome_y = backdrop_y + 24;
-        let lang_x = backdrop_x + 24;
-        let lang_y = welcome_y + 40;
-        let cap_w: u32 = 120;
-        let cap_h: u32 = 32;
-        ui.last_click_x = lang_x + (cap_w as i32) / 2;
-        ui.last_click_y = lang_y + (cap_h as i32) / 2;
-        let action = ui.handle_click(&mut login);
-        assert!(matches!(action, Action::Redraw), "BL5252: lang click must trigger Redraw");
-        assert_eq!(ui.selected_lang_index.get(), 1, "BL5252: lang index must advance to 1 after click");
-        // Click timezone selector.
-        let tz_x = lang_x + cap_w as i32 + 12;
-        let tz_w: u32 = 140;
-        ui.last_click_x = tz_x + (tz_w as i32) / 2;
-        ui.last_click_y = lang_y + (cap_h as i32) / 2;
-        let action = ui.handle_click(&mut login);
-        assert!(matches!(action, Action::Redraw), "BL5252: tz click must trigger Redraw");
-        assert_eq!(ui.selected_tz_index.get(), 1, "BL5252: tz index must advance to 1 after click");
-        // Verify options have multiple entries.
-        assert!(LANG_OPTIONS.len() >= 3, "BL5252: LANG_OPTIONS must have >= 3 entries");
-        assert!(TZ_OPTIONS.len() >= 3, "BL5252: TZ_OPTIONS must have >= 3 entries");
-    }
-
-    /// BL5142 (fixes VERIFY FAIL): inline arrow button submits password when
-    /// non-empty instead of toggling visibility. The previous behaviour made
-    /// the button useless for login — testers expected it to submit.
-    #[test]
-    fn bl5142_arrow_button_submits_password_when_nonempty() {
-        let mut login = LoginState::new();
-        login.password = "secret".into();
-        let mut ui = GreeterUi::new(&login);
-        // Simulate hover over the show/hide button region.
-        ui.show_hide_hovered = true;
-        let action = ui.handle_click(&mut login);
-        assert!(
-            matches!(action, Action::LoginAttempt),
-            "BL5142: arrow button must submit (LoginAttempt) when password is non-empty, got {:?}",
-            action
-        );
-    }
-
-    /// BL5142: arrow button toggles visibility only when password is empty.
-    #[test]
-    fn bl5142_arrow_button_toggles_visibility_when_empty() {
-        let mut login = LoginState::new();
+        let (x, y, w, h) = ui.layout.sign_in_button;
+        let mut press = |login: &mut LoginState| {
+            ui.handle_pointer_move((x + w as i32 / 2) as f64, (y + h as i32 / 2) as f64);
+            (ui.last_click_x, ui.last_click_y) = (x + w as i32 / 2, y + h as i32 / 2);
+            ui.handle_click(login)
+        };
         login.password.clear();
-        let mut ui = GreeterUi::new(&login);
-        ui.show_hide_hovered = true;
-        let action = ui.handle_click(&mut login);
-        assert!(
-            matches!(action, Action::Redraw),
-            "BL5142: arrow button must toggle visibility (Redraw) when password is empty, got {:?}",
-            action
-        );
-        assert!(ui.password_visible, "BL5142: password_visible must toggle to true");
+        assert!(!matches!(press(&mut login), Action::LoginAttempt), "nothing typed, nothing sent");
+        login.password = "secret".into();
+        assert!(matches!(press(&mut login), Action::LoginAttempt), "the arrow submits the password");
     }
 
     /// BL5554 (astra29/greeter-glass): the greeter renders a frosted glass
@@ -4832,22 +3971,6 @@ mod bl5252_tests {
         );
     }
 
-    /// BL5554: verify auth_card is called on the shipped draw path (not dead code).
-    #[test]
-    fn bl5554_auth_card_called_on_shipped_draw_path() {
-        let src = include_str!("ui.rs");
-        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
-        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
-        let draw_body = &src[draw_start..draw_end];
-        assert!(
-            draw_body.contains("login_glass::auth_card"),
-            "BL5554: draw_with_fonts must call login_glass::auth_card on the shipped path"
-        );
-        assert!(
-            draw_body.contains("glass_pass"),
-            "BL5554: auth_card must be applied via glass_pass for GPU-path rendering"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -4856,6 +3979,9 @@ mod bl5017_tests;
 #[cfg(test)]
 #[path = "bl5307_tests.rs"]
 mod bl5307_tests;
+#[cfg(test)]
+#[path = "bl10025_tests.rs"]
+mod bl10025_tests;
 
 #[cfg(test)]
 mod bl9241_tests {
@@ -4941,32 +4067,12 @@ mod bl9243_tests {
 }
 
 #[cfg(test)]
-mod bl9234_tests {
-    /// BL9234 (astra41/lock-user-picker-rings): the greeter's non-HC
-    /// avatar rendering must call `active_initial_disc` for the selected
-    /// account (solid white circle with dark glyph) and `initial_glyph`
-    /// only for unselected accounts (clear glass with 1 px rim). This
-    /// replaces the competing outer accent ring that undermined the
-    /// selected white avatar's visual weight.
-    #[test]
-    fn bl9234_selected_avatar_uses_active_initial_disc() {
-        let src = include_str!("ui.rs");
-        // Anchor on the BL9234 comment in the non-HC avatar branch
-        let marker = "BL9234 (astra41/lock-user-picker-rings): selected account";
-        let pos = src.find(marker)
-            .expect("BL9234: the fix must be documented with the backlog row id");
-        let body = &src[pos..pos + 1000];
-        assert!(
-            body.contains("active_initial_disc"),
-            "BL9234: selected avatar must call active_initial_disc for solid white circle"
-        );
-        assert!(
-            body.contains("if is_selected"),
-            "BL9234: must branch on is_selected to choose disc style"
-        );
-        assert!(
-            body.contains("initial_glyph") && body.contains("} else {"),
-            "BL9234: unselected avatars must use initial_glyph (not active_initial_disc)"
-        );
-    }
-}
+#[path = "bl10011_tests.rs"]
+mod bl10011_tests;
+
+#[cfg(test)]
+#[path = "bl10045_tests.rs"]
+mod bl10045_tests;
+#[cfg(test)]
+#[path = "bl10054_tests.rs"]
+mod bl10054_tests;

@@ -36,9 +36,9 @@ fn bl3942_add_source_button_has_hit_target() {
 #[test]
 fn bl3942_helper_text_after_add_source_button() {
     let src = include_str!("../src/panels/mod.rs");
-    // The helper text "Super+Space cycles sources" must appear after the button block.
+    // The helper text "Ctrl+Space cycles sources" must appear after the button block.
     assert!(
-        src.contains("cy += 36") && src.contains("Super+Space cycles sources"),
+        src.contains("cy += 36") && src.contains("Ctrl+Space cycles sources"),
         "BL3942: helper text must be drawn after Add Source button with spacing"
     );
 }

@@ -8,7 +8,7 @@ use crate::controls::Act;
 use crate::details::Column;
 use crate::model::Entry;
 use crate::trash_service::TrashRow;
-use sankasi_toolkit::icons::{blit_icon, IconCache};
+use sankasi_toolkit::icons::IconCache;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -21,6 +21,8 @@ pub const ROW_H: i32 = 28;
 pub const DELETED_W: i32 = 140;
 pub const SIZE_W: i32 = 80;
 pub const ORIGINAL_MIN: i32 = 200;
+/// BL10062: the Original location column is 160 px; Name takes what is left.
+pub const ORIGINAL_W: i32 = 160;
 pub const MARKER_W: i32 = 3;
 /// How long the pointer rests on an Original location cell before the full path shows.
 pub const TOOLTIP_DELAY_MS: u128 = 400;
@@ -29,6 +31,16 @@ const PAD: i32 = 16;
 pub const RELATIVE_FOR: Duration = Duration::from_secs(7 * 86_400);
 /// The rows are re-read from the .trashinfo files at most this often (the folder length also triggers a re-read).
 const REFRESH: Duration = Duration::from_secs(2);
+
+thread_local! {
+    /// BL10062: the entry indices of the whole selection (Put Back works on all of them, so all of them are filled).
+    static MARKED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// BL10062: the frame tells the table the selection before it is drawn.
+pub fn set_marked(indices: &[usize]) {
+    MARKED.with(|m| *m.borrow_mut() = indices.to_vec());
+}
 
 /// The Trash rows the table shows, keyed by the path of the trashed item.
 pub struct TrashData {
@@ -97,10 +109,10 @@ pub fn original_folder(r: &TrashRow) -> String {
     r.original.parent().map(|p| p.display().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "/".into())
 }
 
-/// (column, x, width) of the four columns inside `width`: Name and Original location share what Deleted and Size leave.
+/// (column, x, width) of the four columns inside `width`: Original location 160 px (BL10062), Deleted and Size fixed, Name the rest.
 pub fn columns(width: i32) -> [(Column, i32, i32); 4] {
     let rest = (width - 2 * PAD - DELETED_W - SIZE_W).max(0);
-    let original = (rest * 45 / 100).max(ORIGINAL_MIN).min(rest.max(ORIGINAL_MIN));
+    let original = ORIGINAL_W.min(rest);
     let name = (rest - original).max(0);
     let nx = PAD;
     let ox = nx + name;
@@ -163,7 +175,7 @@ pub fn draw(st: &crate::details::DetailsState, entries: &[Entry], selected: Opti
     for (r, &ei) in order.iter().enumerate().skip(st.scroll).take(((height - HEADER_H) / ROW_H).max(1) as usize) {
         let e = &entries[ei];
         let ry = y + HEADER_H + (r - st.scroll) as i32 * ROW_H;
-        if selected == Some(ei) {
+        if selected == Some(ei) || MARKED.with(|m| m.borrow().contains(&ei)) {
             buf.fill_rect(x, ry, width.max(0) as u32, ROW_H as u32, selected_fill);
             buf.fill_rect(x, ry, MARKER_W as u32, ROW_H as u32, accent);
         } else if hovered == Some(ei) {
@@ -174,10 +186,7 @@ pub fn draw(st: &crate::details::DetailsState, entries: &[Entry], selected: Opti
             let base = sankasi_toolkit::text::baseline_for_row(font, ry, ROW_H as u32);
             match c {
                 Column::Name => {
-                    let icon = crate::view::icon_for_entry(e);
-                    if let Some(bmp) = icons.get(&icon, 18, fg) {
-                        blit_icon(buf, &bmp, x + cx, ry + (ROW_H - 18) / 2);
-                    }
+                    crate::icon::draw_view_icon(buf, theme, icons, e, x + cx, ry + (ROW_H - 18) / 2, 18, fg);
                     let name = crate::view::fit_cell_text(font, &e.name, cw - 26 - 8);
                     sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 26, base, &name, fg);
                 }

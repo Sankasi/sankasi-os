@@ -80,6 +80,7 @@ pub fn describe_key(key: &str, act: &Act) -> (Role, String) {
             let on = crate::desktop_config::notification_option(&crate::desktop_config::load(), app, key);
             return (Role::Switch, format!("{label} for {app}, {}", if on { "on" } else { "off" }));
         }
+        Act::ControlsGallery => return (Role::Button, "Controls Gallery".into()),
         Act::BuildIdentifier => return (Role::Button, if crate::panels::build_identifier_open() { "Build identifier in full, selected" } else { "Build, show the full identifier" }.into()),
         Act::StartupAddApp => return (Role::Button, "Add from installed apps".into()),
         Act::StartupPickApp(file) => return (Role::Button, format!("Add {} to startup applications", crate::default_apps::app_display_name(file))),
@@ -116,6 +117,27 @@ pub fn describe_key(key: &str, act: &Act) -> (Role, String) {
             let v = crate::panels::storage_summary::volume();
             return (Role::Button, if v.total == 0 { "Storage".into() } else { format!("{}: {} of {} used", v.name, crate::panels::storage_summary::capacity(v.used), crate::panels::storage_summary::capacity(v.total)) });
         }
+        // BL9907 (owner/settings-mac-general-date-time): the Date & Time pane's controls are named as the capture labels them
+        Act::Ntp => {
+            let on = crate::system_info::ntp_enabled();
+            return (Role::Switch, format!("Set time and date automatically, {}", if on { "on" } else { "off" }));
+        }
+        Act::Hour24 => {
+            let on = crate::system_info::use_24h();
+            return (Role::Switch, format!("24-hour time, {}", if on { "on" } else { "off" }));
+        }
+        Act::AutoTimezone => {
+            let on = crate::system_info::automatic_timezone() == crate::system_info::AutoTimezone::On;
+            return (Role::Switch, format!("Set time zone automatically using your current location, {}", if on { "on" } else { "off" }));
+        }
+        Act::NtpServerEdit => return (Role::Button, format!("Source: {}. Set the time server", crate::panels::datetime_mac::source_value())),
+        Act::DateTimeValue => {
+            let line = crate::panels::datetime_mac::date_and_time_line(&crate::pane_values::Moment::now());
+            return (Role::Button, if crate::system_info::ntp_enabled() { format!("Date and time: {line}") } else { format!("Date and time: {line}. Activate to set it by hand") });
+        }
+        Act::TzSearch => return (Role::Button, format!("Time zone: {}. Search for a time zone", crate::panels::datetime_mac::zone_value(&crate::system_info::timezone()))),
+        Act::DateTimeTzPage(d) => return (Role::Button, if *d > 0 { "Later time zones".into() } else { "Earlier time zones".into() }),
+        Act::DateTimeHelp => return (Role::Button, "Date & Time help".into()),
         Act::StartupRemove(id) => return (Role::Button, format!("Remove {id} from startup applications")),
         _ => {}
     }

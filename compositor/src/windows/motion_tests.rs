@@ -898,6 +898,7 @@ fn shadow_masks_are_kept_up_to_a_byte_bound() {
 
 fn kind_motion(kind: Kind, frame: Rect, settings: &Settings) -> Motion {
     Motion {
+        id: crate::state::WindowId(0),
         kind,
         start: ago(0),
         reduced: false,

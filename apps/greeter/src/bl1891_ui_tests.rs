@@ -54,11 +54,8 @@ fn bl1891_a_locked_field_is_drawn_disabled_with_the_countdown_and_changes_as_the
     let locked = frame(&ui, &login, w, h);
     let field = ui.layout.password_field;
     assert!(diff(&open, &locked, field) > 150, "the field looks different when locked (its placeholder becomes 'Locked')");
-    // BL4658: the countdown line is drawn at msg_y = sess_y + message_gap,
-    // where sess_y = session_selector.1 and message_gap = 20 (non-large-text).
-    let sess_y = ui.layout.session_selector.1;
-    let message_gap = 20i32;
-    let line = (ui.layout.card.0, sess_y + message_gap, ui.layout.card.2, 22);
+    // the countdown is the line under the field
+    let line = (ui.layout.card.0, field.1 + field.3 as i32 + 4, ui.layout.card.2, 26);
     assert!(diff(&open, &locked, line) > 100, "the countdown text is drawn: {line:?}");
     login.clock = Some(t0 + std::time::Duration::from_secs(61));
     let later = frame(&ui, &login, w, h);
@@ -101,7 +98,7 @@ fn bl1892_the_card_is_recentred_on_a_new_output_and_the_typed_password_survives(
     let after = ui.layout.card;
     assert_ne!(before, after, "the card moved with the output");
     assert_eq!(after.0 + after.2 as i32 / 2, 960, "centred horizontally on the new output");
-    assert!((after.1 + after.3 as i32 / 2 - 540).abs() <= 40, "centred vertically (the wordmark sits above): {after:?}");
+    assert!((ui.layout.avatar_cy - 778).abs() <= 2, "the avatar at 72 % of the new height: {after:?}");
     assert_eq!((login.password.as_str(), login.session_name().as_str(), login.error.as_deref()), ("hunter2", "GNOME", Some("Wrong password")));
     // and back to a smaller output, and a frame draws there with the text kept
     ui.layout(800, 600, &login);

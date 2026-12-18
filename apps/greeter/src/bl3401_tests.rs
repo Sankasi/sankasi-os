@@ -38,7 +38,7 @@ fn software_mode_draws_the_solid_background_colour_and_not_the_wallpaper() {
     // BL5600: software mode gets the same Liquid Glass design; only the expensive wallpaper blur is skipped, so the
     // colourful gradient stands in (it is the (loud) wallpaper that must not show)
     let mut grad = Renderer::new(1280, 800);
-    crate::ui::login_backdrop(&mut grad);
+    crate::ui::login_backdrop(&mut grad); sankasi_toolkit::login_mac::dim_argb(grad.pixels_mut());
     let bg = px(&grad, 20, 400);
     assert_eq!(px(&soft, 20, 400), bg, "the plain gradient, not the wallpaper");
     assert_eq!(px(&soft, 1260, 700), px(&grad, 1260, 700));

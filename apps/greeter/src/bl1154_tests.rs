@@ -196,57 +196,24 @@ fn bl1154_large_text_changes_login_glyphs_and_reflows_controls_reversibly() {
     assert!(ui.layout.card.3 > original_card.3);
     assert!(ui.layout.password_field.3 > original_field.3);
     let (px, py, _, ph) = ui.layout.password_field;
+    // BL10025: the arrow is inside the field's right end, and the whole group clears the bottom row
     let (bx, by, bw, bh) = ui.layout.sign_in_button;
-    assert!(py + (ph as i32) < by);
-    assert!(by + (bh as i32) < ui.layout.guest_button.1);
-    assert!(bx >= ui.layout.card.0 && bx + bw as i32 <= ui.layout.card.0 + ui.layout.card.2 as i32);
-    assert!(ui.layout.card.1 >= 0 && ui.layout.card.1 + (ui.layout.card.3 as i32) < h as i32 - 40);
-    let field_bg = sankasi_toolkit::render::u32_to_rgb(
-        enlarged.pixels()[(py as usize + 4) * w as usize + px as usize + 30],
-    );
-    assert_label(
-        &enlarged,
-        "Password",
-        px + 16,
-        py + 14,
-        BODY_PX * 1.5,
-        field_bg,
-        Theme::dark().token("mut").unwrap(),
-    );
-    // Error and Caps Lock text also reflow at the larger caption size.
-    let caption = FontCache::new(18.0);
-    // BL4367: the error line hangs off the session selector's y with the large-text gap (ui.rs).
-    let error_y = ui.layout.session_selector.1 + 28;
-    let caps_y = error_y + 28;
-    let theme = Theme::dark();
-    let card_bg = theme.token("overlay").unwrap();
-    for (label, y, color) in [
-        (
-            "Authentication failed",
-            error_y,
-            theme.token("danger").unwrap(),
-        ),
-    ] {
-        let x = (w as i32 / 2) - (caption.measure(label) / 2.0) as i32;
-        assert_label(&enlarged, label, x, y, 18.0, card_bg, color);
-    }
-    // BL1859: Caps Lock is a mark in the password field now (icon and words), at the larger caption size too
-    {
-        let mut caption = FontCache::new(18.0);
-        let (mx, my, mw, mh) = ui.mark_rect(&mut caption);
-        let (fx, fy, fw, fh) = ui.layout.password_field;
-        assert!(mx >= fx && my >= fy && mx + mw as i32 <= fx + fw as i32 && my + mh as i32 <= fy + fh as i32, "the mark is inside the field");
-        assert!(mx + mw as i32 <= ui.layout.show_hide_btn.0, "and clear of the show/hide button");
-        let fill = theme.token("toolbar").unwrap_or(theme.panel);
-        let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
-        let at = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(enlarged.pixels()[y as usize * w as usize + x as usize]);
-        assert_eq!(at(mx + mw as i32 / 2, my + 1), fill, "an opaque pill of the elevated surface");
-        let near = |c: Rgb| (0..3).all(|i| (c[i] as i32 - secondary[i] as i32).abs() <= 40);
-        let ink = |x0: i32, x1: i32| (x0..x1).flat_map(|x| (my..my + mh as i32).map(move |y| (x, y))).filter(|(x, y)| near(at(*x, *y))).count();
-        assert!(ink(mx + 8, mx + 8 + 14) > 8, "the lock icon is drawn");
-        assert!(ink(mx + 8 + 14 + 6, mx + mw as i32 - 8) > 20, "the words Caps Lock are drawn in the secondary text colour");
-    }
-    let _ = caps_y;
+    let (_, _, pw, _) = ui.layout.password_field;
+    assert!(bx > px && bx + bw as i32 <= px + pw as i32 && by >= py && by + bh as i32 <= py + ph as i32);
+    assert!(ui.layout.card.1 >= 0 && ui.layout.card.1 + (ui.layout.card.3 as i32) <= ui.layout.power_suspend.1);
+    // the larger words of the error line take more ink than the normal ones
+    let ink = |r: &Renderer, card: (i32, i32, u32, u32), field: (i32, i32, u32, u32)| {
+        let error = login_mac::ERROR;
+        (field.1 + field.3 as i32..card.1 + card.3 as i32)
+            .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
+            .filter(|(x, y)| {
+                let c = sankasi_toolkit::render::u32_to_rgb(r.pixels()[*y as usize * w as usize + *x as usize]);
+                (0..3).all(|i| (c[i] as i32 - error[i] as i32).abs() < 40)
+            })
+            .count()
+    };
+    let (small, large) = (ink(&original, original_card, original_field), ink(&enlarged, ui.layout.card, ui.layout.password_field));
+    assert!(small > 30 && large > small * 3 / 2, "the error line is drawn, and larger: {small} -> {large}");
     {
         let fonts = ui.large_fonts.borrow();
         let fonts = fonts.as_ref().unwrap();

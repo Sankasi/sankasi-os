@@ -15,6 +15,11 @@ pub struct Entry {
 pub const ENTRIES: &[Entry] = &[
     Entry { id: "new_tab", label: "New tab", shortcut: "Ctrl+Shift+T" },
     Entry { id: "close_tab", label: "Close tab", shortcut: "Ctrl+Shift+W" },
+    // BL10040: macOS Terminal's Cmd+N, Cmd+D and Cmd+Up/Down, on Ctrl+Shift as every app action here (plain Ctrl is the shell's)
+    Entry { id: "new_window", label: "New window", shortcut: "Ctrl+Shift+N" },
+    Entry { id: "split_pane", label: "Split pane", shortcut: "Ctrl+Shift+D" },
+    Entry { id: "prev_prompt", label: "Jump to previous prompt", shortcut: "Ctrl+Shift+Up" },
+    Entry { id: "next_prompt", label: "Jump to next prompt", shortcut: "Ctrl+Shift+Down" },
     // BL4119: Windows-style tab cycling (Ctrl+Tab / Ctrl+Shift+Tab) per design spec.⁬
     Entry { id: "next_tab", label: "Next tab", shortcut: "Ctrl+Tab" },
     Entry { id: "prev_tab", label: "Previous tab", shortcut: "Ctrl+Shift+Tab" },
@@ -42,6 +47,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { id: "reopen_tab", label: "Reopen closed tab", shortcut: "Ctrl+Shift+Z" },
     Entry { id: "rename_tab", label: "Rename tab", shortcut: "" },
     Entry { id: "restart_shell", label: "Restart shell", shortcut: "" },
+    Entry { id: "secure_keyboard_entry", label: "Secure Keyboard Entry", shortcut: "" },
     Entry { id: "save_layout", label: "Save layout", shortcut: "" },
     Entry { id: "restore_layout", label: "Restore saved layout", shortcut: "" },
     Entry { id: "toggle_rail", label: "Toggle session rail", shortcut: "Ctrl+Shift+R" },
@@ -280,12 +286,12 @@ mod tests {
     }
 
     #[test]
-    fn split_matches_exactly_the_two_split_commands() {
+    fn split_matches_exactly_the_split_commands() {
         let mut p = Palette::default();
         p.open();
         type_str(&mut p, "split");
         let ids: Vec<&str> = p.filtered().iter().map(|e| e.id).collect();
-        assert_eq!(ids, ["split_horizontal", "split_vertical"]);
+        assert_eq!(ids, ["split_pane", "split_horizontal", "split_vertical"], "BL10040: Split pane is Cmd+D's");
     }
 
     #[test]

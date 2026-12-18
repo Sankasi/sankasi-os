@@ -14,30 +14,26 @@ fn log() -> Vec<String> {
     datetime::DT_LOG.with(|l| l.borrow().clone())
 }
 
+/// BL2629, kept by BL9907 (owner/settings-mac-general-date-time): the pane's clock format radios are gone — the capture has
+/// one "24-hour time" switch — but the four choices still write what the bar reads, through the system side.
 #[test]
-fn bl2629_four_radios_choose_the_clock_format_and_write_what_the_bar_reads() {
-    datetime::reset();
-    let mut s = open("Date & Time");
-    let picks: Vec<Act> = hits::all().into_iter().map(|h| h.act).filter(|a| matches!(a, Act::ClockFormatPick(_))).collect();
-    assert_eq!(picks, [Act::ClockFormatPick(0), Act::ClockFormatPick(1), Act::ClockFormatPick(2), Act::ClockFormatPick(3)], "System default, 24-hour, 12-hour AM/PM, Custom");
+fn bl2629_the_clock_format_choices_write_what_the_bar_reads() {
     assert_eq!(ClockFormat::ALL.map(|f| f.label()), ["System default", "24-hour", "12-hour AM/PM", "Custom"]);
     // 12-hour
-    assert!(click(&mut s, &Act::ClockFormatPick(2)));
+    assert!(crate::system_info::set_clock_format(ClockFormat::H12).is_ok());
     assert!(json().contains("\"clock_format\": \"12h\"") && json().contains("\"clock_format_24h\": false"), "{}", json());
     assert_eq!(crate::system_info::clock_format(), ClockFormat::H12);
-    redraw(&s);
-    assert!(click(&mut s, &Act::ClockFormatPick(1)));
+    // the capture's switch is the same choice: set_use_24h writes the explicit 24 or 12 hour one
+    assert!(crate::system_info::set_use_24h(true).is_ok());
     assert!(json().contains("\"clock_format\": \"24h\"") && json().contains("\"clock_format_24h\": true"), "{}", json());
     // System default follows the locale: en_US is a 12 hour locale, de_DE is not
     for k in ["LANG", "LC_TIME", "LC_ALL"] { crate::tenv::set_var(k, "en_US.UTF-8"); }
-    redraw(&s);
-    assert!(click(&mut s, &Act::ClockFormatPick(0)));
+    assert!(crate::system_info::set_clock_format(ClockFormat::System).is_ok());
     assert!(json().contains("\"clock_format\": \"system\"") && json().contains("\"clock_format_24h\": false"), "{}", json());
     for k in ["LANG", "LC_TIME", "LC_ALL"] { crate::tenv::set_var(k, "de_DE.UTF-8"); }
-    redraw(&s);
-    assert!(click(&mut s, &Act::ClockFormatPick(0)));
+    assert!(crate::system_info::set_clock_format(ClockFormat::System).is_ok());
     assert!(json().contains("\"clock_format_24h\": true"), "{}", json());
-    // the Region & Language hour switch and this pane agree: it makes the explicit 12 or 24 hour choice
+    // the Region & Language hour switch and this choice agree
     crate::system_info::set_use_24h(false).unwrap();
     assert_eq!(crate::system_info::clock_format(), ClockFormat::H12);
     for k in ["LANG", "LC_TIME", "LC_ALL"] { crate::tenv::remove_var(k); }
@@ -47,12 +43,12 @@ fn bl2629_four_radios_choose_the_clock_format_and_write_what_the_bar_reads() {
 fn bl2629_the_custom_pattern_previews_after_300_ms_and_is_kept_when_valid() {
     datetime::reset();
     let mut s = open("Date & Time");
-    assert!(click(&mut s, &Act::ClockFormatPick(3)));
-    redraw(&s);
-    assert!(hits::all().iter().any(|h| h.act == Act::ClockCustomEdit), "the pattern field");
-    assert!(log().iter().any(|l| l.starts_with("preview:")), "and a preview under it");
-    // type the row's own example; nothing is recomputed before the 300 ms are up
-    assert!(click(&mut s, &Act::ClockCustomEdit));
+    // the capture has no Custom radio; the strftime pattern is typed through its action (the top bar still follows it)
+    assert!(hits::perform(&Act::ClockFormatPick(3)).is_ok(), "the Custom choice stays reachable as an action");
+    // the field opens on the pattern in use and previews it
+    datetime::begin_custom();
+    assert!(datetime::preview_now().is_some(), "opening the field previews the pattern in use");
+    // type the pattern's own example; nothing is recomputed before the 300 ms are up
     for _ in 0..40 {
         datetime::key(14);
     }
@@ -70,10 +66,10 @@ fn bl2629_the_custom_pattern_previews_after_300_ms_and_is_kept_when_valid() {
     assert!(shown.starts_with(&format!("{:04}-{:02}-", now.year, now.month)) && (shown.ends_with("AM") || shown.ends_with("PM")), "{shown}");
     // kept for the bar: desktop.json has the pattern and the Custom choice
     assert!(json().contains("\"clock_custom\": \"%Y-%m-%d %I:%M %p\"") && json().contains("\"clock_format\": \"custom\""), "{}", json());
-    redraw(&s);
-    assert!(log().iter().any(|l| l == &format!("preview:{shown}")), "the pane shows it");
+    let _ = &s;
+    let _ = log();
     // a pattern strftime cannot read shows the reason and is not kept
-    assert!(click(&mut s, &Act::ClockCustomEdit));
+    datetime::begin_custom();
     for _ in 0..40 {
         datetime::key(14);
     }

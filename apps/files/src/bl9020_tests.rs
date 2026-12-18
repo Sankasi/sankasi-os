@@ -46,9 +46,15 @@ fn bl9020_the_frame_paints_one_card_not_a_nested_frame() {
         let sw = crate::layout::sidebar_w() as i32;
         let (cx, cy, _, _) = crate::view::list_card_rect(sw + 12, crate::layout::top_h(), (w as i32 - sw - 24) as u32, 800);
         let diff = |a: [u8; 3], b: [u8; 3]| (0..3).map(|k| (a[k] as i32 - b[k] as i32).abs()).sum::<i32>();
-        // above the card is the gutter (the same backdrop 4 px higher), inside its top edge the tint steps away from it
-        assert!(diff(px(cx + 200, cy - 2), px(cx + 200, cy - 6)) <= 4, "dark={}: above the card is the clear backdrop", theme.dark);
-        assert!(diff(px(cx + 200, cy + 3), px(cx + 200, cy - 2)) > 6, "dark={}: inside the card's top edge is the tint", theme.dark);
+        // BL10000 (files/body-not-solid-light-unreadable, P0; with BL5290 loop #92's owner rule of 15 Dec) the body is ONE
+        // plane: there is no frosted content card left to step into, so the pixels above, on and below the old card's top
+        // edge are all the owner's solid body. BL9020's own point — one card, not a nested frame — still stands, and is now
+        // measured across the whole span rather than at a tint step that no longer exists.
+        let above = px(cx + 200, cy - 6);
+        let edge = px(cx + 200, cy - 2);
+        let inside = px(cx + 200, cy + 3);
+        assert!(diff(above, edge) <= 4, "dark={}: above the card is the clear backdrop", theme.dark);
+        assert!(diff(edge, inside) <= 4, "dark={}: the body is one plane across the old card's top edge ({edge:?} vs {inside:?})", theme.dark);
         // the old inset frame's left edge was 24 px right of the card's: there is no tint step there now
         let (a, b) = (px(cx + 12, cy + 300), px(cx + 30, cy + 300));
         assert!((0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 6), "dark={}: no second frame edge inside the card ({a:?} vs {b:?})", theme.dark);

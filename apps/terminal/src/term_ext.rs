@@ -420,10 +420,12 @@ impl TerminalState {
     /// of the visible area. Returns true when the offset changed.
     pub fn scroll_to_next_prompt(&mut self) -> bool {
         let viewport_top = self.scrollback.len().saturating_sub(self.scroll_offset);
-        // Find the first prompt mark at or below the current viewport top.
+        // BL10040: the first prompt mark below the viewport top (the one at the top is where the view already is; ">=" never
+        // moved after a jump back), and past the last one the live screen, as Cmd+Down on a Mac
         let target = self.prompt_marks.iter()
-            .find(|&&m| m >= viewport_top)
-            .copied();
+            .find(|&&m| m > viewport_top)
+            .copied()
+            .or((self.scroll_offset > 0).then_some(self.scrollback.len()));
         if let Some(abs) = target {
             let new_offset = self.scrollback.len().saturating_sub(abs);
             if new_offset != self.scroll_offset {

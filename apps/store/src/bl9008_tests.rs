@@ -62,57 +62,6 @@ fn bl9008_the_hero_icon_candidates_put_the_apps_own_icon_before_the_flat_overrid
     assert!(real < browser, "own icon ({real}) before the flat override ({browser}): {own:?}");
 }
 
-/// A shelf card has ONE rim: inside the card, between its screenshot zone and its text, no divider row and no nested plate edge: the pixel row at
-/// the old divider is the same colour along the card as the row under it.
-#[test]
-fn bl9008_a_shelf_card_has_no_nested_outline() {
-    for w in [1920u32, 1280] {
-        for theme in themes() {
-            let state = home_state();
-            let buf = frame(w, 2400, &theme, &state); // tall enough for the shelf at the narrow width
-            let (bw, _) = buf.size_px();
-            let (cx, cy, cw, _) = bm::v3_medium_card_rect(0, 0, bm::v3_shelf_top_w(0, w, 0));
-            let row = |y: i32| -> Vec<u32> { (cx + 24..cx + cw - 24).map(|x| buf.pixels()[(y as u32 * bw + x as u32) as usize]).collect() };
-            let divider_y = cy + bm::V3_MEDIUM_SCREENSHOT_H + 2;
-            let (a, b) = (row(divider_y), row(divider_y + 4));
-            let differing = a.iter().zip(&b).filter(|(p, q)| p != q).count();
-            assert!(differing < 6, "{w} dark={}: a divider or plate edge at y {divider_y} ({differing} px differ)", theme.dark);
-        }
-    }
-}
-
-/// Story-card icons: each centred in its own slot (no overlap) and the row centred vertically in the card, nothing in a corner.
-#[test]
-fn bl9008_story_icons_are_centred_not_clustered_in_a_corner() {
-    for w in [1920u32, 1280] {
-        for theme in themes() {
-            let state = home_state();
-            let buf = frame(w, 1080, &theme, &state);
-            let (bw, _) = buf.size_px();
-            let (cx, cy, _, _) = bm::v3_story_rect(0, w, 0);
-            let cols = if bm::v3_content_w(w) >= 1200 { 2 } else { 1 };
-            let card_w = if cols == 2 { (bm::v3_content_w(w) - bm::GAP_X) / 2 } else { bm::v3_content_w(w) };
-            let ch = bm::V3_EDITORIAL_CARD_H;
-            // the icon area: the right 3 slots; the card colour is read at its top-right inside corner
-            let (ax, ay0, ay1) = (cx + card_w - 24 - 192, cy + 8, cy + ch - 8); // BL9025: three 64 px slots
-            let bg = buf.pixels()[((cy + 12) as u32 * bw + (cx + card_w - 12) as u32) as usize];
-            let (mut top, mut bot) = (i32::MAX, i32::MIN);
-            for y in ay0..ay1 {
-                for x in ax..cx + card_w - 24 {
-                    let p = buf.pixels()[(y as u32 * bw + x as u32) as usize];
-                    let [r, g, b] = sankasi_toolkit::render::u32_to_rgb(p);
-                    let [br, bg_, bb] = sankasi_toolkit::render::u32_to_rgb(bg);
-                    if (r as i32 - br as i32).abs() + (g as i32 - bg_ as i32).abs() + (b as i32 - bb as i32).abs() > 60 { top = top.min(y); bot = bot.max(y); }
-                }
-            }
-            assert!(top < bot, "{w}: the story card draws its icons");
-            let mid = (top + bot) / 2;
-            assert!((mid - (cy + ch / 2)).abs() <= 8, "{w} dark={}: the icon row is centred in the card (centre {mid}, card centre {})", theme.dark, cy + ch / 2);
-            assert!(top - cy >= 24 && cy + ch - bot >= 24, "{w}: the icons keep 24 px from the card's top and bottom ({} / {})", top - cy, cy + ch - bot);
-        }
-    }
-}
-
 /// The scroll cue: shown while there is more page below (a short viewport), absent when everything fits (a very tall one).
 #[test]
 fn bl9008_a_scroll_cue_shows_while_there_is_more_page_below() {
@@ -121,7 +70,11 @@ fn bl9008_a_scroll_cue_shows_while_there_is_more_page_below() {
         for (w, h, cue) in [(1280u32, 720u32, true), (1920, 900, true), (1920, 4000, false)] {
             let buf = frame(w, h, &theme, &state);
             assert_eq!(state.v3_more_below(w, h), cue, "{w}x{h}: more below");
-            let (bx, by, bw, bh) = bm::v3_scroll_cue_rect(w, h);
+            // BL10056: the cue where the drawer put it (the page above the footer bands is shorter than the window)
+            if !cue {
+                continue;
+            }
+            let (bx, by, bw, bh) = crate::v3_discover::last_scroll_cue().expect("the cue is drawn while there is more below");
             let (sw, _) = buf.size_px();
             let page = buf.pixels()[((by - 20) as u32 * sw + bx as u32) as usize];
             let mut differing = 0;

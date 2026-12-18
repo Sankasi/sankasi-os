@@ -1,0 +1,21 @@
+# Search vocabulary for the storage pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. The sections are the ones the pane draws: the storage summary,
+# the BL3338 usage breakdown, the cleanup suggestions and the large-files list.
+
+terms = ["disk", "volume", "capacity", "free space", "usage", "storage"]
+
+[[section]]
+name = "Storage"
+terms = ["used", "total", "available", "capacity", "macintosh hd"]
+
+[[section]]
+name = "Usage breakdown"
+terms = ["apps", "documents", "system data", "categories", "graphs"]
+
+[[section]]
+name = "Cleanup suggestions"
+terms = ["clean", "cache", "free up space", "cleanup", "suggestions"]
+
+[[section]]
+name = "Large files"
+terms = ["biggest", "oldest", "downloads"]

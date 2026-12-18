@@ -96,6 +96,7 @@ mkdir -p "$STG/DEBIAN" \
          "$STG/usr/lib/systemd/user" \
          "$STG/usr/lib/systemd/system" \
          "$STG/usr/lib/tmpfiles.d" \
+         "$STG/usr/lib/tmpfiles.d" \
          "$STG/etc/systemd/system/multi-user.target.wants" \
          "$STG/etc/xdg/autostart" \
          "$STG/etc/greetd" \
@@ -156,6 +157,27 @@ for bin in "${RUNTIME_BINS[@]}"; do
     fi
 done
 
+# BL10073: the privacy broker is a system service (Chrome/portal and the compositor
+# must reach it before a user manager exists), not a user-only unit.
+for unit in sankasi-permissions.service sankasi-permissions.socket; do
+    install -m 644 "$REPO_ROOT/crates/permissions/$unit" "$STG/usr/lib/systemd/system/$unit"
+done
+cat > "$STG/usr/lib/systemd/system/sankasi-platform.target" <<'EOF'
+[Unit]
+Description=Sankasi platform services
+Wants=sankasi-permissions.socket sankasi-permissions.service
+EOF
+cat > "$STG/usr/lib/tmpfiles.d/sankasi-permissions.conf" <<'EOF'
+d /run/sankasi 0755 root sankasi -
+EOF
+mkdir -p "$STG/etc/systemd/system/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/sankasi-permissions.socket "$STG/etc/systemd/system/multi-user.target.wants/sankasi-permissions.socket"
+ln -sf /usr/lib/systemd/system/sankasi-permissions.service "$STG/etc/systemd/system/multi-user.target.wants/sankasi-permissions.service"
+ln -sf /usr/lib/systemd/system/sankasi-platform.target "$STG/etc/systemd/system/multi-user.target.wants/sankasi-platform.target"
+
+# BL10073: the user service executes from libexec, while the compatibility CLI remains on PATH.
+install -m 755 "$CARGO_TARGET_DIR/release/permissions-service" "$STG/usr/libexec/sankasi/permissions-service"
+
 # BL9768: per-board hardware support (ROG Flow Z13 GZ302EA internal mic profile + udev rule)
 bash "$IMAGE_DIR/hardware/install-hardware-support.sh" "$STG"
 
@@ -201,6 +223,7 @@ SYSTEMD_UNITS=(
     "crates/theme-service/sankasi-theme.service"
     "crates/permissions/sankasi-file-portal.service"
     "crates/permissions/sankasi-permissions.service"
+    "crates/permissions/sankasi-permissions.socket"
 )
 
 for unit in "${SYSTEMD_UNITS[@]}"; do
@@ -210,6 +233,11 @@ for unit in "${SYSTEMD_UNITS[@]}"; do
         echo "WARN: systemd unit $unit not found" >&2
     fi
 done
+
+# BL10073: activate both the socket-activated broker and its service in the platform target.
+mkdir -p "$STG/usr/lib/systemd/user/sankasi-platform.target.wants"
+ln -sf ../sankasi-permissions.socket "$STG/usr/lib/systemd/user/sankasi-platform.target.wants/sankasi-permissions.socket"
+ln -sf ../sankasi-permissions.service "$STG/usr/lib/systemd/user/sankasi-platform.target.wants/sankasi-permissions.service"
 
 # BL3297/BL3299: the crash report uploader (a system service: the queue is /var/lib/sankasi/crash-queue) and its folder
 cp "$REPO_ROOT/crates/sankasi-crash-report/sankasi-crash-uploader.service" "$STG/usr/lib/systemd/system/"
@@ -464,7 +492,7 @@ fi
 # BL472: every external command invoked via Command::new("...") in our Rust
 # sources must be listed here so a fresh install has them available.
 # Audit: image/tests/test-bl472-runtime-deps.sh
-RUNTIME_DEPS="fonts-noto-core, fonts-noto-mono, fonts-noto-cjk, fonts-noto-color-emoji, systemd, greetd | gdm3 | sddm, xwayland, packagekit, apt, dpkg, gnupg, fontconfig, ffmpeg, fuse, fuse3, libglib2.0-bin, gvfs, gvfs-backends, gvfs-fuse, libgtk-3-bin, iproute2, util-linux, cups-client, cups, pciutils, e2fsprogs, network-manager, libnotify-bin, pulseaudio-utils, passwd, poppler-utils, packagekit-tools, flatpak, policykit-1, pkexec, procps, playerctl, power-profiles-daemon, python3, x11-xkb-utils, alsa-utils, sshfs, udisks2, unzip, upower, wireplumber, wl-clipboard, wlr-randr, xclip, xdg-utils, zip, xdg-desktop-portal, bluez, brightnessctl, p7zip-full, avahi-utils, libcanberra-gtk3-0, cryptsetup-bin, curl, dconf-cli, fwupd, gnome-keyring, ibus, kdialog, krb5-user, cifs-utils, openssl, opensc, pipewire, sane-utils, libsecret-tools, acl, openssh-client, tesseract-ocr, shared-mime-info, xterm, zenity, zstd"
+RUNTIME_DEPS="fonts-noto-core, fonts-noto-ui-core, fonts-noto-extra, fonts-noto-mono, fonts-noto-cjk, fonts-noto-color-emoji, systemd, greetd | gdm3 | sddm, xwayland, packagekit, apt, dpkg, gnupg, fontconfig, ffmpeg, fuse, fuse3, libglib2.0-bin, gvfs, gvfs-backends, gvfs-fuse, libgtk-3-bin, iproute2, util-linux, cups-client, cups, pciutils, e2fsprogs, network-manager, libnotify-bin, pulseaudio-utils, passwd, poppler-utils, packagekit-tools, flatpak, policykit-1, pkexec, procps, playerctl, power-profiles-daemon, python3, x11-xkb-utils, alsa-utils, sshfs, udisks2, unzip, upower, wireplumber, wl-clipboard, wlr-randr, xclip, xdg-utils, zip, xdg-desktop-portal, bluez, brightnessctl, p7zip-full, avahi-utils, libcanberra-gtk3-0, cryptsetup-bin, curl, dconf-cli, fwupd, gnome-keyring, ibus, kdialog, krb5-user, cifs-utils, openssl, opensc, pipewire, sane-utils, libsecret-tools, acl, openssh-client, tesseract-ocr, shared-mime-info, xterm, zenity, zstd"
 ALL_DEPS="${SHLIBS_DEPS:+$SHLIBS_DEPS, }$RUNTIME_DEPS"
 rm -rf "$SHLIBS_STG"
 
@@ -567,6 +595,9 @@ restart_user_daemons() {
 
 case "$1" in
     configure)
+        if ! getent group sankasi-surface >/dev/null 2>&1; then
+            groupadd --system sankasi-surface || true
+        fi
         if [ ! -f "$GREETD_CFG" ] || grep -q '^# Generated by sankasi-desktop postinst' "$GREETD_CFG" 2>/dev/null; then
             generate_greetd_config
         fi
@@ -575,6 +606,11 @@ case "$1" in
             exit 0
         fi
         restart_user_daemons
+        # BL10073: install/upgrade must make the system privacy broker live immediately.
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload || true
+            systemctl enable --now sankasi-permissions.socket sankasi-permissions.service || true
+        fi
         if has_active_user_session; then
             echo "sankasi-desktop: active user session detected; greetd NOT restarted."
             touch "$NEEDS_REBOOT_FILE"

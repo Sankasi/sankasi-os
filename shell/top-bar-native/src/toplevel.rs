@@ -101,6 +101,9 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             if state.focused_app_id != app_id || state.focused_app_name != title {
                 // BL9871: which of the app's windows has the focus decides whose menu shows
                 state.app_menu_reg.focus(&app_id);
+                // BL9915: teach the compact menu button only when focus changes;
+                // the persistent per-app counter is handled by the settings/state store.
+                state.menu_hint = Some(crate::menu_hint::Hint::start(state.theme.reduce_motion));
             }
             state.focused_app_id = app_id.clone();
             state.focused_app_name = title;

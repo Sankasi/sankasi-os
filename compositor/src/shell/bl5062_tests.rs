@@ -31,35 +31,17 @@ fn near(a: [u8; 3], b: [u8; 3], t: i32) -> bool {
     (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= t)
 }
 
-/// BL5062: the avatar's ring is the neutral border, not the accent — a blue outline read as a
-/// focus indicator (greeter-review-4dec.md). Accent stays the one focus colour: the password
-/// field's ring and the picker's keyboard ring.
+/// BL10025: the date sits right over the large time, in white.
 #[test]
-fn bl5062_the_avatar_ring_is_neutral_not_accent() {
+fn bl5062_the_date_sits_close_over_the_time() {
     let state = lock_state();
     let frame = lock_frame(&state, 1920, 1080, 1);
-    let (_, cy) = crate::session::lock_switch::geometry(1080, 1.0);
-    let (k, avatar_cy) = (1.0f32, cy + 16.0);
-    let r = 48.0;
-    let cx = 960u32;
-    let top = px_at(&frame, cx, (avatar_cy - r) as u32);
-    let border = [52u8, 64, 80];
-    let accent = [99u8, 179, 237];
-    assert!(near(top, border, 20), "the avatar's top edge is the neutral border ring, got {:?}", top);
-    assert!(!near(top, accent, 30), "the avatar ring must not be the accent");
-}
-
-/// BL5600: the date sits right under the large clock (the shared painter's place), in soft white.
-#[test]
-fn bl5062_the_date_sits_close_under_the_clock_with_a_gap_to_the_card() {
-    let state = lock_state();
-    let frame = lock_frame(&state, 1920, 1080, 1);
-    let top = (1080.0 * 0.085 + 120.0 + 6.0) as u32;
-    let ink = (top..top + 34)
+    let c = crate::session::lock_switch::mac(1920, 1080, 1.0).clock;
+    let ink = (c.date_top as u32..(c.date_top + c.date_px * 1.2) as u32)
         .flat_map(|y| ((960 - 160)..(960 + 160)).map(move |x| (x, y)))
         .filter(|&(x, y)| near(px_at(&frame, x, y), [255, 255, 255], 40))
         .count();
-    assert!(ink > 8, "the date is drawn in the band under the clock ({ink})");
+    assert!(ink > 8, "the date is drawn in the band over the time ({ink})");
 }
 
 /// BL5062: the card's glass is saturated on the CPU paint path — the material's `saturate`
@@ -117,11 +99,9 @@ fn bl5062_saturate_region_pushes_chroma_and_respects_the_rounded_rim() {
     assert_eq!(corner, [100, 120, 140], "outside the rounded rim nothing changes");
 }
 
-/// BL5062: the picker's keyboard ring is the same accent treatment as the password field's
-/// (a faint halo and the 2 px accent on the avatar's edge), not the old white/dark 2-colour
-/// stroke — one accent/focus treatment across lock screen and picker.
+/// BL9046: the account the keyboard chose is ringed (BL10045: the white ring outside its monogram), as the one the pointer chose.
 #[test]
-fn bl5062_the_picker_keyboard_ring_is_the_shared_accent() {
+fn bl5062_the_chosen_account_follows_the_keyboard() {
     let mut s = lock_state();
     let mut users: Vec<PickerUser> = (0..3)
         .map(|i| PickerUser::user(&format!("user{i}"), &format!("User {i}"), 1000 + i as u32))
@@ -131,16 +111,13 @@ fn bl5062_the_picker_keyboard_ring_is_the_shared_accent() {
     s.lock_prompt.picker_t0 = Some(crate::session::lock_extras::now() - std::time::Duration::from_millis(300));
     let f = lock_frame(&s, 1920, 1080, 1);
     let l = crate::shell::lock_picker_paint::layout(&s, 1920, 1080, 1.0);
-    let av = l.tiles[0].1;
-    let accent = [99u8, 179, 237];
-    let edge = px_at(&f, (av.0 + av.2 / 2.0) as u32, av.1 as u32);
-    assert!(!near(edge, accent, 30), "no ring without the keyboard, got {:?}", edge);
+    let chosen = |f: &[u8], t: usize| {
+        let av = l.tiles[t].1;
+        px_at(f, (av.0 + av.2 / 2.0) as u32, (av.1 - 3.0) as u32).iter().all(|c| *c >= 225)
+    };
+    assert!(chosen(&f, 0) && !chosen(&f, 1), "the first account is chosen at the start");
     s.lock_prompt.picker_key(crate::session::user_picker::PickerKey::Right);
     s.lock_prompt.picker_t0 = Some(crate::session::lock_extras::now() - std::time::Duration::from_millis(300));
     let g = lock_frame(&s, 1920, 1080, 1);
-    let a1 = l.tiles[1].1;
-    let edge1 = px_at(&g, (a1.0 + a1.2 / 2.0) as u32, a1.1 as u32);
-    assert!(near(edge1, accent, 40), "the keyboard focus carries the shared accent ring, got {:?}", edge1);
-    let a0 = l.tiles[0].1;
-    assert!(!near(px_at(&g, (a0.0 + a0.2 / 2.0) as u32, a0.1 as u32), accent, 30), "only the focused tile");
+    assert!(chosen(&g, 1) && !chosen(&g, 0), "the ring moved with the key");
 }

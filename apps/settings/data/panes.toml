@@ -269,3 +269,13 @@ roam = ["preference"]
 vocabulary = "vocab/spotlight.toml"
 symbol = "search"
 colour = "accent"
+
+# BL10004: Storage as a pane of its own. The BL9904 page (panels/storage_summary.rs) shipped built
+# but unreachable: with no declaration here, host/link.rs fell back to About for `--panel storage`
+# and the sidebar had no Storage row. Machine facts (volumes, usage) roam as machine facts.
+[[pane]]
+id = "storage"
+roam = ["machine-fact"]
+vocabulary = "vocab/storage.toml"
+symbol = "hdd"
+colour = "accent"

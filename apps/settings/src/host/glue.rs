@@ -7,7 +7,7 @@ use crate::panels::Panel;
 /// renders it; everything else about the pane (symbol, vocabulary, roam, colour) comes from the declaration.
 // BL9900: the Trackpad pane joined the built-in bindings as its own destination, split out of the combined Mouse & Touchpad row.
 // BL9883: the Wi-Fi pane joined as its own destination.
-pub const BUILTIN_BINDINGS: [(&str, Panel); 37] = [
+pub const BUILTIN_BINDINGS: [(&str, Panel); 39] = [
     ("display", Panel::Display),
     ("network", Panel::Network),
     // BL9883: Wi-Fi with its own pane.
@@ -45,9 +45,12 @@ pub const BUILTIN_BINDINGS: [(&str, Panel); 37] = [
     ("backups", Panel::Backups),
     ("startup-disk", Panel::StartupDisk),
     ("transfer-reset", Panel::TransferReset),
+    ("login-items-extensions", Panel::LoginItemsExtensions),
     ("lock-screen", Panel::LockScreen),
     // BL9891: the Spotlight page (owner/settings-mac-spotlight).
     ("spotlight", Panel::Spotlight),
+    // BL10004: the Storage pane (owner/settings-mac-general-storage): the BL9904 page bound to its own identity.
+    ("storage", Panel::Storage),
 ];
 
 /// The built-in pane implementation bound to `id`, if any.

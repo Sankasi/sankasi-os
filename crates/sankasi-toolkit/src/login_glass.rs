@@ -75,11 +75,11 @@ const FIELD_H: f32 = 48.0;
 const ARROW: f32 = 36.0;
 const CAPSULE_H: f32 = 38.0;
 
-fn font(px: f32, weight: u16) -> FontCache {
+pub(crate) fn font(px: f32, weight: u16) -> FontCache {
     FontCache::with_weight(px, weight)
 }
 
-fn text_w(px: f32, weight: u16, s: &str) -> f32 {
+pub(crate) fn text_w(px: f32, weight: u16, s: &str) -> f32 {
     font(px, weight).measure(s)
 }
 
@@ -135,14 +135,14 @@ pub fn layout(w: u32, h: u32, k: f32, scene: &Scene) -> Layout {
 
 // ---- pixels -----------------------------------------------------------------------------------------------
 
-fn cov_rr(x: f32, y: f32, r: Rect, rad: f32) -> f32 {
+pub(crate) fn cov_rr(x: f32, y: f32, r: Rect, rad: f32) -> f32 {
     let rad = rad.min(r.2 / 2.0).min(r.3 / 2.0).max(0.0);
     let (cx, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
     let (qx, qy) = ((x - cx).abs() - (r.2 / 2.0 - rad), (y - cy).abs() - (r.3 / 2.0 - rad));
     (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad).clamp(-1e4, 1e4)
 }
 
-fn blend(px: &mut [u8], w: u32, x: u32, y: u32, c: [f32; 3], a: f32) {
+pub(crate) fn blend(px: &mut [u8], w: u32, x: u32, y: u32, c: [f32; 3], a: f32) {
     let i = ((y * w + x) * 4) as usize;
     for (j, v) in c.iter().enumerate() {
         px[i + j] = (px[i + j] as f32 * (1.0 - a) + v * a).round().clamp(0.0, 255.0) as u8;
@@ -151,7 +151,7 @@ fn blend(px: &mut [u8], w: u32, x: u32, y: u32, c: [f32; 3], a: f32) {
 }
 
 /// Fill a rounded shape (rad of half the short side = capsule or circle) with a vertical colour gradient and alpha.
-fn fill(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, top: [f32; 3], bot: [f32; 3], alpha: f32) {
+pub(crate) fn fill(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, top: [f32; 3], bot: [f32; 3], alpha: f32) {
     let (x0, y0) = ((r.0 - 1.0).floor().max(0.0) as u32, (r.1 - 1.0).floor().max(0.0) as u32);
     let (x1, y1) = (((r.0 + r.2 + 1.0).ceil() as u32).min(w), ((r.1 + r.3 + 1.0).ceil() as u32).min(h));
     for y in y0..y1 {
@@ -245,7 +245,7 @@ fn sample_under(px: &[u8], w: u32, h: u32, r: Rect) -> ([f32; 3], f32) {
 }
 
 /// How bright the canvas under `r` is, 0 (dark) to 1 (bright): what the glass adapts to.
-fn brightness_under(px: &[u8], w: u32, h: u32, r: Rect) -> f32 {
+pub(crate) fn brightness_under(px: &[u8], w: u32, h: u32, r: Rect) -> f32 {
     ((sample_under(px, w, h, r).1 - 95.0) / 150.0).clamp(0.0, 1.0)
 }
 
@@ -277,7 +277,7 @@ fn ring(px: &mut [u8], w: u32, h: u32, r: Rect, thick: f32, alpha: f32) {
     }
 }
 
-fn draw_text(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, x: f32, top: f32, c: [f32; 3], alpha: f32) {
+pub(crate) fn draw_text(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, x: f32, top: f32, c: [f32; 3], alpha: f32) {
     let mut f = font(size, weight);
     let base = top + f.ascent();
     let mut pen = x;
@@ -704,15 +704,15 @@ pub fn arrow_button(px: &mut [u8], w: u32, h: u32, k: f32, a: Rect, live: bool) 
 /// beside it on a white wallpaper, and it falls off to nothing within a glyph-height of the text: nothing is darkened elsewhere.
 pub const HALO_ALPHA: f32 = 0.45;
 
-struct Mask {
-    x0: i32,
-    y0: i32,
-    w: usize,
-    h: usize,
-    a: Vec<f32>,
+pub(crate) struct Mask {
+    pub(crate) x0: i32,
+    pub(crate) y0: i32,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) a: Vec<f32>,
 }
 
-fn text_mask(s: &str, size: f32, weight: u16, x: f32, top: f32, pad: i32) -> Mask {
+pub(crate) fn text_mask(s: &str, size: f32, weight: u16, x: f32, top: f32, pad: i32) -> Mask {
     let mut f = font(size, weight);
     let tw = f.measure(s);
     let (x0, y0) = (x.floor() as i32 - pad, top.floor() as i32 - pad);
@@ -739,7 +739,7 @@ fn text_mask(s: &str, size: f32, weight: u16, x: f32, top: f32, pad: i32) -> Mas
 }
 
 /// Separable max (dilate) or box blur of `m` by radius `r` (px).
-fn filter_mask(m: &mut Mask, r: usize, max: bool) {
+pub(crate) fn filter_mask(m: &mut Mask, r: usize, max: bool) {
     if r == 0 { return; }
     let (w, h) = (m.w, m.h);
     for pass in 0..2 {
@@ -782,8 +782,13 @@ pub fn clock_halo_points(w: u32, h: u32, time: &str) -> Vec<(u32, u32)> {
     let size = CLOCK_PX * k;
     let clock_top = h as f32 * 0.085;
     let draw_top = clock_top - (font(size, 400).ascent() - size * 0.78).max(0.0);
-    let tw = font(size, 400).measure(time);
-    let mut m = text_mask(time, size, 400, w as f32 / 2.0 - tw / 2.0, draw_top, 10);
+    halo_points(w, h, time, size, 400, draw_top)
+}
+
+/// [`clock_halo_points`] for a centred line of any size, weight and top.
+pub fn halo_points(w: u32, h: u32, time: &str, size: f32, weight: u16, draw_top: f32) -> Vec<(u32, u32)> {
+    let tw = font(size, weight).measure(time);
+    let mut m = text_mask(time, size, weight, w as f32 / 2.0 - tw / 2.0, draw_top, 10);
     let cover = m.a.clone();
     filter_mask(&mut m, 4, true);
     let mut near = m.a.clone();

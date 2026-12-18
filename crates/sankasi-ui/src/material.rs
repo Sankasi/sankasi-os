@@ -3,8 +3,11 @@
 //! The owner's decision of 15 Dec 2026 ("let's remove glass-styled menus and body") overrides the BL5164-5166 frosted cards
 //! and every glass body/menu row: NO glass, translucency or blur on menus, context menus, popovers (Wi-Fi, Sound, Battery,
 //! Control Centre, Notification Centre, calendar), the launcher panel, dialogs, sheets, OSD, window bodies, cards, tabs or
-//! list backgrounds. Those surfaces take a SOLID theme material from here. Glass stays ONLY on the top bar and the app
-//! sidebars (unless the maintainers says otherwise).
+//! list backgrounds. Those surfaces take a SOLID theme material from here.
+//!
+//! BL10072 (design review 17 Dec 2026: "why did the glass theme come back in all windows? it should be the dark/light theme"): the
+//! 15 Dec exception is withdrawn: NO glass anywhere in windows. The app sidebars are solid `#262628` dark / `#F2F2F7` light
+//! and the top bar is BL10023's solid black bar; `glass` is false for every kind.
 //!
 //! One token set, both themes, so the compositor (which has no `Theme`, only `windows_dark`), the top bar, the toolkit and
 //! the core apps all agree on the same colours:
@@ -36,6 +39,12 @@ pub const HAIRLINE_DARK: [u8; 3] = [0xff, 0xff, 0xff];
 pub const HAIRLINE_LIGHT: [u8; 3] = [0, 0, 0];
 /// The hairline opacity: 8 % ("#FFFFFF14" / "#00000014").
 pub const HAIRLINE_ALPHA: f32 = 0x14 as f32 / 255.0;
+/// BL10072: the solid app sidebar, dark: "#262628".
+pub const SIDEBAR_DARK: [u8; 3] = [0x26, 0x26, 0x28];
+/// BL10072: the solid app sidebar, light: "#F2F2F7".
+pub const SIDEBAR_LIGHT: [u8; 3] = [0xF2, 0xF2, 0xF7];
+/// BL10072 / BL10023: the top bar, solid near-black in both looks: "#1C1C1E".
+pub const BAR: [u8; 3] = [0x1C, 0x1C, 0x1E];
 /// The menu body's corner radius: 10 px (BL9949).
 pub const MENU_RADIUS: f32 = 10.0;
 
@@ -56,9 +65,9 @@ pub enum SurfaceKind {
     Osd,
     /// A separator line or a hovered/selected row inside a list.
     Separator,
-    /// The top bar — glass stays here (owner rule of 14 Dec, re-confirmed by BL9956).
+    /// The top bar: solid black (BL10023, BL10072).
     Bar,
-    /// An app sidebar — glass stays here.
+    /// An app sidebar: solid #262628 / #F2F2F7 (BL10072).
     Sidebar,
 }
 
@@ -71,8 +80,8 @@ pub struct Material {
     pub hairline: Option<[u8; 3]>,
     /// The hairline opacity.
     pub hairline_alpha: f32,
-    /// True ONLY for [`SurfaceKind::Bar`] and [`SurfaceKind::Sidebar`]: the two places glass is still allowed.
-    /// Every other surface answers false and MUST NOT draw a blurred-wallpaper backdrop.
+    /// False for every kind since BL10072 (it was true for the bar and the sidebars): no surface may draw a
+    /// blurred-wallpaper backdrop.
     pub glass: bool,
     /// True for the floating surfaces (Card, Menu, Popover, Sheet, Osd): the caller draws a macOS-like soft shadow.
     pub shadow: bool,
@@ -89,11 +98,9 @@ pub fn material(kind: SurfaceKind, dark: bool) -> Material {
             (if dark { CARD_DARK } else { CARD_LIGHT }, Some(if dark { HAIRLINE_DARK } else { HAIRLINE_LIGHT }), false, true)
         }
         SurfaceKind::Separator => (if dark { SEPARATOR_DARK } else { SEPARATOR_LIGHT }, None, false, false),
-        SurfaceKind::Bar | SurfaceKind::Sidebar => {
-            // Glass is allowed here, but the fallback body when the compositor draws flat (reduced transparency) is the
-            // solid window colour, never a wallpaper tint.
-            (if dark { WINDOW_DARK } else { WINDOW_LIGHT }, None, true, false)
-        }
+        // BL10072: solid like everything else: the sidebar its own grey, the bar BL10023's black
+        SurfaceKind::Sidebar => (if dark { SIDEBAR_DARK } else { SIDEBAR_LIGHT }, None, false, false),
+        SurfaceKind::Bar => (BAR, None, false, false),
     };
     Material {
         body,
@@ -170,14 +177,16 @@ mod bl9956_tests {
         assert!(!Material::window(false).shadow);
     }
 
-    /// BL9956: glass is allowed ONLY on the top bar and the app sidebars — a menu, popover, dialog, sheet, OSD, card,
-    /// window body or separator must never answer that it may draw the blurred wallpaper.
+    /// BL9956 + BL10072: no surface is glass any more, the top bar and the app sidebars included (design review 17 Dec); the sidebar
+    /// is the solid #262628 / #F2F2F7 and the bar the solid #1C1C1E.
     #[test]
-    fn bl9956_only_bar_and_sidebar_are_glass() {
+    fn bl10072_nothing_is_glass_and_the_sidebar_and_bar_are_solid() {
         for dark in [true, false] {
-            assert!(material(SurfaceKind::Bar, dark).is_glass(), "the top bar stays glass");
-            assert!(material(SurfaceKind::Sidebar, dark).is_glass(), "the sidebar stays glass");
+            assert_eq!(material(SurfaceKind::Sidebar, dark).body, if dark { [0x26, 0x26, 0x28] } else { [0xF2, 0xF2, 0xF7] });
+            assert_eq!(material(SurfaceKind::Bar, dark).body, [0x1C, 0x1C, 0x1E]);
             for kind in [
+                SurfaceKind::Bar,
+                SurfaceKind::Sidebar,
                 SurfaceKind::Window,
                 SurfaceKind::Card,
                 SurfaceKind::Menu,

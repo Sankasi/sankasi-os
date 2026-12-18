@@ -448,25 +448,6 @@ fn bl5597_the_repository_notice_is_a_card_below_the_hero_not_under_it() {
     assert!(changed as i32 > nh / 2, "the notice card is painted below the hero ({changed} rows differ)");
 }
 
-/// BL5597: a shelf whose cards run past the content edge shows only whole cards and a scroll cue; a click on the cue scrolls the shelf.
-#[test]
-fn bl5597_a_clipped_shelf_has_a_scroll_cue_that_scrolls() {
-    let mut s = StoreState::new_for_test();
-    s.discover_all = false;
-    s.catalog_status.fetched_at = Some(std::time::SystemTime::now());
-    let w = 1280u32;
-    let names = StoreState::v3_shelf_names();
-    let si = names.iter().position(|n| s.v3_shelf_apps(n, 12).len() as i32 * (bm::V3_MEDIUM_CARD_W + bm::GAP_X) > bm::v3_content_w(w)).expect("a shelf wider than the content");
-    let n = s.v3_shelf_apps(names[si], 12).len();
-    assert!(s.v3_shelf_overflows(si, n, w));
-    let (x, y, cw, ch) = bm::v3_shelf_chevron_rect(si, w, s.v3_content_scroll_y);
-    assert!(x + cw <= w as i32 && y >= 0 && ch == 40);
-    let before = s.v3_shelf_scroll[si];
-    let act = s.handle_click(x + cw / 2, y + ch / 2, w);
-    assert!(matches!(act, crate::state::ClickAction::Redraw));
-    assert!(s.v3_shelf_scroll[si] > before, "the cue scrolls the shelf");
-}
-
 // ─── BL5598: every v3 home element takes the click where it is drawn ───────────────────────────────────────────────────────────────
 
 fn home_state() -> StoreState {
@@ -521,83 +502,6 @@ fn bl5598_every_hero_card_opens_its_app_page_at_1920_and_1280() {
     }
 }
 
-/// The first and the last visible card of every shelf open their app's page, and their buttons are where they are drawn (not the page).
-#[test]
-fn bl5598_the_first_and_last_visible_shelf_cards_open_the_right_app_at_1920_and_1280() {
-    use crate::state::Tab;
-    for w in [1920u32, 1280] {
-        let base = home_state();
-        let mut checked = 0;
-        for (si, name) in StoreState::v3_shelf_names().iter().enumerate() {
-            let apps = base.v3_shelf_apps(name, 12);
-            if apps.is_empty() {
-                continue;
-            }
-            let top = bm::v3_shelf_top_w(si, w, 0);
-            let visible: Vec<usize> = (0..apps.len()).filter(|&slot| { let r = bm::v3_medium_card_rect(slot, 0, top); bm::v3_card_fully_visible(r.0, r.2, w) }).collect();
-            assert!(!visible.is_empty(), "{w}: shelf {name} shows cards");
-            for slot in [*visible.first().unwrap(), *visible.last().unwrap()] {
-                let (cx, cy, cw, ch) = bm::v3_medium_card_rect(slot, 0, top);
-                let mut s = home_state();
-                // the card's screenshot zone: the page, not the button
-                s.handle_click(cx + cw / 2, cy + ch / 5, w);
-                assert_eq!(s.active_tab, Tab::AppPage, "{w}: {name} card {slot} opens an app page");
-                assert_eq!(s.selected_app.as_ref().map(|a| a.package_name.as_str()), Some(apps[slot].package_name.as_str()), "{w}: {name} card {slot} opens its own app");
-                // its button is inside its card and does not open the page
-                let b = bm::v3_medium_button_rect(cx, cy);
-                assert!(b.0 >= cx && b.1 >= cy && b.0 + b.2 <= cx + cw && b.1 + b.3 <= cy + ch, "{w}: the button is inside its card");
-                let mut s = home_state();
-                let (x, y) = centre(b);
-                s.handle_click(x, y, w);
-                assert_ne!(s.active_tab, Tab::AppPage, "{w}: the {name} card {slot} button acts, it does not open the page");
-                checked += 1;
-            }
-        }
-        assert!(checked >= 4, "{w}: several shelves were checked");
-    }
-}
-
-/// A card cut by the content edge is not drawn and takes no click; every category tile and story opens its page; "See all" opens all apps.
-#[test]
-fn bl5598_category_tiles_stories_and_see_all_open_their_pages_at_1920_and_1280() {
-    use crate::state::Tab;
-    for w in [1920u32, 1280] {
-        let base = home_state();
-        for (i, (name, _)) in base.v3_categories().iter().enumerate() {
-            let mut s = home_state();
-            let (x, y) = centre(bm::v3_category_tile_rect(i, w, 0));
-            s.handle_click(x, y, w);
-            assert_eq!(s.active_tab, Tab::Browse, "{w}: tile {name}");
-            assert!(!s.home_visible(), "{w}: tile {name} leaves the curated home for its page");
-            let have = s.browse_categories();
-            let want = StoreState::v3_category_candidates(name).iter().find(|c| have.iter().any(|(h, _)| h == *c)).map(|c| c.to_string());
-            assert_eq!(s.selected_category, want, "{w}: tile {name} opens its category (or all apps when the catalogue has none)");
-            assert_eq!(s.discover_all, want.is_none());
-        }
-        for (i, (title, _, _)) in base.v3_editorial_stories().iter().enumerate() {
-            let mut s = home_state();
-            let (x, y) = centre(bm::v3_story_rect(i, w, 0));
-            s.handle_click(x, y, w);
-            assert!(!s.home_visible(), "{w}: story {title} opens its page");
-        }
-        for (si, name) in StoreState::v3_shelf_names().iter().enumerate() {
-            if base.v3_shelf_apps(name, 12).is_empty() {
-                continue;
-            }
-            let mut s = home_state();
-            let (x, y) = centre(bm::v3_shelf_see_all_rect(si, w, 0));
-            s.handle_click(x, y, w);
-            assert!(s.discover_all && s.selected_category.is_none(), "{w}: See all on {name} opens all apps");
-        }
-        // an empty place in the content takes no click (the legacy rows under the v3 page are gone)
-        let mut s = home_state();
-        let (hx, hy, _, hh) = bm::v3_hero_rect(w, 0);
-        let gap_y = hy + hh + 4;
-        assert!(matches!(s.handle_click(hx + 40, gap_y, w), crate::state::ClickAction::None), "{w}: the gutter under the hero takes no click");
-        assert!(s.home_visible());
-    }
-}
-
 /// With the repository notice shown, everything under the hero moved down and its clicks moved with it.
 #[test]
 fn bl5598_clicks_follow_the_content_when_the_notice_card_moves_it() {
@@ -607,11 +511,13 @@ fn bl5598_clicks_follow_the_content_when_the_notice_card_moves_it() {
     s.discover_all = false;
     let shift = s.v3_notice_shift();
     assert!(shift > 0, "the test state shows a repository notice");
-    let top = bm::v3_shelf_top_w(0, w, -shift);
-    let names = StoreState::v3_shelf_names();
-    let apps = s.v3_shelf_apps(names[0], 12);
-    let (cx, cy, cw, ch) = bm::v3_medium_card_rect(0, 0, top);
-    s.handle_click(cx + cw / 2, cy + ch / 5, w);
+    // BL10056: the first tile of the first section
+    let sections = s.v3_sections();
+    let counts: Vec<usize> = sections.iter().map(|x| x.apps.len()).collect();
+    let top = crate::v3_sections::tops(&counts, w, -shift)[0];
+    let apps = sections[0].apps.clone();
+    let (cx, cy, _, ch) = crate::v3_sections::tile_rect(0, w, top);
+    s.handle_click(cx + 8, cy + ch / 2, w);
     assert_eq!(s.active_tab, Tab::AppPage, "the first shelf card, moved down by the notice, still opens its page");
     assert_eq!(s.selected_app.as_ref().map(|a| a.package_name.as_str()), Some(apps[0].package_name.as_str()));
 }

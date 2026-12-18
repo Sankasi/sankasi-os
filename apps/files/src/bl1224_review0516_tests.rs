@@ -37,12 +37,14 @@ fn render(width: u32, preview: bool, scale: f32, theme: &Theme) -> Scene {
         &Toolbar::new(),
         &ContentView::new(),
     );
+    // BL5290 loop #96 (review 2026-12-16-2145 item 9): the list is flush with the window — it starts at the
+    // sidebar's right edge and runs to the window's right edge (no 12 px side gutters, no inspector gap beyond
+    // the inspector itself).
     Scene {
         frame,
         hits: controls::all(),
-        content_left: layout::sidebar_w() as i32 + 12,
+        content_left: layout::sidebar_w() as i32,
         content_right: width as i32
-            - 12
             - if preview {
                 layout::inspector_w() as i32
             } else {

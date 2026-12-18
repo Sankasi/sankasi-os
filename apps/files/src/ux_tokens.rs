@@ -53,7 +53,9 @@ pub const ROLES: [TypeRole; 13] = [
 /// 4 px base grid: every spacing value is a multiple of it.
 pub const GRID: i32 = 4;
 /// Default and minimum window size (logical px).
-pub const DEFAULT_WINDOW: (u32, u32) = (1120, 760);
+/// BL10047: Finder's fresh window size; leaves room for the labelled sidebar
+/// and the Name/Modified/Size/Kind columns without restoring a stale geometry.
+pub const DEFAULT_WINDOW: (u32, u32) = (1000, 620);
 pub const MIN_WINDOW: (u32, u32) = (820, 560);
 /// Inclusive ranges from the spacing table.
 pub const TITLE_BAR_H: (i32, i32) = (40, 44);

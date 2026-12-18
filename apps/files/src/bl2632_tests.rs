@@ -67,7 +67,7 @@ fn bl2632_the_columns_are_fixed_where_the_spec_says() {
         let (_, sx, sw) = c[3];
         let (_, _, ow) = c[1];
         assert_eq!((dw, sw), (140, 80), "Deleted 140 px, Size 80 px");
-        assert!(ow >= 200, "Original location is flexible with a minimum of 200 px: {ow}");
+        assert_eq!(ow, 160, "BL10062: Original location is 160 px");
         assert_eq!(sx + sw, w - 16, "Size ends at the right padding");
     }
     assert_eq!((HEADER_H, ROW_H, MARKER_W, TOOLTIP_DELAY_MS), (28, 28, 3, 400));

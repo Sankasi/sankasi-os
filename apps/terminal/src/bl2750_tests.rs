@@ -73,8 +73,8 @@ mod bl2750_tests {
  "nord", "dracula", "gruvbox", "catppuccin",
  ];
  assert_eq!(
- colors::PALETTE_NAMES.len(), 8,
- "BL2750: PALETTE_NAMES must contain exactly 8 built-in themes"
+ colors::PALETTE_NAMES.len(), 11,
+ "BL2750: 8 built-in themes, and BL10040: Basic, Clear Dark and Pro"
  );
  for name in &expected_names {
  let pal = colors::resolve_palette(name, &theme);

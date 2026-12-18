@@ -297,7 +297,7 @@ fn bl462_lock_transition_cancels_a_pending_character() {
 }
 
 #[test]
-fn bl462_sticky_super_space_still_completes_as_a_chord_the_compositor_takes() {
+fn bl462_sticky_ctrl_space_still_completes_as_a_layout_chord() {
     let (mut seat, mut state, t) = setup(Preferences {
         sticky_keys: true,
         ..Default::default()
@@ -316,11 +316,11 @@ fn bl462_sticky_super_space_still_completes_as_a_chord_the_compositor_takes() {
         "test.client".into(),
     );
     crate::windows::set_focus(&mut state, Some(crate::state::WindowId(1)));
-    key(&mut seat, &mut state, t, 0, 125, true);
-    key(&mut seat, &mut state, t, 1, 125, false);
+    key(&mut seat, &mut state, t, 0, 29, true);
+    key(&mut seat, &mut state, t, 1, 29, false);
     assert_eq!(
         keys(&state),
-        [(125, true)],
+        [(29, true)],
         "the app received the initial modifier press"
     );
     // main.rs drains this queue each frame; the bar gets a new modifier press
@@ -329,12 +329,11 @@ fn bl462_sticky_super_space_still_completes_as_a_chord_the_compositor_takes() {
     seat.keymap.layouts = vec!["us".into(), "de".into()];
     key(&mut seat, &mut state, t, 2, 57, true);
     key(&mut seat, &mut state, t, 3, 57, false);
-    // BL1843 (supersedes BL297): the compositor takes Super+Space as the layout switch; a sticky Super completes it just
-    // like a held one, the app and the bar see no Space, and Super does not stay latched
+    // BL1843: Ctrl+Space is the compositor layout switch; Super+Space belongs to Spotlight.
     assert_eq!(seat.keymap.layout(), "de");
     assert!(!state.pending_top_bar_keys);
     assert!(!keys(&state).iter().any(|k| k.0 == 57), "{:?}", keys(&state));
-    assert!(!seat.keymap.get_modifiers().super_key);
+    assert!(!seat.keymap.get_modifiers().ctrl);
 }
 
 #[test]

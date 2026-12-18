@@ -59,6 +59,14 @@ impl CompositorState {
         self.show_level(level);
     }
 
+    /// BL10032: menu and Control Centre sliders update the control only;
+    /// unlike hardware keys they must not raise the bottom HUD.
+    pub fn show_level_from_menu(&mut self, level: Level) {
+        if matches!(level, Level::Volume { .. }) {
+            self.volume_osd = None;
+        }
+    }
+
     /// Show the level display for a change made elsewhere: only a level other than the last one known (a key's own change comes back
     /// through the kernel and PipeWire, sometimes late), not the echo of a key and not what login restores.
     pub fn show_level_change(&mut self, level: Level) {

@@ -45,6 +45,8 @@ pub mod spec {
     /// The radius (logical px) of a role such as "control", "field", "segment", "card", "keycap": the role's scale step.
     /// "pill" is a very large radius (clamped to half the short side when drawn). An unknown role is `md`.
     pub fn radius(role: &str) -> f32 {
+        if role == "button" { return 6.0; }
+        if role == "check" { return 3.5; }
         let t = tokens();
         let step = t["radius"]["role"][role].as_str().unwrap_or("md");
         match step {
@@ -81,6 +83,31 @@ pub mod spec {
     /// and the capsule's height bounds.
     pub fn popup_capsule_w() -> i32 { num(&["popup_capsule", "width"], 18.0) as i32 }
     pub fn popup_capsule_margin() -> i32 { num(&["popup_capsule", "margin"], 12.0) as i32 }
+    /// BL10030: the macOS form controls (`controls.fields`): the 22 / 28 field, radius 6, search radius 7, 0.5 pt border,
+    /// 3 pt focus ring, 13 x 22 stepper, 6 pt progress bar, 16 pt 12-spoke spinner.
+    pub fn fields_field_h() -> f32 { num(&["fields", "field_h"], 22.0) }
+    pub fn fields_field_h_large() -> f32 { num(&["fields", "field_h_large"], 28.0) }
+    pub fn fields_field_radius() -> f32 { num(&["fields", "field_radius"], 6.0) }
+    pub fn fields_search_radius() -> f32 { num(&["fields", "search_radius"], 7.0) }
+    pub fn fields_border_w() -> f32 { num(&["fields", "border_w"], 0.5) }
+    pub fn fields_fill_dark_a() -> f32 { num(&["fields", "fill_dark_a"], 0.06) }
+    pub fn fields_fill_light_a() -> f32 { num(&["fields", "fill_light_a"], 1.0) }
+    pub fn fields_border_a() -> f32 { num(&["fields", "border_a"], 0.15) }
+    pub fn fields_focus_width() -> f32 { num(&["fields", "focus_width"], 3.0) }
+    pub fn fields_focus_alpha() -> f32 { num(&["fields", "focus_alpha"], 0.5) }
+    pub fn fields_focus_gap() -> f32 { num(&["fields", "focus_gap"], 1.0) }
+    pub fn fields_stepper_w() -> f32 { num(&["fields", "stepper_w"], 13.0) }
+    pub fn fields_stepper_h() -> f32 { num(&["fields", "stepper_h"], 22.0) }
+    pub fn fields_stepper_gap() -> f32 { num(&["fields", "stepper_gap"], 4.0) }
+    pub fn fields_progress_h() -> f32 { num(&["fields", "progress_h"], 6.0) }
+    pub fn fields_progress_radius() -> f32 { num(&["fields", "progress_radius"], 3.0) }
+    pub fn fields_progress_track_a() -> f32 { num(&["fields", "progress_track_a"], 0.12) }
+    pub fn fields_spinner_d() -> f32 { num(&["fields", "spinner_d"], 16.0) }
+    pub fn fields_spinner_spokes() -> f32 { num(&["fields", "spinner_spokes"], 12.0) }
+    /// BL10030: the pop-up button (`controls.pop_up`): the 16 px chevron square, its inset, the gap to the value.
+    pub fn pop_up_square() -> f32 { num(&["pop_up", "square"], 16.0) }
+    pub fn pop_up_inset() -> f32 { num(&["pop_up", "inset"], 3.0) }
+    pub fn pop_up_gap() -> f32 { num(&["pop_up", "gap"], 8.0) }
     pub fn popup_capsule_gutter() -> i32 { num(&["popup_capsule", "gutter"], 8.0) as i32 }
     pub fn popup_capsule_h(row_h: i32) -> i32 {
         let lo = num(&["popup_capsule", "height_min"], 14.0) as i32;
@@ -110,7 +137,7 @@ pub mod spec {
 
 /// Checkbox size (logical px).
 /// BL3085: checkbox size is 20×20 px (was 16); checked state uses accent fill.
-pub const CHECKBOX: i32 = 20;
+pub const CHECKBOX: i32 = 14;
 
 /// A checkbox: a 16 px box at the `check` radius; unchecked it is a 1.5 px outline over the surface, checked it is filled with
 /// the accent and carries a white check mark (two anti-aliased strokes).
@@ -161,6 +188,20 @@ pub fn draw_checkbox(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, checked:
     if focused {
         draw_focus_ring_themed(buf, xf, yf, s, s, r, theme);
     }
+}
+
+/// BL10029: shared 14 pt macOS radio control.
+pub fn draw_radio(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, selected: bool, focused: bool) {
+    let accent = theme.token("accent").unwrap_or([0, 122, 255]);
+    aa_circle(buf, x as f32 + 7.0, y as f32 + 7.0, 7.0, if selected { accent } else { theme.token("border").unwrap_or(theme.mut_) });
+    if !selected { aa_circle(buf, x as f32 + 7.0, y as f32 + 7.0, 5.5, raised(theme)); }
+    if selected { aa_circle(buf, x as f32 + 7.0, y as f32 + 7.0, 3.0, [255, 255, 255]); }
+    if focused { draw_focus_ring_themed(buf, x as f32, y as f32, 14.0, 14.0, 7.0, theme); }
+}
+
+/// BL10029: shared 24 pt macOS segmented control for view/theme pickers.
+pub fn draw_macos_segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, labels: &[&str], pos: f32, focused: bool) {
+    draw_segmented_h(buf, theme, font, x, y, w, 24, labels, pos, focused);
 }
 
 /// THE selected-row treatment (spec `controls.selection`): a translucent accent wash at the `selection` radius over whatever is under the
@@ -601,6 +642,12 @@ pub fn draw_button_primary(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w:
     }
 }
 
+/// BL10028 shared macOS button entry point. Callers select semantics here so
+/// apps do not hand-draw competing button faces.
+pub fn draw_button_kind(buf: &mut Renderer, theme: &Theme, rect: (i32, i32, i32, i32), role: crate::interaction::ButtonRole, state: crate::interaction::State) -> [u8; 3] {
+    crate::interaction::draw_button(buf, theme, rect, role, state)
+}
+
 /// Rounded field chrome with an opaque one-pixel outline. Only its fill uses
 /// `opacity`, allowing the same geometry over opaque panels and frosted glass.
 pub fn draw_field_frame(buf: &mut Renderer, rect: (i32, i32, i32, i32), fill: [u8; 3], border: [u8; 3], opacity: f32) {
@@ -1020,7 +1067,9 @@ pub fn draw_slider(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, va
     // the empty part of the track: the card tone pulled toward the text colour, so it shows on
     // light cards as well as dark ones. BL4870: 26 % (was 16 %) — at 16 % the light-theme track
     // sat so close to the card that the accent fill and the track were indistinguishable.
-    let track = lerp(raised(theme), theme.fg, 0.26);
+    // BL10026: one macOS-standard 4 pt track; neutral ink is deliberately
+    // theme-relative so the same widget remains legible in Light and Dark.
+    let track = if theme.dark { [255, 255, 255] } else { [0, 0, 0] };
     let v = value.clamp(0.0, 1.0);
     let (th, thumb) = (spec::slider_track(), spec::slider_thumb());
     // BL4947: the track is a full capsule (radius = track height / 2) — the reference's thick rounded panel
@@ -1044,6 +1093,21 @@ pub fn draw_slider(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, va
     if focused {
         draw_focus_ring_themed(buf, cx - thumb / 2.0, cy - thumb / 2.0, thumb, thumb, thumb / 2.0, theme);
     }
+    cx
+}
+
+/// BL10026 media/HUD variant: shared geometry with a white filled track.
+pub fn draw_slider_media(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, value: f32, focused: bool) -> f32 {
+    let v = value.clamp(0.0, 1.0);
+    let th = spec::slider_track();
+    let thumb = spec::slider_thumb();
+    let cx = (x as f32 + w as f32 * v).clamp(x as f32 + thumb / 2.0, (x + w) as f32 - thumb / 2.0);
+    let cy = y as f32 + th / 2.0;
+    aa_round_rect(buf, x as f32, y as f32, w as f32, th, th / 2.0, [255, 255, 255]);
+    aa_round_rect(buf, x as f32, y as f32, (cx - x as f32).max(th), th, th / 2.0, [255, 255, 255]);
+    aa_circle(buf, cx, cy, thumb / 2.0 + 1.0, [30, 30, 30]);
+    aa_circle(buf, cx, cy, thumb / 2.0, [255, 255, 255]);
+    if focused { draw_focus_ring_themed(buf, cx - thumb / 2.0, cy - thumb / 2.0, thumb, thumb, thumb / 2.0, theme); }
     cx
 }
 
@@ -1121,8 +1185,14 @@ pub fn draw_slider_mac(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32
 
 /// BL9882: [`draw_slider_mac`] with a tick row under it: `ticks >= 2` draws [`draw_slider_ticks`] under the track.
 pub fn draw_slider_mac_ticks(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, track: [u8; 3], value: f32, ticks: u32) -> f32 {
+    draw_slider_mac_sized(buf, theme, x, y, w, track, value, ticks, spec::slider_mac_thumb())
+}
+
+/// BL10045: [`draw_slider_mac_ticks`] with a knob of `thumb` px: 24 in the installer, where a finger may be all there is.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_slider_mac_sized(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, track: [u8; 3], value: f32, ticks: u32, thumb: f32) -> f32 {
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    let (th, thumb) = (spec::slider_mac_track(), spec::slider_mac_thumb());
+    let th = spec::slider_mac_track();
     let v = value.clamp(0.0, 1.0);
     aa_round_rect(buf, x as f32, y as f32, w as f32, th, th / 2.0, track);
     // the knob's centre stays the knob's radius from the track's end so the knob never leaves the track, and the shadow ring's
@@ -3575,5 +3645,13 @@ mod bl5458_tests {
             secondary_block.contains("draw_rounded_ring_rect_a") && secondary_block.contains(", 0.08)"),
             "BL5458: secondary capsule rim must use draw_rounded_ring_rect_a with 0.08 α"
         );
+    }
+
+    #[test]
+    fn bl10026_shared_slider_matches_macos_geometry() {
+        assert_eq!(spec::slider_track(), 4.0);
+        assert_eq!(spec::slider_thumb(), 20.0);
+        assert_eq!(spec::slider_track(), spec::slider_mac_track());
+        assert_eq!(spec::slider_thumb(), spec::slider_mac_thumb());
     }
 }

@@ -37,23 +37,17 @@ fn bl5017_narrow_window_keeps_the_card_and_column_inside_the_surface() {
     let (bx, by, bw, _bh) = ui.layout.sign_in_button;
     assert!(bx >= cx, "the Log In button starts inside the card");
     assert!(bx + bw as i32 <= cx + cw as i32, "the Log In button ends inside the card");
-    assert_eq!(bw, fw, "BL4368: the button keeps the column's shared width");
     let _ = fy + by;
 }
 
-/// BL5017: the full-size layout is unchanged — the shipped 1920x1080 geometry
-/// still centres the 600 px card and the 320 px column (no regression).
+/// At full size the group is centred and the field is BL10025's 220 x 28 px.
 #[test]
-fn bl5017_full_size_layout_is_unchanged() {
+fn bl5017_the_full_size_layout_is_centred() {
     let login = test_login();
     let mut ui = GreeterUi::new(&login);
     ui.layout(1920, 1080, &login);
-
-    let (cx, _cy, cw, _ch) = ui.layout.card;
-    assert_eq!(cw, 600, "the card keeps its 600 px mockup width");
-    assert_eq!(cx, 960 - 300, "the card stays centred");
-
-    let (fx, _fy, fw, _fh) = ui.layout.password_field;
-    assert_eq!(fw, 320, "BL4368: the column keeps its 320 px width");
-    assert_eq!(fx, 960 - 160, "the column stays centred");
+    let (cx, _, cw, _) = ui.layout.card;
+    assert_eq!(cx + cw as i32 / 2, 960);
+    let (fx, _, fw, fh) = ui.layout.password_field;
+    assert_eq!((fx, fw, fh), (960 - 110, 220, 28));
 }

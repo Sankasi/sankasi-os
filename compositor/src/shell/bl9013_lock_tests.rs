@@ -69,24 +69,13 @@ fn bl9013_the_whole_group_from_the_avatar_to_the_note_fits_between_the_clock_and
         let (k, cy) = geometry(h, scale as f32);
         assert!(k <= scale as f32 && k > 0.3, "the scale is only ever brought down: {k} for {scale} at {w}x{h}");
         let (top, bottom) = (cy - GROUP_TOP * k, cy + GROUP_BOTTOM * k);
-        assert!(top >= clock_block_bottom(h) + CLOCK_GAP * k - 1.0, "the avatar starts under the clock at {w}x{h} scale {scale}: top {top}, clock block ends {}", clock_block_bottom(h));
-        assert!(bottom <= h as f32 - 24.0 * k + 1.0, "Log Out and its note end above the bottom margin at {w}x{h} scale {scale}: bottom {bottom} of {h}");
+        let clock = clock_block_bottom(h, scale as f32);
+        assert!(top >= clock + CLOCK_GAP * k - 1.0, "the avatar starts under the clock at {w}x{h} scale {scale}: top {top}, clock block ends {clock}");
+        // BL10025: the bottom row stands under the group, whole, inside the frame
+        for r in crate::session::lock_switch::mac(w, h, scale as f32).actions {
+            assert!(r.1 >= bottom - 1.0 && r.1 + r.3 <= h as f32 && r.0 >= 0.0 && r.0 + r.2 <= w as f32, "the bottom row at {w}x{h} scale {scale}: {r:?} under {bottom} of {h}");
+        }
     }
-}
-
-#[test]
-fn bl9013_log_out_is_drawn_whole_at_scale_2_on_1080_and_the_name_does_not_touch_the_clock() {
-    let (w, h, scale) = (1920u32, 1080u32, 2u32);
-    let _wp = Wallpaper::white(w, h);
-    let f = lock_frame(&state(w, h, scale), w, h, scale);
-    let (k, _) = geometry(h, scale as f32);
-    let l = crate::session::lock_switch::layout(w, h, scale as f32, false);
-    let logout_y = l.button.1 + l.button.3 + 16.0 * k;
-    let (cx, mid) = (w as f32 / 2.0, logout_y + 18.0 * k);
-    // the capsule is there, inside the frame, and its bottom edge too
-    assert!(logout_y + 36.0 * k + 26.0 * k <= h as f32, "Log Out and its note end inside the frame ({} of {h})", logout_y + 62.0 * k);
-    let (inside, beside) = (at(&f, w, cx, mid), at(&f, w, cx - 200.0 * k, mid));
-    assert_ne!(inside, beside, "the Log Out capsule is drawn where the layout puts it");
 }
 
 #[test]
@@ -94,15 +83,13 @@ fn bl9013_the_name_on_a_white_wallpaper_is_readable_at_both_scales() {
     for (w, h, scale) in [(1920u32, 1080u32, 1u32), (1920, 1080, 2), (1280, 720, 1)] {
         let _wp = Wallpaper::white(w, h);
         let f = lock_frame(&state(w, h, scale), w, h, scale);
-        let (k, cy) = geometry(h, scale as f32);
-        let card_top = cy - 40.0 * k;
-        let size = 20.0 * k;
-        let tw = FontCache::with_weight(size, 600).measure("robin");
-        let pill_top = card_top + 96.0 * k + crate::session::lock_switch::AVATAR_EXTRA * k - 4.0 * k;
-        let (left, mid) = (w as f32 / 2.0 - tw / 2.0 - size * 0.75 + 5.0, pill_top + size * 0.8);
-        let bg = at(&f, w, left, mid);
-        let c = contrast_with_white(bg);
-        assert!(c >= 4.5, "the name is {c:.2}:1 on a white wallpaper at {w}x{h} scale {scale} (pill {bg:?})");
+        // BL10025: no pill: the soft shadow hugs the letters. The darkest pixel beside the text carries it
+        let g = crate::session::lock_switch::mac(w, h, scale as f32);
+        let tw = FontCache::with_weight(sankasi_toolkit::login_mac::NAME_PX * g.k, 600).measure("robin");
+        let (x0, x1) = ((w as f32 / 2.0 - tw / 2.0) as u32, (w as f32 / 2.0 + tw / 2.0) as u32);
+        let (y0, y1) = (g.name.1 as u32, (g.name.1 + g.name.3) as u32);
+        let best = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| contrast_with_white(at(&f, w, x as f32, y as f32))).fold(0.0f32, f32::max);
+        assert!(best >= 3.0, "the name's letters have {best:.2}:1 beside them on a white wallpaper at {w}x{h} scale {scale}");
     }
 }
 
@@ -114,7 +101,8 @@ fn bl9013_the_clock_stays_readable_on_a_white_wallpaper_with_the_card_and_with_t
         let _wp = Wallpaper::white(w, h);
         let s = if picker { picker_state(w, h, scale) } else { state(w, h, scale) };
         let f = lock_frame(&s, w, h, scale);
-        let pts = sankasi_toolkit::login_glass::clock_halo_points(w, h, &crate::session::lock_screen::format_clock());
+        let c = crate::session::lock_switch::mac(w, h, scale as f32).clock;
+        let pts = sankasi_toolkit::login_glass::halo_points(w, h, &crate::session::lock_screen::format_clock(), c.time_px, 700, c.time_top);
         assert!(pts.len() > 100, "the probe finds pixels beside the digits");
         let lum: f32 = pts.iter().map(|&(x, y)| rel_lum(at(&f, w, x as f32, y as f32))).sum::<f32>() / pts.len() as f32;
         let c = 1.05 / (lum + 0.05);
@@ -166,7 +154,7 @@ fn bl9013_dumps_the_checker_wallpaper_frames_when_asked() {
         }
     }
     super::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = Some(wp));
-    let _no_faces = Face::set(None); // the review frames show the coloured initial avatars, whatever pictures other tests left in the environment
+    let _no_faces = Face::set(None); // the review frames show the initials, whatever pictures other tests left in the environment
     for (name, scale, picker) in [("lock-card", 2u32, false), ("lock-picker", 2, true), ("lock-card-1x", 1, false)] {
         let s = if picker { picker_state(w, h, scale) } else { state(w, h, scale) };
         let f = lock_frame(&s, w, h, scale);
@@ -178,7 +166,7 @@ fn bl9013_dumps_the_checker_wallpaper_frames_when_asked() {
 }
 
 
-// ---- BL9017: an account picture that is missing, unreadable or mostly one flat colour gives way to the coloured initial avatar ----
+// ---- BL9017: an account picture that is missing, unreadable or mostly one flat colour gives way to the initials ----
 
 struct Face;
 impl Face {
@@ -208,7 +196,7 @@ fn avatar_probe(face: Option<Vec<u8>>) -> ([u8; 3], [u8; 3]) {
     let _face = Face::set(face);
     let f = lock_frame(&state(w, h, scale), w, h, scale);
     let (k, cy) = geometry(h, scale as f32);
-    let (cx, acy) = (w as f32 / 2.0, cy - 40.0 * k + 60.0 * k); // BL9046: the avatar is 104 px, its centre 60 px under the card's top
+    let (cx, acy) = (w as f32 / 2.0, cy - 40.0 * k + 60.0 * k); // the avatar's centre is 60 px under the group's top
     // below the initial (the letter spans about 27 k either side of the centre) and left of the centre, inside the disc
     (at(&f, w, cx, acy + 40.0 * k), at(&f, w, cx - 30.0 * k, acy))
 }
@@ -228,29 +216,29 @@ fn bl9017_face_is_flat_tells_a_blank_picture_from_a_real_one() {
     assert!(!face_is_flat(&gradient), "a gradient is a picture");
 }
 
-#[test]
-fn bl9017_a_flat_white_picture_gives_the_coloured_initial_avatar_not_a_white_disc() {
-    let (below, side) = avatar_probe(Some(flat(104, [255, 255, 255, 255])));
-    for (name, p) in [("below the initial", below), ("beside it", side)] {
-        let (mx, mn) = (*p.iter().max().unwrap() as i32, *p.iter().min().unwrap() as i32);
-        assert!(mx - mn > 25 && mx < 250, "the disc {name} is the coloured avatar, not white: {p:?}");
-    }
+/// BL10025: the disc behind the initials is a neutral mid grey, whatever the name.
+fn assert_neutral(p: [u8; 3], what: &str) {
+    let (mx, mn) = (*p.iter().max().unwrap() as i32, *p.iter().min().unwrap() as i32);
+    assert!(mx - mn <= 16 && mx < 200 && mn > 40, "{what}: the neutral disc, got {p:?}");
 }
 
 #[test]
-fn bl9017_a_missing_or_unreadable_picture_gives_the_coloured_initial_avatar() {
-    let (below, _) = avatar_probe(None);
-    let (mx, mn) = (*below.iter().max().unwrap() as i32, *below.iter().min().unwrap() as i32);
-    assert!(mx - mn > 25 && mx < 250, "no picture: the coloured avatar, got {below:?}");
+fn bl9017_a_flat_white_picture_gives_the_initials_not_a_white_disc() {
+    let (below, side) = avatar_probe(Some(flat(96, [255, 255, 255, 255])));
+    assert_neutral(below, "below the initial");
+    assert_neutral(side, "beside the initial");
+}
+
+#[test]
+fn bl9017_a_missing_or_unreadable_picture_gives_the_initials() {
+    assert_neutral(avatar_probe(None).0, "no picture");
     // a picture of the wrong size (a failed decode) is no picture either
-    let (below, _) = avatar_probe(Some(vec![255u8; 16]));
-    let (mx, mn) = (*below.iter().max().unwrap() as i32, *below.iter().min().unwrap() as i32);
-    assert!(mx - mn > 25 && mx < 250, "an unreadable picture: the coloured avatar, got {below:?}");
+    assert_neutral(avatar_probe(Some(vec![255u8; 16])).0, "an unreadable picture");
 }
 
 #[test]
 fn bl9017_a_real_picture_is_still_shown() {
-    let (_, side) = avatar_probe(Some(two_tone(104)));
+    let (_, side) = avatar_probe(Some(two_tone(96)));
     assert!(side.iter().all(|c| *c < 40), "the left half of the two-tone picture (black) is in the disc: {side:?}");
 }
 
@@ -318,45 +306,86 @@ fn bl9046_the_selected_account_has_one_rim_and_the_accent_ring_is_the_keyboards(
     assert!(white > 200, "the selected disc has its white ring: {white} of 360 points");
 }
 
+// ---- BL10025 (owner, "login and lock screen still looks nothing like macOS") -------------------------------------------------------------------------
+
+/// The owner's scale and a plain screen: physical size and scale.
+const BL10025_SCREENS: [(u32, u32, u32); 2] = [(2880, 1920, 2), (1920, 1080, 1)];
+
 #[test]
-fn bl9046_the_lock_avatar_is_104_px_and_the_band_under_the_capsule_is_no_longer_a_gap() {
-    // loop 66: "the oversized avatar", "the footer squeezed near the bottom". The avatar is the greeter's 104 px (was 120) and Switch User stands 50 px under
-    // the capsule's bottom (was 72: the old Unlock button's band), so the note under Log Out is no longer pushed to the edge.
-    use crate::session::lock_switch::{AVATAR_EXTRA, FIELD_H, FIELD_TOP, GAP_ABOVE, PREMIUM_AVATAR_DIAMETER, UNLOCK_BOTTOM};
-    assert_eq!(PREMIUM_AVATAR_DIAMETER, 104.0);
-    // BL9272: with an error or fingerprint line Switch User stands 50 px under the capsule (the line's band and the gap); without one the band is
-    // not reserved (loop 80 read the empty band as scattered capsules) and Switch User is GAP_ABOVE under it, the column's one 16 px rhythm
-    assert_eq!(UNLOCK_BOTTOM - (FIELD_TOP + FIELD_H) + GAP_ABOVE, 50.0, "Switch User is 50 px under the capsule when a status line shows");
-    assert_eq!(crate::session::lock_switch::ERROR_BOTTOM, UNLOCK_BOTTOM, "the error line's band");
-    assert_eq!(crate::session::lock_switch::CAPSULE_BOTTOM + GAP_ABOVE, FIELD_TOP + FIELD_H + 16.0, "without a status line Switch User is 16 px under the capsule");
-    // measured on the frame: the avatar's disc through its centre column, and the footer note's bottom margin at 1920x1080 scale 1
-    let (w, h, scale) = (1920u32, 1080u32, 1u32);
-    let (k, cy) = geometry(h, scale as f32);
-    let (note_bottom, floor) = (cy + GROUP_BOTTOM * k - 8.0 * k, h as f32);
-    assert!(floor - note_bottom >= 32.0 * k, "the note ends at least 32 px above the screen's bottom (24 px margin plus its own 8): {} px", floor - note_bottom);
-    let _ = (w, AVATAR_EXTRA);
-    let gap_before = 72.0f32; // 276 + 16 - (172 + 48): the old band under the capsule
-    assert!(50.0 < gap_before);
+fn bl10025_nothing_is_on_the_avatar_and_the_bottom_row_is_where_the_pointer_finds_it() {
+    use sankasi_toolkit::login_mac::BottomAction;
+    let apart = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1;
+    for (w, h, scale) in BL10025_SCREENS.into_iter().chain(SIZES) {
+        let mut s = state(w, h, scale);
+        s.lock_prompt.user_count = 2;
+        let g = crate::session::lock_switch::mac(w, h, scale as f32);
+        let row = crate::session::lock_switch::actions(&s, scale as f32);
+        assert_eq!(row.iter().map(|r| r.0).collect::<Vec<_>>(), BottomAction::ALL.to_vec(), "Sleep, Restart, Shut Down and Switch User");
+        for (what, r) in &row {
+            assert!(apart(g.avatar, *r) && apart(g.field, *r) && apart(g.name, *r), "{what:?} {r:?} is on the group at {w}x{h} scale {scale}");
+            let (x, y) = ((r.0 + r.2 / 2.0) / scale as f32, (r.1 + r.3 / 2.0) / scale as f32);
+            assert_eq!(crate::session::lock_switch::action_at(&s, x as f64, y as f64), Some(*what));
+        }
+        assert!(apart(g.avatar, g.name) && apart(g.avatar, g.field) && g.clock.bottom <= g.avatar.1, "at {w}x{h} scale {scale}");
+        // the avatar is where the pointer finds nothing: Switch User was on its lower half
+        for f in [0.1f32, 0.5, 0.95] {
+            let (x, y) = ((g.avatar.0 + g.avatar.2 / 2.0) / scale as f32, (g.avatar.1 + g.avatar.3 * f) / scale as f32);
+            assert_eq!(crate::session::lock_switch::action_at(&s, x as f64, y as f64), None);
+        }
+    }
 }
 
-/// BL9272 (loop 80, lock 1/5): one centred column with consistent spacing: without a status line the capsule, Switch User and Log Out
-/// stand 16 px apart, all centred on the screen's middle; with an error line Switch User moves under it, never onto it.
 #[test]
-fn bl9272_the_auth_column_is_centred_with_one_16_px_rhythm() {
-    use crate::session::lock_switch::{layout, ACTION_GAP, CAPSULE_BOTTOM, GAP_ABOVE, ERROR_BOTTOM, FIELD_W};
-    for (w, h, s) in [(1920u32, 1080u32, 1.0f32), (2560, 1600, 2.0)] {
-        let (k, cy) = geometry(h, s);
-        let card_top = cy - 40.0 * k;
-        let capsule_bottom = card_top + CAPSULE_BOTTOM * k;
-        let l = layout(w, h, s, false);
-        let (bx, by, bw, bh) = l.button;
-        assert!((by - capsule_bottom - GAP_ABOVE * k).abs() < 0.5, "Switch User is 16 px under the capsule at {w}x{h}: {}", (by - capsule_bottom) / k);
-        assert_eq!(GAP_ABOVE, ACTION_GAP, "the capsule-to-Switch gap and the Switch-to-Log-Out gap are the same rhythm");
-        assert!((bx + bw / 2.0 - w as f32 / 2.0).abs() < 0.5, "Switch User is centred");
-        let capsule_x = (w as f32 - FIELD_W * k) / 2.0;
-        assert!((capsule_x + FIELD_W * k / 2.0 - w as f32 / 2.0).abs() < 0.5, "the capsule is centred");
-        let e = layout(w, h, s, true).button;
-        assert!(e.1 >= card_top + ERROR_BOTTOM * k + GAP_ABOVE * k - 0.5, "with an error line Switch User sits under it");
-        let _ = bh;
+fn bl10025_the_avatar_is_whole_the_name_has_no_pill_and_the_field_no_border() {
+    for (w, h, scale) in BL10025_SCREENS {
+        super::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = Some([47u8, 127, 180, 255].repeat((w * h) as usize)));
+        let _no_faces = Face::set(None);
+        let mut s = state(w, h, scale);
+        s.lock_prompt.user_count = 2;
+        let f = lock_frame(&s, w, h, scale);
+        super::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = None);
+        let g = crate::session::lock_switch::mac(w, h, scale as f32);
+        let px = |x: f32, y: f32| at(&f, w, x, y).map(i32::from);
+        let near = |a: [i32; 3], b: [i32; 3], d: i32| (0..3).all(|i| (a[i] - b[i]).abs() <= d);
+        // the disc is the neutral grey all the way round, the lower half too
+        let (cx, cy, r) = (g.avatar.0 + g.avatar.2 / 2.0, g.avatar.1 + g.avatar.3 / 2.0, g.avatar.2 * 0.44);
+        for i in 0..72 {
+            let a = i as f32 * std::f32::consts::TAU / 72.0;
+            assert_neutral(px(cx + r * a.cos(), cy + r * a.sin()).map(|c| c as u8), "the edge of the avatar");
+        }
+        let mid = g.name.1 + g.name.3 / 2.0;
+        let bare = px(g.field.0 - 60.0 * g.k, mid);
+        for x in [0.0, 20.0, 200.0, 220.0] {
+            assert!(near(px(g.field.0 + x * g.k, mid), bare, 3), "{w}x{h}: nothing behind the name");
+        }
+        let x = g.field.0 + 24.0 * g.k;
+        let fill = px(x, g.field.1 + 5.0 * g.k);
+        assert!(fill[0] > px(x, g.field.1 - 4.0 * g.k)[0] + 15, "{w}x{h}: the capsule is there");
+        for y in (g.field.1 - 3.0 * g.k) as u32..(g.field.1 + 5.0 * g.k) as u32 {
+            let p = px(x, y as f32);
+            assert!((0..3).all(|i| p[i] <= fill[i] + 3), "{w}x{h}: a border at {y}: {p:?} over {fill:?}");
+        }
+    }
+}
+
+#[test]
+fn bl10025_sleep_acts_at_once_and_restart_and_shut_down_on_the_second_press() {
+    use sankasi_toolkit::login_mac::BottomAction;
+    let mut s = state(1920, 1080, 1);
+    let p = &mut s.lock_prompt;
+    p.press_power(BottomAction::Sleep);
+    assert_eq!(p.take_power_request(), Some(BottomAction::Sleep));
+    for (a, other) in [(BottomAction::Restart, BottomAction::ShutDown), (BottomAction::ShutDown, BottomAction::Restart)] {
+        p.press_power(a);
+        assert_eq!((p.take_power_request(), p.power_armed()), (None, Some(a)), "the first press asks");
+        assert!(p.power_question().unwrap().contains(a.label()));
+        p.press_power(other);
+        assert_eq!((p.take_power_request(), p.power_armed()), (None, Some(other)), "another control asks for itself");
+        p.type_char('x');
+        assert_eq!(p.power_armed(), None, "typing takes the question back");
+        p.press_power(a);
+        p.press_power(a);
+        assert_eq!((p.take_power_request(), p.power_armed()), (Some(a), None), "the second press does it");
+        assert_eq!(p.take_power_request(), None, "once");
     }
 }

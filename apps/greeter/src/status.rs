@@ -3,16 +3,17 @@
 
 use std::path::Path;
 
-const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/// BL5175 (reopened): "Tue 24 Nov  9:42 AM" — 12-hour format with no leading
+/// BL10025: the date as the lock screen writes it ("Tuesday, November 24"), two spaces, the time.
+/// BL5175 (reopened): "Tuesday, November 24  9:42 AM" — 12-hour format with no leading
 /// zero on the hour, matching the owner's preference and the shared formatter
 /// in sankasi-ui.
 pub fn format_clock(wday: usize, mday: u32, mon: usize, hour: u32, min: u32) -> String {
     let h12 = match hour % 12 { 0 => 12, h => h };
     let ampm = if hour < 12 { "AM" } else { "PM" };
-    format!("{} {} {}  {}:{:02} {}", DAYS[wday % 7], mday, MONTHS[mon % 12], h12, min, ampm)
+    format!("{}, {} {}  {}:{:02} {}", DAYS[wday % 7], MONTHS[mon % 12], mday, h12, min, ampm)
 }
 
 /// The live local date and time, formatted for the strip.
@@ -128,13 +129,13 @@ mod tests {
 
     #[test]
     fn the_clock_formats_date_and_time() {
-        assert_eq!(format_clock(2, 24, 10, 9, 42), "Tue 24 Nov  9:42 AM");
-        assert_eq!(format_clock(0, 1, 0, 23, 5), "Sun 1 Jan  11:05 PM");
+        assert_eq!(format_clock(2, 24, 10, 9, 42), "Tuesday, November 24  9:42 AM");
+        assert_eq!(format_clock(0, 1, 0, 23, 5), "Sunday, January 1  11:05 PM");
     }
 
     #[test]
     fn the_clock_is_live_not_the_old_placeholder() {
-        assert_ne!(clock_now(), "Tue 24 Nov  9:42 AM");
+        assert_ne!(clock_now(), "Tuesday, November 24  9:42 AM");
         let ms = ms_to_next_minute();
         assert!((250..=60_000).contains(&ms));
     }

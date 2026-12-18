@@ -73,6 +73,8 @@ mod bl4345_about_logo_tests;
 #[cfg(test)]
 mod bl4229_tests;
 #[cfg(test)]
+mod bl9889_footer_tests;
+#[cfg(test)]
 mod bl3750_display_tests;
 #[cfg(test)]
 mod bl3923_tests;
@@ -110,6 +112,9 @@ mod bl3104_password_dialog;
 mod default_apps;
 mod debug;
 mod desktop_config;
+// BL9844: the picture and the fit every connected display shows, by the compositor's own rule (wallpaper_choice_for);
+// the Wallpaper pane's preview, name and selection mark ask it per display
+mod bl9844_desktop_view;
 mod clipboard_ctl;
 pub mod firewall;
 pub mod file_sharing;
@@ -123,6 +128,7 @@ mod clip_env {
 #[cfg(test)]
 mod bl1826_tests;
 mod consent_review;
+mod controls_gallery;
 mod diagnostics;
 mod trash_retention;
 mod logs_retention;
@@ -303,7 +309,12 @@ mod bl9940_tests;
 #[cfg(test)]
 mod bl9888_tests;
 #[cfg(test)]
+mod bl9968_tests;
+#[cfg(test)]
 mod bl9904_storage_pane;
+// BL10004: `--panel storage` reaches the Storage pane on the shipped paths (runtime set, sidebar, deep links).
+#[cfg(test)]
+mod bl10004_storage_reachable;
 #[cfg(test)]
 mod bl1838_tests;
 #[cfg(test)]
@@ -466,6 +477,10 @@ fn main() {
         print!("{}", index::index_json());
         return;
     }
+    // BL10031: the Controls Gallery is a window of its own
+    if controls_gallery::run_if_requested() {
+        return;
+    }
     // BL1584: --open <settings link> starts on that pane and section; a link that does not
     // resolve prints the named error and exits 2 instead of opening a blank window.
     {
@@ -575,7 +590,10 @@ fn main() {
     let mut glass_scratch = Renderer::new(1, 1);
     // a press on an empty part of the title row is armed; the window move starts only once the pointer has moved (more than 4 px):
     // the threshold keeps a click on the title row from starting a compositor move grab
-    let mut row_armed: Option<(i32, i32)> = None;
+    let mut row_armed: Option<std::time::Instant> = None;
+// the press that armed the row's move (for the 4 px move test)
+let mut row_press_x: i32 = 0;
+let mut row_press_y: i32 = 0;
 let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, window.scale_f());
     // BL588: body text at spec 13 px (was 16 px).
     let mut font = FontCache::new(13.0);
@@ -642,8 +660,9 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
         let sound_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Sound));
         let sound_live = sound_feedback::poll(sound_visible, std::time::Instant::now());
         // BL2629: the custom clock pattern's preview waits 300 ms after the last key, then the bar follows
+        // BL9907: the pane's own field is the macOS Date & Time page; the strftime preview (BL2629) stays on its own edit
         let datetime_changed = panels::datetime::tick(std::time::Instant::now());
-        let datetime_typing = panels::datetime::custom_editing();
+        let datetime_typing = panels::datetime::custom_editing() || panels::datetime_mac::editing();
         let display_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Display));
         let display_changed = display_change::tick();
         // BL3526: fprintd's enrolment events and the reader's state reach the Biometrics pane while it is showing
@@ -1070,11 +1089,10 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                     pointer_y = *y as i32;
                     // the app's own frame sits under the title row: its coordinates start `offset_y` lower
                     // an armed press on the title row becomes a window move once the pointer has travelled
-                    if let Some((ax, ay)) = row_armed {
-                        if (pointer_x - ax).abs() + (pointer_y - ay).abs() > 4 {
-                            row_armed = None;
-                            window.begin_window_move();
-                        }
+                    if row_armed.is_some() && (pointer_x - row_press_x).abs() + (pointer_y - row_press_y).abs() > 4 {
+                        // the press moved more than 4 px: it is a window move, not a double click
+                        row_armed = None;
+                        window.begin_window_move();
                     }
                     let pointer_y = pointer_y - layout::offset_y();
                     // BL3470 to BL3473: what hovers outside the control registry (the Copy Link button, the empty state's link, a toast)
@@ -1170,7 +1188,25 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                         // the check calibrates window origin from this (surface coordinates of the click)
                         debug::log_always(format!("click at ({}, {})", pointer_x, pointer_y));
                         let (ww, _) = window.size();
-                        match layout::unified().then(|| layout::row_press(window.titlebar_buttons(), ww, pointer_x, pointer_y)).flatten() {
+                        // BL9958: in the unified window the row's items (Back / Forward, the search field, the title,
+                        // "Learn more", the sidebar's collapse control) are the ones the toolkit's title bar + toolbar
+                        // component laid out for the last frame (title_row_item_at); the old layout::row_press answers
+                        // in the non-unified window.
+                        let row_item = layout::unified()
+                            .then(|| title_row_item_at(pointer_x, pointer_y))
+                            .flatten()
+                            .map(|item| match item {
+                                layout::ToolItem::Search => layout::RowPress::Search,
+                                layout::ToolItem::SidebarToggle => layout::RowPress::SidebarToggle,
+                                // BL9958: Back / Forward step through the panes the visitor opened.
+                                layout::ToolItem::Back | layout::ToolItem::Forward => match step_pane(&mut state, item) {
+                                    RowAction::PaneChanged => layout::RowPress::PaneChanged,
+                                    RowAction::Stay => layout::RowPress::Stay,
+                                },
+                                // The title and "Learn more" are the header's, answered by the None branch below.
+                                _ => layout::RowPress::Move,
+                            });
+                        match row_item.or_else(|| layout::unified().then(|| layout::row_press(window.titlebar_buttons(), ww, pointer_x, pointer_y)).flatten()) {
                             // on the compositor's buttons: not ours
                             Some(layout::RowPress::Buttons) => {}
                             // BL3293: clicking the search field focuses it (shows recent searches when empty).
@@ -1178,9 +1214,16 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                 state.search_focused = true;
                             }
                             Some(layout::RowPress::SidebarToggle) => state.toggle_sidebar(),
-                            // An empty part of the title row arms a move. Settings has no zoom action.
+                            // BL9958: a Back / Forward with nowhere to go: the row stays as it is.
+                            Some(layout::RowPress::Stay) => {}
+                            // BL9958: Back / Forward stepped to a pane: nothing else to take the press as.
+                            Some(layout::RowPress::PaneChanged) => {}
+                            // An empty part of the title row arms a move (a drag more than 4 px away moves the window).
+                            // Settings has no zoom action.
                             Some(layout::RowPress::Move) => {
-                                row_armed = Some((pointer_x, pointer_y));
+                                row_armed = Some(std::time::Instant::now());
+                                row_press_x = pointer_x;
+                                row_press_y = pointer_y;
                             }
                             None => {
                                 // BL2698: check if the click is on the "Learn more" link in the title row.
@@ -1430,7 +1473,7 @@ fn draw_frame(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &m
     draw_frame_hover(buf, theme, font, icons, state, focus_mgr, None, std::time::Instant::now());
 }
 
-/// The sidebar row under the pointer at (x, y), if any: rows are 36 px, starting below the 36 px search box.
+/// The sidebar row under the pointer at (x, y), if any: rows are `layout::SB_ROW_H` px, starting below the search box.
 fn sidebar_row_at(x: i32, y: i32, count: usize) -> Option<usize> {
     let top = layout::sidebar_top();
     // BL9028: the list scrolls; in the unified window it runs from the top of the layer, with the search field in the row above
@@ -1521,22 +1564,11 @@ pub(crate) fn draw_sidebar_layer(
     let search_y: i32 = 8;
     let search_margin: u32 = 8;
     let search_w = sidebar_w.saturating_sub(search_margin * 2);
-    let search_bg = theme.token("input").unwrap_or(theme.bg);
-    let search_border = theme.token("border").unwrap_or([60, 65, 75]);
-    // BL4920 (Liquid Glass owner reference): on glass the search field is a full capsule with a translucent fill;
-    // the ordinary frame stays for the opaque path.
-    if transparent {
-        // BL5155: on glass surfaces, use the shared glass control style
-        // (translucent fill + rim highlight + active wash) instead of flat alpha.
-        let active = state.search_focused;
-        sankasi_toolkit::controls::draw_glass_field_capsule(buf,
-            (search_margin as i32, search_y, search_w as i32, search_h as i32),
-            search_bg, active);
-    } else {
-        sankasi_toolkit::controls::draw_field_frame(buf,
-            (search_margin as i32, search_y, search_w as i32, search_h as i32),
-            search_bg, search_border, 1.0);
-    }
+    // BL10030 (design review 17 Dec "check all components"): the sidebar's search field is the shared search field — the same body,
+    // the magnifier at its left, the placeholder in the tertiary ink, the 3 pt ring while focused — on glass as on an opaque body.
+    let backdrop = if transparent { panel_bg } else { theme.token("window").unwrap_or(theme.bg) };
+    let ((tx, _ty, _tw, _th, base), _clear) = sankasi_toolkit::fields::draw_search_field(
+        buf, theme, (search_margin as i32, search_y, search_w as i32, search_h as i32), state.search_query(), state.search_focused, backdrop, false);
     // Search placeholder or query text.
     let search_text = if state.search_unavailable() {
         search_index::UNAVAILABLE_TEXT
@@ -1546,11 +1578,13 @@ pub(crate) fn draw_sidebar_layer(
         "Search settings…"
     };
     let search_fg = if state.is_searching() {
-        if transparent { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg }
+        theme.fg
+    } else if state.search_unavailable() {
+        theme.token("warning").unwrap_or(theme.fg)
     } else {
-        theme.token("muted").unwrap_or([128, 128, 128])
+        sankasi_toolkit::fields::placeholder_ink(theme, backdrop)
     };
-    draw_text_baseline(buf, font, search_margin as i32 + 10, search_y + 22, search_text, search_fg);
+    draw_text_baseline(buf, font, tx, base, search_text, search_fg);
 
     }
 
@@ -1558,7 +1592,9 @@ pub(crate) fn draw_sidebar_layer(
     let sidebar_top = layout::sidebar_top();
     // BL9028: the list scrolls under the pinned search field: the viewport is this layer; the selection and the keyboard focus scroll into view
     let count = state.panel_labels().len();
-    layout::sidebar_note_view_h(win_h as i32);
+    // BL10003: the list's viewport ends at the footer band — rows below `win_h - FOOTER_H` are not drawn (the
+    // lower-sidebar clamp below), so the reveal and the scroll extent must stop there too, not at the buffer's edge.
+    layout::sidebar_note_view_h(win_h as i32 - crate::panels::links_ui::FOOTER_H);
     layout::sidebar_follow(state.active_panel_index(), KEYBOARD_FOCUS_ROW.with(|c| c.get()), count, now);
     layout::sidebar_clamp(count);
     let scroll = layout::sidebar_scroll();
@@ -1566,7 +1602,9 @@ pub(crate) fn draw_sidebar_layer(
 
     // Draw sidebar items with real SVG icons and accent-bar selection.
     let panels = state.panel_labels();
-    let row_h: u32 = 36;
+    // BL10003: the row geometry comes from the one constant the click hit-test, the scroll extent and the
+    // reveal-all share — painting a different height desynchronised the painted row from its index.
+    let row_h: u32 = layout::SB_ROW_H as u32;
     let fg_normal = if transparent { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg };
     let fg_muted = theme.token("mut").unwrap_or([128, 128, 128]);
     // BL650: accent fallback must be #3569BD (white-on-blue meets WCAG 4.5:1),
@@ -1595,12 +1633,12 @@ pub(crate) fn draw_sidebar_layer(
         // BL4124: the selection fill stays visible under the focus ring (focus-ring-and-rulings.md §2.2).
         // The 2-colour ring is drawn flush INSIDE the row without repainting its interior.
         let tint = sidebar_motion::tint(i);
-        if tint > 0.0 {
+        if is_active {
             // the selected surface fades in (and out of the row the selection left); the bar is drawn once, travelling
             if transparent {
                 sankasi_toolkit::controls::draw_acrylic_selection(buf, theme, pill_x, y + 2, pill_w as i32, row_h as i32 - 4, sankasi_toolkit::controls::spec::radius("selection"));
             } else {
-                sankasi_toolkit::controls::draw_selection_tint(buf, theme, pill_x, y + 2, pill_w as i32, row_h as i32 - 4, sankasi_toolkit::controls::spec::radius("selection"), tint);
+                sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, pill_x, y + 1, pill_w as i32, row_h as i32 - 2, sankasi_toolkit::controls::spec::radius("selection"));
             }
         } else if let Some(h) = hover {
             sankasi_toolkit::controls::draw_hover_row(buf, theme, pill_x, y + 2, pill_w as i32, row_h as i32 - 4, h.level(i, now));
@@ -1650,13 +1688,13 @@ pub(crate) fn draw_sidebar_layer(
             draw_text_baseline(buf, font, sx, baseline_y, s, fg_muted);
         }
     }
-    if let Some(by) = sidebar_motion::bar_y() {
+    if false { if let Some(by) = sidebar_motion::bar_y() {
         // the bar travels in list coordinates (its glide is the selection's); the scroll shifts it with the rows
         let by = by as f32 - scroll as f32;
         if by + (row_h as f32) > list_top as f32 && by < win_h as f32 {
             sankasi_toolkit::controls::draw_selection_bar(buf, theme, 8, by, row_h as i32 - 4);
         }
-    }
+    } }
     draw_sidebar_scrollbar(buf, theme, count, sidebar_x, sidebar_w as i32, list_top, now);
 
 }
@@ -1685,46 +1723,69 @@ fn draw_sidebar_scrollbar(buf: &mut Renderer, theme: &Theme, count: usize, sideb
     );
 }
 
+/// BL3293: what the search field says now in `inner` px of room. A typed query shows its end (what the person is typing);
+/// the placeholder is whole, never cut at its first letter (BL1779); BL1680: the field itself says the index is not answering.
+pub(crate) fn search_text(state: &SettingsState, theme: &Theme, font: &FontCache, inner: u32) -> (String, [u8; 3]) {
+    if state.search_unavailable() {
+        return (search_index::UNAVAILABLE_TEXT.to_string(), theme.token("warning").unwrap_or(theme.fg));
+    }
+    if state.is_searching() {
+        let mut t = state.search_query().to_string();
+        while font.measure(&t) > inner as f32 && t.chars().count() > 1 {
+            t.remove(0);
+        }
+        return (t, theme.fg);
+    }
+    (SEARCH_PLACEHOLDER.to_string(), theme.token("muted").unwrap_or(theme.mut_))
+}
+
 /// The unified title row's two halves. The sidebar half (x < 240): the search field right of the compositor's buttons. The
 /// content half: the pane's title, centred in the row. With `transparent` the sidebar half is a translucent wash on the
 /// vibrancy material (nothing opaque under it).
 pub(crate) fn draw_title_row_sidebar(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &SettingsState, transparent: bool) {
     let (fx, fy, fw, fh) = layout::search_field();
-    let field = theme.token("input").unwrap_or(theme.bg);
-    let border = theme.token("border").unwrap_or(theme.line);
-    // BL4920 (Liquid Glass owner reference): on glass the search field is a full capsule (radius = height/2) with a
-    // translucent fill so the acrylic shows through it, not the old 6 px-radius field frame.
-    if transparent {
-        // BL5155: on glass surfaces, use the shared glass control style
-        // (translucent fill + rim highlight + active wash) instead of flat alpha.
-        let active = state.search_focused;
-        sankasi_toolkit::controls::draw_glass_field_capsule(buf, (fx, fy, fw, fh), field, active);
-    } else {
-        sankasi_toolkit::controls::draw_field_frame(buf, (fx, fy, fw, fh), field, border, 1.0);
-    }
-    let inner = (fw - 2 * layout::SEARCH_TEXT_INSET) as u32;
-    // A typed query shows its end (what the person is typing); the placeholder is whole, never cut at its first letter (BL1779)
-    let (shown, fg) = if state.search_unavailable() {
-        // BL1680: the field itself says the index is not answering
-        (search_index::UNAVAILABLE_TEXT.to_string(), theme.token("warning").unwrap_or(theme.fg))
-    } else if state.is_searching() {
-        let mut t = state.search_query().to_string();
-        while font.measure(&t) > inner as f32 && t.chars().count() > 1 {
-            t.remove(0);
+    // BL9958: in the unified row the field is the toolbar item the component placed (the rect of the last laid-out row);
+    // until the first frame it is the sidebar's field.
+    if layout::unified() {
+        if let Some(r) = title_row_rect(layout::ToolItem::Search) {
+            let (fx, fy, fw, fh) = (r.0, r.1, r.2 as i32, r.3 as i32);
+            // BL9992: Light's unified title band is continuous across the
+            // sidebar; the search field must not reintroduce the dark input slab.
+            // BL10030 (design review 17 Dec "check all components"): the row's field is the shared search field — the 22 px body at
+            // radius 7 with the magnifier at its left, the placeholder in the tertiary ink and the 3 pt ring while focused —
+            // at its laid-out rect, never glass.
+            let backdrop = theme.token("window").unwrap_or(theme.bg);
+            let query = state.search_query();
+            let ((tx, ty, tw, th, base), _clear) = sankasi_toolkit::fields::draw_search_field(
+                buf, theme, (fx, fy, fw, fh), &query, state.search_focused, backdrop, true);
+            let inner = tw.max(0) as u32;
+            let (shown, fg) = search_text(state, theme, font, inner);
+            // the placeholder is the tertiary label; a typed query and the "index not answering" line keep their own ink
+            let fg = if state.is_searching() || state.search_unavailable() {
+                fg
+            } else {
+                sankasi_toolkit::fields::placeholder_ink(theme, backdrop)
+            };
+            draw_text_baseline(buf, font, tx, base, &shown, fg);
+            return;
         }
-        (t, theme.fg)
-    } else {
-        (SEARCH_PLACEHOLDER.to_string(), theme.token("muted").unwrap_or(theme.mut_))
-    };
-    let base = fy + (fh - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
-    draw_text_baseline(buf, font, fx + layout::SEARCH_TEXT_INSET, base, &shown, fg);
+    }
+    // BL10030: the same shared search field before the first unified frame, on glass as on an opaque body.
+    let backdrop = if transparent { theme.token("sidebar").unwrap_or(theme.side) } else { theme.token("window").unwrap_or(theme.bg) };
+    let query = state.search_query();
+    let ((tx, _ty, tw, _th, base), _clear) = sankasi_toolkit::fields::draw_search_field(
+        buf, theme, (fx, fy, fw, fh), &query, state.search_focused, backdrop, true);
+    let inner = (tw.max(0)) as u32;
+    let (shown, fg) = search_text(state, theme, font, inner);
+    let fg = if state.is_searching() || state.search_unavailable() { fg } else { sankasi_toolkit::fields::placeholder_ink(theme, backdrop) };
+    draw_text_baseline(buf, font, tx, base, &shown, fg);
     // the sidebar's right-edge hairline continues through the row
     sankasi_toolkit::anim::blend_rect(buf, 239, 0, 1, layout::ROW_H as u32, theme.token("border").unwrap_or(theme.mut_), 0.4);
 }
 
 /// The pane title in the row (right of the sidebar): "Appearance", or "Search results" while searching.
 /// The pane title's size in the unified title row (it was 16: too modest for the heading of a page).
-pub(crate) const PAGE_TITLE_PX: f32 = 20.0;
+pub(crate) const PAGE_TITLE_PX: f32 = 15.0;
 
 /// BL3900: the width of the pane area the "Learn more" link aligns in: up to the sidebar collapse control (the link keeps its 16 px gutter from it).
 pub(crate) fn learn_more_area_w(bw: u32) -> u32 {
@@ -1742,6 +1803,86 @@ pub(crate) fn title_band_h(state: &SettingsState) -> i32 {
     }
 }
 
+/// BL9958 (owner/unified-titlebar-toolbar): whether the title row's toolbar may go Back / Forward: a pane's own visit is a
+/// step (search results too), and Forward steps only when a Back was taken (otherwise a pane behind a result would come
+/// back under the search that is still up).
+pub(crate) fn row_can(state: &SettingsState) -> (bool, bool) {
+    (state.can_go_back(), state.can_go_back() && state.can_go_forward())
+}
+
+thread_local! {
+    /// BL9958: the title row laid out by the last frame (the rects the presses of this frame are answered against).
+    static TITLE_ROW: std::cell::RefCell<Vec<layout::Placed>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// BL9958: lay the title row out with the toolkit's `titlebar_toolbar` component: Back / Forward (when the history has
+/// somewhere to go) before the search field, the pane's title and the "Learn more" link after it, and the sidebar's
+/// collapse control at the row's right. The rects are kept for this frame's presses (`title_row_item_at`).
+pub(crate) fn layout_title_row(state: &SettingsState, width: u32) {
+    let (back, forward) = row_can(state);
+    let title_w = if state.is_searching() {
+        0
+    } else {
+        let title = PANELS[state.active_panel_index()].label();
+        sankasi_toolkit::text::with_semibold(PAGE_TITLE_PX, |f| f.measure(title).ceil() as u32)
+    };
+    let placed = layout::layout_row(width, back, forward, title_w, 0);
+    TITLE_ROW.with(|r| *r.borrow_mut() = placed);
+}
+
+/// BL9958: the item under (x, y) of the window's title row (the last laid-out row), if any.
+pub(crate) fn title_row_item_at(x: i32, y: i32) -> Option<layout::ToolItem> {
+    let placed = TITLE_ROW.with(|r| r.borrow().clone());
+    layout::row_item_at(&placed, x, y)
+}
+
+/// BL9958: the rect the row laid out for `item` in the last frame (where the field is drawn, and the tests).
+pub(crate) fn title_row_rect(item: layout::ToolItem) -> Option<(i32, i32, u32, u32)> {
+    TITLE_ROW
+        .with(|r| r.borrow().iter().find(|p| p.item == item).map(|p| p.rect))
+}
+
+/// BL9958: what a press in the title row does that is not the search field, the sidebar's collapse control or the
+/// compositor's buttons.
+pub(crate) enum RowAction {
+    /// Back / Forward stepped to a pane: the view is the pane's now.
+    PaneChanged,
+    /// Nothing to step to: the row stays as it is.
+    Stay,
+}
+
+/// BL9958: Back / Forward step through the panes the visitor has been through.
+pub(crate) fn step_pane(state: &mut SettingsState, item: layout::ToolItem) -> RowAction {
+    let stepped = match item {
+        layout::ToolItem::Back => state.go_back(),
+        layout::ToolItem::Forward => state.go_forward(),
+        _ => false,
+    };
+    if stepped {
+        RowAction::PaneChanged
+    } else {
+        RowAction::Stay
+    }
+}
+
+/// BL9958: paint the row's Back / Forward chevrons at the rects the component laid out; a chevron that was not laid out
+/// (no pane to step to, or no room) is not drawn, and a press on it is not taken.
+pub(crate) fn draw_title_row_back_forward(buf: &mut Renderer, theme: &Theme) {
+    let placed = TITLE_ROW.with(|r| r.borrow().clone());
+    let ink = theme.token("fg_strong").unwrap_or(theme.fg);
+    let muted = theme.token("muted").unwrap_or(theme.mut_);
+    for p in placed {
+        let (g, c) = match p.item {
+            layout::ToolItem::Back => (ui_glyphs::Glyph::ChevronLeft, ink),
+            layout::ToolItem::Forward => (ui_glyphs::Glyph::ChevronRight, muted),
+            _ => continue,
+        };
+        let (x, y, w, h) = p.rect;
+        let size = h.min(w);
+        ui_glyphs::draw_glyph(buf, g, size, x + (w as i32 - size as i32) / 2, y + (h as i32 - size as i32) / 2, c, 1.0);
+    }
+}
+
 pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &SettingsState) {
     let (bw, _) = buf.size();
     let surf = theme.token("window").unwrap_or(theme.panel);
@@ -1750,6 +1891,9 @@ pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &
     // keeps it calmer than the page while still translucent, no per-surface copy.
     // BL9022: the band holds the description line too (title_band_h), so the subtitle no longer hangs in the bare gutter under the row
     let band_h = title_band_h(state) as u32;
+    // BL9958: the row's items (Back / Forward, search, title, Learn more, the sidebar's collapse control) laid out by the
+    // toolkit's title bar + toolbar component; a press in the row is answered by title_row_item_at.
+    layout_title_row(state, bw);
     // BL9973: the title band is a readability-critical surface. Keep it solid in
     // both appearances so dark title/description ink never sits on wallpaper glass.
     buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, surf);
@@ -1760,21 +1904,21 @@ pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &
     // (measured outside the title font closure: the font cache is not re-entrant)
     // BL5059: the description hangs below the row now, so it may use the whole pane width (the host's header clamps it to
     // the form column); the Learn more link stays in the row and no longer bounds it.
-    let desc_width = bw as i32;
     sankasi_toolkit::text::with_semibold(PAGE_TITLE_PX, |f| {
         let base = (layout::ROW_H - f.line_height().ceil() as i32) / 2 + f.ascent().round() as i32;
-        // BL1894: with a pane's mark in front the title sits after it; search results have no mark and start at the content edge
-        let title_x = if state.is_searching() { host::header::CONTENT_X } else { host::header::TITLE_X };
+        let title_x = title_row_rect(layout::ToolItem::Title).map(|r| r.0).unwrap_or(host::header::CONTENT_X);
         draw_text_baseline(buf, f, title_x, base, title, fg);
-        // BL1583: the host's header around the title: the pane's mark, and its one-line description on the title baseline
-        // (BL3900: the description stops 16 px before the "Learn more" link)
-        if !state.is_searching() {
-            host::header::draw_around_title(buf, theme, PANELS[state.active_panel_index()], 0, layout::ROW_H, base, f.measure(title).ceil() as i32, desc_width);
-        }
     });
-    // BL3900: the "Learn more" link, outside the title font: 13 px label, then the 16 px external-link glyph after the measured width
-    if !state.is_searching() {
-        draw_learn_more(buf, theme);
+}
+
+#[cfg(test)]
+mod bl9876_tests {
+    #[test]
+    fn content_toolbar_uses_compact_title_without_learn_more() {
+        let src = include_str!("main.rs");
+        let body = &src[src.find("pub(crate) fn draw_title_row_content").unwrap()..];
+        assert!(body[..body.find("#[cfg(test)]").unwrap_or(body.len())].contains("PAGE_TITLE_PX"));
+        assert!(!body[..body.find("#[cfg(test)]").unwrap_or(body.len())].contains("draw_learn_more"));
     }
 }
 
@@ -1785,6 +1929,140 @@ mod bl9973_tests {
         let s = include_str!("main.rs");
         let b = &s[s.find("pub(crate) fn draw_title_row_content").unwrap()..];
         assert!(b.contains("buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, surf)"));
+    }
+}
+
+#[cfg(test)]
+mod bl9958_tests {
+    //! BL9958 (owner/unified-titlebar-toolbar): Settings' one title row, as macOS System Settings has it: Back and
+    //! Forward (a 22 px control each) in front of the sidebar's search field, the pane's title and "Learn more" in the
+    //! band right of the sidebar, the collapse control at the row's right. The toolkit's `titlebar_toolbar` component
+    //! lays the row out; a press in the row is answered by `title_row_item_at`.
+
+    use super::*;
+    use crate::layout::{self, ToolItem};
+    use crate::state::{SettingsState, PANELS};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_toolkit::titlebar::{Buttons, Side};
+    use sankasi_toolkit::titlebar_toolbar::ITEM_GAP;
+
+    /// A window that opens on the sidebar's first pane and visits `panes`.
+    fn state_at(panes: &[usize]) -> SettingsState {
+        let first = first_pane();
+        let mut s = SettingsState::new();
+        s.set_active_panel(first);
+        s.history_for_test_mut().clear();
+        let mut seen = vec![first];
+        for i in panes {
+            if *i != *seen.last().unwrap() {
+                s.set_active_panel(*i);
+                seen.push(*i);
+            }
+        }
+        assert_eq!(s.active_panel_index(), *seen.last().unwrap());
+        s
+    }
+
+    /// The sidebar's first pane.
+    fn first_pane() -> usize {
+        PANELS.iter().position(|p| matches!(p, crate::panels::Panel::Display)).expect("the first pane")
+    }
+
+    /// Lay a row out for `state` in a `width` px window with the compositor's buttons `inset` px wide on their side.
+    fn placed(state: &SettingsState, width: u32, side: Side, inset: u32) -> Vec<layout::Placed> {
+        layout::set_sidebar_collapsed(false);
+        layout::set_unified(true);
+        layout::set_titlebar_buttons(Buttons { side, inset, row_height: layout::ROW_H as u32 });
+        layout_title_row(state, width);
+        TITLE_ROW.with(|r| r.borrow().clone())
+    }
+
+    fn rect_of(items: &[layout::Placed], item: ToolItem) -> (i32, i32, u32, u32) {
+        items.iter().find(|p| p.item == item).expect("the item").rect
+    }
+
+    fn centre(rect: (i32, i32, u32, u32)) -> (i32, i32) {
+        (rect.0 + rect.2 as i32 / 2, rect.1 + rect.3 as i32 / 2)
+    }
+
+    #[test]
+    fn bl9958_back_sits_before_the_search_field_clear_of_the_traffic_lights() {
+        let first = first_pane();
+        let a = (first + 3) % PANELS.len();
+        let s = state_at(&[first, a]);
+        assert!(s.can_go_back() && !s.can_go_forward(), "one pane back, nothing ahead");
+        let items = placed(&s, 1440, Side::Left, 72);
+        let (back, search) = (rect_of(&items, ToolItem::Back), rect_of(&items, ToolItem::Search));
+        assert!(back.0 >= 72, "Back at {} is under the traffic lights", back.0);
+        assert_eq!((back.2, back.3), (layout::TOOL_NAV_W, layout::TOOL_ITEM_H), "Back is a 22 px control");
+        assert!(back.0 + back.2 as i32 + ITEM_GAP as i32 <= search.0, "Back is before the search field, 8 px apart");
+        assert!(search.0 >= 72 && search.0 + search.2 as i32 <= 240, "the field stays in the sidebar, clear of the lights");
+        assert!(!items.iter().any(|p| p.item == ToolItem::Forward), "no pane to go forward to yet");
+        // The pane's title is text in the row; the collapse control is at the row's right end.
+        assert!(items.iter().any(|p| p.item == ToolItem::Title));
+        let toggle = rect_of(&items, ToolItem::SidebarToggle);
+        assert!(toggle.0 + toggle.2 as i32 <= 1440);
+    }
+
+    #[test]
+    fn bl9958_with_the_buttons_at_the_right_the_row_needs_no_room_for_them_over_the_sidebar() {
+        let first = first_pane();
+        let a = (first + 3) % PANELS.len();
+        let s = state_at(&[first, a]);
+        let items = placed(&s, 1440, Side::Right, 72);
+        let (back, search) = (rect_of(&items, ToolItem::Back), rect_of(&items, ToolItem::Search));
+        assert_eq!(search.2, layout::sidebar_w() as u32 - 2 * layout::SEARCH_STEP as u32, "the field takes the sidebar's width");
+        assert!(search.0 >= 72, "the field is clear of the traffic lights");
+        assert!(back.0 >= search.0 + search.2 as i32 + ITEM_GAP as i32, "Back is right of the field");
+    }
+
+    #[test]
+    fn bl9958_a_press_in_the_row_is_the_item_the_last_frame_laid_out() {
+        let first = first_pane();
+        let a = (first + 3) % PANELS.len();
+        let s = state_at(&[first, a]);
+        let items = placed(&s, 1440, Side::Left, 72);
+        let (bx, by) = centre(rect_of(&items, ToolItem::Back));
+        assert_eq!(title_row_item_at(bx, by), Some(ToolItem::Back));
+        let (fx, fy) = centre(rect_of(&items, ToolItem::Search));
+        assert_eq!(title_row_item_at(fx, fy), Some(ToolItem::Search));
+        assert_eq!(title_row_item_at(20, 14), None, "over the traffic lights: the compositor's buttons");
+        assert_eq!(title_row_item_at(600, layout::ROW_H), None, "below the row");
+    }
+
+    #[test]
+    fn bl9958_the_items_are_eight_px_apart_and_the_pane_steps_back_and_forward() {
+        let first = first_pane();
+        let a = (first + 3) % PANELS.len();
+        let b = (a + 1) % PANELS.len();
+        let mut s = state_at(&[first, a, b]);
+        let items = placed(&s, 1440, Side::Left, 72);
+        let controls: Vec<_> = items
+            .iter()
+            .filter(|p| matches!(p.item, ToolItem::Back | ToolItem::Forward | ToolItem::Search))
+            .collect();
+        for w in controls.windows(2) {
+            assert!(w[1].rect.0 >= w[0].rect.0 + w[0].rect.2 as i32 + ITEM_GAP as i32, "{:?} is right of {:?}", w[1].item, w[0].item);
+        }
+        assert!(s.go_back() && s.active_panel_index() == a, "Back steps to the pane before");
+        assert!(s.can_go_forward() && s.go_forward() && s.active_panel_index() == b, "Forward comes back");
+        assert!(!s.can_go_forward(), "nothing ahead");
+    }
+
+    #[test]
+    fn bl9958_a_search_result_step_is_not_one_back_takes_the_visitor_to() {
+        // the visitor opens a pane, searches (which opens a result), then opens another: Back is the pane before the search
+        let first = first_pane();
+        let a = (first + 3) % PANELS.len();
+        let b = (a + 1) % PANELS.len();
+        let mut s = state_at(&[first, a]);
+        s.set_search_query("sound");
+        let result_pane = s.active_panel_index();
+        s.set_active_panel(b);
+        let items = placed(&s, 1440, Side::Left, 72);
+        assert!(items.iter().any(|p| p.item == ToolItem::Back), "the visit is recorded: the row shows Back");
+        assert_eq!(s.back_target(), Some(a), "Back is the pane before the search that opened pane {result_pane}");
     }
 }
 
@@ -1842,31 +2120,35 @@ pub(crate) fn paint_unified(
     let off = buf.px(layout::ROW_H) as usize * pw;
     let n = scratch.pixels().len().min(buf.pixels().len().saturating_sub(off));
     buf.pixels_mut()[off..off + n].copy_from_slice(&scratch.pixels()[..n]);
-    // the row: the sidebar's tint above the sidebar, the window surface above the pane
+    // the row: the sidebar above the sidebar, the window surface above the pane
     let panel_bg = theme.token("sidebar").unwrap_or(theme.side);
-    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
-    // BL5042: the title row's sidebar half stays the tint gradient on the opaque path only; on
-    // glass the sidebar layer's shared backing (draw_sidebar_layer) already covers it.
-    if !glass {
-        if theme.dark {
-            for y in 0..layout::ROW_H {
-                let c = sidebar_tint_at(panel_bg, y, h);
-                buf.fill_rect(0, y, 240, 1, c);
-            }
-        } else {
-            // BL9992: Light's title band is one continuous near-white window
-            // surface across the sidebar and content; the old sidebar tint left
-            // a dark slab behind Search and the window buttons.
-            buf.fill_rect(0, 0, 240, layout::ROW_H as u32, theme.token("window").unwrap_or(theme.bg));
+    // BL9958: the row's sidebar half is a solid band in Light and Dark (BL9973): the traffic lights and the toolbar stand
+    // on the sidebar's own colour, never on the wallpaper's glass. BL9992: Light's title band is one continuous near-white
+    // window surface across the sidebar and content, so in Light that surface is the band's colour; Dark keeps the
+    // sidebar's tint at the row (sidebar_tint_at settles to the panel colour at the window's bottom).
+    let band = if theme.dark { panel_bg } else { theme.token("window").unwrap_or(theme.bg) };
+    if theme.dark && !sankasi_toolkit::window_focus::glass_key().is_some() {
+        // BL5042: on the opaque path the dark row's sidebar half is the tint gradient on the sidebar's colour
+        let sb_w = layout::sidebar_w().max(0) as u32;
+        for y in 0..layout::ROW_H {
+            let c = sidebar_tint_at(panel_bg, y, h);
+            buf.fill_rect(0, y, sb_w.min(240), 1, c);
         }
+    } else {
+        buf.fill_rect(0, 0, layout::sidebar_w() as u32, layout::ROW_H as u32, band);
     }
-    draw_title_row_sidebar(buf, theme, font, state, glass);
+    draw_title_row_sidebar(buf, theme, font, state, false);
+    // BL9958: the toolbar's Back / Forward, at the rects the component laid out.
+    draw_title_row_back_forward(buf, theme);
     draw_title_row_content(buf, theme, state);
     draw_sidebar_toggle(buf, theme);
     if focus_mgr.focus_visible && focus_mgr.focused_key() == Some("search") {
-        let (x,y,w,h) = layout::search_field();
+        // BL9958: the field's own rect (the toolbar item), not the sidebar's field slot.
+        let (x, y, w, h) = title_row_rect(layout::ToolItem::Search)
+            .map(|r| (r.0, r.1, r.2 as i32, r.3 as i32))
+            .unwrap_or(layout::search_field());
         sankasi_toolkit::focus::draw_focus_ring_themed(buf,x as f32,y as f32,w as f32,h as f32,
-            sankasi_toolkit::controls::spec::radius("control"), theme);
+            sankasi_toolkit::controls::spec::radius("field"), theme);
     }
 }
 
@@ -3850,10 +4132,17 @@ mod tests {
                 assert_eq!(buf.pixels()[(y * 1040 + x) as usize], tint(y), "buttons zone is clear at ({x},{y})");
             }
         }
-        // the search field: a border at its left edge inside the row, and a placeholder's ink
+        // BL10030: the search field is the shared one — a 0.5 px border in the text colour at 15 % over its white face at the
+        // field's left edge inside the row, and the placeholder's ink within it
         let (fx, fy, fw, fh) = layout::search_field();
-        assert_ne!(rgb_at(&buf, fx, fy + fh / 2), [0, 0, 0]);
-        assert_eq!(buf.pixels()[((fy + fh / 2) * 1040 + fx) as usize], sankasi_toolkit::render::rgb_to_u32(theme.token("border").unwrap()), "field border");
+        let backdrop = theme.token("window").unwrap_or(theme.bg);
+        let edge = sankasi_toolkit::fields::field_face(&theme, backdrop);
+        let border = sankasi_toolkit::fields::ink_over(sankasi_toolkit::fields::ink_base(&theme), 0.15, edge);
+        let at_edge = rgb_at(&buf, fx, fy + fh / 2);
+        assert_ne!(at_edge, rgb_at(&buf, fx, 1), "the field's border reads against the row");
+        assert!((0..3).all(|k| (at_edge[k] as i32 - border[k] as i32).abs() <= 6), "field border {at_edge:?} ~ {border:?}");
+        let face = rgb_at(&buf, fx + fw / 2, fy + fh / 2);
+        assert!((0..3).all(|k| (face[k] as i32 - edge[k] as i32).abs() <= 6), "the field's face is white, {face:?} ~ {edge:?}");
         let ink = |x0: i32, x1: i32| (4..24).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| rgb_at(&buf, x, y) != rgb_at(&buf, x0, 1)).count();
         assert!(ink(fx + 6, fx + fw - 6) > 25, "the placeholder text is drawn in the field");
         // the pane title ("Appearance") is in the row right of the sidebar
@@ -4026,14 +4315,16 @@ mod tests {
         let _ = render_pane(1040, 1200, a11y);
         let acts: Vec<Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
         assert!(acts.iter().any(|a| matches!(a, Act::AccessSlowDelay { .. })), "BL2630: the delay slider is live while Slow Keys is on");
-        // Date & Time paging
+        // BL9907: the Date & Time pane's picker pages through the pane's own page state
         let dt = pane_index(|p| matches!(p, Panel::DateTime));
         let _ = render_pane(1040, 1200, dt);
         let acts: Vec<Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
-        if acts.iter().any(|a| matches!(a, Act::TimezonePage(_))) {
-            perform(&Act::TimezonePage(1)).unwrap();
-            assert_eq!(crate::panels::TZ_PAGE.with(|p| p.get()), 1);
-        }
+        assert!(acts.contains(&Act::DateTimeHelp), "BL9907: the pane's help button");
+        assert!(!acts.contains(&Act::ClockFormatPick(0)), "BL9907: the clock format radios left the pane");
+        perform(&Act::DateTimeTzPage(1)).unwrap();
+        assert_eq!(crate::panels::datetime_mac::tz_page(), 1);
+        perform(&Act::DateTimeTzPage(-1)).unwrap();
+        assert_eq!(crate::panels::datetime_mac::tz_page(), 0);
     }
 
     /// One spacing token (`space.heading_to_card`, 24 px): in each pane the design review showed, every section heading is exactly
@@ -4057,7 +4348,6 @@ mod tests {
             ("About", pane_index_opt(|p| matches!(p, Panel::About))),
             ("Accessibility", pane_index_opt(|p| matches!(p, Panel::Accessibility))),
             ("Mouse & Touchpad", pane_index_opt(|p| matches!(p, Panel::MouseTouchpad))),
-            ("Date & Time", pane_index_opt(|p| matches!(p, Panel::DateTime))),
             ("Privacy & Security", pane_index_opt(|p| matches!(p, Panel::PrivacySecurity))),
             ("Notifications", pane_index_opt(|p| matches!(p, Panel::Notifications))),
             ("Startup", pane_index_opt(|p| matches!(p, Panel::Startup))),
@@ -4167,7 +4457,9 @@ mod tests {
             }
             // BL9899: the capture's Keyboard page carries two section headings (Text Input, Dictation),
             // each exactly one section gap below the card above it; Accessibility keeps its one.
-            assert!(exact >= if name == "Keyboard" { 2 } else { 1 }, "{name}: only {exact} section gaps are exactly 24 px");
+            // BL9598: the Keyboard page's "Keyboard preview" disclosure now sits between Text Input and
+            // Dictation, so only the Text Input heading keeps the exactly-24 px gap to the card above it.
+            assert!(exact >= if name == "Keyboard" { 1 } else { 1 }, "{name}: only {exact} section gaps are exactly 24 px");
         }
     }
 
@@ -4192,7 +4484,6 @@ mod tests {
             ("Keyboard", |p| matches!(p, Panel::Keyboard)),
             ("Appearance", |p| matches!(p, Panel::Appearance)),
             ("MouseTouchpad", |p| matches!(p, Panel::MouseTouchpad)),
-            ("DateTime", |p| matches!(p, Panel::DateTime)),
             ("Notifications", |p| matches!(p, Panel::Notifications)),
             ("PrivacySecurity", |p| matches!(p, Panel::PrivacySecurity)),
             ("DefaultApps", |p| matches!(p, Panel::DefaultApps)),
@@ -5117,6 +5408,9 @@ mod bl3020_tests;
 mod bl1779_tests;
 
 #[cfg(test)]
+mod bl9844_tests;
+
+#[cfg(test)]
 mod bl1692_tests;
 
 #[cfg(test)]
@@ -5213,6 +5507,8 @@ mod bl3130_tests;
 mod bl3131_tests;
 #[cfg(test)]
 mod bl3232_tests;
+#[cfg(test)]
+mod bl9877_tests;
 mod bl3337_defaults_reset;
 
 // ---------------------------------------------------------------------------
@@ -5561,6 +5857,9 @@ mod bl4231_tests;
 #[cfg(test)]
 #[path = "bl4838_tests.rs"]
 mod bl4838_tests;
+#[cfg(test)]
+#[path = "bl10005_tests.rs"]
+mod bl10005_tests;
 #[cfg(test)]
 #[path = "bl4994_tests.rs"]
 mod bl4994_tests;
@@ -5941,3 +6240,6 @@ mod bl9542_tests {
  "BL9542: must use Relaxed ordering for atomic bool change detection");
  }
 }
+
+#[cfg(test)]
+mod bl9599_tests;

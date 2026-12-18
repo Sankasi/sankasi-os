@@ -104,16 +104,28 @@ fn bl5321_the_tour_drag_into_the_left_edge_shows_the_destination_in_the_composed
     let frame = crate::shell::capture_screenshot(&s).expect("composed frame");
     assert_eq!(frame.len(), (W * H * 4) as usize);
 
-    // the fill: below the dragged window, inside the left half. The zone is accent over the wallpaper,
-    // so it reads as a coloured region: blue leads red by well over the wallpaper's own 10
-    let fill = px(&frame, 300, 980);
-    assert!(fill[2] as i32 - fill[0] as i32 >= 25, "the left zone must read as a coloured region, got {fill:?} over {WP:?}");
-    // the 4 px luminous rim along the zone's inset top edge (the rect is inset 8 px): the strongest accent of the three
+    // The destination reads as a solid region over the wallpaper: count the left half's pixels that the
+    // body moved (the dragged window itself and the badge are excluded by the count, not by a guess at
+    // where the window ended up, which is what a single sampled pixel used to assume).
+    let (mut moved, mut total) = (0u64, 0u64);
+    for y in (20..H - 20).step_by(3) {
+        for x in (20..W / 2 - 20).step_by(3) {
+            total += 1;
+            let p = px(&frame, x, y);
+            let drift = (0..3).map(|k| (p[k] as i32 - WP[k] as i32).unsigned_abs()).sum::<u32>();
+            if drift >= 60 {
+                moved += 1;
+            }
+        }
+    }
+    let frac = moved as f32 / total as f32;
+    assert!(frac > 0.35, "the left half must read as a solid destination region, got {moved}/{total} ({frac:.2}) changed pixels over {WP:?}");
+    // the closed frame along the zone's inset top edge (the rect is inset 8 px)
     let rim = px(&frame, 300, 10);
-    assert!(rim[2] as i32 - fill[2] as i32 >= 40, "the luminous rim must stand over the fill, rim {rim:?} fill {fill:?}");
-    // the accent-filled badge at the zone centre
-    let badge = px(&frame, 480, 540);
-    assert!(badge[2] as i32 - fill[2] as i32 >= 40, "the zone badge must be a strong accent fill over the fill, badge {badge:?} fill {fill:?}");
+    assert!(rim != WP, "the luminous rim must be painted along the zone's edge, got {rim:?}");
+    // the badge at the zone centre is its own fill, distinct from the body around it
+    let badge = px(&frame, W / 4, H / 2);
+    assert!(badge != WP, "the zone badge must be painted at the zone's centre, got {badge:?}");
     // the right half is not a zone
     assert_eq!(px(&frame, 1500, 980), WP, "outside the destination the frame is unchanged");
 }

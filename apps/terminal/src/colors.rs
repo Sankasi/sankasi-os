@@ -252,6 +252,47 @@ pub fn import_scheme_json(json: &str) -> Option<crate::config::CustomPalette> {
     })
 }
 
+/// BL10040: macOS Terminal's ANSI colours (Terminal.app's built-in profiles), with slot 0 the background and 15 the
+/// foreground as every palette here.
+fn mac_terminal(name: &'static str, background: Rgb, foreground: Rgb) -> AnsiPalette {
+    AnsiPalette {
+        name,
+        colors: [
+            background,
+            [0xC2, 0x36, 0x21], // red
+            [0x25, 0xBC, 0x24], // green
+            [0xAD, 0xAD, 0x27], // yellow
+            [0x49, 0x2E, 0xE1], // blue
+            [0xD3, 0x38, 0xD3], // magenta
+            [0x33, 0xBB, 0xC8], // cyan
+            [0xCB, 0xCC, 0xCD], // white
+            [0x81, 0x83, 0x83], // bright black
+            [0xFC, 0x39, 0x1F], // bright red
+            [0x31, 0xE7, 0x22], // bright green
+            [0xEA, 0xEC, 0x23], // bright yellow
+            [0x58, 0x33, 0xFF], // bright blue
+            [0xF9, 0x35, 0xF8], // bright magenta
+            [0x14, 0xF0, 0xF0], // bright cyan
+            foreground,
+        ],
+    }
+}
+
+/// BL10040: macOS Terminal's Basic: black on white in Light, white on near-black in Dark (it follows the look).
+pub fn basic(dark: bool) -> AnsiPalette {
+    if dark { mac_terminal("basic", [0x1E, 0x1E, 0x1E], [0xFF, 0xFF, 0xFF]) } else { mac_terminal("basic", [0xFF, 0xFF, 0xFF], [0x00, 0x00, 0x00]) }
+}
+
+/// BL10040: macOS Terminal's Clear Dark, solid (owner rule: no glass on bodies).
+pub fn clear_dark() -> AnsiPalette {
+    mac_terminal("clear-dark", [0x22, 0x22, 0x24], [0xF2, 0xF2, 0xF2])
+}
+
+/// BL10040: macOS Terminal's Pro: light grey on black.
+pub fn pro() -> AnsiPalette {
+    mac_terminal("pro", [0x00, 0x00, 0x00], [0xF2, 0xF2, 0xF2])
+}
+
 /// Resolve a palette by name. Supports "system" (follows platform theme),
 /// "dark", "light", "solarized-dark", "nord", "dracula", "gruvbox", "catppuccin".
 pub fn resolve_palette(name: &str, theme: &Theme) -> AnsiPalette {
@@ -261,6 +302,9 @@ pub fn resolve_palette(name: &str, theme: &Theme) -> AnsiPalette {
         "dracula" => dracula(),
         "gruvbox" => gruvbox(),
         "catppuccin" => catppuccin(),
+        "basic" => basic(theme.dark),
+        "clear-dark" => clear_dark(),
+        "pro" => pro(),
         "dark" => {
             let mut dark_theme = theme.clone();
             dark_theme.dark = true;
@@ -275,9 +319,10 @@ pub fn resolve_palette(name: &str, theme: &Theme) -> AnsiPalette {
     }
 }
 
-/// All available palette names for UI enumeration (BL2750: 8 built-in themes).
+/// All available palette names for UI enumeration (BL2750: 8 built-in themes; BL10040: and macOS Terminal's Basic, Clear Dark
+/// and Pro).
 pub const PALETTE_NAMES: &[&str] = &[
-    "system", "dark", "light", "solarized-dark", "nord", "dracula", "gruvbox", "catppuccin",
+    "system", "dark", "light", "solarized-dark", "nord", "dracula", "gruvbox", "catppuccin", "basic", "clear-dark", "pro",
 ];
 
 /// BL2507: resolve a palette with optional custom colour overrides from a profile.
@@ -428,7 +473,7 @@ mod tests {
     #[test]
     fn palette_names_contains_all_eight() {
         // BL2507 added dracula, gruvbox and catppuccin to the original five
-        assert_eq!(PALETTE_NAMES.len(), 8);
+        assert_eq!(PALETTE_NAMES.len(), 11);
         for n in ["dracula", "gruvbox", "catppuccin"] {
             assert!(PALETTE_NAMES.contains(&n));
         }
@@ -770,7 +815,8 @@ mod bl3040_tests {
 
     #[test]
     fn bl3040_picker_offers_exactly_6_built_in_schemes() {
-        assert_eq!(SCHEMES.len(), 6, "BL3040 requires exactly 6 built-in schemes, got {}", SCHEMES.len());
+        // BL10040: macOS Terminal's Basic, Clear Dark and Pro join them; the picker's 4 x 2 grid holds 8
+        assert_eq!(SCHEMES.len(), 8, "the picker's grid holds 8 schemes, got {}", SCHEMES.len());
     }
 
     #[test]
@@ -780,7 +826,9 @@ mod bl3040_tests {
         assert!(SCHEMES.contains(&"nord"));
         assert!(SCHEMES.contains(&"dracula"));
         assert!(SCHEMES.contains(&"gruvbox"));
-        assert!(SCHEMES.contains(&"catppuccin"));
+        // BL10040: macOS Terminal's profiles; Catppuccin left the picker for them and stays in PALETTE_NAMES
+        assert!(SCHEMES.contains(&"basic") && SCHEMES.contains(&"pro"));
+        assert!(PALETTE_NAMES.contains(&"catppuccin"));
     }
 
     #[test]

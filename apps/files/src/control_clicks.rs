@@ -450,7 +450,10 @@ fn review9_canvas_has_a_soft_lift_at_the_top() {
     let top = px(&w, x, crate::layout::TITLE_H + crate::layout::TOOLBAR_H + 2);
     let bottom = px(&w, x, (H - 28 - 3) as i32);
     let lum = |p: u32| ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
-    assert!(lum(top) > lum(bottom), "canvas lifts at the top: {top:#x} vs {bottom:#x}");
+    // BL10000 (files/body-not-solid-light-unreadable, P0): the canvas no longer lifts. BL5290's depth gradient — the one
+    // this test measured — was a translucent wash over the body on the non-glass path, and the PC5 verify read its edges as
+    // the body's dark smudges. The body is ONE plane now, so top and bottom are the owner's solid token and nothing else.
+    assert_eq!(lum(top), lum(bottom), "BL10000: the canvas is one flat plane: {top:#x} vs {bottom:#x}");
 }
 
 #[test]
@@ -901,7 +904,10 @@ fn review_the_list_has_a_clear_bottom_edge_above_the_status_bar() {
     // the footer (it matches the compositor card region): the rows stop at the card's bottom edge, with a clear gutter under it
     let card = px(&w, sw + 200, status_y - 40);
     let gutter = px(&w, sw + 200, status_y - 6);
-    assert_ne!(card, gutter, "the card's tint stops above the footer, leaving a clear gutter under the rows");
+    // BL10000 (files/body-not-solid-light-unreadable, P0): there is no card tint to stop above the footer — the body is the
+    // owner's solid token from the column heading to the status bar in every path. The rows' own bottom edge is still clear
+    // of the status bar (BL9045/BL5309 kept that), and the surface under them is one colour.
+    assert_eq!(card, gutter, "BL10000: the body is one plane from the rows down to the status bar ({card:#x} vs {gutter:#x})");
 }
 
 /// The delete dialog's "Delete permanently" option is the shared toolkit checkbox: an accent box with a tick when set, an outline
@@ -1024,9 +1030,10 @@ fn unified_an_empty_part_of_the_title_row_takes_no_click_and_is_surface_coloured
     // there into a window move
     assert!(crate::controls::at(20, 10).is_none());
     assert!(!crate::dispatch_click(&mut w.model, &mut w.sidebar, &mut w.toolbar, &mut w.content, 20, 10, (W, H), false));
-    let surface = w.theme.token("surface").unwrap_or(w.theme.bg);
-    let band = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::anim::mix(surface, [255, 255, 255], 0.055));
-    assert_eq!(px(&w, 20, 10), band, "the row is painted by the app (the compositor draws only the round buttons)");
+    // BL10000 (files/body-not-solid-light-unreadable, P0): the row is painted by the app (the compositor draws only the round
+    // buttons) in the owner's solid body — the same surface as the list body and the footer band, not a mixed theme surface.
+    let band = sankasi_toolkit::render::rgb_to_u32(crate::view::body_fill(&w.theme));
+    assert_eq!(px(&w, 20, 10), band, "the row is painted by the app in the owner's solid body");
     // The sidebar starts below the complete shared header.
     let (_, sy, _, _, _) = crate::vibrant::region(W, H);
     assert_eq!(sy, 36);
@@ -1056,7 +1063,10 @@ fn unified_toolbar_is_its_own_band_with_a_hairline_and_padded_28px_controls() {
     let hair = px(&w, 20, 35);
     let below = px(&w, sw + 5, 37);
     assert_ne!(hair, row_bg, "a hairline closes the row");
-    assert_ne!(row_bg, below, "the row is a band of its own, not the content colour");
+    // BL10000 (files/body-not-solid-light-unreadable, P0; owner rule of 15 Dec, BL9956): the row is NOT a band of its own any
+    // more — it is the owner's solid body, one surface with the list body below it. BL5290 loop #92 said the same of the
+    // toolbar band; BL10000 extends it to every path, so the band and the content are now the same colour by design.
+    assert_eq!(row_bg, below, "BL10000: the toolbar band is the body's own solid surface");
     assert_ne!(hair, below);
     let controls: Vec<_> = crate::controls::all().into_iter().filter(|h| h.y >= 0 && h.y < 36).collect();
     assert!(controls.len() >= 9, "the toolbar registers its controls");

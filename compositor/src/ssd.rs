@@ -274,7 +274,9 @@ pub fn bar_height(_style: TitlebarStyle) -> u32 {
 
 /// The width a unified title row keeps clear of the round buttons on their side: the group (the three hit areas), the gap after it and,
 /// BL3375 (always-on-top-pin.md 1.1), the Always on top pin's 28 px target with its 8 px gap: 96 + 8 + 28 = 132.
-pub const UNIFIED_INSET: u32 = 132;
+/// The toolkit's `Buttons::default()` fallback is this same constant (BL5315), so an app's row never sits at a guessed
+/// width that the `buttons` event then moves.
+pub const UNIFIED_INSET: u32 = sankasi_toolkit::titlebar::UNIFIED_BUTTONS_INSET;
 
 /// A window whose client draws into the title row (`sankasi_titlebar_v1` `set_unified`): the row is the first `TITLEBAR_HEIGHT` px of its
 /// geometry, the compositor draws no title bar and only the three round buttons.
@@ -1454,11 +1456,12 @@ mod tests {
         assert_eq!(TITLEBAR_HEIGHT, 28, "title bar must be 28 px");
         let visible_gap = MACOS_BTN_STEP - MACOS_BTN_DIAMETER;
         assert_eq!(visible_gap, 8, "BL9647: traffic-light visible gap must be 8 px");
-        // BL9668 raised the disc to 14 px; BL9746 makes the hit area equal the step so
-        // adjacent targets tile with no dead gap between controls.
+        // BL9668 raised the disc to 14 px; BL9984 (owner, 16 Dec) brought the macOS metrics
+        // back — a 12 px disc — and BL9746 makes the hit area equal the step so adjacent
+        // targets tile with no dead gap between controls.
         assert_eq!(
             MACOS_BTN_DIAMETER, 12,
-            "traffic-light button diameter must be 14 px (BL9668)"
+            "traffic-light button diameter must be 12 px (BL9984 macOS metrics)"
         );
         assert_eq!(
             MACOS_BTN_HIT, MACOS_BTN_STEP,
@@ -1516,16 +1519,16 @@ mod tests {
         assert_ne!(gap_c, centres[0], "the visible gap shows the bar, not a control");
     }
 
-    /// BL1415 (now asserting look-and-feel section 3.1): traffic-light buttons are 12 px discs with a 16 px visible gap
-    /// (centre-to-centre 28 px). Verifies via button_rects_side that adjacent button centres are MACOS_BTN_STEP = 28 px apart
-    /// and each target is 28 px wide.
+    /// BL1415 (now asserting look-and-feel section 3.1): traffic-light buttons are 12 px discs with an 8 px visible gap
+    /// (centre-to-centre MACOS_BTN_STEP = 20 px, the macOS metrics BL9984 restored and §3.1 now documents). Verifies via
+    /// button_rects_side that adjacent button centres are MACOS_BTN_STEP apart and each target is one step wide.
     #[test]
     fn bl1415_traffic_light_buttons_12px_diameter_16px_gap() {
         let (state, id) = test_state_with_window(true);
         let ws = &state.windows[&id];
         let rects = button_rects_side(ws, true);
 
-        // BL1415: button_rects_side returns hit-area rects (MACOS_BTN_HIT = 28 px).
+        // BL1415: button_rects_side returns hit-area rects (MACOS_BTN_HIT = one 20 px step).
         // The visible disc is MACOS_BTN_DIAMETER (12 px) centred within each hit area.
         for (i, r) in rects.iter().enumerate() {
             assert_eq!(
@@ -1535,7 +1538,7 @@ mod tests {
             );
         }
 
-        // Button centres are spaced by MACOS_BTN_STEP (28 px = 12 + 16).
+        // Button centres are spaced by MACOS_BTN_STEP (20 px = 12 + 8).
         // Sort rects by x to get spatial adjacency (array order differs for left-side).
         let mut sorted: Vec<&crate::state::Rect> = rects.iter().collect();
         sorted.sort_by_key(|r| r.x);

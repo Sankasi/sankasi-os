@@ -60,8 +60,11 @@ thread_local! {
     static SB_SCROLLED_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static SB_FOLLOWED: std::cell::Cell<(Option<usize>, Option<usize>)> = const { std::cell::Cell::new((None, None)) };
 }
-/// One sidebar row's height.
-pub const SB_ROW_H: i32 = 36;
+/// One sidebar row's height. BL10003: the painted rows are the compact BL9877 32 px ones — this constant is
+/// the single geometry the paint, the click hit-test, the scroll extent and the reveal-all share, so a pane
+/// opened by name lands its row where it is painted (BL9877 shrank the paint to 32 but left this at 36, and
+/// the two geometries drifted one row further apart the lower the row sat).
+pub const SB_ROW_H: i32 = 32;
 /// How long the overlay scrollbar stays after the last scroll, and how long it takes to fade at the end.
 pub const SB_BAR_HOLD_MS: u128 = 900;
 pub const SB_BAR_FADE_MS: u128 = 400;
@@ -205,6 +208,10 @@ pub enum RowPress {
     Search,
     /// BL2069: the sidebar's collapse control.
     SidebarToggle,
+    /// BL9958: Back / Forward stepped to another pane.
+    PaneChanged,
+    /// BL9958: Back / Forward with nowhere to go: the row stays as it is.
+    Stay,
     /// An empty part of the row: moves the window (a double click maximises).
     Move,
 }
@@ -271,6 +278,31 @@ mod tests {
         assert_eq!((offset_y(), sidebar_top(), title_h()), (28, 8, 20));
         set_unified(false);
     }
+
+    /// BL10003 (settings/spotlight-pane-overlaps (4)): the reveal shares the painted row geometry — after
+    /// `sidebar_reveal(i)` the row paints wholly inside the viewport (the paint draws row `i` at
+    /// `sidebar_top + i * SB_ROW_H - scroll`), for every row of the 38-row list, from any starting scroll. BL9877
+    /// shrank the painted rows to 32 px but left this geometry at 36, so the deeper a selected row sat the more
+    /// the reveal missed it and the row showed blank at the viewport's edge.
+    #[test]
+    fn bl10003_reveal_brings_every_row_fully_into_the_viewport() {
+        set_unified(true);
+        let count = 38;
+        let view = 500;
+        sidebar_note_view_h(view);
+        let now = std::time::Instant::now();
+        for start in [0, 137, sidebar_max_scroll(count)] {
+            SB_SCROLL.with(|c| c.set(start));
+            for i in 0..count {
+                sidebar_reveal(i, count, now);
+                let s = sidebar_scroll();
+                let y = sidebar_top() + i as i32 * SB_ROW_H - s;
+                assert!(y >= 0 && y + SB_ROW_H <= view, "row {i} after a reveal from {start}: painted at [{y}, {}) of {view}", y + SB_ROW_H);
+            }
+        }
+        assert_eq!(SB_ROW_H, 32, "the compact BL9877 row is the shared geometry");
+        sidebar_scroll_reset();
+    }
 }
 
 #[cfg(test)]
@@ -292,4 +324,160 @@ mod bl4388_tests {
         assert_eq!(crate::search_view::MAX_CONTENT_W, 960);
         assert!(SCROLL_END_PAD >= 24);
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BL9958 (owner/unified-titlebar-toolbar, step 5): the one title row's toolbar, as macOS System Settings has it: Back and
+// Forward (a 22 px control each) in front of the sidebar's search field (also a 22 px control, under the sidebar's width),
+// the pane's title and "Learn more" in the band right of the sidebar, and the sidebar's collapse control at the row's right.
+// The toolkit's `sankasi_toolkit::titlebar_toolbar` component lays the row out (clear of the traffic lights, 8 px apart, a
+// control that does not fit dropped); `row_item_at` is the item under a point of the row.
+// ─────────────────────────────────────────────────────────────────────────────
+
+use sankasi_toolkit::titlebar::{self as tb_proto, Buttons as TbButtons};
+use sankasi_toolkit::titlebar_toolbar::{self as tb, Kind, Spec};
+
+/// The height of a control in the row (macOS: a 22 px control in a 28 px row).
+pub const TOOL_ITEM_H: u32 = 22;
+/// The width of a Back / Forward control (a square control, as in the macOS toolbar).
+pub const TOOL_NAV_W: u32 = TOOL_ITEM_H;
+/// The gap between the traffic lights and the first toolbar item (the component's ITEM_GAP).
+pub const TOOL_GAP: i32 = tb::ITEM_GAP as i32;
+/// The row item ids the component places (`titlebar_toolbar::Item::id`).
+pub const ROW_BACK: u32 = 1;
+pub const ROW_FORWARD: u32 = 2;
+pub const ROW_SEARCH: u32 = 3;
+pub const ROW_TITLE: u32 = 4;
+pub const ROW_LEARN_MORE: u32 = 5;
+
+thread_local! {
+    /// BL9958: the compositor's last word on the buttons (the side, the inset, the row's height).
+    static TB_BUTTONS: Cell<TbButtons> = const { Cell::new(TbButtons { side: titlebar_side_default(), inset: BUTTONS_INSET, row_height: ROW_H as u32 }) };
+}
+
+const fn titlebar_side_default() -> tb_proto::Side {
+    tb_proto::Side::Left
+}
+
+/// BL9958: the compositor's last word on the round buttons (its `sankasi_titlebar_v1` `buttons` event).
+pub fn set_titlebar_buttons(b: TbButtons) {
+    TB_BUTTONS.with(|c| c.set(b));
+    set_buttons_right(b.side == tb_proto::Side::Right);
+}
+
+/// BL9958: the buttons the row is laid out against.
+pub fn row_buttons() -> TbButtons {
+    TB_BUTTONS.with(|c| c.get())
+}
+
+/// BL9958: what a row item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolItem {
+    /// The back button (the pane the visitor came from).
+    Back,
+    /// The forward button (the pane they went forward to).
+    Forward,
+    /// The sidebar's search field.
+    Search,
+    /// The pane's title (text: a press on it is not a control).
+    Title,
+    /// BL3900: the pane's "Learn more" link.
+    LearnMore,
+    /// BL2069: the sidebar's collapse control.
+    SidebarToggle,
+}
+
+impl ToolItem {
+    /// The component's id of the item.
+    pub fn id(self) -> u32 {
+        match self {
+            ToolItem::Back => ROW_BACK,
+            ToolItem::Forward => ROW_FORWARD,
+            ToolItem::Search => ROW_SEARCH,
+            ToolItem::Title => ROW_TITLE,
+            ToolItem::LearnMore => ROW_LEARN_MORE,
+            ToolItem::SidebarToggle => 0,
+        }
+    }
+
+    /// The item of the component's id, if it is one of the row's.
+    pub fn from_id(id: u32) -> Option<ToolItem> {
+        match id {
+            ROW_BACK => Some(ToolItem::Back),
+            ROW_FORWARD => Some(ToolItem::Forward),
+            ROW_SEARCH => Some(ToolItem::Search),
+            ROW_TITLE => Some(ToolItem::Title),
+            ROW_LEARN_MORE => Some(ToolItem::LearnMore),
+            _ => None,
+        }
+    }
+}
+
+/// BL9958: one placed item: what it is, and its rectangle (x, y, w, h) in window coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub item: ToolItem,
+    pub rect: (i32, i32, u32, u32),
+}
+
+/// BL9958: the row's content rectangle clear of the traffic lights (the component's `content_rect`).
+pub fn row_content(width: u32) -> (i32, i32, u32, u32) {
+    let (x, y, w, h) = tb_proto::content_rect(row_buttons(), width, tb::EDGE);
+    (x as i32, y as i32, w, h)
+}
+
+/// BL9958: lay the row out: Back and Forward (when the history has somewhere to go) before the search field, the title and
+/// the "Learn more" link after it, and the sidebar's collapse control at the row's right end. `title_w` and `learn_w` are
+/// the measured widths of the two texts (0 when neither is drawn).
+pub fn layout_row(width: u32, can_back: bool, can_forward: bool, title_w: u32, learn_w: u32) -> Vec<Placed> {
+    // What the row asks the component for, in order: Back, Forward, the search field, the title, "Learn more".
+    let asked: Vec<(ToolItem, Spec)> = [
+        if can_back { Some((ToolItem::Back, Spec { id: ToolItem::Back.id(), kind: Kind::Control, width: TOOL_NAV_W })) } else { None },
+        if can_forward { Some((ToolItem::Forward, Spec { id: ToolItem::Forward.id(), kind: Kind::Control, width: TOOL_NAV_W })) } else { None },
+        Some((ToolItem::Search, Spec { id: ToolItem::Search.id(), kind: Kind::Control, width: search_w() })),
+        if title_w > 0 { Some((ToolItem::Title, Spec { id: ToolItem::Title.id(), kind: Kind::Text, width: title_w })) } else { None },
+        if learn_w > 0 { Some((ToolItem::LearnMore, Spec { id: ToolItem::LearnMore.id(), kind: Kind::Control, width: learn_w })) } else { None },
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let specs: Vec<Spec> = asked.iter().map(|(_, sp)| *sp).collect();
+    let row = tb::layout(row_buttons(), width, &specs);
+    LAYOUTED.with(|c| c.set(true));
+    // Each placed item is the one the component placed for that spec (an item that did not fit is simply absent).
+    let mut out: Vec<Placed> = row
+        .items
+        .iter()
+        .filter_map(|it| asked.iter().find(|(_, sp)| sp.id == it.id).map(|(item, _)| Placed { item: *item, rect: it.rect }))
+        .collect();
+    // The sidebar's collapse control is its own, at the row's right end (clear of the buttons when they stand there).
+    let (x, y, w, h) = sidebar_toggle(width as i32);
+    out.push(Placed { item: ToolItem::SidebarToggle, rect: (x, y, w as u32, h as u32) });
+    out
+}
+
+/// BL9958: the search field's width: the sidebar's width less its steps, and, when the window is too narrow for Back and
+/// Forward to sit left of the field within the sidebar, less the room they take (their 8 px gaps), never narrower than
+/// `SEARCH_MIN_W`. The field starts clear of the traffic lights (the component does not place an item over them).
+pub fn search_w() -> u32 {
+    let sb = sidebar_w().max(0) as u32;
+    let field_at = BUTTONS_INSET.max(TOOL_NAV_W * 2 + TOOL_GAP as u32 * 2);
+    let used = field_at.saturating_sub(BUTTONS_INSET);
+    sb.saturating_sub(SEARCH_STEP as u32 * 2 + used).max(SEARCH_MIN_W as u32)
+}
+
+thread_local! {
+    /// BL9958: whether `layout_row` has placed a row since the start.
+    static LAYOUTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// BL9958: the item under (x, y) of the row (the last laid-out row), if any.
+pub fn row_item_at(placed: &[Placed], x: i32, y: i32) -> Option<ToolItem> {
+    if y < 0 || y >= row_buttons().row_height as i32 {
+        return None;
+    }
+    placed
+        .iter()
+        .find(|p| x >= p.rect.0 && x < p.rect.0 + p.rect.2 as i32 && y >= p.rect.1 && y < p.rect.1 + p.rect.3 as i32)
+        .map(|p| p.item)
 }

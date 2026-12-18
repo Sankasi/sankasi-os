@@ -311,7 +311,7 @@ fn bl3507_the_glyph_is_20_px_9_px_inside_the_field_edge_and_centred_in_its_heigh
     let with = frame(&s);
     let mut ink = (u32::MAX, u32::MAX, 0u32, 0u32);
     for y in (f.1 as u32 - 4)..(f.1 + f.3) as u32 + 4 {
-        for x in (f.0 as u32)..(f.0 + 60.0) as u32 {
+        for x in (f.0 as u32)..(f.0 + 31.0) as u32 { // the caret stands after it
             if px_at(&base, x, y) != px_at(&with, x, y) {
                 ink = (ink.0.min(x), ink.1.min(y), ink.2.max(x), ink.3.max(y));
             }
@@ -442,10 +442,9 @@ fn bl4387_an_error_takes_the_line_and_switch_user_makes_room_for_the_label() {
     // the label is on the line: Switch User sits under it, as under an error
     assert!(crate::session::lock_switch::status_line(&s));
     let k = 1.0;
-    let with_line = crate::session::lock_switch::layout(W, H, k, true);
-    assert_eq!(crate::session::lock_switch::rect(&s, k), Some(with_line.button));
+    let button = crate::session::lock_switch::rect(&s, k).expect("Switch User is shown");
     let (y0, _) = status_band();
-    assert!(with_line.button.1 >= y0 as f32 + 18.0, "Switch User is below the label");
+    assert!(button.1 >= y0 as f32 + 18.0, "Switch User is below the label");
     // with no reader state and no error the line is free
     let mut p = lock_state();
     p.lock_prompt.user_count = 2;

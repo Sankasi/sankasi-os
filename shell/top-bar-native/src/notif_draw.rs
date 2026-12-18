@@ -161,9 +161,14 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
     // and the title keeps at least 8 px of gutter from the timestamp.
     let age_x = (x + w) - crate::popover_data::PAD - crate::popover_data::NOTIF_DISMISS_W - 6.0 - aw;
     put(t, pm, age_x, top + 6.0, 16.0, &age, pal.muted, 10.0, Weight::NORMAL, scale);
+    // BL9675: a real, high-contrast dismiss control with a 32 px target.
+    let (dx, dy, dw, dh) = crate::popover_data::notif_dismiss_rect(pw, top);
+    put(t, pm, dx + 8.0, dy + 4.0, dh - 8.0, "×", pal.fg, 18.0, Weight::SEMIBOLD, scale);
     let title_max = age_x - 8.0 - tx;
-    let title = fit(t, v.summary, title_max, 11.0, Weight::SEMIBOLD);
-    // BL9381: text_primary semibold 11 px for app name, no outline
+    let identity = if v.app_name.is_empty() { v.summary.to_string() } else { format!("{} · {}", v.app_name, v.summary) };
+    let title = fit(t, &identity, title_max, 11.0, Weight::SEMIBOLD);
+    // BL9673: identify the originating app explicitly in the compact metadata
+    // header; the sender identity never depends on recognizing the icon.
     let surface = mix_rgb(pal.hover, mix_rgb(pal.hover, pal.fg, 0.10), 0.5);
     let title_ink = sankasi_ui::theme::tune_contrast(pal.fg, surface, 4.5);
     put(t, pm, tx, top + 6.0, 18.0, &title, title_ink, 11.0, Weight::SEMIBOLD, scale);
@@ -341,8 +346,8 @@ mod tests {
         let fn_end = src[fn_start..].find("\n}\n").map(|e| fn_start + e).unwrap_or(src.len());
         let body = &src[fn_start..fn_end];
         // App name (title/summary): semibold 11 px (retained from BL9381)
-        assert!(body.contains("fit(t, v.summary, title_max, 11.0, Weight::SEMIBOLD)"),
-            "BL9527: app name must be semibold 11 px");
+        assert!(body.contains("format!(\"{} · {}\", v.app_name, v.summary)"),
+            "BL9673: app identity must be included in the notification header");
         // Timestamp: normal 10 px with pal.muted (retained from BL9381)
         assert!(body.contains("&age, pal.muted, 10.0, Weight::NORMAL"),
             "BL9527: timestamp must be muted 10 px normal weight");

@@ -35,10 +35,12 @@ impl Request {
     /// The request of this process: the variables the argument parsing set, and the flag.
     pub fn from_env(args: &[String]) -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let arg_value = |name: &str| args.windows(2).find(|a| a[0] == name).map(|a| a[1].clone()).filter(|v| !v.is_empty());
+        let url_arg = args.iter().skip(1).find(|a| a.starts_with("sankasi-settings://") || a.starts_with("settings://")).cloned();
         Self {
-            url: var("SANKASI_SETTINGS_URL"),
+            url: var("SANKASI_SETTINGS_URL").or(url_arg),
             highlight: var("SANKASI_SETTINGS_HIGHLIGHT"),
-            panel: var("SANKASI_SETTINGS_PANEL"),
+            panel: var("SANKASI_SETTINGS_PANEL").or_else(|| arg_value("--panel")),
             notif_app: var("SANKASI_SETTINGS_NOTIF_APP"),
             notif_history: var("SANKASI_SETTINGS_NOTIF_HISTORY").is_some(),
             retry_update: args.iter().any(|a| a == "--retry-update"),
@@ -197,5 +199,13 @@ mod tests {
         let r = Request::from_env(&args);
         assert!(r.retry_update);
         assert!(!Request::from_env(&["x".to_string()]).retry_update);
+    }
+
+    #[test]
+    fn bl5302_tour_style_panel_and_settings_uri_arguments_are_forwarded() {
+        let args = vec!["sankasi-settings".into(), "--panel".into(), "power".into()];
+        assert_eq!(Request::from_env(&args).panel.as_deref(), Some("power"));
+        let args = vec!["sankasi-settings".into(), "settings://pane/power".into()];
+        assert_eq!(Request::from_env(&args).url.as_deref(), Some("settings://pane/power"));
     }
 }

@@ -4,7 +4,7 @@
 //! must follow the device that actually backs the mounted live medium (and a loop-mounted squashfs
 //! back to the device carrying its file), never size/transport heuristics; and the disk's full model
 //! name must be shown, not a vendor/model fragment.
-use crate::state::{disk_full_model, enumerate_disks_in, live_medium_disk, live_medium_disk_with_backing};
+use crate::state::{disk_full_model, disk_model_label, enumerate_disks_in, live_medium_disk, live_medium_disk_with_backing};
 
 fn fake_block(root: &std::path::Path, name: &str, gib: u64, ro: bool, vendor: &str, model: &str) {
     let d = root.join(name);
@@ -100,4 +100,7 @@ fn bl5024_full_model_joins_vendor_and_model_without_truncation() {
     // some kernels already fold the vendor into the model: no doubling
     assert_eq!(disk_full_model("VMware", "VMware Virtual disk"), "VMware Virtual disk");
     assert_eq!(disk_full_model("  ", "  "), "");
+    // BL10054: virtio's vendor file holds the PCI vendor number; the disk is then named by its kind
+    assert_eq!(disk_full_model("0x1af4\n", ""), "");
+    assert_eq!(disk_model_label("vda", &disk_full_model("0x1af4\n", "")), "Virtio disk");
 }

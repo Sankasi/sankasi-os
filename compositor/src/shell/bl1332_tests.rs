@@ -25,7 +25,7 @@ fn bl1332_theme_overrides_cannot_recolour_traffic_lights() {
     ws.focus_from = None;
     ws.focus_ms = 0;
     ws.map_anim_start = None;
-    let expected = [[0xE8, 0xB4, 0x4A], [0x5A, 0xBA, 0xA8], [0xE8, 0x64, 0x5A]];
+    let expected = [[0xFE, 0xBC, 0x2E], [0x28, 0xC8, 0x40], [0xFF, 0x5F, 0x57]]; // BL9984 macOS set
     let baseline = SsdLook::default();
     for name in [
         "dark",

@@ -56,7 +56,7 @@ fn bl9938_everything_in_the_footer_stands_on_one_line() {
             for p in b.windows(3) {
                 assert!(((p[1].0 - p[0].0) - (p[2].0 - p[1].0)).abs() < 0.01, "evenly spaced");
             }
-            assert!((b[4].0 + b[4].2 - (PW - lg::PAD)).abs() < 0.01, "the last button ends at the grid's right edge");
+            assert!((b[2].0 + b[2].2 - (PW - lg::PAD)).abs() < 0.01, "the last button ends at the grid's right edge");
         }
     }
 }

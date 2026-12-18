@@ -10,7 +10,7 @@ Tabs live **IN** the title bar (unified), eliminating the separate header strip 
 | Element | Height | Notes |
 |---|---|---|
 | Unified tab/title row | **36 px** | Contains traffic lights, tabs, new-tab button, drag area |
-| Traffic-light cluster | 28 × 28 hit targets | §3.1 placement: 8 px left padding, 16 px gap between centres |
+| Traffic-light cluster | 20 × 20 hit targets | §3.1 placement (BL9984 macOS set): 20 px hit inset, 8 px gap (20 px between centres) |
 | Drag area | Remaining row width | Right of last tab + new-tab button; double-click maximizes (`titlerow.rs`) |
 | Terminal surface | Window height − 36 px | No footer strip; status info moves to tab hover tooltip or command palette |
 

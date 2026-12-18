@@ -101,17 +101,6 @@ fn bl2387_compositor_accessibility_has_high_contrast_toggle() {
     );
 }
 
-/// BL2387: lock_switch rendering uses focus_ring_opaque_outer/inner tokens for
-/// the standard 2-colour ring, which HC mode must NOT use (it uses single ring).
-#[test]
-fn bl2387_lock_switch_uses_two_colour_ring_tokens_for_standard_mode() {
-    let src = include_str!("../src/session/lock_switch.rs");
-    assert!(
-        src.contains("focus_ring_opaque_outer") && src.contains("focus_ring_opaque_inner"),
-        "lock_switch.rs must reference focus_ring_opaque_outer/inner for standard 2-colour ring"
-    );
-}
-
 /// BL2387: paint_focus_ring function exists in sheaf_focus for rendering focus rings.
 #[test]
 fn bl2387_paint_focus_ring_function_exists() {

@@ -428,11 +428,13 @@ fn bl3914_bl3960_the_power_pane_has_two_cards_12_px_apart_and_a_16_px_radio_indi
     }
 }
 
-/// BL4046 (design): the Lock after idle guidance sits directly under that row, 8 px (space.2) under its label, inside the idle card (it was a line under the
-/// whole card). Rendered at 900 x 508, scale 2: the note is drawn 8 px below the label's text box, between the Lock after idle and the Suspend when idle
-/// rows, with card on both sides of it.
+/// BL4046 (design) → BL5302 loop #95 (review 2026-12-16-2145): "Long explanatory
+/// copy makes the inactivity group unnecessarily tall". The guidance paragraph
+/// under "Lock after inactivity" is REMOVED — the Inactivity timeline header one
+/// section below states the same per-step rule — so the Suspend row now follows
+/// the Lock row's subtitle directly. Rendered at 900 x 508, scale 2.
 #[test]
-fn bl4046_the_lock_after_idle_guidance_is_8_px_under_its_row_inside_the_card_at_scale_2() {
+fn bl4046_the_lock_after_idle_guidance_is_removed_and_the_rows_follow_directly() {
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
@@ -442,22 +444,22 @@ fn bl4046_the_lock_after_idle_guidance_is_8_px_under_its_row_inside_the_card_at_
     draw_power(&mut buf, &theme, &mut font, 100, 20, 596);
     let rows: Vec<(String, [u8; 3], i32)> = TEXT_LOG.with(|l| l.borrow().clone());
     let y_of = |t: &str| rows.iter().find(|(s, _, _)| s.starts_with(t)).map(|r| r.2).unwrap_or_else(|| panic!("{t} is drawn: {:?}", rows.iter().map(|r| &r.0).collect::<Vec<_>>()));
-    // BL4393: label renamed from "Lock after idle" to "Lock after inactivity"; note text updated too.
- // BL4515: the note sits 8 px below the subtitle ("Require password to resume"), not the label.
-    let (sub_y, note_y, susp_y) = (y_of("Require password to resume"), y_of("Timings apply per step"), y_of("Suspend when idle"));
+    // BL5302 loop #95: the paragraph is not drawn anywhere in the pane.
+    assert!(
+        !rows.iter().any(|(s, _, _)| s.starts_with("Timings apply per step")),
+        "BL5302 loop #95: the guidance paragraph must be gone from the rendered pane"
+    );
+    // BL4393 + BL4515: the Lock row keeps its label and subtitle; the Suspend
+    // row follows without the paragraph's lines and gap in between.
+    let (sub_y, susp_y) = (y_of("Require password to resume"), y_of("Suspend when idle"));
     let lh = font.line_height().ceil() as i32;
-    assert_eq!(note_y - (sub_y + lh), 8, "the note starts 8 px under the subtitle's text box");
-    assert!(susp_y > note_y + lh, "and the Suspend row is under the note: {susp_y} vs {note_y}");
-    // pixels: the note's ink is inside the idle card (card fill left and right of it), above the Suspend row's ink
-    let k = 2;
-    let (bw, _) = buf.size_px();
-    let at = |x: i32, y: i32| buf.pixels()[(y * k) as usize * bw as usize + (x * k) as usize];
-    let card = at(100 + 300, note_y + lh / 2 - 9);
-    for x in [100 + 2, 100 + 596 - 3] {
-        assert_eq!(at(x, note_y + lh / 2), card, "card fill at the ends of the note's line");
-    }
-    let ink = (100 + 12..100 + 596 - 12).any(|x| (note_y..note_y + lh).any(|y| at(x, y) != card));
-    assert!(ink, "the note is painted");
+    assert!(susp_y > sub_y, "the Suspend row is under the Lock row's subtitle: {susp_y} vs {sub_y}");
+    assert!(susp_y - (sub_y + lh) < 2 * lh,
+        "the rows are contiguous — no paragraph between them: {susp_y} vs {sub_y}");
+    // BL5302 loop #95: the timeline header still states the per-step rule, so
+    // removing the paragraph loses no information.
+    assert!(rows.iter().any(|(s, _, _)| s.contains("per step")),
+        "the Inactivity timeline header states the per-step rule");
 }
 
 /// BL4036 (design): the Sound pane keeps 32 px (space.8) under its last row before the end of its content, so the last device row is whole, rendered at

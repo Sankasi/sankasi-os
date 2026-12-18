@@ -4,7 +4,7 @@ use super::*;
 use crate::{ssd, state::WindowId, windows};
 use std::time::Duration;
 const ID: WindowId = WindowId(1014);
-const BASE: [[u8; 3]; 3] = [[232, 180, 74], [90, 186, 168], [232, 100, 90]];
+const BASE: [[u8; 3]; 3] = [[254, 188, 46], [40, 200, 64], [255, 95, 87]];
 fn luminance(rgb: [u8; 3]) -> f64 {
     rgb.into_iter()
         .zip([0.2126, 0.7152, 0.0722])

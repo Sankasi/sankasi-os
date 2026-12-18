@@ -1,0 +1,230 @@
+//! BL5317 (defect/42-motion-window-reduced, loop #90, review 2026-12-17-0606, screen 42 "Reduced-motion-labelled Files
+//! endpoint", 3/5): "There is no visual evidence here that reduced motion was enabled or that duration became zero."
+//!
+//! Three things are pinned here, on the shipped code paths:
+//!  * the duration a window open and close play under Reduce Motion is 0 ms, and is not 0 with it off;
+//!  * a window mapped under Reduce Motion is drawn at full opacity from the first frame — no fade, no scale or slide
+//!    (the map fade is a cut: `window_opacity` reads a 0 ms fade as settled, not as a division by zero);
+//!  * the inspect report says, per window, the transition it is playing and what its open and close would play under the
+//!    reduced state the report names, so a capture (and the tour's evidence file beside it) carries the proof.
+
+use super::motion::{
+    dock_target, duration, frame_of, plan_for, sample, start_at, tick_at, motion_json_for, FRect, Kind,
+};
+use super::*;
+use crate::inspect::{report, Bounds, Surfaces};
+use crate::state::{ClientBufferPixels, CompositorState, OutputConfig, Rect, WindowId};
+use std::time::{Duration, Instant};
+
+const AT: Rect = Rect { x: 400, y: 300, width: 800, height: 500 };
+
+fn state(reduced: bool) -> CompositorState {
+    let mut s = CompositorState::new(OutputConfig {
+        name: "T".into(),
+        physical_size: (1920, 1080),
+        scale: 1.0,
+        refresh_hz: 60,
+        transform: crate::output::Transform::Normal,
+        ..Default::default()
+    });
+    s.shell_surfaces.clear();
+    s.display_modes.reduced_motion = reduced;
+    s
+}
+
+/// A window with pixels, like one whose client has committed its first buffer.
+fn win(s: &mut CompositorState, id: u64, reduced: bool) -> WindowId {
+    let wid = WindowId(id);
+    crate::windows::add_window(s, wid, format!("W{id}"), AT, "org.sankasi.files".into());
+    let ws = s.windows.get_mut(&wid).unwrap();
+    ws.chrome = true;
+    ws.client_pixels = Some(ClientBufferPixels {
+        width: AT.width,
+        height: AT.height,
+        scale: 1,
+        pixels: [90, 120, 200, 255].repeat((AT.width * AT.height) as usize),
+    });
+    // BL9031: tests do not keep the map fade unless they ask; ask, and start it now (the map's own duration
+    // follows the desktop.json switch, as add_window sets it)
+    crate::windows::keep_map_fade();
+    ws.map_anim_start = Some(Instant::now());
+    ws.map_anim_ms = if reduced { 0 } else { 360 };
+    wid
+}
+
+fn px(p: &[u8], w: u32, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * w + x) * 4) as usize;
+    [p[i], p[i + 1], p[i + 2]]
+}
+
+#[test]
+fn bl5317_the_open_and_close_duration_is_zero_under_reduce_motion() {
+    assert_eq!(duration(Kind::Open, true), Duration::from_millis(0), "open under Reduce Motion");
+    assert_eq!(duration(Kind::Close, true), Duration::from_millis(0), "close under Reduce Motion");
+    assert!(duration(Kind::Open, false) > Duration::from_millis(0), "open with Reduce Motion off still animates");
+    assert!(duration(Kind::Close, false) > Duration::from_millis(0), "close with Reduce Motion off still animates");
+
+    let p = plan_for(Kind::Open, true);
+    assert_eq!((p.duration_ms, p.animates()), (0.0, false));
+    let open = plan_for(Kind::Open, false);
+    assert!(open.duration_ms > 0.0 && open.animates(), "open off: {} ms", open.duration_ms);
+    let close = plan_for(Kind::Close, true);
+    assert_eq!((close.duration_ms, close.animates()), (0.0, false));
+}
+
+#[test]
+fn bl5317_a_reduced_window_is_fully_opaque_from_its_first_frame_and_never_opens_with_a_motion() {
+    let mut s = state(true);
+    let a = win(&mut s, 1, true);
+    let start = Instant::now();
+    s.windows.get_mut(&a).unwrap().map_anim_start = Some(start);
+    s.windows.get_mut(&a).unwrap().focused = true;
+    s.windows.get_mut(&a).unwrap().focus_t = None;
+
+    // the map fade of the window is a cut: at once, and on every later frame
+    assert_eq!(s.windows[&a].map_anim_ms, 0);
+    let f = crate::window_opacity::for_window(&s, a);
+    assert_eq!(f, 1.0, "the window's opacity at the first frame under Reduce Motion is {f}");
+
+    // the tick (the first buffer) starts no open motion: the window is at its final geometry at once
+    tick_at(&mut s, start);
+    assert!(!s.motion.active.contains_key(&a), "no open motion plays under Reduce Motion");
+
+    // and a start asked for directly settles on its very first frame
+    start_at(&mut s, a, Kind::Open, start);
+    assert!(!s.motion.active.contains_key(&a), "start_at records no motion");
+    let frame = crate::shell::capture_screenshot(&s).unwrap();
+    let w = 1920;
+    let inside = px(&frame, w, (AT.x + 400) as u32, (AT.y + 250) as u32);
+    assert_eq!(inside, [90, 120, 200], "the content pixel at the first frame under Reduce Motion");
+}
+
+#[test]
+fn bl5317_the_same_window_without_reduce_motion_opens_with_a_fade_and_scales() {
+    let mut s = state(false);
+    let a = win(&mut s, 1, false);
+    let start = Instant::now();
+    let ws = s.windows.get_mut(&a).unwrap();
+    ws.map_anim_start = Some(start);
+    ws.focused = true;
+    ws.focus_t = None;
+    assert_eq!(s.windows[&a].map_anim_ms, 360);
+    // mid-fade the window is partly transparent
+    let mid = crate::window_opacity::for_window(&s, a);
+    assert!(mid < 1.0, "mid-map-fade opacity {mid}");
+    tick_at(&mut s, start);
+    assert!(s.motion.active.contains_key(&a), "the open motion plays without Reduce Motion");
+    let m = s.motion.active.get(&a).unwrap().clone();
+    let v = sample(&m, start, frame_of(&s.windows[&a]), dock_target(&s));
+    assert_eq!(v.opacity, 0.0, "the open starts at opacity 0");
+    assert!(v.outline.w < frame_of(&s.windows[&a]).width as f64, "the open scales up from a smaller frame");
+    // and settles to the final pose
+    let end = sample(&m, start + Duration::from_millis(400), frame_of(&s.windows[&a]), dock_target(&s));
+    assert_eq!(end.outline, FRect::from(frame_of(&s.windows[&a])));
+    assert_eq!(end.opacity, 1.0);
+}
+
+#[test]
+fn bl5317_a_window_closed_mid_open_draws_every_frame_at_its_reduced_state_and_full_opacity() {
+    // the interrupt path (screen 41's step) under Reduce Motion: a close while the open is still opening
+    let mut s = state(true);
+    let a = win(&mut s, 3, true);
+    let start = Instant::now();
+    let ws = s.windows.get_mut(&a).unwrap();
+    ws.map_anim_start = Some(start);
+    ws.focused = true;
+    ws.focus_t = None;
+    tick_at(&mut s, start);
+    // every instant in the open's window (the plan is 0 ms, so the open has no window) shows the settled window at
+    // full opacity and at its final geometry — there is no pose between two states
+    for ms in [0u64, 30, 60, 120] {
+        let now = start + Duration::from_millis(ms);
+        start_at(&mut s, a, Kind::Open, now);
+        assert_eq!(crate::window_opacity::for_window(&s, a), 1.0, "opacity at +{ms} ms");
+        tick_at(&mut s, now);
+        assert!(!s.motion.active.contains_key(&a), "no open motion at +{ms} ms");
+        // and the close asked for at +{ms} ms (the interrupt path): it starts from the pose on screen and its plan is
+        // 0 ms, so nothing plays and the window leaves at once
+        let before = s.motion.ghosts.len();
+        remove_window(&mut s, a);
+        assert_eq!(s.motion.ghosts.len(), before, "the close at +{ms} ms leaves no ghost: the window is a cut");
+        assert!(!s.motion.active.contains_key(&a), "no motion after the close at +{ms} ms");
+        // a new window maps settled at once
+        let b = win(&mut s, 100 + ms, true);
+        assert_eq!(crate::window_opacity::for_window(&s, b), 1.0, "the window mapped at +{ms} ms");
+    }
+}
+
+
+#[test]
+fn bl5317_the_report_names_the_transition_and_the_reduced_plans_per_window() {
+    let mut on = state(true);
+    let a = win(&mut on, 7, true);
+    let mut surfaces = Surfaces::default();
+    let mut last = None;
+    let r = report(&on, &surfaces, Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    assert_eq!(r["motion"]["reduced"].as_bool(), Some(true));
+    assert_eq!(r["motion"]["reduced_sources"]["desktop_json"].as_bool(), Some(true));
+    assert_eq!(r["motion"]["reduced_duration_ms"].as_f64(), Some(0.0));
+    let w = r["windows"].as_array().unwrap().iter().find(|w| w["id"].as_u64() == Some(7)).expect("window 7");
+    let m = &w["motion"];
+    assert_eq!(m["open_plan"]["duration_ms"].as_f64(), Some(0.0), "open plan under Reduce Motion");
+    assert_eq!(m["open_plan"]["animates"].as_bool(), Some(false));
+    assert_eq!(m["close_plan"]["duration_ms"].as_f64(), Some(0.0), "close plan under Reduce Motion");
+    assert_eq!(m["close_plan"]["animates"].as_bool(), Some(false));
+    assert!(m["playing"].is_null(), "nothing is playing on a settled window");
+
+    let mut off = state(false);
+    let _b = win(&mut off, 8, false);
+    let mut last = None;
+    let r = report(&off, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    assert_eq!(r["motion"]["reduced"].as_bool(), Some(false));
+    let w = r["windows"].as_array().unwrap().iter().find(|w| w["id"].as_u64() == Some(8)).expect("window 8");
+    let open = w["motion"]["open_plan"]["duration_ms"].as_f64().unwrap();
+    assert!(open > 0.0, "the open without Reduce Motion is {open} ms");
+    assert_eq!(w["motion"]["open_plan"]["animates"].as_bool(), Some(true));
+    // the plan the report names is the plan the window plays: the same function starts it
+    let plan = plan_for(Kind::Open, false);
+    assert_eq!(w["motion"]["open_plan"]["event"].as_str(), Some(plan.event.as_str()));
+    assert_eq!(w["motion"]["open_plan"]["duration_ms"].as_f64(), Some(plan.duration_ms));
+    let _ = motion_json_for(&off, WindowId(8));
+    let _ = &a;
+}
+
+/// BL5317 (reviews 2026-12-17-1401 and -1453, screen 42: "Reduced-motion behaviour is unverified"): the report's reduced
+/// flag is the one the compositor resolved with (CompositorState::motion_reduced), so a window open that plays the 0 ms cut
+/// is reported as reduced whatever source turned it on, and the report names the window transition's duration and how many
+/// motion tokens the setting substitutes.
+#[test]
+fn bl5317_the_report_calls_reduced_every_source_the_compositor_resolves_with() {
+    let mut s = state(false);
+    let w = win(&mut s, 9, false);
+    s.battery_saver = true;
+    let mut surfaces = Surfaces::default();
+    let mut last = None;
+    let r = report(&s, &surfaces, Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    assert_eq!(s.motion_reduced(), true, "battery saver is a reduced-motion source the plans honour");
+    assert_eq!(r["motion"]["reduced"].as_bool(), Some(true), "the open the window plays is the 0 ms cut, so the report says reduced");
+    assert_eq!(r["motion"]["reduced_sources"]["battery_saver"].as_bool(), Some(true));
+    assert_eq!(r["motion"]["window_transition_ms"].as_f64(), Some(0.0), "the window open resolves to the registry's reduced duration");
+    assert!(r["motion"]["substituted_tokens"].as_u64().unwrap() > 0, "the reduced setting substitutes motion tokens");
+
+    s.display_modes.reduced_motion = true;
+    s.battery_saver = false;
+    let mut last = None;
+    let r = report(&s, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    assert_eq!(r["motion"]["reduced"].as_bool(), Some(true));
+    assert_eq!(r["motion"]["reduced_sources"]["desktop_json"].as_bool(), Some(true));
+    assert_eq!(r["motion"]["reduced_sources"]["battery_saver"].as_bool(), Some(false));
+    assert_eq!(r["motion"]["window_transition_ms"].as_f64(), Some(0.0));
+
+    // and with every source off the same fields say so: not reduced, a non-zero open in ms, no substitution
+    let mut off = state(false);
+    let _b = win(&mut off, 10, false);
+    let mut last = None;
+    let r = report(&off, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    assert_eq!(r["motion"]["reduced"].as_bool(), Some(false));
+    assert!(r["motion"]["window_transition_ms"].as_f64().unwrap() > 0.0, "the open without Reduce Motion is in ms");
+    assert_eq!(r["motion"]["substituted_tokens"].as_u64(), Some(0));
+    let _ = motion_json_for(&off, w);
+}

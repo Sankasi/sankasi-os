@@ -1,4 +1,4 @@
-//! BL9013: the greeter on a bright wallpaper: the name sits on a frosted pill, the clock keeps its contrast, the password capsule stays readable.
+//! BL9013: the greeter on a bright wallpaper: the name and the clock keep their contrast, the password capsule stays readable.
 use crate::login::{GreeterUser, LoginState};
 use super::{GreeterUi, BODY_PX, HEADLINE_PX};
 use sankasi_toolkit::render::Renderer;
@@ -38,15 +38,13 @@ fn px(r: &Renderer, x: i32, y: i32) -> [u8; 3] {
 }
 
 #[test]
-fn bl9013_the_name_on_a_white_wallpaper_is_on_a_pill_with_4_5_to_1() {
+fn bl9013_the_name_on_a_white_wallpaper_has_3_to_1_beside_its_letters() {
     let (w, h) = (1280u32, 720u32);
-    let (r, ui) = frame(w, h);
-    let un_y = ui.layout.avatar_cy + ui.layout.avatar_r as i32 + 20;
-    let size = 18.0;
-    let tw = FontCache::with_weight(size, 600).measure("cyora");
-    let (x, y) = ((w as f32 / 2.0 - tw / 2.0 - size * 0.75 + 5.0) as i32, un_y + 14);
-    let bg = px(&r, x, y);
-    assert!(contrast_with_white(bg) >= 4.5, "the greeter's name pill over a white wallpaper is {:.2}:1 ({bg:?})", contrast_with_white(bg));
+    let (r, _) = frame(w, h);
+    // BL10025: no pill: the soft shadow hugs the letters
+    let g = sankasi_toolkit::login_mac::geometry(w as f32, h as f32, 1.0, 1.0, 3);
+    let best = (g.name.1 as i32..(g.name.1 + g.name.3) as i32).flat_map(|y| (w as i32 / 2 - 15..w as i32 / 2 + 15).map(move |x| (x, y))).map(|(x, y)| contrast_with_white(px(&r, x, y))).fold(0.0f32, f32::max);
+    assert!(best >= 3.0, "{best:.2}:1");
 }
 
 #[test]
@@ -54,7 +52,8 @@ fn bl9013_the_greeter_clock_on_a_white_wallpaper_has_3_to_1_beside_its_strokes_a
     let (w, h) = (1280u32, 720u32);
     let (r, _ui) = frame(w, h);
     // BL9017: the glyph-hugging shadow, not a patch: 3:1 right beside the strokes, and the wallpaper untouched a clock-height away
-    let pts = sankasi_toolkit::login_glass::clock_halo_points(w, h, "10:45 AM");
+    let c = sankasi_toolkit::login_mac::clock(h as f32, 1.0);
+    let pts = sankasi_toolkit::login_glass::halo_points(w, h, "10:45 AM", c.time_px, 700, c.time_top);
     let lum: f32 = pts.iter().map(|&(x, y)| rel_lum(px(&r, x as i32, y as i32))).sum::<f32>() / pts.len() as f32;
     let c = 1.05 / (lum + 0.05);
     assert!(c >= 3.0, "the greeter clock is {c:.2}:1 beside its strokes on a white wallpaper");

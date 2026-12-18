@@ -176,12 +176,12 @@ fn bl3913_section_header_drawn() {
     );
 }
 
-/// BL3913: helper text about Super+Space is still present.
+/// BL3913: helper text about Ctrl+Space is still present.
 #[test]
 fn bl3913_helper_text_present() {
     let src = include_str!("../src/panels/mod.rs");
     assert!(
-        src.contains("Super+Space cycles sources"),
-        "Helper text about Super+Space cycling must remain after input sources card"
+        src.contains("Ctrl+Space cycles sources"),
+        "Helper text about Ctrl+Space cycling must remain after input sources card"
     );
 }

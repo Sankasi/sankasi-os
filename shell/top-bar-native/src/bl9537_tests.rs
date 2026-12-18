@@ -15,11 +15,11 @@ fn bl9537_tray_icons_have_no_capsule_at_rest() {
         "BL9537: tray icon no-capsule comment must exist in paint_icon_button_fill");
     let idx = src.find(marker).unwrap();
     let block = &src[idx..idx + 1400]; // BL9792 widened: the flat-at-rest comment grew
-    // Must return early for tray icons at rest (no fill, no edge).
-    assert!(block.contains("return"),
-        "BL9537: tray icon path must return early to skip capsule fill/edge");
+    // Nothing is drawn at rest (no fill, no edge): BL10072 paints only when hovered or open.
+    assert!(block.contains("if amount > 0.0"),
+        "BL9537/BL10072: a bar button at rest draws nothing");
     // Hover wash must still be drawn for tray icons.
-    assert!(block.contains("hover_anim > 0.0"),
+    assert!(block.contains("hover_anim.clamp(0.0, 1.0)"),
         "BL9537: tray icon path must still draw hover wash");
 }
 

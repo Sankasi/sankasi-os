@@ -14,9 +14,11 @@ fn cell_x(col: usize, cw: i32) -> i32 {
 
 #[cfg(test)]
 mod bl9893_tests {
+    /// BL9893: the gallery's order. BL10005: the order is the one the reflowing sections keep
+    /// (`wp::mac_sections`, the list the pane draws), so the test reads the same source of truth the pane runs.
     #[test]
     fn mac_layout_has_required_gallery_order_and_controls() {
-        let labels: Vec<_> = super::mac_gallery_sections().iter().map(|(label, _)| *label).collect();
+        let labels: Vec<_> = crate::wallpaper_pane::mac_sections(&[]).iter().map(|(label, _)| *label).collect();
         assert_eq!(labels, vec!["Dynamic Wallpapers", "Your Photos", "Landscape", "Cityscape"]);
     }
 
@@ -786,9 +788,19 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         target = None;
         wp::set_target(None);
     }
-    // BL1692: what the desktop really shows (the file the compositor resolves), not the stored preference or a made-up default
-    let current = wp::applied_id(&cfg, &target).unwrap_or_default();
-    let fit = wp::fit_of(&cfg, &target);
+    // BL9844: the pictures and fits of the connected displays, each by the compositor's own rule (wallpaper_choice_for,
+    // read from desktop.json): a display's Placement segment and Fit control mark what that display shows, and the
+    // preview shows the picture the desktop shows on the target (every display when the target is "All displays", the
+    // first one it shows when they differ). The stored preference alone is never shown.
+    let view = |o: &str| (crate::bl9844_desktop_view::shown_stem(o).unwrap_or_default(), crate::bl9844_desktop_view::shown_fit(o).to_string());
+    let per: Vec<(String, (String, String))> = displays.iter().map(|d| (d.clone(), view(d))).collect();
+    let preview = |o: &str| per.iter().find(|(d, _)| d == o).map(|(_, v)| v.clone()).unwrap_or_else(|| view(""));
+    let target = target.filter(|t| displays.iter().any(|d| d == t));
+    let current = match &target {
+        Some(t) => preview(t).0,
+        None => per.iter().map(|(_, v)| v.0.clone()).next().unwrap_or_default(),
+    };
+    let fit = target.as_ref().map(|t| preview(t).1).unwrap_or_else(|| wp::FIT_MODES[0].0.to_string());
     // BL9034: the pane scrolls, so its layout must not depend on the scroll offset (y moves with it): the host hands over the unscrolled height
     let avail = crate::panels::pane_avail().unwrap_or(buf.size().1 as i32 - y - 16);
     // At the supported 480px minimum, keep one complete gallery row and its
@@ -1007,7 +1019,14 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         card_cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     }
     let fit_opts: Vec<(String, Act)> = wp::FIT_MODES.iter().map(|(m, l)| (l.to_string(), Act::WpFit(m))).collect();
-    let fit_sel = wp::FIT_MODES.iter().position(|(m, _)| *m == fit).unwrap_or(0);
+    // BL9844: a mode the pane offers but the compositor does not know (Stretch) is marked as the desktop fits it (Fill)
+    let fit_sel = match wp::FIT_MODES.iter().position(|(m, _)| *m == fit) {
+        Some(i) => i,
+        None => wp::FIT_MODES
+            .iter()
+            .position(|(m, _)| crate::bl9844_desktop_view::fit_name_for(&fit) == *m)
+            .unwrap_or(0),
+    };
     if !compact {
         // BL5300 (loop #12): increased heading-to-control gap from 8 to 14 px
         // so Placement and Change every controls don't crowd their headings.
@@ -1507,56 +1526,138 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
 /// BL9893: macOS System Settings layout — compact preview/details header and
 /// horizontal gallery sections. The old oversized preview/badges/control stack
 /// remains below only as dead compatibility code until it is removed safely.
+/// BL10005 (settings/wallpaper-empty-categories, VERIFY FAIL of BL9993, capture build 00f9b48): one picture's thumbnail
+/// cell — a solid card of THUMB_W x THUMB_H px (the shipped picture blitted into it), its name under it and the
+/// "Dynamic" note for a dynamic family. Every number is derived from the cell, so a row is one height.
+const THUMB_W: i32 = 104;
+const THUMB_H: i32 = 64;
+const THUMB_GAP: i32 = 8;
+const THUMB_CELL_W: i32 = THUMB_W + THUMB_GAP;
+/// thumbnail + 8 + name line + 16 + the "Dynamic" note line
+pub(crate) const THUMB_CELL_H: i32 = THUMB_H + 8 + 14 + 16;
+
+/// How many thumbnails of a section fit in `w` px (at most six, as the old layout).
+fn mac_columns(w: i32) -> usize {
+    (((w + THUMB_GAP) / THUMB_CELL_W).clamp(1, 6)) as usize
+}
+
+/// BL10005: the macOS System Settings Wallpaper layout. Sections reflow: a section's name, its rows and its
+/// "Add Photo…" share one flow, so the pane no longer reserves a fixed band per section — "Show All (0)" never sits
+/// above a large blank gap, and "Your Photos" no longer sits tight under the names of the row above. An empty category
+/// (Dynamic Wallpapers, Landscape, Cityscape) is hidden; "Your Photos" stays, with its "No photos added" line and
+/// "Add Photo…" way out.
 fn draw_macos_wallpaper(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, entries: &[wp::Entry]) {
-    let cfg = crate::desktop_config::load();
-    let current = wp::applied_id(&cfg, &None).unwrap_or_default();
+    // BL9844 (design-gap/wallpaper-applied-state): the preview and the selection mark are the desktop's own. The desktop
+    // draws a different picture on each connected display when a display has its own (Settings > Wallpaper > Placement),
+    // so one mark per display: the gallery cell of the picture that display shows carries its name and its check. A
+    // slideshow picture of the moment is named by no id, so no cell is checked; a picture no file resolves is named by
+    // the desktop's default picture, checked wherever that is shown.
+    let displays = display_names();
+    // BL9844 (loop #2): where no output is detected (a headless host, the compositor's own tests), the desktop still
+    // resolves the global choice for its default output (`wallpaper_choice_for("")`, the reading bl1692 holds the pane
+    // to), so the pane asks that one; a nameless display carries no "output: picture" suffix.
+    let asked: Vec<String> = if displays.is_empty() { vec![String::new()] } else { displays.clone() };
+    // each connected display's picture (its output name and the file name without the extension; a slideshow names none)
+    let per_display: Vec<(String, Option<String>)> = asked
+        .iter()
+        .map(|d| (d.clone(), crate::bl9844_desktop_view::shown_stem(d)))
+        .collect();
+    // the pictures named, distinct, in display order: the first is the preview's
+    let mut marked: Vec<String> = Vec::new();
+    for (_, id) in &per_display {
+        if let Some(id) = id {
+            if !marked.iter().any(|m| m == id) {
+                marked.push(id.clone());
+            }
+        }
+    }
+    let current = marked.first().cloned().unwrap_or_default();
+    let shown: Vec<crate::bl9844_desktop_view::Displayed> = asked
+        .iter()
+        .map(|o| crate::bl9844_desktop_view::displayed(o))
+        .collect();
+    let shown_fit = shown.first().map(|d| d.fit.as_str()).unwrap_or("fill");
+    let slideshow = shown.first().is_some_and(|d| d.slideshow);
     let card = wallpaper_card_body(theme);
     let gap = 12i32;
     let preview_w = (w as i32 / 3).clamp(190, 260);
     let detail_x = x + preview_w + gap;
     let detail_w = w as i32 - preview_w - gap;
     buf.fill_rounded_rect(x, y, preview_w as u32, 140, 10, card);
-    draw_preview(buf, theme, font, x + 8, y + 8, preview_w - 16, 104, &current, "fill");
+    draw_preview(buf, theme, font, x + 8, y + 8, preview_w - 16, 104, &current, shown_fit);
     buf.fill_rounded_rect(detail_x, y, detail_w as u32, 140, 10, card);
-    draw_text(buf, font, detail_x + 14, y + 18, &wp::pretty_label(&current), theme.fg);
+    // the name: what is shown, then every display's own name beside the picture it shows ("Dusk — eDP-1: Dusk, DP-1: Dusk")
+    let mut name = wp::pretty_label(&current);
+    if current.is_empty() {
+        name = if slideshow { "Slideshow".to_string() } else { "Desktop".to_string() };
+    }
+    let pairs: Vec<String> = per_display
+        .iter()
+        .filter(|(d, _)| !d.is_empty())
+        .map(|(d, id)| format!("{d}: {}", match id { Some(i) => wp::pretty_label(i), None => "Slideshow".to_string() }))
+        .collect();
+    let line = if pairs.is_empty() { name } else { format!("{name} — {}", pairs.join(", ")) };
+    let label = bounded_text_label(font, &line, detail_w - 28, sankasi_toolkit::typography::Role::Body);
+    draw_text(buf, font, detail_x + 14, y + 18, &label, theme.fg);
     draw_text(buf, font, detail_x + 14, y + 48, "Show on all Spaces", theme.fg);
     draw_toggle(buf, detail_x + detail_w - 52, y + 37, true, theme);
     draw_text(buf, font, detail_x + 14, y + 92, "Screen Saver…", theme.token("text_action").unwrap_or(theme.accent));
     draw_text(buf, font, detail_x + 130, y + 92, "Clock Appearance…", theme.token("text_action").unwrap_or(theme.accent));
-    let mut gy = y + 164;
-    for (title, group) in mac_gallery_sections() {
-        let items: Vec<_> = entries.iter().filter(|e| {
-            if e.group != group { return false; }
-            if title == "Landscape" || title == "Cityscape" {
-                let key = wallpaper_group_key_of(&e.id).to_ascii_lowercase();
-                return key.contains(&title.to_ascii_lowercase());
-            }
-            true
-        }).collect();
-        draw_text(buf, font, x, gy, &format!("{title}  Show All ({})", items.len()), theme.fg);
+    // the sections start below the preview card and 16 px under it
+    let mut gy = (y + 164).max(y + 140 + 16);
+    let cols = mac_columns(w as i32);
+    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let action = theme.token("text_action").unwrap_or(theme.accent);
+    for (title, items) in wp::mac_sections(entries) {
+        let photos = title == "Your Photos";
+        if items.is_empty() && !photos {
+            // BL10005: an empty category is hidden, not a heading over a blank gap
+            continue;
+        }
+        // the section's name, with its count for a category that holds pictures
+        let heading = if photos { title.to_string() } else { format!("{title}  Show All ({})", items.len()) };
+        draw_text(buf, font, x, gy, &heading, theme.fg);
         gy += 24;
-        for (i, entry) in items.iter().take(6).enumerate() {
-            let tx = x + i as i32 * 112;
-            buf.fill_rounded_rect(tx, gy, 104, 64, 8, card);
-            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&entry.file, 96, 56) {
-                blit_thumbnail(buf, &rounded(&t, 8), tx + 4, gy + 4);
+        if photos && items.is_empty() {
+            draw_text(buf, font, x, gy, "No photos added", muted);
+            gy += 18;
+        }
+        for (i, entry) in items.iter().enumerate().take(cols * 2) {
+            let c = i as i32 % cols as i32;
+            let r = i as i32 / cols as i32;
+            let tx = x + c * THUMB_CELL_W;
+            let ty = gy + r * THUMB_CELL_H;
+            buf.fill_rounded_rect(tx, ty, THUMB_W as u32, THUMB_H as u32, 8, card);
+            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&entry.file, THUMB_W as u32, THUMB_H as u32) {
+                blit_thumbnail(buf, &rounded(&t, 8), tx + 4, ty + 4);
             }
-            if entry.id == current { controls::draw_checkbox(buf, theme, tx + 82, gy + 42, true, false); }
-            let caption = bounded_text_label(font, &entry.label, 104, sankasi_toolkit::typography::Role::Caption);
-            draw_text(buf, font, tx, gy + 80, &caption, theme.fg);
-            if entry.group == wp::Group::Dynamic { draw_text(buf, font, tx, gy + 96, "Dynamic", theme.token("text_secondary").unwrap_or(theme.fg)); }
+            // BL9844: the check marks this picture on the displays that show it (one per display, not one per choice);
+            // the caption names them. BL10005: the check sits in the thumbnail's corner and the caption under the cell,
+            // on the reflowed layout's coordinates.
+            let on: Vec<&str> = per_display.iter().filter(|(_, id)| id.as_deref() == Some(entry.id.as_str())).map(|(d, _)| d.as_str()).collect();
+            // a nameless display (no output detected) still gets the check, but names no display in the caption
+            let named: Vec<&str> = on.iter().copied().filter(|d| !d.is_empty()).collect();
+            if !on.is_empty() {
+                controls::draw_checkbox(buf, theme, tx + THUMB_W - 22, ty + THUMB_H - 22, true, false);
+            }
+            let mut caption = bounded_text_label(font, &entry.label, THUMB_W, sankasi_toolkit::typography::Role::Caption);
+            if !named.is_empty() {
+                caption = bounded_text_label(font, &format!("{caption} · {}", named.join(", ")), THUMB_W, sankasi_toolkit::typography::Role::Caption);
+            }
+            draw_text(buf, font, tx, ty + THUMB_H + 8, &caption, theme.fg);
+            if entry.group == wp::Group::Dynamic { draw_text(buf, font, tx, ty + THUMB_H + 8 + 16, "Dynamic", muted); }
         }
-        if group == wp::Group::Photos {
-            if items.is_empty() { draw_text(buf, font, x + 6, gy + 28, "No photos added", theme.token("text_secondary").unwrap_or(theme.mut_)); }
-            draw_text(buf, font, x + 6 * 112, gy + 28, "Add Photo…", theme.token("text_action").unwrap_or(theme.accent));
+        // the rows the section drew, not the rows its count would fill: a section shows at most cols * 2 pictures
+        // ("Show All" opens the rest), and reserving more than it drew is the blank gap BL10005 removes
+        let rows = items.len().min(cols * 2).div_ceil(cols);
+        gy += rows as i32 * THUMB_CELL_H;
+        if photos {
+            // "Add Photo…" sits on its own line under the section's pictures (or under "No photos added")
+            draw_text(buf, font, x, gy, "Add Photo…", action);
+            gy += 18;
         }
-        gy += 116;
     }
     note_bottom(gy);
-}
-
-fn mac_gallery_sections() -> [(&'static str, wp::Group); 4] {
-    [("Dynamic Wallpapers", wp::Group::Dynamic), ("Your Photos", wp::Group::Photos), ("Landscape", wp::Group::Sankasi), ("Cityscape", wp::Group::Sankasi)]
 }
 
 /// BL9893: Wallpaper controls use the central opaque Light/Dark card material.

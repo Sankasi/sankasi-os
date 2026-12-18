@@ -103,6 +103,12 @@ OpenTerminalHere,
     /// BL9707 (pc5audit/files-directory-size): calculate recursive size of a
     /// directory from the context menu; opens Properties with the size worker.
     CalculateSize,
+    /// BL10020: the Quick Look overlay for a file (the same as Space).
+    QuickLook,
+    /// BL10061: "Rename N Items..." on a selection of two or more: the batch rename sheet for them.
+    RenameItems,
+    /// BL10062: "Put Back" in the Trash: the selected items go back where they were deleted from.
+    PutBack,
 }
 
 impl ContextMenuItem {
@@ -137,6 +143,8 @@ impl ContextMenuItem {
                 icon: "open-with".into(),
                 action: ContextAction::OpenWith,
             });
+            // BL10020: Quick Look by pointer, as in Finder (it was a magnifier on every hovered row)
+            items.push(ContextMenuItem { label: "Quick Look".into(), icon: "eye".into(), action: ContextAction::QuickLook });
         }
         items.push(ContextMenuItem {
             label: "Rename".into(),
@@ -184,7 +192,7 @@ impl ContextMenuItem {
 // BL484: Open Terminal Here (directories only) and Copy Path.
         if is_dir {
             items.push(ContextMenuItem {
-                label: "Open Terminal Here".into(),
+                label: "New Terminal at Folder".into(),
                 icon: "terminal".into(),
                 action: ContextAction::OpenTerminalHere,
             });
@@ -262,27 +270,6 @@ fn icon_name_for_entry(entry: &Entry) -> &'static str {
     }
 }
 
-/// The colour icon of one of the user's special folders (the home folder and Desktop, Documents, Downloads, Music, Pictures,
-/// Videos directly under it); the plain names of these stay the sidebar's symbolic icons.
-pub fn special_folder_icon(path: &std::path::Path) -> Option<&'static str> {
-    let home = std::path::PathBuf::from(crate::tenv::var("HOME").ok()?);
-    if path == home {
-        return Some("user-home-color");
-    }
-    if path.parent() != Some(home.as_path()) {
-        return None;
-    }
-    match path.file_name()?.to_str()? {
-        "Desktop" => Some("user-desktop-color"),
-        "Documents" => Some("folder-documents-color"),
-        "Downloads" => Some("folder-download-color"),
-        "Pictures" => Some("folder-pictures-color"),
-        "Music" => Some("folder-music-color"),
-        "Videos" => Some("folder-videos-color"),
-        _ => None,
-    }
-}
-
 thread_local! {
     /// BL1712: the room the Name column asks for before optional cells are admitted: its content (the widest name
     /// plus its gutter), between 120 and 360 px; 200 until a list has been painted.
@@ -316,6 +303,19 @@ pub fn set_name_need(widest_px: i32) {
     NAME_NEED.with(|n| n.set(name_need(widest_px)));
 }
 
+/// BL5290 (loop #115): the range of entries the Name column is measured over — the screenful of rows the painter
+/// shows in a `height` px pane, plus one screenful below it as a lookahead, snapped down to a whole screenful so a
+/// scroll inside one screen never changes the column widths. `(from, to)` over `entries.len()`.
+pub fn name_measure_window(scroll_offset: usize, len: usize, height: u32) -> (usize, usize) {
+    let row_h = list_row_h().max(1);
+    // the painter's own row band: below the header band and its 8 px, above the 12 px bottom inset
+    let usable = (height as i32).saturating_sub(LIST_HEADER_H + 8 + 12);
+    let screen = ((usable / row_h).max(1)) as usize;
+    let from = (scroll_offset / screen * screen).min(len);
+    let to = (from + screen * 2).min(len);
+    (from, to)
+}
+
 thread_local! {
     /// BL5290 (defect/10-files, loop #42): whether the compositor frosted this window
     /// (main.rs sets it where the MATERIAL_CARD vibrancy regions are declared). The
@@ -332,6 +332,15 @@ pub fn set_view_frosted(on: bool) {
 /// Whether the shipped frame is frosted by the compositor.
 pub fn view_frosted() -> bool {
     VIEW_FROSTED.with(|f| f.get())
+}
+
+/// BL10000 (files/body-not-solid-light-unreadable, P0): the ONE solid colour of the Files window body — BL9812's
+/// Appearance body token ([`sankasi_toolkit::solid::body_fill`]: #1e1e1e dark, #ffffff light), the values the row names.
+/// BL5290 (loop #92) painted the body with the central material API's window body, which is #f5f5f5 in light, and only on
+/// the glass pass; a host whose compositor offers no vibrancy (PC5's private headless compositor) took the non-glass path,
+/// where the body was the theme's root token under a translucent depth gradient. The body is this token in EVERY path.
+pub fn body_fill(theme: &Theme) -> [u8; 3] {
+    sankasi_toolkit::solid::body_fill(theme)
 }
 
 /// How many of Name, Size, Type and Modified a pane `pane_w` px wide shows when Name needs `need` px (BL1712): the
@@ -581,19 +590,26 @@ pub fn metadata_widths(available: i32) -> (i32, i32, i32) {
 pub const LIST_MAX_W: i32 = 2400;
 
 /// BL5290 (loop #77): the metadata column widths for a pane of `available` px - the fixed defaults
-/// (metadata_widths_with) plus the spare width given to the informative columns: Modified first (a fuller
-/// timestamp, +64 px cap), then Type (+48 px cap), so a wide window widens what it can say instead of leaving
-/// a blank band after Modified. Name keeps its content-driven share (name_cell_w) regardless.
+/// (metadata_widths_with) plus the spare width given to the informative columns, so a wide window widens what it
+/// can say instead of leaving a blank band after Modified. Name keeps its content-driven share (name_cell_w)
+/// regardless.
+/// BL5290 (loop #96, review 2026-12-16-2145 item 9: "Metadata occupies only part of the available width"): the
+/// spare width is no longer capped at +64/+48 - it widens the admitted columns (Modified first, then Type, then
+/// Size) until the metadata block reaches the pane's right edge, so the columns occupy the whole available width
+/// on a wide window instead of stopping short with a blank band after Modified.
 pub fn responsive_metadata_widths(available: i32, visible: &[bool; 4], overrides: Option<&[i32; 3]>) -> (i32, i32, i32) {
     let (size_w, type_w, modified_w) = metadata_widths_with(available, visible, overrides);
     let used = size_w + type_w + modified_w;
     let spare = (available - used).max(0);
     // a column the fit dropped (hidden, or no room for it) stays zero - its width is the painter's skip guard and
     // the BL1224/BL3806 graceful-hide contract; the spare widens only the admitted columns
-    let give_mod = if visible[3] && modified_w > 0 { spare.min(64) } else { 0 };
+    let give_mod = if visible[3] && modified_w > 0 { spare } else { 0 };
     let modified_w = modified_w + give_mod;
-    let give_type = if visible[2] && type_w > 0 { (spare - give_mod).min(48) } else { 0 };
+    let rest = spare - give_mod;
+    let give_type = if visible[2] && type_w > 0 { rest } else { 0 };
     let type_w = type_w + give_type;
+    let rest = rest - give_type;
+    let size_w = if visible[0] && size_w > 0 { size_w + rest } else { size_w };
     (size_w, type_w, modified_w)
 }
 
@@ -653,10 +669,9 @@ fn faint_fg(theme: &Theme) -> [u8; 3] {
 pub fn icon_candidates(entry: &Entry) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     if entry.is_dir {
-        if let Some(special) = special_folder_icon(&entry.path) {
-            v.push(special.into());
-        }
-        v.push("inode-directory".into());
+        // BL10022: one folder icon in every view; the special folders and MIME names led to other (yellow, green, rose) artwork
+        v.push("folder".into());
+        return v;
     } else {
         v.push(entry.mime.replace('/', "-"));
         let kind = match entry.mime.split('/').next().unwrap_or("") {
@@ -1245,6 +1260,10 @@ impl ContentView {
     pub fn draw_selection_overlay(&self, buf: &mut Renderer, theme: &Theme, indices: &[usize], width: i32, len: usize, marquee: Option<(i32, i32, i32, i32)>, nested: &[(i32, i32, i32, i32)]) {
         let Some((ox, oy, _, _)) = self.painted_bounds.get() else { return };
         let col = theme.token("accent").unwrap_or([53, 105, 189]);
+        // Selection is a filled surface painted by the row renderer.  Do not
+        // add the old per-row outline here: it produced stacked boxes instead
+        // of Finder's single merged selection block.
+        let _ = (col, indices, nested, ox, oy);
         let outline = |buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32| {
             let (w, h) = (w.max(2) as u32, h.max(2) as u32);
             buf.fill_rect(x, y, w, 2, col);
@@ -1252,18 +1271,6 @@ impl ContentView {
             buf.fill_rect(x, y, 2, h, col);
             buf.fill_rect(x + w as i32 - 2, y, 2, h, col);
         };
-        if indices.len() > 1 {
-            for &i in indices {
-                if let Some((x, y, w, h)) = self.item_rect(i, width, len) {
-                    outline(buf, ox + x, oy + y, w, h);
-                }
-            }
-        }
-        if nested.len() > 1 {
-            for &(x, y, w, h) in nested {
-                outline(buf, ox + x, oy + y, w, h);
-            }
-        }
         if let Some((x0, y0, x1, y1)) = marquee {
             outline(buf, x0.min(x1), y0.min(y1), (x0 - x1).abs(), (y0 - y1).abs());
         }
@@ -1400,21 +1407,11 @@ impl ContentView {
         error_message: Option<&str>,
     ) {
         self.painted_bounds.set(Some((x_off, y_off, width, height)));
-        // BL5290 (loop #64, defect/10-files: "the large charcoal list ... blocks backdrop transmission"): the list card is a dark
-        // GLASS tint, not a slab. BL5315/BL9812 painted the SOLID #1e1e1e Appearance token here — the charcoal slab the screen review
-        // kept failing the window for; it left 0 % backdrop transmission. The card now takes the compositor's MATERIAL_CARD frost
-        // (loop #42's modeled calm glass, `dark_card_reading_surface`) and the app blends the darker dark-theme tint
-        // (`card_tint_dark` at LIST_CARD_TINT_ALPHA_DARK) over the same card rect at that alpha, so the wallpaper still reads through
-        // the frost (≈ 24 % of a bright wall survives the two layers) and the light ink stays tuned to the modeled surface. Light
-        // theme already matches its model (0.48 tint) and stays untouched.
-        if view_frosted() {
-            if let Some((tint, a)) = window_glass_veil(theme) {
-                let (cx, cy, cw, ch) = list_card_for_view(x_off, y_off, width, height);
-                if cw > 0 && ch > 0 {
-                    sankasi_toolkit::glass::blend_rounded(buf, cx, cy, cw as u32, ch as u32, 12, tint, a);
-                }
-            }
-        }
+        // BL5290 (loop #96, review 2026-12-16-2145 item 9: "Inset rectangular body ... fragment the enclosure"): the
+        // dark-theme glass veil the list card used to blend here is gone. Since BL5290 loop #92 the window body — toolbar,
+        // list and footer — is ONE solid surface of the window material (only the sidebar rail is frost), so a rounded
+        // veil painted inside it drew a second, inset rectangle on the solid body: the "inset rectangular body" the
+        // review kept failing the window for. The list now paints its rows straight onto the window's own surface.
         // BL9663: clear stale truncation info; the list draw loop repopulates it.
         *self.truncated_name.borrow_mut() = None;
         // BL9585: clear stale directory allocation; the draw loop repopulates it.
@@ -1527,34 +1524,28 @@ impl ContentView {
         match self.mode {
             ViewMode::List => {
                 // BL1225: headers and rows use the same right-packed column cells.
-                // BL1712 measured every name each frame, so a scroll frame grew with the folder (135 ms at 10 000 entries): only the
-                // longest few by character count are measured (an O(n) scan without text shaping), enough to size the column.
-                let mut longest: Vec<(usize, &Entry)> = Vec::with_capacity(9);
-                for e in entries {
-                    // BL5290 (loop #42): rank by the whole painted label — name plus the
+                // BL5290 (loop #115, review 2026-12-17-1707 `10-files.png`: "Name–Size separation creates a large
+                // empty span"): the Name cell is sized by the rows the painter is about to show, not by the folder's
+                // longest names. BL1712 measured every name each frame (135 ms at 10 000 entries) and BL5290 loop #42
+                // narrowed that to the eight longest names by character count — but "longest in the folder" is not
+                // "longest on screen": a Home whose first screen was all short folder names reserved a 302 px cell for
+                // 84 px names and left a 226 px blank band before the Size column. The window below is one screenful of
+                // rows plus one screenful as a lookahead, quantised to whole screens, so a scroll inside a screen never
+                // changes the column widths and the measurement stays proportional to what is painted.
+                let (from, to) = name_measure_window(self.scroll_offset, entries.len(), height);
+                let mut widest = 0;
+                for e in &entries[from..to] {
+                    // BL5290 (loop #42): the whole painted label — name plus the
                     // broken-link badge and the availability state chips — so the cell
                     // reserves room for them, not just the bare name.
-                    let mut n = e.name.chars().count();
-                    if self.label_cache.get(&e.path).is_some() { n += 16; }
-                    if crate::policy::badge_for(&e.path).is_some() { n += 16; }
-                    if crate::links::row_badge(&e.path).is_some() { n += 12; }
-                    if crate::availability::row_label(&e.path).is_some() { n += 16; }
-                    if longest.len() < 8 || n > longest[7].0 {
-                        longest.push((n, e));
-                        longest.sort_by(|a, b| b.0.cmp(&a.0));
-                        longest.truncate(8);
-                    }
-                }
-                set_name_need(longest.iter().map(|(_, e)| {
-                    // every chip the row paints after the name, each with its 8 px gap,
-                    // plus the 16 px end inset the chip fit guards keep clear
                     let mut need = font.measure(&e.name).ceil() as i32 + 16;
                     if let Some(label) = self.label_cache.get(&e.path) { need += 8 + crate::classification::badge_width(font, label); }
                     if let Some(text) = crate::policy::badge_for(&e.path) { need += 8 + crate::policy::badge_width(font, &text); }
                     if let Some(b) = crate::links::row_badge(&e.path) { need += 8 + font.measure(b).ceil() as i32; }
                     if let Some(s) = crate::availability::row_label(&e.path) { need += 8 + font.measure(s).ceil() as i32; }
-                    need
-                }).max().unwrap_or(0));
+                    widest = widest.max(need);
+                }
+                set_name_need(widest);
                 // BL5160: use per-column visibility and user-overridden widths from divider dragging.
                 let (name_x, size_x, type_x, mod_x, mod_end) = list_columns_with(x_off, width as i32, &self.list_columns_visible, self.list_column_widths.as_ref());
                 // BL1712: the Name cell stops at 360 px even when more room is free
@@ -1687,9 +1678,8 @@ impl ContentView {
                         let sel_w = (width as i32 - 16).max(0);
                         let sel_h = (row_h as i32 - 4).max(0);
                         let radius = sankasi_toolkit::controls::spec::radius("selection");
-                        let sel_body = selection_capsule_body(theme, accent);
-                        buf.fill_rounded_rect(sel_x, sel_y, sel_w as u32, sel_h as u32, radius as u32, sel_body);
-                        sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, sel_x, sel_y, sel_w, sel_h, radius);
+                        let selected_fill = accent;
+                        buf.fill_rounded_rect(sel_x, sel_y, sel_w as u32, sel_h as u32, radius as u32, selected_fill);
                     }
                     if self.drop_target_index == Some(idx) && entry.is_dir {
                         draw_drop_target(buf, theme, x_off + 8, ry + 2, width as i32 - 16, row_h as i32 - 4, 6.0);
@@ -1721,7 +1711,9 @@ impl ContentView {
                     // Name
                     // BL5290: glass-aware primary text for filenames so white text
                     // does not lose contrast over cream/bright backdrop regions.
-                    let name_fg = if self.dimmed.contains(&entry.path) { faint_fg(theme) } else { primary_text(theme) };
+                    let selected = selected_index == Some(idx);
+                    let selected_ink = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+                    let name_fg = if selected { selected_ink } else if self.dimmed.contains(&entry.path) { faint_fg(theme) } else { primary_text(theme) };
                     let full_name = crate::names::shown(&entry.name);
                     let shown_name = fit_cell_text(&mut name_font, &full_name, name_end - name_x - 16);
                     // BL9663: record truncated filename so hover can show a full-name tooltip.
@@ -1750,19 +1742,6 @@ impl ContentView {
                             // so the cursor is not advanced past it
                             let _ = nx + sw + 8;
                         }
-                    }
-                    // BL2074: on hover the row offers a selection checkbox and a quick preview, at the end of the Name cell, so the
-                    // name text does not move; Space on a focused row does the same without the pointer
-                    if self.hovered_index == Some(idx) {
-                        let (cb, pv) = hover_affordances(name_x, x_off + width as i32 - 8, ry, row_h as i32);
-                        sankasi_toolkit::controls::draw_checkbox(buf, theme, cb.0, cb.1, selected_index == Some(idx), false);
-                        crate::controls::add(cb.0 - 2, cb.1 - 2, (cb.2 + 4) as u32, (cb.3 + 4) as u32, crate::controls::Act::RowCheck(idx));
-                        if let Some(bmp) = icons.get("search", 16, muted) {
-                            blit_icon(buf, &bmp, pv.0 + 2, pv.1 + 2);
-                        } else {
-                            buf.fill_rounded_rect(pv.0, pv.1, pv.2 as u32, pv.3 as u32, 4, muted);
-                        }
-                        crate::controls::add(pv.0 - 2, pv.1 - 2, (pv.2 + 4) as u32, (pv.3 + 4) as u32, crate::controls::Act::RowPreview(idx));
                     }
                     let tags = self.tag_cache.get(&entry.path);
                     let mut nx = name_x + name_font.measure(&shown_name).ceil() as i32 + 8;
@@ -1803,13 +1782,13 @@ impl ContentView {
                         };
                         let size_str = fit_cell_text(&mut meta_font, &size_display, type_x - size_x - 16);
                         let size_text_x = type_x - 16 - meta_font.measure(&size_str).ceil() as i32;
-                        draw_text(buf, &mut meta_font, &size_str, size_text_x, cell_y, cell_fg, false);
+                        draw_text(buf, &mut meta_font, &size_str, size_text_x, cell_y, if selected { selected_ink } else { cell_fg }, false);
                     }
 
                     // Type
                     if mod_x > type_x {
                         let type_label = fit_cell_text(&mut meta_font, &mime_to_label(&entry.mime), mod_x - type_x - 16);
-                        draw_text(buf, &mut meta_font, &type_label, type_x, cell_y, cell_fg, false);
+                        draw_text(buf, &mut meta_font, &type_label, type_x, cell_y, if selected { selected_ink } else { cell_fg }, false);
                     }
 
                     // BL9464 (astra53/files-modified-column): Modified column uses 13 px
@@ -1824,7 +1803,7 @@ impl ContentView {
                             format_modified(entry.modified)
                         };
                         let mod_str = fit_cell_text(&mut mod_font, &mod_raw, mod_end - mod_x - 16);
-                        draw_text(buf, &mut mod_font, &mod_str, mod_x, cell_y, cell_fg, false);
+                        draw_text(buf, &mut mod_font, &mod_str, mod_x, cell_y, if selected { selected_ink } else { cell_fg }, false);
                     }
                 }
             }
@@ -1873,7 +1852,9 @@ impl ContentView {
                     // right by CHECK_COL (24 px) to reserve space, matching macOS
                     // Finder's selection UX where the checkbox occupies its own column.
                     const CHECK_COL: i32 = 24;
-                    let show_check = ticked || self.hovered_index == Some(idx);
+                    // BL10017: hover never paints a checkbox. Explicitly checked
+                    // gallery items retain their own leading selection slot.
+                    let show_check = ticked;
                     let content_x = if show_check { tx + CHECK_COL } else { tx };
                     let content_w = if show_check { tw - CHECK_COL } else { tw };
                     let size = content_w.min(th) as u32;
@@ -1972,11 +1953,7 @@ impl ContentView {
                         && self.thumbnails.draw(buf, &entry.path, icon_x, icon_y, icon_size);
                     if !showed_thumb {
                         // SVG icon for non-thumbnailable files and folders.
-                        let icon_name = icon_for_entry(entry);
-                        let icon_fg = if entry.is_dir { accent } else { fg };
-                        if let Some(bmp) = icons.get(&icon_name, icon_size, icon_fg) {
-                            blit_icon(buf, &bmp, icon_x, icon_y);
-                        } else {
+                        if !crate::icon::draw_view_icon(buf, theme, icons, entry, icon_x, icon_y, icon_size as i32, fg) {
                             // Fallback: coloured rect if icon missing from manifest.
                             let icon_colour = if entry.is_dir {
                                 accent
@@ -2012,23 +1989,11 @@ impl ContentView {
     }
 }
 
-/// BL2074: where a hovered row's checkbox and quick-preview affordances sit: (x, y, w, h) each, at the right end of the Name
-/// cell, clear of the name's start and of the size column.
-/// BL4931: the hover affordances sit in FIXED positions, never mid-row: the selection
-/// checkbox in a fixed column at the LEFT of the row (12 px in, clear of the name at 48),
-/// and the quick-preview magnifier at the row's end. The same column is the multi-select
-/// target for every row, like the best file managers.
-pub fn hover_affordances(row_x: i32, row_end: i32, row_y: i32, row_h: i32) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
-    // BL9783 (pc5audit/files-size-cell-artifact): the hover checkbox and quick-preview stay inside
-    // their row band and their own control area (checkbox in the Name cell, preview at the row's
-    // right edge), never painting a detached block across a row boundary or into a metadata column.
+/// BL2074 / BL4931: where a hovered row's selection checkbox sits, (x, y, w, h): a fixed column at the LEFT of the row (12 px in),
+/// inside the row's band (BL9783). The same column is the multi-select target for every row.
+pub fn hover_checkbox(row_x: i32, row_y: i32, row_h: i32) -> (i32, i32, i32, i32) {
     let h = 16.min(row_h.max(0));
-    let y = row_y + (row_h - h) / 2;
-    let cb_x = row_x + 12;
-    let pv_w = 20.min((row_end - cb_x - 24).max(0));
-    let pv_h = 18.min(row_h.max(0));
-    let pv_y = row_y + (row_h - pv_h) / 2;
-    ((cb_x, y, 16, h), (row_end - 34, pv_y, pv_w, pv_h))
+    (row_x + 12, row_y + (row_h - h) / 2, 16, h)
 }
 
 /// An accepted drop target is immediate and remains distinct from ordinary hover/selection.
@@ -3818,6 +3783,7 @@ pub fn draw_active_dialog(
         ActiveDialog::ExtractPassword(p) => crate::extract_ui::draw_password(buf, theme, font, p, w, h, (0, 0)),
         ActiveDialog::ExtractConflict(c) => crate::extract_ui::draw_conflict(buf, theme, font, c, w, h, (0, 0)),
         ActiveDialog::BatchRename(br) => draw_batch_rename_dialog(buf, theme, font, br, w, h),
+        ActiveDialog::PutBack(sheet) => draw_put_back_sheet(buf, theme, font, sheet, w, h),
         // BL418: Archive progress reuses the copy-progress renderer with a different title.
         ActiveDialog::ArchiveProgress(cp) => draw_archive_progress_dialog(buf, theme, font, cp, w, h),
         ActiveDialog::BackupProgress(cp) => draw_backup_progress_dialog(buf, theme, font, cp, w, h),
@@ -4359,12 +4325,12 @@ fn context_action_category(action: &ContextAction) -> &'static str {
         | ContextAction::AddQuickAccess | ContextAction::RemoveQuickAccess
         | ContextAction::MoveQuickAccessUp | ContextAction::MoveQuickAccessDown
         | ContextAction::RenameBookmark | ContextAction::RemoveBookmark => "files",
-        ContextAction::MoveToTrash | ContextAction::DeletePermanently | ContextAction::EmptyTrash => "trash",
+        ContextAction::MoveToTrash | ContextAction::DeletePermanently | ContextAction::EmptyTrash | ContextAction::PutBack => "trash",
         ContextAction::OpenTerminalHere | ContextAction::CopyPath => "terminal",
         ContextAction::ToggleStar | ContextAction::FindSimilarImages => "pictures",
         // BL9707 (pc5audit/files-directory-size): Calculate Size is a
         // file-management action grouped with Properties.
-        ContextAction::CalculateSize => "files",
+        ContextAction::CalculateSize | ContextAction::QuickLook | ContextAction::RenameItems => "files",
         ContextAction::BrowseAsRoot | ContextAction::Extension(_) => "system",
         ContextAction::MakeAvailableOffline | ContextAction::FreeUpSpace => "folders",
         // BL5185: overflow menu actions use files category icons.
@@ -4436,98 +4402,234 @@ pub fn draw_batch_rename_dialog(
     w: u32,
     h: u32,
 ) {
+    // BL10061: Finder's Rename Finder Items as a 520 pt solid sheet: the mode tabs (Replace Text, Add Text, Format; Date and Pattern),
+    // the mode's fields in 24 pt rows, the Before / After columns of every name, why Rename is off, and Cancel / Rename.
     draw_modal_backdrop(buf, theme, w, h);
-    let (dx, dy) = draw_dialog_box(buf, theme, w, h, 700, 520);
-
     let fg = theme.fg;
     let muted = theme.token("mut").unwrap_or(theme.mut_);
     let accent = theme.token("accent").unwrap_or([100, 149, 237]);
-    let danger = [255, 116, 121];
-    let btn_surface = theme.token("panel").unwrap_or([41, 46, 54]);
+    let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+    let danger = if theme.dark { [255, 116, 121] } else { [200, 40, 50] };
+    let line = theme.token("border").unwrap_or(theme.line);
+    let field_bg = theme.token("input").unwrap_or(if theme.dark { [44, 46, 52] } else { [252, 252, 253] });
+    let sheet_bg = if theme.dark { [40, 40, 42] } else { [246, 246, 248] };
+    let (pad, row) = (BATCH_PAD, BATCH_ROW);
+    let (sw, sh) = batch_sheet_size(br);
+    let dx = ((w as i32 - sw) / 2).max(0);
+    let dy = ((h as i32 - sh) / 2).max(0);
+    sankasi_toolkit::glass::blend_rounded(buf, dx, dy + 6, sw as u32, sh as u32, 12, [0, 0, 0], if theme.dark { 0.30 } else { 0.08 });
+    sankasi_toolkit::glass::blend_rounded(buf, dx, dy, sw as u32, sh as u32, 12, sheet_bg, 1.0);
+    sankasi_toolkit::focus::draw_rounded_ring_rect(buf, dx as f32, dy as f32, sw as f32, sh as f32, 12.0, 1.0, line);
 
-    // Title
-    draw_text(buf, font, "Batch Rename", dx + 20, dy + 16, fg, true);
+    let mut y = dy + pad;
+    let n = br.rows.len();
+    draw_text(buf, font, &format!("Rename {n} Item{}", if n == 1 { "" } else { "s" }), dx + pad, y, fg, true);
+    y += 32;
 
-    // Mode tabs
-    let fr_label = if br.mode == BatchRenameMode::FindReplace { "[Find/Replace]" } else { " Find/Replace " };
-    let num_label = if br.mode == BatchRenameMode::Numbering { "[Numbering]" } else { " Numbering " };
-    // BL539: Date tab
-    let date_label = if br.mode == BatchRenameMode::Date { "[Date]" } else { " Date " };
-    draw_text(buf, font, fr_label, dx + 20, dy + 44, if br.mode == BatchRenameMode::FindReplace { accent } else { muted }, false);
-    draw_text(buf, font, num_label, dx + 160, dy + 44, if br.mode == BatchRenameMode::Numbering { accent } else { muted }, false);
-    draw_text(buf, font, date_label, dx + 280, dy + 44, if br.mode == BatchRenameMode::Date { accent } else { muted }, false);
-
-    // Mode-specific controls
-    let ctrl_y = dy + 68;
-    match br.mode {
-        BatchRenameMode::FindReplace => {
-            draw_text(buf, font, &format!("Find: {}", if br.find.is_empty() { "_" } else { &br.find }), dx + 20, ctrl_y, fg, false);
-            draw_text(buf, font, &format!("Replace: {}", if br.replace.is_empty() { "_" } else { &br.replace }), dx + 20, ctrl_y + 22, fg, false);
-            let ci_label = if br.case_insensitive { "[x] Case insensitive" } else { "[ ] Case insensitive" };
-            draw_text(buf, font, ci_label, dx + 20, ctrl_y + 44, muted, false);
-            crate::controls::add(dx + 20, ctrl_y + 40, 220, 22, crate::controls::Act::BatchCaseInsensitive);
+    // the tabs: a segmented control
+    let tabs = BatchRename::TABS;
+    let seg_w = (sw - 2 * pad) / tabs.len() as i32;
+    for (i, (mode, label)) in tabs.iter().enumerate() {
+        let x = dx + pad + i as i32 * seg_w;
+        let on = br.mode == *mode;
+        if on {
+            sankasi_toolkit::glass::blend_rounded(buf, x, y, seg_w as u32, row as u32, 6, accent, 1.0);
+        } else {
+            sankasi_toolkit::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, seg_w as f32, row as f32, 6.0, 1.0, line);
         }
-        BatchRenameMode::Numbering => {
-            draw_text(buf, font, &format!("Prefix: {}", if br.number_prefix.is_empty() { "_" } else { &br.number_prefix }), dx + 20, ctrl_y, fg, false);
-            draw_text(buf, font, &format!("Start: {}  Step: {}  Pad: {}", br.number_start, br.number_step, br.number_padding), dx + 20, ctrl_y + 22, fg, false);
-            draw_text(buf, font, &format!("Suffix: {}", if br.number_suffix.is_empty() { "_" } else { &br.number_suffix }), dx + 20, ctrl_y + 44, fg, false);
-        }
-        // BL539: Date mode controls
-        BatchRenameMode::Date => {
-            draw_text(buf, font, &format!("Format: {}", if br.date_format.is_empty() { "_" } else { &br.date_format }), dx + 20, ctrl_y, fg, false);
-            draw_text(buf, font, &format!("Prefix: {}", if br.date_prefix.is_empty() { "_" } else { &br.date_prefix }), dx + 20, ctrl_y + 22, fg, false);
-            draw_text(buf, font, &format!("Suffix: {}", if br.date_suffix.is_empty() { "_" } else { &br.date_suffix }), dx + 20, ctrl_y + 44, fg, false);
-        }
-        // BL2511: Template mode controls
-        BatchRenameMode::Template => {
-            draw_text(buf, font, &format!("Pattern: {}", if br.template_pattern.is_empty() { "_" } else { &br.template_pattern }), dx + 20, ctrl_y, fg, false);
-            draw_text(buf, font, "Tokens: {n} {name} {date:FORMAT}", dx + 20, ctrl_y + 22, muted, false);
-            let regex_label = if br.use_regex { "[x] Regex" } else { "[ ] Regex" };
-            draw_text(buf, font, regex_label, dx + 20, ctrl_y + 44, muted, false);
-        }
+        let tw = font.measure(label).ceil() as i32;
+        draw_text(buf, font, label, x + (seg_w - tw) / 2, y + (row - font.line_height().round() as i32) / 2, if on { accent_fg } else { fg }, false);
+        crate::controls::add(x, y, seg_w as u32, row as u32, crate::controls::Act::BatchMode(i));
     }
+    y += row + 12;
 
-    // Preview header
-    let preview_y = ctrl_y + 72;
-    draw_text(buf, font, "Preview:", dx + 20, preview_y, muted, true);
-
-    // Preview rows (show up to 12)
-    let max_rows = 12.min(br.rows.len());
-    for (i, row) in br.rows.iter().take(max_rows).enumerate() {
-        let ry = preview_y + 22 + (i as i32 * 20);
-        let arrow = if row.changed { " → " } else { "   " };
-        let label = format!("{}{}{}", row.original, arrow, row.preview);
-        let colour = if row.conflict { danger } else if row.changed { accent } else { muted };
-        draw_text(buf, font, &label, dx + 30, ry, colour, false);
-    }
-    if br.rows.len() > max_rows {
-        let more_y = preview_y + 22 + (max_rows as i32 * 20);
-        draw_text(buf, font, &format!("… and {} more", br.rows.len() - max_rows), dx + 30, more_y, muted, false);
-    }
-
-    // Status line
-    let status_y = dy + 440;
-    let changed = br.changed_count();
-    let total = br.rows.len();
-    let status = if br.has_conflicts() {
-        format!("⚠ Conflicts detected - resolve before applying ({}/{} changed)", changed, total)
-    } else {
-        format!("{}/{} files will be renamed", changed, total)
+    // the fields of the mode: label, value (the one typing goes to has the caret)
+    let label_w = 120;
+    let field = |buf: &mut Renderer, font: &mut FontCache, y: i32, label: &str, value: &str, active: bool| {
+        draw_text(buf, font, label, dx + pad, y + 4, muted, false);
+        let (fx, fw) = (dx + pad + label_w, sw - 2 * pad - label_w);
+        sankasi_toolkit::glass::blend_rounded(buf, fx, y, fw as u32, (row - 2) as u32, 5, field_bg, 1.0);
+        sankasi_toolkit::focus::draw_rounded_ring_rect(buf, fx as f32, y as f32, fw as f32, (row - 2) as f32, 5.0, 1.0, if active { accent } else { line });
+        let shown = format!("{value}{}", if active { "|" } else { "" });
+        draw_text(buf, font, &shown, fx + 8, y + 3, fg, false);
     };
-    let status_colour = if br.has_conflicts() { danger } else { muted };
-    draw_text(buf, font, &status, dx + 20, status_y, status_colour, false);
-
-    // Buttons
-    buf.fill_rect(dx + 500, dy + 470, 80, 32, sankasi_toolkit::press::fill(buf,theme,(dx + 500,dy + 470,(80) as i32,(32) as i32),btn_surface,false));
-    draw_text(buf, font, "Cancel", dx + 514, dy + 478, fg, false);
-
-    let apply_colour = if br.has_conflicts() || changed == 0 { muted } else { accent };
-    buf.fill_rect(dx + 590, dy + 470, 90, 32, apply_colour);
-    draw_text(buf, font, "Apply", dx + 614, dy + 478, theme.token("accent_fg").unwrap_or([255, 255, 255]), false);
-    crate::controls::add(dx + 500, dy + 470, 80, 32, crate::controls::Act::BatchCancel);
-    if !(br.has_conflicts() || changed == 0) {
-        crate::controls::add(dx + 590, dy + 470, 90, 32, crate::controls::Act::BatchApply);
+    let fields: Vec<(&str, String, bool)> = match br.mode {
+        BatchRenameMode::FindReplace => vec![("Find", br.find.clone(), br.field == 0), ("Replace with", br.replace.clone(), br.field == 1)],
+        BatchRenameMode::AddText => vec![("Text", br.add_text.clone(), true)],
+        BatchRenameMode::Numbering => vec![("Custom format", br.number_prefix.clone(), br.field == 0), ("Start numbers at", br.number_start.to_string(), br.field == 1)],
+        BatchRenameMode::Date => vec![("Date format", br.date_format.clone(), br.field == 0), ("Text after date", br.date_suffix.clone(), br.field == 1)],
+        BatchRenameMode::Template => vec![("Pattern", br.template_pattern.clone(), true)],
+    };
+    for (i, (label, value, active)) in fields.iter().enumerate() {
+        field(buf, font, y + i as i32 * row, label, value, *active);
+        crate::controls::add(dx + pad + label_w, y + i as i32 * row, (sw - 2 * pad - label_w) as u32, (row - 2) as u32, crate::controls::Act::BatchField(i));
     }
+    if br.mode == BatchRenameMode::Template {
+        draw_text(buf, font, "Tokens: {n} {name} {date:%Y-%m-%d}", dx + pad + label_w, y + row + 4, muted, false);
+    }
+    // the mode's one toggle, on the row under its fields
+    let toggle = match br.mode {
+        BatchRenameMode::FindReplace => Some((if br.case_insensitive { "Match case: off" } else { "Match case: on" }, crate::controls::Act::BatchCaseInsensitive)),
+        BatchRenameMode::AddText => Some((if br.add_after { "Where: after name" } else { "Where: before name" }, crate::controls::Act::BatchAddPlace)),
+        _ => None,
+    };
+    let ty = y + fields.len() as i32 * row;
+    if let Some((label, act)) = toggle {
+        let tw = font.measure(label).ceil() as i32 + 20;
+        let tx = dx + pad + label_w;
+        sankasi_toolkit::focus::draw_rounded_ring_rect(buf, tx as f32, ty as f32, tw as f32, (row - 2) as f32, 11.0, 1.0, line);
+        draw_text(buf, font, label, tx + 10, ty + 3, fg, false);
+        crate::controls::add(tx, ty, tw as u32, (row - 2) as u32, act);
+    }
+    y += 3 * row + 8;
+
+    // Before / After
+    let col = (sw - 2 * pad) / 2;
+    draw_text(buf, font, "Before", dx + pad, y, muted, true);
+    draw_text(buf, font, "After", dx + pad + col, y, muted, true);
+    y += row - 4;
+    buf.fill_rect(dx + pad, y, (sw - 2 * pad) as u32, 1, line);
+    y += 2;
+    let shown = n.min(BATCH_VISIBLE_ROWS);
+    for (i, r) in br.rows.iter().take(shown).enumerate() {
+        let ry = y + i as i32 * row;
+        if r.conflict {
+            sankasi_toolkit::glass::blend_rounded(buf, dx + pad - 4, ry, (sw - 2 * pad + 8) as u32, row as u32, 5, danger, 0.14);
+        }
+        let ty = ry + (row - font.line_height().round() as i32) / 2;
+        draw_text(buf, font, &ellipsize(font, &r.original, col - 12), dx + pad, ty, if r.changed { muted } else { fg }, false);
+        let after_ink = if r.conflict { danger } else if r.changed { fg } else { muted };
+        draw_text(buf, font, &ellipsize(font, &r.preview, col - 12), dx + pad + col, ty, after_ink, false);
+    }
+    y += BATCH_VISIBLE_ROWS as i32 * row;
+    if n > shown {
+        draw_text(buf, font, &format!("and {} more", n - shown), dx + pad, y - row + 4, muted, false);
+    }
+    y += 8;
+
+    // why Rename is off; the buttons
+    let blocker = br.blocker();
+    let status = blocker.clone().unwrap_or_else(|| { let c = br.changed_count(); format!("{c} of {n} name{} will change", if n == 1 { "" } else { "s" }) });
+    draw_text(buf, font, &status, dx + pad, y + 8, if br.has_conflicts() { danger } else { muted }, false);
+    let (bh, gap) = (32, 8);
+    let by = dy + sh - pad - bh;
+    let rename_w = 96;
+    let cancel_w = 88;
+    let rx = dx + sw - pad - rename_w;
+    let cx = rx - gap - cancel_w;
+    sankasi_toolkit::glass::blend_rounded(buf, cx, by, cancel_w as u32, bh as u32, 8, field_bg, 1.0);
+    sankasi_toolkit::focus::draw_rounded_ring_rect(buf, cx as f32, by as f32, cancel_w as f32, bh as f32, 8.0, 1.0, line);
+    let cw = font.measure("Cancel").ceil() as i32;
+    draw_text(buf, font, "Cancel", cx + (cancel_w - cw) / 2, by + 8, fg, false);
+    crate::controls::add(cx, by, cancel_w as u32, bh as u32, crate::controls::Act::BatchCancel);
+    let enabled = blocker.is_none();
+    sankasi_toolkit::glass::blend_rounded(buf, rx, by, rename_w as u32, bh as u32, 8, accent, if enabled { 1.0 } else { 0.35 });
+    let rw = font.measure("Rename").ceil() as i32;
+    draw_text(buf, font, "Rename", rx + (rename_w - rw) / 2, by + 8, accent_fg, false);
+    if enabled {
+        crate::controls::add(rx, by, rename_w as u32, bh as u32, crate::controls::Act::BatchApply);
+    }
+}
+
+/// BL10062: Put Back's sheet for items whose folder is gone: solid and neutral, 20 px padding, the items in 28 px rows (name, then the
+/// folder it came from), and Recreate Folder (the default), Put Back in Home, Choose a Folder (one item) and Cancel.
+pub const PUT_BACK_W: i32 = 520;
+pub const PUT_BACK_PAD: i32 = 20;
+pub const PUT_BACK_ROW: i32 = 28;
+const PUT_BACK_SHOWN: usize = 5;
+
+pub fn put_back_sheet_rect(sheet: &crate::dialogs::PutBackSheet, w: u32, h: u32) -> (i32, i32, i32, i32) {
+    let rows = sheet.missing.len().min(PUT_BACK_SHOWN) as i32 + i32::from(sheet.missing.len() > PUT_BACK_SHOWN);
+    let sh = PUT_BACK_PAD + 24 + 8 + 40 + 8 + rows * PUT_BACK_ROW + 16 + 32 + PUT_BACK_PAD;
+    (((w as i32 - PUT_BACK_W) / 2).max(0), ((h as i32 - sh) / 2).max(0), PUT_BACK_W, sh)
+}
+
+pub fn draw_put_back_sheet(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, sheet: &crate::dialogs::PutBackSheet, w: u32, h: u32) {
+    use crate::controls::Act;
+    draw_modal_backdrop(buf, theme, w, h);
+    let fg = theme.fg;
+    let muted = theme.token("mut").unwrap_or(theme.mut_);
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+    let line = theme.token("border").unwrap_or(theme.line);
+    let sheet_bg = if theme.dark { [40, 40, 42] } else { [246, 246, 248] };
+    let button_bg = if theme.dark { [58, 58, 62] } else { [252, 252, 253] };
+    let (sx, sy, sw, sh) = put_back_sheet_rect(sheet, w, h);
+    let pad = PUT_BACK_PAD;
+    sankasi_toolkit::glass::blend_rounded(buf, sx, sy + 6, sw as u32, sh as u32, 12, [0, 0, 0], if theme.dark { 0.30 } else { 0.08 });
+    sankasi_toolkit::glass::blend_rounded(buf, sx, sy, sw as u32, sh as u32, 12, sheet_bg, 1.0);
+    sankasi_toolkit::focus::draw_rounded_ring_rect(buf, sx as f32, sy as f32, sw as f32, sh as f32, 12.0, 1.0, line);
+    let n = sheet.missing.len();
+    let folders = sheet.folders();
+    let title = if folders.len() == 1 { "The original folder no longer exists".to_string() } else { format!("{} original folders no longer exist", folders.len()) };
+    let mut y = sy + pad;
+    draw_text(buf, font, &fit_cell_text(font, &title, sw - 2 * pad), sx + pad, y, fg, true);
+    y += 32;
+    let lead = match (n, folders.len()) {
+        (1, _) => "It goes back once its folder is made again, or somewhere else.".to_string(),
+        (_, 1) => format!("These {n} items go back once their folder is made again."),
+        _ => format!("These {n} items go back once their folders are made again."),
+    };
+    let lead2 = if sheet.done > 0 { format!("{} other item{} went back already.", sheet.done, if sheet.done == 1 { "" } else { "s" }) } else { String::new() };
+    draw_text(buf, font, &fit_cell_text(font, &lead, sw - 2 * pad), sx + pad, y, muted, false);
+    draw_text(buf, font, &lead2, sx + pad, y + 20, muted, false);
+    y += 48;
+    for (item, original) in sheet.missing.iter().take(PUT_BACK_SHOWN) {
+        let name = item.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder = original.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let base = sankasi_toolkit::text::baseline_for_row(font, y, PUT_BACK_ROW as u32);
+        let name_w = (sw - 2 * pad) * 2 / 5;
+        sankasi_toolkit::text::draw_text_baseline(buf, font, sx + pad, base, &fit_cell_text(font, &name, name_w - 8), fg);
+        let shown = crate::trash_view::start_ellipsis(&folder, sw - 2 * pad - name_w, &|t| font.measure(t).ceil() as i32);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, sx + pad + name_w, base, &shown, muted);
+        y += PUT_BACK_ROW;
+    }
+    if n > PUT_BACK_SHOWN {
+        let base = sankasi_toolkit::text::baseline_for_row(font, y, PUT_BACK_ROW as u32);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, sx + pad, base, &format!("and {} more", n - PUT_BACK_SHOWN), muted);
+    }
+    // the buttons, right to left: the default, then the others
+    let recreate = if folders.len() == 1 { "Recreate Folder" } else { "Recreate Folders" };
+    let mut buttons: Vec<(&str, Act, bool)> = vec![(recreate, Act::PutBackRecreate, true), ("Put Back in Home", Act::PutBackHome, false)];
+    if n == 1 {
+        buttons.push(("Choose\u{2026}", Act::RestoreGuideChoose(sheet.missing[0].0.clone()), false));
+    }
+    buttons.push(("Cancel", Act::PanelClose, false));
+    let by = sy + sh - pad - 32;
+    let mut bx = sx + sw - pad;
+    for (label, act, primary) in buttons {
+        let bw = font.measure(label).ceil() as i32 + 28;
+        bx -= bw;
+        sankasi_toolkit::glass::blend_rounded(buf, bx, by, bw as u32, 32, 8, if primary { accent } else { button_bg }, 1.0);
+        if !primary {
+            sankasi_toolkit::focus::draw_rounded_ring_rect(buf, bx as f32, by as f32, bw as f32, 32.0, 8.0, 1.0, line);
+        }
+        draw_text(buf, font, label, bx + 14, by + 8, if primary { accent_fg } else { fg }, false);
+        crate::controls::add(bx, by, bw as u32, 32, act);
+        bx -= 8;
+    }
+}
+
+/// BL10061: the batch rename sheet's padding, row height and the names it lists before "and N more".
+pub const BATCH_PAD: i32 = 20;
+pub const BATCH_ROW: i32 = 24;
+pub const BATCH_VISIBLE_ROWS: usize = 10;
+
+/// BL10061: the sheet's size: 520 pt wide, as tall as its parts.
+pub fn batch_sheet_size(_br: &BatchRename) -> (i32, i32) {
+    let h = BATCH_PAD + 32 + BATCH_ROW + 12 + 3 * BATCH_ROW + 8 + BATCH_ROW - 4 + 2 + BATCH_VISIBLE_ROWS as i32 * BATCH_ROW + 8 + 28 + 32 + BATCH_PAD;
+    (520, h)
+}
+
+fn ellipsize(font: &FontCache, text: &str, max_w: i32) -> String {
+    if font.measure(text).ceil() as i32 <= max_w {
+        return text.to_string();
+    }
+    let mut t: String = text.to_string();
+    while !t.is_empty() && font.measure(&format!("{t}\u{2026}")).ceil() as i32 > max_w {
+        t.pop();
+    }
+    format!("{t}\u{2026}")
 }
 
 #[cfg(test)]
@@ -4640,16 +4742,14 @@ mod tests {
     /// BL9783 (pc5audit/files-size-cell-artifact): hover/selection/focus indicators stay inside
     /// their row band and control area — no detached block painted across a row boundary or into
     /// a metadata column. Checks the affordance geometry at several row heights and, on a rendered
-    /// frame with hover + selection + keyboard focus, that the row's checkbox/preview controls sit
+    /// frame with hover + selection + keyboard focus, that the row's checkbox control sits
     /// fully inside the hovered row band and inside the pane.
     #[test]
     fn bl9783_indicators_constrained_to_row_and_control() {
         for row_h in [12, 16, 22, 28, 36] {
-            let (cb, pv) = hover_affordances(48, 780, 100, row_h);
+            let cb = hover_checkbox(48, 100, row_h);
             assert!(cb.1 >= 100 && cb.1 + cb.3 <= 100 + row_h, "checkbox inside row band at row_h={row_h}");
-            assert!(pv.1 >= 100 && pv.1 + pv.3 <= 100 + row_h, "preview inside row band at row_h={row_h}");
             assert!(cb.0 >= 48 && cb.0 + cb.2 <= 780, "checkbox inside the row's control area");
-            assert!(pv.0 + pv.2 <= 780, "preview inside the row's right edge");
         }
         let theme = Theme::dark();
         let mut v = ContentView::new();
@@ -4665,13 +4765,7 @@ mod tests {
             v.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, w, h, &ents, "", "/home", Some(2), None);
             let all = crate::controls::all();
             let cb = all.iter().find(|c| matches!(c.act, crate::controls::Act::RowCheck(1))).expect("hover checkbox registered");
-            let pv = all.iter().find(|c| matches!(c.act, crate::controls::Act::RowPreview(1))).expect("hover preview registered");
-            // both affordances share the hovered row's band (the checkbox's padded hit rect)
-            for c in [cb, pv] {
-                assert!(c.y >= cb.y - 4 && c.y + c.h as i32 <= cb.y + cb.h as i32 + 4, "indicator inside the hovered row band at {w}x{h}");
-                assert!(c.x >= 0 && c.x + c.w as i32 <= w as i32, "indicator inside the pane at {w}x{h}");
-            }
-            assert!(pv.x > cb.x, "preview sits right of the checkbox, in its own control area");
+            assert!(cb.x >= 0 && cb.x + cb.w as i32 <= w as i32, "indicator inside the pane at {w}x{h}");
         }
     }
 
@@ -4691,7 +4785,7 @@ mod tests {
         // The selected token defaults to [39, 58, 86] (#273A56) in dark theme.
         // Renderer pack() uses (R<<16)|(G<<8)|B → [39,58,86] = 0x273A56.
         let pixels = buf.pixels();
-        let accent_u32: u32 = shared_selected_px(&theme, 600, 134, 122, false);
+        let accent_u32: u32 = sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap_or(theme.accent));
         let accent_pixels = pixels.iter().filter(|&&p| p == accent_u32).count();
         assert!(accent_pixels > 100, "selection highlight must render visible accent pixels, got {}", accent_pixels);
     }
@@ -5207,23 +5301,24 @@ mod context_menu_tests {
 
     #[test]
     fn default_menu_for_file_has_correct_items() {
-        // BL484 + BL1771: Open, OpenWith, Rename, Copy, Cut, ToggleStar, Compress, Extract, CopyPath, Properties, then the
+        // BL484 + BL1771: Open, OpenWith, QuickLook (BL10020), Rename, Copy, Cut, ToggleStar, Compress, Extract, CopyPath, Properties, then the
         // destructive section (MoveToTrash, DeletePermanently) after a separator
         let menu = ContextMenuItem::default_menu(false);
-        assert_eq!(menu.len(), 12);
+        assert_eq!(menu.len(), 13);
         assert_eq!(menu[0].action, ContextAction::Open);
         assert_eq!(menu[1].action, ContextAction::OpenWith);
-        assert_eq!(menu[2].action, ContextAction::Rename);
-        assert_eq!(menu[3].action, ContextAction::Copy);
-        assert_eq!(menu[4].action, ContextAction::Cut);
-        assert_eq!(menu[5].action, ContextAction::ToggleStar);
-        assert_eq!(menu[6].action, ContextAction::Compress);
-        assert_eq!(menu[7].action, ContextAction::Extract);
+        assert_eq!(menu[2].action, ContextAction::QuickLook);
+        assert_eq!(menu[3].action, ContextAction::Rename);
+        assert_eq!(menu[4].action, ContextAction::Copy);
+        assert_eq!(menu[5].action, ContextAction::Cut);
+        assert_eq!(menu[6].action, ContextAction::ToggleStar);
+        assert_eq!(menu[7].action, ContextAction::Compress);
+        assert_eq!(menu[8].action, ContextAction::Extract);
         // BL484: CopyPath present for files, no OpenTerminalHere
-        assert_eq!(menu[8].action, ContextAction::CopyPath);
-        assert_eq!(menu[9].action, ContextAction::Properties);
-        assert_eq!(menu[10].action, ContextAction::MoveToTrash);
-        assert_eq!(menu[11].action, ContextAction::DeletePermanently);
+        assert_eq!(menu[9].action, ContextAction::CopyPath);
+        assert_eq!(menu[10].action, ContextAction::Properties);
+        assert_eq!(menu[11].action, ContextAction::MoveToTrash);
+        assert_eq!(menu[12].action, ContextAction::DeletePermanently);
         assert!(!menu.iter().any(|i| i.action == ContextAction::OpenTerminalHere));
     }
 
@@ -5274,7 +5369,7 @@ mod context_menu_tests {
         let item = dir_menu.iter().find(|i| i.action == ContextAction::OpenTerminalHere);
         assert!(item.is_some(), "OpenTerminalHere must be present for folders");
         let item = item.unwrap();
-        assert_eq!(item.label, "Open Terminal Here");
+        assert_eq!(item.label, "New Terminal at Folder");
         assert_eq!(item.icon, "terminal");
 
         let file_menu = ContextMenuItem::default_menu(false);
@@ -5333,28 +5428,18 @@ mod context_menu_tests {
         // the last candidate is the freedesktop-named generic from icon_name_for_entry (the legacy file-* names are gone)
         assert_eq!(icon_candidates(&e("application/pdf", false)), ["application-pdf", "application-pdf"]);
         assert_eq!(icon_candidates(&e("image/png", false)), ["image-png", "image-x-generic", "image-x-generic"]);
-        assert_eq!(icon_candidates(&e("inode/directory", true)), ["inode-directory", "folder"]);
+        assert_eq!(icon_candidates(&e("inode/directory", true)), ["folder"]);
         assert_eq!(icon_candidates(&e("application/octet-stream", false)).last().unwrap(), "file-unknown");
     }
 
+    /// BL10022: Documents, Downloads and the rest are the one blue folder too, not green, rose or amber artwork.
     #[test]
-    fn special_folders_try_their_colour_icons_first_and_others_do_not() {
+    fn every_folder_special_or_not_has_the_one_folder_icon() {
         let home = crate::tenv::var("HOME").unwrap();
         let dir = |p: String| Entry { name: "d".into(), path: p.into(), is_dir: true, size: 0, modified: std::time::SystemTime::UNIX_EPOCH, mime: "inode/directory".into() };
-        for (name, icon) in [("Documents", "folder-documents-color"), ("Downloads", "folder-download-color"), ("Pictures", "folder-pictures-color"), ("Music", "folder-music-color"), ("Videos", "folder-videos-color"), ("Desktop", "user-desktop-color")] {
-            assert_eq!(icon_candidates(&dir(format!("{home}/{name}"))), [icon, "inode-directory", "folder"], "{name}");
+        for p in [home.clone(), format!("{home}/Documents"), format!("{home}/Downloads"), format!("{home}/Desktop"), format!("{home}/Projects"), "/d".into()] {
+            assert_eq!(icon_for_entry(&dir(p.clone())), "folder", "{p}");
         }
-        assert_eq!(icon_candidates(&dir(home.clone()))[0], "user-home-color");
-        assert_eq!(icon_candidates(&dir(format!("{home}/Projects")))[0], "inode-directory", "an ordinary folder");
-        assert_eq!(icon_candidates(&dir(format!("{home}/x/Documents")))[0], "inode-directory", "only directly under home");
-    }
-
-    #[test]
-    fn a_folder_row_draws_the_theme_folder_icon_not_the_legacy_one() {
-        // the theme has inode-directory (design/icon-theme); the chosen name must be that, and it must render
-        let dir = Entry { name: "d".into(), path: "/d".into(), is_dir: true, size: 0, modified: std::time::SystemTime::UNIX_EPOCH, mime: "inode/directory".into() };
-        assert_eq!(icon_for_entry(&dir), "inode-directory");
-        assert!(sankasi_toolkit::icon_theme::render("inode-directory", 24, [255, 255, 255]).is_some());
     }
 
     #[test]
@@ -7703,11 +7788,11 @@ mod bl3908_tests {
         assert!(name_right / k < size_x as usize, "the Name ink ends before the Size cell");
     }
 
-    /// BL4044 (rendered at 900 x 508, scale 2): with the pointer over a row the row shows its selection checkbox and quick-preview magnifier at the end of
-    /// the Name cell; once the pointer has left the window (the overview, another window) those marks are gone from the frame, so a thumbnail of the
+    /// BL4044 (rendered at 900 x 508, scale 2): with the pointer over a row the row shows its selection checkbox in the leading
+    /// column; once the pointer has left the window (the overview, another window) those marks are gone from the frame, so a thumbnail of the
     /// window shows none of them.
     #[test]
-    fn bl4044_the_row_checkbox_and_magnifier_are_gone_from_the_frame_after_the_pointer_leaves() {
+    fn bl4044_the_row_checkbox_is_gone_from_the_frame_after_the_pointer_leaves() {
         use sankasi_toolkit::text::FontCache;
         let theme = Theme::dark();
         let (w, h) = (900i32, 508i32);
@@ -7725,15 +7810,13 @@ mod bl3908_tests {
             v.draw(&mut buf, &theme, font, icons, 0, 0, w as u32, h as u32, &ents, "", "/home", None, None);
             buf
         };
-        let (cb, pv) = hover_affordances(name_x, w - 8, ry, LIST_ROW_H);
-        // marks (BL4931): pixels inside the checkbox or magnifier box that differ between the
-        // hovered frame and the pointer-gone frame — the affordance boxes now sit in fixed
-        // columns (left checkbox, end magnifier) over content, so a single reference pixel is not stable
+        let cb = hover_checkbox(8, ry, LIST_ROW_H);
+        // marks (BL4931): pixels inside the checkbox box that differ between the hovered frame and the pointer-gone frame
         let marks = |hot: &Renderer, gone: &Renderer| -> usize {
             let (bw, _) = hot.size_px();
             let at = |b: &Renderer, x: i32, y: i32| b.pixels()[(y * 2) as usize * bw as usize + (x * 2) as usize];
             let mut n = 0;
-            for r in [cb, pv] {
+            for r in [cb] {
                 for y in r.1..r.1 + r.3 { for x in r.0..r.0 + r.2 { if at(hot, x, y) != at(gone, x, y) { n += 1; } } }
             }
             n
@@ -7741,8 +7824,8 @@ mod bl3908_tests {
         let hot = render(&mut v, &mut icons, &mut font);
         assert!(crate::pointer_left(&mut v), "leaving the window clears the row hover");
         let gone = render(&mut v, &mut icons, &mut font);
-        assert!(marks(&hot, &gone) > 20, "the hovered row paints its checkbox and magnifier: {}", marks(&hot, &gone));
-        assert_eq!(marks(&gone, &gone), 0, "no checkbox and no magnifier once the pointer has left");
+        assert!(marks(&hot, &gone) > 20, "the hovered row paints its checkbox: {}", marks(&hot, &gone));
+        assert_eq!(marks(&gone, &gone), 0, "no checkbox once the pointer has left");
         assert!(!crate::pointer_left(&mut v), "nothing more to clear");
     }
 
@@ -7879,33 +7962,14 @@ mod bl4195_tests {
 mod bl4931_tests {
     use super::*;
 
-    /// BL4931: the hover affordances are at FIXED positions, never floating mid-row:
-    /// the selection checkbox sits in a fixed column at the LEFT of the row (left of the
-    /// Name column at 48 px), the quick-preview magnifier at the row's end, for a short
-    /// and a long name alike.
+    /// BL4931: the hover checkbox is in a FIXED column at the left of the row, the same for every row, never floating mid-row.
     #[test]
-    fn bl4931_hover_affordances_are_in_fixed_columns_not_mid_row() {
-        for (name_end, label) in [(60, "short name"), (400, "long name")] {
-            let (cb, pv) = hover_affordances(0, 900, LIST_HEADER_H, LIST_ROW_H);
-            assert_eq!(cb.0, 12, "BL4931: the checkbox is in the fixed left column for {label}");
-            assert!(cb.0 + cb.2 <= 48, "BL4931: the checkbox clears the Name column for {label}");
-            assert!(pv.0 >= 900 - 34 - 2, "BL4931: the magnifier sits at the row's end for {label}");
-            // vertically centred in the row
-            assert_eq!(cb.1, LIST_HEADER_H + (LIST_ROW_H - 16) / 2, "BL4931: the checkbox is centred for {label}");
-            let _ = name_end;
-        }
-    }
-
-    /// BL4931: the geometry is pure row geometry — two rows with different name
-    /// widths (the row start and end the draw path passes are the same for every
-    /// row) get the same boxes.
-    #[test]
-    fn bl4931_affordances_are_pure_row_geometry() {
-        let a = hover_affordances(0, 900, 0, LIST_ROW_H);
-        let b = hover_affordances(0, 900, LIST_HEADER_H, LIST_ROW_H);
-        assert_eq!(a.0 .0, b.0 .0, "BL4931: the checkbox column x does not shift between rows");
-        assert_eq!(a.1 .0, b.1 .0, "BL4931: the magnifier x does not shift between rows");
-        assert_eq!(b.0 .1, LIST_HEADER_H + (LIST_ROW_H - 16) / 2, "BL4931: centred in its row");
+    fn bl4931_the_hover_checkbox_is_in_a_fixed_column_not_mid_row() {
+        let (a, b) = (hover_checkbox(0, 0, LIST_ROW_H), hover_checkbox(0, LIST_HEADER_H, LIST_ROW_H));
+        assert_eq!(a.0, 12, "BL4931: the fixed left column");
+        assert!(a.0 + a.2 <= 48, "BL4931: the checkbox clears the Name column");
+        assert_eq!(a.0, b.0, "BL4931: the column x does not shift between rows");
+        assert_eq!(b.1, LIST_HEADER_H + (LIST_ROW_H - 16) / 2, "BL4931: centred in its row");
     }
 }
 
@@ -8275,20 +8339,26 @@ mod bl5508_tests {
             "BL5508 VERIFY FAIL: 8 px gutter must show unmodified backdrop              ({:.1}% matched wallpaper, expected >90%)", ratio * 100.0);
     }
 
-    /// BL5290 loop #64 (supersedes the BL5315/BL9812 solid-body pin): the dark list
-    /// body is the translucent dark tint blended over the compositor's MATERIAL_CARD
-    /// frost — the shipped draw path blends card_tint_dark at
-    /// LIST_CARD_TINT_ALPHA_DARK onto the card rect, and the ink model
-    /// (glass_surface_over) returns the dark card reading surface the wallpaper is
-    /// read through (frosted, not a slab).
+    /// BL5290 loop #64 pinned the dark list body as a veil blended over the card
+    /// frost. BL5290 loop #92 made the window body ONE solid surface (the sidebar
+    /// the only frost) and loop #96 (review 2026-12-16-2145 item 9: "Inset
+    /// rectangular body ... fragment the enclosure") removed the veil from the list
+    /// painter — re-derived here: the painter no longer blends any veil onto the
+    /// body, and the ink model (glass_surface_over) still describes the dark
+    /// reading surface the sidebar's ink is tuned against.
     #[test]
     fn bl5508_tint_alpha_constants_match_card_glass_spec() {
         let src = include_str!("view.rs");
-        let cpos = src.find("BL5290 (loop #64, defect/10-files").expect("the loop #64 list-card comment must exist");
-        let start = src[cpos..].find("if theme.dark && view_frosted() {").map(|i| cpos + i).expect("the dark frosted list-card branch must exist");
-        let block = &src[start..start + 900];
-        assert!(block.contains("blend_rounded") && block.contains("list_card_tint_dark") && block.contains("LIST_CARD_TINT_ALPHA_DARK"),
-            "BL5290 loop #64: the dark list body must be the dark tint blended over the card frost");
+        // the list painter (draw_content) blends no veil over the body any more: the
+        // veil's only call site went through list_card_for_view, which the painter no
+        // longer calls.
+        // (the needles are assembled so this test's own source does not contain them)
+        let veil_call = format!("{} = {}", "let (cx, cy, cw, ch)", "list_card_for_view");
+        assert!(!src.contains(&veil_call),
+            "BL5290 loop #96: the list painter must not blend a glass veil over the solid window body");
+        let veil_blend = format!("blend_rounded(buf, {}", "cx, cy, cw as u32, ch as u32, 12, tint, a)");
+        assert!(!src.contains(&veil_blend),
+            "BL5290 loop #96: no veil blend remains in the list painter");
         // the calm-glass layer keeps the 0.58 dark tint alpha the ink system is tuned against
         assert!((super::LIST_CARD_TINT_ALPHA_DARK - 0.58).abs() < 1e-6, "LIST_CARD_TINT_ALPHA_DARK must stay 0.58");
         let dark = Theme::dark();

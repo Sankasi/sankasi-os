@@ -497,16 +497,7 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
             // luminous shape per card-glass.md §4.4, matching sidebar selection.
             sankasi_toolkit::controls::draw_sidebar_selected_capsule(buf, theme, x + PAD / 2, ry + 2, width - PAD, RECENT_ROW_H - 4);
         }
-        let icon = crate::view::icon_for_entry(e);
-        // BL5290: file icons use theme-aware hue for visibility on bright backgrounds
-        let icon_color = if e.is_dir {
-            theme.icon_hue("blue").map(|(top, _)| top).unwrap_or(fg)
-        } else {
-            fg
-        };
-        if let Some(bmp) = icons.get(&icon, 24, icon_color) {
-            blit_icon(buf, &bmp, x + PAD, ry + (RECENT_ROW_H - 24) / 2);
-        }
+        crate::icon::draw_view_icon(buf, theme, icons, e, x + PAD, ry + (RECENT_ROW_H - 24) / 2, 24, fg);
         // BL5290 loop #23: list filename is 13px/20px/w500, metadata is 11px/17px/w400 per files-browser-ux.txt
         let mut fname_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 500);
         let mut meta_font = sankasi_toolkit::text::FontCache::new(11.0);

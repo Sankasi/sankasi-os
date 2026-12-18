@@ -1,71 +1,31 @@
-//! BL2221: the lock screen's Switch User control (docs/design/lock-switch-user.md, the design team's spec). A ghost button on the glass card:
-//! 160 x 36 px, radius md (8 px), a two-figure-and-chevron vector icon and the label "Switch User" in `text_link_on_glass`. It is
-//! shown whenever more than one user can log in, and for a single user only after 20 failed attempts (the emergency escape). It is the
-//! card's last focusable element (Tab from the password field; Shift+Tab, Escape return), Enter and click activate it, Space on
-//! release. Activating it clears the typed password, keeps the failed-attempt count and sends the session back to the greeter
-//! (`loginctl deactivate-self`, the same action as Switch User in the session menus): the session stays locked and signed in.
+//! The lock screen's layout and its bottom row (BL10025): Sleep, Restart, Shut Down and Switch User. Every place comes from the layout shared with
+//! the login window (`sankasi_toolkit::login_mac`), for the painter and for the pointer alike.
+//!
+//! BL2221: Switch User (docs/design/lock-switch-user.md) is reached with Tab from the password field (Shift+Tab and Escape return), Enter and click
+//! activate it, Space on release. Activating it clears the typed password, keeps the failed-attempt count and opens the user picker, from which the
+//! session goes back to the greeter (`loginctl deactivate-self`): it stays locked and signed in.
 use crate::state::CompositorState;
+use sankasi_toolkit::login_mac::{self, BottomAction};
 
-pub const W: f32 = 160.0;
-pub const H: f32 = 36.0;
-pub const RADIUS: f32 = 8.0;
-/// Space between the card's last control (Unlock, or the error line when it shows) and the button.
-/// BL5307 (loop #12): reduced from 24 to 16 px so the Switch User button sits closer to the
-/// authentication controls, eliminating the excess vertical space the review flagged.
-pub const GAP_ABOVE: f32 = 16.0;
-/// Space between the button and the card's bottom edge.
-pub const BOTTOM_MARGIN: f32 = 32.0;
 /// A single user sees the button only after this many failed attempts.
 pub const MIN_FAILS_SINGLE_USER: u32 = 20;
 
-// Positions below are in the card's own frame: logical px from the top of the card content (the frame's `card_top`).
-/// The bottom of the Unlock button.
-/// BL5142 (slack/login-premium): the lock screen's avatar is 120 px (was 96) for a premium look;
-/// everything below it is this much lower than the original 96 px baseline.
-// BL9046: 28 (the avatar is 104 px like the greeter's, was 120): everything under it moves up 16 px
-pub const AVATAR_EXTRA: f32 = 28.0;
-/// BL5142: UNLOCK_BOTTOM derived from FIELD_TOP + FIELD_H + FIELD_GAP + UNLOCK_H to satisfy the layout assertion.
-/// With the larger avatar and increased field offset, the unlock button sits lower on the card.
-// BL9046: 238, not 276: the capsule ends at FIELD_TOP + FIELD_H = 204 and the status line under it is 16 + 18 px, so the old 56 px band left a dead gap
-// (loop 66: footer squeezed at the bottom); the error line takes the same band, so Switch User no longer jumps when one shows.
-pub const UNLOCK_BOTTOM: f32 = 238.0;
-/// The bottom of the error line (it starts at 240, 18 px line box).
-pub const ERROR_BOTTOM: f32 = UNLOCK_BOTTOM;
-/// BL9272: the password capsule's bottom (relative to the card top): Switch User stands GAP_ABOVE under it when no status line shows.
+// Positions below are in the group's own frame: logical px from `card_top` = the centre line `cy` of [`geometry`] less 40.
+pub const PREMIUM_AVATAR_DIAMETER: f32 = login_mac::AVATAR;
+/// The avatar's centre.
+pub const AVATAR_MID: f32 = 60.0;
+pub const FIELD_W: f32 = login_mac::FIELD_W;
+pub const FIELD_H: f32 = login_mac::FIELD_H;
+pub const FIELD_TOP: f32 = AVATAR_MID + login_mac::AVATAR / 2.0 + login_mac::NAME_GAP + login_mac::NAME_LINE + login_mac::FIELD_GAP;
 pub const CAPSULE_BOTTOM: f32 = FIELD_TOP + FIELD_H;
-/// BL9272: the one gap between the action capsules (Switch User, Log Out) in the auth column.
-pub const ACTION_GAP: f32 = 16.0;
-/// The card's bottom without the button, and the glass card's top is this far above `card_top`.
-// BL5307: reduced from 302 to 260 to eliminate excessive empty vertical space
-// in the lock card. The previous value left ~40 px of unused space below the
-// error/fingerprint line before the card bottom.
-// BL5307 (loop #10): reduced from 260+44=304 to 230+44=274 so the card no longer
-// has excessive empty vertical space between the password capsule and Switch User.
-pub const CARD_BOTTOM: f32 = 230.0 + AVATAR_EXTRA;
-// BL5307 (loop #10): reduced from 22 to 16 px top inset for tighter card padding.
-pub const CARD_TOP_INSET: f32 = 16.0;
-/// The glass card's height without the button: the card's bottom and its top inset.
-pub const CARD_H: f32 = CARD_BOTTOM + CARD_TOP_INSET;
+/// The bottom of the line under the field (an error, the fingerprint's state, Caps Lock).
+pub const ERROR_BOTTOM: f32 = CAPSULE_BOTTOM + login_mac::STATUS_GAP + login_mac::STATUS_LINE;
 
-/// BL4387 (docs/design/desktop-review-4dec.md, 34-lock-switch-user): the authentication card is 360 px wide at 100 %, its controls 32 px in
-/// from its sides; the password field is 48 px high, the Unlock button 44 px, 12 px apart (so the button's bottom stays at `UNLOCK_BOTTOM`).
+/// The width of the user picker, which takes the group's place.
 pub const LOCK_CARD_W: f32 = 360.0;
-pub const CARD_PAD: f32 = 32.0;
-pub const FIELD_W: f32 = LOCK_CARD_W - 2.0 * CARD_PAD;
-pub const FIELD_H: f32 = 48.0;
-/// The field's top in the card's own frame (from `card_top`).
-/// BL5142: increased from 116 to 128 to fix the overlap between username text and password capsule top.
-pub const FIELD_TOP: f32 = 128.0 + AVATAR_EXTRA;
-pub const FIELD_GAP: f32 = 12.0;
-pub const UNLOCK_H: f32 = 22.0;
-const _: () = assert!(FIELD_TOP + FIELD_H + FIELD_GAP + UNLOCK_H == UNLOCK_BOTTOM);
-
-/// BL5142: the premium avatar diameter (120 px, up from 96 px).
-pub const PREMIUM_AVATAR_DIAMETER: f32 = 104.0;
-/// BL5142: the inline arrow button size inside the password capsule.
-pub const CAPSULE_ARROW_SIZE: f32 = 32.0;
-/// BL5142: the arrow button's right margin inside the capsule.
-pub const CAPSULE_ARROW_MARGIN: f32 = 8.0;
+/// The bounds of the group for the picker: from this far above the centre line, down to [`GROUP_BOTTOM`].
+pub const CARD_ABOVE: f32 = 62.0;
+pub const CARD_H: f32 = CARD_ABOVE + GROUP_BOTTOM;
 
 /// The lock card's left edge and width in frame px for a frame `w` px wide at scale `k` (centred).
 pub fn card_x(w: u32, k: f32) -> (f32, f32) {
@@ -102,77 +62,52 @@ pub fn visible(state: &CompositorState) -> bool {
     state.lock_prompt.user_count >= 1 || state.failed_auth_attempts >= MIN_FAILS_SINGLE_USER
 }
 
-/// Where the button and the card fall for a frame of `w` x `h` physical px at scale `k`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Layout {
-    /// x, y, width, height in frame px
-    pub button: (f32, f32, f32, f32),
-    /// the glass card's height with the button on it
-    pub card_h: f32,
-}
-
-/// BL9013: where the group sits relative to the centre line `cy` (logical px): the avatar's top is 32 above it, the note under Log Out ends 374 below
-/// it (card_top = cy - 40; Switch User ends at card_top + UNLOCK_BOTTOM + GAP_ABOVE + H; Log Out 16 + 36 under it; the note 8 + 18; 8 of margin).
-pub const GROUP_TOP: f32 = 32.0;
-pub const GROUP_BOTTOM: f32 = UNLOCK_BOTTOM + GAP_ABOVE + H - 40.0 + 16.0 + 36.0 + 8.0 + 18.0 + 8.0;
-/// BL9013: the gap between the clock block and the group (logical px).
-pub const CLOCK_GAP: f32 = 12.0;
-/// BL9013: the bottom of the clock block (digits and date) in a frame `h` px high: the shared painter's rows (login_glass::clock_block_rows).
-pub fn clock_block_bottom(h: u32) -> f32 {
-    sankasi_toolkit::login_glass::clock_block_rows((h as f32 * 16.0 / 9.0) as u32, h).1 as f32
-}
-
-/// BL3535: the lock card's bottom below the centre line with the Switch User button on it (UNLOCK_BOTTOM + gap + button + margin, less the 40 px the
-/// card's inner top is below the line). The error line is not counted: it is shown for a few seconds only, and the field must not jump when it comes.
-pub const BELOW_WORST: f32 = UNLOCK_BOTTOM + GAP_ABOVE + H + BOTTOM_MARGIN - 40.0;
-/// BL3535 (docs/design/lock-screen-small.md section 3): the bottom safe margin, and the side margin.
-pub const SCREEN_MARGIN: f32 = 24.0;
+/// Where the avatar's top and the status line's bottom are from the centre line `cy` (logical px, above and below it).
+pub const GROUP_TOP: f32 = 40.0 - AVATAR_MID + login_mac::AVATAR / 2.0;
+pub const GROUP_BOTTOM: f32 = ERROR_BOTTOM - 40.0;
+/// The least space between the clock and the avatar.
+pub const CLOCK_GAP: f32 = login_mac::CLEARANCE;
 pub const SIDE_MARGIN: f32 = 32.0;
-/// The top bar's height, and the clearance under it for the clock (28 + 20).
-pub const TOP_BAR: f32 = 28.0;
-pub const CLOCK_CLEARANCE: f32 = 48.0;
 
-/// BL3535 (docs/design/lock-screen-small.md section 2, priority 3): the scale and the centre line the lock screen is laid out with in a frame `h` px
-/// high drawn at scale `k`. The lock card, the field and the button keep their size and are never clipped: where the card with its Switch User
-/// button would end under the bottom margin (960 x 540 logical: the test machine at 1920 x 1080, scale 2), the whole group, clock and date included, moves up
-/// until it does not.
-/// BL9013: the group is fitted between the clock block (the shared painter's: digits at 8.5 % of the height, the date under them) and the bottom
-/// margin, INCLUDING Log Out and its note, which the old BELOW_WORST did not count: at scale 2 on 1080 (the test machine) Log Out ran off the bottom of the screen and
-/// the name sat under the clock. When the group does not fit at the scale asked for, the scale comes down (to 1.84 on 1080 at 2) rather than the group
-/// being clipped; when it fits it is centred in the free space and the scale is returned unchanged.
+/// The lock screen's layout in a frame of `w` x `h` physical px at scale `k`.
+pub fn mac(w: u32, h: u32, k: f32) -> login_mac::Geometry {
+    login_mac::geometry(w as f32, h as f32, k, 1.0, BottomAction::ALL.len())
+}
+
+/// The bottom of the clock block (date and time) in a frame `h` px high at scale `k`.
+pub fn clock_block_bottom(h: u32, k: f32) -> f32 {
+    login_mac::clock(h as f32, k).bottom
+}
+
+/// BL3535: the scale and the centre line the group is laid out with in a frame `h` px high at scale `k`: the one asked for, less only where the clock,
+/// the group and the bottom row would not all fit.
 pub fn geometry(h: u32, k: f32) -> (f32, f32) {
-    let hf = h as f32;
-    let clock_bottom = clock_block_bottom(h);
-    let group = GROUP_TOP + GROUP_BOTTOM; // logical px, from the avatar's top to the note's bottom and its margin
-    let fit = ((hf - clock_bottom) / (group + SCREEN_MARGIN + CLOCK_GAP)).max(0.35);
-    let k = k.min(fit);
-    let free = (hf - SCREEN_MARGIN * k - clock_bottom - CLOCK_GAP * k - group * k).max(0.0);
-    let top = clock_bottom + CLOCK_GAP * k + free / 2.0;
-    (k, top + GROUP_TOP * k)
+    let g = login_mac::geometry(f32::from(u16::MAX), h as f32, k, 1.0, BottomAction::ALL.len());
+    (g.k, g.avatar.1 + (login_mac::AVATAR / 2.0 + 40.0 - AVATAR_MID) * g.k)
 }
 
-/// BL3535 (priority 3), re-derived by BL9023: the clock keeps its clearance under the top bar. Since BL9013 the clock is fixed by the shared painter at
-/// 8.5 % of the screen's height (not 120 px above the group's centre line), and the group is fitted under it, so the clearance is that the digits'
-/// top is below the bar at the scale the frame is laid out with. (The brand mark of BL3535's priority 4 went with BL5141: there is no OS logo
-/// above the clock any more.)
-pub fn clock_clearance_met(h: u32, k: f32) -> bool {
-    let (k, _) = geometry(h, k);
-    h as f32 * 0.085 >= TOP_BAR * k
+/// BL1216: the smart-card states need up to 160 px where the 28 px field stands: how far the avatar, the name and they move up to stay clear of the
+/// bottom row (frame px).
+pub fn smart_card_shift(h: u32, k: f32) -> f32 {
+    let g = login_mac::geometry(f32::from(u16::MAX), h as f32, k, 1.0, BottomAction::ALL.len());
+    (g.field.1 + (160.0 + login_mac::CLEARANCE) * g.k - g.actions[0].1).max(0.0)
 }
 
-pub fn layout(_w: u32, h: u32, k: f32, has_error: bool) -> Layout {
-    let (k, cy) = geometry(h, k);
-    let card_top = cy - 40.0 * k;
-    // BL9272 (loop 80: "scattered capsules"): the status line's band is reserved only while a status line shows. Kept empty it left Switch
-    // User 50 px under the capsule while Log Out stood 16 px under Switch User; now the column keeps one 16 px rhythm.
-    let last = if has_error { ERROR_BOTTOM } else { CAPSULE_BOTTOM };
-    let top = (last + GAP_ABOVE) * k;
-    let bottom = top + H * k;
-    let card_bottom = (CARD_BOTTOM * k).max(bottom + BOTTOM_MARGIN * k);
-    Layout {
-        button: (_w as f32 / 2.0 - W * k / 2.0, card_top + top, W * k, H * k),
-        card_h: card_bottom + CARD_TOP_INSET * k,
+/// The bottom row's controls on the screen right now, each with its rectangle in frame px. They are gone while the user picker is open.
+pub fn actions(state: &CompositorState, k: f32) -> Vec<(BottomAction, (f32, f32, f32, f32))> {
+    if state.lock_prompt.picker.is_open() {
+        return Vec::new();
     }
+    let (w, h) = state.output.render_size();
+    let g = mac(w, h, k);
+    BottomAction::ALL.into_iter().zip(g.actions).filter(|(a, _)| *a != BottomAction::SwitchUser || visible(state)).collect()
+}
+
+/// The control of the bottom row at the logical point (x, y).
+pub fn action_at(state: &CompositorState, x: f64, y: f64) -> Option<BottomAction> {
+    let k = scale(state);
+    let (px, py) = (x as f32 * k, y as f32 * k);
+    actions(state, k).into_iter().find(|(_, r)| px >= r.0 && px < r.0 + r.2 && py >= r.1 && py < r.1 + r.3).map(|(a, _)| a)
 }
 
 /// The button's rectangle in frame px for the state's output, when it is shown.
@@ -181,7 +116,7 @@ pub fn rect(state: &CompositorState, k: f32) -> Option<(f32, f32, f32, f32)> {
         return None;
     }
     let (w, h) = state.output.render_size();
-    Some(layout(w, h, k, status_line(state)).button)
+    Some(mac(w, h, k).actions[3])
 }
 
 /// The output scale the lock frame is drawn at.
@@ -189,13 +124,9 @@ pub fn scale(state: &CompositorState) -> f32 {
     state.output.buffer_scale() as f32
 }
 
-/// Whether the pointer (logical px) is over the button.
+/// Whether the pointer (logical px) is over Switch User.
 pub fn hit(state: &CompositorState, x: f64, y: f64) -> bool {
-    let k = scale(state);
-    rect(state, k).is_some_and(|(bx, by, bw, bh)| {
-        let (px, py) = (x as f32 * k, y as f32 * k);
-        px >= bx && px < bx + bw && py >= by && py < by + bh
-    })
+    action_at(state, x, y) == Some(BottomAction::SwitchUser)
 }
 
 /// `#RRGGBB` or `rgba(r,g,b,a)` from a token: (rgb, alpha).
@@ -214,100 +145,19 @@ pub fn token(name: &str) -> ([u8; 3], f32) {
     colour(sankasi_ui::theme::tokens()["text_roles"]["dark"][name].as_str().unwrap_or("#FFFFFF"))
 }
 
-/// What the button looks like right now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Look {
-    pub hover: bool,
-    pub pressed: bool,
-    /// the keyboard ring (not while the pointer is on it)
-    pub focused: bool,
-}
-
-pub fn look(state: &CompositorState) -> Look {
+/// What a control of the bottom row looks like right now.
+pub fn look(state: &CompositorState, what: BottomAction) -> login_mac::ActionLook {
     let p = &state.lock_prompt;
-    Look { hover: p.switch_hover, pressed: p.switch_down && (p.switch_hover || p.switch_focus), focused: p.switch_focus && !p.switch_hover }
-}
-
-/// Fraction of the 4 x 4 sub-samples of the pixel at (x, y) for which `inside` holds.
-fn cover(x: u32, y: u32, inside: &dyn Fn(f32, f32) -> bool) -> f32 {
-    let mut n = 0;
-    for sy in 0..4 {
-        for sx in 0..4 {
-            if inside(x as f32 + (sx as f32 + 0.5) / 4.0, y as f32 + (sy as f32 + 0.5) / 4.0) {
-                n += 1;
-            }
-        }
-    }
-    n as f32 / 16.0
-}
-
-fn quad(p0: (f32, f32), c: (f32, f32), p1: (f32, f32), n: usize) -> Vec<(f32, f32)> {
-    (1..=n)
-        .map(|i| {
-            let t = i as f32 / n as f32;
-            let u = 1.0 - t;
-            (u * u * p0.0 + 2.0 * u * t * c.0 + t * t * p1.0, u * u * p0.1 + 2.0 * u * t * c.1 + t * t * p1.1)
-        })
-        .collect()
-}
-
-fn in_poly(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-fn seg_dist(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-    ((x - a.0 - t * dx).powi(2) + (y - a.1 - t * dy).powi(2)).sqrt()
-}
-
-/// The spec's glyph (viewBox 0 0 18 16): two person silhouettes, the second at 0.6 opacity, and a right-pointing chevron stroked at
-/// 1.5, drawn into a 16 x 16 box whose top-left is (ox, oy) in frame px at scale `k`; `c` is the one colour (`currentColor`).
-pub fn draw_icon(px: &mut [u8], w: u32, h: u32, ox: f32, oy: f32, k: f32, c: [u8; 3], alpha: f32) {
-    let s = 16.0 / 18.0 * k;
-    let (ix, iy) = (ox, oy + (16.0 - 16.0 * 16.0 / 18.0) / 2.0 * k);
-    let torso = |dx: f32| -> Vec<(f32, f32)> {
-        let mut p = vec![(2.0 + dx, 9.0)];
-        p.extend(quad((2.0 + dx, 9.0), (5.0 + dx, 7.0), (8.0 + dx, 9.0), 8));
-        p.push((8.0 + dx, 13.0));
-        p.extend(quad((8.0 + dx, 13.0), (5.0 + dx, 14.0), (2.0 + dx, 13.0), 8));
-        p
+    let (hover, down, focus) = match what {
+        BottomAction::SwitchUser => (p.switch_hover, p.switch_down, p.switch_focus),
+        _ => (p.power_hover == Some(what), p.power_down == Some(what), p.power_focus == Some(what)),
     };
-    let chevron = [(13.0f32, 6.0f32), (15.5, 8.0), (13.0, 10.0)];
-    let (x0, y0) = (ix.floor().max(0.0) as u32, iy.floor().max(0.0) as u32);
-    let (x1, y1) = (((ix + 18.0 * s).ceil() as u32 + 1).min(w), ((iy + 16.0 * s).ceil() as u32 + 1).min(h));
-    for y in y0..y1 {
-        for x in x0..x1 {
-            // back to icon units
-            let to = |fx: f32, fy: f32| ((fx - ix) / s, (fy - iy) / s);
-            let fig = |dx: f32| {
-                let t = torso(dx);
-                cover(x, y, &|fx, fy| {
-                    let (u, v) = to(fx, fy);
-                    (u - (5.0 + dx)).powi(2) + (v - 4.0).powi(2) <= 2.5 * 2.5 || in_poly(&t, u, v)
-                })
-            };
-            let left = fig(0.0);
-            let right = fig(5.0) * 0.6;
-            let arrow = cover(x, y, &|fx, fy| {
-                let (u, v) = to(fx, fy);
-                seg_dist(u, v, chevron[0], chevron[1]).min(seg_dist(u, v, chevron[1], chevron[2])) <= 0.75
-            });
-            let a = (left + right * (1.0 - left)).max(arrow).min(1.0) * alpha;
-            if a > 0.003 {
-                crate::shell::blend_px(px, ((y * w + x) * 4) as usize, c, a);
-            }
-        }
-    }
+    let style = style(state);
+    login_mac::ActionLook { style, hover, pressed: down && (hover || focus), focused: focus && !hover }
+}
+
+pub fn style(state: &CompositorState) -> login_mac::Style {
+    if state.display_modes.reduced_transparency { login_mac::Style::Opaque } else { login_mac::Style::Clear }
 }
 
 /// The text's advance in px at `size` and `weight`.
@@ -415,6 +265,16 @@ pub fn validate_greeter_cmd(cmd: &str) -> bool {
 #[cfg(test)]
 mod bl3334_tests {
     use super::*;
+
+    #[test]
+    fn bl5307_lock_actions_are_below_auth_group_and_switch_is_last() {
+        let g = sankasi_toolkit::login_mac::geometry(1920.0, 1080.0, 1.0, 1.0, BottomAction::ALL.len());
+        let avatar_bottom = g.avatar.1 + g.avatar.3;
+        assert!(g.field.1 >= avatar_bottom, "password field overlaps avatar");
+        assert!(g.actions.iter().all(|r| r.1 >= g.field.1 + g.field.3), "action row overlaps auth field");
+        assert_eq!(g.actions.len(), 4);
+        assert!(g.actions[3].0 > g.actions[2].0, "Switch User must follow Shut Down");
+    }
 
     // -- Constants --------------------------------------------------------
 
@@ -609,32 +469,15 @@ mod bl3334_tests {
     }
 }
 
-/// Paint the button into the lock frame.
-pub fn draw(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState, l: &Layout) {
-    let (bx, by, bw, bh) = l.button;
-    let look = look(state);
-    let rect = (bx, by, bw, bh);
-    // BL5600: a small frosted capsule (shared Liquid Glass painter), washed on hover, dimmed on press
-    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rect, 0.9);
-    if look.pressed {
-        sankasi_toolkit::login_glass::press_dim(px, w, h, rect, 0.22);
-    } else if look.hover {
-        sankasi_toolkit::login_glass::wash(px, w, h, rect, 0.16);
-    }
-    let (fg, fa) = ([255u8, 255, 255], 1.0f32);
-    // the icon (16 px) + 8 px gap + label, centred as one group
-    let label = "Switch User";
-    let tw = text_width(label, 13.0 * k, 500.0);
-    let group = 16.0 * k + 8.0 * k + tw;
-    let gx = bx + (bw - group) / 2.0;
-    draw_icon(px, w, h, gx, by + (bh - 16.0 * k) / 2.0, k, fg, fa);
-    crate::shell::ssd_paint::draw_line(px, w, h, label, 13.0 * k, 500.0, gx + 24.0 * k, tw.ceil() + 2.0, by + (bh - 18.0 * k) / 2.0, 18.0 * k, fg);
-    // the keyboard ring: 1 px outer flush to the boundary, 1 px inner inside it (radius - 1)
-    if look.focused {
-        let opaque = state.display_modes.reduced_transparency;
-        let (outer, _) = token(if opaque { "focus_ring_opaque_outer" } else { "focus_ring_outer" });
-        let (inner, _) = token(if opaque { "focus_ring_opaque_inner" } else { "focus_ring_inner" });
-        crate::shell::osd::stroke_rr(px, w, h, rect, RADIUS * k, k, outer, 1.0);
-        crate::shell::osd::stroke_rr(px, w, h, (bx + k, by + k, bw - 2.0 * k, bh - 2.0 * k), (RADIUS - 1.0) * k, k, inner, 1.0);
+/// The bottom row: Sleep, Restart, Shut Down and Switch User.
+pub fn draw(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
+    let g = mac(w, h, k);
+    for (what, r) in BottomAction::ALL.into_iter().zip(g.actions.iter()) {
+        if what == BottomAction::SwitchUser && !visible(state) {
+            continue;
+        }
+        // Restart and Shut Down ask before they act: the label turns into the question
+        let label = if state.lock_prompt.power_armed() == Some(what) { format!("{}?", what.label()) } else { what.label().to_string() };
+        login_mac::paint_action(px, w, h, &g, 1.0, *r, what, &label, &look(state, what));
     }
 }

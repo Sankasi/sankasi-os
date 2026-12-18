@@ -77,10 +77,14 @@ pub enum Id {
     GoOverview,
     GoRules,
     GoDuplicates,
+    /// BL10061: Rename N Items... (the batch rename sheet for the selection).
+    RenameItems,
+    /// BL10062: Put Back (the Trash's selection goes back where it came from).
+    PutBack,
 }
 
 impl Id {
-    pub const ALL: [Id; 57] = [
+    pub const ALL: [Id; 59] = [
         Id::Open, Id::OpenWith, Id::Copy, Id::Cut, Id::Paste, Id::Rename, Id::MoveToTrash, Id::DeletePermanently, Id::Properties, Id::Preferences,
         Id::NewFolder, Id::SelectAll, Id::Undo, Id::Compress, Id::Extract, Id::ToggleStar, Id::CopyPath, Id::OpenTerminal,
         Id::EmptyTrash, Id::RenameBookmark, Id::RemoveBookmark, Id::Compare, Id::MakeLink, Id::AdvancedInfo, Id::DiskUsage,
@@ -94,6 +98,8 @@ impl Id {
         Id::Upload,
         // BL9841: the Go group's navigation commands.
         Id::GoOverview, Id::GoRules, Id::GoDuplicates,
+        // BL10061, BL10062
+        Id::RenameItems, Id::PutBack,
     ];
 
     /// The stable id (the shortcut config file and assistive tech use it).
@@ -103,6 +109,8 @@ impl Id {
         }
         match self {
             Id::OpenWith => "open-with",
+            Id::RenameItems => "rename-items",
+            Id::PutBack => "put-back",
             Id::Compress => "compress",
             Id::ToggleStar => "toggle-star",
             Id::CopyPath => "copy-path",
@@ -197,6 +205,8 @@ impl Id {
             Id::Cut => "Cut",
             Id::Paste => "Paste",
             Id::Rename => "Rename",
+            Id::RenameItems => "Rename Items\u{2026}",
+            Id::PutBack => "Put Back",
             Id::MoveToTrash => "Move to Trash",
             Id::DeletePermanently => "Delete Permanently",
             Id::Properties => "Properties",
@@ -208,7 +218,7 @@ impl Id {
             Id::Extract => "Extract",
             Id::ToggleStar => "Add to Starred",
             Id::CopyPath => "Copy Path",
-            Id::OpenTerminal => "Open Terminal Here",
+            Id::OpenTerminal => "New Terminal at Folder",
             Id::EmptyTrash => "Empty Trash",
             Id::RenameBookmark => "Rename Bookmark",
             Id::RemoveBookmark => "Remove Bookmark",
@@ -265,6 +275,8 @@ impl Id {
         const ONE: &str = "Select exactly one item";
         let need = |ok: bool, why: &'static str| if ok { Ok(()) } else { Err(why) };
         match self {
+            Id::RenameItems => need(f.count >= 2, "Select two or more items to rename together"),
+            Id::PutBack => need(f.count >= 1, "Select the items in the Trash to put back"),
             Id::Open | Id::Rename | Id::AdvancedInfo => need(f.count == 1, if f.count == 0 { SELECT } else { ONE }),
             Id::OpenWith => need(f.count == 1 && f.dirs == 0, if f.count == 0 { SELECT } else { "Open With needs one file" }),
             Id::Copy | Id::Cut | Id::MoveToTrash | Id::DeletePermanently | Id::Properties | Id::Compress | Id::ToggleStar | Id::MakeLink | Id::MakeOffline | Id::FreeUpSpace | Id::ExtensionAction => need(f.count >= 1, SELECT),
@@ -318,6 +330,8 @@ pub fn for_context(a: ContextAction) -> Id {
         ContextAction::Open => Id::Open,
         ContextAction::OpenWith => Id::OpenWith,
         ContextAction::Rename => Id::Rename,
+        ContextAction::RenameItems => Id::RenameItems,
+        ContextAction::PutBack => Id::PutBack,
         ContextAction::Copy => Id::Copy,
         ContextAction::Cut => Id::Cut,
         ContextAction::MoveToTrash => Id::MoveToTrash,
@@ -354,6 +368,7 @@ pub fn for_context(a: ContextAction) -> Id {
         // Properties with the recursive size worker — same command as
         // Properties since the dispatch layer triggers the calculation.
         ContextAction::CalculateSize => Id::Properties,
+        ContextAction::QuickLook => Id::QuickPreview,
     }
 }
 

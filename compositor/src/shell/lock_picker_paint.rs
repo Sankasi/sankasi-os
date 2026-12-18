@@ -73,13 +73,12 @@ pub fn first_visible(n: usize, focus: usize) -> usize {
 /// Where the container and the tiles fall in a frame of `w` x `h` physical px at scale `k` (the container is where the lock card is).
 pub fn layout(state: &CompositorState, w: u32, h: u32, k: f32) -> Layout {
     let cx = w as f32 / 2.0;
-    let switch = crate::session::lock_switch::visible(state).then(|| crate::session::lock_switch::layout(w, h, k, crate::session::lock_switch::status_line(state)));
     let (k, cy) = crate::session::lock_switch::geometry(h, k);
-    let card_h = switch.map_or(crate::session::lock_switch::CARD_H * k, |l| l.card_h);
-    let card_mid = cy - 62.0 * k + card_h / 2.0;
+    let card_mid = cy + (crate::session::lock_switch::CARD_H / 2.0 - crate::session::lock_switch::CARD_ABOVE) * k;
     let n = state.lock_prompt.picker.users().len();
     let (cw, ch) = container_size(n);
-    let container = (cx - cw * k / 2.0, card_mid - ch * k / 2.0, cw * k, ch * k);
+    // on whole pixels: the discs and their rings stay sharp
+    let container = (cx - cw * k / 2.0, (card_mid - ch * k / 2.0).round(), cw * k, ch * k);
     let first = first_visible(n, state.lock_prompt.picker.selected());
     let shown = n.min(VISIBLE);
     let row_w = shown as f32 * TILE_W + shown.saturating_sub(1) as f32 * GAP;
@@ -219,9 +218,16 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
                         super::blit_face_disc(px, w, h, &pic, size, inner.0, inner.1);
                         sankasi_toolkit::login_glass::disc_edge(px, w, h, k, *av);
                     }
-                    // BL9017: the selected account is a solid white active disc with the initial in dark ink; the others stay coloured
-                    None if is_selected => sankasi_toolkit::login_glass::active_initial_disc(px, w, h, k, *av, &u.display, tint),
-                    None => sankasi_toolkit::login_glass::initial_glyph(px, w, h, *av, &u.display),
+                    // BL10045 (owner, 17 Dec): the monogram every other place shows, for every account (it replaces BL9017's white
+                    // disc and coloured initials); which one is chosen is the selection ring's to say
+                    None => {
+                        sankasi_toolkit::login_mac::paint_initials(px, w, h, inner, &u.display, crate::session::lock_switch::style(state));
+                        sankasi_toolkit::login_glass::disc_edge(px, w, h, k, *av);
+                    }
+                }
+                // the chosen account: the white focus ring a gap outside its disc, as the lock screen's own avatar
+                if is_selected {
+                    sankasi_toolkit::login_mac::paint_focus(px, w, h, k, *av, crate::session::lock_switch::style(state));
                 }
                 // BL5430: active-session indicator dot for signed-in users — a 6 px
                 // green disc at the avatar's bottom-right corner.
@@ -425,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn bl3076_the_frame_shows_names_signed_in_and_the_focus_ring_only_for_the_keyboard() {
+    fn bl3076_the_frame_shows_names_signed_in_and_the_chosen_account() {
         let mut s = state();
         open(&mut s, roster(3, true, false));
         let f = crate::shell::lock_frame(&s, W_PX, H_PX, 1);
@@ -441,16 +447,14 @@ mod tests {
         // Signed-in user has more text in chip than non-signed-in
         assert!(count(chip_row(a0), primary) > count(chip_row(a1), primary),
             "BL9364: signed-in chip has more text than non-signed-in chip");
-        // BL5308 loop #17: single accent ring at avatar edge only (no outer halo).
-        // Keyboard focus uses 0.6 alpha; mouse selection uses 0.9 alpha.
-        let accent = [99u8, 179, 237];
-        let on_ring = |f: &[u8], av: Rect| near(at(f, (av.0 + av.2 / 2.0) as u32, av.1 as u32), accent, 30);
-        assert!(!on_ring(&f, a0), "no ring without the keyboard");
+        // BL10045: the chosen account has the white ring a gap outside its disc, for the pointer and the keyboard alike
+        let chosen = |f: &[u8], av: Rect| at(f, (av.0 + av.2 / 2.0) as u32, (av.1 - 3.0) as u32).iter().all(|c| *c >= 225);
+        assert!(chosen(&f, a0) && !chosen(&f, a1), "the chosen account is ringed");
         s.lock_prompt.picker_key(crate::session::user_picker::PickerKey::Right);
         s.lock_prompt.picker_t0 = Some(crate::session::lock_extras::now() - Duration::from_millis(300));
         let g = crate::shell::lock_frame(&s, W_PX, H_PX, 1);
-        assert!(on_ring(&g, a1), "the keyboard focus has the ring on tile 1");
-        assert!(!on_ring(&g, a0));
+        assert!(chosen(&g, a1), "the ring moves to tile 1 with the keyboard");
+        assert!(!chosen(&g, a0));
         // BL5104: the guest tile is the darkened gradient (was slate 400→500, then 52→34,
         // now 38→24 to match user avatar tones in the loop 28 capture).
         let guest = l.tiles[3].1;
@@ -531,13 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn bl4387_the_lock_card_is_360_wide_with_a_48_field_and_the_back_row_closes_the_picker() {
+    fn bl4387_the_field_is_centred_and_the_back_row_closes_the_picker() {
         // the shipped card/field geometry the fingerprint glyph anchors to
-        use crate::session::lock_switch::{LOCK_CARD_W, CARD_PAD, FIELD_W, FIELD_H};
+        use crate::session::lock_switch::{FIELD_W, FIELD_H};
         let f = crate::shell::lock_fingerprint_paint::field_rect(W_PX, H_PX, 1.0);
-        assert_eq!(f.2, FIELD_W, "field width matches LOCK_CARD_W - 2*CARD_PAD");
-        assert_eq!(f.3, FIELD_H, "a 48 px password field");
-        assert!((f.0 - (W_PX as f32 / 2.0 - LOCK_CARD_W / 2.0 + CARD_PAD)).abs() < 0.5, "the 360 px card is centred");
+        assert_eq!(f.2, FIELD_W, "the field's width");
+        assert_eq!(f.3, FIELD_H, "the field's height");
+        assert!((f.0 - (W_PX as f32 / 2.0 - FIELD_W / 2.0)).abs() < 0.5, "the field is centred");
         // the shipped pointer path hit-tests the back row and closes the picker on it
         let src = include_str!("../input/mod.rs");
         assert!(src.contains("BL4387") && src.contains("close_picker"), "the shipped pointer path closes the picker from the back row");
@@ -733,7 +737,7 @@ mod tests {
     /// that the white disc is present at the selected tile's centre and absent
     /// at unselected tiles. Exercises the real paint() path with 48 px avatars.
     #[test]
-    fn bl5531_selected_account_is_a_white_active_disc_with_dark_initial_ink() {
+    fn bl5531_selected_account_is_the_ringed_monogram() {
         let mut s = state();
         open(&mut s, roster(2, false, false));
         // user0 is selected by default
@@ -741,53 +745,18 @@ mod tests {
         let mut px = vec![0u8; (W_PX * H_PX * 4) as usize];
         paint(&mut px, W_PX, H_PX, 1.0, &s);
 
-        // Selected tile (user0): centre pixel must be white (the active disc).
+        // BL10045: the selected tile is the monogram every other place shows, white initials on soft grey, ringed in white
         let sel_av = l.tiles[0].1;
-        let sel_cx = (sel_av.0 + sel_av.2 / 2.0) as u32;
-        let sel_cy = (sel_av.1 + sel_av.3 / 2.0) as u32;
-        let sel_px = at(&px, sel_cx, sel_cy);
-        let is_white = sel_px[0] >= 240 && sel_px[1] >= 240 && sel_px[2] >= 240;
-        // the disc: white just inside its rim, away from the initial
-        let rim = at(&px, (sel_av.0 + sel_av.2 * 0.5) as u32, (sel_av.1 + sel_av.3 * 0.12) as u32);
-        assert!(
-            rim[0] >= 245 && rim[1] >= 245 && rim[2] >= 245,
-            "BL9017: the selected tile must be a solid white active disc, got {:?}",
-            rim
-        );
-        let _ = (is_white, sel_px);
-        // the initial: dark ink at >= 4.5:1 on white somewhere in the middle of the disc, and no white-on-white
-        let lum = |c: [u8; 3]| {
-            let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
-            0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
-        };
-        let mut darkest = 1.0f32;
-        for dy in -12i32..=12 {
-            for dx in -12i32..=12 {
-                let p = at(&px, (sel_cx as i32 + dx) as u32, (sel_cy as i32 + dy) as u32);
-                darkest = darkest.min(lum(p));
-            }
-        }
-        let ratio = 1.05 / (darkest + 0.05);
-        assert!(ratio >= 4.5, "BL9017: the initial on the white disc must be >= 4.5:1, got {ratio:.2}");
-
-        // Unselected tile (user1): centre pixel must NOT be white.
+        let ring = at(&px, (sel_av.0 + sel_av.2 / 2.0) as u32, (sel_av.1 - 3.0) as u32);
+        assert!(ring.iter().all(|c| *c >= 240), "the selected tile is ringed: {ring:?}");
+        let grey = at(&px, (sel_av.0 + sel_av.2 * 0.5) as u32, (sel_av.1 + sel_av.3 * 0.12) as u32);
+        assert!((150..=170).contains(&grey[0]) && grey[2] > grey[0], "the soft grey of the monogram: {grey:?}");
+        let (sel_cx, sel_cy) = ((sel_av.0 + sel_av.2 / 2.0) as u32, (sel_av.1 + sel_av.3 / 2.0) as u32);
+        assert!((-12i32..=12).any(|d| at(&px, (sel_cx as i32 + d) as u32, sel_cy).iter().all(|c| *c >= 250)), "white initials");
         let unsel_av = l.tiles[1].1;
-        let unsel_cx = (unsel_av.0 + unsel_av.2 / 2.0) as u32;
-        let unsel_cy = (unsel_av.1 + unsel_av.3 / 2.0) as u32;
-        let unsel_px = at(&px, unsel_cx, unsel_cy);
-        let not_white = unsel_px[0] < 230 || unsel_px[1] < 230 || unsel_px[2] < 230;
-        assert!(
-            not_white,
-            "BL5531: unselected account centre must NOT be white, got {:?}",
-            unsel_px
-        );
-
-        // Verify 48 px avatar diameter per spec.
-        assert_eq!(
-            (sel_av.2, sel_av.3),
-            (48.0, 48.0),
-            "BL5531: avatar must be 48 px diameter glass circle"
-        );
+        let off = at(&px, (unsel_av.0 + unsel_av.2 / 2.0) as u32, (unsel_av.1 - 3.0) as u32);
+        assert!(!off.iter().all(|c| *c >= 240), "only the selected tile is ringed: {off:?}");
+        assert_eq!((sel_av.2, sel_av.3), (48.0, 48.0), "BL5531: avatar must be 48 px diameter");
     }
 
     /// BL5308 (defect/35-lock-user-picker): combined regression test verifying

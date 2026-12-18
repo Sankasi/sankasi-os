@@ -40,6 +40,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # BL318: per-app window rules from TOML config
 toml = "0.8"
 regex = "1"
+# BL5286: the idle desktop branding's wordmark (shell::idle_branding), the same text stack the bar uses
+cosmic-text = { version = "0.12", default-features = false, features = ["std", "swash"] }
 # MO6/MO28: dialog motion tokens (dialog.enter, dialog.exit) from the platform motion registry
 sankasi-motion = { path = "../crates/motion" }
 # Smithay compositor framework (MIT) — 0.4 bundles drm-extras internally
@@ -186,7 +188,7 @@ tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 wayland-client = "0.31"
 # BL664: a tiny X11 client for the XWayland window-manager tests (override-redirect windows, resize, state)
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["xinput"] }
 wayland-protocols = { version = "0.32", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }

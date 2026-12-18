@@ -6,19 +6,32 @@ destination — because the tour pressed "the SSD title bar, 28 px above the win
 row INSIDE its area (set_unified_titlebar), so that point was the wallpaper: no press reached a window, no drag
 began, and a drag that never begins has no preview and nothing to settle.
 
-The compositor's window registry ($XDG_RUNTIME_DIR/sankasi/windows.json, written by a11y_bridge) now names each
-window's title bar. This helper turns that into what the step needs:
+Loops #84 to #89 scored a BARE DESKTOP with the pointer at the left edge and a launcher in the settled frame:
+the step pressed Super+Down before dragging, and Super+Down on a window that is not maximised MINIMISES it
+(compositor/src/windows/mod.rs, RestoreAction::Minimise), so there was no window left to drag; the drag then
+pressed the wallpaper and the chord that followed had no focused window, which opens the launcher. The step now
+asks this helper whether there is a window at all, and whether it fills the work area (the only case where
+Super+Down restores instead of minimising), before it spends a capture on it.
 
-    tour-snap.py grab     [registry]   -> "x y"  the centre of the focused (else first) window's title bar
-    tour-snap.py preview  [registry]   -> exit 0 and "app ZONE" when a window's snap preview is up
-    tour-snap.py snapped  [registry] [x] -> exit 0 when a window sits at x <= the given px (default 2)
+The compositor's window registry ($XDG_RUNTIME_DIR/sankasi/windows.json, written by a11y_bridge) names each
+window's title bar and the snap zone a drag is lighting. This helper turns that into what the step needs:
 
-Exit 3: the registry cannot be read (no file, no window) — the caller keeps its previous behaviour.
-Exit 1: read, but not yet (no preview, not snapped) — the caller waits and asks again.
+    tour-snap.py grab     [registry]      -> "x y"  the centre of the focused (else first) window's title bar
+    tour-snap.py present  [registry]      -> exit 0 when a window is listed (there is something to drag)
+    tour-snap.py fills    [registry] [w]  -> exit 0 when that window is as wide as the output (maximised)
+    tour-snap.py preview  [registry]      -> exit 0 and "app ZONE" when a window's snap preview is up
+    tour-snap.py snapped  [registry] [x]  -> exit 0 when a window sits at x <= the given px (default 2)
+    tour-snap.py state    [registry]      -> one line of evidence for the run log: app, geometry, bar, zone
+
+Exit 3: the registry cannot be read (no file, no window) — there is no window to act on.
+Exit 1: read, but not yet (no preview, not snapped, not maximised) — the caller waits and asks again.
 """
 import json
 import os
 import sys
+
+#: the strip inside a window's top edge that carries its title row, logical px (ssd::TITLEBAR_HEIGHT is 28)
+TITLE_ROW = 28
 
 
 def registry_path():
@@ -48,15 +61,28 @@ def target(windows):
 
 
 def grab(windows):
-    """The point to press: the centre of the window's registered title bar, else the old guess (14 px above
-    the window's top, right for a decorated window and the wallpaper for one that draws its own row)."""
+    """The point to press: the centre of the window's registered title bar.
+
+    A registry without one (written before BL5321) falls back to the centre of the window's OWN top strip,
+    never to a point above it: for a window that draws its row inside its geometry the strip above is the
+    wallpaper, which is the press every loop up to #51 spent its capture on."""
     w = target(windows)
     if w is None:
         return None
     tb = w.get("titlebar") or {}
     if tb.get("w") and tb.get("h"):
         return (tb["x"] + tb["w"] // 2, tb["y"] + tb["h"] // 2)
-    return (w["x"] + w["w"] // 2, max(0, w["y"] - 14))
+    row = min(TITLE_ROW, int(w.get("h") or 0)) or TITLE_ROW
+    return (w["x"] + w["w"] // 2, w["y"] + row // 2)
+
+
+def zone(w):
+    return w.get("snap_preview") or w.get("snapPreview")
+
+
+def fills(w, out_w):
+    """Whether the window is as wide as the output (within 4 px): maximised, so Super+Down restores it."""
+    return int(w.get("w") or 0) >= out_w - 4
 
 
 def main(argv):
@@ -77,10 +103,21 @@ def main(argv):
         print(x, y)
         return 0
 
+    if cmd == "present":
+        print(f"{w.get('app_id', '')} {w.get('title', '')} at {w['x']},{w['y']} {w['w']}x{w['h']}")
+        return 0
+
+    if cmd == "fills":
+        out_w = int(args[1]) if len(args) > 1 else 1920
+        if fills(w, out_w):
+            print(f"{w.get('app_id', '')} fills the work area ({w['w']} of {out_w})")
+            return 0
+        return 1
+
     if cmd == "preview":
-        zone = w.get("snap_preview") or w.get("snapPreview")
-        if zone:
-            print(f"{w.get('app_id', '')} {zone}")
+        z = zone(w)
+        if z:
+            print(f"{w.get('app_id', '')} {z}")
             return 0
         return 1
 
@@ -90,6 +127,15 @@ def main(argv):
             print(f"{w.get('app_id', '')} x={w['x']}")
             return 0
         return 1
+
+    if cmd == "state":
+        tb = w.get("titlebar") or {}
+        bar = f"{tb['x']},{tb['y']} {tb['w']}x{tb['h']}" + (" unified" if tb.get("unified") else "") if tb else "unreported"
+        print(
+            f"app={w.get('app_id', '')} title={w.get('title', '')} geom={w['x']},{w['y']} {w['w']}x{w['h']} "
+            f"bar={bar} zone={zone(w) or '-'}"
+        )
+        return 0
 
     print(f"tour-snap: unknown command '{cmd}'", file=sys.stderr)
     return 2

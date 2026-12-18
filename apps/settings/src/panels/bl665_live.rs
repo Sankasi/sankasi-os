@@ -249,18 +249,9 @@ fn bl665_live_heads_override_stale_published_geometry_and_feed_display_controls(
                     hit.y
                 };
                 let mut expected = Renderer::new_scaled_f(800, 1100, scale);
-                expected.clear(theme.bg);
-                crate::panels::dd28(
-                    &mut expected,
-                    &theme,
-                    &mut font,
-                    hit.x,
-                    top,
-                    hit.w as i32,
-                    value,
-                    false,
-                    false,
-                );
+                expected.clear(crate::panels::display_card_fill(&theme));
+                // BL9994: the row's control is the value plus the shared vector chevron, the helper the pane calls
+                crate::panels::refresh_rate_control(&mut expected, &theme, &mut font, hit.x, top, hit.w as i32, crate::panels::DISPLAY_ROW_H, value);
                 let stride = frame.size_px().0;
                 for py in frame.px(top + 6)..frame.px(top + crate::panels::DISPLAY_ROW_H - 6) {
                     for px in frame.px(hit.x + 6)..frame.px(hit.x + hit.w as i32 - 6) {
@@ -516,18 +507,9 @@ fn bl665_idle_display_refreshes_live_wire_values_without_input() {
         let hit = hits::all().into_iter().find(|h| h.act == act).unwrap();
         let mut expected = Renderer::new(800, 1100);
         let theme = Theme::dark();
-        expected.clear(theme.bg);
-        crate::panels::dd28(
-            &mut expected,
-            &theme,
-            &mut FontCache::new(13.0),
-            hit.x,
-            hit.y + offset,
-            hit.w as i32,
-            value,
-            false,
-            false,
-        );
+        expected.clear(crate::panels::display_card_fill(&theme));
+        // BL9994: the row's control is the value plus the shared vector chevron, the helper the pane calls
+        crate::panels::refresh_rate_control(&mut expected, &theme, &mut FontCache::new(13.0), hit.x, hit.y + offset, hit.w as i32, crate::panels::DISPLAY_ROW_H, value);
         for y in hit.y + offset + 6..hit.y + offset + crate::panels::DISPLAY_ROW_H - 6 {
             for x in hit.x + 6..hit.x + hit.w as i32 - 6 {
                 let i = (y * 800 + x) as usize;

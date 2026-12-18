@@ -219,8 +219,29 @@ pub fn motion_json_for(state: &CompositorState, id: WindowId) -> serde_json::Val
             "event": m.plan.event,
         })
     });
+    // BL5315 (reviews 2026-12-17-1859/-2046/-2139, screen 40: the "open" capture was byte-identical to the settled one in
+    // every review, "Opening timing, easing and intermediate rendering cannot be judged"): what the window is playing NOW -
+    // the pose a frame taken now shows. The trace alone speaks only of frames already drawn, and a capture tool cannot
+    // line a frame up with them; this is the pose at the instant the report is read. `now` is the frame clock the trace
+    // uses (predicted presentation time), so a reader compares it with the trace's own clock, not with a grab's.
+    let now = now();
+    let opening = state.motion.active.get(&id).filter(|m| m.kind == Kind::Open).map(|m| {
+        let frame = frame_of(&state.windows[&id]);
+        let v = sample(m, now, frame, dock_target(state));
+        let elapsed_ms = now.saturating_duration_since(m.start).as_secs_f64() * 1000.0;
+        serde_json::json!({
+            "started_at_ms": m.start_ms(),
+            "elapsed_ms": elapsed_ms.round(),
+            "progress": (elapsed_ms / m.plan.duration_ms.max(1.0)).clamp(0.0, 1.0),
+            "opacity": v.opacity,
+            "scale": if frame.width > 0 { v.outline.w / frame.width as f64 } else { 1.0 },
+            "done": v.done,
+        })
+    });
     serde_json::json!({
         "playing": playing,
+        "opening": opening,
+        "now_ms": now_ms(),
         "open_plan": plan_json(&open),
         "close_plan": plan_json(&close),
     })
@@ -1441,6 +1462,19 @@ pub fn now() -> Instant {
         return t;
     }
     Instant::now()
+}
+
+impl Motion {
+    /// BL5315: when the motion started, on the trace's CLOCK_MONOTONIC clock (milliseconds).
+    pub fn start_ms(&self) -> u64 {
+        (now() - self.start).as_millis() as u64
+    }
+}
+
+/// BL5315: CLOCK_MONOTONIC in milliseconds - the clock the animation trace stamps its entries with (`timestamp_ms`), so a
+/// reader of the report compares the two on one clock.
+pub fn now_ms() -> u64 {
+    crate::backend::monotonic_now().as_millis() as u64
 }
 
 thread_local! {

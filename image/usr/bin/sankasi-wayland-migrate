@@ -1,0 +1,118 @@
+#!/bin/sh
+# BL10076 (design review 17 Dec 10:35 PM: "remove X11 support, we use Wayland right?" / "all apps should be using Wayland").
+#
+# A person who installed an app while the BL9648 Chrome-on-Wayland dmabuf crash was open has that workaround written
+# into their own files: --ozone-platform=x11 in a .desktop Exec, ELECTRON_OZONE_PLATFORM_HINT=x11 in an autostart entry
+# or in ~/bin/autostart-later (PC5's claude-desktop entry and that script, 17 Dec). BL9648 is fixed, so the workaround
+# now only keeps those apps on X11 through Xwayland. This rewrites it, once, with the original kept out of the way.
+#
+# What it does NOT do: remove Xwayland, or stop X11-only apps running. Xwayland stays available for legacy X11 clients
+# (games, Java, old tools); this only takes Chromium and Electron off it.
+#
+# Usage:
+#   sankasi-wayland-migrate [--home DIR] [--dry-run] [--quiet]
+#
+# It rewrites only files that carry one of the X11 tokens, keeps the original under
+# $HOME/.local/state/sankasi/wayland-migrate/ (mirroring the path below the home), is idempotent, and exits 0 when there
+# is nothing to do. The session runs it at login (image/start-session.sh); a package postinst may run it with --home.
+set -u
+
+HOME_DIR=${HOME:-/root}
+DRY=0
+QUIET=0
+
+say() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$@"; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --home) HOME_DIR=${2:?--home needs a directory}; shift 2 ;;
+        --dry-run) DRY=1; shift ;;
+        --quiet|-q) QUIET=1; shift ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        *) printf 'sankasi-wayland-migrate: unknown argument: %s\n' "$1" >&2; exit 2 ;;
+    esac
+done
+
+case "$HOME_DIR" in
+    /*) ;;
+    *) printf 'sankasi-wayland-migrate: the home directory must be an absolute path (got %s)\n' "$HOME_DIR" >&2; exit 2 ;;
+esac
+[ -d "$HOME_DIR" ] || { printf 'sankasi-wayland-migrate: no such home directory: %s\n' "$HOME_DIR" >&2; exit 2; }
+
+# The tokens an app was forced onto X11 with, and the Wayland default each becomes: <search>|<replace>, one per line.
+# Only the explicit X11 tokens are touched. "--ozone-platform-hint=auto" is left alone: a person who chose auto chose
+# it, and auto now resolves to Wayland because the session's default is Wayland.
+RULES='--ozone-platform=x11|--ozone-platform=wayland
+--ozone-platform-hint=x11|--ozone-platform-hint=wayland
+ELECTRON_OZONE_PLATFORM_HINT=x11|ELECTRON_OZONE_PLATFORM_HINT=wayland'
+
+# Does this file carry the workaround at all?
+has_x11_token() {
+    grep -q -e '--ozone-platform=x11' -e '--ozone-platform-hint=x11' -e 'ELECTRON_OZONE_PLATFORM_HINT=x11' "$1" 2>/dev/null
+}
+
+# The files a workaround lands in: the person's own launchers, autostart entries and environment overrides, plus the
+# login script in ~/bin. System-wide entries (/etc/xdg/autostart) belong to their own packages and are not rewritten.
+candidates() {
+    for d in "$HOME_DIR/.local/share/applications" "$HOME_DIR/.config/autostart" "$HOME_DIR/.config/environment.d"; do
+        [ -d "$d" ] || continue
+        find "$d" -maxdepth 1 -type f \( -name '*.desktop' -o -name '*.conf' \) 2>/dev/null
+    done
+    # ~/bin/autostart-later is the owner's own login script, not a directory of desktop entries.
+    [ -f "$HOME_DIR/bin/autostart-later" ] && printf '%s\n' "$HOME_DIR/bin/autostart-later"
+    return 0
+}
+
+backup_dir="$HOME_DIR/.local/state/sankasi/wayland-migrate"
+changed=0
+
+candidates | while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    # A symlink is another file's business: never write through one.
+    [ -L "$f" ] && continue
+    has_x11_token "$f" || continue
+
+    rel=${f#"$HOME_DIR"/}
+    saved="$backup_dir/$rel.orig"
+    if [ "$DRY" -eq 0 ] && [ ! -e "$saved" ]; then
+        # The original is kept where nothing reads it as a launcher: a copy sitting beside a .desktop would be a second
+        # entry the person never asked for.
+        mkdir -p "$(dirname "$saved")" 2>/dev/null || { say "sankasi-wayland-migrate: cannot write $saved; leaving $f alone"; continue; }
+        cp -p "$f" "$saved" 2>/dev/null || { say "sankasi-wayland-migrate: could not back up $f; leaving it alone"; continue; }
+    fi
+
+    tmp="$f.sankasi-wayland.$$"
+    cp -p "$f" "$tmp" 2>/dev/null || { say "sankasi-wayland-migrate: cannot copy $f; leaving it alone"; continue; }
+    printf '%s\n' "$RULES" | while IFS='|' read -r from to; do
+        [ -n "$from" ] || continue
+        sed "s|$from|$to|g" "$tmp" > "$tmp.next" && mv -f "$tmp.next" "$tmp"
+    done
+    if cmp -s "$f" "$tmp"; then
+        rm -f "$tmp"
+        continue
+    fi
+    if [ "$DRY" -eq 1 ]; then
+        say "would rewrite $f"
+        rm -f "$tmp"
+        continue
+    fi
+    chmod --reference="$f" "$tmp" 2>/dev/null || chmod 644 "$tmp"
+    # Replace, do not edit in place: an app reading a half-written .desktop is a crash waiting to be reported.
+    mv -f "$tmp" "$f"
+    say "rewrote $f (the X11 workaround is now Wayland; the original is at $saved)"
+done
+
+# The counter above lives in the pipeline's subshell, so what is reported is re-read from the filesystem: every file
+# that still carries an X11 token is one this run did not move.
+left=$(candidates | while IFS= read -r f; do
+    [ -n "$f" ] && [ ! -L "$f" ] && has_x11_token "$f" && printf 'x\n'
+done | wc -l)
+
+if [ "$DRY" -eq 1 ]; then
+    say "sankasi-wayland-migrate: nothing to do"
+elif [ "$left" -eq 0 ]; then
+    say "sankasi-wayland-migrate: no X11 workaround left in $HOME_DIR"
+else
+    say "sankasi-wayland-migrate: $left file(s) still carry an X11 token (see the messages above)"
+fi
+exit 0

@@ -514,6 +514,11 @@ mod bl10061_tests;
 #[cfg(test)]
 mod bl10062_tests;
 #[cfg(test)]
+mod bl10063_tests;
+/// BL10063 (astra1217/files-conflict-comparison, P1): the 560 pt solid conflict sheet: two equal columns, 48 pt icons,
+/// filename, size, modified, parent path; Skip, Keep Both and Replace each do their own thing.
+mod conflict_sheet;
+#[cfg(test)]
 mod bl10022_tests;
 #[cfg(test)]
 mod bl1034_tests;

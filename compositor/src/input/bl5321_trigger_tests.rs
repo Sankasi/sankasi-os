@@ -104,28 +104,40 @@ fn bl5321_the_tour_drag_into_the_left_edge_shows_the_destination_in_the_composed
     let frame = crate::shell::capture_screenshot(&s).expect("composed frame");
     assert_eq!(frame.len(), (W * H * 4) as usize);
 
-    // The destination reads as a solid region over the wallpaper: count the left half's pixels that the
-    // body moved (the dragged window itself and the badge are excluded by the count, not by a guess at
-    // where the window ended up, which is what a single sampled pixel used to assume).
-    let (mut moved, mut total) = (0u64, 0u64);
-    for y in (20..H - 20).step_by(3) {
-        for x in (20..W / 2 - 20).step_by(3) {
+    // BL5321 loop #84/#86 (reviews 2026-12-17-1558 "prefer restrained neutral destination feedback" and
+    // 2026-12-17-1747 "Show a neutral destination outline during drag"): the destination reads through its
+    // OUTLINE. The seat is the theme's neutral at a restrained alpha, so it is barely a change over a dark
+    // wallpaper by design; the enclosure — the closed 4 px accent band around the zone's inset rect (the rect
+    // is the zone inset 8 px, so the band is y 8..12, x 8..12, …) — is what marks the target, and it is
+    // accent on every side that is on screen.
+    let accent = crate::shell::snap_accent(&s);
+    let near_accent = |p: [u8; 4]| (0..3).all(|k| (p[k] as i32 - accent[k] as i32).unsigned_abs() <= 28);
+    let (mut on, mut total) = (0u64, 0u64);
+    for x in (40..W as i32 / 2 - 40).step_by(7) {
+        for y in [10, H as i32 - 11] {
             total += 1;
-            let p = px(&frame, x, y);
-            let drift = (0..3).map(|k| (p[k] as i32 - WP[k] as i32).unsigned_abs()).sum::<u32>();
-            if drift >= 60 {
-                moved += 1;
-            }
+            if near_accent(px(&frame, x as u32, y as u32)) { on += 1; }
         }
     }
-    let frac = moved as f32 / total as f32;
-    assert!(frac > 0.35, "the left half must read as a solid destination region, got {moved}/{total} ({frac:.2}) changed pixels over {WP:?}");
-    // the closed frame along the zone's inset top edge (the rect is inset 8 px)
-    let rim = px(&frame, 300, 10);
-    assert!(rim != WP, "the luminous rim must be painted along the zone's edge, got {rim:?}");
-    // the badge at the zone centre is its own fill, distinct from the body around it
-    let badge = px(&frame, W / 4, H / 2);
-    assert!(badge != WP, "the zone badge must be painted at the zone's centre, got {badge:?}");
+    for y in (40..H as i32 - 40).step_by(7) {
+        for x in [10, W as i32 / 2 - 11] {
+            total += 1;
+            if near_accent(px(&frame, x as u32, y as u32)) { on += 1; }
+        }
+    }
+    let frac = on as f32 / total as f32;
+    assert!(frac > 0.95, "the destination's outline must close on every side of the left half: {on}/{total} ({frac:.2}) sampled border pixels are the accent {accent:?}");
+    // the 2 px brighter line just inside the band, on the zone's top edge
+    let inner = px(&frame, 300, 13);
+    assert!(inner != WP, "the rim's inner line must be painted just inside the band, got {inner:?}");
+    // and the label: the badge sits in the zone's top band, not across the window's content
+    let badge = crate::shell::snap_zone_badge_at(W, H, 1, SnapPreview::Left);
+    let on_badge = px(&frame, (badge.x + badge.width as i32 / 2) as u32, (badge.y + 2) as u32);
+    assert!(on_badge != WP, "the zone's label badge must be painted in its top band, got {on_badge:?}");
+    // the seat is the theme's neutral, not a wash: it moves a pixel over the wallpaper, and not by much
+    let seat = px(&frame, (badge.x + badge.width as i32 / 2) as u32, (H - 40) as u32);
+    let drift = (0..3).map(|k| (seat[k] as i32 - WP[k] as i32).unsigned_abs()).sum::<u32>();
+    assert!(drift > 0 && drift <= 60, "the seat is a restrained neutral over {WP:?}, got {seat:?} (drift {drift})");
     // the right half is not a zone
     assert_eq!(px(&frame, 1500, 980), WP, "outside the destination the frame is unchanged");
 }

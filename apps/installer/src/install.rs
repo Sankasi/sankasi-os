@@ -897,7 +897,7 @@ fn configure_system(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
     if cfg.username.is_empty() {
         // OEM install: the first boot's welcome flow creates the user
     } else {
-        let mut ua: Vec<&str> = vec!["/mnt/sankasi", "useradd", "-m", "-s", "/bin/bash", "-G", "sudo,audio,video,plugdev,netdev,cdrom"];
+        let mut ua: Vec<&str> = vec!["/mnt/sankasi", "useradd", "-m", "-s", "/bin/bash", "-G", "sudo,audio,video,plugdev,netdev,cdrom,sankasi,sankasi-surface"];
         if !cfg.full_name.is_empty() {
             ua.push("-c");
             ua.push(&cfg.full_name);

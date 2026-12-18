@@ -30,12 +30,16 @@ fn drag(s: &mut crate::state::SettingsState, pred: impl Fn(&Act) -> bool, fracti
 fn bl2630_the_pane_has_vision_hearing_and_motor_sections_of_36px_rows() {
     let _ = std::fs::remove_file(AccessibilityState::default_config_path());
     let s = open("Accessibility");
-    let tops = crate::panels::section_tops_for_test();
+    let (_, tops) = crate::panels::a11y_order();
     for name in ["Vision", "Hearing", "Motor"] {
         assert!(tops.iter().any(|(l, _)| l == name), "{name} section: {tops:?}");
     }
-    let order: Vec<&str> = tops.iter().map(|(l, _)| l.as_str()).filter(|l| ["Vision", "Hearing", "Motor"].contains(l)).collect();
-    assert_eq!(order, ["Vision", "Hearing", "Motor"]);
+    // BL9887: the landing page's three groups come first (Vision, Physical and Motor, Hearing), then the pane's own
+    // Vision, Hearing and Motor sections in their macOS order.
+    let order: Vec<&str> = tops.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(&order[..3], ["Vision", "Physical and Motor", "Hearing"]);
+    let ours: Vec<&str> = order[3..].iter().copied().filter(|l| ["Vision", "Hearing", "Motor"].contains(l)).collect();
+    assert_eq!(ours, ["Vision", "Hearing", "Motor"]);
     // the toggle rows are 36 px high with their switch at the right
     let toggles: Vec<(Act, i32)> = hits::all().into_iter().filter(|h| matches!(h.act, Act::ScreenReader | Act::HighContrast | Act::AccessToggle(_))).map(|h| (h.act, h.h as i32)).collect();
     assert!(toggles.len() >= 7, "screen reader, high contrast, visual alerts, mono, sticky, slow, bounce: {toggles:?}");

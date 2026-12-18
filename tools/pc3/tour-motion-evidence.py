@@ -74,6 +74,13 @@ FONT = {
     '.': (".....", ".....", ".....", ".....", ".....", ".##..", ".##.."),
     ':': (".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."),
     '/': ("....#", "....#", "...#.", "..#..", ".#...", "#....", "#...."),
+    # BL5620 (defect/42-motion-window-reduced.caption, review 2026-12-17-2139 item 28): the caption carries the reason
+    # the inspect report could not be read, which is a Python exception — "[Errno 2] No such file or directory:
+    # '/run/sankasi/inspect.sock'". Without these three faces every bracket and quote rendered as "?", which the review
+    # reads as another rendering artifact in the capture.
+    "'": (".#...", ".#...", ".....", ".....", ".....", ".....", "....."),
+    '[': (".###.", ".#...", ".#...", ".#...", ".#...", ".#...", ".###."),
+    ']': (".###.", "..#.", "..#.", "..#.", "..#.", "..#.", ".###."),
     '(': ("..##.", ".#...", "#....", "#....", "#....", ".#...", "..##."),
     ')': (".##..", "...#.", "....#", "....#", "....#", "...#.", ".##.."),
     '0': (".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),

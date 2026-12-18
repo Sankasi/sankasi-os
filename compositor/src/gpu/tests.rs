@@ -6311,7 +6311,7 @@ fn bl5321_gpu_frame_shows_the_snap_destination() {
     };
 
     // the body: inside the left half's enclosure, clear of the dragged window (x 20..280), of the frame
-    // bands (y 8..16) and of the badge (centre 240, 270)
+    // bands (y 8..14) and of the badge (the zone's top band, centred on x 240)
     let (bx, by) = (400u32, 300u32);
     let gpx = px(&gpu_frame, bx, by);
     let cpx = px(&cpu, bx, by);
@@ -6319,7 +6319,7 @@ fn bl5321_gpu_frame_shows_the_snap_destination() {
     let drift = (0..3).map(|k| (gpx[k] as i32 - cpx[k] as i32).unsigned_abs()).sum::<u32>();
     assert!(drift <= 12, "the GPU body {gpx:?} must match the CPU compose {cpx:?} (drift {drift})");
 
-    // the enclosure's top band (the zone inset 8 px, stroked 6 px: y 8..14) reads on the GPU frame too
+    // the enclosure's top band (the zone inset 8 px, stroked 4 px per BL5321 loop #84: y 8..12) reads on the GPU frame too
     let rim = px(&gpu_frame, 400, 10);
     let rim_cpu = px(&cpu, 400, 10);
     assert!(rim != wp, "the GPU frame must paint the destination rim, got {rim:?}");

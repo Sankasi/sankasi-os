@@ -437,6 +437,20 @@ fi
 # Verify build-deb.sh does not pollute the git work tree.
 # The test itself doesn't run build-deb.sh, but we check that no stray files
 # (like '-/control' from a bad dpkg-deb -e invocation) exist in the repo root.
+# BL10076 (design review 17 Dec 10:35 PM: "all apps should be using Wayland"): the Wayland default and the migration tool.
+check "usr/share/environment.d/10-sankasi-wayland.conf" "the session's Wayland default for Electron apps"
+check "etc/chromium.d/sankasi-wayland" "the chromium.d snippet that puts Chromium on Wayland"
+check_executable "usr/bin/sankasi-wayland-migrate" "the tool that moves an existing user's X11 workarounds to Wayland"
+# and nothing in the package still forces an app onto X11: the row's own test. Xwayland itself stays for X11-only apps.
+X11_FORCED="$(grep -rl -- '--ozone-platform=x11\|--ozone-platform-hint=x11\|ELECTRON_OZONE_PLATFORM_HINT=x11' "$TMPDIR" 2>/dev/null | grep -v 'usr/bin/sankasi-wayland-migrate$' || true)"
+if [ -z "$X11_FORCED" ]; then
+ echo " PASS: no packaged file forces an app onto X11"
+ PASS=$((PASS + 1))
+else
+ echo " FAIL: these packaged files force X11: $X11_FORCED" >&2
+ FAIL=$((FAIL + 1))
+fi
+
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 STRAY_FILES="$(cd "$REPO_ROOT" && git status --porcelain 2>/dev/null | grep -v '^??' || true)"
 if [ -z "$STRAY_FILES" ]; then

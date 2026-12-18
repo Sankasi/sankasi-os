@@ -2258,7 +2258,7 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
 /// compose_frame (scale-1). Previously only the HiDPI path drew it, so on a 1x display the snap
 /// destination was invisible — the "no unmistakable snap destination" defect.
 /// The accent of the active theme as RGB.
-pub(super) fn snap_accent(state: &CompositorState) -> [u8; 3] {
+pub(crate) fn snap_accent(state: &CompositorState) -> [u8; 3] {
     let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
     let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
     [c(0), c(2), c(4)]
@@ -2280,7 +2280,7 @@ pub(super) fn snap_zone_rect(preview: crate::state::SnapPreview, out_w: u32, out
     r
 }
 /// The label of a snap zone.
-pub(super) fn snap_zone_label(preview: crate::state::SnapPreview) -> &'static str {
+pub(crate) fn snap_zone_label(preview: crate::state::SnapPreview) -> &'static str {
     use crate::state::SnapPreview as P;
     match preview {
         P::Left => "Left half",
@@ -2293,20 +2293,23 @@ pub(super) fn snap_zone_label(preview: crate::state::SnapPreview) -> &'static st
     }
 }
 
-/// BL5321 reopen (loop #66 review 2026-12-16-2145, 2/5: "No destination preview is visible … the inner
-/// vertical strips and tinted body undermine the enclosure"): the destination is a SOLID enclosure, not a
-/// glass tint. The body is one flat colour with no blur behind it (Solid Light/Dark), the rim is a single
-/// 6 px band of it at full strength with a 2 px bright inner line so the four sides read as one closed
-/// frame, and the badge is opaque with contrast-checked text. Colours are derived from the active theme's
-/// accent and its light/dark side, so the same painter is unmistakable over a dark wallpaper and a light one.
+/// BL5321 reopen (loop #84 review 2026-12-17-1558, 2/5: "The large translucent blue destination is visually
+/// dominant … Prefer restrained neutral destination feedback", and "'Left half' obscures table headings and
+/// the first row"): the zone's seat is the theme's own NEUTRAL surface at a restrained alpha — the accent is
+/// spent on the enclosure, not washed over half the output — and the label is a compact badge in the zone's
+/// top strip, where a window's chrome is, instead of across its content. The owner's rule of 15 Dec holds:
+/// solid Light/Dark colours, no glass, no blur. The rim is the row's own 4 px band at 0.85α with a 2 px
+/// brighter inner line, so the enclosure still closes unmistakably on every side.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct SnapZoneLook {
-    /// the flat body colour of the zone
+pub(crate) struct SnapZoneLook {
+    /// the flat body colour of the zone: the theme's own neutral surface
     pub body: [u8; 3],
-    /// body alpha at full progress (0..255) — solid, no translucency into the wallpaper
+    /// body alpha at full progress (0..255) — a restrained seat, not a wash over the wallpaper
     pub body_alpha: u8,
-    /// the 6 px rim
+    /// the 4 px rim: the theme's accent
     pub rim: [u8; 3],
+    /// the rim's alpha at full progress (0..255)
+    pub rim_alpha: u8,
     /// the 2 px inner line of the rim
     pub highlight: [u8; 3],
     /// the badge fill
@@ -2370,31 +2373,36 @@ pub(super) fn snap_zone_preview_rect(preview: crate::state::SnapPreview, pw: u32
     }
 }
 
-/// The solid destination look of the active theme: the accent, seated on the theme's own side.
+/// The neutral seat of the destination: the theme's own raised surface of the active side, a solid colour
+/// (no glass, no blur — the owner's rule of 15 Dec). The compositor's built-in theme has no `raised` role of
+/// its own for a light window, so the two sides' neutrals come from the platform's Light and Dark themes.
+pub(super) fn snap_seat(dark: bool) -> [u8; 3] {
+    let t = if dark {
+        sankasi_ui::theme::Theme::dark()
+    } else {
+        sankasi_ui::theme::Theme::light()
+    };
+    t.token("raised")
+        .unwrap_or(if dark { [36, 42, 50] } else { [246, 247, 250] })
+}
+
+/// The destination's look. The seat is neutral and restrained (loop #84: the accent wash over half the output
+/// was "visually dominant"); the accent is spent on the enclosure instead, so the zone still reads as a
+/// destination on any wallpaper: a 4 px accent rim at 0.85α with a brighter 2 px line inside it.
 pub(super) fn snap_zone_look(state: &CompositorState) -> SnapZoneLook {
     let accent = snap_accent(state);
     let dark = SsdLook::for_state(state).dark;
-    if dark {
-        // the badge is a deep seat of the accent so its label is legible on it (≥ 4.5:1 with white ink)
-        let badge = drop(accent, 0.45);
-        SnapZoneLook {
-            body: drop(accent, 0.42),
-            body_alpha: 214, // 0.84α: a flat, opaque-looking panel, never a tint over the wallpaper
-            rim: lift(accent, 0.34),
-            highlight: lift(accent, 0.72),
-            badge,
-            text: ink_on(badge),
-        }
-    } else {
-        let badge = accent;
-        SnapZoneLook {
-            body: mix(accent, [248, 249, 252], 0.30),
-            body_alpha: 214,
-            rim: drop(accent, 0.18),
-            highlight: lift(accent, 0.60),
-            badge,
-            text: ink_on(badge),
-        }
+    let seat = snap_seat(dark);
+    // the badge is a deeper (dark) or the same (light) seat, so its contrast-checked label reads on it
+    let badge = if dark { drop(seat, 0.45) } else { seat };
+    SnapZoneLook {
+        body: seat,
+        body_alpha: 97, // 0.38α: a restrained neutral seat, not a panel over the wallpaper
+        rim: accent,
+        rim_alpha: 217, // 0.85α: the accent, spent on the enclosure
+        highlight: lift(accent, 0.55),
+        badge,
+        text: ink_on(badge),
     }
 }
 
@@ -2409,13 +2417,49 @@ pub(super) enum SnapZonePart {
     Frame,
 }
 
+/// The badge's height in logical px (loop #84: the label was 44 px tall and centred, over a table's
+/// headings and first row; it is a compact strip in the zone's top band now, where a window's chrome is).
+pub(super) const SNAP_BADGE_H: i32 = 30;
+/// The gap between the rim's inner line and the badge's top edge, in logical px.
+pub(super) const SNAP_BADGE_INSET: i32 = 12;
+/// The badge's text size in logical px.
+pub(super) const SNAP_BADGE_FONT: f32 = 15.0;
+
+/// The badge's rect (physical px) inside the zone's rect: hugging its label, centred across the zone, in
+/// the zone's top band (below the rim's inner line).
+pub(crate) fn snap_zone_badge_rect(zone: Rect, label: &str, s: u32) -> Rect {
+    let text_w = ai_label_width(label, SNAP_BADGE_FONT * s as f32).ceil() as i32;
+    let w = text_w + 24 * s as i32;
+    let h = SNAP_BADGE_H * s as i32;
+    Rect {
+        x: zone.x + (zone.width as i32 - w).max(0) / 2,
+        y: zone.y + (SNAP_BADGE_INSET + 2) * s as i32,
+        width: w as u32,
+        height: h as u32,
+    }
+}
+
+/// BL5321: the destination's look for a session — what a test reading a composed frame measures against.
+pub(crate) fn snap_zone_look_of(state: &CompositorState) -> SnapZoneLook {
+    snap_zone_look(state)
+}
+
+/// BL5321: the badge's on-screen rect for a zone at full progress — what a test that reads a composed
+/// frame looks for (the label sits in the zone's top band, per loop #84).
+pub(crate) fn snap_zone_badge_at(pw: u32, ph: u32, s: u32, preview: crate::state::SnapPreview) -> Rect {
+    let zone = snap_zone_preview_rect(preview, pw, ph, s, 1.0);
+    snap_zone_badge_rect(zone, snap_zone_label(preview), s)
+}
+
 /// BL5321 (defect/44-snap-preview, P0, reopened by the 2026-12-16-2145 review at 2/5: "No destination
-/// preview is visible ... the inner vertical strips and tinted body undermine the enclosure"): one snap
-/// destination, painted by the same code on both compose paths and in both halves of the compose. The body
-/// is a flat, solid seat of the theme's accent (no blur, no vibrancy - Solid Light/Dark); the frame is a
-/// single 6 px band at full strength with a 2 px bright line just inside it, so the enclosure closes on
-/// every side that is on screen; the badge is opaque with contrast-checked text. Every progress value
-/// scales the same alphas: the live preview (grow-in `p`) and the dissolve (`1 - fade`).
+/// preview is visible ... the inner vertical strips and tinted body undermine the enclosure", and by the
+/// 2026-12-17-1558 review at 2/5: the blue destination was "visually dominant" and its label obscured a
+/// table's headings): one snap destination, painted by the same code on both compose paths and in both
+/// halves of the compose. The body is the theme's own neutral surface at a restrained alpha (solid, no
+/// blur — Solid Light/Dark); the accent is spent on the enclosure — a 4 px band at 0.85α with a 2 px
+/// brighter line just inside it, so it closes on every side that is on screen; the badge is a compact,
+/// opaque pill of the seat's deeper side with contrast-checked text, in the zone's top band. Every progress
+/// value scales the same alphas: the live preview (grow-in `p`) and the dissolve (`1 - fade`).
 pub(super) fn paint_snap_zone(
     pixels: &mut [u8],
     pw: u32,
@@ -2428,10 +2472,6 @@ pub(super) fn paint_snap_zone(
 ) {
     let p = p.clamp(0.0, 1.0);
     let preview_rect = snap_zone_preview_rect(preview, pw, ph, s, p);
-    let rx = preview_rect.x;
-    let ry = preview_rect.y;
-    let rw = preview_rect.width;
-    let rh = preview_rect.height;
     let rim_radius = 12.0 * s as f32;
     let scale = |a: u8| ((a as f32 / 255.0) * p * 255.0).round() as u8;
 
@@ -2443,10 +2483,10 @@ pub(super) fn paint_snap_zone(
             switcher::fill_rr(pixels, pw, ph, preview_rect, rim_radius, look.body, scale(look.body_alpha));
         }
         SnapZonePart::Frame => {
-            // The enclosure: one 6 px band at full strength, then a 2 px bright line just inside it (the
-            // rect inset by the band, stroked 2 px). Together they read as a single closed frame.
-            let band = 6.0 * s as f32;
-            switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, band, look.rim, scale(255));
+            // The enclosure: one 4 px band of the accent (the row's own number), then a 2 px brighter line
+            // just inside it (the rect inset by the band, stroked 2 px). Together they read as one closed frame.
+            let band = 4.0 * s as f32;
+            switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, band, look.rim, scale(look.rim_alpha));
             let inner = Rect {
                 x: preview_rect.x + band as i32,
                 y: preview_rect.y + band as i32,
@@ -2457,19 +2497,21 @@ pub(super) fn paint_snap_zone(
                 switcher::stroke_rr(pixels, pw, ph, inner, (rim_radius - band).max(1.0), 2.0 * s as f32, look.highlight, scale(255));
             }
 
-            // The label badge, centred in the zone: opaque fill, contrast-checked text.
+            // The label badge: a compact pill in the zone's top band (loop #84: the centred 44 px pill sat
+            // over the dragged window's table headings and first row), opaque, with contrast-checked text.
             let label = snap_zone_label(preview);
-            let badge_w = (label.len() as u32 * 12 + 40) * s;
-            let badge_h = 44 * s;
-            let badge_x = rx + (rw as i32 - badge_w as i32) / 2;
-            let badge_y = ry + (rh as i32 - badge_h as i32) / 2;
-            switcher::fill_rr(pixels, pw, ph, Rect { x: badge_x, y: badge_y, width: badge_w, height: badge_h }, 12.0 * s as f32, look.badge, scale(255));
+            let badge = snap_zone_badge_rect(preview_rect, label, s);
+            switcher::fill_rr(pixels, pw, ph, badge, 10.0 * s as f32, look.badge, scale(255));
             let text_colour: [u8; 4] = [look.text[0], look.text[1], look.text[2], (p * 255.0).round() as u8];
             let font = inter_font();
-            draw_aa_text(pixels, pw, ph,
-                (badge_x as u32 + 20 * s) as u32,
-                (badge_y as u32 + 11 * s) as u32,
-                label, text_colour, &font, 20.0 * s as f32);
+            let text_w = ai_label_width(label, SNAP_BADGE_FONT * s as f32).ceil() as i32;
+            let line_h = (SNAP_BADGE_FONT * s as f32).ceil() as i32;
+            draw_aa_text(
+                pixels, pw, ph,
+                (badge.x + (badge.width as i32 - text_w) / 2) as u32,
+                (badge.y + (badge.height as i32 - line_h) / 2) as u32,
+                label, text_colour, &font, SNAP_BADGE_FONT * s as f32,
+            );
         }
     }
 }
@@ -2536,7 +2578,7 @@ pub(super) fn snap_zone_gpu_image(
         paint_snap_zone(&mut px, pw, ph, s, preview, &look, p, part);
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (format!("{preview:?}"), (p * 64.0).round() as u8, look.body, look.body_alpha, look.rim, look.highlight, look.badge, look.text, part).hash(&mut h);
+        (format!("{preview:?}"), (p * 64.0).round() as u8, look.body, look.body_alpha, look.rim, look.rim_alpha, look.highlight, look.badge, look.text, part).hash(&mut h);
         sig = sig.wrapping_mul(0x0100_0000_01b3).wrapping_add(h.finish());
     });
     any.then_some((sig, px))
@@ -11537,7 +11579,7 @@ mod bl5321_tests {
     //! changed. A faint tint that reads as nothing over a busy wallpaper fails them; so does a body that
     //! washes out the window being dragged.
 
-    use super::{contrast, paint_snap_zone, snap_zone_look, snap_zone_preview_rect, SnapZonePart};
+    use super::{contrast, paint_snap_zone, snap_accent, snap_zone_look, snap_zone_preview_rect, SnapZonePart};
     use crate::state::{CompositorState, OutputConfig, Rect, SnapPreview};
 
     const PW: u32 = 960;
@@ -11594,23 +11636,43 @@ mod bl5321_tests {
         (0..3).all(|k| (a[k] as i32 - b[k] as i32).unsigned_abs() <= tol as u32)
     }
 
-    /// The destination is a SOLID region, not a tint: in Light and in Dark, most of the enclosure differs
-    /// from a saturated wallpaper by a wide margin.
+    /// BL5321 loop #84 (review 2026-12-17-1558, 2/5: the accent destination was "visually dominant … prefer
+    /// restrained neutral destination feedback"): the seat is the theme's own neutral surface, never the
+    /// accent, at a restrained alpha, and it still reads over a saturated wallpaper — most of the zone
+    /// differs from it.
     #[test]
-    fn bl5321_the_destination_is_a_solid_region_in_light_and_dark() {
+    fn bl5321_the_seat_is_the_theme_neutral_and_still_reads_over_a_wallpaper() {
         for dark in [true, false] {
+            let st = state(dark);
+            let look = snap_zone_look(&st);
+            let accent = snap_accent(&st);
+            // the seat is neutral: it is not the accent, and it is not an accent tint
+            let seat_is_accent = (0..3).all(|k| (look.body[k] as i32 - accent[k] as i32).unsigned_abs() <= 24);
+            assert!(!seat_is_accent, "{} theme: the seat {:?} is the accent {:?}: the zone would be an accent wash", if dark { "dark" } else { "light" }, look.body, accent);
+            // and it is neutral, not a coloured wash: the seat's channel spread is a fraction of the
+            // accent's (the accent #3569BD spans 136 levels; the dark seat #242A32 spans 14)
+            let spread = |c: [u8; 3]| c.iter().max().unwrap() - c.iter().min().unwrap();
+            let accent_spread = spread(accent) as u8;
+            assert!(
+                spread(look.body) as u32 * 3 <= accent_spread as u32,
+                "{} theme: the seat {:?} spans {} levels against the accent's {accent_spread}: it is coloured, not neutral",
+                if dark { "dark" } else { "light" }, look.body, spread(look.body)
+            );
+            // restrained: the seat covers the wallpaper by well under half, so the wallpaper still shows through
+            assert!(look.body_alpha <= 128, "{} theme: the seat is at {}α, not a restrained tint", if dark { "dark" } else { "light" }, look.body_alpha);
+
             let (px, rect, _) = painted(dark, 1.0, None);
             let (mut strong, mut total) = (0u64, 0u64);
             for y in rect.y..rect.y + rect.height as i32 {
                 for x in rect.x..rect.x + rect.width as i32 {
                     total += 1;
-                    if from_wallpaper(&px, x, y) >= 60 {
+                    if from_wallpaper(&px, x, y) >= 40 {
                         strong += 1;
                     }
                 }
             }
             let frac = strong as f32 / total as f32;
-            assert!(frac > 0.6, "{} theme: only {frac:.2} of the destination reads as changed over the wallpaper (body colour {:?})", if dark { "dark" } else { "light" }, snap_zone_look(&state(dark)).body);
+            assert!(frac > 0.6, "{} theme: only {frac:.2} of the destination reads as changed over the wallpaper (seat {:?} at {}α)", if dark { "dark" } else { "light" }, look.body, look.body_alpha);
         }
     }
 
@@ -11628,13 +11690,24 @@ mod bl5321_tests {
                 ("left", (rect.x + 2, mid_y)),
                 ("right", (rect.x + rect.width as i32 - 3, mid_y)),
             ];
+            // the band is the accent at its alpha over the seat, so the expected pixel is that composite
+            let over = |bg: [u8; 3], fg: [u8; 3], a: u8| -> [u8; 3] {
+                std::array::from_fn(|k| ((fg[k] as f32 * a as f32 + bg[k] as f32 * (255 - a) as f32) / 255.0).round() as u8)
+            };
+            let wall = [WALL[0], WALL[1], WALL[2]];
+            let under = over(wall, look.body, look.body_alpha);
+            let want_band = over(under, look.rim, look.rim_alpha);
             for (name, (x, y)) in sides {
                 let got = at(&px, x, y);
-                assert!(close(look.rim, got, 10), "{} theme: the {} side of the enclosure is not the rim colour (got {got:?}, rim {:?})", if dark { "dark" } else { "light" }, name, look.rim);
+                assert!(
+                    (0..3).all(|k| (got[k] as i32 - want_band[k] as i32).unsigned_abs() <= 3),
+                    "{} theme: the {} side of the enclosure is not the accent band (got {got:?}, wanted {want_band:?} from rim {:?} at {}α over the seat)",
+                    if dark { "dark" } else { "light" }, name, look.rim, look.rim_alpha
+                );
             }
-            // the 2 px bright line inside the 6 px band
-            let inner = at(&px, mid_x, rect.y + 7);
-            assert!(close(look.highlight, inner, 14), "{} theme: the inner line of the rim is missing (got {inner:?}, highlight {:?})", if dark { "dark" } else { "light" }, look.highlight);
+            // the 2 px bright line inside the 4 px band, at its own full strength
+            let inner = at(&px, mid_x, rect.y + 5);
+            assert!(close(look.highlight, inner, 3), "{} theme: the inner line of the rim is missing (got {inner:?}, highlight {:?})", if dark { "dark" } else { "light" }, look.highlight);
             assert!(look.highlight != look.rim, "the inner line must be brighter than the rim so the frame has depth");
         }
     }
@@ -11658,6 +11731,70 @@ mod bl5321_tests {
         assert!(from_wallpaper(&frame_only, rect.x + 2, inner.1) >= 60, "the frame pass paints the rim");
     }
 
+    /// BL5321 (loop #84): the enclosure is the row's own 4 px accent band with the brighter 2 px line just
+    /// inside it — measured on the shipped painter's pixels, not on its source: the first 4 px inside the top
+    /// edge are the accent, the next 2 px are the highlight, and past them the zone is the seat, not the rim.
+    #[test]
+    fn bl5321_the_rim_is_a_four_px_accent_band_with_a_two_px_inner_line() {
+        for dark in [true, false] {
+            let st = state(dark);
+            let look = snap_zone_look(&st);
+            let accent = snap_accent(&st);
+            assert!(look.rim == accent, "{} theme: the rim {:?} is the theme's accent {:?} (loop #84 spends the accent on the enclosure)", if dark { "dark" } else { "light" }, look.rim, accent);
+            assert!(look.rim_alpha >= 200, "{} theme: the rim is at {}α, too faint to mark a destination", if dark { "dark" } else { "light" }, look.rim_alpha);
+            let (px, rect, _) = painted(dark, 1.0, None);
+            let mid_x = rect.x + rect.width as i32 / 2;
+            let top = rect.y;
+            // the 4 px band: every one of its rows reads as the accent across the straight run of the top edge
+            for d in 0..4 {
+                let got = at(&px, mid_x, top + d);
+                assert!(close(accent, got, 40), "{} theme: the rim's row {d} px inside the top edge is {got:?}, not the accent {accent:?}", if dark { "dark" } else { "light" });
+            }
+            // the 2 px inner line, brighter than the accent
+            for d in 4..6 {
+                let got = at(&px, mid_x, top + d);
+                assert!(close(look.highlight, got, 40), "{} theme: the inner line's row {d} px inside the top edge is {got:?}, not the highlight {:?}", if dark { "dark" } else { "light" }, look.highlight);
+            }
+            assert!((0..3).map(|k| look.highlight[k] as i32 - accent[k] as i32).sum::<i32>() > 0, "the inner line must be brighter than the rim");
+            // and past them the zone is the seat: the accent does not run down the zone
+            let deep = at(&px, mid_x, top + 24);
+            assert!((deep[2] as i32 - accent[2] as i32).unsigned_abs() > 30, "{} theme: the accent still runs 24 px into the zone ({deep:?})", if dark { "dark" } else { "light" });
+        }
+    }
+
+    /// BL5321 (loop #84: "'Left half' obscures table headings and the first row"): the label is a compact pill
+    /// in the zone's top band. It stays inside the enclosure, below the rim, and never reaches the zone's
+    /// middle — a window's content rows are there.
+    #[test]
+    fn bl5321_the_label_is_a_compact_pill_in_the_top_band_not_across_the_content() {
+        for dark in [true, false] {
+            let st = state(dark);
+            let look = snap_zone_look(&st);
+            let s = S;
+            let zone = snap_zone_preview_rect(SnapPreview::Left, PW, PH, s, 1.0);
+            let badge = super::snap_zone_badge_rect(zone, super::snap_zone_label(SnapPreview::Left), s);
+            // inside the enclosure, below the rim's band and inner line
+            assert!(badge.x >= zone.x && badge.y >= zone.y, "the pill is inside the zone: {badge:?} of {zone:?}");
+            assert!(badge.y - zone.y >= (4 + 2) * s as i32, "the pill clears the rim: {} px below the zone's top", badge.y - zone.y);
+            let fits = (badge.y + badge.height as i32) < (zone.y + zone.height as i32);
+            assert!(fits, "the pill fits the zone: {badge:?} of {zone:?}");
+            assert!(badge.width <= zone.width, "the pill is narrower than the zone: {badge:?} of {zone:?}");
+            // compact: at most a third of the zone's height, and in its top quarter
+            assert!((badge.height as f32) <= (zone.height as f32) / 3.0, "the pill is {} px of a {} px zone", badge.height, zone.height);
+            let centre = (badge.y + badge.height as i32 / 2) as f32 - zone.y as f32;
+            assert!(centre < (zone.height as f32) / 4.0, "the pill's centre is {} px down a {} px zone, past its top quarter", centre, zone.height);
+            // and the shipped painter puts it there: the pill's pixels are the badge fill, the zone's middle is not
+            let mut px = wallpaper();
+            paint_snap_zone(&mut px, PW, PH, s, SnapPreview::Left, &look, 1.0, SnapZonePart::Frame);
+            let mid = at(&px, zone.x + zone.width as i32 / 2, zone.y + zone.height as i32 / 2);
+            assert_eq!(mid, WALL, "the frame pass paints nothing across the zone's middle (got {mid:?})");
+            let on_pill = at(&px, badge.x + badge.width as i32 / 2, badge.y + 2);
+            assert!(close(look.badge, on_pill, 20), "the pill is drawn in the zone's top band (got {on_pill:?}, badge {:?})", look.badge);
+            // and its label reads on it (WCAG AA)
+            assert!(contrast(look.badge, look.text) >= 4.5, "{} theme: the pill's text is only {:.2}:1", if dark { "dark" } else { "light" }, contrast(look.badge, look.text));
+        }
+    }
+
     /// The badge label is readable on its own fill in both themes (WCAG AA, 4.5:1).
     #[test]
     fn bl5321_the_badge_text_is_contrast_checked_in_both_themes() {
@@ -11674,7 +11811,8 @@ mod bl5321_tests {
     fn bl5321_the_fade_scales_the_same_solid_body() {
         let probe = |p: f32| {
             let (px, rect, _) = painted(true, p, None);
-            from_wallpaper(&px, rect.x + rect.width as i32 / 2, rect.y + 40) as f32
+            // the zone's middle: the badge sits in the top band, so this reads the seat alone
+            from_wallpaper(&px, rect.x + rect.width as i32 / 2, rect.y + rect.height as i32 / 2) as f32
         };
         let full = probe(1.0);
         assert!(full >= 60.0, "the settled destination must be solid, got {full}");
@@ -11700,6 +11838,8 @@ mod bl9268_tests {
 
     const PW: u32 = 640;
     const PH: u32 = 360;
+    /// the backdrop the enclosure is measured over
+    const WALLC: [u8; 3] = [20, 90, 60];
 
     fn painted(p: f32) -> (Vec<u8>, Rect, super::SnapZoneLook) {
         let mut s = CompositorState::new(OutputConfig {
@@ -11725,6 +11865,15 @@ mod bl9268_tests {
         [px[i], px[i + 1], px[i + 2], px[i + 3]]
     }
 
+    /// The pixel the accent band leaves over a backdrop: the seat first, then the accent at its alpha
+    /// (BL5321 loop #84 made the band the accent at 0.85α over the neutral seat, not accent at full strength).
+    fn band_pixel(look: &super::SnapZoneLook, wall: [u8; 3]) -> [u8; 3] {
+        let over = |bg: [u8; 3], fg: [u8; 3], a: u8| -> [u8; 3] {
+            std::array::from_fn(|k| ((fg[k] as f32 * a as f32 + bg[k] as f32 * (255 - a) as f32) / 255.0).round() as u8)
+        };
+        over(over(wall, look.body, look.body_alpha), look.rim, look.rim_alpha)
+    }
+
     /// The body is solid, not a glass tint: at full progress the interior of the enclosure (away from the
     /// badge and the rim) is the look's body colour at its solid alpha.
     #[test]
@@ -11745,10 +11894,13 @@ mod bl9268_tests {
     #[test]
     fn bl9268_snap_preview_border_is_continuous_not_dashed() {
         let (px, rect, look) = painted(1.0);
+        // the band is the accent at its alpha over the seat (BL5321 loop #84), so the pixel to compare with
+        // is that composite, and the band is 4 px (BL9268 measured it at 2)
+        let want = band_pixel(&look, WALLC);
         let y = rect.y + 2;
         // the straight run of the top edge, corner radii aside (12 px at each end)
         let gaps = (rect.x + 16..rect.x + rect.width as i32 - 16)
-            .filter(|x| (0..3).any(|k| (at(&px, *x, y)[k] as i32 - look.rim[k] as i32).unsigned_abs() > 10))
+            .filter(|x| (0..3).any(|k| (at(&px, *x, y)[k] as i32 - want[k] as i32).unsigned_abs() > 10))
             .count();
         assert_eq!(gaps, 0, "the enclosure border must be continuous ({} non-rim pixels along its top edge)", gaps);
     }
@@ -11760,7 +11912,8 @@ mod bl9268_tests {
         let (px, rect, look) = painted(1.0);
         let corner = at(&px, rect.x + 1, rect.y + 1);
         let inside = at(&px, rect.x + 16, rect.y + 2);
-        let is_rim = |c: [u8; 4]| (0..3).all(|k| (c[k] as i32 - look.rim[k] as i32).unsigned_abs() <= 10);
+        let want = band_pixel(&look, WALLC);
+        let is_rim = |c: [u8; 4]| (0..3).all(|k| (c[k] as i32 - want[k] as i32).unsigned_abs() <= 10);
         assert!(!is_rim(corner), "the corner must be rounded (the corner pixel is rim: {corner:?})");
         assert!(is_rim(inside), "16 px in along the top edge the rim is present: {inside:?}");
     }
@@ -11770,7 +11923,7 @@ mod bl9268_tests {
     #[test]
     fn bl9268_snap_preview_frame_carries_its_inner_highlight() {
         let (px, rect, look) = painted(1.0);
-        let inner = at(&px, rect.x + rect.width as i32 / 2, rect.y + 7);
+        let inner = at(&px, rect.x + rect.width as i32 / 2, rect.y + 5);
         assert!((0..3).all(|k| (inner[k] as i32 - look.highlight[k] as i32).unsigned_abs() <= 14),
             "the inner highlight must be painted just inside the rim (got {inner:?}, expected {:?})", look.highlight);
         assert!(look.highlight != look.rim && look.rim != look.body, "the three bands of the frame must be distinguishable");

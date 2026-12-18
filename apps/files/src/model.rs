@@ -4331,6 +4331,9 @@ context_submenu: None,
         let mut bytes_done = self.paste_bytes_done;
         let mut items_done = self.paste_items_done;
         let mut copied_count = self.paste_copied_count;
+        // BL10063: where this call is in `sources` — the drained list, not the absolute counter (that one counts every
+        // item of the whole paste, so slicing with it skipped the first remaining source).
+        let mut idx = 0usize;
         let total_items = items_done + sources.len();
 
         // Reconstruct progress from saved state.
@@ -4343,6 +4346,7 @@ context_submenu: None,
             if progress.cancelled {
                 break;
             }
+            idx += 1;
             let base_name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
             let mut dest = self.current.join(src.file_name().unwrap_or_default());
 
@@ -4394,13 +4398,13 @@ context_submenu: None,
                 let src_modified = src_meta.as_ref().and_then(|m| m.modified().ok()).unwrap_or(SystemTime::UNIX_EPOCH);
                 let src_parent = src.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
 
-                let remaining_after = sources.len() - (copied_count - self.paste_copied_count) - 1;
+                let remaining_after = sources.len() - idx;
                 let conflict = crate::dialogs::ConflictDialog::new(
                     &existing_entry, src, src_size, src_modified, &src_parent, remaining_after,
                 );
 
                 // Save state for continuation.
-                self.paste_remaining_sources = sources[copied_count - self.paste_copied_count + 1..].to_vec();
+                self.paste_remaining_sources = sources[idx..].to_vec();
                 self.paste_bytes_done = bytes_done;
                 self.paste_items_done = items_done;
                 self.paste_copied_count = copied_count;
@@ -4412,7 +4416,7 @@ context_submenu: None,
 
             // BL313: Pause check — save state and return so the event loop can process UI.
             if progress.paused {
-                self.paste_remaining_sources = sources[copied_count - self.paste_copied_count..].to_vec();
+                self.paste_remaining_sources = sources[idx..].to_vec();
                 self.paste_bytes_done = bytes_done;
                 self.paste_items_done = items_done;
                 self.paste_copied_count = copied_count;
@@ -4466,7 +4470,9 @@ context_submenu: None,
             return;
         }
 
-        // Handle "apply to all" flag.
+        // BL10063: the checkbox ("Apply to remaining conflicts") and the action button are two decisions. The checkbox
+        // says which remaining collisions this settles (every one, the same way, without asking again); the action says
+        // how each is settled. Unticked, the decision is about this file alone and every later collision asks again.
         if cd.apply_to_all {
             self.paste_apply_to_all = Some(action);
         }

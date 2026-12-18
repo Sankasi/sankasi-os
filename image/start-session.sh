@@ -12,6 +12,30 @@
 
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=sankasi
+
+# BL10076 (design review 17 Dec 10:35 PM: "all apps should be using Wayland"): the session's environment.d, read with the same
+# rules as systemd-environment-d-generator(5) - the person's own directory, then the data dirs, then /etc - so an app the
+# session launches gets ELECTRON_OZONE_PLATFORM_HINT=wayland (image/files/session-env/10-sankasi-wayland.conf) whether or
+# not a user manager is involved. A variable the session already carries wins: this never overrides the person's choice.
+for env_dir in "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d" /usr/share/environment.d /etc/environment.d; do
+    [ -d "$env_dir" ] || continue
+    for env_file in "$env_dir"/*.conf; do
+        [ -f "$env_file" ] || continue
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                ''|\#*) continue ;;
+                *=*) ;;
+                *) continue ;;
+            esac
+            key=${line%%=*}
+            case "$key" in *[!A-Za-z0-9_]*|'') continue ;; esac
+            # A variable this session already carries is the person's, not the file's: never overridden here.
+            eval '[ -n "${'"$key"'+set}" ]' && continue
+            export "$line"
+        done < "$env_file"
+    done
+done
+
 # Flathub apps (installed by the Store into the user installation) export their .desktop files and icons here; the
 # XDG spec wants them in XDG_DATA_DIRS, which also lets xdg-desktop-portal and the launcher find them.
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${HOME}/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share"
@@ -50,6 +74,15 @@ remove_logged_keys() {
 }
 remove_logged_keys "$LOG_DIR"
 [ -d "${XDG_RUNTIME_DIR:-}/sankasi" ] && remove_logged_keys "$XDG_RUNTIME_DIR/sankasi"
+# BL10076: take the apps this person forced onto X11 during the BL9648 Chrome-on-Wayland workaround back to Wayland,
+# once per login and before anything is launched. It rewrites only files carrying --ozone-platform=x11 or
+# ELECTRON_OZONE_PLATFORM_HINT=x11, keeps the original under ~/.local/state/sankasi/wayland-migrate/, and is silent when
+# there is nothing to do. A failure here must not cost the session its desktop, so it is logged and passed over.
+if [ -x /usr/bin/sankasi-wayland-migrate ]; then
+    /usr/bin/sankasi-wayland-migrate --quiet >>"$LOG_DIR/wayland-migrate.log" 2>&1 ||
+        echo "sankasi-session: sankasi-wayland-migrate failed; see $LOG_DIR/wayland-migrate.log" >&2
+fi
+
 SESSION_LOG="$LOG_DIR/session.log"
 # The log is capped (the test machine 26 Nov: 658 MB): at start a log over SESSION_LOG_MAX_MB (default 64) becomes session.log.1 (one old file kept),
 # and while the session runs a watcher moves a log over the cap to session.log.1 and truncates it in place (the session holds it open

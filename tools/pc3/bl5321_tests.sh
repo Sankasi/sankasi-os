@@ -139,8 +139,10 @@ if [ "$(snap grab "$TMP/unified.json")" = "960 214" ]; then ok "unified window: 
 else nope "unified window: grab was '$(snap grab "$TMP/unified.json")', expected the row's centre 960 214"; fi
 if [ "$(snap grab "$TMP/decorated.json")" = "300 286" ]; then ok "decorated window: the grab is its strip's centre (300 286), above the window"
 else nope "decorated window: grab was '$(snap grab "$TMP/decorated.json")', expected 300 286"; fi
-if [ "$(snap grab "$TMP/older.json")" = "960 186" ]; then ok "a registry without a title bar falls back to the old point (960 186)"
-else nope "fallback grab wrong: '$(snap grab "$TMP/older.json")', expected 960 186"; fi
+# a registry written before BL5321 names no bar: the fallback is the window's OWN top strip, never a point
+# above it (loops #27-#51 spent their captures on the wallpaper 14 px above a unified window)
+if [ "$(snap grab "$TMP/older.json")" = "960 214" ]; then ok "a registry without a title bar falls back to the window's own top strip (960 214)"
+else nope "fallback grab wrong: '$(snap grab "$TMP/older.json")', expected the strip inside the window 960 214"; fi
 # the gates
 if snap preview "$TMP/unified.json" >/dev/null; then ok "preview gate opens when the registry reports a zone"
 else nope "preview gate stayed shut with a reported Left zone"; fi

@@ -55,3 +55,17 @@ terms = ["osk", "virtual keyboard", "typing"]
 [[section]]
 name = "Sign-in screen"
 terms = ["login screen", "lock screen", "gdm"]
+
+# BL9887 (owner/settings-mac-accessibility): the macOS landing page's rows answer their queries too.
+[[section]]
+name = "Physical and Motor"
+terms = ["voice control", "switch control", "pointer control", "keyboard", "accessibility"]
+
+[[section]]
+name = "Read & Speak"
+terms = ["read and speak", "speak", "speech", "read aloud", "voiceover", "talkback"]
+
+[[section]]
+name = "Audio Descriptions"
+terms = ["audio description", "described video", "accessibility audio"]
+

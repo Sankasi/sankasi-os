@@ -4439,7 +4439,11 @@ mod tests {
                 // BL3752: pill flow layout (BL4056) means keyboard cards are sized by content,
                 // not fixed 36 px row multiples. Accept any positive height for keyboard cards.
                 let pill_flow_card = name == "Keyboard" && bottom - top > 0;
-                assert!(input_source_row || pill_flow_card || (bottom - top) % 36 == 0, "{name}: a card {} px tall is not a whole number of 36 px rows", bottom - top);
+                // BL9887: the Accessibility pane opens with the macOS landing page, whose information card is no control
+                // row and whose rows are the macOS 44 px row; the roomy 36 px rule is for the pane's own rows.
+                let landing_card = name == "Accessibility"
+                    && crate::panels::accessibility_mac::landing_card_bounds().contains(&(*top, *bottom));
+                assert!(input_source_row || pill_flow_card || landing_card || (bottom - top) % 36 == 0, "{name}: a card {} px tall is not a whole number of 36 px rows", bottom - top);
             }
             let mut exact = 0;
             for h in &headers {

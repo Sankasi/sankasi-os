@@ -7654,6 +7654,12 @@ pub(crate) mod server {
         /// by `dispatch_clients` after it exits, on the same display number, so DISPLAY stays valid. Err when the Xwayland
         /// binary is not installed. Uses the wl_shm path only: no GPU allocation or scan-out of its own (rule 16).
         pub fn start_xwayland(&mut self) -> Result<u32> {
+            // BL10077 (PREPARE): the gate on the shipped spawn path — no Xwayland process starts in a
+            // build without the `xwayland` feature, whatever asks (the session startup, a retry tick).
+            if let Err(why) = super::xwayland_spawn_allowed() {
+                warn!("BL10077: start_xwayland refused: {why}");
+                return Err(anyhow::anyhow!(why));
+            }
             use smithay::xwayland::{XWayland, XWaylandEvent, X11Wm};
             // A synchronous spawn failure leaves no event token to wake us.
             // Retain demand and back off; dispatch retries independently of it.
@@ -8020,7 +8026,10 @@ pub(crate) mod server {
                     self.xwl_failures = 0;
                 }
             }
-            if self.state.xwayland_restart
+            // BL10077 (PREPARE): the retry consults the same gate as the first start — a build without
+            // the `xwayland` feature never respawns Xwayland after its server (or a test rig) went away.
+            if super::xwayland_feature_enabled()
+                && self.state.xwayland_restart
                 && self.xwl_retry_at.is_none_or(|at| std::time::Instant::now() >= at)
             {
                 match self.start_xwayland() {
@@ -10545,10 +10554,30 @@ pub fn xwayland_backoff(failures: u32) -> std::time::Duration {
     std::time::Duration::from_secs((1u64 << failures.min(6)).min(60))
 }
 
+/// BL10077 (PREPARE): whether the build carries X11 support at all — the `xwayland` cargo feature, ON in
+/// the default build and OFF once the coordinator flips it after BL10076 is verified on the test machine. Resolved at
+/// compile time (`cfg!`), so a flipped build cannot start Xwayland whatever the environment asks for.
+pub fn xwayland_feature_enabled() -> bool {
+    cfg!(feature = "xwayland")
+}
+
+/// BL10077 (PREPARE): the one gate every X-server-starting path consults before it spawns anything:
+/// `wayland_socket::start_xwayland` (the session's on-demand Xwayland + XWM), its `dispatch_clients`
+/// retry, and `xwayland::XWaylandManager::spawn_for_client`. Ok when X11 support is compiled in; Err
+/// naming the feature when it is not, so the caller logs and does nothing.
+pub fn xwayland_spawn_allowed() -> Result<(), String> {
+    if xwayland_feature_enabled() {
+        Ok(())
+    } else {
+        Err("X11 support is compiled out (sankasi-compositor built without the `xwayland` feature): no Xwayland process starts".to_string())
+    }
+}
+
 /// BL4326: whether this compositor starts Xwayland: not when `SANKASI_NO_XWAYLAND` is set, and never in the kiosk session (the greeter, or the installer of the live USB:
 /// `SANKASI_GREETER_MODE=1`), which runs no X11 client and whose Xwayland crashed in a loop in QEMU.
+/// BL10077 (PREPARE): and never when the build has X11 support compiled out (the `xwayland` feature off).
 pub fn xwayland_wanted(no_xwayland_env: bool, kiosk: bool) -> bool {
-    !no_xwayland_env && !kiosk
+    !no_xwayland_env && !kiosk && xwayland_feature_enabled()
 }
 
 fn publish_xwayland_display(runtime_dir: Option<&std::path::Path>, display_number: u32) {

@@ -458,9 +458,9 @@ GRUB_ISO
         biosdisk part_msdos part_gpt fat ext2 normal boot linux search configfile iso9660 loopback squash4
     xorriso -as mkisofs -r -V SANKASI_INSTALL -o "${OUTPUT_IMG}" \
         -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
+        --grub2-boot-info --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
         -eltorito-alt-boot -e EFI/BOOT/efi.img -no-emul-boot \
-        -isohybrid-gpt-basdat --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
-        --grub2-boot-info "${ISO_STAGE}" \
+        -isohybrid-gpt-basdat "${ISO_STAGE}" \
         2>&1 | tail -5
 
     IMG_SIZE=$(du -h "${OUTPUT_IMG}" | cut -f1)

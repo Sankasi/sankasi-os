@@ -37,6 +37,8 @@ pub(crate) mod keyboard;
 pub(crate) mod keyboard_motion;
 pub(crate) mod startup;
 pub(crate) mod desktop_dock;
+/// BL9887 (owner/settings-mac-accessibility): the macOS-style Accessibility landing page of the Accessibility pane.
+pub(crate) mod accessibility_mac;
 /// BL9888: Desktop & Dock — the dock's own choices (size, magnification, position, animations, Stage Manager).
 pub(crate) mod dock_panel;
 #[cfg(test)]
@@ -1332,6 +1334,12 @@ thread_local! {
     static SECTION_TOPS: std::cell::RefCell<Vec<(String, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// BL9887: the landing page's group headings and the drawn pane's heading log, in one order (a search or a row's
+/// chevron lands on one of them).
+pub(crate) fn a11y_order() -> (Vec<String>, Vec<(String, i32)>) {
+    (accessibility_mac::GROUPS.iter().map(|g| g.to_string()).collect(), SECTION_TOPS.with(|t| t.borrow().clone()))
+}
+
 /// BL2070: where the heading of `section` (a vocabulary section name; a heading that starts with it) was drawn, if the pane has one.
 pub(crate) fn section_top(section: &str) -> Option<i32> {
     let want = section.to_lowercase();
@@ -2174,6 +2182,30 @@ pub(crate) fn dropdown_disabled_value_bl5227(buf: &mut Renderer, theme: &Theme, 
     let base = y + (h - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
     // BL9882: right-aligned to the popup capsule's reserve like every other popup value
     sankasi_toolkit::controls::draw_popup_text(buf, font, x, w, value, x + w - sankasi_toolkit::controls::popup_right_reserve(), base, tp);
+}
+
+/// BL9994 (pc5audit/display-refresh-chevron): the Refresh Rate row's popup control — the value right-aligned in the
+/// row and the shared vector dropdown chevron (the BL610 card-row chevron, the rasterised V) 8 px after it, both
+/// vertically centred in the row. The popup capsule's two-tick pill read as a malformed diamond inside a grey disc;
+/// the chevron is now the same one every other dropdown row shows. The card's gutters (12 px sides and bottom, 8 px
+/// top) are the caller's and untouched, and the row's hit target stays the whole control, so a click on the value or
+/// the chevron opens the rate list (BL9889).
+/// The fill a Display-pane row sits on: the card's own surface (BL4122: the page lifted by e1 in dark, the page in
+/// light), the colour a row's empty pixels show. Tests that rebuild a row's pixels clear to it.
+pub(crate) fn display_card_fill(theme: &Theme) -> [u8; 3] {
+    let page = sankasi_toolkit::window_focus::window_bg(theme, std::time::Instant::now());
+    sankasi_ui::theme::card_over(page, theme.dark && !theme.hc)
+}
+
+pub(crate) fn refresh_rate_control(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, value: &str) {
+    let line_h = font.line_height().ceil() as i32;
+    let ink = theme.token("text_secondary").unwrap_or(theme.mut_);
+    // the chevron's column ends 12 px inside the row's right edge — where the capsule's margin put it
+    let chevron_x = x + w - 24;
+    let val_w = font.measure(value).ceil() as i32;
+    let value_x = (chevron_x - 8 - val_w).max(x);
+    draw_text(buf, font, value_x, y + (h - line_h) / 2, value, ink);
+    draw_chevron_icon(buf, chevron_x, y + h / 2 - 4, ink);
 }
 
 /// A Display-pane dropdown of the 28 px row height (the shipped painter's), for the tests that rebuild the expected pixels.
@@ -3742,6 +3774,10 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     // BL9039 (loop 66: "the information icon crowds the card edge"): the info icon sits 6 px after the dropdown, so the dropdown stops 20 px short of the
     // 12 px card padding and the icon (13 px) ends inside it, not on the card's rim
     let dx = x + card_w as i32 - 12 - dw - 20;
+    // BL9994: the Refresh Rate row's control reaches the card's inner edge, so its 12 px chevron ends at the card's
+    // 12 px side gutter exactly as every BL610 card row's does. BL9039's 20 px reserve beside this row was for an
+    // information glyph the row does not carry; the Orientation row keeps `dx` and `dw` above.
+    let ctl_w = x + card_w as i32 - dx;
     // BL9125: rows start below the heading inside the card.
     let row_top = |i: i32| cy + sel_hdr_h + DISPLAY_CARD_PAD + i * (row_h + DISPLAY_ROW_GAP);
     // BL9483 (astra54/display-unavailable-rotation-status): noninteractive
@@ -3775,8 +3811,8 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
                 let warn_c = theme.token("text_warning").unwrap_or([255, 180, 50]);
                 draw_text(buf, font, x + 12 + font.measure("Refresh Rate").ceil() as i32 + 8, ry2 + (row_h - line_h) / 2, "\u{26a0}", warn_c);
             }
-            sankasi_toolkit::controls::draw_dropdown_sized(buf, theme, font, dx, ry2, dw, row_h, &format!("{} Hz", info.refresh_hz), false, false);
-            hits::add(dx, ry2, dw as u32, row_h as u32, Act::RefreshCycle(info.mon.name.clone()));
+            refresh_rate_control(buf, theme, font, dx, ry2, ctl_w, row_h, &format!("{} Hz", info.refresh_hz));
+            hits::add(dx, ry2, ctl_w as u32, row_h as u32, Act::RefreshCycle(info.mon.name.clone()));
         } else {
             let vw = font.measure(&hz_label).ceil() as i32;
             draw_text(buf, font, x + card_w as i32 - 12 - vw, ry2 + (row_h - line_h) / 2, &hz_label, theme.mut_);
@@ -4165,6 +4201,9 @@ mod bl9881_tests;
 #[allow(unused_imports)]
 #[path = "bl9602_tests.rs"]
 mod bl9602_tests;
+#[cfg(test)]
+#[path = "bl9887_tests.rs"]
+mod bl9887_tests;
 #[cfg(test)]
 #[path = "bl5231_tests.rs"]
 mod bl5231_tests;
@@ -11136,10 +11175,21 @@ pub(crate) fn zoom_fraction(z: f64) -> f64 {
 /// BL3020: test-only wrapper exposing the private draw_accessibility for rendering tests.
 #[cfg(test)]
 pub(crate) fn draw_accessibility_for_test(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    // a pane drawn in a test's buffer starts unconstrained, as a frame draw does (state.rs sets the footer band per frame)
+    clear_card_regions();
     draw_accessibility(buf, theme, font, x, y, w);
 }
 
 fn draw_accessibility(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    solid_region_check(|| {
+        draw_accessibility_inner(buf, theme, font, x, y, w);
+    });
+}
+
+fn draw_accessibility_inner(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    // BL9887: the macOS landing page - the information card and the Vision / Physical and Motor / Hearing rows -
+    // comes first; Sankasi's own controls follow under the same headings.
+    let mut cy = accessibility_mac::draw_landing(buf, theme, font, x, y, w);
     let state = crate::accessibility::AccessibilityState::load(
         &crate::accessibility::AccessibilityState::default_config_path(),
     );
@@ -11148,7 +11198,6 @@ fn draw_accessibility(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     let accent = theme.token("accent").unwrap_or([99, 179, 237]);
     let border = theme.token("border").unwrap_or([41, 46, 54]);
     let card_w = w;
-    let mut cy = y;
     // BL9974: reserve the description line below each section heading.
     let section = section_h() + 12;
     // a 36 px row with a trailing switch
@@ -11363,6 +11412,12 @@ thread_local! {
     // BL1253: text to copy to the system clipboard after the next click dispatch.
     // Set by CopyBuildId's perform(); consumed by main.rs which has the Window.
     static PENDING_CLIPBOARD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9887: the pane a macOS Accessibility row's chevron asked for, with the section within it (None when the row names
+/// no section); `SettingsState` reads it after the click.
+pub(crate) fn take_pending_a11y_row() -> Option<(&'static str, Option<&'static str>)> {
+    accessibility_mac::take_pending_row()
 }
 
 /// A control asked for another pane (by label); `SettingsState` switches to it after the click.
@@ -20017,6 +20072,8 @@ mod bl4789_tests;
 
 #[cfg(test)]
 mod bl4797_tests;
+#[cfg(test)]
+mod bl9994_tests;
 
 #[cfg(test)]
 #[path = "bl3772_tests.rs"]

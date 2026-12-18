@@ -8,6 +8,7 @@
 //!  * the inspect report says, per window, the transition it is playing and what its open and close would play under the
 //!    reduced state the report names, so a capture (and the tour's evidence file beside it) carries the proof.
 
+use super::motion::{freeze_clock, FrozenClock};
 use super::motion::{
     dock_target, duration, frame_of, plan_for, sample, start_at, tick_at, motion_json_for, FRect, Kind,
 };
@@ -227,4 +228,66 @@ fn bl5317_the_report_calls_reduced_every_source_the_compositor_resolves_with() {
     assert!(r["motion"]["window_transition_ms"].as_f64().unwrap() > 0.0, "the open without Reduce Motion is in ms");
     assert_eq!(r["motion"]["substituted_tokens"].as_u64(), Some(0));
     let _ = motion_json_for(&off, w);
+}
+
+/// BL5315 (defect/40-motion-window-open-settled, reviews 2026-12-17-1859 / -2046 / -2139, screen 40 3/5: "Byte-identical
+/// to the settled capture. Opening timing, easing and intermediate rendering cannot be judged."). The tour's open step
+/// could not say what its capture showed: it grabbed blind. The report now answers, per window, the pose the open is at
+/// right now (`opening`: elapsed, progress, opacity, scale, when it began on the trace's clock) and the report's own
+/// clock (`now_ms`), which is the CLOCK_MONOTONIC clock the trace stamps with.
+#[test]
+fn bl5315_the_report_says_what_pose_an_open_is_at_now_and_when_it_began() {
+    let mut s = state(false);
+    let a = win(&mut s, 11, false);
+    let clock = freeze_clock();
+    let start = motion::now();
+    // one window's motion record as the inspect report gives it, and the report's clock
+    let read = |s: &CompositorState, id: u64| {
+        let mut last = None;
+        let r = report(s, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+        let w = r["windows"].as_array().unwrap().iter().find(|w| w["id"].as_u64() == Some(id)).expect("the window in the report");
+        let m = &w["motion"];
+        (m.clone(), m["now_ms"].as_u64().expect("the window's clock"))
+    };
+    // settled, nothing playing: no opening pose, no clock
+    let (m0, _) = read(&s, 11);
+    assert!(m0["opening"].is_null(), "a settled window has no opening pose");
+    assert!(m0["now_ms"].as_u64().is_some(), "the clock of the report is there whatever is playing");
+    let (_, settled_ms) = read(&s, 11);
+
+    // the tick with pixels commits starts the open at the frozen instant
+    let b = win(&mut s, 12, false);
+    tick_at(&mut s, start);
+    let m = s.motion.active.get(&b).expect("the open motion").clone();
+    let frame = frame_of(&s.windows[&b]);
+    let icon = dock_target(&s);
+    let open_ms = plan_for(Kind::Open, false).duration_ms;
+
+    let pose_at = |ms: u64| {
+        clock.advance(Duration::from_millis(ms));
+        let (w, now_ms) = read(&s, 12);
+        assert_eq!(w["playing"]["kind"].as_str(), Some("Open"));
+        let o = w["opening"].clone();
+        // the report's clock and the trace's clock are one clock: the motion began `start_ms` ago
+        assert_eq!(o["started_at_ms"].as_u64(), Some(m.start_ms()));
+        assert!(now_ms >= settled_ms, "the window's clock moved on: {now_ms} after {settled_ms}");
+        (o["elapsed_ms"].as_f64().unwrap(), o["progress"].as_f64().unwrap(), o["opacity"].as_f64().unwrap(), o["scale"].as_f64().unwrap(), o["done"].as_bool().unwrap())
+    };
+    let (e, p, op, sc, done) = pose_at(60);
+    assert!(e >= 55.0 && e <= 65.0, "elapsed at +60 ms is {e}");
+    assert!(p > 0.0 && p < 1.0 && (p - 60.0 / open_ms).abs() < 0.05, "progress at +60 ms is {p} of {open_ms} ms");
+    assert!(op > 0.0 && op < 1.0, "opacity mid-open is {op}");
+    assert!(sc > 0.9 && sc < 1.0, "scale mid-open is {sc}");
+    assert!(!done);
+    let (e, _, op2, sc2, done) = pose_at(1000);
+    assert_eq!(done, true, "the open is done after its duration");
+    assert!((e - 1060.0).abs() < 60.0, "elapsed 1060 ms after the open began, got {e}");
+    assert_eq!(op2, 1.0, "opacity after the open is 1");
+    assert!((sc2 - 1.0).abs() < 1e-6, "scale after the open is 1, got {sc2}");
+    // the pose is the one the trace records for the same instant: a reader that lines a capture up with the trace reads the same numbers
+    let v = sample(&m, motion::now(), frame, icon);
+    assert_eq!(v.opacity, op2);
+
+    let _ = a;
+    let _ = start;
 }

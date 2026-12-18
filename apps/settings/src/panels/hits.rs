@@ -467,6 +467,9 @@ pub enum Act {
     EditHostname,
     /// BL3584: the "Learn more" link in a pane's header opens the resolved help URL.
     LearnMore(String),
+    /// BL9887 (owner/settings-mac-accessibility): a macOS row of the Accessibility landing page opens its
+    /// destination (the pane by label) and, when the destination has such a heading, the section within it.
+    A11yOpen(&'static str, Option<&'static str>),
     /// BL2739: commit the edited device name (Save button in About pane).
     CommitHostname,
     /// BL1253: copy the Sankasi build id to the system clipboard.
@@ -1279,6 +1282,11 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let (url, _fallback) = crate::panels::settings_links::resolve_help_url("spotlight", &[]);
             crate::external_open::xdg_open(&url).map_err(|e| format!("could not open help: {e}"))?;
             Ok(format!("opened {url}"))
+        }
+        // BL9887: the row's chevron opens the pane (the host switches to it after the click and deep-links the section).
+        Act::A11yOpen(pane, section) => {
+            super::accessibility_mac::open_row(*pane, *section);
+            Ok("opening the destination".into())
         }
         Act::LearnMore(pane_id) => {
             let topics: Vec<&str> = crate::panels::settings_links::PANE_LINKS.iter().map(|l| l.topic).collect();

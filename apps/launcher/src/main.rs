@@ -3785,7 +3785,7 @@ fn draw_frame_with_opacity(
     // The old 11px/500 mismatch made chip labels appear smaller and bolder than
     // tile labels, producing inconsistent text sizing across the panel.
     let mut chip_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 400);
-    for cat in &categories {
+    if !spotlight_mode { for cat in &categories {
         let label = cat.label();
         // BL5315 VERIFY FAIL fix: pixel-measured chip width replaces character-
         // count estimation so labels are never truncated. The old formula
@@ -3816,7 +3816,7 @@ fn draw_frame_with_opacity(
             sankasi_toolkit::focus::draw_focus_ring_themed(buf, chip_x as f32, chip_y as f32, chip_w as f32, chip_h as f32, 4.0, theme);
         }
         chip_x += chip_w as i32 + chip_gap;
-    }
+    } }
 
     // BL2613: inline calculator result as first row with "=" prefix, monospace
     // tabular-nums font 15 px, text_primary token. Invalid expressions produce no
@@ -3840,7 +3840,7 @@ fn draw_frame_with_opacity(
     // BL5216: flat 48×48 glyphs on clear glass — replaces themed tiles with
     // uniform optical weight. All icons share identical bounding box and
     // visual density against the glass surface.
-    let matches = grid_apps(apps, query, uses); // BL3328: the recent apps first while the query is empty
+    let matches = if spotlight_mode { Vec::new() } else { grid_apps(apps, query, uses) }; // BL3328
     // BL5213: grid starts below the 8 px gutter + category chips (22 px) + calc row
     let grid_y = bar_y + bar_h as i32 + 8 + 22 + 8 + calc_row_h;
 
@@ -4271,7 +4271,6 @@ fn draw_frame_with_opacity(
         let primary = theme.token("text_primary").unwrap_or([255, 255, 255]);
         sankasi_toolkit::text::draw_text_top(buf, &mut pill_font, pill_x + pad_h, pill_y.max(0) + pad_v, text, primary);
     }
-
     // BL4926: a launch never ends silently — while a spawn is starting a small
     // spinner (an accent arc sweeping over the 140 ms press-feedback window) shows
     // at the card's bottom edge, and a failed spawn shows the friendly error line.

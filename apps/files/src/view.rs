@@ -2602,7 +2602,7 @@ use crate::dialogs::{ActiveDialog, BatchRename, BatchRenameMode, CopyProgress, C
 /// over the entire window for modal dialogs instead of pitch black. The parent
 /// content remains faintly visible through the scrim so dialogs never produce
 /// an opaque black void behind them.
-fn draw_modal_backdrop(buf: &mut Renderer, theme: &Theme, w: u32, h: u32) {
+pub(crate) fn draw_modal_backdrop(buf: &mut Renderer, theme: &Theme, w: u32, h: u32) {
     sankasi_toolkit::glass::draw_dialog_scrim(buf, theme, w, h);
 }
 
@@ -2962,6 +2962,10 @@ pub fn conflict_layout(w: u32, h: u32) -> ConflictLayout {
     ConflictLayout { dx, dy, w: dialog_w, h: dialog_h, pad, card_y, card_w: (dialog_w as i32 - 2 * pad - 12) / 2, card_h, field_y, btn_y, apply_y: btn_y + 32 + 12 }
 }
 
+
+/// BL10063 (astra1217/files-conflict-comparison, P1): the conflict is a 560 pt solid sheet with two equal columns
+/// (48 pt icon, filename, size, modified, parent path; 13 pt labels, 8 pt gaps) and distinct Skip, Keep Both and
+/// Replace actions; the comparison itself lives in [`crate::conflict_sheet`].
 pub fn draw_conflict_dialog(
     buf: &mut Renderer,
     theme: &Theme,
@@ -2970,187 +2974,8 @@ pub fn draw_conflict_dialog(
     w: u32,
     h: u32,
 ) {
-    // BL3446: slow enter animation (360 ms) per look-and-feel.md §9.
-    let age_ms = cd.open_instant.elapsed().as_millis();
-    let reduced = theme.reduce_motion;
-    let progress = if reduced || age_ms >= 360 { 1.0 } else { 1.0 - (1.0 - age_ms as f32 / 360.0).powi(3) };
-    let alpha = (progress * 255.0).round() as u8;
-
-    draw_modal_backdrop(buf, theme, w, h);
-
-    let l = conflict_layout(w, h);
-    let (dialog_w, dialog_h, pad, dx, dy) = (l.w, l.h, l.pad, l.dx, l.dy);
-    let btn_gap: i32 = 12;
-
-    let surface = theme.token("surface").unwrap_or(theme.panel);
- let border = theme.token("border").unwrap_or(theme.line);
-
- // BL3446: apply enter animation — skip rendering until visible.
-    if alpha == 0 { return; }
-    // BL5567 fix: use shared draw_dialog_box instead of local fill_rounded_rect
-    // with black shadow and straight borders. The shared helper uses blend_rounded
-    // for soft shadow, glass body at 92% α, and uniform_rim highlight per card-glass.md §1.1.
-    let _ = draw_dialog_box(buf, theme, w, h, dialog_w, dialog_h);
-
-    let fg = theme.fg;
-    let muted = theme.token("mut").unwrap_or(theme.mut_);
-    let warning = [231, 181, 94];
-
-    // Title
-    draw_text(buf, font, "File already exists", dx + pad, dy + 16, warning, true);
-
-    // BL3446: two file cards side by side within 480px width.
-    // Each card: (dialog_w - 2*pad - gap) / 2 = (480 - 48 - 12) / 2 = 210 px wide.
-    let card_gap: i32 = 12;
-    let card_w = (dialog_w as i32 - 2 * pad - card_gap) / 2;
-    let card_h: i32 = 140;
-    let card_y = dy + 48;
-    let card_bg = theme.token("panel").unwrap_or([27, 31, 37]);
-    let thumb_bg = theme.token("hover").unwrap_or([37, 42, 50]);
-    let icon_c = muted;
-
-    // Existing file card
-    let existing_card_bg = if !is_new_file_newer(cd.existing_modified, cd.new_modified) && cd.existing_modified != cd.new_modified {
-        theme.token("selected").unwrap_or([53, 105, 189])
-    } else {
-        card_bg
-    };
-    buf.fill_rounded_rect(dx + pad, card_y, card_w as u32, card_h as u32, 8, existing_card_bg);
-    draw_text(buf, font, "Existing", dx + pad + 8, card_y + 8, muted, true);
-    // 64×64 thumbnail with md radius (10 px) per BL3446
-    let tx = dx + pad + 8;
-    let ty = card_y + 28;
-    buf.fill_rounded_rect(tx, ty, 64, 64, 10, thumb_bg);
-    buf.fill_rect(tx + 20, ty + 12, 24, 32, icon_c);
-    buf.fill_rect(tx + 24, ty + 8, 16, 8, icon_c);
-
-    // File info beside thumbnail
-    let info_x = tx + 72;
-    let info_avail = card_w as i32 - 80;
-    draw_text(buf, font, &fit_cell_text(font, &cd.existing_name, info_avail), info_x, card_y + 32, fg, false);
-    let existing_size = format_size(cd.existing_size);
-    draw_text(buf, font, &existing_size, info_x, card_y + 52, muted, false);
-    let existing_mod = format_conflict_timestamp(cd.existing_modified);
-    draw_text(buf, font, &existing_mod, info_x, card_y + 72, muted, false);
-
-    // New file card
-    let new_card_x = dx + pad + card_w + card_gap;
-    let new_card_bg = if is_new_file_newer(cd.existing_modified, cd.new_modified) {
-        theme.token("selected").unwrap_or([53, 105, 189])
-    } else {
-        card_bg
-    };
-    buf.fill_rounded_rect(new_card_x, card_y, card_w as u32, card_h as u32, 8, new_card_bg);
-    draw_text(buf, font, "New", new_card_x + 8, card_y + 8, muted, true);
-    let ntx = new_card_x + 8;
-    let nty = card_y + 28;
-    buf.fill_rounded_rect(ntx, nty, 64, 64, 10, thumb_bg);
-    buf.fill_rect(ntx + 20, nty + 12, 24, 32, icon_c);
-    buf.fill_rect(ntx + 24, nty + 8, 16, 8, icon_c);
-    let ninfo_x = ntx + 72;
-    draw_text(buf, font, &fit_cell_text(font, &cd.new_name, info_avail), ninfo_x, card_y + 32, fg, false);
-
-    let new_size = format_size(cd.new_size);
-    draw_text(buf, font, &new_size, ninfo_x, card_y + 52, muted, false);
-    let new_mod = format_conflict_timestamp(cd.new_modified);
-    draw_text(buf, font, &new_mod, ninfo_x, card_y + 72, muted, false);
-
-    // Classification badges
-    {
-        let mut icons = IconCache::new();
-        let existing = std::path::Path::new(&cd.existing_parent).join(&cd.existing_name);
-        if let Some(l) = crate::classification::label_of(&existing) {
-            crate::classification::draw_badge(buf, theme, font, &mut icons, l, dx + pad + 8, card_y + card_h - 28, 24);
-        }
-        if let Some(l) = crate::classification::label_of(std::path::Path::new(&cd.new_source).join(&cd.new_name).as_path()).or_else(|| crate::classification::label_of(std::path::Path::new(&cd.new_source))) {
-            crate::classification::draw_badge(buf, theme, font, &mut icons, l, new_card_x + 8, card_y + card_h - 28, 24);
-        }
-    }
-
-    // Rename field
-    let field_y = card_y + card_h + 12;
-    let text_secondary = theme.token("text_secondary").unwrap_or(muted);
-    draw_text(buf, font, "Rename to", dx + pad, field_y + 6, muted, false);
-    let (fx, fw) = (dx + pad + 80, dialog_w as i32 - 2 * pad - 80);
-    let field_bg = theme.token("panel").unwrap_or([27, 31, 37]);
-    buf.fill_rounded_rect(fx, field_y, fw as u32, 28, 6, field_bg);
-    if cd.rename_focus {
-        let ring = theme.token("accent").unwrap_or([53, 105, 189]);
-        buf.fill_rect(fx, field_y, fw as u32, 2, ring);
-        buf.fill_rect(fx, field_y + 26, fw as u32, 2, ring);
-        buf.fill_rect(fx, field_y, 2, 28, ring);
-        buf.fill_rect(fx + fw - 2, field_y, 2, 28, ring);
-    }
-    let taken = !cd.rename_text.trim().is_empty() && !cd.rename_valid(&cd.rename_text);
-    let text_c = if taken { [255, 116, 121] } else if cd.rename_edited { fg } else { text_secondary };
-    draw_text(buf, font, &fit_cell_text(font, &cd.rename_text, fw - 20), fx + 10, field_y + 6, text_c, false);
-    if cd.rename_focus {
-        let cx = fx + 10 + font.measure(&fit_cell_text(font, &cd.rename_text, fw - 20)).ceil() as i32 + 1;
-        buf.fill_rect(cx, field_y + 6, 1, 16, fg);
-    }
-    if taken {
-        draw_text(buf, font, "Name taken", fx + fw + 8, field_y + 6, [255, 116, 121], false);
-    }
-    crate::controls::add(fx, field_y, fw as u32, 28, crate::controls::Act::ConflictRenameField);
-
-    // BL3220: the buttons are right-aligned in the 24 px padding, 12 px apart, the primary one (Keep Both, accent) right-most; with "Apply to all" ticked
-    // they say what they will do to every remaining file (Skip All, Replace All, Keep All, Rename All). Replace is the destructive one (danger label).
-    let btn_y = l.btn_y;
-    let btn_h: i32 = 32;
-    let all = cd.apply_to_all;
-    let btn_surface = theme.token("panel").unwrap_or([41, 46, 54]);
-    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    let danger = theme.token("danger").unwrap_or([217, 79, 79]);
-    let label_w = |font: &mut FontCache, t: &str| (font.measure(t).ceil() as i32 + 28).max(70);
-    let buttons: [(&str, crate::dialogs::ConflictAction, crate::controls::Act, bool); 4] = [
-        (if all { "Rename All" } else { "Rename" }, crate::dialogs::ConflictAction::Rename, crate::controls::Act::ConflictRename, false),
-        (if all { "Skip All" } else { "Skip" }, crate::dialogs::ConflictAction::Skip, crate::controls::Act::ConflictSkip, false),
-        (if all { "Replace All" } else { "Replace" }, crate::dialogs::ConflictAction::Replace, crate::controls::Act::ConflictReplace, true),
-        (if all { "Keep All" } else { "Keep Both" }, crate::dialogs::ConflictAction::KeepBoth, crate::controls::Act::ConflictKeepBoth, false),
-    ];
-    let widths: Vec<i32> = buttons.iter().map(|b| label_w(font, b.0)).collect();
-    let total: i32 = widths.iter().sum::<i32>() + btn_gap * (buttons.len() as i32 - 1);
-    let mut bx = dx + dialog_w as i32 - pad - total;
-    for ((label, action, act, destructive), bw) in buttons.iter().zip(widths.iter()) {
-        let selected = cd.selected_action == *action;
-        let primary = *action == crate::dialogs::ConflictAction::KeepBoth;
-        let base = if selected || primary { accent } else { btn_surface };
-        let face = sankasi_toolkit::press::fill(buf, theme, (bx, btn_y, *bw, btn_h), base, false);
-        buf.fill_rounded_rect(bx, btn_y, *bw as u32, btn_h as u32, 8, face);
-        let ink = if selected || primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else if *destructive { danger } else { fg };
-        let tw = font.measure(label).ceil() as i32;
-        draw_text(buf, font, label, bx + (bw - tw) / 2, btn_y + 8, ink, false);
-        crate::controls::add(bx, btn_y, *bw as u32, btn_h as u32, act.clone());
-        bx += bw + btn_gap;
-    }
-
-    // Apply to all: a real 16 x 16 checkbox (accent and a tick when on) and its label, then how many more files it reaches
-    let apply_y = l.apply_y;
-    crate::controls::add(dx + pad, apply_y, 300, 24, crate::controls::Act::ConflictApplyAll);
-    let (cbx, cby) = (dx + pad, apply_y + 4);
-    if cd.apply_to_all {
-        buf.fill_rounded_rect(cbx, cby, 16, 16, 4, accent);
-        for i in 0..3 {
-            buf.fill_rect(cbx + 3 + i, cby + 8 + i, 2, 2, [255, 255, 255]);
-        }
-        for i in 0..6 {
-            buf.fill_rect(cbx + 6 + i, cby + 10 - i, 2, 2, [255, 255, 255]);
-        }
-    } else {
-        buf.fill_rounded_rect(cbx, cby, 16, 16, 4, border);
-        buf.fill_rounded_rect(cbx + 1, cby + 1, 14, 14, 3, surface);
-    }
-    let apply_label = "Apply to all";
-    draw_text(buf, font, apply_label, dx + pad + 24, apply_y + 4, muted, false);
-    if cd.remaining_conflicts > 0 {
-        let scope_str = format!("({} more files)", cd.remaining_conflicts);
-        let scope_x = dx + pad + 24 + font.measure(apply_label).ceil() as i32 + 8;
-        draw_text(buf, font, &scope_str, scope_x, apply_y + 4, warning, false);
-    }
-    if cd.remaining_conflicts > 0 {
-        let rem_str = format!("{} more conflicts remaining", cd.remaining_conflicts);
-        draw_text(buf, font, &rem_str, dx + pad, apply_y + 28, muted, false);
-    }
+    let mut icons = IconCache::new();
+    crate::conflict_sheet::draw(buf, theme, font, &mut icons, cd, w, h);
 }
 
 /// BL1612: the review sheet before a large copy or move; same box, text, checkbox and buttons as the other dialogs.

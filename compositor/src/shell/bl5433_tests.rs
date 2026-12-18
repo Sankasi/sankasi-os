@@ -373,20 +373,24 @@ mod tests {
              (found {} non-bg pixels in x=0..6, y=400..680)", rim_pixels_at_left_edge);
     }
 
-    /// BL5321 supersedes BL9100: snap preview now uses accent-tinted fill at
-    /// 0.18α plus 4px luminous accent rim at 0.60α for unmistakable destination
-    /// visibility (defect/44-snap-preview scored 2/5 with prior subtle styling).
+    /// BL5321 supersedes BL9100 (BL9100's 0.18α fill / 0.60α rim were re-pinned by BL5321's first pass,
+    /// and BL5321's loop #84 pass spent the accent on the enclosure): the shipped destination is the
+    /// theme's neutral seat at 0.38α under a 4 px accent band at 0.85α. The pin follows the shipped
+    /// constants; the pixels themselves are measured by bl5321_tests (both paths) and the composed-frame
+    /// tests.
     #[test]
     fn bl9100_snap_preview_uses_popover_material_at_half_alpha_with_1px_rim() {
         let src = include_str!("mod.rs");
-        // BL5321: accent-tinted background fill at 0.18α.
-        assert!(src.contains("0.18_f32 * p * 255.0"),
-            "BL5321: fill alpha must be 0.18 α modulated by preview progress");
-        // BL5321: 4px luminous accent rim at 0.60α.
-        assert!(src.contains("0.60_f32 * p * 255.0"),
-            "BL5321: rim alpha must be 0.60 α modulated by preview progress");
-        assert!(src.contains("4.0 * s as f32, accent, rim_alpha"),
-            "BL5321: rim must be 4 px solid using accent colour");
+        // BL5321 loop #84: the seat is the theme's neutral at 0.38α (97/255), a restrained tint.
+        assert!(src.contains("body_alpha: 97"),
+            "BL5321: the seat must be the theme's neutral at 0.38 α (body_alpha 97)");
+        // the accent, spent on the enclosure: a 4 px band at 0.85α (217/255)
+        assert!(src.contains("rim_alpha: 217"),
+            "BL5321: the enclosure's band must be the accent at 0.85 α (rim_alpha 217)");
+        assert!(src.contains("let band = 4.0 * s as f32;"),
+            "BL5321: the rim must be the row's 4 px band");
+        assert!(src.contains("switcher::stroke_rr(pixels, pw, ph, preview_rect, rim_radius, band, look.rim, scale(look.rim_alpha));"),
+            "BL5321: the band is stroked with the accent at its alpha, scaled by progress");
         // 8 px gap from adjacent windows is preserved.
         assert!(src.contains("let gap = 8 * s"),
             "BL5321: snap preview must still inset by 8 px gap");

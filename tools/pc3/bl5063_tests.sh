@@ -30,7 +30,9 @@ done
 for a in motion-window motion-popover; do
   grep -q "    $a)" "$HERE/screen-tour.sh" && ok "screen-tour.sh action $a" || nope "screen-tour.sh action $a missing"
 done
-grep -q 'sleep 0.12; shot' "$HERE/screen-tour.sh" && ok "window-open grab inside the 360 ms slow token" || nope "window-open grab not timed inside the 360 ms token"
+# BL5315 (loop #110 reviews: screen 40 byte-identical to the settled capture): the open no longer grabs after a blind
+# sleep 0.12 - the instant comes from the compositor's report (tour-open-probe.py) or from a frame measured part way.
+grep -q 'shot_moment "\$id"' "$HERE/screen-tour.sh" && ok "window-open grab on the timed path (BL5315: the report says the instant)" || nope "window-open grab not on the timed path"
 grep -q 'sleep 0.12' "$HERE/screen-tour.sh" && ok "interrupt grabs mid-transition" || nope "interrupt grab not timed mid-transition"
 grep -q 'motion-window' "$HERE/screen-tour.sh" && grep -q 'tour-motion.py" reduce on' "$HERE/screen-tour.sh" && ok "reduced-motion open drives reduce_motion" || nope "reduced-motion open does not drive reduce_motion"
 # BL5316 (loop #61): the step block is read into a variable first. `awk ... | grep -q` under `set -o pipefail` reports

@@ -416,6 +416,7 @@ mkdir -p "$STG/DEBIAN" \
          "$STG/usr/lib/systemd/user" \
          "$STG/usr/lib/systemd/system/multi-user.target.wants" \
          "$STG/usr/lib/tmpfiles.d" \
+         "$STG/usr/lib/sysusers.d" \
          "$STG/etc/xdg/autostart" \
          "$STG/etc/greetd" \
          "$STG/etc/systemd/system/greetd.service.d" \
@@ -451,6 +452,14 @@ ln -sf ../sankasi-permissions.service "$STG/usr/lib/systemd/system/multi-user.ta
 cat > "$STG/usr/lib/tmpfiles.d/sankasi-permissions.conf" <<'TMP'
 d /run/sankasi 0755 root sankasi-surface -
 TMP
+cat > "$STG/usr/lib/sysusers.d/sankasi-permissions.conf" <<'SYS'
+g sankasi-surface - - - -
+g sankasi - - - -
+SYS
+mkdir -p "$STG/etc/adduser.conf.d"
+cat > "$STG/etc/adduser.conf.d/sankasi-permissions.conf" <<'ADDUSER'
+EXTRA_GROUPS="sankasi sankasi-surface"
+ADDUSER
 # BL1716: the desktop icon layer (a layer-shell Bottom client: icons, the desktop sheaf, the desktop menu), started by
 # image/start-session.sh like the top bar
 cp "$CARGO_TARGET_DIR/release/sankasi-desktop" "$STG/usr/bin/"
@@ -474,6 +483,14 @@ cp "$CARGO_TARGET_DIR/release/sankasi-polkit-agent" "$STG/usr/bin/"
 install -m 755 "$CARGO_TARGET_DIR/release/sankasi-keyring-prompt" "$STG/usr/bin/"
 mkdir -p "$STG/etc/xdg/autostart"
 install -m 644 "$IMAGE_DIR/autostart/sankasi-keyring-prompt.desktop" "$STG/etc/xdg/autostart/sankasi-keyring-prompt.desktop"
+# BL10076 (design review 17 Dec 10:35 PM: "all apps should be using Wayland"): the system default for Chromium and Electron.
+# The environment.d file is read by the user manager and by image/start-session.sh; /etc/chromium.d/sankasi-wayland is
+# sourced by the distro's chromium wrapper, so the flags reach Chromium from any launcher; and
+# sankasi-wayland-migrate rewrites the --ozone-platform=x11 workarounds people have in their own files.
+mkdir -p "$STG/usr/share/environment.d" "$STG/etc/chromium.d" "$STG/usr/bin"
+install -m 644 "$IMAGE_DIR/files/session-env/10-sankasi-wayland.conf" "$STG/usr/share/environment.d/10-sankasi-wayland.conf"
+install -m 644 "$IMAGE_DIR/files/chromium.d/sankasi-wayland" "$STG/etc/chromium.d/sankasi-wayland"
+install -m 755 "$IMAGE_DIR/usr/bin/sankasi-wayland-migrate" "$STG/usr/bin/sankasi-wayland-migrate"
 # BL4914: Sankasi OS /etc/os-release branding (the preinst diverts Debian's base-files copy aside).
 install -m 644 "$IMAGE_DIR/os-release" "$STG/etc/os-release"
 # the notification daemon (org.freedesktop.Notifications + toast surface): started by image/start-session.sh and, as a
@@ -856,9 +873,14 @@ restart_user_daemons() {
 case "$1" in
     configure)
         # BL10073: the broker owns the consent socket used by camera and ScreenCast.
-        if ! getent group sankasi-surface >/dev/null 2>&1; then
-            groupadd --system sankasi-surface || true
-        fi
+        if command -v systemd-sysusers >/dev/null 2>&1; then systemd-sysusers || true; fi
+        getent group sankasi >/dev/null 2>&1 || groupadd --system sankasi || true
+        getent group sankasi-surface >/dev/null 2>&1 || groupadd --system sankasi-surface || true
+        while IFS=: read -r _SK_USER _SK_X _SK_UID _SK_GID _SK_GECOS _SK_HOME _SK_SHELL; do
+            [ "${_SK_UID:-0}" -ge 1000 ] 2>/dev/null || continue
+            [ "${_SK_UID:-0}" -lt 60000 ] 2>/dev/null || continue
+            usermod -a -G sankasi,sankasi-surface "$_SK_USER" 2>/dev/null || true
+        done < /etc/passwd
         if command -v systemctl >/dev/null 2>&1; then
             systemctl daemon-reload || true
             systemctl enable --now sankasi-permissions.socket sankasi-permissions.service || true

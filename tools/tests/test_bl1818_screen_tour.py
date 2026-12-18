@@ -3,6 +3,10 @@
 The dry run lists the captures without touching the machine. The stubbed session runs the real tour script against stand-ins for the PC3
 tools (grim, sk-press, sk-click, the apps): a capture is the sequence of effective actions taken so far, so a step whose action does
 nothing (the removed hub's click found no hub on the bar) captures the same bytes as the step before it, which tour-unique.py catches.
+
+BL10035: the stand-ins are the tour's input tools — TOUR_INPUT_DIR points the script at them, so it never reaches for the host's
+sk-press — and the run starts no daemon (TOUR_NO_DAEMONS). Every run in a stubbed session is a new session of its own and is killed as
+a process group, so a test that ends badly leaves no tour pressing keys.
 """
 import hashlib
 import json
@@ -82,6 +86,11 @@ class StubbedSession(unittest.TestCase):
         self.bin.mkdir()
         self.log = t / 'actions.log'
         self.log.write_text('')
+        # BL10035: which input tool ran, and the two daemon sockets the tour may not create
+        self.tool_log = t / 'tools.log'
+        self.tool_log.write_text('')
+        self.keyd_sock = t / 'sk-keyd.sock'
+        self.clickd_sock = t / 'sk-clickd.sock'
         self.ui = t / 'ui'   # the stand-in compositor's state: files `launcher`, `query`, `toolbar`, `popup`
         self.ui.mkdir()
 
@@ -98,7 +107,8 @@ class StubbedSession(unittest.TestCase):
         # it also drives the stand-in compositor: Super toggles the launcher, letters type into it, Escape closes the capture toolbar,
         # then a popover, then the overview, then clears the query, then closes the launcher; Super+Tab opens the overview, which
         # closes the launcher unless STUB_KEEP_LAUNCHER is set
-        self.script(sk / 'sk-press', '#!/bin/bash\nargs=(); for a in "$@"; do case "$a" in --*) ;; [0-9.]*) ;; *) args+=("$a");; esac; done\n'
+        # BL10035: the stand-ins say which tool ran (a run that reached the host's sk-press is a failed test, not a tour)
+        self.script(sk / 'sk-press', '#!/bin/bash\necho "$0" >> "${TOOLLOG:-/dev/null}"\nargs=(); for a in "$@"; do case "$a" in --*) ;; [0-9.]*) ;; *) args+=("$a");; esac; done\n'
                     'k="${args[*]}"; U="$TOURUI"\n'
                     # STUB_TOOLBAR_ON_WAKE: the capture toolbar pops up on the first wake-up tap, after the tour's own clean-up (BL1956)
                     '[ "$k" = "shift" ] && { [ -n "$STUB_TOOLBAR_ON_WAKE" ] && [ ! -e "$U/woken" ] && touch "$U/woken" "$U/toolbar"; exit 0; }\n'
@@ -118,7 +128,8 @@ class StubbedSession(unittest.TestCase):
                     'tl=0; [ -e "$U/launcher" ] && [ -z "$STUB_NO_TILES" ] && tl=12\n'
                     'echo "capture=$st tiles=$tl popups=$p"\n')
         # a click at x = 999 lands on nothing (where the removed hub used to be): no action, the screen does not change
-        self.script(sk / 'sk-click.py', '#!/usr/bin/env python3\nimport os, sys\nif sys.argv[2:3] != ["999"]:\n    open(os.environ["TOURLOG"], "a").write("click:" + ",".join(sys.argv[1:]) + "\\n")\n    if sys.argv[1:2] == ["click"]:\n        open(os.environ["TOURUI"] + "/popup", "w").close()\n')
+        # BL10035: the stand-ins say which input tool ran (a run that reached the host's sk-press is a failed test)
+        self.script(sk / 'sk-click.py', '#!/usr/bin/env python3\nimport os, sys\nopen(os.environ.get("TOOLLOG", "/dev/null"), "a").write(os.path.abspath(__file__) + "\\n")\nif sys.argv[2:3] != ["999"]:\n    open(os.environ["TOURLOG"], "a").write("click:" + ",".join(sys.argv[1:]) + "\\n")\n    if sys.argv[1:2] == ["click"]:\n        open(os.environ["TOURUI"] + "/popup", "w").close()\n')
         kinds = ' '.join(bar_kinds)
         # the bar's layout dump still lists a hub, at a spot that now holds nothing (the old 02-hub situation)
         (sk / 'bar-layout.sh').write_text(f'bx() {{ [ "$1" = hub ] && echo "999 14" && return; for k in {kinds}; do [ "$k" = "$1" ] && echo "100 14" && return; done; }}\n')
@@ -135,17 +146,56 @@ class StubbedSession(unittest.TestCase):
                     ' show-session) [ -e "$U/locked" ] && echo yes || echo no ;; esac\n')
         self.script(self.bin / 'getent', '#!/bin/bash\necho "ann:x:1000:1000::/home/ann:/bin/bash"; [ -n "$STUB_ONE_ACCOUNT" ] || echo "bob:x:1001:1001::/home/bob:/bin/bash"\n')
         self.script(self.bin / 'notify-send', '#!/bin/bash\necho "notify:$*" >> "$TOURLOG"\n')
+        # BL10035: a sudo on the test's PATH is a failure — it is recorded and refuses
+        self.script(self.bin / 'sudo', '#!/bin/bash\necho "sudo:$*" >> "$TOOLLOG"\nexit 127\n')
+
+    def tour_env(self, **extra):
+        """The environment of a stubbed run: the stand-ins are the tour's input tools, no daemon is started,
+        the daemon sockets are the test's own (and must stay uncreated), and a sudo is recorded and refused."""
+        env = dict(os.environ, HOME=str(self.home), PATH=f'{self.bin}:' + os.environ['PATH'],
+                   TOURLOG=str(self.log), TOURUI=str(self.ui), TOOLLOG=str(self.tool_log),
+                   TOUR_STATE=str(self.bin / 'tour-state'),
+                   # BL10035: one directory of input tools — the stand-ins — and no daemons at all
+                   TOUR_INPUT_DIR=str(self.home / 'sk-checks'), TOUR_NO_DAEMONS='1',
+                   SK_KEYD_SOCK=str(self.keyd_sock), SK_CLICKD_SOCK=str(self.clickd_sock))
+        env.update(extra)
+        return env
 
     def run_tour(self, manifest=None, bar_kinds=('notifications', 'wifi', 'volume', 'power', 'user', 'datetime'), toolbar=False, **extra):
         self.build_stubs(bar_kinds)
         if toolbar:
             (self.ui / 'toolbar').touch()   # a capture toolbar left open by an earlier check
-        env = dict(os.environ, HOME=str(self.home), PATH=f'{self.bin}:' + os.environ['PATH'], TOURLOG=str(self.log), TOURUI=str(self.ui),
-                   TOUR_STATE=str(self.bin / 'tour-state'), **extra)
+        env = self.tour_env(**extra)
         if manifest:
             env['TOUR_MANIFEST'] = str(manifest)
-        r = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env, timeout=300)
+        r = self.run_script(env)
         return r, self.home / 'tour'
+
+    def run_script(self, env, timeout=300):
+        """The tour in a session of its own: whatever it leaves behind (a background capture, a daemon) is in
+        that group and dies with it, so a test that times out or fails leaves no tour running."""
+        p = subprocess.Popen(['bash', str(SCRIPT)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=env, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(os.getpgid(p.pid), subprocess.signal.SIGKILL)
+            out, err = p.communicate()
+            raise self.failureException(f'the tour did not finish in {timeout} s; its process group was killed')
+        return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+
+    def assert_standins_used(self, r):
+        """BL10035: the run used the stand-ins and nothing else — no sudo, no daemon socket, no /dev/uinput
+        (the only thing that opens one here is a key or pointer daemon, and none was started)."""
+        tools = [line for line in self.tool_log.read_text().splitlines() if line]
+        self.assertTrue(tools, f'no input tool ran at all\n' + r.stdout + r.stderr)
+        sk = self.home / 'sk-checks'
+        allowed = {str(sk / 'sk-press'), str(sk / 'sk-click.py')}
+        self.assertEqual(set(tools), allowed & set(tools) or allowed,
+                         f'the tour used an input tool that is not a stand-in: {sorted(set(tools) - allowed)}')
+        self.assertNotIn('sudo:', self.tool_log.read_text(), 'the tour ran sudo')
+        self.assertFalse(self.keyd_sock.exists(), 'the tour created the key daemon socket')
+        self.assertFalse(self.clickd_sock.exists(), 'the tour created the pointer daemon socket')
 
     def test_a_fresh_session_tour_captures_every_listed_screen_and_no_two_are_identical(self):
         r, tour = self.run_tour()
@@ -159,6 +209,42 @@ class StubbedSession(unittest.TestCase):
         self.assertEqual(dups, [], f'identical captures: {dups}')
         self.assertNotIn('DUPLICATE', r.stderr)
         self.assertEqual(subprocess.run(['python3', str(UNIQUE), str(tour)]).returncode, 0)
+
+    def test_bl10035_a_tour_under_the_stand_ins_opens_neither_sudo_nor_a_uinput_device(self):
+        r, tour = self.run_tour()
+        # the run's own verdict is not what this test is about (the manifest has steps the stand-ins do not
+        # cover); what matters is that every key and click went through a stand-in and nothing else
+        self.assertTrue(list(tour.glob('*.png')), 'the stand-in tour captured something')
+        self.assert_standins_used(r)
+        keys = [line for line in self.log.read_text().splitlines() if line.startswith('key:')]
+        self.assertGreater(len(keys), 10, f'the stand-in took the keys the tour pressed ({len(keys)})')
+
+    def test_bl10035_the_tour_refuses_to_press_the_hosts_keys_when_no_stand_in_is_there(self):
+        empty = Path(self.t.name) / 'no-tools'
+        empty.mkdir()
+        self.build_stubs(('notifications',))
+        r = self.run_script(self.tour_env(TOUR_INPUT_DIR=str(empty)))
+        self.assertNotEqual(r.returncode, 0, 'the tour ran with the host\'s own sk-press')
+        self.assertIn('REFUSED', r.stderr)
+        self.assertEqual(self.log.read_text(), '', 'no key was pressed')
+        self.assertFalse((self.home / 'tour').exists(), 'no capture was made')
+
+    def test_bl10035_a_killed_tour_leaves_no_tour_running(self):
+        self.build_stubs(('notifications',))
+        env = self.tour_env()
+        p = subprocess.Popen(['bash', str(SCRIPT)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=env, start_new_session=True)
+        # let it get past its start-up, then kill the whole group as a Ctrl-C or a timeout would
+        import time
+        for _ in range(100):
+            if self.log.read_text():
+                break
+            time.sleep(0.1)
+        os.killpg(os.getpgid(p.pid), subprocess.signal.SIGKILL)
+        p.wait(timeout=30)
+        time.sleep(0.5)
+        left = subprocess.run(['pgrep', '-f', str(SCRIPT)], capture_output=True, text=True).stdout.split()
+        self.assertEqual(left, [], f'a tour is still running after its group was killed: {left}')
 
     def test_a_step_that_opens_nothing_makes_the_tour_fail_as_the_hub_did(self):
         # the old 02-hub step: a bar click on an element the bar no longer has
@@ -205,9 +291,7 @@ class StubbedSession(unittest.TestCase):
         text = (sk / 'sk-press').read_text().replace('rm -f "$U/toolbar"; elif', 'true; elif')
         (sk / 'sk-press').write_text(text)
         (self.ui / 'toolbar').touch()
-        env = dict(os.environ, HOME=str(self.home), PATH=f'{self.bin}:' + os.environ['PATH'], TOURLOG=str(self.log), TOURUI=str(self.ui),
-                   TOUR_STATE=str(self.bin / 'tour-state'))
-        r = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env, timeout=300)
+        r = self.run_script(self.tour_env())
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('the capture toolbar or picker is up', r.stderr)
 

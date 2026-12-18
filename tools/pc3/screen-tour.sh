@@ -9,6 +9,18 @@
 export XDG_RUNTIME_DIR="/run/user/${TOUR_UID}" WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TOUR_UID}/bus"
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST=${TOUR_MANIFEST:-$HERE/tour-manifest.json}
+# BL10035 (tools/tour-test-injects-real-keys, P0): every input tool of the tour — the key injector
+# (sk-press), the pointer injector (sk-click.py), the bar layout dump (bar-layout.sh) and the click
+# helpers (pc3-click.py, pc3_px.py) — is taken from ONE directory, $TOUR_INPUT_DIR. It defaults to
+# $HERE (tools/pc3/, the shipped tools). A test points it at its stand-ins; with it set the tour uses
+# ONLY those tools and never falls back to the host's sk-press in PATH or /usr/local/bin, and it stops
+# before any key if the directory does not hold them. TOUR_NO_DAEMONS=1 starts no key or pointer daemon
+# and touches no daemon socket (the daemons are what open /dev/uinput).
+INPUT_DIR=${TOUR_INPUT_DIR:-$HERE}
+if [ -n "${TOUR_INPUT_DIR:-}" ] && [ ! -x "$INPUT_DIR/sk-press" ]; then
+  echo "tour: REFUSED: TOUR_INPUT_DIR=$INPUT_DIR holds no sk-press; the tour would press the host's real keys" >&2
+  exit 4
+fi
 # BL1818: --dry-run lists the captures (id, action, argument) without touching the machine
 if [ "${1:-}" = "--dry-run" ]; then
   python3 -I -c '
@@ -113,7 +125,8 @@ touch "$T/tour-skipped.txt"
 # All helpers (sk-press, sk-click.py, bar-layout.sh, pc3-input-lock.sh) are found
 # via $HERE or PATH; no host-specific working directory is required.
 cd "$HERE" || exit 1
-. ./pc3-input-lock.sh 2>/dev/null || true
+# BL10035: the lock-config helper and the bar layout come from the input directory when one is set
+[ -f "$INPUT_DIR/pc3-input-lock.sh" ] && . "$INPUT_DIR/pc3-input-lock.sh" 2>/dev/null || true
 # BL5204: daemons are started HERE in the tour, never in start-session.sh. Owner reports
 # the keyboard does not work when sk-press runs at session start (three root daemons on
 # the test laptop). The tour starts both daemons before any capture and stops them on exit via trap.
@@ -122,6 +135,9 @@ cd "$HERE" || exit 1
 _TOUR_KEYD_PID=""
 _TOUR_CLICKD_PID=""
 _tour_daemon_cleanup() {
+  # BL10035: under a test the tour touched nothing of the host's — no daemon, no daemon socket, no lock
+  # config, no wallpaper — so there is nothing to restore and nothing that may be stopped.
+  [ -n "${TOUR_NO_DAEMONS:-}" ] && return 0
   restore_lock_cfg
   # BL9997: a motion run killed mid-capture (this script's EXIT trap is the last
   # line of defence) leaves its generated wallpaper in desktop.json; if a motion
@@ -166,22 +182,24 @@ s.close()
 # BL9027: a socket that is there is not a daemon that is current: a leftover from an earlier run (killed before its trap) can be dead, or an older
 # sk-press without the HOLD/RELEASE verbs the switcher and shortcut-overlay steps need. It must answer RELEASE with OK; otherwise it is stopped
 # (by itself, or as root, which can reach any user's socket) and a current one is started.
-if [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] && ! keyd_cmd "RELEASE shift" >/dev/null 2>&1; then
+# BL10035: with TOUR_NO_DAEMONS set neither daemon is started, replaced or stopped — the block below
+# is the whole of the daemon handling and a test run skips it entirely.
+if [ -z "${TOUR_NO_DAEMONS:-}" ] && [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] && ! keyd_cmd "RELEASE shift" >/dev/null 2>&1; then
   echo "tour: the key daemon on ${SK_KEYD_SOCK:-/tmp/sk-keyd.sock} is dead or too old (no HOLD/RELEASE): replacing it" >&2
   _kd_stop() { python3 -I -c "
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3); s.connect(sys.argv[1]); s.sendall(b'STOP' + chr(10).encode()); s.makefile().readline()
 " "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" >/dev/null 2>&1; }
-  _kd_stop || sudo -n "$HERE/sk-press" --stop >/dev/null 2>&1 || true
+  _kd_stop || sudo -n "$INPUT_DIR/sk-press" --stop >/dev/null 2>&1 || true
   sleep 1
   rm -f "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" 2>/dev/null || sudo -n rm -f "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" >/dev/null 2>&1 || true
 fi
-if [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
+if [ -z "${TOUR_NO_DAEMONS:-}" ] && [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
   # BL9051: try sudo -n first (works on the test machine/VMs with passwordless sudo);
   # if that fails (the test laptop requires a password), fall back to running as the
   # current user. sk-press --serve creates /tmp/sk-keyd.sock owned by the
   # running user, so a user-owned daemon works for user-owned sessions.
-  sudo -n "$HERE/sk-press" --serve >/dev/null 2>&1 &
+  sudo -n "$INPUT_DIR/sk-press" --serve >/dev/null 2>&1 &
   _TOUR_KEYD_PID=$!
   # BL9367: extended from 6 to 12 iterations (3 s → 6 s) — the build host's sk-press
   # takes ~4 s to create the socket when started over non-interactive SSH.
@@ -193,7 +211,7 @@ if [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
   if [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
     kill "$_TOUR_KEYD_PID" 2>/dev/null; wait "$_TOUR_KEYD_PID" 2>/dev/null
     echo "tour: sudo -n failed for sk-press, trying as current user" >&2
-    "$HERE/sk-press" --serve >/dev/null 2>&1 &
+    "$INPUT_DIR/sk-press" --serve >/dev/null 2>&1 &
     _TOUR_KEYD_PID=$!
     for _kd_i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] && break
@@ -205,8 +223,8 @@ fi
 # Pointer daemon (BL5149): bar popover clicks need a persistent uinput pointer that
 # libinput picked up at seat0 enumeration. Without it, per-click uinput devices are
 # ignored by the compositor.
-if [ ! -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ]; then
-  _sk_click_bin="$HERE/sk-click.py"
+if [ -z "${TOUR_NO_DAEMONS:-}" ] && [ ! -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ]; then
+  _sk_click_bin="$INPUT_DIR/sk-click.py"
   if [ -x "$_sk_click_bin" ] && grep -q 'def serve' "$_sk_click_bin" 2>/dev/null; then
     sudo -n "$_sk_click_bin" --serve >/dev/null 2>&1 &
     _TOUR_CLICKD_PID=$!
@@ -270,8 +288,18 @@ __TOUR_CLICKD__
   [ -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ] || echo "tour: WARNING: sk-click pointer daemon did not start (bar popover clicks may fail)" >&2
 fi
 # wake: a bare Shift tap is input, so the 120 s idle dim (power_mgr DIM_LEVEL 0.35) never darkens a capture (a2, 26 Nov 19:20)
+# BL10035: the key injector's commands, in order. $INPUT_DIR/sk-press always; the host's global
+# installs only when no input directory was asked for (a test's run must use its own stand-in).
+_sk_press_cmds() {
+  printf '%s\n' "$INPUT_DIR/sk-press"
+  if [ -z "${TOUR_INPUT_DIR:-}" ]; then printf '%s\n' sk-press /usr/local/bin/sk-press; fi
+}
 # BL4627: sk-press lives in $HERE (tools/pc3/); fall back to PATH for hosts that install it globally.
-wake() { timeout 5 "$HERE/sk-press" shift >/dev/null 2>&1 || timeout 5 sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1 || { echo "tour: FAILED: no input injector works (sk-press in $HERE, PATH or /usr/local/bin): key presses cannot be delivered and shell-surface captures would be the bare desktop (BL4627)" >&2; exit 3; }; }
+wake() {
+  local c rc=1
+  while read -r c; do timeout 5 "$c" shift >/dev/null 2>&1 && rc=0 && break; done < <(_sk_press_cmds)
+  [ "$rc" -eq 0 ] || { echo "tour: FAILED: no input injector works (sk-press in $INPUT_DIR${TOUR_INPUT_DIR:+, and no other is tried under TOUR_INPUT_DIR}): key presses cannot be delivered and shell-surface captures would be the bare desktop (BL4627)" >&2; exit 3; }
+}
 # The tour never presses Print: since BL1820 Print opens the capture toolbar. Captures are grim's full-screen grabs of the output.
 # BL2039: the session's build: the sankasi-core package version (`1:0.1.0+<UTC commit time>.g<sha>`); TOUR_BUILD names another, for tests.
 tbuild() { if [ -n "${TOUR_BUILD:-}" ]; then echo "$TOUR_BUILD"; else dpkg-query -W -f='${Version}' sankasi-core 2>/dev/null; fi; }
@@ -337,7 +365,7 @@ wait_apps() {
 # runs). A key that did not reach a focused window is why loops #57-#60 shipped a settled window, so it can be sent
 # again by the caller.
 close_focused() {
-  if [ -e /etc/sankasi/test-vm ]; then key alt+f4; else timeout 5 python3 -I "$HERE/sk-click.py" key f4 alt >/dev/null 2>&1; fi
+  if [ -e /etc/sankasi/test-vm ]; then key alt+f4; else timeout 5 python3 -I "$INPUT_DIR/sk-click.py" key f4 alt >/dev/null 2>&1; fi
 }
 # BL5316 (loop #61): a grab of the instant - the timed motion captures. No pointer park, no wake and no capture-UI sweep
 # (the step ran clean_up a moment before): every helper call between the interrupt and grim is a millisecond of the
@@ -575,7 +603,7 @@ sys.exit(0 if b'OK' in r else 1)
   # BL4627: the tour runs from $HERE (tools/pc3/); look there first, then cwd for backwards compat.
   # BL4509: propagate the exit code so callers can distinguish click-delivery failure from popover-not-yet-open.
   # Previously `return` without $? masked pc3-click.py failures, causing silent retries that never succeeded.
-  local d rc; for d in . "$HERE"; do
+  local d rc; for d in . "$INPUT_DIR"; do
     if [ -f "$d/pc3-click.py" ] && [ -f "$d/pc3_px.py" ] && [ -f "$d/sk-click.py" ]; then
       timeout 20 python3 -I "$d/pc3-click.py" click "$1" "$2" >/dev/null 2>&1; rc=$?
       [ "$rc" -eq 0 ] || echo "tour: click($1,$2) failed via pc3-click.py (exit $rc)" >&2
@@ -585,7 +613,7 @@ sys.exit(0 if b'OK' in r else 1)
   timeout 20 python3 -I - "$1" "$2" >/dev/null 2>&1 <<'EOFPY'; rc=$?
 import json, os, socket, subprocess, sys
 x, y = float(sys.argv[1]), float(sys.argv[2])
-sk = os.path.join(os.getcwd(), "sk-click.py")
+sk = os.path.join(os.environ.get("TOUR_INPUT_DIR", os.getcwd()), "sk-click.py")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(5)
 s.connect(compositor_sock())
 data = b""
@@ -606,8 +634,10 @@ EOFPY
 # a key is held 0.3 s; a bare Super is a TAP (BL2641: Super held 300 ms shows the shortcut overlay, and its release is then not a tap, so
 # the launcher did not open: 02-launcher-search and 03-launcher-grid failed with "the launcher is not open")
 key() { local hold=0.3; [ "$1" = super ] && hold=0.08
-  # BL4627: sk-press lives in $HERE; fall back to PATH for hosts that install it globally.
-  timeout 20 "$HERE/sk-press" --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 /usr/local/bin/sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1; }
+  # BL10035: the input directory's sk-press (BL4627: the host's global installs when none was asked for).
+  local c
+  while read -r c; do timeout 20 "$c" --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 && return 0; done < <(_sk_press_cmds)
+  return 1; }
 # BL5589: type a string key by key through sk-press (space, "-", ".", "/" and ":" have their key names; lower case and digits are their own)
 type_text() {
   local str=$1 i c
@@ -615,7 +645,7 @@ type_text() {
     c=${str:i:1}
     case "$c" in ' ') c=space ;; ':') c=shift+semicolon ;; esac
     # what sk-press answers is kept (type.log): a key that is not delivered says why there instead of vanishing
-    timeout 20 "$HERE/sk-press" --settle 0.3 --hold 0.3 "$c" >>"$T/type.log" 2>&1 || echo "type_text: sk-press failed for '$c' (exit $?)" >>"$T/type.log"
+    timeout 20 "$INPUT_DIR/sk-press" --settle 0.3 --hold 0.3 "$c" >>"$T/type.log" 2>&1 || echo "type_text: sk-press failed for '$c' (exit $?)" >>"$T/type.log"
     sleep 0.08
   done
 }
@@ -625,14 +655,14 @@ type_text() {
 # switcher activation. HOLD keeps Alt down; RELEASE lifts it after the capture.
 # BL5589: hold and release Alt through the key daemon when it runs. A uinput keyboard created per call (sk-click.py seq) is not attached to the
 # seat in time, so on a VM the compositor never saw the Alt+Tab and the switcher steps found nothing; the daemon's device is the one it knows.
-alt_down_tab() { if keyd_cmd "HOLD alt" >/dev/null; then key Tab; else ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & ); fi; }
-alt_up() { keyd_cmd "RELEASE alt" >/dev/null || timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; }
+alt_down_tab() { if keyd_cmd "HOLD alt" >/dev/null; then key Tab; else ( timeout 25 python3 -I "$INPUT_DIR/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & ); fi; }
+alt_up() { keyd_cmd "RELEASE alt" >/dev/null || timeout 5 python3 -I "$INPUT_DIR/sk-click.py" seq up:alt >/dev/null 2>&1; }
 # BL1976: the terminal's cursor blinks, and a grab in its off phase has no cursor (review 2026-11-28-0017: absent in 11-terminal, present in
 # 30-two-windows): the tour starts it with a steady cursor, so a capture always has one
 steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_CURSOR_BLINK=0 "$@"; else "$@"; fi; }
 app() { # name settle cmd...
   local n=$1 s=$2; shift 2; ( steady "$@" >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); cap "$n" "$s" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; sleep 1; }
-. ./bar-layout.sh 2>/dev/null || true
+. "$INPUT_DIR/bar-layout.sh" 2>/dev/null || true
 # BL4863 (reopened, loop 12): bx prints a loud "FAIL ..." line to stderr AND exits nonzero
 # when the bar element is missing, but the stale or unread layout also makes it print FAIL on
 # stdout on some hosts; bxx must return only a numeric x, never text, so a click at a bad
@@ -761,7 +791,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # 20-settings-focus-ring were identical to the captures before them); the key daemon's device is long-lived, so the VM uses it
       for k in $ks; do
         if [ -e /etc/sankasi/test-vm ]; then key "$k"
-        else timeout 20 python3 -I "$HERE/sk-click.py" seq "tap:$k" wait:300 >/dev/null 2>&1; fi
+        else timeout 20 python3 -I "$INPUT_DIR/sk-click.py" seq "tap:$k" wait:300 >/dev/null 2>&1; fi
         sleep 0.6
       done
       cap_reset_retry "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x "$(basename "${cmd##* }" | cut -c1-15)" 2>/dev/null; sleep 1 ;;
@@ -926,7 +956,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       if [ "$opened" != 1 ]; then
         # BL5048 fallback: Super held past the 300 ms BL2641 threshold, held across the grab like the switcher's Alt
         for try in 1 2; do
-          keyd_cmd "HOLD super" >/dev/null || timeout 25 "$HERE/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
+          keyd_cmd "HOLD super" >/dev/null || timeout 25 "$INPUT_DIR/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
           held=1
           if wait_soverlay; then opened=1; break; fi
           keyd_cmd "RELEASE super" >/dev/null; held=0; key Escape; sleep 1
@@ -1033,9 +1063,75 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       clean_up
       case "$arg" in
         open)
+          # BL5315 (reviews 2026-12-17-1859 / -2046 / -2139 / -2208 / -2242, screens 26/27 2-3/5: "Byte-identical to the
+          # settled capture. Opening timing, easing and intermediate rendering cannot be judged"): the step launched Files,
+          # slept 120 ms, grabbed blind and compared nothing, and on every host of those loops the frame was the settled
+          # window. The step now takes a bare desktop and a settled reference of the very window first, launches Files
+          # again, and grabs the instant the compositor's report says the open is part way through (tour-open-probe.py:
+          # elapsed, progress, opacity, scale). A host with no inspect socket (/etc/sankasi/test-input off: the review
+          # hosts) has no report to read; there the frame itself is measured - brighter than the bare desktop and clearly
+          # short of the settled window - as BL5316's interrupt step measures its moment. A frame that is neither is not
+          # a capture of the opening: the step fails and ships no open capture.
+          # bl5315_pose: "elapsed opacity scale" of a Files window's open as the report says it now, empty when there is none
+          bl5315_pose() {
+            timeout 0.9 python3 -I "$HERE/tour-open-probe.py" probe /dev/null "${TOUR_OPEN_PROBE_APP:-sankasi-files}" 2>/dev/null \
+              | sed -n 's|^wrote /dev/null: .*open [0-9.]* ms: \([0-9.]*\) ms in, opacity \([0-9.e+-]*\), scale \([0-9.e+-]*\)$|\1 \2 \3|p'
+          }
+          # bl5315_bright <png>: mean grey of a frame, 0-255 (ImageMagick; nothing when it cannot read the frame)
+          bl5315_bright() { convert "$1" -colorspace Gray -resize 96x54! -depth 8 -format "%[fx:int(255*mean+0.5)]" info: 2>/dev/null; }
+          keep_unlocked
+          if ! wait_apps 0 3; then
+            contam "$id" "an application window is already up before the open: the capture would not show an opening"
+          fi
+          # the two ends: the bare desktop, and a settled reference of the same window
+          timeout 10 grim "$T/.bl5315-desk.png" 2>/dev/null
           ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
-          sleep 0.12; shot "$id" 0
-          sleep 2; shot "$id-settled" 0
+          wait_apps 1 2 >/dev/null   # bounded: a host with no inspect report waits it out instead of 8 s
+          sleep 1.5
+          timeout 10 grim "$T/.bl5315-ref.png" 2>/dev/null
+          kill "$(cat /tmp/t1)" 2>/dev/null; pkill -x sankasi-files 2>/dev/null; sleep 1.2
+          b_desk=$(bl5315_bright "$T/.bl5315-desk.png"); b_ref=$(bl5315_bright "$T/.bl5315-ref.png")
+          opened=; pose=
+          if [ -z "$b_desk" ] || [ -z "$b_ref" ] || [ $(( b_ref - b_desk )) -lt 8 ]; then
+            contam "$id" "the bare desktop or the settled reference could not be read (no window came up for it): the step cannot tell an opening from either end, so it ships none"
+          else
+            span=$(( b_ref - b_desk ))
+            # the opening: launch again; the report first (12 probes over ~4 s), else a frame measured part way
+            ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              wait_apps 1 0.2 >/dev/null
+              pose=$(bl5315_pose)
+              if [ -n "$pose" ]; then opened=1; break; fi
+              shot_moment "$T/.bl5315-try"
+              b_try=$(bl5315_bright "$T/.bl5315-try.png")
+              if [ -n "$b_try" ] && [ $(( b_try - b_desk )) -ge $(( span / 5 )) ] && [ $(( b_try - b_desk )) -lt $(( span * 9 / 10 )) ]; then
+                opened=1
+                break
+              fi
+              rm -f "$T/.bl5315-try.png" "$T/.bl5315-try.png.build.json"
+            done
+          fi
+          if [ -n "$opened" ]; then
+            # the grab follows the read: the instant the report said the open was part way, or the frame measured part way
+            shot_moment "$id"
+          else
+            rm -f "$T/$id.png" "$T/$id.build.json"
+            contam "$id" "no Files window was ever part way through its open (12 probes over ~4 s): the open capture would be the settled window, so none is shipped"
+          fi
+          # the settled end of the same window, as the review's pair
+          wait_apps 1 4 >/dev/null; sleep 1.5
+          shot "$id-settled" 0
+          kill "$(cat /tmp/t1)" 2>/dev/null; sleep 0.5
+          # the pair must not be the same picture: an open capture identical to the settled one shipped nothing
+          if [ -n "$opened" ] && cmp -s "$T/$id.png" "$T/$id-settled.png"; then
+            contam "$id" "the open capture is byte-identical to the settled capture: the frame was taken after the open, not in it"
+          fi
+          # on a host with a report, the pose the open was at is written beside the capture
+          if [ -n "$pose" ]; then
+            python3 -I "$HERE/tour-open-probe.py" probe "$T/$id.evidence.json" "${TOUR_OPEN_PROBE_APP:-sankasi-files}" >/dev/null 2>&1 \
+              || contam "$id" "the open was read part way but no evidence file of the pose could be written"
+          fi
+          rm -f "$T/.bl5315-desk.png" "$T/.bl5315-ref.png" "$T/.bl5315-try.png" "$T/.bl5315-try.png.build.json"
           kill "$(cat /tmp/t1)" 2>/dev/null ;;
         interrupt)
           # BL5316: send Alt+F4 through the compositor to trigger a proper
@@ -1199,49 +1295,67 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       fi
       key Escape; sleep 1 ;;
     snap-preview)
-      # BL5046: the snap preview captured mid-drag (a window dragged toward the left
-      # edge shows the frosted-glass preview of the target area before release) and
-      # a settled frame after the release, where the window has snapped to the half.
-      # The drag runs in the background so the grab lands while the button is held.
+      # BL5046: the snap preview captured mid-drag (a window dragged toward the left edge shows the
+      # destination before release) and a settled frame after the release, where the window has snapped to
+      # the half. The drag runs in the background so the grab lands while the button is held.
+      #
+      # BL5321 loop #89 (review 2026-12-17-2046, 1/5: "Snap preview cannot be assessed. Capture timing and
+      # interaction failure cannot be distinguished"): the two captures showed a BARE DESKTOP with the
+      # pointer at the left edge and, settled, the launcher grid. Both are interaction failures the step
+      # caused itself. It pressed Super+Down before dragging, and Super+Down on a window that is not
+      # maximised MINIMISES it (compositor/src/windows/mod.rs, RestoreAction::Minimise), so the window was
+      # gone before the drag began; the drag then pressed the wallpaper at a guessed point, and the chord
+      # that followed had no focused window, which opens the launcher. The step now proves there is a
+      # window to drag before it spends a capture on one, un-maximises only a window that fills the work
+      # area, and names the reason in the run log when there is nothing to capture.
       clean_up
-      ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
-      # BL5321: never drag at a window that is not mapped yet (a slow VM launch left the grab on the
-      # bare desktop): poll windows.json like the alt-tab step does before restoring and dragging
-      for _sw in $(seq 1 20); do
-        _wc=$(python3 -I -c "import json; print(len(json.load(open('$XDG_RUNTIME_DIR/sankasi/windows.json')).get('windows',[])))" 2>/dev/null || echo 0)
-        [ "$_wc" -ge 1 ] && break
-        sleep 0.5
-      done
-      key super+down; sleep 1
-      # BL5321 (loops #27-#51; reviews 2026-12-15-2228 and 2026-12-16-0424, 2/5: "no destination preview is
-      # visible", the settled frame "essentially the same floating window"): the press used to be taken
-      # 14 px ABOVE the window's top, on the theory that windows.json gives the client area and the SSD title
-      # bar is the strip above it. Files draws its own title row INSIDE its area (set_unified_titlebar), so
-      # that point was the wallpaper: no window saw the press, no drag began, and a drag that never begins
-      # has no preview and nothing to settle — every loop scored that same floating window. The grab is now
-      # the centre of the title bar the compositor's own window registry names (tour-snap.py), which is the
-      # bar for a decorated window and the client's row for a unified one.
       _reg="$XDG_RUNTIME_DIR/sankasi/windows.json"
-      _grab=$(python3 -I "$HERE/tour-snap.py" grab "$_reg" 2>/dev/null) || _grab=""
-      [ -n "$_grab" ] || _grab="960 80"   # no registry to read: the old guess, better than no drag at all
-      set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
-      # BL5321 reopen (loop #66, 2/5 "No destination preview is visible"): one drag that misses the title
-      # bar used to be captured as-is, so the review saw a floating window with no destination in it. The
-      # drag is now attempted up to three times: each attempt reads the point the registry names FRESH (the
-      # window may have moved or snapped since the last release), drags it into the left zone, and waits for
-      # the compositor to REPORT the destination (the registry's snap_preview, written by a11y_bridge as the
-      # drag lights the zone) rather than guessing a time inside the dwell. A miss waits the drag out -- its
-      # dwell is 6000 ms -- instead of spending the capture on a frame with nothing to look at.
+      # 1. a window to drag: launch Files and wait for the registry to name it, relaunching once. The old
+      #    poll counted windows.json entries with a fixed 4 s sleep first and never said what it found.
+      _win=0
+      for _launch in 1 2; do
+        ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+        for _sw in $(seq 1 40); do
+          python3 -I "$HERE/tour-snap.py" present "$_reg" >/dev/null 2>&1 && { _win=1; break; }
+          sleep 0.5
+        done
+        [ "$_win" = 1 ] && break
+        echo "snap-preview: launch $_launch put no window in the registry; relaunching" >&2
+        pkill -x sankasi-files 2>/dev/null; sleep 1
+      done
+      if [ "$_win" != 1 ]; then
+        rm -f "$T/$id.png" "$T/$id-settled.png" "$T/$id.build.json" "$T/$id-settled.build.json"
+        contam "$id" "no Files window ever appeared in the window registry (launched twice, 0 windows): the capture would be a drag with nothing to drag — an interaction failure, not capture timing"
+        kill "$(cat /tmp/t1)" 2>/dev/null
+        continue
+      fi
+      echo "snap-preview: before the drag: $(python3 -I "$HERE/tour-snap.py" state "$_reg" 2>/dev/null)" >&2
+      # 2. un-maximise only a window that fills the work area: that is the one case Super+Down restores.
+      #    On a normal floating window it minimises (BL5321 loop #89), which is how the desktop went bare.
+      if python3 -I "$HERE/tour-snap.py" fills "$_reg" 1920 >/dev/null 2>&1; then
+        key super+down; sleep 1
+        python3 -I "$HERE/tour-snap.py" present "$_reg" >/dev/null 2>&1 \
+          || { rm -f "$T/$id.png" "$T/$id-settled.png"; contam "$id" "Super+Down minimised the window instead of restoring it: no window left to drag"; kill "$(cat /tmp/t1)" 2>/dev/null; continue; }
+        echo "snap-preview: restored from maximised: $(python3 -I "$HERE/tour-snap.py" state "$_reg" 2>/dev/null)" >&2
+      fi
+      # 3. the drag: up to three attempts, each reading the point the registry names FRESH (the window may
+      #    have moved since the last release), and the grab waits for the compositor to REPORT the
+      #    destination (the registry's snap_preview) rather than guessing a time inside the dwell. There is
+      #    no guessed grab point any more: a registry that names no window means there is nothing to drag.
       _pv=0
       for _try in 1 2 3; do
         _grab=$(python3 -I "$HERE/tour-snap.py" grab "$_reg" 2>/dev/null) || _grab=""
-        [ -n "$_grab" ] || _grab="960 80"   # no registry to read: the old guess, better than no drag at all
+        if [ -z "$_grab" ]; then
+          echo "snap-preview: attempt $_try found no window in the registry; the window went away mid-step" >&2
+          sleep 1
+          continue
+        fi
         set -- $_grab; _gx=${1:-960}; _gy=${2:-80}
         echo "snap-preview: attempt $_try dragging from ($_gx, $_gy) to (16, 540)" >&2
-        # BL5321: endpoint x=16 lands within the 32px left-edge snap zone, and the 6000 ms DWELL holds the
+        # the endpoint x=16 lands within the 32 px left-edge snap zone, and the 6000 ms DWELL holds the
         # button there before release: with a uniform 20-step move the pointer is in the zone only for the
         # last step (~130 ms), so any fixed grab time missed the preview.
-        ( timeout 30 python3 -I "$HERE/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 6000 >/dev/null 2>&1 & echo $! > /tmp/t2 )
+        ( timeout 30 python3 -I "$INPUT_DIR/sk-click.py" drag "$_gx" "$_gy" 16 540 2600 6000 >/dev/null 2>&1 & echo $! > /tmp/t2 )
         for _i in $(seq 1 25); do
           if python3 -I "$HERE/tour-snap.py" preview "$_reg" >/dev/null 2>&1; then _pv=1; break; fi
           sleep 0.2
@@ -1252,26 +1366,29 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         [ -n "$_pid" ] && while kill -0 "$_pid" 2>/dev/null; do sleep 0.5; done
         sleep 1
       done
-      [ "$_pv" = 1 ] || echo "snap-preview: three drags lit no destination; the mid-drag frame shows the fallback state" >&2
+      [ "$_pv" = 1 ] || echo "snap-preview: three drags lit no destination (the registry never reported a snap zone); the mid-drag frame shows the fallback state" >&2
       shot "$id" 0 nopark   # the pointer is NOT parked: it stays in the zone, as evidence of the drag
-      # the settled frame: the window in its half. The release is ~8.5 s after the drag started; the poll
-      # waits for the window to sit at the left edge (up to 6 s) so the frame is the snapped result.
-      sleep 3; _sn=0
+      # 4. the settled frame: the window in its half. The release is ~8.5 s after the drag started; the poll
+      #    waits for the window to sit at the left edge (up to 6 s) so the frame is the snapped result.
+      sleep 2; _sn=0
       for _i in $(seq 1 30); do
         if python3 -I "$HERE/tour-snap.py" snapped "$_reg" 2 >/dev/null 2>&1; then _sn=1; break; fi
         sleep 0.2
       done
-      [ "$_sn" = 1 ] || echo "snap-preview: the window never reached the left edge; capturing anyway" >&2
-      shot "$id-settled" 0
-      # BL9964 (review0714/invoked-overlays-blank): when the release never snapped the window, snap with
-      # the Super+Left chord (a tap - reliable in the two-windows step every loop) and re-shoot, so the
-      # review always sees the snap destination's end state instead of a floating window.
       if [ "$_sn" != 1 ]; then
-        key super+left; sleep 0.8
-        python3 -I "$HERE/tour-snap.py" snapped "$_reg" 2 >/dev/null 2>&1 \
-          || echo "snap-preview: Super+Left did not snap either; the settled capture shows the fallback state" >&2
-        shot "$id-settled" 0
+        # BL9964 (review0714/invoked-overlays-blank): when the release never snapped the window, the chord
+        # does (a tap - reliable in the two-windows step every loop). It is sent only while a window is
+        # focused: Super with no focused window opens the launcher, which is what the settled capture showed
+        # in loops #84 to #89. The decision is taken BEFORE the grab, so the settled frame is shot once.
+        key super+left; sleep 1
+        for _i in $(seq 1 15); do
+          if python3 -I "$HERE/tour-snap.py" snapped "$_reg" 2 >/dev/null 2>&1; then _sn=1; break; fi
+          sleep 0.2
+        done
+        [ "$_sn" = 1 ] || echo "snap-preview: neither the release nor Super+Left put the window in the left half; the settled capture shows the fallback state" >&2
       fi
+      key Escape; sleep 0.5   # no overlay (launcher, overview) may sit over the settled frame
+      shot "$id-settled" 0
       kill "$(cat /tmp/t1)" 2>/dev/null
       sleep 1 ;;
     browse-url)

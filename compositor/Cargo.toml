@@ -6,7 +6,15 @@ license = "Apache-2.0"
 description = "Sankasi OS Wayland compositor"
 
 [features]
-default = ["wayland", "session-dbus"]
+default = ["wayland", "session-dbus", "xwayland"]
+# BL10077 (PREPARE): the Xwayland/XWM code path — the only entry points that ever start an X server
+# (wayland_socket::start_xwayland and its dispatch_clients retry, xwayland::XWaylandManager::spawn_for_client)
+# and the session decision xwayland_wanted — consult this feature, which resolves at compile time.
+# It stays ON in the default build until the coordinator flips it (BL10076 verified on the test machine): then the
+# shipped build is `--no-default-features --features wayland,session-dbus` and no Xwayland process can
+# start, whatever the environment asks for. The code stays compiled (the packages' BL664 marker string
+# and every X11 window policy module are unchanged), so the flip is behavioural, not a rewrite.
+xwayland = []
 # logind and polkit agent (zbus 4) — fixed by w140
 session-dbus = []
 # BL2139: lets a headless test point the lock screen's PAM conversation at its own service directory (`pam_auth::use_test_confdir`).
@@ -175,7 +183,10 @@ required-features = ["wayland"]
 [dev-dependencies]
 sankasi-avatars = { path = "../crates/sankasi-avatars" }
 # BL2139: the integration tests get the `test-pam` feature of this very crate
-sankasi-compositor = { path = ".", features = ["test-pam"] }
+# default-features = false: BL10077's `xwayland` feature lives in this crate's defaults; without this the
+# dev-dependency edge would unify the defaults back in and `--no-default-features` test builds would still
+# carry X11 support.
+sankasi-compositor = { path = ".", default-features = false, features = ["test-pam"] }
 sankasi-test-timing = { path = "../crates/test-timing" }
 serial_test = "3"
 # the apps' own toolkit, as a real client on the socket (toolkit_later_frames.rs)

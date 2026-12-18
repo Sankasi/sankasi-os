@@ -250,6 +250,9 @@ mod bl621_motion_tests;
 #[cfg(test)]
 #[path = "bl5163_tests.rs"]
 mod bl5163_tests;
+/// BL10077 (PREPARE): the Xwayland feature gate — runs in both feature configurations.
+#[cfg(test)]
+mod bl10077_tests;
 #[cfg(test)]
 #[path = "bl5178_tests.rs"]
 mod bl5178_tests;

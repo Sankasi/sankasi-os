@@ -1255,7 +1255,19 @@ impl SettingsState {
                 }
             }
             self.sync_wallpaper_focus();
-            // a control may ask for another pane (Users' device name opens About's editor)
+            // a control may ask for another pane (Users' device name opens About's editor; BL9887: an
+            // Accessibility row's chevron opens its destination and deep-links the section within it)
+            if let Some((label, section)) = crate::panels::take_pending_a11y_row() {
+                if let Some(i) = PANELS.iter().position(|p| p.label() == label) {
+                    if i != self.active {
+                        self.set_active_panel(i);
+                    }
+                    self.save_active_panel();
+                    if let Some(section) = section {
+                        self.request_section(section);
+                    }
+                }
+            }
             if let Some(label) = crate::panels::take_pending_pane() {
                 if let Some(i) = PANELS.iter().position(|p| p.label() == label) {
                     self.active = i;

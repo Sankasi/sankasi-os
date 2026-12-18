@@ -472,6 +472,13 @@ impl XWaylandManager {
     /// binary resolution via `which`; falls back to simulated lifecycle when
     /// the binary is absent (headless test environments).
     pub fn spawn_for_client(&mut self, state: &CompositorState) -> Result<String> {
+        // BL10077 (PREPARE): the manager's own spawn path consults the same gate as the session's
+        // (crate::wayland_socket::xwayland_spawn_allowed) — a build without the `xwayland` feature
+        // starts no X server from here either.
+        if let Err(why) = crate::wayland_socket::xwayland_spawn_allowed() {
+            warn!("BL10077: spawn_for_client refused: {why}");
+            return Err(anyhow::anyhow!(why));
+        }
         let disp_str = self.ensure_instance()?;
 
         // Derive DPI from primary output scale: 96 * ceil(scale).

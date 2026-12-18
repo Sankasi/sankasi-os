@@ -428,13 +428,18 @@ fn bl194_titlebar_is_28px_with_macos_identity_buttons_and_no_app_name() {
 // BL5321: snap preview silhouette is opaque and unmistakable
 // ---------------------------------------------------------------------------
 
-/// BL5321 (re-pinned to the shipped design, bbdf084957 and 7afb0eb344): the
-/// destination is a solid accent seat — a flat body below the windows and a
-/// closed frame with the label badge above them — never a frost tint over the
-/// background (owner rule, 15 Dec: no glass on window bodies). Composed through
-/// `compose_physical_except`, the shipped whole-frame path (the same paint the
-/// GPU layered frame carries): pixels inside the zone must be visibly distinct
-/// from the same frame with no destination lit.
+/// BL5321 (re-pinned twice: bbdf084957/7afb0eb344, then loop #84's review
+/// 2026-12-17-1558 — "the large translucent blue destination is visually
+/// dominant … prefer restrained neutral destination feedback"): the destination
+/// is the theme's NEUTRAL seat at a restrained alpha under a closed 4 px accent
+/// enclosure (owner rule, 15 Dec: solid Light/Dark colours, no glass, no blur).
+/// The seat is restrained by design, so the samples are the zone's own area
+/// AROUND the dragged window — over it the window covers the seat, which says
+/// nothing about the destination. Composed through `compose_physical_except`,
+/// the shipped whole-frame path (the same paint the GPU layered frame carries):
+/// pixels inside the zone must be visibly distinct from the same frame with no
+/// destination lit. The accent band itself is measured pixel-exact by
+/// bl5321_composed_tests and bl5321_tests.
 #[test]
 fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
     let mut state = setup_headless();
@@ -462,29 +467,33 @@ fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
     let pixels = shell::compose_physical_except(&state, 1, None).expect("the shipped frame must compose");
     let w = state.output.logical_size().0;
 
-    // Sample pixels well inside the left-half destination: the zone is the whole
-    // left half at 1x (snap_zone_rect), so every point sits on the solid body,
-    // the frame or the badge — never on raw background.
-    let sample_points: [(u32, u32); 10] = [
-        (100, 100), (200, 200), (300, 300), (400, 400), (500, 500),
-        (100, 800), (300, 600), (700, 200), (800, 900), (450, 700),
+    // Sample pixels of the left-half destination that the dragged window
+    // (200,200 800x600) does not cover and that clear the 32 px top bar: over
+    // them the zone's seat is the topmost paint, so every point differs from
+    // the same frame with no destination lit.
+    let sample_points: [(u32, u32); 9] = [
+        (100, 100), (500, 100), (900, 100),
+        (60, 300), (100, 500), (60, 700),
+        (100, 900), (500, 900), (900, 900),
     ];
     let mut distinct_count = 0;
     for (sx, sy) in &sample_points {
         let idx = (*sy * w + *sx) as usize * 4;
         let px = [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
         let bg_px = [bg_pixels[idx], bg_pixels[idx + 1], bg_pixels[idx + 2]];
-        // The solid seat must shift pixel values away from the raw background.
-        // At least one channel must differ by >5 units, proving the paint ran.
+        // The restrained seat must still shift pixel values away from the raw
+        // background: at 0.38α a seat that differs from the background by 14+
+        // per channel moves it by >5. A point that does not move at all carries
+        // no destination paint.
         let differs = px.iter().zip(bg_px.iter())
             .any(|(a, b)| (*a as i32 - *b as i32).abs() > 5);
         if differs { distinct_count += 1; }
     }
-    // At least 6 of 10 sample points must show the solid destination's paint
-    // instead of the raw background, proving the frame carries it.
-    assert!(distinct_count >= 6,
-        "BL5321: the snap destination must be visually distinct from the background \
-         ({} of 10 points differed, need ≥6). The solid seat is not painted.",
+    // At least 7 of 9 sample points must show the destination's seat instead of
+    // the raw background, proving the frame carries it.
+    assert!(distinct_count >= 7,
+        "BL5321: the snap destination's seat must be visible around the dragged window \
+         ({} of 9 points differed, need ≥7). The restrained seat is not painted.",
         distinct_count);
 }
 

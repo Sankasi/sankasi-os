@@ -2959,8 +2959,9 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                                     }
                                     // BL413: User button opens dedicated user popover (not ControlCentre).
  Element::User => state.toggle_popup(PopupKind::UserMenu, anchor_x),
-                                    // BL9800: the clock opens the notifications (macOS), the bell is gone
-                                    Element::DateTime(_) => state.toggle_popup(PopupKind::Notifications, anchor_x),
+                                    // BL5605: Enter on the clock opens the calendar and events popover (the keyboard has no right click,
+                                    // and the clock's own popover is the calendar); the notification centre stays on Super+N
+                                    Element::DateTime(_) => state.toggle_popup(PopupKind::Calendar, anchor_x),
                                     Element::ShowDesktop => {
                                         // Reuse click handler logic for show-desktop.
                                         state.handle_click(*ex, 14.0, false);
@@ -6449,9 +6450,12 @@ impl State {
                 self.toggle_popup(PopupKind::UserMenu, anchor_x);
             }
             Element::DateTime(_) => {
-                // BL9800 (design review 14 Dec 11:58, macOS): the clock opens the notifications, the bell is gone; the calendar is
-                // the clock's secondary click
-                self.toggle_popup(if right_click { PopupKind::Calendar } else { PopupKind::Notifications }, anchor_x);
+                // BL5605 (loop 2026-12-17-2208: the 04-bar-datetime capture showed the Notification centre because BL9800 pointed the
+                // clock's left click at it): the clock's popover is the calendar and upcoming events (BL6465's row title;
+                // look-and-feel.md: "Calendar & upcoming-events popover"), so a click on the clock — which is what it looks like —
+                // opens it. The notification centre is reached by Super+N (BL2374), the bell slot and the Control Centre.
+                let _ = right_click;
+                self.toggle_popup(PopupKind::Calendar, anchor_x);
             }
             // BL1823: the recording indicator stops the recording
             Element::Capture { active: true } => crate::activation::request_stop_recording(),
@@ -9331,3 +9335,9 @@ mod bl9709_tests {
 pub(crate) fn net_status_of(published: Option<sankasi_network::presence::NetworkStatus>, nm: crate::bar::ConnectivityState) -> sankasi_network::presence::NetworkStatus {
     published.unwrap_or_else(|| sankasi_network::presence::NetworkStatus::from_nm(nm == crate::bar::ConnectivityState::Limited))
 }
+
+/// BL5605 (defect/04-bar-datetime): the clock's popover is the calendar and upcoming events, reached by a left click
+/// and by the keyboard's Enter on the clock.
+#[cfg(test)]
+#[path = "bl5605_clock_opens_calendar_tests.rs"]
+mod bl5605_clock_opens_calendar_tests;

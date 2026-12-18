@@ -1,0 +1,13 @@
+# BL10076 (design review 17 Dec 10:35 PM: "all apps should be using Wayland"): the system default for Chromium and for every
+# Electron app that reads it, on the distro's own mechanism.
+#
+# The Debian chromium wrapper sources /etc/chromium.d/* and passes CHROMIUM_FLAGS on, so this is the one place where a
+# flag reaches Chromium no matter which .desktop file or launcher started it - including the Teams and other Chrome web
+# apps the owner runs, whose launchers used to say --ozone-platform=x11. Google Chrome has no such snippet directory, so
+# for it the session carries ELECTRON_OZONE_PLATFORM_HINT (see files/session-env) and sankasi-wayland-migrate rewrites
+# the launcher's own --ozone-platform=x11.
+#
+# BL9648 (the Chrome-on-Wayland dmabuf crash these flags worked around) is fixed, so Wayland is the default again.
+# WaylandWindowDecorations lets Chromium draw its own title bar and tab strip (BL10075) instead of an X11 server one;
+# WebRTCPipeWireCapturer is screen sharing through the portal (BL10073) rather than through X11.
+CHROMIUM_FLAGS="${CHROMIUM_FLAGS} --ozone-platform=wayland --enable-features=WaylandWindowDecorations,WebRTCPipeWireCapturer"

@@ -124,12 +124,17 @@ fn bl9964_snap_preview_is_full_strength_150ms_into_the_drag_without_reduced_moti
     assert_eq!(progress, 1.0, "150 ms is past the 140 ms window.snap_preview token");
     s.cursor_position = (16.0, 540.0);
     let f = crate::shell::capture_screenshot(&s).expect("composed frame");
-    // zone fill away from the dragged window, tinted toward the accent
+    // BL5321 loop #84 (review 2026-12-17-1558: "prefer restrained neutral destination feedback"): the zone's
+    // seat is the theme's neutral at a restrained alpha, so what proves the preview is lit at 150 ms is the
+    // seat having been painted (the frame differs from the wallpaper) and the accent enclosure over it.
     let fill = px(&f, 600, 300);
-    assert!(fill[2] >= WP[2] + 15, "accent-tinted zone fill at 150 ms without reduced motion: {fill:?}");
-    // the 4 px luminous rim at the zone edge
+    let seat_drift = (0..3).map(|k| (fill[k] as i32 - WP[k] as i32).unsigned_abs()).sum::<u32>();
+    assert!(seat_drift > 0, "the zone's seat must be painted at 150 ms without reduced motion: {fill:?} over {WP:?}");
+    // the 4 px accent rim at the zone edge, full strength
     let rim = px(&f, 600, 8 + 2);
-    assert!(rim[2] >= WP[2] + 60, "4 px luminous accent rim at 150 ms: {rim:?}");
+    let rim_drift = (0..3).map(|k| (rim[k] as i32 - WP[k] as i32).unsigned_abs()).sum::<u32>();
+    assert!(rim_drift >= 90, "4 px accent rim at 150 ms: {rim:?} over {WP:?}");
+    assert!(rim[2] > fill[2], "the rim's blue leads the seat's, so the enclosure reads over it: rim {rim:?} seat {fill:?}");
     // the right half stays the plain wallpaper: the destination is a distinct region
     assert_eq!(px(&f, 1400, 300), WP, "outside the snap zone the frame is unchanged wallpaper");
 }

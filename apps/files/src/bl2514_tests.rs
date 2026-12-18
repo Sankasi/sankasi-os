@@ -36,7 +36,7 @@ fn make_conflict_dialog(remaining: usize) -> ConflictDialog {
     cd
 }
 
-/// BL2514: conflict dialog renders both thumbnail placeholders (64×64 px each).
+/// BL2514 / BL10063: the conflict sheet renders both file icons (48×48 px, one per column).
 #[test]
 fn bl2514_both_thumbnails_render_in_conflict_dialog() {
     let theme = Theme::dark();
@@ -47,54 +47,31 @@ fn bl2514_both_thumbnails_render_in_conflict_dialog() {
     let cd = make_conflict_dialog(3);
     draw_conflict_dialog(&mut buf, &theme, &mut font, &cd, 900, 600);
 
-    let _bg = rgb_to_u32(theme.bg);
-    let thumb_bg = theme.token("hover").unwrap_or([37, 42, 50]);
-    let thumb_color = rgb_to_u32(thumb_bg);
+    let l = crate::conflict_sheet::layout(900, 600);
+    let col_bg = rgb_to_u32(if theme.dark { [52, 52, 56] } else { [255, 255, 255] });
     let stride = buf.size_px().0 as usize;
-
-    // Count thumbnail-bg pixels in the expected regions
-    // Existing thumbnail: roughly at (dx+30, dy+80) to (dx+94, dy+144)
-    // New thumbnail: roughly at (dx+370, dy+80) to (dx+434, dy+144)
-    // Dialog centered: dx ≈ (900-700)/2 = 100, dy ≈ (600-420)/2 = 90
-    let l = crate::view::conflict_layout(900, 600);
-    let (dx, _dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
-
-    let ex = dx + l.pad + 8;
-    let nx = dx + l.pad + l.card_w + 12 + 8;
-    let ty = l.card_y + 28;
-    let mut existing_thumb_pixels = 0u32;
-    for py in ty..(ty + 64) {
-        for px in ex..(ex + 64) {
-            if py >= 0 && px >= 0 {
-                let p = buf.pixels()[py as usize * stride + px as usize];
-                if p == thumb_color {
-                    existing_thumb_pixels += 1;
-                }
-            }
-        }
-    }
-
-    let mut new_thumb_pixels = 0u32;
-    for py in ty..(ty + 64) {
-        for px in nx..(nx + 64) {
-            if py >= 0 && px >= 0 {
-                let p = buf.pixels()[py as usize * stride + px as usize];
-                if p == thumb_color {
-                    new_thumb_pixels += 1;
+    // One icon per column, centred in its column, 48 px across.
+    let mut icon_pixels = [0u32; 2];
+    for (i, col_x) in [l.sx + crate::conflict_sheet::SHEET_PAD, l.sx + crate::conflict_sheet::SHEET_PAD + l.col_w + crate::conflict_sheet::COLUMN_GAP].iter().enumerate() {
+        let ix = col_x + (l.col_w - crate::conflict_sheet::ICON_SIZE) / 2;
+        for py in l.icon_y..(l.icon_y + crate::conflict_sheet::ICON_SIZE) {
+            for px in ix..(ix + crate::conflict_sheet::ICON_SIZE) {
+                if py >= 0 && px >= 0 && buf.pixels()[py as usize * stride + px as usize] != col_bg {
+                    icon_pixels[i] += 1;
                 }
             }
         }
     }
 
     assert!(
-        existing_thumb_pixels > 100,
-        "BL2514: existing file thumbnail must render visible content, got {} non-bg pixels",
-        existing_thumb_pixels
+        icon_pixels[0] > 100,
+        "BL2514: existing file icon must render visible content, got {} pixels",
+        icon_pixels[0]
     );
     assert!(
-        new_thumb_pixels > 100,
-        "BL2514: new file thumbnail must render visible content, got {} non-bg pixels",
-        new_thumb_pixels
+        icon_pixels[1] > 100,
+        "BL2514: incoming file icon must render visible content, got {} pixels",
+        icon_pixels[1]
     );
 }
 
@@ -116,7 +93,7 @@ fn bl2514_apply_to_all_persists_across_batch() {
     );
 }
 
-/// BL2514: scope indicator renders when remaining_conflicts > 0.
+/// BL2514 / BL10063: the sheet shows the remaining-conflicts scope beside the Apply to remaining conflicts checkbox.
 #[test]
 fn bl2514_scope_indicator_renders_with_remaining_conflicts() {
     let theme = Theme::dark();
@@ -128,46 +105,29 @@ fn bl2514_scope_indicator_renders_with_remaining_conflicts() {
     draw_conflict_dialog(&mut buf, &theme, &mut font, &cd, 900, 600);
 
     let bg = rgb_to_u32(theme.bg);
-    let warning = [231u8, 181u8, 94u8];
+    let l = crate::conflict_sheet::layout(900, 600);
     let stride = buf.size_px().0 as usize;
 
-    // Count warning-colored pixels in the scope indicator region (near apply-to-all checkbox)
-    // The scope text "(3 more files)" is rendered in warning color
-    let l = crate::view::conflict_layout(900, 600);
-    let (dx, _dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
-    let apply_y = l.apply_y; // BL3449 and BL3220: below the button row
-
-    let mut warning_pixels = 0u32;
-    for py in apply_y..(apply_y + 24) {
-        for px in (dx + 140)..(dx + 400) {
+    // The apply row (checkbox + label + "3 more") is drawn with content past the checkbox.
+    let mut apply_pixels = 0u32;
+    for py in l.apply_y..(l.apply_y + crate::conflict_sheet::APPLY_ROW) {
+        for px in (l.sx + crate::conflict_sheet::SHEET_PAD + 20)..(l.sx + l.w - crate::conflict_sheet::SHEET_PAD) {
             if py >= 0 && px >= 0 && (py as usize) < buf.size_px().1 as usize && (px as usize) < buf.size_px().0 as usize {
-                let p = buf.pixels()[py as usize * stride + px as usize];
-                if p != bg {
-                    let r = ((p >> 16) & 0xFF) as u8;
-                    let g = ((p >> 8) & 0xFF) as u8;
-                    let b = (p & 0xFF) as u8;
-                    if (r as i32 - warning[0] as i32).abs() <= 30
-                        && (g as i32 - warning[1] as i32).abs() <= 30
-                        && (b as i32 - warning[2] as i32).abs() <= 30
-                    {
-                        warning_pixels += 1;
-                    }
+                if buf.pixels()[py as usize * stride + px as usize] != bg {
+                    apply_pixels += 1;
                 }
             }
         }
     }
 
     assert!(
-        warning_pixels > 5,
-        "BL2514: scope indicator must render warning-colored text when remaining_conflicts > 0, got {} pixels",
-        warning_pixels
+        apply_pixels > 5,
+        "BL2514: the apply row must render when remaining_conflicts > 0, got {} pixels",
+        apply_pixels
     );
 }
 
-/// BL2514: dialog uses 10 px popover radius — verified by code using fill_rounded_rect
-/// with radius 10 instead of the old draw_dialog_box (which used fill_rect / sharp corners).
-/// This test verifies the dialog renders substantial non-background content in the
-/// expected region, confirming the rounded-rect body is drawn.
+/// BL2514 / BL10063: the sheet body is solid — its centre is the sheet's own colour over the scrim.
 #[test]
 fn bl2514_dialog_uses_10px_popover_radius() {
     let theme = Theme::dark();
@@ -178,36 +138,28 @@ fn bl2514_dialog_uses_10px_popover_radius() {
     let cd = make_conflict_dialog(0);
     draw_conflict_dialog(&mut buf, &theme, &mut font, &cd, 900, 600);
 
-    let _bg = rgb_to_u32(theme.bg);
-    let surface = theme.token("surface").unwrap_or(theme.panel);
-    let surface_color = rgb_to_u32(surface);
+    let sheet_bg = rgb_to_u32(if theme.dark { [40, 40, 42] } else { [246, 246, 248] });
+    let l = crate::conflict_sheet::layout(900, 600);
     let stride = buf.size_px().0 as usize;
 
-    // Dialog centred (BL3446: 480 x 380)
-    let l = crate::view::conflict_layout(900, 600);
-    let (dx, dy) = (l.dx as usize, l.dy as usize);
+    // The sheet is centred and its body is solid: a pixel well inside it is the sheet colour.
+    // A point inside the sheet but below the title line and left of the columns: the sheet's own colour.
+    let inner = buf.pixels()[((l.sy + l.h - 6) as usize) * stride + (l.sx + l.w / 2) as usize];
+    assert_eq!(inner, sheet_bg, "BL2514: the sheet body is solid (opaque), not glass");
 
-    // Inner pixel well inside the dialog must be surface color
-    let inner = buf.pixels()[(dy + 20) * stride + (dx + 20)];
-    // BL5567 (newer): the dialog body is the shared surface over the soft scrim and shadow, so it is the surface colour within a small blend error
-    let (a, b) = (sankasi_toolkit::render::u32_to_rgb(inner), sankasi_toolkit::render::u32_to_rgb(surface_color));
-    assert!((0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 12),
-        "BL2514: inner pixel must be the surface colour (inside the rounded dialog): {a:?} vs {b:?}");
-
-    // Count surface-colored pixels in the dialog region to confirm it rendered
-    let mut surface_pixels = 0u32;
-    for py in (dy + 10)..(dy + 370) {
-        for px in (dx + 10)..(dx + 470) {
-            let p = buf.pixels()[py * stride + px];
-            if p == surface_color {
-                surface_pixels += 1;
+    // And it covers a substantial area of the window.
+    let mut sheet_pixels = 0u32;
+    for py in (l.sy..(l.sy + l.h)) {
+        for px in (l.sx..(l.sx + l.w)) {
+            if buf.pixels()[py as usize * stride + px as usize] == sheet_bg {
+                sheet_pixels += 1;
             }
         }
     }
     assert!(
-        surface_pixels > 10000,
-        "BL2514: dialog body must render substantial surface area (got {} px)",
-        surface_pixels
+        sheet_pixels > 10000,
+        "BL2514: the sheet body must cover substantial area (got {} px)",
+        sheet_pixels
     );
 }
 
@@ -273,8 +225,8 @@ fn bl2514_sizes_and_times_displayed_for_both_files() {
 fn bl3220_the_buttons_are_right_aligned_say_all_when_apply_to_all_is_on_and_the_checkbox_is_a_checkbox() {
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
-    let l = crate::view::conflict_layout(900, 600);
-    assert_eq!((l.w, l.pad), (480, 24), "480 px wide with 24 px padding");
+    let l = crate::conflict_sheet::layout(900, 600);
+    assert_eq!(l.w, 560, "560 pt wide");
     for all in [false, true] {
         let mut buf = Renderer::new(900, 600);
         buf.clear(theme.bg);
@@ -284,14 +236,17 @@ fn bl3220_the_buttons_are_right_aligned_say_all_when_apply_to_all_is_on_and_the_
         let hits = crate::controls::all();
         let keep = hits.iter().find(|h| h.act == crate::controls::Act::ConflictKeepBoth).expect("Keep is a control");
         let skip = hits.iter().find(|h| h.act == crate::controls::Act::ConflictSkip).unwrap();
-        assert_eq!(keep.x + keep.w, l.dx + l.w as i32 - l.pad, "the primary button ends at the padding: right-aligned");
-        assert!(skip.x + skip.w < keep.x, "Skip is left of Keep");
+        let replace = hits.iter().find(|h| h.act == crate::controls::Act::ConflictReplace).unwrap();
+        // BL10063: the three actions are distinct, side by side, and the row ends at the sheet's padding.
+        assert!(skip.x + skip.w <= keep.x, "Skip is left of Keep");
+        assert!(keep.x + keep.w <= replace.x, "Keep is left of Replace");
+        assert_eq!(replace.x + replace.w, l.sx + l.w - crate::conflict_sheet::SHEET_PAD, "the row ends at the padding");
         assert!(hits.iter().filter(|h| h.y == l.btn_y).all(|h| h.h == 32));
         // the tick: an accent box with white strokes when on, the border outline when off
         let accent = rgb_to_u32(theme.token("accent").unwrap());
         let stride = buf.size_px().0 as usize;
         let px = |x: i32, y: i32| buf.pixels()[y as usize * stride + x as usize];
-        let (cx, cy) = (l.dx + l.pad + 2, l.apply_y + 4 + 8);
+        let (cx, cy) = (l.sx + crate::conflict_sheet::SHEET_PAD + 2, l.apply_y + 4 + 8);
         if all {
             assert_eq!(px(cx, cy), accent, "ticked: an accent box");
         } else {

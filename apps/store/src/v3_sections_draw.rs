@@ -45,33 +45,15 @@ pub fn last_drawn() -> (Vec<String>, Vec<DrawnTile>) {
     DRAWN.with(|d| d.borrow().clone())
 }
 
-/// BL5293 (loop #77): the tile name's size — the largest of 13/12/11 px (times the role scale `k`) whose
-/// *measured* width fits the `tw` column; 11 px is the floor, below which the name ellipsises. Every step
-/// is measured, not assumed: the shipped face's hinting is not monotonic, so 11 px can render wider than
-/// 12 px for some strings.
-pub(crate) fn tile_name_size(name: &str, tw: i32, k: f32) -> f32 {
-    let fits = |size: f32| {
-        let mut f = FontCache::with_weight(size * k, 600);
-        f.measure(name).ceil() as i32 <= tw
-    };
-    for size in [13.0f32, 12.0, 11.0] {
-        if fits(size) {
-            return size;
-        }
-    }
-    11.0
-}
-
 
 #[cfg(test)]
 mod bl5293_loop77_tests {
-    //! BL5293 (loop #77): the Discover toolbar's two symbols are vector glyphs in the primary ink,
-    //! and a tile's name shrinks (13 -> 12 -> 11 px) before it truncates. Measured on the painted
-    //! pixels and on the shipped font metrics, in the light and dark look alike (solid, no glass).
+    //! BL5293 (loops #77/#79): the Discover toolbar's two symbols are vector glyphs in the primary ink,
+    //! and a tile name is cut at its column rather than clipped. Measured on the painted pixels and on
+    //! the shipped font metrics, in the light and dark look alike (solid, no glass).
 
     use super::*;
     use crate::v3_discover::{toolbar_person_glyph, toolbar_slider_glyph};
-    use sankasi_toolkit::text::FontCache;
     use sankasi_ui::theme::Theme;
 
     fn u32_to_rgb(p: u32) -> [u8; 3] {
@@ -127,34 +109,24 @@ mod bl5293_loop77_tests {
         }
     }
 
-    /// A tile name takes the largest of 13/12/11 px semibold whose measured width fits the column, so a
-    /// long name reads at 12 px instead of clipping at 13; only a name that fits no step is ellipsised.
+    /// A Discover tile's name never paints past the capsule: the shipped `ellipsize` cuts it at the
+    /// tile's own column (icon right edge + 12 .. window right - capsule - 10) at 13 px semibold.
     #[test]
-    fn bl5293_tile_names_shrink_before_they_truncate() {
-        let name = "A Very Long Application Name That Will Not Fit";
-        let width = |s: f32| {
-            let mut f = FontCache::with_weight(s, 600);
-            f.measure(name).ceil() as i32
-        };
-        let (w13, w12, w11) = (width(13.0), width(12.0), width(11.0));
-        // a column that fits the 12-px rendering but not 13 px picks 12 (not 11, which may be wider)
-        assert!(w13 > w12, "the test name must fit at 12 px but not 13: {w13}/{w12}");
-        assert_eq!(tile_name_size(name, w12, 1.0), 12.0, "a column that fits only at 12 px takes 12 px");
-        // a very narrow column floors at 11 (draw_tile then ellipsises)
-        assert_eq!(tile_name_size(name, w12.min(w13.min(w11)) - 1, 1.0), 11.0, "a column below every size floors at 11 px");
-        // a short name at the shipped column keeps the full 13 px
-        let mut short = FontCache::with_weight(13.0, 600);
-        let short_w = short.measure("Firefox").ceil() as i32;
-        assert_eq!(tile_name_size("Firefox", short_w, 1.0), 13.0, "a name that fits keeps 13 px");
-        // and the shrink helps a long real-world name: one that clips at 13 px reads in full at 12
+    fn bl5293_a_tile_name_is_cut_at_the_column_not_clipped() {
+        let col = 320 - 64 - 12 - BUTTON_W - 10;
+        let k = FontCache::new(13.0).role_scale();
+        let col_logical = (col as f32 / k).floor() as i32;
+        let mut f = FontCache::with_weight(13.0 * k, 600);
+        let w = |t: &str| f.measure(t).ceil() as i32;
         let long = "System Monitor - Process Viewer";
-        let mut f13 = FontCache::with_weight(13.0, 600);
-        let mut f12 = FontCache::with_weight(12.0, 600);
-        let (l13, l12) = (f13.measure(long).ceil() as i32, f12.measure(long).ceil() as i32);
-        assert!(l13 > l12, "the long name must be narrower at 12 px than 13: {l13}/{l12}");
-        assert_eq!(tile_name_size(long, l12, 1.0), 12.0, "a column that fits the long name only at 12 px takes 12 px");
+        let cut = ellipsize(&f, long, col_logical);
+        assert!(cut.ends_with('\u{2026}') && cut != long, "a wide name ellipsises ({cut:?})");
+        assert!(w(&cut) <= col_logical, "the cut name fits the {col_logical} px column ({} px)", w(&cut));
+        assert_eq!(ellipsize(&f, "VLC", col_logical), "VLC", "a name that fits keeps its full text");
+        assert!(w("VLC") <= col_logical);
     }
 }
+
 
 fn with_font<R>(size: f32, weight: u16, f: impl FnOnce(&mut FontCache) -> R) -> R {
     let key = ((size * 64.0).round() as u32, weight);
@@ -275,14 +247,10 @@ fn draw_tile(
             false
         }
     };
-    // the text column: name and one line (12 regular, secondary). BL5293 (loop #77, "Application
-    // names truncate aggressively"): the name takes the first of 13/12/11 px semibold that fits the
-    // column — a long name reads at 11 px instead of clipping at 13 — and the column itself gains
-    // the 4 px the icon gap and the capsule margin gave up.
-    let tx = ix + isz + 10;
-    let tw = w - (tx - x) - BUTTON_W - 8;
-    let name_size = tile_name_size(app.name.trim(), tw, k);
-    let name = with_font(name_size * k, 600, |f| {
+    // the text column: name (13 semibold) and one line (12 regular, secondary)
+    let tx = ix + isz + 12;
+    let tw = w - (tx - x) - BUTTON_W - 10;
+    let name = with_font(13.0 * k, 600, |f| {
         let s = ellipsize(f, app.name.trim(), tw);
         let lh = f.line_height().round() as i32;
         sankasi_toolkit::text::draw_text_top(buf, f, tx, y + h / 2 - lh - 1, &s, fg);

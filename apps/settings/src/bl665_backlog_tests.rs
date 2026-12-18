@@ -44,8 +44,9 @@ fn bl665_backlogged_wayland_connection_still_renders_the_display_pane() {
             .expect("the real pane must paint its refresh control from the published mode");
         assert!(controls.iter().any(|hit| hit.act == Act::NightLight));
         let mut expected = Renderer::new(1280, 1080);
-        expected.clear(theme.bg);
-        crate::panels::dd28(&mut expected, &theme, &mut font, refresh.x, refresh.y, refresh.w as i32, "120 Hz", false, false);
+        expected.clear(crate::panels::display_card_fill(&theme));
+        // BL9994: the row's control is the value plus the shared vector chevron, the helper the pane calls
+        crate::panels::refresh_rate_control(&mut expected, &theme, &mut font, refresh.x, refresh.y, refresh.w as i32, crate::panels::DISPLAY_ROW_H, "120 Hz");
         let mut ink = 0;
         for y in refresh.y + 6..refresh.y + crate::panels::DISPLAY_ROW_H - 6 {
             for x in refresh.x + 6..refresh.x + refresh.w as i32 - 6 {

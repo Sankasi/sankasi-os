@@ -74,6 +74,11 @@ impl LinkInfo {
     }
 }
 
+/// BL10064: is `path` a symbolic link (never follows it)? One `symlink_metadata` call, None-safe.
+pub fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+}
+
 /// BL1663: the badge a list row shows for a broken link, or None for anything else (one cheap check for a plain file).
 pub fn row_badge(path: &Path) -> Option<&'static str> {
     if !std::fs::symlink_metadata(path).ok()?.file_type().is_symlink() {

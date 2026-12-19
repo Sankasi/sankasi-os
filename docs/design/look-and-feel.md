@@ -19,8 +19,8 @@ The top bar is the only permanent shell chrome. Height **28 px** logical, full-w
 
 | Element | Size (logical) | Spacing | Behaviour | Token |
 |---|---|---|---|---|
-| ~~C logo (hub button)~~ | removed from the bar on 26 Nov (owner request): the nine-dots launcher is the leftmost element | | |
-| Nine-dots launcher | 18 × 18 icon (3×3 grid of 4 px dots, 2 px gap) inside 28 × 28 hit target | 4 px right margin | Opens App Grid popover anchored below the button, left edge aligned. Same hover/pressed/focus as hub. | `text_secondary`; dots become `text_primary` on hover |
+| ~~C logo (hub button)~~ | removed from the bar on 26 Nov (owner request); BL10050 (owner, 17 Dec): the Sankasi brand mark is the leftmost element | | |
+| Launcher button (BL10050, supersedes the 17 Dec nine-dot reading) | Sankasi brand mark, 24 × 24 flat inside 32 × 32 hit target (BL9645's mark; the nine-dot glyph of bb5ab9b02c is retired — owner: "did you replace the Sankasi logo with 9 dots?") | 4 px right margin | Opens App Grid popover anchored below the button, left edge aligned. Same hover/pressed/focus as hub. One mark in both looks; hover/press: the black bar's own solid tones (BL10023/BL10072) |
 | App menu (☰) | 18 × 18 hamburger inside 28 × 28 hit target | 4 px right margin | Opens active app's menu popover anchored below, left-aligned to the button. Disabled (50 % opacity, no hover) when no window is focused. | `text_primary` |
 | Running/pinned app icons | 22 × 22 visible artwork inside 28 × 28 hit targets; 6 px gap between targets (34 px centre pitch) | 8 px left margin from app-menu button; row scrolls horizontally if > 12 icons | Click focuses/opens. Active app: 2 px `accent` dot centred below icon. Hover: `hover` pill behind icon (radius `sm` = 6 px). Drag reorders. | icon from app; dot `accent` |
 
@@ -64,7 +64,7 @@ Width 320 px. Three sections separated by `divider` lines, 8 px vertical padding
 2. **Quick actions** — 2-column grid of 48 × 48 px tiles, radius `md`: Settings, Files, Terminal, Lock. Icon 22 px centred, label `caption` below. Hover: `hover` fill.
 3. **System** — vertical list rows 36 px tall: Shut Down, Restart, Suspend, Log Out. Leading icon 18 px, trailing shortcut `caption` in `text_muted`. Destructive actions (Shut Down, Restart) use `danger` icon colour.
 
-### 2.2 Nine-dots app launcher
+### 2.2 App launcher (opened from the brand-mark launcher button, §1.1)
 
 Width **584 px** (7 × 72 + 6 × 8 + 2 × 16; this was written as 560, which cannot hold the tile values below: an arithmetic correction, 28 Nov), max-height 480 px, scrollable. 7-column grid of 72 × 92 px tiles (BL9015: 92 px holds the two-line label; it was 88 px for one line), 8 px gap, 16 px padding. Each tile: 32 × 32 px slot with 28 × 28 px flat-fill single-tone glyph optically centred (§iconography), `body` label (13 px / 18 px line-height) below on up to **two centred lines**, broken at spaces; a name that does not fit two lines is shortened in the **middle** of its second line (its start and end survive), never shrunk; the full name is the tooltip (BL9015, coordinator ruling 12 Dec (BL9015 wins)). Hover: `hover` fill, radius `md`. Click launches and closes. Search field at top (pill shape, `search` radius), auto-focused on open.
 
@@ -420,6 +420,20 @@ None of the four holds; no code changes.
   unselected tile's surface estimates alpha 0.17 to 0.18 (blue and green channels); the accent marker is 3 px wide (x 496..498). Tile *widths* differ (243, 243, 240, 329, 328) because
   switcher-tiles.md's addendum A1.1 ("this addendum wins") makes the width follow the preview's aspect, 208 to 328 px, height 224: the review quoted the base spec's fixed 328 and
   missed the addendum (BL2365).
+
+### Review 2026-12-18-1143 (loop #130): screen 11-terminal's two claims, checked against the owner and the pixels
+
+Neither is a pixel defect on current main; no code changes.
+
+- **"The title occupies the header despite the written no-title rule": the owner's own treatment, not a WN1 breach.** WN1 (§3.2, §12) bans an app-name label in the window title bar; the
+  Terminal's window decoration carries none (the app name lives in the top bar, §1). What the header shows is what the owner ordered: BL9984 (16 Dec) — "ONE unified title bar, no tab
+  strip for a single session: traffic lights at macOS size and spacing, then a folder icon + "<cwd> — <shell> — <cols>×<rows>" title in medium weight" — against the owner's macOS
+  reference (design-review/mac-ref-terminal.png), which shows exactly that line as plain text after the traffic lights. The line is the session label, the same string the 2+ tab bar's
+  tab label carries and §3.2 allows in the decoration as an actionable tab label — not an app-name or subtitle label. Its slot (after the traffic lights, ellipsis-clipped to the slot) is
+  pinned by apps/terminal/src/bl5292_loop95_tests.rs.
+- **"Terminal text is large relative to UI text" and "the tall default window": the capture ran the pre-owner defaults.** BL10085 (18 Dec 08:38) set the default to 11 px monospace
+  opening 80×24. The capture's prompt glyphs measure 40 px tall at 2× (≈20 px logical) with a 68 px cell pitch in a 79×18 grid — the pre-BL10085 18/20 px era in a user-saved frame, not
+  the default. A fresh window on main is 80×24 at 11 px; apps/terminal/src/bl10085_tests.rs pins both the font and the frame.
 
 ## Overview (BL3993)
 

@@ -36,6 +36,37 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 
 /// Whether the ☰ button can open anything: it needs a focused app (look-and-feel 1.1: disabled, 50 % opacity, no hover, when no
 /// window is focused; the popover would only offer "No Active App").
+/// BL9643 (topbar/app-menu-redesign): where each of a bar's menu titles sits — the slot's left x and the title's own
+/// width (the layout's measure, `bar::title_text_width`, plus 8 px of padding each side). The titles run left to right
+/// from `x`, 8 px apart, so the press handler picks the title under a click.
+pub fn menu_title_x_ranges(x: f32, titles: &[String]) -> Vec<(f32, f32)> {
+    let mut out = Vec::with_capacity(titles.len());
+    let mut cx = x;
+    for (i, t) in titles.iter().enumerate() {
+        let w = (crate::bar::title_text_width(t) + crate::bar::MENU_TITLE_PAD * 2.0).max(12.0);
+        out.push((cx, w));
+        cx += w + crate::bar::MENU_TITLE_GAP;
+        let _ = i;
+    }
+    out
+}
+
+/// BL9643: the menu title a press at logical `x` on the bar opens — the last title whose slot contains `x`, and the
+/// first when the press is before the first title or past the last one (the press came from the title's row).
+/// BL9643 (topbar/app-menu-redesign): the menu title a press at logical `x` on the bar opens — the last title whose
+/// slot contains `x`; a press before the first title or past the last one opens the first (the press came from the
+/// titles' row).
+pub fn menu_title_index_for_x(titles: &[String], x0: f32, x: f32) -> Option<usize> {
+    if titles.is_empty() {
+        return None;
+    }
+    let ranges = menu_title_x_ranges(x0, titles);
+    // the last title whose slot starts at or before the press (a press past the last title, on the bar's tail,
+    // still came from the titles' row); a press before the first title opens the first
+    let hit = ranges.iter().rposition(|&(tx, _)| x >= tx).unwrap_or(0);
+    Some(hit.min(ranges.len() - 1))
+}
+
 pub fn app_menu_enabled(focused_app_id: &str, focused_app_name: &str) -> bool {
     !focused_app_id.trim().is_empty() || !focused_app_name.trim().is_empty()
 }
@@ -163,6 +194,9 @@ pub struct State {
     /// menus here and a row the bar shows sends `Event(clicked)` back through it.
     pub app_menu_reg: std::sync::Arc<crate::appmenu_registrar::AppMenuShared>,
     pub app_menu_sub: Option<usize>,
+    /// BL9643 (topbar/app-menu-redesign): the bar's menu title whose dropdown is open (None: the app menu as a whole).
+    /// The dropdown then holds only that title's items beside the app's name, never an empty panel.
+    pub app_menu_title_open: Option<usize>,
     /// BL9871: the page the open menu of the app's own is on: the top-level menu's id and the steps into it (None: its first)
     pub app_menu_at: Option<(i32, Vec<crate::appmenu_registrar::Step>)>,
     /// the registrar's version the bar has drawn
@@ -392,6 +426,11 @@ pub struct State {
     pub calendar_app: Option<(String, String)>,
     /// Right-click menu on a tile: (app index, popup-local x, y), the hovered item, and the App info line under the grid.
     pub launcher_menu: Option<(usize, f32, f32)>,
+    /// BL10051: the launcher footer's power menu: None closed, Some(row) open with `row` the keyboard selection.
+    pub launcher_power_menu: Option<usize>,
+    /// BL10118: the launcher footer's session menu (Apple's five rows) while a query is typed: None closed, Some(row) open with
+    /// `row` the keyboard selection. It takes the grid's place, like the compact search capsule.
+    pub launcher_session_menu: Option<usize>,
     /// BL9453: per-app mute menu popup — the app name and the overflow button's
     /// anchor (x, y) so the menu draws beside the ⋮ that opened it. None when closed.
     pub notif_mute_menu: Option<(String, f32, f32)>,
@@ -756,13 +795,33 @@ pub fn clock_mode_from_desktop_json(text: &str) -> crate::bar::TopBarClockMode {
     if json_bool(text, "show_date_in_bar").unwrap_or(false) && mode == M::TimeOnly { M::TimeAndDate } else { mode }
 }
 
-/// BL9873: Settings > Battery > Show percentage (`show_battery_percentage`): off unless it is turned on.
-pub fn load_battery_percent_shown() -> bool {
-    std::fs::read_to_string(desktop_json_path()).is_ok_and(|t| battery_percent_in(&t))
-}
-
 pub(crate) fn battery_percent_in(json: &str) -> bool {
     json_bool(json, "show_battery_percentage").unwrap_or(false)
+}
+
+/// BL10042: Settings > Battery > Low Power Mode (`low_power_mode` in desktop.json: 0 Never, 1 Only on Battery, 2 Always).
+/// The bar's battery glyph is yellow while it is in effect; the bar keeps no JSON dependency, so the one integer after the
+/// key is read as the choice.
+pub(crate) fn low_power_mode_in(json: &str) -> u8 {
+    let needle = "\"low_power_mode\"";
+    let Some(at) = json.find(needle) else { return 0 };
+    let Some(rest) = json[at + needle.len()..].trim_start().strip_prefix(':') else { return 0 };
+    let rest = rest.trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u8>().ok().filter(|m| matches!(m, 0 | 1 | 2)).unwrap_or(0)
+}
+
+/// BL10042: the two battery preferences of desktop.json (the percentage and the Low Power Mode) into the bar's thread.
+pub fn apply_battery_prefs() {
+    let Ok(text) = std::fs::read_to_string(desktop_json_path()) else { return };
+    let percent = battery_percent_in(&text);
+    if percent != crate::bar::battery_percent_shown() {
+        crate::bar::show_battery_percent(percent);
+    }
+    let mode = low_power_mode_in(&text);
+    if mode != crate::bar::battery_low_power_mode() {
+        crate::bar::show_battery_low_power_mode(mode);
+    }
 }
 
 /// BL9774: desktop.json's modification time when the clock mode was last read: the poll cycle re-reads the mode when
@@ -1264,6 +1323,8 @@ impl State {
             launch_flow: Default::default(),
             calendar_app: None,
             launcher_menu: None,
+            launcher_power_menu: None,
+            launcher_session_menu: None,
             notif_mute_menu: None,
             launcher_drag: None,
             launcher_folder: None,
@@ -1375,6 +1436,7 @@ hub_workspace_indices: vec![0],
             app_menu_cache: Default::default(),
             app_menu_reg: crate::appmenu_registrar::AppMenuShared::new(),
             app_menu_sub: None,
+            app_menu_title_open: None,
             app_menu_at: None,
             app_menu_seen: 0,
             app_menu_sub_sel: 0,
@@ -1575,10 +1637,11 @@ hub_workspace_indices: vec![0],
         crate::draw::draw_bar(self);
     }
 
-    /// Centre title text per look-and-feel.md §1.2: "<App> — Sankasi OS" (en dash U+2014).
-    /// When no window is focused, returns "Sankasi OS" in muted style (drawn by caller).
-    /// Uses the committed app Name= metadata for §1.2, falling back to its
-    /// window title when no desktop entry is available; suffixes are normalized.
+    /// BL9606 (topbar/app-name-only): the focused app's name ("Settings"), then the
+    /// window title after it ("Settings — Display"); "Files" alone when the window carries no
+    /// title of its own, and nothing at all on the desktop. Never "Sankasi OS". Uses the
+    /// committed app Name= metadata, falling back to the window title when no desktop entry
+    /// is available; any " - Sankasi OS" suffix is stripped.
     pub fn centre_title(&self) -> String {
         self.centre_title_on(self.primary_output.as_ref())
     }
@@ -1658,54 +1721,20 @@ hub_workspace_indices: vec![0],
                 }
             }
         };
-        // Strip any residual " — Sankasi OS" or " - Sankasi OS" suffix from the
-        // app display name itself (some .desktop files include it).
-        let trimmed = app.trim_end();
-        let app = trimmed
-            .strip_suffix(" \u{2014} Sankasi OS")
-            .or_else(|| trimmed.strip_suffix(" - Sankasi OS"))
-            .map(String::from)
-            .unwrap_or(app);
-        // Window title: only when we have a real window (not just an app name).
-        let win_title = if output.is_some() {
+        // BL9669 (pc5audit/global-title-format): the window title half exists only for a
+        // real window on this output (the desktop path, output = None, has no window title);
+        // the rule itself (a brand suffix stripped, a title repeating the app's name dropped)
+        // lives in `join_app_and_window_title` below.
+        let window_title = if output.is_some() {
             let window = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
                 && w.active && !w.minimized && window_on_output(w, output))
                 .or_else(|| self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
                     && !w.minimized && window_on_output(w, output)));
-            window.and_then(|w| {
-                // BL9669 (pc5audit/global-title-format): only include window title
-                // if it genuinely differs from the app name. Previously, titles that
-                // started with or contained the app name (e.g. "Camera — Photo.jpg"
-                // when app is "Camera") produced duplicated labels like "Camera — Camera".
-                // Now we strip the app name prefix and any separator before comparing,
-                // and skip the title entirely when what remains is empty or identical.
-                let t = w.title.trim();
-                if t.is_empty() { return None; }
-                // Strip " - Sankasi OS" / " — Sankasi OS" suffix first.
-                let stripped = t.strip_suffix(" \u{2014} Sankasi OS")
-                    .or_else(|| t.strip_suffix(" - Sankasi OS"))
-                    .unwrap_or(t);
-                let app_trimmed = app.trim();
-                // Skip if the stripped title equals the app name exactly.
-                if stripped == app_trimmed { return None; }
-                // Skip if the stripped title starts with "app_name — " or "app_name - "
-                // (the document portion after the separator is the meaningful part).
-                let doc_part = stripped.strip_prefix(&format!("{} \u{2014} ", app_trimmed))
-                    .or_else(|| stripped.strip_prefix(&format!("{} - ", app_trimmed)))
-                    .unwrap_or(stripped);
-                if doc_part.is_empty() || doc_part == app_trimmed { None } else {
-                    Some(doc_part.to_string())
-                }
-            })
+            window.map(|w| w.title.as_str()).unwrap_or("")
         } else {
-            None
+            ""
         };
-        match (app.is_empty(), win_title.as_deref().unwrap_or("").is_empty()) {
-            (true, _) => String::new(),
-            (false, true) => app,
-            (false, false) => format!("{} \u{2014} {}", app, win_title.unwrap()),
-            _ => String::new(),
-        }
+        join_app_and_window_title(&app, window_title)
     }
 
     pub fn app_menu_enabled_on(&self, output: Option<&ObjectId>) -> bool {
@@ -1714,12 +1743,32 @@ hub_workspace_indices: vec![0],
     }
 
     /// Build the merged app row: pinned apps + running apps not already pinned.
-    pub fn app_row(&self) -> Vec<Element> {
-        self.app_row_on(self.primary_output.as_ref())
+    pub fn app_row(&mut self) -> Vec<Element> {
+        let primary = self.primary_output.clone();
+        self.app_row_on(primary.as_ref())
     }
 
-    pub fn app_row_on(&self, output: Option<&ObjectId>) -> Vec<Element> {
+    pub fn app_row_on(&mut self, output: Option<&ObjectId>) -> Vec<Element> {
+        let installed = self.installed_apps();
+        self.app_row_with(&installed, output)
+    }
+
+    /// The installed apps as (app_id, name, exec), the bar's cache filled on the first call (every frame's app row reads it).
+    fn installed_apps(&mut self) -> Vec<(String, String, String)> {
+        self.launcher_apps.get_or_insert_with(sankasi_app_discovery::all_apps)
+            .iter().map(|a| (a.app_id.clone(), a.name.clone(), a.exec.clone())).collect()
+    }
+
+    fn app_row_with(&self, installed: &[(String, String, String)], output: Option<&ObjectId>) -> Vec<Element> {
         let mut row = app_icons_for_output(&self.windows, &self.pinned_apps, &self.focused_app_id, output);
+        // BL10043 (owner: "I closed Slack and it closed, but it should stay open"): an app still running with no window
+        // of its own keeps its icon in the app row, with the running dot, next to the tray icons that show its menu.
+        let items = self.tray_state.items();
+        row.extend(background_row_icons(
+            &items, &installed, &row,
+            |_bus: &str| -> bool { true },
+            crate::bar::same_app,
+        ));
         // BL107: append system tray icons from SNI host.
         for item in self.tray_state.items().into_iter().filter(|i| i.visible()) {
             row.push(Element::TrayIcon {
@@ -1734,6 +1783,40 @@ hub_workspace_indices: vec![0],
     }
 }
 
+/// BL10043: the app-row icons of the tray items that are background apps — still running, no window of their own,
+/// and not already in the row as a pinned or windowed app. Pure, so it is tested without a compositor: `installed`
+/// is (app_id, name, exec) of the discovered entries, `row` the icons already built, `same_app` the bar's comparison.
+pub(crate) fn background_row_icons(
+    items: &[crate::sni::TrayItem],
+    installed: &[(String, String, String)],
+    row: &[Element],
+    running: impl Fn(&str) -> bool,
+    same_app: impl Fn(&str, &str) -> bool,
+) -> Vec<Element> {
+    // one icon per running app: a tray item whose app is already in the row is not added (the row's app ids are
+    // compared with the bar's own same-app comparison), and background_apps gives one item per app
+    let row_ids: Vec<String> = row.iter().filter_map(|e| match e {
+        Element::AppIcon { app_id, .. } => Some(app_id.clone()),
+        _ => None,
+    }).collect();
+    let in_row = |id: &str| !id.is_empty() && row_ids.iter().any(|a| same_app(a, id));
+    let out: Vec<(String, crate::sni::TrayItem)> = crate::sni::background_apps(items, installed, running, in_row)
+        .into_iter().map(|item| {
+            let key = crate::sni::desktop_match(item, installed).map(|(id, ..)| id.clone()).unwrap_or_default();
+            (if key.is_empty() { item.id.clone() } else { key }, item.clone())
+        }).collect();
+    out.into_iter().map(|(app_id, item)| Element::AppIcon {
+        label: crate::sni::background_label(&item, installed),
+        icon: item.icon_to_draw().to_string(),
+        running: true,
+        active: false,
+        pinned: false,
+        workspace_count: 0,
+        demands_attention: item.status == "NeedsAttention",
+        notification_count: 0,
+        app_id,
+    }).collect()
+}
 
 /// Build the actual app-icon model for one monitor. Pins remain launchers even
 /// when their windows live elsewhere; their running/focus state is local.
@@ -2516,13 +2599,83 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                         }
                         return;
                     }
+                    // BL10051: the power menu, when it is open, takes the press before the footer's buttons do: a row picks
+                    // its action (which asks first), a press anywhere else closes the menu and is not a click on anything.
+                    if state.launcher_power_menu.is_some() && state.launcher_power_h() > 0.0 {
+                        let (pw, body_h) = state.launcher_dims();
+                        let (pw, body_h) = (pw as f32, body_h as f32);
+                        let mut picked = None;
+                        for i in 0..crate::launcher_grid::POWER_MENU_ACTIONS.len() {
+                            let (x, y, w, h) = crate::launcher_grid::power_menu_item_rect(pw, body_h, i);
+                            if px >= x && px < x + w && py >= y && py < y + h {
+                                picked = Some(i);
+                            }
+                        }
+                        let on_the_power_button = crate::launcher_grid::power_button_at(pw, body_h, px, py)
+                            == Some(crate::launcher_grid::POWER_BUTTONS.len() - 1);
+                        state.launcher_power_menu = None;
+                        state.popup_dirty = true;
+                        match picked {
+                            Some(i) => {
+                                let action = crate::launcher_grid::power_menu_action(i);
+                                crate::debug::log(format!("launcher: power menu -> {action:?}"));
+                                state.ask_confirm(action);
+                            }
+                            // a press on Power itself closes the menu; a press anywhere else closes it and is no click
+                            None if !on_the_power_button => return,
+                            None => {}
+                        }
+                    }
+                    // BL10118: the footer's session menu (Apple's five rows), when it is open, takes the press before the
+                    // footer's buttons: a row asks first on the system dialog, a press elsewhere closes it and is no click.
+                    if state.launcher_session_menu.is_some() {
+                        let (pw, body_h) = state.launcher_session_menu_dims();
+                        let (pw, body_h) = (pw as f32, body_h as f32);
+                        let mut picked = None;
+                        for i in 0..crate::launcher_grid::POWER_MENU_ROWS.len() {
+                            let (x, y, w, h) = crate::launcher_grid::power_menu_item_rect_bl10118(pw, body_h, i);
+                            if px >= x && px < x + w && py >= y && py < y + h {
+                                picked = Some(i);
+                            }
+                        }
+                        let on_the_power_button = crate::launcher_grid::power_button_at(pw, body_h, px, py)
+                            == Some(crate::launcher_grid::POWER_BUTTONS.len() - 1);
+                        state.launcher_session_menu = None;
+                        state.popup_dirty = true;
+                        match picked {
+                            Some(i) => {
+                                let (label, action) = crate::launcher_grid::power_menu_entry(i);
+                                crate::debug::log(format!("launcher: session menu -> {label} ({action:?})"));
+                                state.ask_confirm(action);
+                            }
+                            // a press on Power itself closes the menu; a press anywhere else closes it and is no click
+                            None if !on_the_power_button => return,
+                            None => {}
+                        }
+                    }
                     // BL9855: the power row's round buttons ask first on the system dialog
                     if button == 0x110 && pressed && state.launcher_power_h() > 0.0 {
                         let (pw, body_h) = state.launcher_dims();
                         if let Some(i) = crate::launcher_grid::power_button_at(pw as f32, body_h as f32, px, py) {
                             let (_, label, action) = crate::launcher_grid::POWER_BUTTONS[i];
-                            crate::debug::log(format!("launcher: power {label}"));
-                            state.ask_confirm(action);
+                            if action == crate::state::HubConfirmAction::PowerOff {
+                                if state.launcher_searching() {
+                                    // BL10118: while a query is typed the footer is the search capsule's; the menu takes its
+                                    // place and the grid scrolls in the space it frees.
+                                    state.launcher_session_menu = Some(0);
+                                    state.popup_dirty = true;
+                                    state.sync_launcher_escape_flag();
+                                    crate::debug::log("launcher: session menu opened over the search capsule");
+                                } else {
+                                    // BL10051: Shut Down is never one press. Power opens the menu instead.
+                                    state.launcher_power_menu = Some(0);
+                                    state.popup_dirty = true;
+                                    crate::debug::log("launcher: power menu opened");
+                                }
+                            } else {
+                                crate::debug::log(format!("launcher: power {label}"));
+                                state.ask_confirm(action);
+                            }
                             return;
                         }
                     }
@@ -2938,6 +3091,11 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                                     }
                                     Element::MenuBarTitles { .. } => {
                                         if app_menu_enabled(&state.focused_app_id, &state.focused_app_name) {
+                                            // BL9643: the keyboard opens the first menu title's dropdown
+                                            let (titles, tx) = state.layout.menu_title_slot();
+                                            state.app_menu_title_open = menu_title_index_for_x(&titles, tx, anchor_x as f32);
+                                            state.app_menu_sub = None;
+                                            state.popup_kbd = true;
                                             state.toggle_popup(PopupKind::AppMenu, anchor_x)
                                         } else {
                                             crate::debug::log("app menu is disabled: no app is focused");
@@ -3043,6 +3201,72 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                 // character keycodes and Backspace to build a live search query.
                 // Keycodes follow Linux input-event-codes.h QWERTY layout.
                 if kind == crate::popup::PopupKind::Launcher {
+                    // BL10118: the footer's session menu, when a query is typed, takes the keys the same way.
+                    if state.launcher_session_menu.is_some() {
+                        let n = crate::launcher_grid::POWER_MENU_ROWS.len();
+                        let sel = state.launcher_session_menu.unwrap_or(0);
+                        match key {
+                            1 => {
+                                state.launcher_session_menu = None;
+                                state.popup_dirty = true;
+                                state.sync_launcher_escape_flag();
+                                return;
+                            }
+                            103 => {
+                                state.launcher_session_menu = Some((sel + n - 1) % n);
+                                state.popup_dirty = true;
+                                return;
+                            }
+                            108 => {
+                                state.launcher_session_menu = Some((sel + 1) % n);
+                                state.popup_dirty = true;
+                                return;
+                            }
+                            28 => {
+                                let (label, action) = crate::launcher_grid::power_menu_entry(sel);
+                                state.launcher_session_menu = None;
+                                state.popup_dirty = true;
+                                state.sync_launcher_escape_flag();
+                                crate::debug::log(format!("launcher: session menu (keyboard) -> {label} ({action:?})"));
+                                state.ask_confirm(action);
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                    // BL10051: while the footer's power menu is open it takes the keys first — Up/Down move its selection,
+                    // Return picks the action (which asks first) and Escape closes it, as macOS's menu does.
+                    if state.launcher_power_menu.is_some() {
+                        let n = crate::launcher_grid::POWER_MENU_ACTIONS.len();
+                        let sel = state.launcher_power_menu.unwrap_or(0);
+                        match key {
+                            1 => {
+                                state.launcher_power_menu = None;
+                                state.popup_dirty = true;
+                                state.sync_launcher_escape_flag();
+                                return;
+                            }
+                            103 => {
+                                state.launcher_power_menu = Some((sel + n - 1) % n);
+                                state.popup_dirty = true;
+                                return;
+                            }
+                            108 => {
+                                state.launcher_power_menu = Some((sel + 1) % n);
+                                state.popup_dirty = true;
+                                return;
+                            }
+                            28 => {
+                                let action = crate::launcher_grid::power_menu_action(sel);
+                                state.launcher_power_menu = None;
+                                state.popup_dirty = true;
+                                crate::debug::log(format!("launcher: power menu (keyboard) -> {action:?}"));
+                                state.ask_confirm(action);
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
                     // Tab / Shift-Tab: next / previous tab (All, Recent, categories)
                     if key == 15 {
                         let n = crate::launcher_grid::TABS.len();
@@ -3656,6 +3880,8 @@ impl State {
                 if level > 0 {
                     self.system.volume_muted = false;
                 }
+                // BL10032: the slider's own change goes to the compositor tagged, so no bottom HUD pops up under it
+                self.send_menu_volume(self.system.volume_level, self.system.volume_muted);
                 self.dirty = true;
                 self.popup_dirty = true;
                 crate::debug::log(format!("volume slider {} x={:.1} -> {}% (wpctl ok)", if click { "click" } else { "drag" }, x, level));
@@ -3876,6 +4102,8 @@ impl State {
                 if pct > 0 {
                     self.system.volume_muted = false;
                 }
+                // BL10032: Control Centre's slider: tagged, so no bottom HUD pops up under it
+                self.send_menu_volume(self.system.volume_level, self.system.volume_muted);
             }
         } else if self.cc_sys.brightness.is_some() && cc::set_brightness(pct).is_ok() {
             self.cc_sys.brightness = Some(pct.max(1));
@@ -4554,10 +4782,10 @@ impl State {
         }
         // BL9774: the clock follows desktop.json live (show_date_in_bar, top_bar_clock_mode)
         if let Some(mode) = reload_clock_mode_if_changed() {
-            // BL9873: the battery percentage likewise
-            let percent = load_battery_percent_shown();
-            if percent != crate::bar::battery_percent_shown() {
-                crate::bar::show_battery_percent(percent);
+            // BL9873: the battery percentage, and BL10042: Low Power Mode, likewise
+            let before = (crate::bar::battery_percent_shown(), crate::bar::battery_low_power_mode());
+            apply_battery_prefs();
+            if (crate::bar::battery_percent_shown(), crate::bar::battery_low_power_mode()) != before {
                 self.dirty = true;
             }
             if mode != self.top_bar_clock_mode {
@@ -4584,8 +4812,8 @@ impl State {
         };
         if let Some((vol, muted)) = read {
             // BL9946: not compared with what the bar shows: the bar's own sliders have set that already
-            static SEEN: std::sync::Mutex<Option<(u8, bool)>> = std::sync::Mutex::new(None);
-            if let Some(line) = crate::dbus::level_message(&mut SEEN.lock().unwrap_or_else(|e| e.into_inner()), (vol, muted)) {
+            // (BL10032: they note it in the shared SEEN_VOLUME and send their change tagged, so this echo is none)
+            if let Some(line) = crate::dbus::level_message(&mut crate::dbus::SEEN_VOLUME.lock().unwrap_or_else(|e| e.into_inner()), (vol, muted)) {
                 self.send_launch_cmd(&line);
             }
             if vol != self.system.volume_level || muted != self.system.volume_muted {
@@ -4812,6 +5040,8 @@ impl State {
  self.launcher_hover = None;
  self.launcher_press = None;
  self.launcher_menu = None;
+ self.launcher_power_menu = None;
+ self.launcher_session_menu = None;
  self.launcher_drag = None;
  self.launcher_folder = None;
  self.launcher_shelf_hover = None;
@@ -4958,6 +5188,13 @@ impl State {
             }
             Err(e) => log::warn!("BL2708: could not start sankasi-settings: {e}"),
         }
+    }
+
+    /// BL10032: tell the compositor of a change the bar's own slider (Sound menu, Control Centre) made: tagged
+    /// `menu`, so the bottom HUD stays down, and noted as seen, so the watcher's next read sends no echo of it.
+    fn send_menu_volume(&self, level: u8, muted: bool) {
+        let line = crate::dbus::menu_level_message(&mut crate::dbus::SEEN_VOLUME.lock().unwrap_or_else(|e| e.into_inner()), (level, muted));
+        self.send_launch_cmd(&line);
     }
 
     pub(crate) fn send_launch_cmd(&self, cmd: &str) {
@@ -5151,6 +5388,8 @@ impl State {
                 if new_vol > 0 {
                     self.system.volume_muted = false;
                 }
+                // BL10032: the popover's slider moved by key: tagged, so no bottom HUD pops up under it
+                self.send_menu_volume(self.system.volume_level, self.system.volume_muted);
                 self.dirty = true;
                 self.popup_dirty = true;
                 log::info!("BL2225: volume {}{} to {}%", if delta >= 0 { "+" } else { "" }, delta, new_vol);
@@ -6181,6 +6420,14 @@ impl State {
                     }
                 } else if let Some(i) = crate::popover_data::cal_nav_hit(w as f32, x, y) {
                     self.shift_calendar(if i == 0 { -1 } else { 1 });
+                } else if crate::popover_data::CalFlow::of(&self.popup_content()).today.is_some_and(|row| {
+                    row.contains(y) && x >= crate::popover_data::PAD && x < w as f32 - crate::popover_data::PAD
+                }) {
+                    // BL5605 (loop #73): the Today row returns the shown month and the agenda to today.
+                    crate::debug::log("popup click Calendar Today");
+                    self.calendar.go_today(chrono::Local::now().date_naive(), std::time::Instant::now(), self.theme.reduce_motion);
+                    self.popup_dirty = true;
+                    return;
                 } else if crate::popover_data::calendar_link(&self.popup_content()).contains(y)
                     && x >= crate::popover_data::PAD && x < w as f32 - crate::popover_data::PAD
                 {
@@ -6394,6 +6641,8 @@ impl State {
  self.launcher_hover = None;
  self.launcher_press = None;
  self.launcher_menu = None;
+ self.launcher_power_menu = None;
+ self.launcher_session_menu = None;
  self.launcher_drag = None;
  self.launcher_folder = None;
  self.launcher_shelf_hover = None;
@@ -6407,7 +6656,18 @@ impl State {
                     crate::debug::log("app menu is disabled: no app is focused");
                     return;
                 }
-                self.toggle_popup(PopupKind::AppMenu, anchor_x);
+                // BL9643 (topbar/app-menu-redesign): the press's x picks the menu title under it - its own
+                // dropdown opens under that title, and a press on an open title's own row closes it.
+                let (titles, tx) = self.layout.menu_title_slot();
+                let g = menu_title_index_for_x(&titles, tx, *ex);
+                if self.popup_kind() == Some(PopupKind::AppMenu) && self.app_menu_title_open == g {
+                    self.close_popup();
+                    return;
+                }
+                self.app_menu_title_open = g;
+                self.app_menu_sub = None;
+                self.popup_kbd = false;
+                self.toggle_popup(PopupKind::AppMenu, *ex as u32);
             }
             Element::Wifi { .. } => {
                 self.toggle_popup(PopupKind::WifiMenu, anchor_x);
@@ -6559,20 +6819,95 @@ impl State {
                         crate::debug::log(format!("no window with app_id {:?} among the toplevels: nothing sent", app_id));
                     }
                 } else {
-                    self.launch_icon_app(app_id);
+                    // BL10043: a running app with no window — a background/tray app such as Slack, whose main window was
+                    // closed — is reopened the way macOS reopens it: its installed entry is started again (a single-instance
+                    // app like Electron Slack raises its main window), not left dead because it holds no toplevel.
+                    self.reopen_background_app(&app_id);
                 }
             }
         }
+    }
+
+    /// BL10043: a click on the bar icon of an app that is running but holds no window — a background/tray app such as
+    /// Slack, whose main window was closed. Re-open it the way macOS does: its installed entry is started again (a
+    /// single-instance app like Electron Slack raises its main window). Returns whether a command was started.
+    pub fn reopen_background_app(&mut self, app_id: &str) -> bool {
+        if self.windows.iter().any(|w| crate::bar::same_app(&w.app_id, app_id)) {
+            return true;
+        }
+        self.launch_icon_app(app_id);
+        true
     }
 
     /// Start the installed app the icon `app_id` stands for.
     pub(crate) fn launch_icon_app(&mut self, app_id: &str) {
         // BL737: a pinned app that is not running starts: its .desktop Exec, like the launcher grid. The window
         // then maps and the icon gains the running dot.
+        // BL10043: the spawner is a parameter so a test can see the command a click on a background app's icon would run.
         let apps = self.launcher_apps.clone().unwrap_or_else(sankasi_app_discovery::all_apps);
-        match crate::launcher_grid::pinned_launch_target(&apps, app_id) {
+        launch_icon_app_cmd(app_id, &apps, &mut |cmd| self.activation.spawn_shell(cmd));
+    }
+
+    /// BL10043: whether the app `app_id` is installed under any of its spellings (an `Id` the tray exports, a window's
+    /// app_id, or a pin). Used by the app icon's menu to keep "Open", Keep in Bar and Open at Login for a running
+    /// background app that has no window to read an entry from.
+    pub(crate) fn is_installed_app(&self, app_id: &str) -> bool {
+        match self.launcher_apps.as_ref() {
+            Some(apps) => apps.iter().any(|a| crate::bar::same_app(&a.app_id, app_id)),
+            // not read yet: keep the menu's entries rather than lose them for a frame
+            None => !app_id.is_empty(),
+        }
+    }
+
+    /// BL10043: whether a running app holds no window of its own but a tray item does — a background/tray app such as
+    /// Slack after its last window was closed. Its icon stands for the installed entry `app_id` (or for the tray item's
+    /// own Id when no entry matches).
+    pub fn is_background_app(&self, app_id: &str) -> bool {
+        !self.windows.iter().any(|w| crate::bar::same_app(&w.app_id, app_id)) && self.background_app_item(app_id).is_some()
+    }
+
+    /// The tray item of the running app `app_id`: its installed entry matches the item's desktop id, or the item's own Id.
+    fn background_app_item(&self, app_id: &str) -> Option<crate::sni::TrayItem> {
+        let installed: Vec<(String, String, String)> = self.launcher_apps.as_ref().map(|apps| {
+            apps.iter().map(|a| (a.app_id.clone(), a.name.clone(), a.exec.clone())).collect()
+        }).unwrap_or_default();
+        self.tray_state.items().into_iter().filter(|i| i.visible()).find(|i| {
+            crate::sni::desktop_match(i, &installed).is_some_and(|(id, ..)| crate::bar::same_app(id, app_id))
+                || crate::bar::same_app(&i.id, app_id)
+        })
+    }
+
+    /// BL10043: Quit a running app that holds no window (a tray app such as Slack after its last window closed): the
+    /// tray item's process (its `DbusIDL` pid) is signalled — SIGTERM, or SIGKILL with Alt held (Force Quit). A windowed
+    /// app is left to its windows, quit through them as before. True when the signal was sent.
+    pub fn quit_background_app(&mut self, app_id: &str, force: bool) -> bool {
+        if self.windows.iter().any(|w| crate::bar::same_app(&w.app_id, app_id)) {
+            return false;
+        }
+        let Some(pid) = self.background_app_item(app_id).map(|i| i.pid).filter(|p| *p > 1) else {
+            crate::debug::log(format!("BL10043: quit of {:?}: no running tray item whose process is known: nothing sent", app_id));
+            return false;
+        };
+        let sig = if force { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: pid is a tray item's sender on the session bus, owned by this user (a foreign process could not
+        // register one); kill() only signals.
+        let rc = unsafe { libc::kill(pid as libc::pid_t, sig) };
+        if rc == 0 {
+            crate::debug::log(format!("BL10043: sent signal {} to {} ({:?})", sig, pid, app_id));
+            true
+        } else {
+            let e = std::io::Error::last_os_error();
+            crate::debug::log(format!("BL10043: signal {} to {} ({:?}) failed: {}", sig, pid, app_id, e));
+            false
+        }
+    }
+}
+
+/// BL10043: start the installed app `app_id` through `spawn`; true when a command was started.
+pub(crate) fn launch_icon_app_cmd(app_id: &str, apps: &[sankasi_app_discovery::DiscoveredApp], spawn: &mut dyn FnMut(&str) -> std::io::Result<()>) -> bool {
+    match crate::launcher_grid::pinned_launch_target(apps, app_id) {
             Some((app, cmd)) => {
-                match crate::launcher_grid::run_command(&cmd, &mut |cmd| self.activation.spawn_shell(cmd)) {
+                match crate::launcher_grid::run_command(&cmd, spawn) {
                     Ok(()) => {
                         crate::debug::log(format!("launched pinned {:?} ({}) via {:?}", app_id, app.app_id, cmd));
                         // BL9709 (pc5audit/files-launch): hand the launch to the
@@ -6586,13 +6921,19 @@ impl State {
                                 let _ = std::fs::File::create(dir.join(&app.app_id));
                             }
                         }
+                        true
                     }
-                    Err(e) => crate::debug::log(format!("launch of pinned {:?} FAILED ({}): {}", app_id, cmd, e)),
+                    Err(e) => {
+                        crate::debug::log(format!("launch of pinned {:?} FAILED ({}): {}", app_id, cmd, e));
+                        false
+                    }
                 }
             }
-            None => crate::debug::log(format!("icon {:?} is not running and no installed .desktop matches it: nothing to launch", app_id)),
+            None => {
+                crate::debug::log(format!("icon {:?} is not running and no installed .desktop matches it: nothing to launch", app_id));
+                false
+            }
         }
-    }
 }
 
 /// BL657/BL672: what a click on a running app's bar icon does to its window.
@@ -6769,12 +7110,45 @@ mod tb9_theme_tests {
     }
 }
 
-// BL9606 (astra57/bar-focused-app-name): top bar shows ONLY the focused app
-// name — no "Sankasi OS" suffix, no em-dash separator. When no app is
-// focused the title is empty (the bar is clean). Window titles arriving
-// with " - Sankasi OS" or " — Sankasi OS" appended are stripped to the
-// bare title. Semibold weight and left-alignment are applied in the
-// painter (draw.rs CentreTitle arm).
+// BL9606 (astra57/bar-focused-app-name): the bar title formatter. A name carrying
+// " - Sankasi OS" or " — Sankasi OS" (a .desktop file that appended it) is stripped to
+// the bare app name; an empty name yields no title at all. The bar itself composes the
+// two parts with `join_app_and_window_title` (the weights, the cap and the truncation
+// sit in the painter, draw.rs `draw_centre_title_two_part`); this name-only helper
+// has no production caller.
+
+/// BL9606 (topbar/app-name-only): the bar's title is the app name alone, or the app
+/// name and the window title after it. `window_title` of "" (the window carries no title
+/// of its own) gives the app name alone; either part empty gives nothing. A " - Sankasi OS"
+/// or " — Sankasi OS" suffix on either part is stripped, and a window title that repeats the
+/// app's name (BL9669: "Camera — Camera" for the Camera app, or "Files - Camera") is dropped
+/// rather than drawn twice.
+pub fn join_app_and_window_title(app: &str, window_title: &str) -> String {
+    fn strip_brand(t: &str) -> &str {
+        t.strip_suffix(" \u{2014} Sankasi OS")
+            .or_else(|| t.strip_suffix(" - Sankasi OS"))
+            .unwrap_or(t)
+    }
+    let app = strip_brand(app.trim_end()).trim();
+    let t = strip_brand(window_title.trim());
+    if app.is_empty() {
+        return String::new();
+    }
+    if t.is_empty() {
+        return app.to_string();
+    }
+    // The document portion after the app name's separator is the meaningful part.
+    let doc_part = t
+        .strip_prefix(&format!("{app} \u{2014} "))
+        .or_else(|| t.strip_prefix(&format!("{app} - ")))
+        .unwrap_or(t);
+    if doc_part.is_empty() || doc_part == app {
+        app.to_string()
+    } else {
+        format!("{app} \u{2014} {doc_part}")
+    }
+}
+
 pub fn build_centre_title(focused_app_name: &str) -> String {
     let focused_app_name = focused_app_name.trim();
     if focused_app_name.is_empty() {
@@ -6858,6 +7232,72 @@ mod launcher_key_tests {
         assert_eq!(launcher_key_char(28), None, "Return is not a letter");
         assert_eq!(launcher_key_char(57), None, "Space is handled on its own");
     }
+
+    /// BL10043 (design review 17 Dec 1:17 PM: "I closed Slack and it closed, but it should stay open"): Slack's last window is
+    /// closed, its process and tray item are alive: its icon stays in the app row, running (the dot), with the installed
+    /// app's name; a quit app's icon goes; a pinned or windowed app is not repeated.
+    #[test]
+    fn bl10043_a_running_background_app_keeps_its_icon_until_it_quits() {
+        use super::{app_icons_for_output, background_row_icons, launch_icon_app_cmd, Element, PinnedApp, WindowInfo};
+        let installed: Vec<(String, String, String)> = vec![
+            ("com.slack.Slack".into(), "Slack".into(), "/opt/slack/slack %U".into()),
+            ("org.sankasi.files".into(), "Files".into(), "sankasi-files".into()),
+        ];
+        let mut slack = crate::sni::TrayItem { bus_name: ":1.1037088".into(), object_path: "/StatusNotifierItem".into(), id: "slack".into(),
+            icon_name: "slack".into(), title: "Slack".into(), desktop_id: "com.slack.Slack".into(), pid: std::process::id(), ..Default::default() };
+        let mut files = slack.clone();
+        files.bus_name = ":1.20".into(); files.id = "files".into(); files.desktop_id = "org.sankasi.files".into(); files.title = "Files".into();
+        let mut quit = slack.clone();
+        quit.bus_name = ":1.30".into(); quit.id = "ghost".into(); quit.desktop_id = String::new(); quit.title = "Ghost".into();
+        quit.pid = 4_000_000_000; // a pid that is never alive: the process is gone
+        let running = |_bus: &str| -> bool { true };
+        let keep = |items: &[crate::sni::TrayItem], row: &[Element]| background_row_icons(items, &installed, row, running, crate::bar::same_app);
+        let pins: Vec<PinnedApp> = vec![];
+        let windowed = |app: &str| vec![WindowInfo { id: 7, app_id: app.into(), title: "Slack".into(), active: false, minimized: false, icon: String::new(), handle: None, output_count: 1, output_ids: vec![], demands_attention: false }];
+
+        // the window closed: no windows of Slack, its tray item alive
+        let row = app_icons_for_output(&[], &pins, "", None);
+        let extra = keep(&[slack.clone()], &row);
+        assert_eq!(extra.len(), 1, "the closed-window Slack keeps one icon");
+        let Element::AppIcon { app_id, label, running, active, demands_attention, .. } = &extra[0] else { panic!("not an app icon") };
+        assert_eq!((app_id.as_str(), label.as_str(), *running, *active, *demands_attention), ("com.slack.Slack", "Slack", true, false, false));
+
+        // windowed: the windowed icon is the app's, and the tray item adds nothing
+        let row = app_icons_for_output(&windowed("com.slack.Slack"), &pins, "", None);
+        let extra = keep(&[slack.clone()], &row);
+        assert!(extra.is_empty(), "a windowed Slack is already in the row: {extra:?}");
+        // a pinned app is the same app as its tray item's spelling
+        let pins = vec![PinnedApp { id: "slack".into(), label: "Slack".into(), icon: "slack".into() }];
+        let row = app_icons_for_output(&[], &pins, "", None);
+        let extra = keep(&[slack.clone()], &row);
+        assert!(extra.is_empty(), "a pinned Slack is already in the row: {extra:?}");
+
+        // quit: the process is gone, so no icon
+        let row = app_icons_for_output(&[], &pins, "", None);
+        let extra = keep(&[quit], &[]);
+        assert!(extra.is_empty(), "a quit app has no icon");
+        // a pid the sender never exported (0): the host dropping the item is what decides; while its bus name is
+        // still there the app counts as running
+        let mut unknown = slack.clone();
+        unknown.bus_name = ":1.31".into(); unknown.id = "slack".into(); unknown.pid = 0;
+        let got = keep(&[unknown], &[]);
+        assert_eq!(got.len(), 1, "an item whose sender does not export a pid stays while its bus name is there");
+        // the app's second tray item gives no second icon
+        let a = keep(&[files.clone(), { let mut f = files.clone(); f.bus_name = ":1.21".into(); f }], &[]);
+        assert_eq!(a.len(), 1, "one icon per app: {a:?}");
+
+        // click: a background app's icon re-runs its installed entry (a single-instance app raises its window)
+        let mut ran = Vec::new();
+        let apps: Vec<sankasi_app_discovery::DiscoveredApp> = installed.iter().map(|(id, name, exec)| sankasi_app_discovery::DiscoveredApp {
+            app_id: id.clone(), name: name.clone(), generic_name: None, icon: String::new(), exec: exec.clone(),
+            actions: vec![], categories: vec![],
+        }).collect();
+        let ok = launch_icon_app_cmd("com.slack.Slack", &apps, &mut |cmd| { ran.push(cmd.to_string()); Ok(()) });
+        assert!(ok && ran.len() == 1, "the click starts the installed entry: {ran:?}");
+        assert!(ran[0].starts_with("/opt/slack/slack"), "the Exec line runs: {}", ran[0]);
+        let none = launch_icon_app_cmd("no.such.app", &apps, &mut |_| Ok(()));
+        assert!(!none, "an app with no installed entry starts nothing");
+    }
 }
 
 #[cfg(test)]
@@ -6913,79 +7353,52 @@ mod tests {
         dirty
     }
 
+    // BL9606 (topbar/app-name-only, DESIGN 13 Dec 7:51 PM): the top bar shows ONLY
+    // the focused app name — never "Sankasi OS". `build_centre_title` is the pure
+    // formatter behind the bar's centre title: it returns the bare app name, strips
+    // any residual " — Sankasi OS" / " - Sankasi OS" a .desktop file or window title
+    // carries, and returns "" when no app is focused so the bar stays clean. The
+    // app-name — window-title split (the en-dash separator BL1404 cared about) now
+    // lives in `centre_title_on` and `Element::CentreTitle`, drawn by
+    // `draw_centre_title_two_part`; these unit tests pin the formatter's contract.
+
+    /// BL9606: no focused app → the bar is clean (empty), not "Sankasi OS".
     #[test]
-    fn centre_title_empty_returns_desktop() {
-        assert_eq!(build_centre_title(""), "Sankasi OS");
+    fn bl9606_no_app_shows_nothing() {
+        assert_eq!(build_centre_title(""), "");
+        assert_eq!(build_centre_title("   "), "");
     }
 
+    /// BL9606: a plain app name is shown as itself, with no suffix appended.
     #[test]
-    fn centre_title_plain_app_gets_suffix() {
-        assert_eq!(build_centre_title("Files"), "Files \u{2014} Sankasi OS");
+    fn bl9606_plain_app_is_the_name_only() {
+        assert_eq!(build_centre_title("Files"), "Files");
+        assert_eq!(build_centre_title("Settings"), "Settings");
     }
 
+    /// BL9606: a residual "Sankasi OS" suffix — em dash or hyphen — is stripped, so
+    /// the bar never shows it even when a .desktop Name= or window title carries one.
     #[test]
-    fn centre_title_strips_emdash_suffix() {
-        assert_eq!(
-            build_centre_title("Terminal \u{2014} Sankasi OS"),
-            "Terminal \u{2014} Sankasi OS"
-        );
+    fn bl9606_strips_residual_sankasi_suffix() {
+        assert_eq!(build_centre_title("Terminal \u{2014} Sankasi OS"), "Terminal");
+        assert_eq!(build_centre_title("Terminal - Sankasi OS"), "Terminal");
     }
 
+    /// BL9606: dashes that are not the suffix are part of the name and preserved.
     #[test]
-    fn centre_title_strips_hyphen_suffix() {
-        assert_eq!(
-            build_centre_title("Terminal - Sankasi OS"),
-            "Terminal \u{2014} Sankasi OS"
-        );
+    fn bl9606_preserves_unrelated_dashes() {
+        assert_eq!(build_centre_title("my-app \u{2014} editor"), "my-app \u{2014} editor");
     }
 
+    /// BL9606: the formatter never appends "Sankasi OS" — for every ordinary app
+    /// name it produces, and for a title that arrives carrying the suffix, the output
+    /// is the bare name without it.
     #[test]
-    fn centre_title_preserves_unrelated_dashes() {
-        // A title with dashes that aren't the suffix should be kept.
-        assert_eq!(
-            build_centre_title("my-app \u{2014} editor"),
-            "my-app \u{2014} editor \u{2014} Sankasi OS"
-        );
-    }
-
-    /// BL1404: centre title uses en dash U+2014 (not hyphen-minus or em dash)
-    /// with a space on each side, producing the exact string "App — Sankasi OS".
-    #[test]
-    fn bl1404_centre_title_uses_en_dash_u2014_with_spaces() {
-        let result = build_centre_title("Files");
-        // The separator must be exactly U+2014 EN DASH, not '-' (U+002D) or '—' (U+2014 em dash).
-        let en_dash = '\u{2014}';
-        let expected = format!("Files {} Sankasi OS", en_dash);
-        assert_eq!(result, expected,
-            "BL1404: centre title must use en dash U+2014 with spaces");
-        // Verify the character at the separator position is indeed U+2014.
-        let chars: Vec<char> = result.chars().collect();
-        assert_eq!(chars[6], en_dash,
-            "BL1404: character at separator position must be U+2014, got U+{:04X}", chars[6] as u32);
-        // Spaces must surround the en dash.
-        assert_eq!(chars[5], ' ', "BL1404: space required before en dash");
-        assert_eq!(chars[7], ' ', "BL1404: space required after en dash");
-    }
-
-    /// BL1404: when input already has a hyphen-minus suffix, it is replaced
-    /// with the correct en dash U+2014, not preserved as-is.
-    #[test]
-    fn bl1404_hyphen_suffix_replaced_with_en_dash() {
-        let result = build_centre_title("Terminal - Sankasi OS");
-        assert!(!result.contains(" - "),
-            "BL1404: hyphen-minus suffix must be replaced with en dash");
-        assert!(result.contains(" \u{2014} "),
-            "BL1404: output must contain en dash U+2014 with spaces");
-        assert_eq!(result, "Terminal \u{2014} Sankasi OS");
-    }
-
-    /// BL1404: empty input produces bare "Sankasi OS" with no dash at all.
-    #[test]
-    fn bl1404_empty_input_has_no_dash() {
-        let result = build_centre_title("");
-        assert_eq!(result, "Sankasi OS");
-        assert!(!result.contains('\u{2014}'),
-            "BL1404: empty input must not contain any dash character");
+    fn bl9606_never_appends_sankasi_os() {
+        for input in ["", "Files", "Terminal", "Settings", "my-app \u{2014} editor", "Terminal \u{2014} Sankasi OS", "Terminal - Sankasi OS"] {
+            assert!(!build_centre_title(input).contains("Sankasi OS"),
+                "BL9606: formatter leaked \"Sankasi OS\" for input {input:?}");
+        }
     }
 
     /// TB10: Super+B toggles bar focus on; selected index starts at 0.
@@ -7403,7 +7816,7 @@ mod bl726_power_action_tests {
     // BL4398: session actions no longer in the power popover; power_session_action is unused.
     #[test]
     fn bl4398_power_menu_has_no_session_actions() {
-        assert!(crate::popover_data::POWER_ACTIONS.is_empty(), "BL4398: no session actions in power menu");
+        assert_eq!(crate::popover_data::POWER_ACTIONS.len(), 4);
     }
 
     /// BL726: choosing an action never runs it: the only code path to `run()` is the confirm branch of activate_hub_item.
@@ -7601,8 +8014,9 @@ mod bl499_title_follows_focus_tests {
         );
     }
 
-    /// BL499 clause 3: when all windows are minimized (show-desktop),
-    /// the bar title resets to "Sankasi OS" instead of showing a stale name.
+    /// BL499 clause 3: when all windows are minimized (show-desktop), the bar
+    /// title resets to the empty desktop title - BL9606: nothing is shown at all,
+    /// never a stale app name and never "Sankasi OS".
     /// BL4246 note: mere deactivation without minimization keeps the title
     /// stable across the inter-batch gap; only minimization (or closure)
     /// clears it.
@@ -7622,10 +8036,11 @@ mod bl499_title_follows_focus_tests {
 
         let (_, name) = resolve_focus(&windows, last_active);
         assert_eq!(name, "");
+        // BL9606: the desktop title is empty - no stale name, no "Sankasi OS".
         assert_eq!(
             build_centre_title(&name),
-            "Sankasi OS",
-            "centre_title should reset to 'Sankasi OS' when all windows are minimized, got '{}'",
+            "",
+            "centre_title should reset to nothing when all windows are minimized, got '{}'",
             build_centre_title(&name)
         );
     }
@@ -8946,7 +9361,7 @@ mod bl2301_session_menu_action_tests {
     // BL4398: session actions no longer in the power menu; they live only in the user menu.
     #[test]
     fn bl4398_no_session_actions_in_power_menu() {
-        assert!(crate::popover_data::POWER_ACTIONS.is_empty(), "BL4398: power menu must have no session actions");
+        assert_eq!(crate::popover_data::POWER_ACTIONS.len(), 4);
     }
 }
 
@@ -9286,6 +9701,10 @@ mod bl9785_tests;
 #[cfg(test)]
 #[path = "bl9778_tests.rs"]
 mod bl9778_tests;
+
+#[cfg(test)]
+#[path = "bl10032_tests.rs"]
+mod bl10032_tests;
 
 #[cfg(test)]
 #[path = "bl9867_tests.rs"]

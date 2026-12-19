@@ -1,0 +1,13 @@
+# Search vocabulary for the Login Items & Extensions pane (docs/design/settings-host.md section 3.3): terms the
+# pane answers to, declared here rather than derived from its title. Each [[section]] has its own term set so
+# search lands inside it.
+
+terms = ["login", "startup", "autostart", "background", "open at login", "background app activity", "services"]
+
+[[section]]
+name = "Open at Login"
+terms = ["autostart", "xdg", "desktop entry"]
+
+[[section]]
+name = "Background App Activity"
+terms = ["systemd", "user service", "agent", "sync", "update check"]

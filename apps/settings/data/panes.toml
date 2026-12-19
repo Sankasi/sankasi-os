@@ -123,7 +123,14 @@ colour = "accent"
 id = "sankasi-assistant"
 roam = ["preference"]
 vocabulary = "vocab/sankasi-assistant.toml"
-symbol = "key"
+symbol = "assistant"
+colour = "accent"
+
+[[pane]]
+id = "paired-computers"
+roam = ["preference"]
+vocabulary = "vocab/paired-computers.toml"
+symbol = "globe"
 colour = "accent"
 
 [[pane]]
@@ -144,7 +151,7 @@ colour = "accent"
 id = "autofill-passwords"
 roam = ["preference"]
 vocabulary = "vocab/autofill-passwords.toml"
-symbol = "key"
+symbol = "autofill"
 colour = "accent"
 
 [[pane]]
@@ -158,7 +165,7 @@ colour = "accent"
 id = "backups"
 roam = ["preference"]
 vocabulary = "vocab/backups.toml"
-symbol = "key"
+symbol = "backup"
 colour = "accent"
 
 [[pane]]
@@ -172,6 +179,15 @@ colour = "accent"
 id = "transfer-reset"
 roam = ["preference"]
 vocabulary = "vocab/transfer-reset.toml"
+symbol = "transfer"
+colour = "accent"
+
+# BL9909: the capture's Login Items page — Open at Login and Background App Activity over the machine's own
+# autostart entries and user services.
+[[pane]]
+id = "login-items-extensions"
+roam = ["preference"]
+vocabulary = "vocab/login-items.toml"
 symbol = "settings"
 colour = "accent"
 
@@ -277,5 +293,13 @@ colour = "accent"
 id = "storage"
 roam = ["machine-fact"]
 vocabulary = "vocab/storage.toml"
-symbol = "hdd"
+symbol = "hard-drive"
+colour = "accent"
+
+# BL9914: the General hub — the page macOS keeps About and the other General destinations behind.
+[[pane]]
+id = "general"
+roam = ["machine-fact"]
+vocabulary = "vocab/general.toml"
+symbol = "settings"
 colour = "accent"

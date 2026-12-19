@@ -6,6 +6,8 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
+mod bl10115_tests;
+#[cfg(test)]
 mod bl1149_tests;
 #[cfg(test)]
 mod bl1264_tests;
@@ -29,6 +31,8 @@ mod bl5292_strip_ink_tests;
 #[cfg(test)]
 mod bl9736_text_contrast_tests;
 mod bl9765_text_contrast_tests;
+#[cfg(test)]
+mod bl9627_tests;
 #[cfg(test)]
 mod bl9735_tests;
 
@@ -56,11 +60,19 @@ mod rail;
 mod pty;
 mod shortcuts;
 mod tabs;
+mod text_export;
+#[cfg(test)]
+mod bl10068_tests;
 mod chrome_glass;
 mod titlerow;
 mod bl9958_row;
 mod glyphs;
 mod histsearch;
+mod follow;
+#[cfg(test)]
+mod bl10067_tests;
+#[cfg(test)]
+mod bl9628_tests;
 #[cfg(test)]
 mod bl9083_tests;
 #[cfg(test)]
@@ -189,15 +201,16 @@ fn main() {
     let mut renderer = Renderer::new_scaled_f(win_w.max(1), win_h.max(1), window.scale_f());
     let mut glass_white = Renderer::new(1, 1);
     // BL261: use configured font family (falls back to Inter if empty or not found).
-    // BL9984: saved configs from the pre-macOS layout could retain a tiny
-    // proportional font. Terminal's default is a readable monospace face and
-    // its cell metrics must be large enough for the reference 13 pt capture.
-    config.font_size = config.font_size.max(20.0);
-    let family = if config.font_family.trim().is_empty() { "DejaVu Sans Mono" } else { &config.font_family };
-    let mut font = FontCache::with_family(config.font_size, family);
+    // BL10038: keep the macOS-sized default (11 logical px) instead of
+    // overriding it with the old 20 px readability floor. Explicit user zoom
+    // choices are preserved by TermConfig::migrate_legacy_defaults().
+    config.font_size = config.font_size.max(TermConfig::DEFAULT_FONT);
+    let mut font = window_font(&config);
     let mut tabs = TabManager::new_with_size(&config, win_w, win_h);
     // BL420: preferences dialog state — initialized from current config.
     let mut prefs = PrefsDialog::default();
+    // BL10068: the Export sheet (File > Export Text… / Export Selected Text…) over the window.
+    let mut export = text_export::ExportSheet::default();
     // TM4/TM5: command palette (Ctrl+Shift+P).
     let mut cmd_palette = palette::Palette::default();
     // BL4960: the searchable command-history overlay (Ctrl+Shift+H).
@@ -323,7 +336,7 @@ fn main() {
         if let Some(inbox) = menu_inbox.as_mut() {
             let win = renderer.size();
             let mut clip = WindowClipboard(&mut window);
-            if run_menu_commands(inbox, &mut config, &mut font, &mut tabs, &mut clip, win, &mut prefs) > 0 {
+            if run_menu_commands(inbox, &mut config, &mut font, &mut tabs, &mut clip, win, &mut prefs, &mut export) > 0 {
                 tabs.relayout();
                 needs_redraw = true;
             }
@@ -444,7 +457,7 @@ fn main() {
                         needs_redraw = true;
                     }
                     // BL2206: motion for a program that asked for it (a drag in 1002, any motion in 1003)
-                    if *y >= crate::tabs::grid_top() as f64 && !prefs.open && !cmd_palette.open {
+                    if *y >= crate::tabs::grid_top() as f64 && !prefs.open && !cmd_palette.open && !export.open {
                         let m = window.modifiers();
                         let (b, down) = match held_button { Some(b) => (b, true), None => (3, false) };
                         if tabs.mouse_to_app(renderer.size(), *x, *y, b, down, true, m.shift(), m.alt(), m.ctrl()) {
@@ -564,6 +577,12 @@ fn main() {
                             needs_redraw = true;
                             continue;
                         }
+                        // BL10068: the Export sheet takes every key while it is open.
+                        if export.open {
+                            export_key(*keycode, &mut export, &mut tabs, &mut config);
+                            needs_redraw = true;
+                            continue;
+                        }
                         // BL420: intercept keys when preferences dialog is open.
                         if prefs.open {
                             // TM8: the Preferences dialog takes every key; changes apply live, Enter saves, Esc undoes.
@@ -648,6 +667,15 @@ fn main() {
                         }
                         // BL667/BL668/BL669: tab, clipboard and zoom shortcuts (shortcuts.rs, tested with the real keys).
                         if ctrl {
+                            // BL10113: macOS/Windows Terminal semantics.  Ctrl+C
+                            // copies an active selection; with no selection it is
+                            // deliberately left to the PTY as SIGINT.
+                            if !shift && *keycode == 46 && tabs.active().is_some_and(|t| t.state.selection.is_some()) {
+                                let text = tabs.copy_active();
+                                window.set_clipboard_text(&text);
+                                needs_redraw = true;
+                                continue;
+                            }
                             let win = renderer.size();
                             let mut clip = WindowClipboard(&mut window);
                             let handled = shortcuts::handle(*keycode, true, shift, &mut config, &mut font, &mut tabs, &mut clip, win);
@@ -845,6 +873,15 @@ fn main() {
                             }
                         });
                     }
+                    // BL10068: a click in the Export sheet (a scope row, the path field, Cancel, Export)
+                    if *pressed && *button == 0x110 && export.open {
+                        let g = text_export::sheet_geometry(&tabs, &export, renderer.size());
+                        if matches!(export.click(&g, pointer_pos.0 as i32, pointer_pos.1 as i32), Some(text_export::SheetAction::Export)) {
+                            do_export(&mut tabs, &mut export);
+                        }
+                        needs_redraw = true;
+                        continue;
+                    }
                     // BL3498: a click in the Profiles tab: the path field, Import, Export or a row
                     if *pressed && *button == 0x110 && prefs.open {
                         prefs.click(pointer_pos.0 as i32, pointer_pos.1 as i32, renderer.size());
@@ -1011,11 +1048,10 @@ fn main() {
                             continue;
                         }
                     }
-                    // BL2210: the jump-to-bottom indicator
+                    // BL10067: the "New output ↓" button — activating it returns to live output
                     if *pressed && *button == 0x110 && tabs.active().is_some_and(|t| t.state.jump_to_bottom_visible()) {
                         let (rw, rh) = renderer.size();
-                        let (jx, jy, jw, jh) = jump_rect(rw, rh);
-                        if pointer_pos.0 >= jx as f64 && pointer_pos.0 < (jx + jw as i32) as f64 && pointer_pos.1 >= jy as f64 && pointer_pos.1 < (jy + jh as i32) as f64 {
+                        if crate::follow::hit(jump_rect(rw, rh), pointer_pos.0, pointer_pos.1) {
                             tabs.active_tab_mut().state.jump_to_bottom();
                             needs_redraw = true;
                             continue;
@@ -1042,7 +1078,7 @@ fn main() {
                         }
                     }
                     // BL2206: a program that asked for the mouse hears the click (Shift keeps the terminal's own selection)
-                    if pointer_pos.1 >= crate::tabs::grid_top() as f64 && !prefs.open && !cmd_palette.open
+                    if pointer_pos.1 >= crate::tabs::grid_top() as f64 && !prefs.open && !cmd_palette.open && !export.open
                         && tabs.active().is_some_and(|t| t.state.context_menu_pos.is_none())
                     {
                         let b = match *button { 0x110 => Some(0u8), 0x112 => Some(1), 0x111 => Some(2), _ => None };
@@ -1130,7 +1166,7 @@ fn main() {
                         debug::log("divider drag end");
                         continue;
                     }
-                    if !prefs.open && !cmd_palette.open && urls::press_link(&tabs,renderer.size(),pointer_pos.0,pointer_pos.1,*button,*pressed,pointer_ctrl,urls::open_link) {
+                    if !prefs.open && !cmd_palette.open && !export.open && urls::press_link(&tabs,renderer.size(),pointer_pos.0,pointer_pos.1,*button,*pressed,pointer_ctrl,urls::open_link) {
                         needs_redraw=true;
                         continue;
                     }
@@ -1182,7 +1218,7 @@ fn main() {
                             continue;
                         }
                         // BL3497: a press in the grid starts a mouse selection
-                        if !prefs.open && !cmd_palette.open && tabs.active().is_some_and(|t| t.state.context_menu_pos.is_none()) {
+                        if !prefs.open && !cmd_palette.open && !export.open && tabs.active().is_some_and(|t| t.state.context_menu_pos.is_none()) {
                             if let Some((pane, r, c)) = urls::cell_in_panes(&tabs, renderer.size(), pointer_pos.0, pointer_pos.1) {
                                 if let Some(s) = tabs.pane_state_mut(pane) {
                                     s.begin_selection(r, c);
@@ -1222,6 +1258,12 @@ fn main() {
                     // the characters of the layout in force go to the shell, unless a dialog or the search owns the keyboard
                     if tabs.renaming.is_some() {
                         tabs.rename_input(text);
+                        needs_redraw = true;
+                        continue;
+                    }
+                    // BL10068: the Export sheet's path field takes typed characters
+                    if export.open {
+                        export_type_text(&text, &mut export);
                         needs_redraw = true;
                         continue;
                     }
@@ -1419,7 +1461,9 @@ fn main() {
                     draw_drop_overlay(b, t, font, &tabs);
                 }
                 prefs_dialog::draw(&prefs, b, t, font);
-                if !cmd_palette.open && !prefs.open {
+                // BL10068: the Export sheet is solid and on top of every other overlay.
+                text_export::draw(&export, &tabs, b, t, font);
+                if !cmd_palette.open && !prefs.open && !export.open {
                     control_focus.fm.draw_focus_ring_w(b, t, 2.0); // BL4406: 2 px chrome ring
                 }
             };
@@ -1485,6 +1529,45 @@ impl shortcuts::ClipboardIo for WindowClipboard<'_> {
     }
 }
 
+// ─────────────────────────── BL10068: the Export sheet's keys ───────────────────────────
+
+/// The Export sheet's keys (it takes every key while open): Esc closes, Tab / Backtab move, the arrows move,
+/// Enter exports from the Export button, Backspace edits the path.
+fn export_key(keycode: u32, sheet: &mut text_export::ExportSheet, tabs: &mut TabManager, _config: &mut TermConfig) {
+    match keycode {
+        1 => { sheet.escape(); }
+        15 => sheet.tab(true),
+        61 => sheet.tab(false),
+        103 => sheet.arrow(false),
+        108 => sheet.arrow(true),
+        14 => sheet.backspace_path(),
+        28 => {
+            if let text_export::SheetAction::Export = sheet.enter() {
+                let path = text_export::resolved_path(&sheet.path);
+                text_export::run(tabs, sheet, &path);
+                debug::log(format!("export {} scope={:?}", path.display(), sheet.scope));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Type characters into the Export sheet's path field.
+fn export_type_text(text: &str, sheet: &mut text_export::ExportSheet) {
+    for c in text.chars() {
+        if !c.is_control() {
+            sheet.type_path(c);
+        }
+    }
+}
+
+/// The Export button: write the export from the sheet's path field.
+fn do_export(tabs: &mut TabManager, sheet: &mut text_export::ExportSheet) {
+    let path = text_export::resolved_path(&sheet.path);
+    text_export::run(tabs, sheet, &path);
+    debug::log(format!("export button {} scope={:?}", path.display(), sheet.scope));
+}
+
 /// TM4/TM5: run a palette action by id. Tab, clipboard and zoom actions go through `shortcuts::handle` with the
 /// real key (so the palette and the keyboard cannot drift apart); the rest call the tab manager directly.
 /// BL2977: run the commands the top bar's menu sent (one action id per line); how many ran.
@@ -1496,6 +1579,7 @@ fn run_menu_commands(
     clip: &mut dyn shortcuts::ClipboardIo,
     win: (u32, u32),
     prefs: &mut PrefsDialog,
+    export: &mut text_export::ExportSheet,
 ) -> usize {
     const KNOWN: [&str; 7] = ["new_tab", "close_tab", "copy", "paste", "select_all", "zoom_in", "zoom_out"];
     let mut ran = 0;
@@ -1512,6 +1596,12 @@ fn run_menu_commands(
             ran += 1;
         } else if id == app_menu::HELP_ABOUT {
             ABOUT_STATE.with(|s| *s.borrow_mut() = sankasi_appui::help_menu::AboutState::Opening { elapsed_ms: 0 });
+            ran += 1;
+        // BL10068: File > Export Text… / Export Selected Text… open the Export sheet.
+        } else if id == text_export::EXPORT_TEXT || id == text_export::EXPORT_SELECTED_TEXT {
+            let st = tabs.active().map(|t| &t.state);
+            *export = text_export::open_for(st, id == text_export::EXPORT_SELECTED_TEXT);
+            debug::log(format!("export sheet opened for {id}"));
             ran += 1;
         } else if id == app_menu::HELP_SHORTCUTS {
             // Keyboard Shortcuts: log for now (shortcut overlay is compositor-level).
@@ -1658,11 +1748,33 @@ fn run_action(
     debug::log(format!("action {id} done: tabs={} panes={}", tabs.len(), tabs.active_pane_count()));
 }
 
+/// BL10115 (owner, 18 Dec, fresh install on the Zenbook): the family a Terminal window paints
+/// its text in, and always a monospace one.
+///
+/// An empty `font_family` - what a fresh `~/.config/sankasi/terminal.json` carries - used to name
+/// "DejaVu Sans Mono", which no Sankasi package installs (the image and this package ship
+/// fonts-noto-mono, not fonts-dejavu), and `FontCache::with_family` answers a family the machine
+/// does not have with the embedded Inter. A proportional face laid out in fixed cells is exactly
+/// what the owner photographed: "a wrong, hand-drawn-looking fallback font (colons look like
+/// dots)". The default is now Noto Sans Mono, which sankasi-terminal Depends on
+/// (fonts-noto-mono), and a family with no installed face behind it falls back to the bundled
+/// monospace rather than to Inter.
+pub(crate) const DEFAULT_MONO_FAMILY: &str = "Noto Sans Mono";
+
+/// The face this config paints in: the configured family when one is set and installed, the
+/// default monospace when the setting is empty, and the bundled monospace when the configured
+/// family has no face on this machine.
+fn window_font(config: &TermConfig) -> FontCache {
+    let configured = config.font_family.trim();
+    let family = if configured.is_empty() { DEFAULT_MONO_FAMILY } else { configured };
+    FontCache::terminal_family(config.font_size, family)
+}
+
 /// TM8: make `new` the live config: the font (family, size), line height, scrollbar, cursor and scrollback limit
 /// reach every tab and pane and the grids are laid out again at the new cell size.
 fn apply_config(new: &TermConfig, config: &mut TermConfig, font: &mut FontCache, tabs: &mut TabManager, win: (u32, u32)) {
     if new.font_family != config.font_family || (new.font_size - config.font_size).abs() > f32::EPSILON {
-        *font = FontCache::with_family(new.font_size, &new.font_family);
+        *font = window_font(new);
     }
     *config = new.clone();
     tabs.apply_config(config, win);
@@ -1772,9 +1884,11 @@ fn blink_now(tabs: &TabManager, config: &TermConfig) -> bool {
     tabs.active().map_or(config.cursor_blink, |t| t.state.effective_cursor_blink())
 }
 
-/// BL2210: where the jump-to-bottom indicator is: the grid's bottom right corner, above the status strip.
-fn jump_rect(w: u32, h: u32) -> (i32, i32, u32, u32) {
-    (w as i32 - 170, h as i32 - tabs::STATUS_H as i32 - 36, 150, 24)
+/// BL10067 (astra1217/terminal-output-follow): where the "New output ↓" button is — 28 pt high, 12 pt in
+/// from the canvas's lower-right corner, per the row's spec (crate::follow). The canvas is the window less
+/// the status strip. BL2210's indicator shared this slot; the row's geometry replaces its 150×24 pill.
+fn jump_rect(w: u32, h: u32) -> (i32, i32, i32, i32) {
+    crate::follow::rect(w, h.saturating_sub(tabs::STATUS_H))
 }
 
 fn draw_strip_buttons(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager, tab_bar_bg: [u8; 3]) {
@@ -2311,14 +2425,14 @@ fn draw_frame_hover(
             search_bar::draw(buf, theme, font, &tab.state, 0, tabs::tab_bar_h() as i32, w as i32, tab.state.clock());
         }
 
-        // BL2210: the jump-to-bottom indicator, BL2213: the clipboard question
+        // BL10067 (astra1217/terminal-output-follow): while the view is above the bottom, the explicit
+        // route back to live output — a 28 pt-high "New output ↓" button 12 pt in from the canvas's
+        // lower-right corner, 12 pt label on the solid #F5F5F7 (Light) / #282828 (Dark) body.
+        // BL2213: the clipboard question
         if tab.state.jump_to_bottom_visible() {
             let (w, h) = buf.size();
-            let (jx, jy, jw, jh) = jump_rect(w, h);
-            let sel = theme.token("selected").unwrap_or(theme.panel);
-            buf.fill_rounded_rect(jx, jy, jw, jh, 12, sel);
-            let baseline = sankasi_toolkit::text::baseline_for_row(font, jy, jh);
-            sankasi_toolkit::text::draw_text_baseline(buf, font, jx + 12, baseline, "Jump to bottom  \u{2193}", theme.fg);
+            let mut label = crate::follow::label_font();
+            crate::follow::draw(buf, theme, &mut label, jump_rect(w, h));
         }
         if tab.state.osc52_prompting() {
             let (w, h) = buf.size();
@@ -6026,12 +6140,17 @@ mod bl9226_tests {
     }
 
     /// BL9226: verify prompt row detection uses cursor row comparison.
+    /// BL9627 (astra58/terminal-ansi-palette-legibility): the body is a solid slab (BL9810/BL9984) and the
+    /// window is opaque (BL9948), so there is no per-row glass wash left to detect against - every row, the
+    /// prompt row included, is drawn with its foreground resolved on the one final canvas. The test now pins
+    /// that the draw path resolves the sixteen ANSI slots and the other foregrounds on that canvas.
     #[test]
     fn bl9226_prompt_row_detected_by_cursor_position() {
         let src = include_str!("term.rs");
         assert!(
-            src.contains("let is_prompt_row = r == self.cursor.0"),
-            "BL9226: prompt row must be detected by comparing render row to cursor row"
+            src.contains("crate::colors::ansi_inks_on(&self.palette, canvas)")
+                && src.contains("crate::colors::ink_on(canvas, fg)"),
+            "BL9226/BL9627: the prompt row's ink must come from the one final-canvas resolution every row is drawn with"
         );
     }
 
@@ -6499,6 +6618,8 @@ mod bl9517_tests {
 #[cfg(test)]
 #[path = "bl9515_tests.rs"]
 mod bl9515_tests;
+#[cfg(test)]
+mod bl10085_tests;
 
 #[cfg(test)]
 mod bl9548_tests {

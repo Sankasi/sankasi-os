@@ -175,6 +175,20 @@ user = "root"
 def main():
     trace('controller entered '+str(sys.argv));before=Path('/etc/passwd').read_bytes()
     assert no_guest()
+    # BL10095: guest login is off by default. With /etc/sankasi/guest-login gone - a fresh install - the guest is
+    # rejected at the gate and no transient identity is made; with the file the administrator wrote, it works.
+    enabled=Path('/etc/sankasi/guest-login')
+    assert enabled.exists() and enabled.read_text().strip()=='yes', 'the test machine must have guest login enabled'
+    saved=Path('/run/guest-login.saved');saved.write_text(enabled.read_text())
+    try:
+        enabled.unlink()
+        off=Login();assert PAM.pam_authenticate(off.h,0)!=0;off.call('pam_end')
+        assert no_guest(), 'guest login was accepted with /etc/sankasi/guest-login removed'
+        trace('PASS BL10095 a fresh install (no /etc/sankasi/guest-login) rejects the guest')
+    finally:
+        enabled.write_text(saved.read_text())   # /etc and /run are different filesystems: copy back, never rename
+        saved.unlink()
+    assert enabled.read_text().strip()=='yes', 'guest login was not restored after the off-by-default check'
     for user,remote in [('root',False),('guest',True)]:
         login=Login(user,remote);assert PAM.pam_authenticate(login.h,0)!=0;login.call('pam_end');assert no_guest()
     trace('PASS BL542 normal-user and remote guest cannot bypass authentication')

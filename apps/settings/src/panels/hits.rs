@@ -13,6 +13,11 @@ pub enum Act {
     // Network
     WifiToggle,
     WifiRefresh,
+    /// BL5296 (review 2026-12-18, defect/20-settings-focus-ring): the no-adapter Wi-Fi empty state's direct route to
+    /// the working Ethernet connection — the Network pane.
+    OpenNetworkPane,
+    /// BL5296: the no-adapter Wi-Fi empty state's adapter detection refresh.
+    WifiRedetect,
     /// BL4958: run the one-click network diagnostic, copy the addresses, and the airplane-mode toggle.
     NetworkDiagnose,
     NetworkCopyAddresses,
@@ -34,6 +39,19 @@ pub enum Act {
     BluetoothForgetConfirm(String),
     /// BL2722: cancel the pending forget-device confirmation dialog.
     BluetoothForgetCancel,
+    /// BL10074: Transfer or Reset — the three choices, the sheet's Cancel/Continue, its typed fields, the removal's
+    /// toggles and the final red confirmation.
+    TrOpen(crate::transfer_reset::Choice),
+    TrCancel,
+    TrContinue,
+    /// Type one character into the sheet's password or typed-word field.
+    TrTypeChar(crate::transfer_reset::FieldId, char),
+    /// Focus the sheet's field (the pane draws the caret there).
+    TrFocusField(crate::transfer_reset::FieldId),
+    TrBackspace(crate::transfer_reset::FieldId),
+    TrGrowWindows,
+    TrUsbInstaller,
+    TrConfirm,
     /// BL3130: click on a storage bar segment (mount index).
     StorageMount(usize),
     /// BL3130: click on a storage mount list row to open detail popover.
@@ -190,6 +208,20 @@ pub enum Act {
     /// BL1839: remove a startup entry the person made.
     StartupRemove(String),
     StartupCancel,
+    /// BL9909 (Login Items & Extensions): pick the Open at Login row the +/− bar acts on.
+    LoginItemSelect(String),
+    /// BL9909: the + button opens the installed-apps list under the table.
+    LoginItemAdd,
+    /// BL9909: add an installed application to Open at Login.
+    LoginItemAddApp(String),
+    /// BL9909: the − button removes the selected entry (only one the person made).
+    LoginItemRemove,
+    /// BL9909: a background row's switch over a systemd user unit.
+    LoginBgUnitToggle(String),
+    /// BL9909: a background row's switch over an XDG autostart agent.
+    LoginBgAgentToggle(String),
+    /// BL9909: a background row's reveal button opens its own file.
+    LoginBgReveal(String),
     /// BL9940 (Desktop & Dock): move a kept app one place toward the bar's start (true) or end.
     BarAppMove(String, bool),
     /// BL9940: take a kept app out of the bar.
@@ -394,6 +426,8 @@ pub enum Act {
     WpFit(&'static str),
     /// Change every N minutes (0 off)
     WpSlide(u32),
+    /// BL9601: toggle the Slideshow summary disclosure (interval selector shown only when expanded)
+    WpSlideshowToggle,
     WpAddPhoto,
     /// BL2799: choose the slideshow's folder; use the gallery again; the order ("alphabetical" or "shuffled"); the interval slider (1 to 60 minutes)
     WpChooseFolder,
@@ -440,6 +474,8 @@ pub enum Act {
     PaneResetUndo,
     /// BL3339: the About pane's "Update available" badge opens Settings > Updates
     OpenUpdatesPane,
+    /// BL9914: a General hub row opens the pane it names (About, and the other General destinations).
+    GeneralOpen(usize),
     /// BL3338: Storage: Clean Cache (asks first), delete a large file (asks first), and the answers to the question
     StorageCleanCache,
     StorageDeleteLarge(usize),
@@ -1080,6 +1116,14 @@ pub fn perform(act: &Act) -> Result<String, String> {
             Ok(String::new())
         }
         Act::WifiRefresh => crate::network::refresh().map(|_| "Scanning networks…".into()),
+        // BL5296 (review 2026-12-18): the no-adapter Wi-Fi empty state's two actions — the route to the working
+        // Ethernet connection and the adapter detection refresh.
+        Act::OpenNetworkPane => {
+            let index = crate::state::panel_position(|p| matches!(p, super::Panel::Network));
+            NAV.with(|n| n.set(index));
+            Ok("network pane".into())
+        }
+        Act::WifiRedetect => crate::network::refresh().map(|_| "Checking for wireless hardware…".into()),
         // BL2559: a WPA-Enterprise network asks for more than a password: its own dialog (network-flows.md section 2)
         Act::WifiJoin(ssid) if crate::network::is_enterprise(ssid) => crate::network::open_enterprise_dialog(ssid).map(|_| format!("Sign in to {ssid} in the dialog")),
         Act::WifiJoin(ssid) => {crate::network::join::begin(ssid); Ok(format!("Enter the password for {ssid}"))}
@@ -1422,6 +1466,48 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::StartupPickApp(file) => super::startup::add_app(file).map(|_| { super::startup::close_apps(); format!("startup app {file} added") }).map_err(|e| e.to_string()),
         Act::StartupRemove(id) => crate::autostart::remove(id).map(|_| format!("startup entry {id} removed")).map_err(|e| e.to_string()),
         Act::StartupCancel => { super::startup::cancel(); Ok("Cancelled".into()) }
+        // BL9909: the Login Items & Extensions page acts on the machine's own inventory
+        Act::LoginItemSelect(id) => { crate::login_items::select(Some(id)); Ok(format!("{id} selected")) }
+        Act::LoginItemAdd => { crate::login_items::toggle_picker(); Ok("Installed apps".into()) }
+        Act::LoginItemAddApp(file) => super::startup::add_app(file)
+            .map(|_| { crate::login_items::invalidate(); format!("startup app {file} added") })
+            .map_err(|e| e.to_string()),
+        Act::LoginItemRemove => {
+            let Some(id) = crate::login_items::selected() else {
+                return Err("Select an item first.".into());
+            };
+            match crate::autostart::list().into_iter().find(|i| i.id == id) {
+                None => Err("That item is no longer on this machine.".into()),
+                // a system entry is switched off, never removed: the − button says so instead of failing silently
+                Some(i) if i.user_created => crate::autostart::remove(&i.id)
+                    .map(|_| {
+                        crate::login_items::invalidate();
+                        crate::login_items::select(None);
+                        format!("{} removed from Open at Login", i.name)
+                    })
+                    .map_err(|e| e.to_string()),
+                Some(i) => Err(format!("{} is a system entry: switch it off instead of removing it.", i.name)),
+            }
+        }
+        Act::LoginBgUnitToggle(unit) => {
+            let on = crate::login_items::rows()
+                .background
+                .iter()
+                .find(|r| matches!(&r.switch, crate::login_items::Switch::Unit(u) if u == unit))
+                .map(|r| !r.enabled)
+                .unwrap_or(true);
+            crate::login_items::set_unit_enabled(unit, on)
+        }
+        Act::LoginBgAgentToggle(id) => {
+            let on = crate::login_items::rows()
+                .background
+                .iter()
+                .find(|r| matches!(&r.switch, crate::login_items::Switch::Autostart(a) if a == id))
+                .map(|r| !r.enabled)
+                .unwrap_or(true);
+            crate::login_items::set_agent_enabled(id, on)
+        }
+        Act::LoginBgReveal(path) => crate::login_items::reveal(std::path::Path::new(&path)),
         Act::BarAppMove(id, earlier) => super::desktop_dock::shift(id, *earlier),
         Act::BarAppRemove(id) => super::desktop_dock::remove(id),
         Act::BarAppAdding => { super::desktop_dock::toggle_adding(); Ok("Installed apps".into()) }
@@ -1831,6 +1917,13 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::WpSlide(minutes) => {
             crate::wallpaper_pane::apply_slideshow(*minutes, "all").map(|_| format!("wallpaper slideshow {minutes} min"))
         }
+        // BL9601: toggle the Slideshow summary disclosure — purely visual; the
+        // selected interval is a config value and survives every toggle.
+        Act::WpSlideshowToggle => {
+            let on = !crate::panels::wallpaper::slideshow_details_expanded();
+            crate::panels::wallpaper::set_slideshow_details_expanded(on);
+            Ok(format!("slideshow details {}", if on { "expanded" } else { "collapsed" }))
+        }
         Act::WpChooseFolder => {
             if cfg!(test) {
                 Ok("choose slideshow folder".into())
@@ -1991,7 +2084,11 @@ pub fn perform(act: &Act) -> Result<String, String> {
             Ok("copied the system report".into())
         }
         Act::SaveReport => {
-            match crate::system_info::write_system_report() {
+            // BL9616: the action carries its own 16 px progress symbol while the report is written.
+            super::set_save_in_flight(true);
+            let written = crate::system_info::write_system_report();
+            super::set_save_in_flight(false);
+            match written {
                 Ok(path) => {
                     // BL9616: show saved-path feedback beneath the button.
                     super::set_save_result(super::SaveReportResult::Saved(path.display().to_string()));
@@ -2035,6 +2132,13 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let index = crate::state::panel_position(|p| matches!(p, super::Panel::Updates));
             NAV.with(|n| n.set(index));
             Ok("updates pane".into())
+        }
+        // BL9914: the General hub's rows drill down to the pane they name.
+        Act::GeneralOpen(i) => {
+            let target = super::general::row_panel(*i).ok_or("That General row is gone")?;
+            let index = crate::state::panel_index_of(target).ok_or_else(|| format!("{} is not on this window's sidebar", target.label()))?;
+            NAV.with(|n| n.set(Some(index)));
+            Ok(format!("{} pane", target.label()))
         }
         Act::StorageCategory(i) => crate::storage_scan::select_category(*i),
         Act::StorageSuggestion(kind) => {
@@ -2596,6 +2700,37 @@ pub fn perform(act: &Act) -> Result<String, String> {
         // BL9888: the dock rows (Desktop & Dock) in `perform` above.
         // BL9888: a dock slider is moved by position, never by a bare perform.
         Act::DockSlider { .. } => Err("slider needs a position".into()),
+        // BL10074: Transfer or Reset — the sheet's state machine lives in crate::transfer_reset
+        Act::TrOpen(choice) => {
+            crate::transfer_reset::open(*choice);
+            Ok(format!("{} sheet open", choice.label()))
+        }
+        Act::TrCancel => {
+            crate::transfer_reset::close();
+            Ok("Transfer or Reset sheet closed".into())
+        }
+        Act::TrContinue => crate::transfer_reset::cont(),
+        Act::TrTypeChar(field, ch) => {
+            crate::transfer_reset::type_char(*field, *ch);
+            Ok("typed".into())
+        }
+        Act::TrFocusField(field) => {
+            crate::transfer_reset::focus_field(*field);
+            Ok("field focused".into())
+        }
+        Act::TrBackspace(field) => {
+            crate::transfer_reset::backspace(*field);
+            Ok("deleted".into())
+        }
+        Act::TrGrowWindows => {
+            crate::transfer_reset::toggle_grow_windows();
+            Ok("grow the Windows partition toggled".into())
+        }
+        Act::TrUsbInstaller => {
+            crate::transfer_reset::toggle_usb_installer();
+            Ok("the USB installer offer toggled".into())
+        }
+        Act::TrConfirm => crate::transfer_reset::confirm(),
             };
     match &r {
         Ok(m) => crate::debug::log_on_change("settings-action", format!("action ok: {m}")),

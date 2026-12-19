@@ -707,11 +707,14 @@ fn edge_tile(
     let id = Transform::identity();
     let r = radius as f32 * kf;
     let bw = crate::ssd::border_w() as f32 * kf;
-    let (ring, border) = if focused {
-        (look.ring_active, look.border_active)
-    } else {
-        (look.ring_inactive, look.border_inactive)
-    };
+    // BL5317 (loop #119, review 2026-12-18-1250 screen 42: "Improve the active-window distinction when overlapping
+    // another app", "Standardize window borders and remove the oversized background outline"): the ring stays per
+    // state, but the perimeter is ONE family - the window's border token - in both focus states. The divider token
+    // was the inactive perimeter's and was drawn opaque; measured on the capture's pixels it was brighter than the
+    // focused window's own faint line, so an overlapped window outlined itself more strongly than the window in
+    // front. The divider token remains where it belongs: interior dividers and tile seams.
+    let ring = if focused { look.ring_active } else { look.ring_inactive };
+    let border = look.border_active;
     // the box of the window's border, one ring's width in from the tile's edge
     let (ex, ew) = (kf, size as f32 - 2.0 * kf);
     let mut pb = PathBuilder::new();
@@ -736,7 +739,14 @@ fn edge_tile(
     let p = pb.finish()?;
     // BL4139 (dark-elevation addendums 2 and 4: the active window reads as FLOATING, by its shadow, not by an outline): on dark the active window's 1 px border is a faint contact line,
     // 35 % of the border token, so its peak over the client beside it stays under 0.010 of Y (the token at full strength is +0.017 over a dark page: a visible outline against a near-black desktop)
-    let border_alpha = if look.dark && !look.hc && focused { 0.35 } else { 1.0 };
+    // BL5317: the perimeter's strength is monotonic in focus - the focused window keeps BL4139's 35 % and the
+    // unfocused one recedes to 16 % of the same token, so an overlapped stack reads active-first and no background
+    // window carries the brightest line on screen. Light themes and Increase contrast keep the opaque token.
+    let border_alpha = if look.dark && !look.hc {
+        if focused { 0.35 } else { 0.16 }
+    } else {
+        1.0
+    };
     // BL4258: lift the outer frame border by the focus level (+0.018 active, +0.000 inactive on dark) so the active
     // window's chrome reads as subtly brighter than the inactive one's. The lift is applied to the border colour
     // before alpha, matching the toolkit's frame_fill contract.

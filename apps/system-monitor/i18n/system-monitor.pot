@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-system-monitor\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-14T16:57:06Z\n"
+"POT-Creation-Date: 2026-12-19T04:33:49Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1029,14 +1029,6 @@ msgid "Energy"
 msgstr ""
 
 #: system-monitor
-msgid "Energy (\\u{b5}W)"
-msgstr ""
-
-#: system-monitor
-msgid "Energy data unavailable - no battery sensor detected"
-msgstr ""
-
-#: system-monitor
 msgid "Firefox"
 msgstr ""
 
@@ -1138,6 +1130,14 @@ msgstr ""
 
 #: system-monitor
 msgid "Performance"
+msgstr ""
+
+#: system-monitor
+msgid "Power (\\u{b5}W)"
+msgstr ""
+
+#: system-monitor
+msgid "Power data unavailable - no battery sensor detected"
 msgstr ""
 
 #: system-monitor

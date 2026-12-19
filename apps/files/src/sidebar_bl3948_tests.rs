@@ -32,8 +32,9 @@ fn ink(frame: &Renderer, bg: u32, from: i32, to: i32) -> usize {
 fn bl3948_no_storage_block_without_extra_drives_and_network_stays_put() {
     let usb = drives::Drive { label: "USB".into(), mount_point: "/media/me/USB".into(), total_bytes: 8_000_000_000, free_bytes: 4_000_000_000, is_removable: true, object_path: String::new(), is_mounted: true, device_path: "/dev/sdb1".into() };
     let (bare, s, bg) = frame_for(vec![]);
+    // BL5291 (review 2026-12-18-1643 item 10): the heading's box is GROUP_HEADER_H, the storage rows start in it.
     let header_y = 24 + s.places_card_h() + 12 + s.collections_extra();
-    let band_end = header_y + 18 + card_height(2) as i32; // the storage block's room: header and a two-row card
+    let band_end = header_y + GROUP_HEADER_H + card_height(2) as i32; // the storage block's room: header and a two-row card
     // BL3777: without extra drives, the storage band must have far fewer ink pixels
     // than when a drive is present (>200). Place-row label bleed from the TILE
     // migration contributes some pixels, but not enough to resemble a storage block.
@@ -54,5 +55,5 @@ fn bl3948_no_storage_block_without_extra_drives_and_network_stays_put() {
     let header2 = 24 + s2.places_card_h() + 12 + s2.collections_extra();
     assert!(ink(&with, bg2, header2, header2 + 18 + card_height(2) as i32) > 200, "the storage block is drawn with an extra drive");
     // and the System row is not clickable without one
-    assert_eq!(s.storage_row_at(header_y + 18 + 12 + 5), None);
+    assert_eq!(s.storage_row_at(header_y + GROUP_HEADER_H + 5), None);
 }

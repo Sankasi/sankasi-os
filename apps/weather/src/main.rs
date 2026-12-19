@@ -28,6 +28,8 @@ mod bl4519_tests;
 mod bl3503_provider_validate;
 #[cfg(test)]
 mod bl4581_tests;
+#[cfg(test)]
+mod bl9666_tests;
 
 fn main() {
     env_logger::init();

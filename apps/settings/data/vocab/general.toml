@@ -1,0 +1,41 @@
+# Search vocabulary for the general pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+# BL9914: the General hub holds the destinations macOS keeps inside General, so its vocabulary names them.
+
+terms = ["general", "hub", "about", "system"]
+
+[[section]]
+name = "About"
+terms = ["version", "device name", "computer", "system report"]
+
+[[section]]
+name = "Updates"
+terms = ["software update", "check for updates"]
+
+[[section]]
+name = "Storage"
+terms = ["disk", "capacity", "free space"]
+
+[[section]]
+name = "Nearby Sharing"
+terms = ["airdrop", "handoff", "continuity"]
+
+[[section]]
+name = "Autofill & Passwords"
+terms = ["passwords", "passkeys", "verification codes"]
+
+[[section]]
+name = "Date & Time"
+terms = ["clock", "timezone", "ntp"]
+
+[[section]]
+name = "Region & Language"
+terms = ["language", "locale", "formats"]
+
+[[section]]
+name = "Startup"
+terms = ["login items", "extensions", "start with the session"]
+
+[[section]]
+name = "Sharing"
+terms = ["file sharing", "screen sharing", "media sharing"]

@@ -286,6 +286,13 @@ pub struct FileModel {
     pub root_session: Option<crate::rootmode::RootSession>,
     /// BL2005: the watch on the service files, and how often a lost-event rescan happened.
     pub follower: Option<crate::follow::Follower>,
+    /// BL10087: the live watch on the open folder (and the Trash directory).
+    pub live: Option<crate::live::LiveWatcher>,
+    /// BL10087: when the burst of folder events closes DEBOUNCE_MS after the last one, the view reloads.
+    pub live_pending: Option<std::time::Instant>,
+    /// BL10087 (tests): how many reloads the live watch has driven.
+    #[cfg(test)]
+    pub live_reloads: usize,
     /// BL2076: a Trash item waiting for the folder the person types.
     pub restore_pending: Option<PathBuf>,
     /// BL2075: the managed rules as last seen, so a change is told to the person.
@@ -1051,6 +1058,20 @@ impl FileModel {
         }
     }
 
+    /// BL10064: Open Original in the Get Info dialog's Link target row: close the dialog and go to the resolved
+    /// target with it selected (a folder is entered; a file's folder opens with the file selected).
+    pub fn properties_open_original(&mut self, target: PathBuf) {
+        self.close_dialog();
+        if target.is_dir() {
+            self.navigate_to(&target.to_string_lossy());
+        } else if let Some(dir) = target.parent() {
+            self.navigate_to(&dir.to_string_lossy());
+            if let Some(i) = self.entries().iter().position(|e| e.path == target) {
+                self.select_index(i);
+            }
+        }
+    }
+
     /// BL2319 (test helper): true when a folder-size worker is still running.
     #[cfg(test)]
     pub fn folder_size_worker_running(&self) -> bool {
@@ -1193,6 +1214,10 @@ impl FileModel {
             session_offer_at: None,
             root_session: None,
             follower: None,
+            live: None,
+            live_pending: None,
+            #[cfg(test)]
+            live_reloads: 0,
             restore_pending: None,
             last_rules: Vec::new(),
             mount_env: None,
@@ -1994,6 +2019,69 @@ context_submenu: None,
         true
     }
 
+    /// BL10087: the folder the Trash lists from (its own directory, watched live).
+    pub(crate) fn live_trash_dir() -> PathBuf {
+        trash_base_dir().join("files")
+    }
+
+    /// BL10087: the folder the live watch should cover: the current folder when it is a real directory
+    /// (virtual locations like `sankasi://recent` are not watched).
+    pub fn live_watch_dir(&self) -> Option<PathBuf> {
+        if self.current.to_string_lossy().starts_with("sankasi://") {
+            return None;
+        }
+        self.current.is_dir().then(|| self.current.clone())
+    }
+
+    /// BL10087: (re)arm the live watch so it covers the open folder; called from [`FileModel::poll_live`] and
+    /// once at startup, so a navigation re-arms on the next loop tick.
+    pub fn sync_live_watch(&mut self) {
+        let want = self.live_watch_dir();
+        let covered = self.live.as_ref().map(|w| w.dir().to_path_buf());
+        if want != covered {
+            self.live = want.as_ref().and_then(|d| crate::live::LiveWatcher::watch(d, Some(&Self::live_trash_dir())).ok());
+            self.live_pending = None;
+        }
+    }
+
+    /// BL10087: the descriptor the window loop waits on (the live folder watch).
+    pub fn live_fds(&self) -> Vec<std::os::fd::RawFd> {
+        self.live.as_ref().map(|w| w.fds()).unwrap_or_default()
+    }
+
+    /// BL10087: milliseconds until a pending debounced reload fires, when one is pending: the window loop's
+    /// wait must not sleep past it or the reload would be late.
+    pub fn live_wait_ms(&self) -> Option<u32> {
+        let t = self.live_pending?;
+        let left = crate::live::DEBOUNCE_MS.saturating_sub(t.elapsed().as_millis());
+        Some(left.min(crate::live::DEBOUNCE_MS) as u32)
+    }
+
+    /// BL10087: drain the live watch. A folder event arms the 100 ms debounce; when the stream has been quiet
+    /// that long, the folder reloads — the selection survives (reload keeps it by path), the scroll offset
+    /// lives in the view and is untouched. Returns (folder reloaded, Trash changed).
+    pub fn poll_live(&mut self) -> (bool, bool) {
+        self.sync_live_watch();
+        let Some(w) = self.live.as_mut() else { return (false, false) };
+        let ev = w.drain();
+        if ev.folder {
+            self.live_pending = Some(std::time::Instant::now());
+        }
+        let mut reload = false;
+        if let Some(t) = self.live_pending {
+            if t.elapsed().as_millis() >= crate::live::DEBOUNCE_MS {
+                self.live_pending = None;
+                #[cfg(test)]
+                {
+                    self.live_reloads += 1;
+                }
+                self.reload();
+                reload = true;
+            }
+        }
+        (reload, ev.trash)
+    }
+
     /// BL2042: a managed.json from a newer version is refused with a named error and left as it is.
     fn note_policy_status(&mut self) {
         match crate::policy::status() {
@@ -2279,6 +2367,21 @@ context_submenu: None,
         self.history_pos + 1 < self.history.len()
     }
 
+    /// BL9626: what the upward-navigation control says while the window is at the filesystem root, the one place a
+    /// folder has no parent.
+    pub const NO_PARENT: &'static str = "No parent folder";
+
+    /// BL9626: whether the window is at the filesystem root — the location with no parent folder.
+    pub fn at_root(&self) -> bool {
+        self.current.parent().is_none()
+    }
+
+    /// BL9626: Up was asked for where there is no parent. Nothing is asked of the filesystem and nothing moves: the live
+    /// status node of the accessibility tree says why, the way a refused action says why elsewhere.
+    pub fn no_parent_folder(&mut self) {
+        self.announce(Self::NO_PARENT);
+    }
+
     /// Whether the current folder has a parent.
     pub fn can_go_up(&self) -> bool {
         self.current.parent().is_some()
@@ -2289,10 +2392,15 @@ context_submenu: None,
         self.sort_key
     }
 
+    /// BL9626: at the filesystem root there is no parent, so no navigation is requested at all; the control says why
+    /// instead. Everywhere else one call steps up one level.
     pub fn go_up(&mut self) {
-        if let Some(parent) = self.current.parent() {
-            let s = parent.to_str().unwrap_or("/").to_string();
-            self.navigate_to(&s);
+        match self.current.parent() {
+            Some(parent) => {
+                let s = parent.to_str().unwrap_or("/").to_string();
+                self.navigate_to(&s);
+            }
+            None => self.no_parent_folder(),
         }
     }
 
@@ -2879,38 +2987,78 @@ context_submenu: None,
     /// first entry whose name starts with the accumulated prefix (case-insensitive).
     /// Resets the buffer if more than 1 second has elapsed since the last keystroke.
     /// Returns true if a match was found and selection changed.
+    /// BL9625: a character that does not extend the prefix into a name repeats it — the selection steps to the next
+    /// name under the prefix typed so far and wraps at the end of the listing, while the listing stays unfiltered.
     pub fn type_ahead(&mut self, ch: char) -> bool {
         let now = std::time::Instant::now();
         if now.duration_since(self.type_ahead_last).as_secs() >= 1 {
             self.type_ahead_buf.clear();
         }
         self.type_ahead_last = now;
+        // BL9625: the prefix before this character, so a repeated letter can cycle instead of dead-ending.
+        let before = self.type_ahead_buf.clone();
         self.type_ahead_buf.push(ch.to_ascii_lowercase());
-        crate::debug::log(format!("type_ahead buf={:?} entries={}", self.type_ahead_buf, self.entries.len()));
+        let typed = self.type_ahead_buf.clone();
+        crate::debug::log(format!("type_ahead buf={:?} entries={}", typed, self.entries.len()));
 
-        let prefix = &self.type_ahead_buf;
         // CA2 fix: type_ahead must work when no search is active.
         // self.filtered is only populated during active search; when empty,
         // fall back to self.entries() so the test machine checks (bl156, ca2-ops) that
         // rely on type-ahead selection without an active search still work.
-        let use_filtered = !self.filtered.is_empty();
-        let entries: Vec<&Entry> = if use_filtered {
-            self.filtered.iter().collect()
-        } else {
-            self.entries.iter().collect()
-        };
-        for (i, entry) in entries.iter().enumerate() {
-            if entry.name.to_ascii_lowercase().starts_with(prefix) {
-                crate::debug::log(format!("type_ahead matched {:?} (index {})", entry.name, i));
-                if self.selected != Some(i) {
-                    self.selected = Some(i);
-                    return true;
-                }
-                return false; // already selected
+        let prefix = typed.clone();
+        if let Some(i) = self.type_ahead_first(&prefix) {
+            let changed = self.selected != Some(i);
+            self.selected = Some(i);
+            return changed;
+        }
+        // BL9625: the character did not extend the prefix into a name — it repeated it. Step to the next name under
+        // the prefix typed so far, wrapping at the end of the listing, and keep that prefix as the active one so the
+        // next repeat steps again. The listing itself is never filtered: the row count does not change.
+        if !before.is_empty() {
+            if let Some(i) = self.type_ahead_next(&before, self.selected) {
+                self.type_ahead_buf = before;
+                let changed = self.selected != Some(i);
+                self.selected = Some(i);
+                return changed;
             }
         }
         false // no match
     }
+
+    /// BL9625: the first entry whose name starts with `prefix` (case-insensitive), over the listing on screen.
+    fn type_ahead_first(&self, prefix: &str) -> Option<usize> {
+        self.type_ahead_matches(prefix).into_iter().next()
+    }
+
+    /// BL9625: the next entry after `from` whose name starts with `prefix`, wrapping to the first when the listing
+    /// runs out. None when the prefix matches nothing at all.
+    fn type_ahead_next(&self, prefix: &str, from: Option<usize>) -> Option<usize> {
+        let matches = self.type_ahead_matches(prefix);
+        if matches.is_empty() {
+            return None;
+        }
+        let after = matches.iter().copied().find(|i| Some(*i) != from && *i > from.unwrap_or(usize::MAX));
+        Some(after.unwrap_or_else(|| matches[0]))
+    }
+
+    /// BL9625: every index in the on-screen listing whose name starts with `prefix`, in listing order.
+    fn type_ahead_matches(&self, prefix: &str) -> Vec<usize> {
+        // self.filtered is only populated during an active search; when it is empty the whole listing is searched.
+        let entries: &[Entry] = if self.filtered.is_empty() { &self.entries } else { &self.filtered };
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.name.to_ascii_lowercase().starts_with(prefix))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// BL9625: the prefix being typed, while it is still active (within 1 s of the last character); empty once it
+    /// has gone quiet. The file list draws it as a capsule over the listing.
+    pub fn type_ahead_prefix(&self) -> String {
+        if self.type_ahead_active() { self.type_ahead_buf.clone() } else { String::new() }
+    }
+
 
     /// Open the selected entry: navigate into directories, launch files with default handler.
     /// Returns true if something changed.
@@ -5290,7 +5438,7 @@ context_submenu: None,
         self.directory_error.is_some()
             || self.error_message.is_some()
             || self.op_notice.is_some()
-            || self.selection_status().is_some()
+            || self.selection_summary().is_some()
     }
 
     /// Status bar text: item count breakdown, or the current error message.
@@ -5307,9 +5455,8 @@ context_submenu: None,
         if let Some(ref n) = self.op_notice {
             return n.clone();
         }
-        if let Some(s) = self.selection_status() {
-            return s;
-        }
+        // BL9624: a selection no longer stands in for the directory totals — the footer draws the selection summary
+        // beside them (see `selection_summary`), so the totals stay on screen whatever is selected.
         if self.search_chips_visible() {
             if let Some(s) = &self.index_search {
                 let line = s.count_line();

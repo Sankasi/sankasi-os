@@ -332,6 +332,17 @@ impl FileModel {
         (n > 1).then(|| format!("{n} items selected, {}", crate::view::format_size(self.selection_bytes())))
     }
 
+    /// BL9624 (astra58/files-selected-count-status): the footer's selection summary, on its own. It answers for every
+    /// nonempty selection — one entry says "1 selected", several carry the count with what they add up to — so the
+    /// directory totals beside it never have to give way to it. `None` when nothing is selected.
+    pub fn selection_summary(&self) -> Option<String> {
+        match self.selected_count() {
+            0 => None,
+            1 => Some("1 selected".to_string()),
+            _ => self.selection_status(),
+        }
+    }
+
     pub fn clipboard_paths(&self) -> &[PathBuf] {
         &self.clipboard
     }

@@ -48,3 +48,9 @@ mod bl4159_tests;
 mod bl4440_tests;
 #[cfg(test)]
 mod bl4581_tests;
+#[cfg(test)]
+#[path = "bl9662_tests.rs"]
+mod bl9662_tests;
+#[cfg(test)]
+#[path = "bl9710_tests.rs"]
+mod bl9710_tests;

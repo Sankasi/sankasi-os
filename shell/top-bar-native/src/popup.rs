@@ -79,7 +79,7 @@ impl PopupKind {
             // to fit group name + preview + count + disclosure + actions hierarchy.
             PopupKind::Notifications => crate::status_menu::NOTIF_PANEL_W,
             PopupKind::ControlCentre => 340, // A12: Control Center (control_center::WIDTH)
-            PopupKind::Calendar => crate::status_menu::WIDTH,
+            PopupKind::Calendar => crate::popover_data::CAL_PANEL_W, // BL5605: the grid's own width, not the status popover's 440 px
             // BL5077: 400 px so the BL4955 capsules' one-line explanations never ellipsize (the longest, Balanced, measured 256.4 px against the 198 px band the 320 px width left)
             PopupKind::BatteryMenu => crate::battery_menu::W, // BL9860: Tahoe's 300–320 px menu
             PopupKind::KeyboardSwitcher => 200, // BL297: layout list
@@ -507,6 +507,9 @@ let output = self.clicked_output_slot();
             privacy_rows: self.privacy_popup_apps().len(),
             dock_menu_height: crate::sni::menu_layout(&self.dock_menu_rows().into_iter().map(|r| r.0).collect::<Vec<_>>()).height as u32,
             app_menu_size: self.app_menu_size(),
+            // BL9643: one bar menu title's dropdown
+            app_menu_title_size: self.app_menu_title_size(),
+            app_menu_title_open: self.app_menu_title_open,
             battery: self.system.battery_available,
             battery_time: !self.system.battery_time_remaining.is_empty() && self.system.battery_time_remaining != "unknown",
             // BL4956: the other signed-in accounts listed in the user menu size and draw its popover.
@@ -743,6 +746,19 @@ let output = self.clicked_output_slot();
         if self.launcher_searching() { 0.0 } else { crate::launcher_grid::POWER_ROW_H }
     }
 
+    /// BL10118: the height BL10118's session menu takes while a query is typed: the card's height in place of the footer row
+    /// (the grid scrolls in that space), so the menu fits the popup as it does when no query is typed.
+    pub fn launcher_session_menu_h(&self) -> f32 {
+        crate::launcher_grid::power_menu_h()
+    }
+
+    /// BL10118: the (width, grid-part height) the session menu is laid out in: the popup's own width and the footer row's
+    /// height as `body_h`, the same figures the unsearched menu uses.
+    pub fn launcher_session_menu_dims(&self) -> (u32, u32) {
+        let (w, h) = self.popup_dims(PopupKind::Launcher);
+        (w, (h - self.launcher_power_h() as u32).max(self.launcher_session_menu_h() as u32 + 1))
+    }
+
     pub fn popup_dims(&self, kind: PopupKind) -> (u32, u32) {
         let max_width = self.popup_bar_width().saturating_sub(16).max(1);
         if kind == PopupKind::HubMenu {
@@ -809,7 +825,8 @@ let output = self.clicked_output_slot();
     pub fn sync_launcher_escape_flag(&mut self) {
         let want = self.popup_kind() == Some(PopupKind::Launcher)
             && self.popup.as_ref().is_some_and(|p| p.closing_since.is_none())
-            && (self.launcher_folder.is_some() || self.launcher_menu.is_some());
+            && (self.launcher_folder.is_some() || self.launcher_menu.is_some() || self.launcher_power_menu.is_some()
+            || self.launcher_session_menu.is_some());
         if want == self.launcher_inner_flag {
             return;
         }
@@ -1260,14 +1277,16 @@ mod bl228_calendar_popover_tests {
         );
     }
 
-    /// BL228: Calendar popup width. Updated by BL5289/BL5604: popup widened from 320 to 440
-    /// for wired device/speed text, diagnostic readability, and caption breathing room.
+    /// BL228: Calendar popup width. BL5289/BL5604 widened it from 320 to 440 for wired device/speed text; BL5605
+    /// (loop #73: "a narrow calendar sits inside an excessively wide panel") narrows it to the month grid's own width,
+    /// `pd::CAL_PANEL_W`, the one constant the painter, the hit testing and the height maths read.
     #[test]
     fn bl228_calendar_popup_width_unchanged() {
         assert_eq!(
             PopupKind::Calendar.width(),
-            440,
-            "BL228/BL5289/BL5604: Calendar popup width updated to 440px"
+            crate::popover_data::CAL_PANEL_W,
+            "BL228/BL5289/BL5604/BL5605: Calendar popup width is the grid's own width ({}px)",
+            crate::popover_data::CAL_PANEL_W
         );
     }
 
@@ -1279,7 +1298,7 @@ mod bl228_calendar_popover_tests {
         assert!(w >= 400, "BL3935: Notifications width {} must be >= 400", w);
         // Other popups keep the shared WIDTH (320) — only Notifications is wider.
         assert_eq!(PopupKind::WifiMenu.width(), crate::wifi_menu::W);
-        assert_eq!(PopupKind::Calendar.width(), crate::status_menu::WIDTH);
+        assert_eq!(PopupKind::Calendar.width(), crate::popover_data::CAL_PANEL_W); // BL5605
     }
 
 }

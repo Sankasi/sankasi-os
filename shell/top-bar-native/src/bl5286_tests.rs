@@ -60,22 +60,18 @@ fn bl5286_a_status_circle_has_one_delicate_rim() {
 }
 
 #[test]
-fn bl5286_launcher_dots_and_idle_branding_keep_contrast() {
+fn bl5286_launcher_mark_and_idle_branding_keep_contrast() {
     for theme in [Theme::dark(), Theme::light()] {
-        // BL5286 (loop #104): §1.1 writes the launcher's dots as `text_secondary` at rest, becoming `text_primary` on hover —
-        // so the brightest painted pixel is the secondary tone, clearly above the muted token and below the primary one.
-        let rest = theme.token("text_secondary").unwrap_or(theme.mut_);
-        let primary_tone = theme.token("text_primary").unwrap_or(theme.fg);
-        let muted = theme.token("text_muted").unwrap_or(theme.mut_);
-        let lum = |c: Rgb| 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32;
+        // BL10050 re-derived: the launcher button is the Sankasi brand mark, a coloured knot on the black bar — the
+        // painted frame must carry colour, not a flat tone ink (the loop-#104 `text_secondary` dot reading is superseded).
         let mut pm = Pixmap::new(80, 28).unwrap(); // BL9365: BAR_HEIGHT 36 → 28
         pm.fill(tiny_skia::Color::from_rgba8(30, 30, 36, 255));
         draw_launcher_trigger(&mut pm, &theme, 10.0, 2.0, 32.0, 32.0, false, 0.0, 1.0);
-        let lit = (0..80u32).flat_map(|x| (0..28u32).map(move |y| (x, y))).map(|(x, y)| luma(px(&pm, x, y))).fold(0.0f32, f32::max); // BL9365: scan height matches new BAR_HEIGHT
-        let want = lum(rest);
-        assert!(lit >= want * 0.85, "dots lit to {lit:.0}, the secondary tone is about {want:.0}");
-        // and on hover they take the primary tone (bl5286_launcher_button_is_the_written_nine_dot_launcher measures that)
-        let _ = (primary_tone, muted);
+        let max_spread = (0..80u32).flat_map(|x| (0..28u32).map(move |y| (x, y))).map(|(x, y)| {
+            let c = px(&pm, x, y);
+            c[0].max(c[1]).max(c[2]) as i32 - c[0].min(c[1]).min(c[2]) as i32
+        }).max().unwrap_or(0);
+        assert!(max_spread > 30, "the launcher button paints no coloured mark (max channel spread {max_spread})");
         // the idle branding is nearer the primary ink than the muted token is
         let primary = theme.token("text_primary").unwrap_or(theme.fg);
         let muted = theme.token("text_muted").unwrap_or(theme.mut_);

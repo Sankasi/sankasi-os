@@ -286,6 +286,9 @@ impl Id {
             // a non-archive is told so by the extractor itself (an error dialog), as before
             Id::Extract => need(f.count == 1, if f.count == 0 { SELECT } else { ONE }),
             Id::FindSimilarImages | Id::BrowseAsRoot => need(f.count == 1 && f.dirs == 1, "Select one folder"),
+            // BL9623: Quick Preview previews one file's content; with no file (or a folder) selected there is nothing to
+            // show, so the View menu's item is greyed instead of doing nothing when chosen.
+            Id::QuickPreview => need(f.count >= 1 && f.dirs == 0, "Select one file to preview"),
             Id::AddQuickAccess => need(f.count == 1 && f.dirs == 1, "Select one folder to add to Quick access"),
             Id::Compare => need(f.count == 2 && f.dirs == 0, "Select two files, then choose Compare"),
             // BL2106: workflow enable rules.

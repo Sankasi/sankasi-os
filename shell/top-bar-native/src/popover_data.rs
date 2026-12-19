@@ -1289,13 +1289,14 @@ pub const SESSION_ACTIONS: SessionActions = SessionActions {
     entries: [
         sa("Lock", "lock", false, false, crate::state::HubConfirmAction::Lock),
         sa("Switch User", "users", false, false, crate::state::HubConfirmAction::SwitchUser),
-        // BL4398: session actions live only in the user menu; none are flagged for the power menu.
-        // BL9824 (power-action-labels): "Sleep", the word macOS and the search row use (was "Suspend")
-        sa("Sleep", "moon", false, false, crate::state::HubConfirmAction::Suspend),
-        sa("Log Out", "log-out", false, false, crate::state::HubConfirmAction::LogOut),
+        // The logo power menu exposes the three macOS session actions; Sleep
+        // remains available there too, while Lock/Switch User stay in the
+        // account menu.
+        sa("Sleep", "moon", false, true, crate::state::HubConfirmAction::Suspend),
+        sa("Log Out", "log-out", false, true, crate::state::HubConfirmAction::LogOut),
         // BL4398: Restart is neutral (not danger); only Shut Down uses the danger colour.
-        sa("Restart", "refresh-cw", false, false, crate::state::HubConfirmAction::Restart),
-        sa("Shut Down", "power", true, false, crate::state::HubConfirmAction::PowerOff),
+        sa("Restart", "refresh-cw", false, true, crate::state::HubConfirmAction::Restart),
+        sa("Shut Down", "power", true, true, crate::state::HubConfirmAction::PowerOff),
     ],
 };
 
@@ -1539,6 +1540,10 @@ pub struct PopupContent {
     pub dock_menu_height: u32,
     /// BL2965: the app menu's surface size when the focused app published a model (None: the fixed three-row popup).
     pub app_menu_size: Option<(f32, f32)>,
+    /// BL9643: the open bar menu title's dropdown size (None: the app menu as a whole).
+    pub app_menu_title_size: Option<(f32, f32)>,
+    /// BL9643: the open bar menu title's group (None: the app menu as a whole).
+    pub app_menu_title_open: Option<usize>,
     /// BL4956: the OTHER signed-in accounts listed in the user menu (sizes the popover, draws their rows).
     pub user_other: usize,
     /// BL9618: inline error shown under the Date & Time settings link when
@@ -1954,9 +1959,20 @@ pub fn volume_link(c: &PopupContent) -> Row {
     settings_link_row(y)
 }
 
+/// BL5605 (loop #73: "a narrow calendar sits inside an excessively wide panel"): the calendar popover is the month grid's own width.
+/// The bar's other popovers take the status popover's 440 px, but the calendar's grid is a fixed seven 28 px columns
+/// (196 px); in a 440 px panel they left 120 px of empty glass on each side of the only dense content there is.
+/// BL9341's 320 px was the status popover's width, which the calendar inherited by BL1361's "align widths" change.
+pub const CAL_PANEL_W: u32 = 280;
+/// BL5605: the grid column width (the day cells are squares), 24 px: seven columns are 168 px, the month heading's
+/// text band and the two 28 px month buttons sit inside a 280 px panel with a 16 px pad on each side.
+pub const CAL_DAY_W: f32 = 28.0; // BL5605: kept at the 28 px cell (the motion tests compare frames); the panel, not the cell, was too wide
+
 /// The calendar's month header row (popup-local): prev button, month label, next button, each 28 px tall.
 pub const CAL_NAV_H: f32 = 28.0;
 pub const CAL_ROW_H: f32 = 28.0;
+/// BL5605: the day cell's height, the column width CAL_DAY_W (a square cell).
+pub const CAL_CELL_H: f32 = CAL_DAY_W;
 /// BL1257: a fixed viewport prevents month navigation from resizing the grid/agenda.
 pub const CAL_GRID_WEEKS: usize = 6;
 /// BL3954: gap between the month grid and the full-date line, reduced from 12 px
@@ -2000,7 +2016,7 @@ pub struct CalRhythm {
 /// The popover keeps its fixed six-row height (BL1257); slack rows appear as
 /// whitespace between the grid and the date line, never as overlap.
 pub fn calendar_rhythm(grid_top: f32, _weeks: usize) -> CalRhythm {
-    let grid_bottom = grid_top + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
+    let grid_bottom = grid_top + CAL_GRID_WEEKS as f32 * CAL_CELL_H;
     // BL5150: always use the full grid viewport height so the date line is
     // below all 6 rows regardless of how many the month actually paints.
     let date_top = grid_bottom + SPACE_STEP;
@@ -2043,7 +2059,7 @@ pub fn iso_week(date: chrono::NaiveDate) -> (i32, u32) {
 /// gutter, 16 px, apart).
 pub fn cal_col_x(w: f32, col: usize) -> f32 {
     let g = cal_week_gutter();
-    g + (w - g - 7.0 * CAL_ROW_H) / 2.0 + col as f32 * CAL_ROW_H
+    g + (w - g - 7.0 * CAL_CELL_H) / 2.0 + col as f32 * CAL_CELL_H
 }
 
 /// BL9043: the week-number gutter the grid really has: `CAL_WEEK_GUTTER_W` only while the week numbers are shown (SANKASI_CALENDAR_WEEK_NUMBERS=1, BL4399),
@@ -2067,8 +2083,8 @@ pub fn cal_cell_rect(w: f32, index: usize) -> (f32, f32, f32, f32) {
     (cal_col_x(w, index % 7),
         // BL5150: CAL_DATE_ROW_H sits between the analog header and weekday labels;
         // day cells start below both, so the grid never overlaps either.
-        PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + (index / 7) as f32 * CAL_ROW_H,
-        CAL_ROW_H, CAL_ROW_H)
+        PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + (index / 7) as f32 * CAL_CELL_H,
+        CAL_CELL_H, CAL_CELL_H)
 }
 
 pub fn cal_day_hit(w: f32, year: i32, month: u32, x: f32, y: f32) -> Option<chrono::NaiveDate> {
@@ -2143,78 +2159,100 @@ pub fn month_weeks(year: i32, month: u32) -> usize {
 pub const CAL_ACTION_H: f32 = SETTINGS_LINK_H; // BL9043: the same 36 px as the Date & Time settings footer under it (28 against 36 read as two different controls)
 pub const CAL_ACTION_GAP: f32 = 6.0;
 
-/// Where the popover's content ends (above the bottom padding and the BL2023 action).
-/// BL5150: includes CAL_ANALOG_HEADER_H so the date line, Open Calendar and
-/// UPCOMING EVENTS are positioned below the analog clock header, not inside the grid.
-fn calendar_content_end(c: &PopupContent) -> f32 {
-    let weeks = CAL_GRID_WEEKS;
-    // BL5150: the analog clock header sits between the nav row and weekday labels;
-    // the content end must account for it to prevent overlap with the grid.
-    // BL5150: CAL_DATE_ROW_H between analog header and weekday labels.
-    let mut y = PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
-    // BL9156: quick-event creation row (8 px gutter + 36 px capsule) always
-    // present below the calendar grid so the region is never a dead grey slab.
-    y += CAL_QUICK_EVENT_GUTTER + CAL_QUICK_EVENT_ROW_H;
-    // BL5431: tighter 8 px gutters between calendar glass groups (clock / events)
-    // instead of the generic 12 px SECTION_GAP.
-    if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
-    // BL5605: when there are no events and the Open Calendar action shows, the
-    // painting path draws section_label (20 px) + secondary_text (22 px) = 42 px
-    // for the dated empty-state message, NOT the generic events section height.
-    // Using max(1) here reserved only 22 px, causing the Open Calendar button
-    // to overlap the empty-state text. Match the actual painted height.
-    if c.cal_events == 0 && c.cal_action {
-        y += CALENDAR_SECTION_GAP + 20.0 + 22.0; // section_label + secondary_text
-    } else {
-        y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+/// BL9156: the band of the agenda block's heading (one 13/20 line).
+pub const CAL_AGENDA_HEADING_H: f32 = 20.0;
+/// BL5605 (loop #73): the empty state's line under the heading, a 12/16 body line in a 20 px band.
+pub const CAL_AGENDA_EMPTY_H: f32 = 20.0;
+/// BL5605: one event row of the agenda: the time and the title on one 20 px line.
+pub const CAL_AGENDA_ROW_H: f32 = 20.0;
+/// BL9457: at most this many events on the shown day; the rest stay in the Calendar app.
+pub const CAL_AGENDA_MAX_ROWS: usize = 3;
+
+/// BL5605 (loop #73): the one flow of the calendar popover's content, the single place the painter (`draw_levels`) and the
+/// height maths read. Every band in order, with the same constants; nothing overlaps and no band is left unpainted.
+///
+/// nav row (CAL_NAV_H) | gap | time header (CAL_ANALOG_HEADER_H) | full date (CAL_DATE_ROW_H) | weekday band |
+/// six-row grid viewport | quick-event row (Add event) | 8 px gap | agenda heading | up to three event rows, or the
+/// dated empty line | (when Open Calendar shows) its action | Date & Time settings… (the shared settings link row).
+#[derive(Clone, Copy, Debug)]
+pub struct CalFlow {
+    /// The grid's first cell row (what `cal_cell_rect` derives).
+    pub grid_top: f32,
+    /// The top of the Add event capsule.
+    pub quick_top: f32,
+    /// The top of the agenda heading.
+    pub heading_top: f32,
+    /// The top of the first event row (or the empty line).
+    pub rows_top: f32,
+    /// The agenda block's end: the last event row, or the empty line's bottom.
+    pub rows_end: f32,
+    /// BL5605 (loop #73): the empty state's "Today" row under the agenda — one of the popover's three footer rows with
+    /// Open Calendar (when it shows) and Date & Time settings…; None in every other state.
+    pub today: Option<Row>,
+    /// How many event rows the block paints.
+    pub rows: usize,
+}
+
+impl CalFlow {
+    /// The flow of `c`: the six-row viewport, then the quick-event row, then the agenda block of `c.cal_events` rows
+    /// (BL5605: at most `CAL_AGENDA_MAX_ROWS`; the empty state is one line).
+    pub fn of(c: &PopupContent) -> CalFlow {
+        let grid_top = cal_grid_top();
+        let rows = c.cal_events.min(CAL_AGENDA_MAX_ROWS);
+        let quick_top = grid_top + CAL_GRID_WEEKS as f32 * CAL_CELL_H + SPACE_STEP + CAL_DATE_LINE_H + CAL_QUICK_EVENT_GUTTER;
+        let heading_top = quick_top + CAL_QUICK_EVENT_ROW_H + CALENDAR_SECTION_GAP;
+        let rows_top = heading_top + CAL_AGENDA_HEADING_H;
+        // BL5605: the block's band is the event rows, or — in the empty state — the one dated line's band, so the
+        // footer below it sits at the same depth in every state.
+        let rows_end = rows_top + if rows == 0 { CAL_AGENDA_EMPTY_H } else { CAL_AGENDA_ROW_H * rows as f32 };
+        // BL5605 (loop #73): the footer is one stack of equal rows — the Open Calendar action (when it shows), the Today row
+        // one action gap under it, then the Date & Time settings… link one section gap under that (settings_link_row).
+        let today = (rows == 0 && c.cal_action).then(|| {
+            Row { top: rows_end + CAL_ACTION_GAP + CAL_ACTION_H + CAL_ACTION_GAP, h: SETTINGS_LINK_H }
+        });
+        CalFlow { grid_top, quick_top, heading_top, rows_top, rows_end, rows, today }
     }
-    y
+}
+
+/// BL5150/BL5605: where the grid's first cell row sits: nav row, gap, time header, full date, weekday band (22 px).
+pub const fn cal_grid_top() -> f32 {
+    PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0
+}
+
+/// BL2023: whether Open Calendar shows: no events on the shown day and a calendar application installed.
+pub fn calendar_shows_action(c: &PopupContent) -> bool {
+    c.cal_action && c.cal_events == 0
+}
+
+/// Where the popover's content ends (above the bottom padding and the BL2023 action): the agenda block, plus the
+/// Open Calendar action when it shows. BL5605: one flow (`CalFlow`), so the Open Calendar button and the empty-state
+/// line can never overlap.
+pub fn calendar_content_end(c: &PopupContent) -> f32 {
+    let f = CalFlow::of(c);
+    f.today.map_or(f.rows_end, |row| row.top + row.h)
 }
 
 /// BL2023: the Open Calendar action's rect (x, y, w, h), popup-local, for a popover `w` wide: only with no upcoming events and a
 /// calendar application installed.
 pub fn calendar_action_rect(c: &PopupContent, w: f32) -> Option<(f32, f32, f32, f32)> {
-    (c.cal_action && c.cal_events == 0).then(|| (PAD, calendar_content_end(c) + CAL_ACTION_GAP, w - PAD * 2.0, CAL_ACTION_H))
+    calendar_shows_action(c).then(|| (PAD, CalFlow::of(c).rows_end + CAL_ACTION_GAP, w - PAD * 2.0, CAL_ACTION_H))
 }
 
 pub fn calendar_height(c: &PopupContent) -> u32 {
     // BL9618: reserve space for the 13 px inline error line (plus 4 px
     // gutter) below the Date & Time settings link when activation failed.
     let err_extra: f32 = if c.cal_settings_error.is_some() { 13.0 + 4.0 } else { 0.0 };
-    if c.cal_action && c.cal_events == 0 {
-        // BL4932: the Date & Time settings… link sits under the Open Calendar action here too:
-        // the popover must not end right after the action or the click misses the link.
-        let link = calendar_link(c);
-        return (link.top + link.h + err_extra + PAD).ceil() as u32;
-    }
-    let weeks = CAL_GRID_WEEKS;
-    // (BL4021: the block below the date line starts CAL_DATE_LINE_H under it, as calendar_rhythm paints it; the popover kept the 32 px ROW_H and was 12 px
-    // taller than the content)
-    // BL4845 warnings sweep: the returned height comes from calendar_link below, so no
-    // running y tally is needed here
-    let _ = weeks;
-    // BL4932: a Date & Time settings… link under every calendar state (after the Open Calendar action when it shows).
+    // BL4932: the Date & Time settings… link sits under every calendar state, under the Open Calendar action when it shows.
     let link = calendar_link(c);
     (link.top + link.h + err_extra + PAD).ceil() as u32
 }
 
-/// BL4932: the Date & Time settings… link of the calendar popover, popup-local: under the content block,
-/// below the Open Calendar action when that shows.
+/// BL4932: the Date & Time settings… link of the calendar popover, popup-local: under the content block
+/// (`calendar_content_end`, which holds the Open Calendar action when it shows).
 pub fn calendar_link(c: &PopupContent) -> Row {
-    let end = if c.cal_action && c.cal_events == 0 {
-        calendar_content_end(c) + CAL_ACTION_GAP + CAL_ACTION_H
-    } else {
-        let weeks = CAL_GRID_WEEKS;
-        // BL5150: analog clock header + date row + weekday labels + grid.
-        let mut y = PAD + ROW_H + CAL_NAV_HEADER_GAP + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
-        // BL9156: quick-event creation row (8 px gutter + 36 px capsule).
-        y += CAL_QUICK_EVENT_GUTTER + CAL_QUICK_EVENT_ROW_H;
-        // BL5431: tighter 8 px gutters between calendar glass groups.
-        if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
-        y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
-        y
-    };
-    settings_link_row(end)
+    // BL5605: the Today row, when it shows (the empty state with a calendar installed), is the last content row, so the
+    // settings link sits one section gap under it (settings_link_row adds the gap).
+    settings_link_row(calendar_content_end(c))
 }
 
 /// The size of popover `kind` for `c`: content-sized for Wi-Fi, volume and user; the fixed size for the others.
@@ -2253,6 +2291,11 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
         PopupKind::AppOverflow => (kind.width(), crate::sni::overflow_height(c.app_hidden.min(crate::sni::APP_OVERFLOW_VISIBLE_ROWS)).ceil() as u32),
         PopupKind::PrivacyMenu => (kind.width(), crate::sni::overflow_height(c.privacy_rows).ceil() as u32),
         PopupKind::AppWindows => (kind.width(), c.dock_menu_height.max(46)),
+        // BL9643: a bar menu title's dropdown is exactly its panels - the app's name, the title's row and its items.
+        PopupKind::AppMenu if c.app_menu_title_size.is_some() => match c.app_menu_title_size {
+            Some((w, h)) => (w.ceil() as u32, h.ceil() as u32),
+            None => (kind.width(), kind.height()),
+        },
         PopupKind::AppMenu => match c.app_menu_size {
             Some((w, h)) => (w.ceil() as u32, h.ceil() as u32),
             None => (kind.width(), kind.height()),
@@ -2745,7 +2788,7 @@ mod tests {
         assert!(USER_ACTIONS.iter().all(|a| a.confirm), "every user-menu action asks first");
         assert!(needs_confirm(crate::state::HubConfirmAction::PowerOff));
         // BL4398: no session action is flagged for the power menu any more.
-        assert!(SESSION_ACTIONS.entries.iter().all(|e| !e.in_power_menu), "no session action in the power menu");
+        assert_eq!(POWER_ACTIONS.iter().map(|a| a.label).collect::<Vec<_>>(), ["Sleep", "Log Out", "Restart", "Shut Down"]);
     }
 
     /// BL4398: changing a user-menu entry in the model changes the user menu.
@@ -2769,7 +2812,7 @@ mod tests {
             assert_eq!(a.danger, matches!(a.action, crate::state::HubConfirmAction::PowerOff), "{}", a.label);
         }
         // No session action is flagged for the power menu.
-        assert!(SESSION_ACTIONS.entries.iter().all(|e| !e.in_power_menu));
+        assert_eq!(POWER_ACTIONS.len(), 4);
         // BL4398: six session actions with six distinct confirm words.
         let mut words: Vec<&str> = USER_ACTIONS.iter().map(|a| a.action.word()).collect();
         words.sort();
@@ -2781,7 +2824,7 @@ mod tests {
     /// The user menu's labels are Title Case.
     #[test]
     fn bl4398_user_menu_labels_are_title_case_and_power_menu_has_no_session_rows() {
-        assert!(POWER_ACTIONS.is_empty(), "BL4398: no session actions in the power menu");
+        assert_eq!(POWER_ACTIONS.len(), 4, "power menu exposes the session actions");
         for a in USER_ACTIONS.iter() {
             assert!(a.label.split(' ').all(|w| w.chars().next().is_some_and(|c| c.is_uppercase())), "{} is Title Case", a.label);
         }
@@ -3257,13 +3300,13 @@ mod bl4021_tests {
         // The block below starts CAL_DATE_LINE_H (20 px, not the 32 px ROW_H) under the date line,
         // which is SPACE_STEP under the last painted row.
         let rhythm = calendar_rhythm(0.0, CAL_GRID_WEEKS);
-        let expected_after_date = CAL_GRID_WEEKS as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+        let expected_after_date = CAL_GRID_WEEKS as f32 * CAL_CELL_H + SPACE_STEP + CAL_DATE_LINE_H;
         assert!(
             (rhythm.after_date - expected_after_date).abs() < 0.01,
             "BL4021/BL5150: after_date must be {expected_after_date}, got {}",
             rhythm.after_date
         );
-        let old_incorrect = CAL_GRID_WEEKS as f32 * CAL_ROW_H + SPACE_STEP + ROW_H;
+        let old_incorrect = CAL_GRID_WEEKS as f32 * CAL_CELL_H + SPACE_STEP + ROW_H;
         assert!((rhythm.after_date - old_incorrect).abs() > 1.0, "BL4021: must NOT use the ROW_H-based value {old_incorrect}");
     }
 
@@ -3290,7 +3333,7 @@ mod bl4021_tests {
         // From the last painted week row to the "Upcoming Events" heading:
         // SPACE_STEP (6) + CAL_DATE_LINE_H (20) + SECTION_GAP (12) = 38 px logical.
         let rhythm = calendar_rhythm(100.0, CAL_GRID_WEEKS);
-        let last_row_bottom = 100.0 + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
+        let last_row_bottom = 100.0 + CAL_GRID_WEEKS as f32 * CAL_CELL_H;
         let total = rhythm.after_date - last_row_bottom + crate::status_menu::SECTION_GAP;
         // BL9341 (newer): 0 + 0 + 12 = 12 px (BL5605 had 26, BL4021 38)
         assert!((total - 12.0).abs() < 0.01, "BL9341: total gap must be 12 px logical, got {total}");
@@ -3411,10 +3454,11 @@ mod bl9213_tests {
         assert!(dark_tint <= 0.25 + 0.001, "BL9313: dark tint_alpha must be ≤ 0.25, got {dark_tint}");
     }
 
-    /// BL9213: source confirms draw_settings_link uses rim α 0.45 for
-    /// calendar footer labels ("Date & Time settings…").
+    /// BL9213: the calendar footer's rim. BL5605 (loop #73: "broad outlined actions dominate the lower half")
+    /// supersedes the 0.45 rim: the calendar's footer rows are the popover family's quiet glass pill, at the
+    /// family's one rest rim, so draw_settings_link carries no calendar-only strength any more.
     #[test]
-    fn bl9213_settings_link_calendar_footer_uses_045_rim() {
+    fn bl9213_settings_link_calendar_footer_uses_the_family_rim() {
         let src = include_str!("draw.rs");
         let fn_start = src.find("pub(crate) fn draw_settings_link(")
             .expect("draw_settings_link must exist");
@@ -3423,8 +3467,12 @@ mod bl9213_tests {
             .unwrap_or(src.len());
         let fn_body = &src[fn_start..fn_end];
         assert!(
-            fn_body.contains("0.45") && fn_body.contains("Date & Time settings"),
-            "BL9213: draw_settings_link must use rim α 0.45 for calendar footer capsules"
+            !fn_body.contains("footer_rim_alpha") && !fn_body.contains("is_calendar_footer"),
+            "BL5605: no calendar-only rim strength in draw_settings_link"
+        );
+        assert!(
+            fn_body.contains("glass_action_pill(pm, x, y, w, h,"),
+            "BL5605: the footer link is the family's glass pill (the generic rest rim)"
         );
     }
 }

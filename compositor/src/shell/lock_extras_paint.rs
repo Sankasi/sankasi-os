@@ -86,7 +86,14 @@ pub fn views(state: &CompositorState) -> Vec<NoticeView> {
     if state.show_notifications_on_lock_screen {
         v.extend(state.lock_notifications.iter().map(|t| NoticeView::Content { app: String::new(), summary: t.clone(), body: String::new(), time: 0 }));
     }
-    v.truncate(extras::MAX_LOCK_NOTICES);
+    // BL5307: repeated daemon previews should not fill the lock screen with
+    // indistinguishable cards. Preserve order, but show each summary once.
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|view| match view {
+        NoticeView::Content { summary, .. } => seen.insert(summary.clone()),
+        NoticeView::Redacted { app, .. } => seen.insert(app.clone()),
+    });
+    v.truncate(extras::MAX_LOCK_NOTICES.min(3));
     v
 }
 

@@ -363,6 +363,7 @@ mod bl494_tests {
     fn bl494_tab_walks_palette_input_and_results_and_reverse_tab_returns_to_input() {
         let mut p = Palette::default(); p.open();
         let mut theme = Theme::dark(); theme.x.insert("focus_ring".into(), [17, 230, 201]);
+        theme.x.insert("focus".into(), [17, 230, 201]); // BL9126: the ring is drawn in `focus`
         let mut buf = Renderer::new(1000, 900); let mut font = FontCache::new(13.0);
         let km = crate::keymap::Keymap::defaults();
         for i in 0..p.filtered().len() {

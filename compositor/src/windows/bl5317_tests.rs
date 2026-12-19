@@ -291,3 +291,128 @@ fn bl5315_the_report_says_what_pose_an_open_is_at_now_and_when_it_began() {
     let _ = a;
     let _ = start;
 }
+
+/// BL5317 (reviews 2026-12-18-0154 and -0247, screen 42 item 30: "Reduced motion should reach final geometry immediately,
+/// with no scale, slide or fade. One endpoint cannot prove that behaviour"; item 29: the caption said "only the
+/// configuration switch is proven"): the report's per-window motion record answers the whole question by itself - the
+/// reduced flag the plans resolve with, its sources, the cut duration and the open and close plans - so one reading of it
+/// beside the capture is the proof, whatever the host's inspect socket does. The top-level `motion` block carries the same
+/// flag and sources.
+#[test]
+fn bl5317_every_window_record_says_reduced_sources_and_the_cut_it_plays() {
+    // the desktop.json switch as the host's real setting: what the tour's step writes and the compositor resolved with
+    let mut s = state(true);
+    s.battery_saver = false;
+    let a = win(&mut s, 11, true);
+    let mut last = None;
+    let r = report(&s, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    let w = r["windows"].as_array().unwrap().iter().find(|w| w["id"].as_u64() == Some(11)).expect("window 11");
+    let m = &w["motion"];
+    // the reduced flag is the one the plans resolved with: desktop.json on, nothing else on
+    assert_eq!(m["reduced"].as_bool(), Some(true), "the window's record says reduced");
+    assert_eq!(m["reduced_sources"], serde_json::json!({"desktop_json": true, "theme": false, "battery_saver": false}),
+        "the window's record names every source");
+    assert_eq!(m["reduced_duration_ms"].as_f64(), Some(0.0), "the cut duration");
+    assert_eq!(m["open_plan"]["duration_ms"].as_f64(), Some(0.0), "the open it would play");
+    assert_eq!(m["close_plan"]["duration_ms"].as_f64(), Some(0.0), "the close it would play");
+    // the top-level block agrees with the window's own record
+    assert_eq!(r["motion"]["reduced"].as_bool(), Some(true));
+    assert_eq!(r["motion"]["reduced_sources"], m["reduced_sources"]);
+
+    // with every source off the same fields say so, and the open and close are plans that animate
+    let mut off = state(false);
+    let b = win(&mut off, 12, false);
+    let mut last = None;
+    let r = report(&off, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+    let w = r["windows"].as_array().unwrap().iter().find(|w| w["id"].as_u64() == Some(12)).expect("window 12");
+    let m = &w["motion"];
+    assert_eq!(m["reduced"].as_bool(), Some(false));
+    assert_eq!(m["reduced_sources"], serde_json::json!({"desktop_json": false, "theme": false, "battery_saver": false}));
+    assert!(m["open_plan"]["duration_ms"].as_f64().unwrap() > 0.0);
+    assert!(m["close_plan"]["duration_ms"].as_f64().unwrap() > 0.0);
+    assert!(m["reduced_duration_ms"].is_number());
+    let _ = (&a, &b);
+}
+
+/// BL5620 (defect/42-motion-window-reduced-caption, reviews 2026-12-17-2046 / 2026-12-18-0434, screen 42: the caption's
+/// claim that windows open and close instantly "exceeds what the described capture proves"; "verify rendered behaviour:
+/// zero-duration opening/closing, with no fade, scale or slide"). The tour's reduced step reads the proof from the
+/// compositor's own inspect report (`motion.trace`) while the window opens and closes. This pins what that reading sees:
+/// under Reduce Motion the open leaves no intermediate pose on the trace - the first traced frame is the settled pose -
+/// and the close leaves no ghost and no traced frame at all; with Reduce Motion off the very same sequence does put a
+/// part-way open pose and a fading close on it.
+#[test]
+fn bl5620_the_trace_carries_the_zero_duration_open_and_close_under_reduce_motion() {
+    let trace_of = |s: &CompositorState, id: u64| -> Vec<crate::state::AnimationTraceEntry> {
+        let mut last = None;
+        let r = report(s, &Surfaces::default(), Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
+        r["motion"]["trace"]
+            .as_array()
+            .expect("the report's motion trace")
+            .iter()
+            .filter(|e| e["window_id"].as_u64() == Some(id))
+            .map(|e| crate::state::AnimationTraceEntry {
+                timestamp_ms: e["timestamp_ms"].as_u64().unwrap_or(0),
+                window_id: id,
+                kind: e["kind"].as_str().unwrap_or("").to_string(),
+                progress: e["progress"].as_f64().unwrap_or(-1.0),
+                opacity: e["opacity"].as_f64().unwrap_or(-1.0),
+                scale: e["scale"].as_f64().unwrap_or(-1.0),
+                reduced_motion: e["reduced_motion"].as_bool().unwrap_or(false),
+                reversed: e["reversed"].as_bool().unwrap_or(false),
+            })
+            .collect()
+    };
+    let frames = |s: &mut CompositorState, id: u64, count: u32| {
+        for _ in 0..count {
+            tick_at(s, motion::now());
+        }
+        trace_of(s, id)
+    };
+
+    for reduced in [true, false] {
+        let mut s = state(reduced);
+        s.animation_trace.clear();
+        let a = win(&mut s, if reduced { 5621 } else { 5622 }, reduced);
+        let ws = s.windows.get_mut(&a).unwrap();
+        ws.focused = true;
+        ws.focus_t = None;
+        let id = a.0;
+        // the open: the commit with pixels starts it, then the frame loop draws it
+        tick_at(&mut s, motion::now());
+        let opened = s.motion.active.get(&a).cloned();
+        let plan_ms = opened.as_ref().map(|m| m.plan.duration_ms);
+        let trace = frames(&mut s, id, 10);
+        let opens: Vec<&crate::state::AnimationTraceEntry> = trace.iter().filter(|e| e.kind == "open").collect();
+        if reduced {
+            assert!(opened.is_none(), "reduce motion: the open runs no motion at all (a 0 ms plan starts nothing)");
+            assert_eq!(plan_ms, None);
+            assert!(opens.is_empty(), "reduce motion: the open puts no frame on the trace: {}", opens.len());
+        } else {
+            let m = opened.expect("a window with Reduce Motion off opens with a motion");
+            assert!(m.plan.duration_ms > 0.0, "the open without Reduce Motion is {} ms", m.plan.duration_ms);
+            assert!(!opens.is_empty(), "a fade-in open traces its frames");
+            let part = opens.iter().filter(|e| e.opacity > 0.05 && e.opacity < 0.995).count();
+            assert!(part > 0, "a fade-in open traces part-way poses, not only its endpoints");
+        }
+
+        // the close: the window leaves the tree through the compositor's own path (xdg_shell destroy_toplevel ->
+        // remove_window), then the frame loop draws what is left
+        let ws = s.windows.get(&a).unwrap().clone();
+        crate::windows::remove_window(&mut s, a);
+        let ghosts = s.motion.ghosts.len();
+        let trace = frames(&mut s, id, 12);
+        let closes: Vec<&crate::state::AnimationTraceEntry> = trace.iter().filter(|e| e.kind == "close").collect();
+        if reduced {
+            assert_eq!(ghosts, 0, "reduce motion: a close leaves no closing ghost to fade");
+            assert!(closes.is_empty(), "reduce motion: the close traces no frame: {}", closes.len());
+        } else {
+            assert_eq!(ghosts, 1, "a close without Reduce Motion leaves one closing ghost");
+            assert!(!closes.is_empty(), "a fading close traces its frames");
+        }
+        // every traced frame of either says which setting was on when it was drawn
+        for e in trace {
+            assert_eq!(e.reduced_motion, reduced, "a frame traced with the wrong reduced flag");
+        }
+    }
+}

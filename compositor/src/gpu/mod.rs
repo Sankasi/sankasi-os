@@ -1316,7 +1316,7 @@ impl GpuCompositor {
                 let pixels = scene.reduce_layer(gl, motion::overview_layer(*id), pad, (dw, dh))?;
                 Some(crate::state::ClientBufferPixels { width: dw, height: dh, scale: 1, pixels })
             });
-            let img = reduced.or_else(|| crate::shell::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview));
+            let img = reduced.or_else(|| crate::shell::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview, 1));
             minis.insert(*id, (rev, img.map(std::sync::Arc::new)));
             made.insert(*id, std::time::Instant::now());
         }

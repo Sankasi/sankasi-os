@@ -1,7 +1,7 @@
 # Guest authentication is local and transient; normal logins use Debian's greetd policy.
 auth requisite pam_nologin.so
 auth [success=1 default=ignore] pam_succeed_if.so quiet user != guest
-auth [success=done default=die] pam_exec.so quiet seteuid /usr/libexec/sankasi/guest-account
+auth [success=done ignore=ignore default=die] pam_exec.so quiet seteuid /usr/libexec/sankasi/guest-account
 account [success=1 default=ignore] pam_succeed_if.so quiet user != guest
 account [success=done default=die] pam_exec.so quiet seteuid /usr/libexec/sankasi/guest-account
 session required pam_exec.so quiet seteuid type=open_session /usr/libexec/sankasi/guest-account

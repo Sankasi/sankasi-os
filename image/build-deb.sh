@@ -21,8 +21,13 @@ umask 022
 # at /srv/sankasi/apt via publish-apt.sh.
 #
 # All packages share the same version: 0.1.0+gitSHORTSHA.
-# Output: /srv/sankasi/release/sankasi/<pkg>_<version>_amd64.deb
+# Output: /srv/sankasi/release/sankasi/<pkg>_<version>_<arch>.deb (<arch>: SANKASI_DEB_ARCH, default amd64)
 set -euo pipefail
+
+# owner/arm64-iso-release: the Debian architecture of the packages. amd64 unless SANKASI_DEB_ARCH says otherwise (the arm64
+# release job sets arm64 and builds on an arm64 runner, so cargo already produces aarch64 binaries).
+DEB_ARCH="${SANKASI_DEB_ARCH:-amd64}"
+case "$DEB_ARCH" in amd64|arm64) ;; *) echo "ERROR: SANKASI_DEB_ARCH must be amd64 or arm64, not $DEB_ARCH" >&2; exit 1 ;; esac
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE_DIR="$REPO_ROOT/image"
@@ -245,7 +250,7 @@ build_dbgsym_deb() {
     cat > "$dbgsym_stg/DEBIAN/control" <<EOF
 Package: ${dbgsym_pkg}
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $installed_size_kb
 Section: debug
@@ -256,7 +261,7 @@ Description: Debug symbols for ${pkg_name}
  Install alongside ${pkg_name} to get full stack traces in crash reports.
 EOF
 
-    local deb_name="${dbgsym_pkg}_${VERSION}_amd64.deb"
+    local deb_name="${dbgsym_pkg}_${VERSION}_${DEB_ARCH}.deb"
     local temp_deb
     temp_deb="$(mktemp /tmp/${dbgsym_pkg}-XXXXXX.deb)"
 
@@ -283,7 +288,7 @@ build_deb() {
     local pkg_name="$1"
     local staging="$2"
     local expected_file="$3"
-    local deb_name="${pkg_name}_${VERSION}_amd64.deb"
+    local deb_name="${pkg_name}_${VERSION}_${DEB_ARCH}.deb"
     local temp_deb
     temp_deb="$(mktemp /tmp/${pkg_name}-XXXXXX.deb)"
 
@@ -378,7 +383,7 @@ build_dbgsym() {
     cat > "$dbgsym_stg/DEBIAN/control" <<EOF
 Package: ${pkg_name}
 Version: ${VERSION}
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: ${installed_size_kb}
 Depends: ${base_pkg} (= ${VERSION})
@@ -460,9 +465,15 @@ mkdir -p "$STG/etc/adduser.conf.d"
 cat > "$STG/etc/adduser.conf.d/sankasi-permissions.conf" <<'ADDUSER'
 EXTRA_GROUPS="sankasi sankasi-surface"
 ADDUSER
+# BL10085: make zsh the distro default for adduser/useradd, including users
+# created by tools outside the Sankasi installer.
+cat > "$STG/etc/adduser.conf.d/sankasi-defaults.conf" <<'ADDUSER_DEFAULTS'
+DSHELL=/usr/bin/zsh
+ADDUSER_DEFAULTS
 # BL1716: the desktop icon layer (a layer-shell Bottom client: icons, the desktop sheaf, the desktop menu), started by
 # image/start-session.sh like the top bar
 cp "$CARGO_TARGET_DIR/release/sankasi-desktop" "$STG/usr/bin/"
+cp "$CARGO_TARGET_DIR/release/sankasi-dock" "$STG/usr/bin/"
 cp "$CARGO_TARGET_DIR/release/sankasi-update-checker" "$STG/usr/bin/"
 # BL3428: the update transaction (apt Pre/Post-Invoke hooks, boot recovery service, initramfs rollback of an interrupted update)
 install -m 755 "$CARGO_TARGET_DIR/release/sankasi-update-txn" "$STG/usr/bin/"
@@ -488,6 +499,14 @@ install -m 644 "$IMAGE_DIR/autostart/sankasi-keyring-prompt.desktop" "$STG/etc/x
 # sourced by the distro's chromium wrapper, so the flags reach Chromium from any launcher; and
 # sankasi-wayland-migrate rewrites the --ozone-platform=x11 workarounds people have in their own files.
 mkdir -p "$STG/usr/share/environment.d" "$STG/etc/chromium.d" "$STG/usr/bin"
+mkdir -p "$STG/usr/local/bin"
+cat > "$STG/usr/local/bin/google-chrome-stable" <<'WRAP'
+#!/bin/sh
+# BL10075/BL9648: Chrome's Wayland path must not select Vulkan on Sankasi;
+# the compositor's Wayland surface is supported through the GLES path.
+exec /opt/google/chrome/google-chrome --disable-gpu --disable-features=Vulkan "$@"
+WRAP
+chmod 755 "$STG/usr/local/bin/google-chrome-stable"
 install -m 644 "$IMAGE_DIR/files/session-env/10-sankasi-wayland.conf" "$STG/usr/share/environment.d/10-sankasi-wayland.conf"
 install -m 644 "$IMAGE_DIR/files/chromium.d/sankasi-wayland" "$STG/etc/chromium.d/sankasi-wayland"
 install -m 755 "$IMAGE_DIR/usr/bin/sankasi-wayland-migrate" "$STG/usr/bin/sankasi-wayland-migrate"
@@ -502,7 +521,7 @@ mkdir -p "$STG/usr/share/applications"
 cp "$REPO_ROOT/apps/notifications/sankasi-notifications.desktop" "$STG/usr/share/applications/"
 chmod 755 "$STG/usr/bin/sankasi-compositor" "$STG/usr/bin/compose-headless" \
         "$STG/usr/bin/sankasi-top-bar" "$STG/usr/bin/sankasi-update-checker" "$STG/usr/bin/sankasi-connectivityd" "$STG/usr/bin/sankasi-wifi-enterprise" "$STG/usr/bin/sankasi-polkit-agent" \
-        "$STG/usr/bin/sankasi-notifications" "$STG/usr/bin/sankasi-desktop"
+        "$STG/usr/bin/sankasi-notifications" "$STG/usr/bin/sankasi-desktop" "$STG/usr/bin/sankasi-dock"
 
 # BL493: extract debug symbols before packaging; strips binaries in-place.
 extract_dbgsym "$STG" \
@@ -573,6 +592,11 @@ mkdir -p "$STG/usr/lib/sankasi"
 install -m755 "$IMAGE_DIR/systemd/resume-hook.sh" "$STG/usr/lib/sankasi/resume-hook.sh"
 install -m644 "$IMAGE_DIR/NetworkManager/20-sankasi-connectivity.conf" "$STG/etc/NetworkManager/conf.d/"
 install -m644 "$IMAGE_DIR/NetworkManager/10-sankasi-dns.conf" "$STG/etc/NetworkManager/conf.d/"
+# BL10092: the owner's ROG Flow Z13 links at 2.9 Gbit/s on 6 GHz and moves ~1 MB/s. The card's PCIe
+# link dozing between packets (ASPM) is what the shipped mt7925e parameter turns off; without this
+# file the option is never applied and the laptop stays slow on every Wi-Fi 7 install.
+mkdir -p "$STG/etc/modprobe.d"
+install -m644 "$IMAGE_DIR/modprobe.d/sankasi-mt7925.conf" "$STG/etc/modprobe.d/sankasi-mt7925.conf"
 
 
 cat > "$STG/etc/xdg/autostart/sankasi-update-checker.desktop" <<'AUTOSTART'
@@ -712,6 +736,12 @@ if [ -d "$REPO_ROOT/shell/top-bar" ]; then
     cp -r "$REPO_ROOT/shell/top-bar/"* "$STG/usr/share/sankasi/top-bar/" 2>/dev/null || true
 fi
 
+# BL9652: the desktop session's Settings > Network Wi-Fi switch (and the top-bar radio) must not be denied by polkit
+# when the session is not recognised as an active local one (autologin on PC5): a local, active session may change
+# NetworkManager state. The greeter keeps its own narrow rule in the sankasi-greeter package.
+mkdir -p "$STG/usr/share/polkit-1/rules.d"
+install -m 644 "$IMAGE_DIR/polkit/rules.d/50-sankasi-local-network.rules" "$STG/usr/share/polkit-1/rules.d/50-sankasi-local-network.rules"
+
 # dpkg-shlibdeps
 SHLIBS_STG="$(mktemp -d /tmp/sankasi-shlibs.XXXXXX)"
 mkdir -p "$SHLIBS_STG/debian"
@@ -721,7 +751,7 @@ Section: x11
 Priority: optional
 
 Package: sankasi-desktop
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 CTRL
 (
     cd "$SHLIBS_STG"
@@ -757,7 +787,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-desktop
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: $ALL_DEPS
@@ -780,6 +810,7 @@ cat > "$STG/DEBIAN/conffiles" <<'EOF'
 /etc/xdg/autostart/sankasi-update-checker.desktop
 /etc/xdg/autostart/sankasi-keyring-prompt.desktop
 /etc/NetworkManager/conf.d/20-sankasi-connectivity.conf
+/etc/modprobe.d/sankasi-mt7925.conf
 /etc/pam.d/sankasi-shell
 /etc/pam.d/sankasi-smartcard
 /etc/pam.d/sankasi-login
@@ -842,6 +873,11 @@ TOML
 # Check whether any non-greeter user session is active on this seat.
 # If loginctl is unavailable (e.g. in a container), assume no session.
 has_active_user_session() {
+    # A live Wayland session is authoritative even when logind's session list
+    # is briefly stale during an upgrade. Never restart greetd in that case.
+    for _SK_WL in "${SANKASI_RUN_USER_DIR:-/run/user}"/[0-9]*/wayland-0; do
+        [ -S "$_SK_WL" ] && return 0
+    done
     if ! command -v loginctl >/dev/null 2>&1; then
         return 1
     fi
@@ -866,12 +902,65 @@ restart_user_daemons() {
         [ -n "$_SK_USER" ] || continue
         timeout 20 runuser -u "$_SK_USER" -- env XDG_RUNTIME_DIR="$_SK_RT" systemctl --user daemon-reload 2>/dev/null || true
         timeout 20 runuser -u "$_SK_USER" -- env XDG_RUNTIME_DIR="$_SK_RT" systemctl --user try-restart sankasi-connectivityd.service 2>/dev/null || true
+        # Replace long-lived Wayland clients after upgrades; otherwise their
+        # /proc/exe ends in " (deleted)" and an agent can lose its layer-shell
+        # connection while the new package is already installed.
+        timeout 20 runuser -u "$ _SK_USER" -- env XDG_RUNTIME_DIR="$_SK_RT" systemctl --user try-restart sankasi-polkit-agent.service 2>/dev/null || true
+        timeout 20 runuser -u "$ _SK_USER" -- env XDG_RUNTIME_DIR="$_SK_RT" systemctl --user try-restart sankasi-notifications.service 2>/dev/null || true
     done
     return 0
 }
 
 case "$1" in
     configure)
+        # BL10085: sankasi-core is the package installed on upgrades. Keep
+        # zsh integration here (rather than only in the desktop package's
+        # postinst), and repair wizard-created empty rc files without ever
+        # replacing a non-empty user configuration.
+        if [ -d /etc/zsh ]; then
+            if [ -f /etc/zsh/zshrc ] && ! grep -q '90-sankasi.zsh' /etc/zsh/zshrc; then
+                printf '\n# Sankasi defaults (BL10085)\n[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ] && . /etc/zsh/zshrc.d/90-sankasi.zsh\n' >> /etc/zsh/zshrc
+            fi
+            if [ -f /etc/zsh/zshenv ] && ! grep -q 'Sankasi BL10085 newuser guard' /etc/zsh/zshenv; then
+                cat >> /etc/zsh/zshenv <<'ZSHENV'
+
+# Sankasi BL10085 newuser guard
+if [[ -o interactive ]] && [[ -n "$HOME" ]] && [[ ! -s "$HOME/.zshrc" ]]; then
+  if [[ -r /etc/skel/.zshrc ]]; then
+    command cp /etc/skel/.zshrc "$HOME/.zshrc" 2>/dev/null || true
+  elif [[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ]]; then
+    printf '%s\n' '[[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ]] && . /etc/zsh/zshrc.d/90-sankasi.zsh' > "$HOME/.zshrc"
+  fi
+fi
+ZSHENV
+            fi
+        fi
+        # BL10085: activate the global curated fragment for existing users.
+        # This global zshrc prevents zsh-newuser-install without replacing
+        # Debian's zshrc or any existing user's ~/.zshrc.
+        if [ -d /etc/zsh ] && [ -f /etc/zsh/zshrc ] && ! grep -q '90-sankasi.zsh' /etc/zsh/zshrc; then
+            printf '\n# Sankasi defaults (BL10085)\n[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ] && . /etc/zsh/zshrc.d/90-sankasi.zsh\n' >> /etc/zsh/zshrc
+        fi
+        # zsh's newuser module runs before zshrc. Seed only missing user files
+        # from zshenv so existing users never see its wizard; never overwrite
+        # a user's chosen ~/.zshrc.
+        if [ -f /etc/zsh/zshenv ] && ! grep -q 'Sankasi BL10085 newuser guard' /etc/zsh/zshenv; then
+            cat >> /etc/zsh/zshenv <<'ZSHENV'
+
+# Sankasi BL10085 newuser guard: seed the curated rc before zsh/newuser runs.
+if [[ -o interactive ]] && [[ -n "$HOME" ]] && [[ ! -e "$HOME/.zshrc" ]] && [[ -r /etc/skel/.zshrc ]]; then
+  command cp -n /etc/skel/.zshrc "$HOME/.zshrc" 2>/dev/null || true
+elif [[ -o interactive ]] && [[ -n "$HOME" ]] && [[ ! -e "$HOME/.zshrc" ]] && [[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ]]; then
+  printf '%s\n' '[[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ]] && . /etc/zsh/zshrc.d/90-sankasi.zsh' > "$HOME/.zshrc"
+fi
+ZSHENV
+        fi
+        # BL10085: update Debian's useradd default in place; do not ship its
+        # conffile, which would clobber local policy or prompt during dpkg.
+        if [ -f /etc/default/useradd ] && ! grep -q '^SHELL=/usr/bin/zsh$' /etc/default/useradd; then
+            sed -i 's|^#*SHELL=.*|SHELL=/usr/bin/zsh|' /etc/default/useradd
+            grep -q '^SHELL=/usr/bin/zsh$' /etc/default/useradd || printf '\nSHELL=/usr/bin/zsh\n' >> /etc/default/useradd
+        fi
         # BL10073: the broker owns the consent socket used by camera and ScreenCast.
         if command -v systemd-sysusers >/dev/null 2>&1; then systemd-sysusers || true; fi
         getent group sankasi >/dev/null 2>&1 || groupadd --system sankasi || true
@@ -1067,7 +1156,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-greeter
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, greetd, sankasi-desktop (= $VERSION)
@@ -1117,7 +1206,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-terminal
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, fonts-noto-core, fonts-noto-mono, fonts-noto-cjk, fonts-noto-color-emoji, libnotify-bin
@@ -1158,7 +1247,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-text
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6
@@ -1193,7 +1282,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-logs
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, systemd
@@ -1278,7 +1367,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-settings
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, pkexec, python3
@@ -1346,7 +1435,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-files
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6
@@ -1395,7 +1484,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: xdg-desktop-portal-sankasi
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: $PORTAL_DEPS
@@ -1442,7 +1531,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-store
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, packagekit, flatpak, python3, gnupg, pkexec
@@ -1492,7 +1581,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-installer
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6
@@ -1545,7 +1634,7 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-welcome
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, sankasi-desktop (= $VERSION), systemd, polkitd | policykit-1, python3
@@ -1601,7 +1690,7 @@ package_app() {
     cat > "$STG/DEBIAN/control" <<CONTROL
 Package: $pkg
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
 Depends: libc6, libxkbcommon0
@@ -1679,6 +1768,8 @@ if [ -d "$PLYMOUTH_SRC" ]; then
  mkdir -p "$STG/usr/share/initramfs-tools/hooks" "$STG/etc/initramfs-tools/conf.d"
  cp "$IMAGE_DIR/initramfs-tools/hooks/sankasi-plymouth-fonts" "$STG/usr/share/initramfs-tools/hooks/sankasi-plymouth-fonts"
  chmod 755 "$STG/usr/share/initramfs-tools/hooks/sankasi-plymouth-fonts"
+ cp "$IMAGE_DIR/initramfs-tools/hooks/sankasi-kms" "$STG/usr/share/initramfs-tools/hooks/sankasi-kms"
+ chmod 755 "$STG/usr/share/initramfs-tools/hooks/sankasi-kms"
  # the accessibility kernel parameters (sankasi.reduced_motion=1, sankasi.high_contrast=1) become marker files the theme looks for
  mkdir -p "$STG/usr/share/initramfs-tools/scripts/init-top"
  cp "$IMAGE_DIR/initramfs-tools/scripts/init-top/00-sankasi-plymouth-flags" "$STG/usr/share/initramfs-tools/scripts/init-top/00-sankasi-plymouth-flags"
@@ -1715,6 +1806,26 @@ cat > "$STG/usr/share/doc/sankasi-core/README" <<'DOC'
 sankasi-core is a metapackage that depends on all Sankasi desktop components.
 Removing this package removes the entire Sankasi desktop.
 DOC
+
+# --- BL10085: zsh is the OS shell (the design review 17 Dec confirmation) ---
+# /etc/skel/.zshrc gives every new account the macOS-style zsh the owner confirmed:
+# menu completion, case-insensitive matching, prefix history on Up/Down,
+# autosuggestions and syntax highlighting (the two helper packages are Depends
+# above), and the "%n@%m %1~ %# " prompt. The installer, the welcome wizard and
+# Settings' Users pane create accounts with -s /usr/bin/zsh, so a new user's
+# login shell is zsh; Terminal's default shell setting follows the same shell.
+mkdir -p "$STG/etc/skel"
+cp "$IMAGE_DIR/skel/etc/skel/.zshrc" "$STG/etc/skel/.zshrc"
+chmod 644 "$STG/etc/skel/.zshrc"
+# Existing users do not have a skeleton file. Install the same curated config
+# as a system-wide zshrc.d fragment; postinst wires it into Debian's zshrc
+# without replacing that distro-owned file or any user's ~/.zshrc.
+mkdir -p "$STG/etc/zsh/zshrc.d"
+cp "$IMAGE_DIR/skel/etc/skel/.zshrc" "$STG/etc/zsh/zshrc.d/90-sankasi.zsh"
+chmod 644 "$STG/etc/zsh/zshrc.d/90-sankasi.zsh"
+# Do not ship /etc/skel/.bashrc: Debian's bash package owns that path and
+# dpkg rejects an upgrade that tries to overwrite it. Existing bash users are
+# left untouched; the Sankasi prompt is zsh-only and belongs in .zshrc.
 
 # Ship the apt sources file so every PC can reach our repo through the store.
 cp "$IMAGE_DIR/sankasi-sources/etc/apt/sources.list.d/sankasi.sources" \
@@ -1787,9 +1898,9 @@ cp -r "$REPO_ROOT/themes/sankasi-gtk3/gtk-3.0/"* "$STG/usr/share/themes/Sankasi/
 find "$STG/usr/share/themes/Sankasi" -type d -exec chmod 755 {} +
 find "$STG/usr/share/themes/Sankasi" -type f -exec chmod 644 {} +
 for gtkv in gtk-3.0 gtk-4.0; do
-    printf '[Settings]\ngtk-theme-name=Sankasi\ngtk-icon-theme-name=Sankasi\ngtk-cursor-theme-name=Sankasi\ngtk-sound-theme-name=Sankasi\n' > "$STG/etc/$gtkv/settings.ini"
+    printf '[Settings]\ngtk-theme-name=Sankasi\ngtk-icon-theme-name=Sankasi\ngtk-cursor-theme-name=Sankasi\ngtk-sound-theme-name=Sankasi\ngtk-decoration-layout=close,minimize,maximize:\n' > "$STG/etc/$gtkv/settings.ini"
 done
-printf '[org.gnome.desktop.interface]\nicon-theme='"'"'Sankasi'"'"'\ncursor-theme='"'"'Sankasi'"'"'\n\n[org.gnome.desktop.sound]\ntheme-name='"'"'Sankasi'"'"'\n' > "$STG/usr/share/glib-2.0/schemas/90_sankasi-icon-theme.gschema.override"
+printf '[org.gnome.desktop.interface]\nicon-theme='"'"'Sankasi'"'"'\ncursor-theme='"'"'Sankasi'"'"'\n\n[org.gnome.desktop.sound]\ntheme-name='"'"'Sankasi'"'"'\n\n[org.gnome.desktop.wm.preferences]\nbutton-layout='"'"'close,minimize,maximize:'"'"'\n' > "$STG/usr/share/glib-2.0/schemas/90_sankasi-icon-theme.gschema.override"
 # BL3019: install org.sankasi.accessibility gsettings schema so external
 # consumers (GTK apps, a11y tools) can read reduce-motion via gsettings.
 cp "$REPO_ROOT/image/usr/share/glib-2.0/schemas/org.sankasi.accessibility.gschema.xml" \
@@ -1806,10 +1917,10 @@ INSTALLED_SIZE_KB="$(du -sk "$STG" | cut -f1)"
 cat > "$STG/DEBIAN/control" <<EOF
 Package: sankasi-core
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
-Depends: sankasi-desktop (= $VERSION), sankasi-greeter (= $VERSION), xdg-desktop-portal-sankasi (= $VERSION), plymouth-themes, plymouth-label, grub-common, systemd-timesyncd | time-daemon
+Depends: sankasi-desktop (= $VERSION), sankasi-greeter (= $VERSION), xdg-desktop-portal-sankasi (= $VERSION), plymouth-themes, plymouth-label, grub-common, systemd-timesyncd | time-daemon, zsh, zsh-autosuggestions, zsh-syntax-highlighting
 Recommends: sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), firefox-esr, fonts-noto-core, fonts-noto-ui-core, fonts-noto-extra, fonts-noto-cjk, fonts-noto-color-emoji
 Section: metapackages
 Priority: optional
@@ -1854,6 +1965,25 @@ set -e
 
 case "$1" in
     configure)
+        # BL10085: apply zsh integration on sankasi-core upgrades too.
+        if [ -d /etc/zsh ]; then
+            if [ -f /etc/zsh/zshrc ] && ! grep -q '90-sankasi.zsh' /etc/zsh/zshrc; then
+                printf '\n# Sankasi defaults (BL10085)\n[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ] && . /etc/zsh/zshrc.d/90-sankasi.zsh\n' >> /etc/zsh/zshrc
+            fi
+            if [ -f /etc/zsh/zshenv ] && ! grep -q 'Sankasi BL10085 newuser guard' /etc/zsh/zshenv; then
+                cat >> /etc/zsh/zshenv <<'ZSHENV'
+
+# Sankasi BL10085 newuser guard
+if [[ -o interactive ]] && [[ -n "$HOME" ]] && [[ ! -s "$HOME/.zshrc" ]]; then
+  if [[ -r /etc/skel/.zshrc ]]; then
+    command cp /etc/skel/.zshrc "$HOME/.zshrc" 2>/dev/null || true
+  elif [[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ]]; then
+    printf '%s\n' '[[ -r /etc/zsh/zshrc.d/90-sankasi.zsh ]] && . /etc/zsh/zshrc.d/90-sankasi.zsh' > "$HOME/.zshrc"
+  fi
+fi
+ZSHENV
+            fi
+        fi
         # Icon theme: refresh the cache and the default-theme schema override (both optional tools).
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
             gtk-update-icon-cache -q -f /usr/share/icons/Sankasi 2>/dev/null || true
@@ -1913,11 +2043,11 @@ INSTALLED_SIZE_KB="$(du -sk "$FULL_STG" | cut -f1)"
 cat > "$FULL_STG/DEBIAN/control" <<EOF
 Package: sankasi-desktop-full
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
-Depends: sankasi-core (= $VERSION), sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), xdg-desktop-portal-sankasi (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), wpasupplicant, sankasi-text (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), sankasi-calendar (= $VERSION), sankasi-clock (= $VERSION), sankasi-weather (= $VERSION), sankasi-system-monitor (= $VERSION), sankasi-camera (= $VERSION), sankasi-maps (= $VERSION), sankasi-photos (= $VERSION), sankasi-image-viewer (= $VERSION), sankasi-music (= $VERSION), sankasi-crash-dialog (= $VERSION), sankasi-keyboard (= $VERSION)
-Recommends: sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), firefox-esr, xterm, x11-apps, firmware-iwlwifi, firmware-realtek, firmware-atheros, firmware-misc-nonfree, firmware-intel-sound, firmware-sof-signed
+Depends: sankasi-core (= $VERSION), sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), xdg-desktop-portal-sankasi (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), wpasupplicant, sankasi-text (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), sankasi-calendar (= $VERSION), sankasi-clock (= $VERSION), sankasi-weather (= $VERSION), sankasi-system-monitor (= $VERSION), sankasi-camera (= $VERSION), sankasi-maps (= $VERSION), sankasi-photos (= $VERSION), sankasi-image-viewer (= $VERSION), sankasi-music (= $VERSION), sankasi-crash-dialog (= $VERSION), sankasi-keyboard (= $VERSION), curl, wget, ca-certificates, unzip, nano
+Recommends: sankasi-terminal (= $VERSION), sankasi-settings (= $VERSION), sankasi-files (= $VERSION), sankasi-store (= $VERSION), sankasi-installer (= $VERSION), sankasi-welcome (= $VERSION), sankasi-logs (= $VERSION), firefox-esr, x11-apps, firmware-iwlwifi, firmware-realtek, firmware-atheros, firmware-intel-graphics, firmware-misc-nonfree, firmware-intel-sound, firmware-sof-signed
 Section: metapackages
 Priority: optional
 Homepage: https://github.com/Sankasi/sankasi-os
@@ -1926,7 +2056,9 @@ Description: Sankasi OS complete desktop with all applications (metapackage)
  theme, apt sources and archive keyring) plus every Sankasi application:
  terminal, settings, file manager, app store, installer, text editor, logs viewer,
  calendar, clock, weather, system monitor, camera, maps, photos, image viewer, music
- and the crash dialog. Recommends firefox-esr for web browsing and xterm plus x11-apps (xeyes) for XWayland testing
+ and the crash dialog. The basics a person reaches for first - curl, wget, ca-certificates,
+ unzip and nano - are Depends, not Recommends: BL10116 (owner, 18 Dec) typed curl on a fresh
+ install and got "command not found". Recommends firefox-esr for web browsing and x11-apps (xeyes) for XWayland testing; xterm belongs only to sankasi-pc3-test-deps.
  (BL274: SC6 check-sc6-xwayland.sh needs xterm pre-installed). Removing
  this package removes the applications but keeps the core desktop functional.
 EOF
@@ -1954,7 +2086,7 @@ APPS_INSTALLED_SIZE_KB="$(du -sk "$APPS_STG" | cut -f1)"
 cat > "$APPS_STG/DEBIAN/control" <<EOF
 Package: sankasi-apps-essential
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $APPS_INSTALLED_SIZE_KB
 Depends: firefox-esr, eog, evince
@@ -1993,18 +2125,19 @@ INSTALLED_SIZE_KB="$(du -sk "$TEST_DEPS_STG" | cut -f1)"
 cat > "$TEST_DEPS_STG/DEBIAN/control" <<EOF
 Package: sankasi-pc3-test-deps
 Version: $VERSION
-Architecture: amd64
+Architecture: ${DEB_ARCH}
 Maintainer: Sankasi OS Project <hello@sankasi.com>
 Installed-Size: $INSTALLED_SIZE_KB
-Recommends: xterm, x11-apps, x11-utils, xclip, xdotool, scrot, imagemagick, python3, jq, file, login, systemd, dbus-user-session, libnotify-bin, pulseaudio-utils, pipewire-audio-client-libraries, network-manager, wireless-tools, rfkill, bluez, udisks2, mesa-utils, vulkan-tools, ffmpeg, grim, slurp, wayland-utils, socat
+Recommends: xterm, x11-apps, x11-utils, xclip, xdotool, scrot, imagemagick, python3, jq, file, login, systemd, dbus-user-session, libnotify-bin, pulseaudio-utils, pipewire-audio-client-libraries, network-manager, wireless-tools, rfkill, bluez, udisks2, mesa-utils, vulkan-tools, ffmpeg, grim, slurp, wayland-utils, socat, iperf3
 Section: metapackages
 Priority: optional
 Homepage: https://github.com/Sankasi/sankasi-os
 Description: External tools required by Sankasi OS PC3 check scripts (metapackage)
  Pulls in xterm, xclip, xdotool, scrot, imagemagick, python3, jq, loginctl,
  notify-send, pactl, nmcli, iw, rfkill, bluetoothctl, udisksctl,
- glxinfo, vulkaninfo, ffmpeg, grim, slurp, swaymsg, weston-info and
- wayland-info so every tools/pc3/check-*.sh script can run without
+ glxinfo, vulkaninfo, ffmpeg, grim, slurp, swaymsg, weston-info,
+ iperf3 and wayland-info so every tools/pc3/check-*.sh and tools/pc5/*.sh
+ script can run without
  installing packages at test time. Uses Recommends so a missing optional
  tool does not block installation.
 EOF
@@ -2020,7 +2153,7 @@ rm -rf "$TEST_DEPS_STG"
 echo ""
 echo "=== Publishing to apt repo ==="
 if [ -x "$APT_PUBLISH" ]; then
-    "$APT_PUBLISH" "$RELEASE_DIR"/sankasi-*_"${VERSION}"_amd64.deb "$RELEASE_DIR"/xdg-desktop-portal-sankasi_"${VERSION}"_amd64.deb
+    "$APT_PUBLISH" "$RELEASE_DIR"/sankasi-*_"${VERSION}"_${DEB_ARCH}.deb "$RELEASE_DIR"/xdg-desktop-portal-sankasi_"${VERSION}"_${DEB_ARCH}.deb
 else
     echo "WARN: $APT_PUBLISH not found or not executable; skipping auto-publish" >&2
 fi
@@ -2033,9 +2166,9 @@ echo ""
 echo "=== Verifying monotonic version ==="
 APT_DIR="/srv/sankasi/apt"
 PREV_VERSION=""
-if [ -f "$APT_DIR/dists/unstable/main/binary-amd64/Packages" ]; then
+if [ -f "$APT_DIR/dists/unstable/main/binary-${DEB_ARCH}/Packages" ]; then
     PREV_VERSION="$(grep '^Package: sankasi-core$' -A1 \
-        "$APT_DIR/dists/unstable/main/binary-amd64/Packages" 2>/dev/null \
+        "$APT_DIR/dists/unstable/main/binary-${DEB_ARCH}/Packages" 2>/dev/null \
         | grep '^Version:' | head -1 | cut -d' ' -f2)" || true
 fi
 if [ -n "$PREV_VERSION" ] && [ "$PREV_VERSION" != "$VERSION" ]; then
@@ -2054,7 +2187,7 @@ fi
 # ---------------------------------------------------------------------------
 echo ""
 echo "=== Verifying shipped keyring against repo InRelease ==="
-CORE_DEB="$RELEASE_DIR/sankasi-core_${VERSION}_amd64.deb"
+CORE_DEB="$RELEASE_DIR/sankasi-core_${VERSION}_${DEB_ARCH}.deb"
 KEYRING_TMP="$(mktemp /tmp/keyring-verify.XXXXXX.gpg)"
 dpkg-deb --fsys-tarfile "$CORE_DEB" \
     | tar xf - -C /tmp ./usr/share/keyrings/sankasi-archive-keyring.gpg 2>/dev/null
@@ -2075,7 +2208,7 @@ APT::FTPArchive::Release {
  Label "Sankasi OS";
  Suite "unstable";
  Codename "unstable";
- Architectures "amd64";
+ Architectures "${DEB_ARCH}";
  Components "main";
  Description "Sankasi OS local apt repository";
 };
@@ -2126,4 +2259,4 @@ rm -f "$KEYRING_TMP"
 
 echo ""
 echo "==> All packages built, published, and verified."
-ls -lh "$RELEASE_DIR"/sankasi-*_"${VERSION}"_amd64.deb
+ls -lh "$RELEASE_DIR"/sankasi-*_"${VERSION}"_${DEB_ARCH}.deb

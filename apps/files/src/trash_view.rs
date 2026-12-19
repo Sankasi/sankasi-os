@@ -186,7 +186,7 @@ pub fn draw(st: &crate::details::DetailsState, entries: &[Entry], selected: Opti
             let base = sankasi_toolkit::text::baseline_for_row(font, ry, ROW_H as u32);
             match c {
                 Column::Name => {
-                    crate::icon::draw_view_icon(buf, theme, icons, e, x + cx, ry + (ROW_H - 18) / 2, 18, fg);
+                    crate::icon::draw_entry_icon_with_link(buf, theme, icons, e, x + cx, ry + (ROW_H - 18) / 2, 18, fg);
                     let name = crate::view::fit_cell_text(font, &e.name, cw - 26 - 8);
                     sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 26, base, &name, fg);
                 }

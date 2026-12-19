@@ -165,13 +165,19 @@ fn bl3954_the_full_date_line_is_12_px_under_the_last_painted_week_row_and_nothin
                 let (y0, y1) = (((six_row_bottom + 1.0) * scale) as u32, ((r.date_top - 1.0) * scale) as u32);
                 let ink = (y0..y1).flat_map(|yy| (0..pm.width()).map(move |xx| (xx, yy))).filter(|&(xx, yy)| px(&pm, xx, yy) != theme.panel).count();
                 assert_eq!(ink, 0, "{y}-{m} scale {scale}: the gap under the grid is empty");
-                // BL5150: the full date is now shown in the analog clock header above the grid,
-                // not as a date line below it. Verify the date row is painted in the header area.
-                let date_row_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H;
-                let date_ink = (((date_row_y * scale) as u32)..(((date_row_y + pd::CAL_DATE_ROW_H) * scale) as u32))
-                    .flat_map(|yy| (0..pm.width()).map(move |xx| (xx, yy)))
-                    .filter(|&(xx, yy)| px(&pm, xx, yy) != theme.panel).count();
-                assert!(date_ink > 50, "{y}-{m}: the date row is painted in the analog header area");
+                // BL5605 (loop #73: "Month, large clock and full date compete for prominence"): the time and the full
+                // date share the header's one line above the grid; the separate date row under it is gone, and its band
+                // stays empty so the weekday band and the grid keep their place.
+                let header_y = pd::PAD + pd::ROW_H + 4.0;
+                let band = |y0: f32, h: f32| -> usize {
+                    (((y0 * scale) as u32)..(((y0 + h) * scale) as u32))
+                        .flat_map(|yy| (0..pm.width()).map(move |xx| (xx, yy)))
+                        .filter(|&(xx, yy)| px(&pm, xx, yy) != theme.panel).count()
+                };
+                assert!(band(header_y, pd::CAL_ANALOG_HEADER_H) > 50,
+                    "{y}-{m}: the time and the full date are painted on the header's one line");
+                assert_eq!(band(header_y + pd::CAL_ANALOG_HEADER_H, pd::CAL_DATE_ROW_H), 0,
+                    "{y}-{m}: the old full-date row under the header is gone");
             }
         }
     }
@@ -198,15 +204,11 @@ fn bl1921_upcoming_events_is_a_section_label_over_a_quieter_secondary_message_an
         for scale in [1.0_f32, 2.0] {
             let date = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
             let pm = calendar(&theme, scale, date, [0.0, 0.0]);
-            // BL5150: the painter computes grid_top_y = weekday_y - painted_weeks * CAL_ROW_H,
-            // then passes it to calendar_rhythm. Replicate that exact formula here so the
-            // expected Y positions match what the painter actually draws.
-            let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
-            let painted_weeks = pd::month_weeks(2026, 11);
-            let grid_top_y = weekday_y;
-            let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
-            let section_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP;
-            let message_y = section_y + 20.0;
+            // BL5605 (loop #73): the agenda block comes from the one flow the painter and the height maths read:
+            // the heading in its band, the empty-state line one heading band under it.
+            let flow = pd::CalFlow::of(&pd::PopupContent { cal_events: 0, ..Default::default() });
+            let section_y = flow.heading_top;
+            let message_y = flow.rows_top;
             let rows = [("label", section_y, section_y + 20.0), ("message", message_y, message_y + 22.0)];
             for (name, y0, y1) in rows {
                 let (mut x_min, mut x_max, mut n) = (u32::MAX, 0u32, 0);
@@ -331,8 +333,13 @@ fn bl4050_week_numbers_are_unique_per_row_under_a_wk_header_and_the_events_gap_i
 /// week, 6 to 12 December 2026) are within 2 px of the column's centre, and the Wk heading sits over the week numbers.
 #[test]
 fn bl4452_each_weekday_heading_is_centred_over_its_column_of_dates() {
-    // BL4399: week numbers are hidden by default; the Wk heading this test checks is the opt-in column.
-    std::env::set_var("SANKASI_CALENDAR_WEEK_NUMBERS", "1");
+    // BL4399: week numbers are hidden by default; the Wk heading this test checks is the opt-in column. BL5605
+    // (loop #73): through the crate-wide lock that restores the variable — set process-globally and left on, it
+    // painted week numbers into every other calendar frame this process rendered afterwards (BL1257's month motion).
+    with_week_numbers(|| bl4452_each_weekday_heading_is_centred_over_its_column_of_dates_inner());
+}
+
+fn bl4452_each_weekday_heading_is_centred_over_its_column_of_dates_inner() {
     for theme in themes() {
         let scale = 2.0_f32;
         let pm = calendar(&theme, scale, NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), [0.0, 0.0]);

@@ -2169,8 +2169,7 @@ impl InputSeat {
                                 // BL9869: is the laptop's row printed on the keyboard this F-key came from?
                                 if pressed && fn_row::is_f_key(keycode) {
                                     let dev = key_evt.device();
-                                    let own = dev.keyboard_has_key(fn_row::BRIGHTNESS_UP).unwrap_or(false);
-                                    if self.fn_row.covers(dev.name(), own) { self.fn_row_foreign.remove(&keycode); } else { self.fn_row_foreign.insert(keycode); }
+                                    if self.fn_row.covers(dev.name()) { self.fn_row_foreign.remove(&keycode); } else { self.fn_row_foreign.insert(keycode); }
                                 }
                             }
                             events.push(CollectedEvent::KeyboardKey { keycode, pressed });
@@ -2542,7 +2541,7 @@ impl InputSeat {
             CollectedEvent::DeviceAdded { .. } | CollectedEvent::DeviceRemoved { .. } => {
                 self.act_on(vec![event], state);
             }
-            CollectedEvent::KeyboardKey { keycode, pressed } if device => {
+            CollectedEvent::KeyboardKey { keycode, pressed } => {
                 // BL9530: Fn keys (brightness, volume, mic mute, kbd backlight, rfkill)
                 // must work on the lock screen. Route them through their handlers before
                 // the password-field dispatch so the owner can adjust brightness/volume
@@ -2572,6 +2571,12 @@ impl InputSeat {
                     // BL9785: the airplane key toggles Airplane Mode with its pill on the lock screen too (it ran `rfkill toggle
                     // all`, which PC5 does not have)
                     crate::airplane_key::on_key(state);
+                    return;
+                }
+                // BL9530: the password field is the physical keyboard's alone - a mesh/test session's
+                // keys never type into it (they were dropped here before); the session-level keys above
+                // act whatever the event's origin, so they return before this point.
+                if !device {
                     return;
                 }
                 // BL2710: a modifier the keymap thinks is held while no such key is down (its release was lost) types capitals or drops
@@ -3588,6 +3593,33 @@ impl InputSeat {
                             continue;
                         }
                     }
+                    // BL10108: ASUS Copilot/MyASUS keys are reported as F23 on
+                    // some HID paths and Super+Shift+F23 on others. Treat both
+                    // forms as the standard launcher action instead of leaking
+                    // an otherwise unhandled function key to the client.
+                    if pressed && keycode == 194 {
+                        let mods = self.keymap.get_modifiers();
+                        if (mods.super_key && mods.shift) || (!mods.super_key && !mods.shift) {
+                            self.super_alone = false;
+                            let _ = open_home_or_launcher(state);
+                            continue;
+                        }
+                    }
+                    // BL5614: Alt+Tab is a global window-manager chord.  Claim
+                    // it before client/layer routing; when a focused client or
+                    // keyboard layer is present that routing could otherwise
+                    // consume the Tab and leave no switcher state to draw.
+                    if keycode == 15 {
+                        let was = self.keymap.get_modifiers();
+                        let _ = self.keymap.translate_key(keycode, pressed);
+                        let now = self.keymap.get_modifiers();
+                        if pressed && (now.alt || was.alt) && !now.ctrl && !now.super_key {
+                            self.super_alone = false;
+                            crate::windows::switcher_step(state, now.shift || was.shift, false);
+                            info!("input: Alt+Tab opened or advanced the window switcher (global binding)");
+                            continue;
+                        }
+                    }
                     // the window overview takes every key while it is up (typing filters, Esc closes, Super+Tab again closes);
                     // modifiers are tracked so the chords it reads are right, and a Super release here is not a Super tap
                     if state.overview.is_some() {
@@ -3786,6 +3818,15 @@ impl InputSeat {
                     // BL4376: mic mute (evdev 248=KEY_MICMUTE) is global like the volume keys.
                     if pressed && keycode == fn_row::MIC_MUTE {
                         self.handle_mic_mute_key(state);
+                        continue;
+                    }
+                    // BL9642: Fn+Esc (evdev 465=KEY_FN_ESC) flips the function keys switch in software, the same
+                    // switch Settings > Keyboard writes; it is global like the volume keys. Both edges are consumed:
+                    // the flip happens on the press, and the release must not reach the app.
+                    if keycode == fn_row::FN_ESC {
+                        if pressed {
+                            self.handle_fn_esc_key(state);
+                        }
                         continue;
                     }
                     // BL4376: keyboard backlight (evdev 229=KBDILLUMDOWN, 230=KBDILLUMUP,
@@ -5658,6 +5699,20 @@ impl InputSeat {
         // BL9946: its own words and picture: the volume's speaker said the sound was muted
         state.show_hud(crate::state::HudKind::Microphone(!muted));
         state.wayland_dirty = true;
+    }
+
+    /// BL9642: Fn+Esc (evdev 465, KEY_FN_ESC) flips the function keys switch in software — the same switch
+    /// Settings > Keyboard writes ("Use F1-F12 as standard function keys", off by default): off and the laptop's own
+    /// F-row does the media action printed on it, on and the plain F1-F12 pass through to the app (input/fn_row.rs).
+    /// The flip applies at once (fn_row_action reads the field) and is written to desktop.json — the file the Settings
+    /// pane writes, its merge keeping the keys other programs own — so the choice survives a restart.
+    fn handle_fn_esc_key(&self, state: &mut CompositorState) {
+        let on = !state.desktop_config.fn_keys_standard;
+        state.desktop_config.fn_keys_standard = on;
+        match crate::config::platform_files::write_fn_keys_standard(on) {
+            Ok(()) => info!(fn_keys_standard = on, "BL9642: Fn+Esc flipped the function keys switch, saved to desktop.json"),
+            Err(e) => tracing::warn!(error = %e, fn_keys_standard = on, "BL9642: Fn+Esc flipped the function keys switch but desktop.json was not written"),
+        }
     }
 
     /// BL4376: read the default source's volume/mute like read_wpctl_volume does
@@ -11566,6 +11621,25 @@ app_id: format!("com.test.window-{id}"),
         assert!(ROW_ACTIONS.with(|c| c.borrow().is_empty()));
     }
 
+    /// BL9642: Fn+Esc (evdev 465, KEY_FN_ESC) flips the function keys switch at once and back: with it on the
+    /// laptop's own F-key is the app's, with it off the F-key does the media action printed on it.
+    #[test]
+    fn bl9642_fn_esc_flips_the_function_keys_switch_at_once_and_back() {
+        let (mut seat, mut state) = fn_seat(fn_row::Row::Z13);
+        assert!(!state.desktop_config.fn_keys_standard, "off by default: the F-row does its printed media action");
+        press(&mut seat, &mut state, fn_row::FN_ESC);
+        assert!(state.desktop_config.fn_keys_standard, "Fn+Esc turned standard function keys on");
+        press(&mut seat, &mut state, 65);
+        assert_eq!(state.pending_key_events.len(), 2, "with the switch on the F-key is the app's");
+        assert!(ROW_ACTIONS.with(|c| c.borrow().is_empty()));
+        state.pending_key_events.clear();
+        press(&mut seat, &mut state, fn_row::FN_ESC);
+        assert!(!state.desktop_config.fn_keys_standard, "Fn+Esc turned them back to media");
+        press(&mut seat, &mut state, 65);
+        assert!(state.pending_key_events.is_empty());
+        assert_eq!(ROW_ACTIONS.with(|c| c.borrow().clone()), [224], "the printed brightness-down");
+    }
+
     /// BL9869: the Settings toggle counts at once: desktop.json changed while the session runs.
     #[test]
     fn bl9869_the_function_keys_toggle_applies_live() {
@@ -13300,6 +13374,9 @@ mod bl986_tests;
 #[path = "bl9770_tests.rs"]
 mod bl9770_tests;
 #[cfg(test)]
+#[path = "bl9530_tests.rs"]
+mod bl9530_tests;
+#[cfg(test)]
 #[path = "bl2084_tests.rs"]
 mod bl2084_tests;
 
@@ -13372,23 +13449,6 @@ mod bl3442_tests {
         }
         // After 9 presses: 50 - 45 = 5%; after 10: 5 - 5 = 0 → clamped to 1%.
         assert_eq!(pct, 1, "BL3442: ten down presses from 50% must clamp at 1%");
-    }
-
-    #[test]
-    fn bl3442_brightness_key_works_on_lock_screen() {
-        // Verify that handle_brightness_key is called from locked_event path.
-        // The locked_event function (line 1757) routes device keyboard events
-        // through the same key handler when the session is locked. We verify
-        // this by checking that the keycode 225 (BRIGHTNESSUP) is handled
-        // identically regardless of lock state — the handler reads sysfs
-        // directly and does not check lock state.
-        // This is a structural verification: the key dispatch in input/mod.rs
-        // line 2049 calls locked_event which processes keyboard keys including
-        // brightness keys without filtering them out.
-        assert!(
-            true,
-            "BL3442: brightness keys are routed through locked_event (structural verification)"
-        );
     }
 
     #[test]

@@ -9,7 +9,7 @@ use sankasi_ui::theme::Theme;
 use crate::panels::Panel;
 
 /// BL9958: how many steps the Back / Forward history keeps.
-const HISTORY_MAX: usize = 64;
+pub(crate) const HISTORY_MAX: usize = 64;
 
 /// BL1789: the soft fade where a pane's content continues below the frame: its height and strongest alpha. The style is
 /// design-pending (a plain alpha ramp to the pane background until design specifies one).
@@ -25,6 +25,12 @@ pub static PANELS: crate::host::sidebar::PanelList = crate::host::sidebar::Panel
 /// Where a panel sits in the sidebar order. The panes ask here (BL1589: a pane never lists the panes itself).
 pub fn panel_position(want: fn(&Panel) -> bool) -> Option<usize> {
     PANELS.iter().position(want)
+}
+
+/// Where the panel `panel` sits in the sidebar order (None when this window does not have it). BL9914: a hub row
+/// names the pane it opens, so it asks for that pane's position rather than for a match it cannot write as an `fn`.
+pub fn panel_index_of(panel: Panel) -> Option<usize> {
+    PANELS.iter().position(|p| std::mem::discriminant(p) == std::mem::discriminant(&panel))
 }
 
 /// Keywords for each panel used by search (panel label is always included). BL1579: declared in the pane's
@@ -120,6 +126,24 @@ impl Default for SavedState {
     }
 }
 
+/// BL10066: one visit of the Back / Forward history: where the visitor stood when it was recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visit {
+    /// The pane that was shown.
+    pub pane: usize,
+    /// The search query the field held (empty = no search), and the result row the keyboard had selected.
+    pub query: String,
+    pub sel: usize,
+    /// How far the pane was scrolled (logical px).
+    pub scroll: i32,
+    /// The index of the focused widget within the pane.
+    pub focus: usize,
+    /// BL289: the option the pane highlights (a search result's match), if any.
+    pub highlight: Option<&'static str>,
+    /// BL9899: the Keyboard pane's open sheet (0 = the page).
+    pub sheet: u8,
+}
+
 /// Top-level application state.
 pub struct SettingsState {
     active: usize,
@@ -174,9 +198,9 @@ pub struct SettingsState {
     search_sel: usize,
     /// SX search: the result row under the pointer.
     pub search_hover: Option<usize>,
-    /// BL9958 (owner/unified-titlebar-toolbar): the panes the visitor opened and the pane they were on before each, oldest
-    /// first, so Back / Forward step through the visits: the last entry is the current pane and its step is behind it.
-    pane_history: std::cell::RefCell<Vec<usize>>,
+    /// BL10066 (owner/unified-titlebar-toolbar): the visits the visitor made, oldest first, so Back / Forward step through
+    /// them and each entry restores the pane, the search query, the scroll position and the focused control it was made with.
+    pane_history: std::cell::RefCell<Vec<Visit>>,
     /// BL3293: whether the search field currently has focus (recent searches list shown when focused and empty).
     pub search_focused: bool,
     /// BL3293: the index of the hovered recent-search row (None = none hovered).
@@ -485,6 +509,9 @@ impl SettingsState {
         if !self.search_query.is_empty() {
             crate::recent_searches::record(&self.search_query);
         }
+        // BL10066: opening the result is a visit: where the visitor stood (the search's query and results) is kept in the
+        // history as the entry Back goes back to.
+        self.record_visit(r.panel_index);
         self.search_clear();
         self.active = r.panel_index;
         self.highlight_option = r.option_match;
@@ -574,6 +601,8 @@ impl SettingsState {
             if matches!(PANELS[self.active], Panel::Keyboard) && self.keyboard_sheet.get() == 3 && crate::panels::keyboard::repl_typing(ch) { continue; }
             // BL4954: the Notifications history view's search takes typing while it is open
             if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() { crate::panels::notif_history_type(ch); continue; }
+            // BL10074: an open Transfer or Reset sheet takes typing into its field before the global search
+            if matches!(PANELS[self.active], Panel::TransferReset) && crate::transfer_reset::typing(ch) { continue; }
             if crate::panels::hostname_editing() { crate::panels::hostname_type(ch); }
             else if ch.is_ascii_graphic() || ch == ' ' { self.search_append_char(ch); }
         }
@@ -582,6 +611,8 @@ impl SettingsState {
     /// While the device name is being edited the keys edit it: Backspace deletes, Return saves, Esc cancels. True when used.
     pub fn edit_key(&mut self, keycode: u32) -> bool {
         if matches!(PANELS[self.active], Panel::Network | Panel::Wifi) && (crate::network::join::key(keycode) || crate::network::wired::key(keycode)) { return true; }
+        // BL10074: the Transfer or Reset sheet's keys (Backspace, Return, Escape)
+        if matches!(PANELS[self.active], Panel::TransferReset) && crate::transfer_reset::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Startup) && crate::panels::startup::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime_mac::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_key(keycode) { return true; }
@@ -718,6 +749,7 @@ impl SettingsState {
             return;
         }
         self.keyboard_sheet.set(sheet);
+        self.sync_head_sheet();
         // The thread's sheet is what the shipped pane draw reads; it follows the state's.
         crate::panels::keyboard::set_sheet(sheet);
     }
@@ -736,9 +768,12 @@ impl SettingsState {
                 crate::panels::hits::cancel_recording();
                 crate::panels::keyboard_motion::leave();
             }
-            // BL9958: a pane opened from the sidebar or a search result is a visit (Back / Forward step through them)
+            // BL9958/BL10066: a pane opened from the sidebar or a search result is a visit, and the query, scroll, focus and
+            // highlight it replaces are kept with it (Back restores them)
             self.record_visit(index);
             self.active = index;
+            // BL10066: a pane opened never shows the sheet another pane's entry left open.
+            self.keyboard_sheet.set(0);
             self.highlight_option = None;
             *self.pending_section.borrow_mut() = None;
             *self.pending_focus.borrow_mut() = None;
@@ -868,7 +903,10 @@ impl SettingsState {
 
     /// Sidebar labels for all panels.
     pub fn panel_labels(&self) -> Vec<&'static str> {
-        PANELS.iter().map(|p| p.label()).collect()
+        // BL5302 (defect/26-settings-power, loop #131): the sidebar row follows the hardware —
+        // a machine with no battery lists the pane as "Power" (drawn_label), while panel_from_env,
+        // the a11y tree and the search summaries keep keying on the stable label().
+        PANELS.iter().map(|p| p.drawn_label()).collect()
     }
 
     /// Index of the currently active panel.
@@ -879,13 +917,56 @@ impl SettingsState {
     /// BL9958: the panes the window has been through, oldest first (for its tests).
     #[cfg(test)]
     pub(crate) fn history_for_test(&self) -> Vec<usize> {
-        self.pane_history.borrow().clone()
+        self.pane_history.borrow().iter().map(|v| v.pane).collect()
     }
 
     /// BL9958: the history, for a test that starts from a known one.
     #[cfg(test)]
-    pub(crate) fn history_for_test_mut(&mut self) -> std::cell::RefMut<'_, Vec<usize>> {
+    pub(crate) fn history_for_test_mut(&mut self) -> std::cell::RefMut<'_, Vec<Visit>> {
         self.pane_history.borrow_mut()
+    }
+
+    /// BL10066: record a visit to `pane` made from where the visitor stands (a search result being opened): the entry is
+    /// the same as `record_visit`, for callers that set the pane themselves.
+    pub fn record_search_visit(&mut self, pane: usize) {
+        self.record_visit(pane);
+    }
+
+    /// BL10066: the entry Back / Forward would restore for the current pane (the head of the history), if it is one.
+    pub fn current_visit(&self) -> Option<Visit> {
+        self.pane_history.borrow().last().cloned()
+    }
+
+    /// BL10066: the entries behind the current one, nearest first (what Back can step to, in order).
+    pub fn visits_behind(&self) -> Vec<Visit> {
+        let h = self.pane_history.borrow();
+        match h.split_last() {
+            Some((_, rest)) => rest.iter().rev().cloned().collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// BL10066: the Keyboard pane's sheet this state holds (0 = the page).
+    pub fn keyboard_sheet(&self) -> u8 {
+        self.keyboard_sheet.get()
+    }
+
+    /// BL10066: everything the current pane's visit has to put back when the visitor steps to it: the pane, the search
+    /// query (and its results, the keyboard's row among them), the scroll position, the focused control, the highlighted
+    /// option and the Keyboard pane's sheet.
+    fn restore(&mut self, v: &Visit) {
+        self.active = v.pane.min(PANELS.len() - 1);
+        self.search_query = v.query.clone();
+        self.search_results = if v.query.is_empty() { Vec::new() } else { Self::search_panels(&v.query) };
+        self.search_sel = v.sel.min(self.search_results.len().saturating_sub(1));
+        self.search_hover = None;
+        self.search_focused = false;
+        self.highlight_option = v.highlight;
+        self.focus_index = v.focus;
+        self.set_keyboard_sheet(v.sheet);
+        // The scroll: the offset is the pane's own; clamped to what the pane reached, which the next draw refines.
+        self.scroll_pane.set(self.active);
+        self.scroll_y.set(v.scroll.max(0));
     }
 
     /// BL9958: the panes Back may go to (the history before the current one), and Forward may come back to: a pane the
@@ -905,49 +986,104 @@ impl SettingsState {
             Some(pair) => pair,
             None => return None,
         };
-        if *last != self.active {
+        if last.pane != self.active {
             return None;
         }
-        rest.iter().rev().skip(1).find(|&&p| p != self.active).copied()
+        rest.iter().rev().skip(1).find(|v| v.pane != self.active).map(|v| v.pane)
     }
 
     /// BL9958: the index Forward goes to (the pane the visitor went forward from, once a Back has been taken), or None.
     pub fn forward_target(&self) -> Option<usize> {
         let h = self.pane_history.borrow();
         match h.split_last() {
-            Some((last, rest)) if *last == self.active => rest.iter().rev().find(|&&p| p != self.active).copied(),
+            Some((last, rest)) if last.pane == self.active => rest.iter().rev().find(|v| v.pane != self.active).map(|v| v.pane),
             _ => None,
         }
     }
 
     /// BL9958: step Back / Forward through the panes; false when there is nowhere to go.
     pub fn go_back(&mut self) -> bool {
-        self.step(self.back_target())
+        self.step_nearest(true)
     }
 
     pub fn go_forward(&mut self) -> bool {
-        self.step(self.forward_target())
+        self.step_nearest(false)
     }
 
-    /// BL9958: go to `index` if there is one: the visit is recorded as a step (a plain visit, so a later Back does not
-    /// step over it), so a later Forward can come back.
-    fn step(&mut self, index: Option<usize>) -> bool {
-        match index {
-            Some(i) => { self.set_active_panel(i); self.record_visit(i); true }
+    /// BL10066: the first entry behind (Back) / ahead of (Forward) the current one that leads to the same pane, so a
+    /// result the search opened inside the pane the visitor is in is still one Back takes them back to.
+    fn step_nearest(&mut self, back: bool) -> bool {
+        let pane = self.active_panel_index();
+        let behind = self.visits_behind();
+        let target = if back { behind.into_iter().find(|v| v.pane == pane) } else { behind.into_iter().rev().find(|v| v.pane == pane) };
+        match target {
+            Some(v) => {
+                self.record_leave();
+                self.restore(&v);
+                self.sync_head_sheet();
+                true
+            }
             None => false,
         }
     }
 
-    /// BL9958: record that `pane` was opened from where the visitor stood: the history's head stays the current pane and
-    /// its step (the pane before `pane`) goes behind it, so Back takes the visitor back and Forward brings them on.
-    fn record_visit(&self, pane: usize) {
+    /// BL10066: record where the visitor stood before a step: the current visit goes behind the new head.
+    fn record_leave(&self) {
+        let Some(head) = self.current_visit() else {
+            self.pane_history.borrow_mut().push(self.visit_now(self.active));
+            return;
+        };
         let mut h = self.pane_history.borrow_mut();
-        if let Some(head) = h.last().copied() {
-            if head != pane {
-                h.push(head);
-            }
+        if h.last().map(|v| v.pane) == Some(head.pane) {
+            *h.last_mut().unwrap() = head;
         } else {
-            h.push(pane);
+            h.push(head);
+        }
+        while h.len() > HISTORY_MAX {
+            h.remove(0);
+        }
+    }
+
+    /// BL10066: an entry as the visitor left it: the pane, the query the field held, the pane's scroll and focus.
+    fn visit_now(&self, pane: usize) -> Visit {
+        Visit {
+            pane,
+            query: self.search_query.clone(),
+            sel: self.search_sel,
+            scroll: if self.scroll_pane.get() == pane { self.scroll_y.get() } else { 0 },
+            focus: self.focus_index,
+            highlight: self.highlight_option,
+            sheet: if matches!(PANELS.get(pane), Some(Panel::Keyboard)) { self.keyboard_sheet.get() } else { 0 },
+        }
+    }
+
+    /// BL10066: keep the head's sheet (and the sheet's pane) in step with the state's: the draw reads `keyboard_sheet`, so
+    /// the entry has to follow it rather than a copy taken when the visit was recorded.
+    fn sync_head_sheet(&mut self) {
+        let sheet = if matches!(PANELS.get(self.active), Some(Panel::Keyboard)) { self.keyboard_sheet.get() } else { 0 };
+        let mut h = self.pane_history.borrow_mut();
+        if let Some(head) = h.last_mut() {
+            head.sheet = if head.pane == self.active { sheet } else { 0 };
+        }
+    }
+
+    /// BL9958: record that `pane` was opened from where the visitor stood: the history's head stays the current visit and
+    /// the visit behind it goes behind that, so Back takes the visitor back and Forward brings them on.
+    fn record_visit(&mut self, pane: usize) {
+        // A visit to the pane the window is already on is not a step: the head stays as it is.
+        if pane == self.active {
+            return;
+        }
+        let Some(head) = self.current_visit() else {
+            self.pane_history.borrow_mut().push(self.visit_now(pane));
+            return;
+        };
+        let mut h = self.pane_history.borrow_mut();
+        if head.pane != pane {
+            h.push(head);
+        } else {
+            // The same pane again (a sidebar row, a result inside it): the head is refreshed to where the visitor stood.
+            *h.last_mut().unwrap() = self.visit_now(pane);
         }
         while h.len() > HISTORY_MAX {
             h.remove(0);
@@ -965,6 +1101,8 @@ impl SettingsState {
             // BL9958: a pane the visitor opened is recorded as a visit (Back / Forward step through them)
             self.record_visit(index);
             self.active = index;
+            // BL10066: a pane the visitor opens never shows the sheet another pane's entry left open.
+            self.keyboard_sheet.set(0);
             // BL3470: a visit is remembered for the search's recency boost
             crate::search_rank::note_visit(index);
             self.begin_pane_load(index);
@@ -1423,7 +1561,7 @@ impl SettingsState {
                     }
                     crate::host::failure::Body::Failed(f) => {
                         crate::panels::hits::clear();
-                        crate::host::failure::draw_failure(buf, theme, font, x, y, f);
+                        crate::host::failure::draw_failure(buf, theme, font, x, y, &f);
                         return;
                     }
                     crate::host::failure::Body::Ready(()) => {}

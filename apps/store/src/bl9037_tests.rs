@@ -7,7 +7,10 @@ use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
 #[test]
-fn bl9037_the_header_is_glass_not_a_dark_strip() {
+fn bl9037_the_header_is_a_solid_band_not_a_glass_hole() {
+    // BL9037 loop 66 made the header transparent over the glass window; BL5293 (review loop #90 and #117 top-10 #1,
+    // owner's solid rule) retires that: the presented frame carries no alpha hole, and a bare row of the title row
+    // is the solid row fill.
     for (w, h) in [(1920u32, 1080u32), (1280, 800)] {
         for theme in [Theme::dark(), Theme::light()] {
             let mut s = StoreState::new_for_test();
@@ -16,29 +19,24 @@ fn bl9037_the_header_is_glass_not_a_dark_strip() {
             let mut font = FontCache::new(13.0);
             let title_h = crate::ui_titlebar::TITLE_H as u32;
             let mut renderer = Renderer::new(w, h - title_h);
-            let (mut full, mut white) = (Renderer::new(w, h), Renderer::new(1, 1));
-            let argb = sankasi_toolkit::vibrancy::glass_argb(&mut full, &mut white, &theme, |b, t| {
-                crate::draw_frame(&mut renderer, t, &mut font, &s);
-                crate::compose(b, &renderer, t, &mut font, &s, sankasi_toolkit::titlebar::Buttons::default());
-            });
-            let alpha = |x: u32, y: u32| argb[(y * w + x) as usize] >> 24;
-            // bare header pixels over the content columns, in the title row and in the band under it
-            let bare_row = (240..w - 400).step_by(8).filter(|&x| alpha(x, 3) == 0).count();
-            let bare_band = (240..w - 20).step_by(8).filter(|&x| alpha(x, title_h + 3) < 24).count();
-            let total_row = ((w - 400 - 240) / 8) as usize;
-            assert!(bare_row * 10 > total_row * 8, "{w}x{h} dark={}: the title row is transparent over the content ({bare_row}/{total_row})", theme.dark);
-            assert!(bare_band * 10 > ((w - 260) / 8) as usize * 8, "{w}x{h} dark={}: the band under it is (almost) transparent, bar the hero\'s soft shadow ({bare_band})", theme.dark);
-            // the header's text is drawn opaque: some pixel of the row, right of the sidebar, has alpha 255
-            let opaque = (crate::browse_model::content_x() as u32..w).filter(|&x| (6..22).any(|y| alpha(x, y) == 255)).count();
-            assert!(opaque > 40, "{w}x{h} dark={}: the header text and pills are drawn ({opaque} columns)", theme.dark);
+            let mut full = Renderer::new(w, h);
+            crate::draw_frame(&mut renderer, &theme, &mut font, &s);
+            crate::compose(&mut full, &renderer, &theme, &mut font, &s, sankasi_toolkit::titlebar::Buttons::default());
+            // The presented buffer is XRGB (opaque by protocol); "not a glass hole" means the row is painted with
+            // its solid fill — a glass frame keying it to the desktop would paint the key colour and fail the check.
+            let px = full.pixels();
+            let row = theme.token("panel").unwrap_or(theme.panel);
+            let at = |x: u32, y: u32| -> [u8; 3] {
+                let p = px[(y * w + x) as usize];
+                [((p >> 16) & 0xff) as u8, ((p >> 8) & 0xff) as u8, (p & 0xff) as u8]
+            };
+            let bare = (240..w - 400).step_by(8).filter(|&x| at(x, 1) == row).count();
+            let total = ((w - 400 - 240) / 8) as usize;
+            assert!(bare * 10 >= total * 8, "{w}x{h} dark={}: the title row is {bare}/{total} px of its solid fill", theme.dark);
         }
     }
 }
 
-/// BL9416 (astra52/store-shelf-arrow): the shelf's next control uses a 20 px text_primary
-/// chevron on a status_popover glass disc with 1 px white rim at 0.45/0.50 alpha. The test
-/// verifies that tune_contrast lifts/darkens text_primary to ≥4.5:1 over the rendered glass
-/// surface for both dark and light themes, and checks the chevron rect geometry and rim alpha.
 #[test]
 fn bl9416_shelf_chevron_contrast_and_rim_alpha() {
     use sankasi_ui::theme::Theme;

@@ -16,6 +16,19 @@ import sys
 import time
 
 UNIT = "sankasi-guest-identity.service"
+# BL10095 (design review 18 Dec, about the public server PC6: "it is public so it should not login by itself"): a machine
+# that has not been told to allow guest login never allows it. The PAM worker is the one path every guest login
+# takes (greetd's sankasi-login stack, account, session), so the switch is read here, at that gate: no file means
+# off. The file is root-owned and is what Settings > Users > Guest User writes (admin password required, the row's
+# second half); until then an administrator turns guest on with
+#   install -o root -g root -m 0644 /dev/null /etc/sankasi/guest-login   (then: echo yes > ...)
+# A machine with no local display is a server or a host: guest login is refused there whatever the file says,
+# because a passwordless session on a machine nobody sits at is the thing the maintainers asked to stop.
+ENABLED = Path("/etc/sankasi/guest-login")
+# the file's owner is root on a real install; SANKASI_GUEST_LOGIN_OWNER_UID lets a suite run as itself count
+GUEST_LOGIN_OWNER_UID = 0   # the worker runs seteuid root under PAM
+OWNER_UID_ENV = "SANKASI_GUEST_LOGIN_OWNER_UID"
+YES = ("1", "yes", "true", "on", "enabled")
 CONTROL = Path("/run/sankasi-guest-control")
 STATE = CONTROL / "state.json"
 HOME = Path("/run/sankasi-guest/home")
@@ -126,7 +139,58 @@ def manager_account():
         validate(data, owner=False)
 
 
+def expected_owner():
+    # The shipped worker runs seteuid root, so the file must be root's; the override lets an unprivileged suite run
+    # the same code as itself. It changes only who counts as "the owner", never the yes-check.
+    override = os.environ.get(OWNER_UID_ENV)
+    try:
+        return GUEST_LOGIN_OWNER_UID if override is None else int(override)
+    except ValueError:
+        return GUEST_LOGIN_OWNER_UID
+
+
+def guest_login_enabled():
+    """True only when /etc/sankasi/guest-login exists and says yes: a missing or unreadable file is off."""
+    try:
+        info = ENABLED.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != expected_owner():
+        return False
+    try:
+        return ENABLED.read_text(errors="replace").strip().lower() in YES
+    except OSError:
+        return False
+
+
+DISPLAY_PATHS = (Path("/etc/sankasi/guest-display"), Path("/etc/sankasi/test-vm"), Path("/run/sankasi-test-vm"))
+DRM_PATH = Path("/sys/class/drm")
+
+
+def local_display():
+    """True when this machine has a local display: a logind seat, or a DRM connector that is connected. A machine
+    with neither is a server or a host, and a passwordless session there is what the owner asked to stop. A file at
+    any of DISPLAY_PATHS stands in for a display on a test machine (the BL542 lifecycle VM is headless QEMU)."""
+    for path in DISPLAY_PATHS:
+        if path.exists():
+            return True
+    out = run("/usr/bin/loginctl", "list-seats", "--no-legend", check=False)
+    if out.strip():
+        return True
+    for status in sorted(DRM_PATH.glob("card*-*/status")):
+        try:
+            if status.read_text(errors="replace").strip() == "connected":
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def authenticate():
+    if not guest_login_enabled():
+        raise RuntimeError("guest login is off on this machine: /etc/sankasi/guest-login does not say it is on")
+    if not local_display():
+        raise RuntimeError("guest login is off on this machine: it has no local display, so a passwordless session is refused")
     with locked():
         if properties().get("ActiveState") not in ("inactive", "failed"):
             raise RuntimeError("a guest session is already in use")

@@ -3486,6 +3486,9 @@ pub struct CompositorState {
     pub client_fullscreen: std::collections::HashSet<WindowId>,
     /// BL9700: the window currently in its own macOS-style fullscreen Space (bar hidden, reveals at top edge).
     pub fullscreen_space_window: Option<WindowId>,
+    /// BL9700: the desktop the full screen Space's window came from (the pane's own focus space records it too; the renderer and the
+    /// swipe read it here), so the swipe and the keyboard switch walk to the Space and back onto the desktop.
+    pub fullscreen_space_home: Option<usize>,
     /// BL9700: true when a window is in fullscreen-in-Space mode and the bar should auto-hide.
     pub bar_auto_hide: bool,
     /// BL9700: true when the bar is revealed (pointer at top edge) during fullscreen-in-Space.
@@ -4499,6 +4502,7 @@ window_menu: None,
             fullscreen_bar: Default::default(),
             client_fullscreen: Default::default(),
             fullscreen_space_window: None,
+            fullscreen_space_home: None,
             bar_auto_hide: false,
             bar_reveal: false,
             bar_reveal_at: None,

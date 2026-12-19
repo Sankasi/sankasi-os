@@ -1718,6 +1718,32 @@ pub fn remove_fake_charge_threshold_support() {
 // BL3715: Battery charge threshold support detection and application
 // ---------------------------------------------------------------------------
 
+/// BL10042: whether any Mains or USB (USB-PD) source reports online=1 — on the adapter. The Battery page's glyph
+/// shows the plug on the adapter and not charging, and "Only on Battery" Low Power Mode applies off the adapter; the
+/// base path is a parameter so a test can point it at a fake sysfs.
+pub fn ac_online_under(base: &str) -> bool {
+    let entries = match fs::read_dir(base) {
+        Ok(e) => e,
+        Err(_) => return false,
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let ty = fs::read_to_string(dir.join("type")).unwrap_or_default();
+        let ty = ty.trim();
+        if ty != "Mains" && ty != "USB" {
+            continue;
+        }
+        if fs::read_to_string(dir.join("online")).map(|v| v.trim() == "1").unwrap_or(false) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn ac_online() -> bool {
+    ac_online_under("/sys/class/power_supply")
+}
+
 /// Whether the kernel exposes charge_control_{start,end}_threshold for any BAT*.
 pub fn has_charge_threshold_support() -> bool {
     // BL3715: check test override first.

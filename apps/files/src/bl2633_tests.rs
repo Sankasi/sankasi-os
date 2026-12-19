@@ -105,20 +105,23 @@ fn bl2633_the_location_is_cut_at_its_start_and_a_symlink_shows_a_clickable_targe
     w.draw();
     let r = rows(props(&w));
     assert_eq!(r[1].value, "Symbolic Link");
-    let t = r.iter().find(|x| x.label == "Symlink target").expect("a symlink shows its target");
-    assert!(t.kind == RowKind::Link && t.value.ends_with("target.txt"));
+    // BL10064: the row is labelled "Link target"
+    let t = r.iter().find(|x| x.label == "Link target").expect("a symlink shows its target");
+    // BL10064: the row is the selectable Target kind (13 pt text, Open Original action)
+    assert!(t.kind == RowKind::Target && t.value.ends_with("target.txt"));
     let mono = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Mono);
     let loc = r.iter().find(|x| x.label == "Location").unwrap();
     let shown = crate::trash_view::start_ellipsis(&loc.value, 248, &|s| mono.measure(s).ceil() as i32);
     assert!(shown.starts_with("/\u{2026}/") && shown.ends_with("and-one-more-deep-folder"), "leading ellipsis: {shown}");
-    // the target is a control; a click goes there with the file selected
-    assert!(w.click(&Act::PropGoToLink));
+    // BL10064: Open Original is the target's action; a click goes there with the file selected
+    let open_hit = controls::all().into_iter().find(|h| matches!(h.act, Act::PropOpenOriginal(_))).expect("Open Original is offered");
+    assert!(w.click(&open_hit.act));
     assert!(w.model.active_dialog.is_none(), "the dialog closes");
     assert_eq!(w.model.current_path_str(), deep.to_str().unwrap());
     assert_eq!(w.model.selected_name().as_deref(), Some("target.txt"));
     // a plain file has no such row
     let (_d2, w2) = open("plain.txt", b"x");
-    assert!(rows(props(&w2)).iter().all(|x| x.label != "Symlink target"));
+    assert!(rows(props(&w2)).iter().all(|x| x.label != "Link target"));
 }
 
 #[test]

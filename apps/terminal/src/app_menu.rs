@@ -19,7 +19,14 @@ pub fn model(keymap: &Keymap) -> Model {
     let item = |label: &str, command: &str| Item { label: label.into(), command: command.into(), shortcut: keymap.combo_for(command).map(|c| c.to_text()), separator: false, enabled: true };
     Model {
         groups: vec![
-            Group { title: "File".into(), items: vec![item("New Window", NEW_WINDOW), item("New Tab", "new_tab"), item("Close Tab", "close_tab")] },
+            // BL10068: the text export workflow in File (Export Text… / Export Selected Text…).
+            Group { title: "File".into(), items: vec![
+                item("New Window", NEW_WINDOW),
+                item("New Tab", "new_tab"),
+                item("Close Tab", "close_tab"),
+                item("Export Text\u{2026}", crate::text_export::EXPORT_TEXT),
+                item("Export Selected Text\u{2026}", crate::text_export::EXPORT_SELECTED_TEXT),
+            ] },
             // BL10040: Secure Keyboard Entry, checked while on (macOS Terminal has it in its own menu)
             Group { title: "Edit".into(), items: vec![item("Copy", "copy"), item("Paste", "paste"), item("Select All", "select_all"), item(&crate::secure_entry::menu_label(), crate::secure_entry::ACTION)] },
             Group { title: "View".into(), items: vec![item("Zoom In", "zoom_in"), item("Zoom Out", "zoom_out"), item("Reset Zoom", "zoom_reset")] },
@@ -110,7 +117,7 @@ mod tests {
         // BL3202: Help menu added as rightmost group.
         assert_eq!(titles, ["File", "Edit", "View", "Help"]);
         let labels = |g: usize| m.groups[g].items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>();
-        assert_eq!(labels(0), ["New Window", "New Tab", "Close Tab"]);
+        assert_eq!(labels(0), ["New Window", "New Tab", "Close Tab", "Export Text\u{2026}", "Export Selected Text\u{2026}"]);
         assert_eq!(labels(1), ["Copy", "Paste", "Select All", "Secure Keyboard Entry"]);
         assert_eq!(labels(2), ["Zoom In", "Zoom Out", "Reset Zoom"]);
         assert_eq!(labels(3), ["Keyboard Shortcuts", "User Guide", "About"]);
@@ -143,14 +150,14 @@ mod tests {
         let m = sankasi_appmenu::load(d.path(), "sankasi-terminal.desktop").unwrap();
         let command = |l: &str| m.groups.iter().flat_map(|g| &g.items).find(|i| i.label == l).unwrap().command.clone();
         assert!(sankasi_appmenu::send(d.path(), "sankasi-terminal.desktop", &command("New Tab")));
-        let ran = crate::run_menu_commands(&mut inbox, &mut config, &mut font, &mut tabs, &mut NoClip, (800, 600), &mut prefs);
+        let ran = crate::run_menu_commands(&mut inbox, &mut config, &mut font, &mut tabs, &mut NoClip, (800, 600), &mut prefs, &mut Default::default());
         assert_eq!((ran, tabs.len()), (1, 2), "New Tab made a tab");
         sankasi_appmenu::send(d.path(), "sankasi-terminal", &command("Close Tab"));
         sankasi_appmenu::send(d.path(), "sankasi-terminal", &command("Select All"));
         sankasi_appmenu::send(d.path(), "sankasi-terminal", &command("Zoom In"));
         sankasi_appmenu::send(d.path(), "sankasi-terminal", "no_such_command");
         let before = config.font_size;
-        let ran = crate::run_menu_commands(&mut inbox, &mut config, &mut font, &mut tabs, &mut NoClip, (800, 600), &mut prefs);
+        let ran = crate::run_menu_commands(&mut inbox, &mut config, &mut font, &mut tabs, &mut NoClip, (800, 600), &mut prefs, &mut Default::default());
         assert_eq!(ran, 3, "three known commands ran, the unknown one was dropped");
         assert_eq!(tabs.len(), 1, "Close Tab closed one");
         assert!(config.font_size >= before, "Zoom In did not shrink the text");

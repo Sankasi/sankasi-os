@@ -118,7 +118,7 @@ fn the_strip_buttons_are_keyboard_reachable_and_activate_the_terminals_own_actio
     let mut focus = TerminalFocus::default();
     focus.sync(&tm, &rail, &config, (W, 300));
     let m = Modifiers::default();
-    focus.key(64, &m); // F6 into the controls: tab-0
+    focus.key(64, &Modifiers { ctrl: true, ..m }); // BL10039: Ctrl+F6 into the controls: tab-0
     let mut seen = vec![];
     for _ in 0..8 {
         if let Some(k) = focus.fm.focused_key() {

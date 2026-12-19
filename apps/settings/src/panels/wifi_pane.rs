@@ -370,11 +370,40 @@ fn network_card(buf: &mut Renderer, theme: &sankasi_ui::theme::Theme, font: &mut
 // The unavailable state.
 // ---------------------------------------------------------------------------
 
+/// BL5296 (review 2026-12-18-0434, defect/20-settings-focus-ring: "The empty-state card's border is stronger than
+/// needed"): the no-adapter card wears the section card's fill at a quarter of its rim strength — the explanation is
+/// the content, the card's edge is only a hint.
+fn card_quiet(buf: &mut Renderer, theme: &sankasi_ui::theme::Theme, x: i32, y: i32, w: u32, h: u32) {
+    super::note_bottom(y + h as i32);
+    super::note_content_in_fade(y, y + h as i32);
+    let tint = if theme.dark { [40, 42, 52] } else { [220, 222, 228] };
+    let alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+    sankasi_toolkit::glass::blend_rounded(buf, x, y, w, h, 12, tint, alpha);
+    // BL5296: the quiet edge — dark: a faint white lift; light: the card fill is already near the
+    // page background, so a white rim would vanish; a faint dark tint is the same quiet lift there.
+    let (rim_rgb, rim_alpha): ([u8; 3], f32) = if theme.dark { ([255, 255, 255], 0.11) } else { ([24, 26, 32], 0.10) };
+    sankasi_toolkit::glass::uniform_rim(buf, x, y, w, h, 12, rim_rgb, rim_alpha);
+}
+
+/// The no-adapter Wi-Fi state: the explanation, and — per the 2026-12-18 review's "make the empty state actionable
+/// with adapter detection refresh and a direct route to the working Ethernet connection" — the two actions that turn
+/// it into a next step. The single card is centred in the drawable band so a no-adapter pane does not leave the rest
+/// of the window empty ("Extensive empty space makes the window feel oversized").
 fn unavailable(buf: &mut Renderer, theme: &sankasi_ui::theme::Theme, font: &mut FontCache, x: i32, y: i32, w: u32, wired: bool) -> i32 {
     let (title, body) = wd::unavailable(wired);
     let lines = wrap_lines(font, body, (w as i32 - 140).max(60) as u32);
-    let h = ((40 + lines.len() as u32 * 18).max(96)) as u32;
-    section_card(buf, theme, x, y, w, h);
+    const ACTION_H: i32 = 28;
+    const ACTION_GAP: i32 = 12;
+    let h = ((40 + lines.len() as u32 * 18 + ACTION_GAP as u32 + ACTION_H as u32).max(96)) as u32;
+    // BL5296: centre the one card between the content top and the drawable bottom (the footer band's top minus its
+    // 16 px inset); with no footer band (`i32::MAX`) the card stays at the content top as before.
+    let bottom = super::drawable_bottom();
+    let y = if bottom != i32::MAX && bottom > y + h as i32 {
+        y + ((bottom - y) as u32 - h) as i32 / 2
+    } else {
+        y
+    };
+    card_quiet(buf, theme, x, y, w, h);
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let (cx, cy) = (x + 48, y + h as i32 / 2);
     buf.fill_circle(cx, cy, 24, sankasi_toolkit::anim::mix(sankasi_toolkit::controls::raised(theme), muted, 0.18));
@@ -384,6 +413,18 @@ fn unavailable(buf: &mut Renderer, theme: &sankasi_ui::theme::Theme, font: &mut 
     for (i, line) in lines.iter().enumerate() {
         draw_text(buf, font, tx, y + 44 + i as i32 * 18, line, muted);
     }
+    // BL5296: the two actions, right-aligned in the card's own bottom row.
+    let wired_label = "Use wired connection";
+    let re_label = "Re-detect adapters";
+    let bw2 = font.measure(re_label).ceil() as i32 + 24;
+    let bw1 = font.measure(wired_label).ceil() as i32 + 24;
+    let by = y + h as i32 - 12 - ACTION_H;
+    let x2 = x + w as i32 - 16 - bw2;
+    let x1 = (x2 - 8 - bw1).max(x + 16);
+    draw_button(buf, font, x1, by, bw1 as u32, wired_label, theme);
+    hits::add_keyed(x1, by, bw1 as u32, ACTION_H as u32, Act::OpenNetworkPane, "WifiUseWired".into());
+    draw_button(buf, font, x2, by, bw2 as u32, re_label, theme);
+    hits::add_keyed(x2, by, bw2 as u32, ACTION_H as u32, Act::WifiRedetect, "WifiRedetect".into());
     y + h as i32
 }
 

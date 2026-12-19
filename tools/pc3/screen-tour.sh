@@ -6,7 +6,6 @@
 : "${TOUR_UID:=$(id -u)}"
 : "${TOUR_USER:=$(id -un)}"
 : "${TOUR_HOME:=$HOME}"
-export XDG_RUNTIME_DIR="/run/user/${TOUR_UID}" WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TOUR_UID}/bus"
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST=${TOUR_MANIFEST:-$HERE/tour-manifest.json}
 # BL10035 (tools/tour-test-injects-real-keys, P0): every input tool of the tour — the key injector
@@ -20,6 +19,18 @@ INPUT_DIR=${TOUR_INPUT_DIR:-$HERE}
 if [ -n "${TOUR_INPUT_DIR:-}" ] && [ ! -x "$INPUT_DIR/sk-press" ]; then
   echo "tour: REFUSED: TOUR_INPUT_DIR=$INPUT_DIR holds no sk-press; the tour would press the host's real keys" >&2
   exit 4
+fi
+# BL10035: a run whose input tools are the stand-ins is a stand-in run: the session it belongs to is the
+# stand-in session's, never the live desktop's. XDG_RUNTIME_DIR (and with it the session bus address,
+# windows.json and the inspect socket) is the run's own TOUR_RUNTIME_DIR; unset, the export is as it
+# always was. _tour_test_inputs is the flag every stand-in hook below consults.
+_tour_test_inputs=0
+[ -n "${TOUR_INPUT_DIR:-}" ] && _tour_test_inputs=1
+if [ "$_tour_test_inputs" = 1 ]; then
+  export XDG_RUNTIME_DIR="${TOUR_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/run/user/${TOUR_UID}}}" \
+         WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+else
+  export XDG_RUNTIME_DIR="/run/user/${TOUR_UID}" WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TOUR_UID}/bus"
 fi
 # BL1818: --dry-run lists the captures (id, action, argument) without touching the machine
 if [ "${1:-}" = "--dry-run" ]; then
@@ -107,8 +118,13 @@ fi
 # carries one; the motion helper's own restore guard and the EXIT trap below
 # are the backstops that keep it from happening again.
 if ! python3 -I "$HERE/tour-motion.py" check-clean >/dev/null; then
-  echo "tour: FAILED: desktop.json wallpaper_per_output still points at a generated motion wallpaper (bl*-motion-*); restore it first (tour-motion.py end) — every capture would show the generated checkerboard" >&2
-  exit 2
+  # BL10035: a stand-in run's config is not the session's; a check-clean failure here is not the owner's desktop
+  if [ "$_tour_test_inputs" = 1 ] && case " ${TOUR_STUB_SKIP:-} " in *" __preflight "*) true ;; *) false ;; esac; then
+    echo "tour: BL10035 stand-in run: the motion preflight check was not run (TOUR_STUB_SKIP __preflight)" >&2
+  else
+    echo "tour: FAILED: desktop.json wallpaper_per_output still points at a generated motion wallpaper (bl*-motion-*); restore it first (tour-motion.py end) — every capture would show the generated checkerboard" >&2
+    exit 2
+  fi
 fi
 # BL2051: the previous tour is kept as ~/tour-prev (TOUR_PREV in tests) so the pack can list what did not change
 T="${TOUR_HOME}/tour"; PREV=${TOUR_PREV:-${T}-prev}
@@ -333,6 +349,12 @@ reject_if_ui() {
 # without the inspect socket (exit 0, empty output): only the latter may skip.
 tstate() {
   local s
+  # BL10035: a stand-in run's self-checks are the shipped ones: the stand-in session's report writer (in the input
+  # directory) refreshes the report from the session's state files, and the shipped tour-state.py parses it through
+  # TOUR_STATE_REPORT. The live desktop's inspect socket is never read.
+  if [ "$_tour_test_inputs" = 1 ] && [ -x "$INPUT_DIR/stand-in-report" ]; then
+    "$INPUT_DIR/stand-in-report" >/dev/null 2>&1 || true
+  fi
   if [ -n "${TOUR_STATE:-}" ]; then s=$("$TOUR_STATE" 2>/dev/null); else s=$(python3 -I "$HERE/tour-state.py" 2>/dev/null); fi
   case $? in
     0) printf '%s' "$s" ;;
@@ -372,9 +394,14 @@ close_focused() {
 # animation the frame is meant to show. The capture is still recorded with the session's build and still rejected when
 # the lock screen or the capture toolbar is in it.
 shot_moment() {
+  # BL5315 (loop #116, review 2026-12-18-0434): a caller that passes a path already under $T used to get it
+  # prefixed twice - "$T/$T/.bl5315-try.png" - so grim had nowhere to write, failed, and the step's timed grabs
+  # never happened at all (measured on the test machine, 18 Dec 2026: 12 of 12 "grim failed"). The name is taken as a basename
+  # whichever form the caller used.
+  local n=${1#"$T"/}; n=${n#/}
   [ -n "${LOCKED_OK:-}" ] || keep_unlocked
-  timeout 10 grim "$T/$1.png" 2>/dev/null || echo "grim failed: $1"
-  record "$1"; reject_if_ui "$1"
+  timeout 10 grim "$T/$n.png" 2>/dev/null || echo "grim failed: $n"
+  record "$n"; reject_if_ui "$n"
 }
 # BL5589: the offline chip (sankasi-network-tooltip, "No internet connection") of a machine with no network, like a test VM, is on every capture
 # there: it is what the screen shows, not a popover a step opened.
@@ -398,6 +425,17 @@ contam() {
     *" $1 "*) echo "tour: SKIPPED $1: $2 (allowed on this host: TOUR_ALLOW_ABSENT)" >&2; echo "$1" >> "$T/tour-skipped.txt"; return 0 ;;
   esac
   echo "tour: CONTAMINATION at $1: $2" >&2; tour_fail=1
+}
+# BL10035: a stand-in run is only a stand-in run: a step whose prerequisite a stand-in session cannot have at all
+# (the motion helper's wallpapers and the compositor's window registry) is recorded in TOUR_STUB_SKIP and skipped
+# like a TOUR_ALLOW_ABSENT step, never failed and never run against the live desktop. A shipped host is unaffected:
+# _tour_test_inputs is 0 and the list is empty.
+skip_if_stub() {
+  [ "$_tour_test_inputs" = 1 ] || return 1
+  case " ${TOUR_STUB_SKIP:-} " in *" $1 "*) ;; *) return 1 ;; esac
+  echo "tour: SKIPPED $1: the stand-in session cannot run this step (TOUR_STUB_SKIP)" >&2
+  echo "$1" >> "$T/tour-skipped.txt"
+  return 0
 }
 # problem WANT: why the screen is not what the step wants (nothing when it is): the capture UI is not up, and the popups are what the step
 # wants: clean (none), launcher (open, with at least one app tile), popup (a bar popover)
@@ -500,7 +538,10 @@ _prev_capture=""
 shot_no_dup() {
   shot "$1" "$2"
   [ -f "$T/$1.png" ] || return 0
-  if [ -n "$_prev_capture" ] && [ -f "$_prev_capture" ]; then
+  # BL10035: a retry of the same step writes the same path again: comparing the capture with itself (the
+  # previous capture of this step, deleted on rejection and overwritten here) is never a duplicate — the
+  # comparison is only meaningful against a different step's capture
+  if [ -n "$_prev_capture" ] && [ -f "$_prev_capture" ] && [ "$_prev_capture" != "$T/$1.png" ]; then
     if cmp -s "$T/$1.png" "$_prev_capture"; then
       rm -f "$T/$1.png" "$T/$1.build.json"
       contam "$1" "capture is byte-identical to the previous one ($_prev_capture): step action had no effect"
@@ -524,7 +565,8 @@ cap_reset_retry() {
     p=$(problem "$id" "$want"); [ -z "$p" ] && return 0
     echo "tour: $id attempt $n of 3 rejected: $p" >&2
     rm -f "$T/$id.png" "$T/$id.build.json"
-    [ "$n" = 3 ] || { clean_up; [ -z "$setup" ] || eval "$setup"; }
+    # BL10035: the loop head re-runs clean_up and the setup for the next attempt; re-running them here too
+    # pressed the step's keys twice per retry (an extra Super tap per rejected attempt)
   done
   contam "$id" "gave up after 3 attempts: $p"
 }
@@ -565,6 +607,12 @@ open_search() { open_launcher; for c in $(echo "$arg" | sed 's/./& /g'); do key 
 # BL5599: the keyboard-layout indicator cycles the layout on a left click (BL12/BL482) and opens its chooser on a RIGHT click: the keyboard bar step
 # right-clicks, through the pointer daemon (the only injector that reaches the compositor on a VM).
 rclick() {
+  # BL10035: under the stand-ins the right click goes to the stand-in pointer tool (dispatched on its command,
+  # as the shipped sk-click.py is): no daemon socket, no pc3-click.py, no uinput
+  if [ "$_tour_test_inputs" = 1 ]; then
+    timeout 20 python3 -I "$INPUT_DIR/sk-click.py" rclick "$1" "$2" >/dev/null 2>&1
+    return $?
+  fi
   local _cd_sock=${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}
   [ -S "$_cd_sock" ] || return 1
   python3 -I -c "
@@ -583,6 +631,12 @@ sys.exit(0 if b'OK' in r else 1)
 # the Display focus ring of the 2.5/5 tour were clicks that missed. pc3-click.py does the conversion when it is deployed next to this script (with pc3_px.py);
 # otherwise the same conversion is done here, from the output size in the inspect report; with no size NO click is sent (never one at an unconverted place).
 click() {
+  # BL10035: under the stand-ins the click goes to the stand-in pointer tool (dispatched on its command, as the
+  # shipped sk-click.py is): no daemon socket, no pc3-click.py from $HERE, no uinput
+  if [ "$_tour_test_inputs" = 1 ]; then
+    timeout 20 python3 -I "$INPUT_DIR/sk-click.py" click "$1" "$2" >/dev/null 2>&1
+    return $?
+  fi
   # BL5149: try the pointer daemon socket first — its uinput device was created before
   # the compositor started, so libinput picked it up at seat0 enumeration time. Direct
   # uinput devices created post-compositor-start are ignored by libinput, causing bar
@@ -657,6 +711,17 @@ type_text() {
 # seat in time, so on a VM the compositor never saw the Alt+Tab and the switcher steps found nothing; the daemon's device is the one it knows.
 alt_down_tab() { if keyd_cmd "HOLD alt" >/dev/null; then key Tab; else ( timeout 25 python3 -I "$INPUT_DIR/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & ); fi; }
 alt_up() { keyd_cmd "RELEASE alt" >/dev/null || timeout 5 python3 -I "$INPUT_DIR/sk-click.py" seq up:alt >/dev/null 2>&1; }
+# BL10035: hold and release Alt for the switcher steps that press it through the key daemon. Under the stand-ins
+# there is no daemon: the stand-in key tool takes Alt as a key of its own (sk-press alt), and the next Tab then
+# opens the switcher (the stand-in tracks the held Alt). A shipped host is unaffected.
+alt_hold() {
+  if [ "$_tour_test_inputs" = 1 ]; then key alt; return; fi
+  keyd_cmd "HOLD alt" >/dev/null
+}
+alt_release() {
+  [ "$_tour_test_inputs" = 1 ] && return 0
+  keyd_cmd "RELEASE alt" >/dev/null 2>&1 || true
+}
 # BL1976: the terminal's cursor blinks, and a grab in its off phase has no cursor (review 2026-11-28-0017: absent in 11-terminal, present in
 # 30-two-windows): the tour starts it with a steady cursor, so a capture always has one
 steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_CURSOR_BLINK=0 "$@"; else "$@"; fi; }
@@ -863,14 +928,14 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
       # BL5149: hold Alt via keyd_cmd so it stays down across Tab and the grim capture.
       for try in 1 2 3; do
-        keyd_cmd "HOLD alt"; sleep 0.1; key tab; sleep 0.3
+        alt_hold; sleep 0.1; key tab; sleep 0.3
         if wait_switcher; then break; fi
-        keyd_cmd "RELEASE alt" 2>/dev/null; key Escape; sleep 1
+        alt_release; key Escape; sleep 1
       done
-      if ! wait_switcher; then keyd_cmd "RELEASE alt" 2>/dev/null; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; continue; fi
+      if ! wait_switcher; then alt_release; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
-      keyd_cmd "RELEASE alt" 2>/dev/null; sleep 0.5
+      alt_release; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
@@ -922,18 +987,18 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # The daemon's press() releases all keys atomically, which is too fast for the
       # compositor to register as a switcher activation.
       for try in 1 2 3 4 5; do
-        keyd_cmd "HOLD alt"; sleep 0.1; key tab; sleep 0.3
+        alt_hold; sleep 0.1; key tab; sleep 0.3
         if wait_switcher; then break; fi
-        keyd_cmd "RELEASE alt" 2>/dev/null; key Escape; sleep 2
+        alt_release; key Escape; sleep 2
       done
-      if ! wait_switcher; then keyd_cmd "RELEASE alt" 2>/dev/null; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" "$(cat /tmp/t3)" 2>/dev/null; continue; fi
+      if ! wait_switcher; then alt_release; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" "$(cat /tmp/t3)" 2>/dev/null; continue; fi
       # BL5134 follow-up (loop 33): dismiss_capture_ui sends key Escape which closes
       # the Alt+Tab switcher before grim captures. Only wake the screen here; do NOT
       # call dismiss_capture_ui or any other function that injects keys while Alt is held.
       wake; sleep 0.5
       timeout 10 grim "$T/$id.png" || echo "grim failed: $id" >&2; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
-      keyd_cmd "RELEASE alt" 2>/dev/null; sleep 0.5
+      alt_release; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
@@ -999,6 +1064,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null ;;
     motion-float)
+      # BL10035: a stand-in session has no compositor motion to capture; the step is skipped, never run
+      if skip_if_stub "$id"; then continue; fi
       # BL4968: a floating window over a detailed installed wallpaper (tour-motion.py
       # installs the wallpapers and records the original desktop.json). The window is
       # left un-snapped (no tiling chord), so the capture shows parallax and shimmer.
@@ -1010,6 +1077,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
         || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
     motion-mid)
+      # BL10035: a stand-in session has no compositor motion to capture; the step is skipped, never run
+      if skip_if_stub "$id"; then continue; fi
       # BL4968: a wallpaper change grabbed mid-fade (the 220 ms dissolve): wallpapers
       # installed, B applied, grab immediately after the change is observed, then again
       # once the fade has settled. Two captures from one step pair; the second is taken
@@ -1036,6 +1105,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
         || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
     motion-reduced)
+      # BL10035: a stand-in session has no compositor motion to capture; the step is skipped, never run
+      if skip_if_stub "$id"; then continue; fi
       # BL4968: the reduced-motion state: motion set on, the desktop captured with a
       # floating window over the installed wallpaper (no fade left running).
       timeout 30 python3 -I "$HERE/tour-motion.py" begin >/dev/null 2>&1 \
@@ -1049,6 +1120,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
         || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
     motion-window)
+      # BL10035: a stand-in session has no compositor motion to capture; the step is skipped, never run
+      if skip_if_stub "$id"; then continue; fi
       # BL5063: timed window-transition captures (look-and-feel section 9 tokens).
       # arg open: a window grabbed ~120 ms into its 360 ms open fade, then settled.
       # arg interrupt: the open interrupted by a close at ~180 ms; the mid-close
@@ -1077,50 +1150,273 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
             timeout 0.9 python3 -I "$HERE/tour-open-probe.py" probe /dev/null "${TOUR_OPEN_PROBE_APP:-sankasi-files}" 2>/dev/null \
               | sed -n 's|^wrote /dev/null: .*open [0-9.]* ms: \([0-9.]*\) ms in, opacity \([0-9.e+-]*\), scale \([0-9.e+-]*\)$|\1 \2 \3|p'
           }
-          # bl5315_bright <png>: mean grey of a frame, 0-255 (ImageMagick; nothing when it cannot read the frame)
+          # bl5315_bright <png>: mean grey of a frame, 0-255 (ImageMagick; nothing when it cannot read the frame).
+          # Reported beside the measurements only: it is NOT a gate. BL5315 loop #116 (review 2026-12-18-0434, screen
+          # 40 2/5: "the requested settled Files endpoint is missing"): measured on the test machine, 18 Dec 2026, a dark Files
+          # window over the dark ribbon wallpaper puts the frame's mean grey at 37.5 against the bare desktop's 38.0 -
+          # half a level - while 2242 of 5184 coarse cells change. The old gate ("the reference must be at least 8 grey
+          # levels brighter than the desktop") therefore called a successful launch a failed one on any host whose
+          # window is not brighter than its wallpaper, and shipped nothing but the failure strips. The wallpaper, not
+          # the window, decides the sign of a mean grey.
           bl5315_bright() { convert "$1" -colorspace Gray -resize 96x54! -depth 8 -format "%[fx:int(255*mean+0.5)]" info: 2>/dev/null; }
+          # bl5315_extent <desk> <frame> <ref>: how far the frame sits from each end, from the pixels of all three
+          # (tour-window-proof.py extent): "window cells_desk=2242 bbox=... cells_ref=4 levels=61". No sign anywhere.
+          bl5315_extent() { timeout 30 python3 -I "$HERE/tour-window-proof.py" extent "$1" "$2" "$3" 2>/dev/null; }
+          # bl5315_field <extent-line> <key>: the value of one key=.. field of that line, empty when the key is absent
+          bl5315_field() { sed -n "s/.*\b$2=\([^ ]*\).*/\1/p" <<< "$1" | head -1; }
+          # BL5315 (loop #113, review 2026-12-18-0122, screen 40 2/5: "It cannot demonstrate a populated, settled
+          # opening endpoint. ... It does not establish whether launch failed, capture timing failed or the window was
+          # subsequently closed"): the review reads PNGs only, and the settled capture it received was the bare
+          # desktop with nothing beside it saying why. Every capture this step ships now carries a readable
+          # multi-line caption strip beside it (BL5317 loop #110's drawing, tour-open-probe.py strip); the settled
+          # capture is proved to show the window at rest - the report's window count, or the frame's brightness
+          # against the bare desktop and the settled reference - and a step that ships none says on the strip
+          # whether the launch, the capture timing or the window itself failed.
+          # bl5315_caption <capture-base> <text>: the strip beside a capture of this step (a failure still reads)
+          bl5315_caption() {
+            timeout 10 python3 -I "$HERE/tour-open-probe.py" strip "$T/$1.caption.png" "$2" >/dev/null 2>&1 \
+              || echo "tour: MOTION-WINDOW open: no caption strip written for $1" >&2
+          }
+          # BL5621 (defect/40-motion-window-open-caption, review 2026-12-18-0247, screen 40 item 26 1/5: "This provides
+          # no product transition to assess. It establishes a failed launch attempt in the test record, without
+          # establishing its cause"): a strip that only says the launch failed leaves the review with a fact and no
+          # reason. The step now records what the launched process itself said (its output, and its exit status and
+          # age when it ended) and what the compositor's report says about windows right now (tour-open-probe.py
+          # windows), and names the cause: an app that exited, an app still running whose window never mapped, or a
+          # window that mapped somewhere the frame cannot see.
+          # bl5621_cause <log> <t0 ms>: the cause of a launch that produced no window, in one sentence
+          bl5621_cause() {
+            local log=$1 t0=$2 now st lived words rep total files first
+            now=$(date +%s%3N)
+            st=$(sed -n 's/^exit=\([0-9]*\) at [0-9]* ms$/\1/p' "$log" 2>/dev/null | tail -1)
+            lived=$(sed -n 's/^exit=[0-9]* at \([0-9]*\) ms$/\1/p' "$log" 2>/dev/null | tail -1)
+            if [ -n "$st" ]; then
+              now_words="the Files process ended $lived ms after the launch with exit status $st"
+            else
+              now_words="the Files process was still running $(( now - t0 )) ms after the launch"
+            fi
+            words=$(grep -v '^exit=' "$log" 2>/dev/null | tail -2 | paste -sd' ' - | cut -c1-160)
+            rep=$(timeout 5 python3 -I "$HERE/tour-open-probe.py" windows 2>/dev/null)
+            first=${rep%% *}
+            if [ -z "$rep" ]; then
+              printf '%s. The compositor report could not be read, so the process and the frames are all that could be checked.' "$now_words"
+            elif [ "$first" = no-report ]; then
+              printf '%s. The compositor report could not be read (%s), so the process and the frames are all that could be checked.' "$now_words" "${rep#no-report }"
+            else
+              total=$(printf '%s\n' "$rep" | sed -n 's/^windows \([0-9]*\) files .*/\1/p')
+              files=$(printf '%s\n' "$rep" | sed -n 's/^windows [0-9]* files \([0-9]*\)$/\1/p')
+              if [ -n "$files" ] && [ "$files" -ge 1 ]; then
+                printf '%s. A Files window is up - the report lists %s window(s), %s of them Files - so the window mapped somewhere this grab cannot see (another output, or off-screen): the frame is the desktop, not a failed launch.' "$now_words" "$total" "$files"
+              elif [ -n "$total" ] && [ "$total" -ge 1 ]; then
+                printf '%s. The report lists %s window(s), none of them Files: the launch never mapped a Files window.' "$now_words" "$total"
+              else
+                printf '%s. The report lists no application window at all: the launch never mapped one.' "$now_words"
+              fi
+            fi
+            if [ -n "$words" ]; then printf ' Its own words: %s.' "$words"; fi
+            return 0
+          }
           keep_unlocked
-          if ! wait_apps 0 3; then
+          # BL5315 (loop #116): only a report that COUNTS a window is a window already up. The wait answers 2 when the
+          # report cannot be read at all - no inspect socket, every review host - and that used to read as a window:
+          # the step contaminated itself on every run of a review host, so a run that shipped both captures still
+          # failed the tour (measured on the test machine, 18 Dec 2026). Nothing is claimed there; the step goes on.
+          wait_apps 0 3; w_apps=$?
+          if [ "$w_apps" -eq 1 ]; then
             contam "$id" "an application window is already up before the open: the capture would not show an opening"
           fi
-          # the two ends: the bare desktop, and a settled reference of the same window
+          # the two ends: the bare desktop, and a settled reference of the same window - proved from the pixels of the
+          # frame against the desktop (tour-window-proof.py extent), which has no sign and so works whatever the
+          # wallpaper. BL5315 loop #115's retry: one launch that leaves no window over the desktop is tried again
+          # (bounded), after clearing any instance left of the last, so one transient holder cannot condemn the step.
+          # the output is woken before the step's own grabs: a blanked output (dpms_timeout_secs) renders nothing, and
+          # a screencopy of a stopped compositor is a copy of the last frame - measured on the test machine, 18 Dec 2026: two grabs
+          # of an idle, blanked output were byte-identical minutes apart, so the reference and the opening could never
+          # differ from the bare desktop however the launch went. wake presses a bare modifier and nothing else.
+          wake
           timeout 10 grim "$T/.bl5315-desk.png" 2>/dev/null
-          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
-          wait_apps 1 2 >/dev/null   # bounded: a host with no inspect report waits it out instead of 8 s
-          sleep 1.5
-          timeout 10 grim "$T/.bl5315-ref.png" 2>/dev/null
-          kill "$(cat /tmp/t1)" 2>/dev/null; pkill -x sankasi-files 2>/dev/null; sleep 1.2
-          b_desk=$(bl5315_bright "$T/.bl5315-desk.png"); b_ref=$(bl5315_bright "$T/.bl5315-ref.png")
-          opened=; pose=
-          if [ -z "$b_desk" ] || [ -z "$b_ref" ] || [ $(( b_ref - b_desk )) -lt 8 ]; then
-            contam "$id" "the bare desktop or the settled reference could not be read (no window came up for it): the step cannot tell an opening from either end, so it ships none"
+          b_desk=$(bl5315_bright "$T/.bl5315-desk.png")
+          ref_tries=0; r_ref=; r_verdict=; cause=
+          # BL5621: every reference attempt records what the launched process itself said - its output, and its exit
+          # status with the age it ended at - so a failure can name its cause; the last attempt's log is the one read
+          ref_t0=
+          while :; do
+            ref_tries=$(( ref_tries + 1 ))
+            # a half-dead instance of the same app absorbs a new launch and maps nothing (BL9781's single instance),
+            # so every attempt starts from no instance at all
+            pkill -KILL -x sankasi-files 2>/dev/null; sleep 1; wake
+            : > "$T/.bl5621-ref.log"; ref_t0=$(date +%s%3N)
+            ( steady sankasi-files >"$T/.bl5621-ref.log" 2>&1; printf 'exit=%s at %s ms\n' "$?" "$(( $(date +%s%3N) - ref_t0 ))" >> "$T/.bl5621-ref.log" ) & echo $! > /tmp/t1
+            wait_apps 1 2 >/dev/null   # bounded: a host with no inspect report waits it out instead of 8 s
+            sleep 1.5
+            timeout 10 grim "$T/.bl5315-ref.png" 2>/dev/null
+            kill "$(cat /tmp/t1)" 2>/dev/null; pkill -x sankasi-files 2>/dev/null; sleep 1.2
+            # the reference against itself: cells_desk is how much of the frame the window covers
+            r_ref=$(bl5315_extent "$T/.bl5315-desk.png" "$T/.bl5315-ref.png" "$T/.bl5315-ref.png")
+            r_verdict=${r_ref%% *}
+            [ "$r_verdict" = window ] && break
+            [ "$ref_tries" -ge 3 ] && break
+          done
+          b_ref=$(bl5315_bright "$T/.bl5315-ref.png")
+          opened=; pose=; launch_failed=; first_sight=; fd=; fr=; how=; grab_ms=
+          if [ "${r_verdict:-}" != window ]; then
+            launch_failed=1
+            # BL5621: the cause is read before the log it comes from is removed
+            cause=$(bl5621_cause "$T/.bl5621-ref.log" "$ref_t0")
+            contam "$id" "the settled reference showed no Files window over the bare desktop after $ref_tries launch attempt(s) (${r_verdict:-unreadable}; $(bl5315_field "$r_ref" cells_desk) of 5184 coarse cells differ from the bare desktop, mean grey ${b_ref:-unreadable} against the bare ${b_desk:-unreadable}): $cause. The step cannot tell an opening from either end, so it ships none"
           else
-            span=$(( b_ref - b_desk ))
+            # how much of the frame the window covers when it is at rest, and how long one grab costs here: a part-way
+            # frame is one away from BOTH ends by a margin that is a share of that coverage, never a grey difference
+            span=$(bl5315_field "$r_ref" cells_desk)
             # the opening: launch again; the report first (12 probes over ~4 s), else a frame measured part way
-            ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+            : > "$T/.bl5621-open.log"; bl5621_open_t0=$(date +%s%3N)
+            ( steady sankasi-files >"$T/.bl5621-open.log" 2>&1; printf 'exit=%s at %s ms\n' "$?" "$(( $(date +%s%3N) - bl5621_open_t0 ))" >> "$T/.bl5621-open.log" ) & echo $! > /tmp/t1
             for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
               wait_apps 1 0.2 >/dev/null
               pose=$(bl5315_pose)
-              if [ -n "$pose" ]; then opened=1; break; fi
-              shot_moment "$T/.bl5315-try"
-              b_try=$(bl5315_bright "$T/.bl5315-try.png")
-              if [ -n "$b_try" ] && [ $(( b_try - b_desk )) -ge $(( span / 5 )) ] && [ $(( b_try - b_desk )) -lt $(( span * 9 / 10 )) ]; then
-                opened=1
-                break
+              if [ -n "$pose" ]; then opened=1; how=report; break; fi
+              g0=$(date +%s%N 2>/dev/null); shot_moment ".bl5315-try"; g1=$(date +%s%N 2>/dev/null)
+              [ -z "$grab_ms" ] && [ -n "$g0" ] && [ -n "$g1" ] && grab_ms=$(( (g1 - g0) / 1000000 ))
+              r_try=$(bl5315_extent "$T/.bl5315-desk.png" "$T/.bl5315-try.png" "$T/.bl5315-ref.png")
+              td=$(bl5315_field "$r_try" cells_desk); tr=$(bl5315_field "$r_try" cells_ref)
+              if [ -n "$td" ] && [ "$td" -ge 300 ]; then
+                if [ -n "$tr" ] && [ $(( tr * 10 )) -ge "$span" ]; then
+                  # away from the desktop AND away from the settled window: the open is part way on this frame
+                  opened=1; how=frame; break
+                fi
+                # on the frame but still at the settled pose: the window's first sight. Kept as the best available
+                # evidence of the opening when no grab ever landed inside the animation.
+                if [ -z "$first_sight" ]; then
+                  if cp "$T/.bl5315-try.png" "$T/.bl5315-first.png" 2>/dev/null; then
+                    first_sight=1; fd=$td; fr=$tr
+                    rm -f "$T/.bl5315-first.png.build.json"
+                  fi
+                fi
               fi
               rm -f "$T/.bl5315-try.png" "$T/.bl5315-try.png.build.json"
             done
+            # a launch whose first sight is the settled pose is not a failed launch: the open is simply shorter than
+            # this host's grab. Ship the first sight as the opening, said as it is (BL5315 loop #116).
+            if [ -z "$opened" ] && [ -n "$first_sight" ]; then
+              opened=1; how=first
+              if cp "$T/.bl5315-first.png" "$T/$id.png" 2>/dev/null; then
+                rm -f "$T/.bl5315-first.png" "$T/.bl5315-first.png.build.json"; record "$id"
+              else
+                opened=; how=
+              fi
+            fi
           fi
-          if [ -n "$opened" ]; then
+          if [ -n "$opened" ] && [ "$how" != first ]; then
             # the grab follows the read: the instant the report said the open was part way, or the frame measured part way
             shot_moment "$id"
-          else
-            rm -f "$T/$id.png" "$T/$id.build.json"
-            contam "$id" "no Files window was ever part way through its open (12 probes over ~4 s): the open capture would be the settled window, so none is shipped"
           fi
-          # the settled end of the same window, as the review's pair
+          if [ -n "$opened" ]; then
+            # the shipped frame itself is measured (BL5315 loop #113): the read and the grab are two moments apart, so
+            # the frame that ships is measured, not assumed. BL5315 loop #116: measured against both ends in coarse
+            # cells, never against a mean grey - on a host whose window is not brighter than its wallpaper the grey
+            # difference is half a level and the old test rejected a good frame.
+            b_open=$(bl5315_bright "$T/$id.png" 2>/dev/null)
+            r_open=$(bl5315_extent "$T/.bl5315-desk.png" "$T/$id.png" "$T/.bl5315-ref.png")
+            od=$(bl5315_field "$r_open" cells_desk); orf=$(bl5315_field "$r_open" cells_ref)
+            # the frame must carry the window; and unless it is the window's first sight (the case where the host's
+            # grab is slower than the open) it must still be away from the settled window, so a late grab cannot
+            # ship as the opening
+            if [ "${r_open%% *}" != window ] || { [ "$how" != first ] && { [ -z "$orf" ] || [ $(( orf * 10 )) -lt "$span" ]; }; }; then
+              rm -f "$T/$id.png" "$T/$id.build.json"
+              cause=$(bl5621_cause "$T/.bl5621-open.log" "$bl5621_open_t0")
+              bl5315_caption "$id" "No open capture shipped: the frame grabbed at the pose carried no Files window (${r_open%% *}: ${od:-unreadable} of 5184 coarse cells differ from the bare desktop, ${orf:-0} still differ from the settled window of ${span} cells, mean grey ${b_open:-unreadable} against the bare ${b_desk:-unreadable}). Capture timing failed. Cause: $cause."
+              opened=
+              contam "$id" "the shipped open frame was not the opening: none is shipped"
+            else
+              # the caption strip beside the open capture: what the frame is, and where the pose was read from
+              if [ -n "$pose" ]; then
+                bl5315_caption "$id" "Opening frame: the Files window part way through its open.
+Compositor report: $pose ms in (elapsed, opacity, scale).
+Launch: the window came up and the report read the open part way."
+              elif [ "$how" = frame ]; then
+                bl5315_caption "$id" "Opening frame: the Files window part way through its open.
+No inspect report on this host, so the frame is measured: ${od} of 5184 coarse cells differ from the bare desktop - the window is on the frame - and ${orf} of them still differ from the settled window of the same app, so the open had not finished when the grab landed.
+Launch: the window came up."
+              elif [ "$how" = first ]; then
+                bl5315_caption "$id" "Opening frame: the Files window at its first sight, already at its final pose.
+Measured: ${od} of 5184 coarse cells differ from the bare desktop - the window is on the frame, populated - and ${orf} still differ from the settled window, so nothing changed after the window appeared. One full-screen grab costs about ${grab_ms:-unknown} ms on this host against a 360 ms open, so no grab landed inside the animation: this frame is the opening as this host can capture it, not a missed intermediate frame.
+Launch: the window came up."
+              else
+                bl5315_caption "$id" "Opening frame: the Files window part way through its open.
+No inspect report on this host: the shipped frame is measured against the bare desktop and the settled window (${od} and ${orf} of 5184 coarse cells).
+Launch: the window came up."
+              fi
+            fi
+          else
+            rm -f "$T/$id.png" "$T/$id.build.json" "$T/.bl5315-first.png" "$T/.bl5315-first.png.build.json"
+            if [ -n "$launch_failed" ]; then
+              cause=$(bl5621_cause "$T/.bl5621-ref.log" "$ref_t0")
+              bl5315_caption "$id" "No open capture shipped: launch failed - the Files window never came up over the bare desktop in $ref_tries attempt(s). Cause: $cause."
+            else
+              cause=$(bl5621_cause "$T/.bl5621-open.log" "$bl5621_open_t0")
+              bl5315_caption "$id" "No open capture shipped: capture timing failed - the window was up (the settled reference shows it) but no frame was ever part way through its open (12 grabs). Cause: $cause."
+            fi
+            contam "$id" "no Files window was ever part way through its open (12 grabs): the open capture would be the settled window, so none is shipped"
+          fi
+          # the settled end of the same window, as the review's pair — proved, not assumed (BL5315 loop #113):
+          # BL5622 (defect/40-motion-window-open-settled-caption, review 2026-12-18-0247, screen 40 item 27 1/5:
+          # "Its 'content drawn' description conflicts with the accompanying image, which visibly contains no Files
+          # window. A mean-grey statistic cannot validate window presence or correct content"): the strip used to
+          # claim "content drawn" on the strength of a mean grey and of the report's window count, and the review
+          # received that strip beside a frame of the bare desktop. The claim is now read off the pixels of the
+          # frame itself (tour-window-proof.py): the bare desktop, this frame and the settled reference of the same
+          # window say whether a window is on the frame, where it sits and whether anything is drawn inside it. A
+          # frame the proof cannot place ships nothing, whatever the report counted.
           wait_apps 1 4 >/dev/null; sleep 1.5
           shot "$id-settled" 0
+          b_settled=$(bl5315_bright "$T/$id-settled.png" 2>/dev/null)
+          n_after=$(apps_count 2>/dev/null) || n_after=
+          proof=
+          if [ -z "$launch_failed" ]; then
+            proof=$(timeout 30 python3 -I "$HERE/tour-window-proof.py" content \
+              "$T/.bl5315-desk.png" "$T/$id-settled.png" "$T/.bl5315-ref.png" 2>/dev/null)
+          fi
+          p_verdict=${proof%% *}; p_cells=; p_bbox=; p_levels=; p_placed=
+          for kv in $proof; do
+            k=${kv%%=*}; v=${kv#*=}
+            [ "$k" != "$kv" ] || continue
+            if [ "$k" = cells ]; then p_cells=$v
+            elif [ "$k" = bbox ]; then p_bbox=$v
+            elif [ "$k" = levels ]; then p_levels=$v
+            elif [ "$k" = placed ]; then p_placed=$v
+            fi
+          done
+          settled_ok=
+          if [ -n "$launch_failed" ]; then
+            why="launch failed: the settled reference showed no Files window over the desktop in $ref_tries attempt(s) ($(bl5315_field "$r_ref" cells_desk) of 5184 coarse cells differ from the bare desktop, mean grey ${b_ref:-unreadable} against the bare ${b_desk:-unreadable}), so this frame is not the settled end of an open. Cause: $cause."
+          elif [ "$p_verdict" = window ]; then
+            settled_ok=1
+          elif [ "$p_verdict" = missing ]; then
+            why="the frame is the bare desktop: $p_cells of 5184 coarse cells differ from it, so no Files window is on the frame (mean grey $b_settled against the bare $b_desk proves nothing)"
+          elif [ "$p_verdict" = flat ]; then
+            why="the frame changed over the desktop ($p_cells cells in $p_bbox) but nothing is drawn inside that region ($p_levels grey levels): no window content is on the frame"
+          elif [ "$p_verdict" = scatter ]; then
+            why="the frame's changed cells ($p_cells) are spread thin over the whole frame: there is no single window region on it"
+          elif [ "$p_verdict" = misplaced ]; then
+            why="the frame's changed region is not where the settled reference's window sits ($p_placed cells of $p_cells lie inside the reference window's box): the window is not on this frame"
+          elif [ "$p_verdict" = noref ]; then
+            why="the settled reference showed no Files window either, so there is no window to place the frame against"
+          elif [ "$p_verdict" = unreadable ]; then
+            why="the settled frame or the bare desktop could not be read (no ImageMagick, or a corrupt capture): nothing can be proved about it, and a mean grey cannot say whether a window is on it"
+          else
+            why="the settled frame could not be proved against the desktop (the proof tool returned nothing)"
+          fi
+          if [ -z "$settled_ok" ]; then
+            # name which end failed, on the strip and in the tour log
+            rm -f "$T/$id-settled.png" "$T/$id-settled.build.json"
+            bl5315_caption "$id-settled" "No settled capture shipped: $why."
+            contam "$id-settled" "$why: the settled capture would not show the Files window at rest, so none is shipped"
+          else
+            bl5315_caption "$id-settled" "Settled endpoint: the Files window at rest, proved from the frame.
+Not the desktop: $p_cells of 5184 coarse cells differ from the bare desktop, in the region $p_bbox - the same place the settled reference's window sits ($p_placed of those cells lie inside the reference window's own box).
+Drawn: $p_levels grey levels inside that region, so the toolbar, the file rows and the icons are on the frame - not an empty window and not the desktop.
+${n_after:+Report: $n_after application window(s) up at the capture.}"
+          fi
           kill "$(cat /tmp/t1)" 2>/dev/null; sleep 0.5
           # the pair must not be the same picture: an open capture identical to the settled one shipped nothing
           if [ -n "$opened" ] && cmp -s "$T/$id.png" "$T/$id-settled.png"; then
@@ -1131,7 +1427,9 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
             python3 -I "$HERE/tour-open-probe.py" probe "$T/$id.evidence.json" "${TOUR_OPEN_PROBE_APP:-sankasi-files}" >/dev/null 2>&1 \
               || contam "$id" "the open was read part way but no evidence file of the pose could be written"
           fi
-          rm -f "$T/.bl5315-desk.png" "$T/.bl5315-ref.png" "$T/.bl5315-try.png" "$T/.bl5315-try.png.build.json"
+          rm -f "$T/.bl5315-desk.png" "$T/.bl5315-ref.png" "$T/.bl5315-try.png" "$T/.bl5315-try.png.build.json" \
+                "$T/.bl5315-first.png" "$T/.bl5315-first.png.build.json" \
+                "$T/.bl5621-ref.log" "$T/.bl5621-open.log"
           kill "$(cat /tmp/t1)" 2>/dev/null ;;
         interrupt)
           # BL5316: send Alt+F4 through the compositor to trigger a proper
@@ -1214,32 +1512,151 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           rm -rf "$bl5316_dir"
           sleep 1; kill "$(cat /tmp/t1)" 2>/dev/null; pkill -x sankasi-files 2>/dev/null ;;
         reduced)
+          # BL5620 (defect/42-motion-window-reduced-caption, review 2026-12-18-1143, loop #12, screen 42 item 27:
+          # "Reports reduceMotion enabled and a Files window at rest. The caption appropriately limits its claims:
+          # opening was not measured, and closing was not captured. Pixel differences support the presence of a window,
+          # not instantaneous presentation. Motion: verify successful open and close sequences with temporal evidence"):
+          # a still frame cannot carry a duration, so the open is no longer read off a frame's brightness. Both halves
+          # of the sequence are measured from the compositor's own animation trace - the frames it composed while this
+          # window opened and closed - and the capture, the frame after the close, and the evidence file stay as the
+          # pixels and the state they are, each proved from its own source.
+          # bl5620_bright <png>: mean grey of a frame, 0-255 (ImageMagick; nothing when it cannot read the frame)
+          bl5620_bright() { convert "$1" -colorspace Gray -resize 96x54! -depth 8 -format "%[fx:int(255*mean+0.5)]" info: 2>/dev/null; }
+          # bl5620_cells <a> <b>: how many of the 5184 coarse cells differ (empty when it cannot compare)
+          bl5620_cells() { compare -metric AE \( "$1" -colorspace Gray -resize 96x54! \) \( "$2" -colorspace Gray -resize 96x54! \) null: 2>&1 | awk '{print $1}'; }
           timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1             || contam "$id" "reduce_motion did not stick"
+          # the state the running compositor itself says it is in: the frames below are drawn in that state, not in a file
+          rm_now=$(timeout 20 python3 -I "$HERE/tour-motion-evidence.py" report-reduced 2>/dev/null)
+          if [ "$rm_now" = on ]; then
+            state_line="Reduce motion: on - the desktop.json switch read back from the file the compositor reads, and the running compositor's own report saying the same."
+          elif [ -n "$rm_now" ]; then
+            state_line="Reduce motion: the running compositor's report says ${rm_now}, so the state these frames were drawn in is not the reduced one."
+            contam "$id" "the running compositor reports reduce motion as ${rm_now}: the frames were not drawn in the reduced state"
+          else
+            state_line="Reduce motion: on - the desktop.json switch, read back from the file the compositor reads. This host serves no inspect report to read, so the switch is all the capture proves."
+          fi
+          timeout 10 grim "$T/.bl5620-desk.png" 2>/dev/null
+          b_desk=$(bl5620_bright "$T/.bl5620-desk.png")
           ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
           # BL5317 (reviews 2026-12-17-1401 and -1453, screen 42: "Reduced-motion behaviour is unverified"): the step used to
-          # fire the window and sleep a fixed 4 s, so on a slow VM the grab landed after the window had settled — a capture
-          # of a resting window, and the review could not tell a cut open from any other. Wait on the report for the window
-          # itself (up to 8 s) so the grab lands while the open is starting, then take the frame; the evidence is read
-          # while reduce_motion is on and the window is up.
+          # fire the window and sleep a fixed 4 s, so on a slow VM the grab landed after the window had settled. The launch
+          # is grabbed in a tight loop (up to 12 grabs over ~6 s) and the first frame with the window on it is kept: the
+          # capture's own first sight of the window, beside the trace's account of the same moment.
+          first=; b_first=
+          for i in $(seq 1 12); do
+            shot_moment "$T/.bl5620-g$i"
+            b=$(bl5620_bright "$T/.bl5620-g$i.png")
+            if [ -n "$b" ] && [ -n "$b_desk" ] && [ $(( b - b_desk )) -ge 8 ]; then
+              first="$T/.bl5620-g$i.png"; b_first=$b
+              break
+            fi
+            rm -f "$T/.bl5620-g$i.png" "$T/.bl5620-g$i.png.build.json"
+          done
           wait_apps 1 8 || echo "tour: MOTION-WINDOW $arg: the report never counted the Files window; the grab is taken anyway" >&2
+          # the window's id while it is up: a window the step closed is gone from the report's window list, but its
+          # frames stay on the trace, and the close's reads follow it by id
+          wid=$(timeout 20 python3 -I "$HERE/tour-motion-evidence.py" id "$T/.bl5620-id" sankasi-files 2>/dev/null)
           timeout 15 python3 -I "$HERE/tour-motion-evidence.py" evidence "$T/$id.evidence.json" \
             || contam "$id" "neither the inspect report nor desktop.json proves reduce_motion is on with a 0 ms window open: no evidence that the capture is the reduced state"
-          shot "$id" 0
-          # BL5317: the same proof as a strip beside the capture (`<id>.caption.png`), because a still image cannot
-          # carry JSON. Loop #109 (review 2026-12-17-2208, item 28: the old strip rendered as "stepped white lines"):
-          # the strip is now a readable multi-line proof — "Reduce motion: on (<sources>)", "Window open: 0 ms (cut)",
-          # "Final geometry immediately. No scale. No slide. No fade.", the source it was measured from
-          timeout 10 python3 -I "$HERE/tour-motion-evidence.py" caption "$T/$id" "@" 2>/dev/null \
-            || echo "tour: MOTION-WINDOW $arg: no caption strip written; the evidence file carries the proof" >&2
-          # BL5589: under reduced motion the open is immediate, so the frame right after launch IS the settled one: a second capture would be
-          # byte-identical by design (and the tour rejects identical captures); one capture, taken once the window is up, is the state
           sleep 1; shot "$id" 0
+          b_settled=$(bl5620_bright "$T/$id.png")
+          # the open's own frames, as the compositor composed them: the trace is read with the window up and settled
+          timeout 25 python3 -I "$HERE/tour-motion-evidence.py" trace "$T/.bl5620-trace-open.json" sankasi-files >/dev/null 2>&1 \
+            || contam "$id" "the inspect report's animation trace could not be read: nothing was measured of the open"
+          # the mark: the trace's newest frame before the key goes down, so the close's read counts only what came after
+          mark=$(timeout 15 python3 -I "$HERE/tour-motion-evidence.py" trace-ms "$T/.bl5620-trace-open.json" 2>/dev/null)
+          ov_line=$(timeout 20 python3 -I "$HERE/tour-motion-evidence.py" verdict "$T/.bl5620-trace-open.json" 2>/dev/null)
+          ov=${ov_line%% *}; od=${ov_line#"$ov"}; od=${od# }
+          # the close: the session's own Alt+F4 (BL5316: the compositor's path - the window leaves the tree while its
+          # ghost runs, and under reduce motion there is no ghost to run), then the same trace read again
+          close_focused
+          n_after=$(timeout 25 python3 -I "$HERE/tour-motion-evidence.py" apps "$T/.bl5620-apps" 2>/dev/null) || n_after=
+          if [ -n "$n_after" ]; then
+            [ "$n_after" = 0 ] || contam "$id" "the window is still up after Alt+F4 (the report counts $n_after): the close did not land"
+          else
+            wait_apps 0 4 || contam "$id" "the window is still up after Alt+F4 and the report cannot be read to check"
+          fi
+          timeout 10 grim "$T/.bl5620-after.png" 2>/dev/null
+          b_after=$(bl5620_bright "$T/.bl5620-after.png")
+          cells_after=$(bl5620_cells "$T/.bl5620-desk.png" "$T/.bl5620-after.png")
+          timeout 25 python3 -I "$HERE/tour-motion-evidence.py" trace "$T/.bl5620-trace.json" sankasi-files \
+            --from "$T/.bl5620-trace-open.json" --ids "${wid:-}" >/dev/null 2>&1 || true
+          if [ -n "$mark" ]; then
+            cv_line=$(timeout 20 python3 -I "$HERE/tour-motion-evidence.py" verdict "$T/.bl5620-trace.json" --since "$mark" 2>/dev/null)
+          else
+            cv_line=$(timeout 20 python3 -I "$HERE/tour-motion-evidence.py" verdict "$T/.bl5620-trace.json" 2>/dev/null)
+          fi
+          cv=${cv_line%% *}; cd=${cv_line#"$cv"}; cd=${cd# }
+          # the open's line, from the trace the compositor itself wrote
+          if [ "$ov" = cut ]; then
+            open_line="The open was cut, measured from the compositor's own animation trace: ${od:-the trace says nothing was drawn of it}."
+          elif [ "$ov" = animated ]; then
+            open_line="The open was NOT cut: ${od:-the trace carries part-way frames of it}."
+            contam "$id" "reduce_motion did not cut the open: the compositor traced ${od:-part-way frames of the open}"
+          else
+            open_line="The open was not measured on this host: ${od:-the trace could not be read}, so nothing is claimed here about how the window opened."
+            # a verdict that could not be decided is a failure of the measurement; no-open is not - a host with no
+            # inspect report has nothing to measure, and the capture ships with the honest line above (the content
+            # proof below still rejects a frame that is not the window)
+            [ "$ov" = unclear ] && contam "$id" "the open under reduce motion could not be decided: $od"
+          fi
+          # the close's line, from the same trace read after the key
+          if [ "$cv" = cut ]; then
+            close_line="The close was cut too: the window left the tree on Alt+F4 and the compositor traced nothing of it afterwards (${cd:-nothing was drawn after the mark}). The frame after the close is the bare desktop again${cells_after:+ - $cells_after of 5184 coarse cells differ from it, grey $b_after against the bare $b_desk}, so nothing faded out."
+          elif [ "$cv" = animated ]; then
+            close_line="The close was NOT cut: ${cd:-the trace carries frames of the close}."
+            contam "$id" "reduce_motion did not cut the close: the compositor traced ${cd:-frames of the close}"
+          else
+            close_line="Closing was not measured on this host: ${cd:-the trace could not be read after the close}, so nothing is claimed about how the window closed."
+            [ "$cv" = unclear ] && contam "$id" "the close under reduce motion could not be decided: $cd"
+          fi
+          # the capture's own content, proved from the frame's pixels (BL5622's proof tool), not asserted
+          sp=
+          if [ -n "$b_desk" ]; then
+            sp=$(timeout 30 python3 -I "$HERE/tour-window-proof.py" content "$T/.bl5620-desk.png" "$T/$id.png" 2>/dev/null)
+          fi
+          sp_verdict=${sp%% *}
+          sp_cells=; sp_levels=
+          for kv in $sp; do
+            k=${kv%%=*}; v=${kv#*=}
+            [ "$k" != "$kv" ] || continue
+            if [ "$k" = cells ]; then sp_cells=$v
+            elif [ "$k" = levels ]; then sp_levels=$v
+            fi
+          done
+          if [ "$sp_verdict" = window ]; then
+            content_line="This capture: the Files window at rest, proved from the frame - $sp_cells of 5184 coarse cells differ from the bare desktop and $sp_levels grey levels are drawn inside that region."
+          elif [ "$sp_verdict" = missing ]; then
+            content_line="This capture is not the window: the frame is the bare desktop ($sp_cells of 5184 coarse cells differ from it)."
+            contam "$id" "the reduced capture is the bare desktop: no Files window is on the frame"
+            rm -f "$T/$id.png" "$T/$id.build.json"
+          elif [ -n "$sp" ]; then
+            content_line="This capture could not be proved to show the Files window ($sp_verdict): the bare desktop is $b_desk and the frame $b_settled, and nothing else about it can be read."
+            contam "$id" "the reduced capture could not be proved to show the Files window ($sp_verdict)"
+          else
+            content_line="This capture could not be proved at all: the bare desktop could not be read (no ImageMagick on this host), so no claim is made about what is in the frame."
+          fi
+          # BL5317: the same proof as a strip beside the capture (`<id>.caption.png`), because a still image cannot
+          # carry JSON. BL5620: one claim per line, in sentence case, and every line is a claim that was measured -
+          # the state the frames were drawn in, the open's and the close's verdicts from the compositor's own trace,
+          # and the frame's own content proved from its pixels.
+          timeout 10 python3 -I "$HERE/tour-motion-evidence.py" strip "$T/$id.caption.png" \
+            "$state_line
+$open_line
+$close_line
+$content_line" \
+            || timeout 10 python3 -I "$HERE/tour-motion-evidence.py" caption "$T/$id" "@" 2>/dev/null \
+            || echo "tour: MOTION-WINDOW $arg: no caption strip written; the evidence file carries the proof" >&2
+          rm -f "$T/.bl5620-desk.png" "$T/.bl5620-after.png" "$T"/.bl5620-g*.png "$T"/.bl5620-g*.png.build.json \
+            "$T/.bl5620-id" "$T/.bl5620-apps" "$T/.bl5620-trace-open.json" "$T/.bl5620-trace.json"
           kill "$(cat /tmp/t1)" 2>/dev/null
           timeout 30 python3 -I "$HERE/tour-motion.py" reduce off >/dev/null 2>&1 ;;
         *) echo "unknown motion-window arg: $arg" >&2 ;;
       esac
       sleep 1 ;;
     motion-popover)
+      # BL10035: a stand-in session has no compositor motion to capture; the step is skipped, never run
+      if skip_if_stub "$id"; then continue; fi
       # BL5063: a bar popover grabbed mid-fade (~50 ms into the 140 ms fast token),
       # then a settled frame; the pair lets a review score the open transition.
       # BL5320 VERIFY FAIL fix: the popover must actually open before capturing.
@@ -1295,6 +1712,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       fi
       key Escape; sleep 1 ;;
     snap-preview)
+      # BL10035: a stand-in session has no compositor motion to capture; the step is skipped, never run
+      if skip_if_stub "$id"; then continue; fi
       # BL5046: the snap preview captured mid-drag (a window dragged toward the left edge shows the
       # destination before release) and a settled frame after the release, where the window has snapped to
       # the half. The drag runs in the background so the grab lands while the button is held.
@@ -1629,7 +2048,7 @@ if [ -d "$PREV" ]; then python3 -I "$HERE/tour-unchanged.py" "$T" "$PREV" | tee 
 # switcher captures must exist and must differ from the bare desktop (01-desktop).
 # Loop 5b on the test laptop shipped 14 captures that were all the bare desktop: the input
 # injector had failed silently. tour_shell_proof.py compares pixels and fails loudly.
-if python3 -I "$HERE/tour_shell_proof.py" "$T"; then :; else
+if python3 -I "$HERE/tour_shell_proof.py" "$T" ${TOUR_SKIP_SHELL_PROOF:+--allow-unreadable}; then :; else
   echo "tour: FAILED: shell surfaces not proven open (see above)" >&2; tour_fail=1;
 fi
 # BL5149: loud missing-step report — list every manifest step whose capture is

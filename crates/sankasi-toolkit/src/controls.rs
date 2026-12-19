@@ -1278,15 +1278,27 @@ pub fn capsule_ink(face: [u8; 3], theme: &Theme) -> [u8; 3] {
 }
 
 /// The capsule's chevrons (the `V` marks), drawn by `dot` at each point of the two strokes.
+/// BL5301 (loop #86 review, "dropdown steppers remain coarse and pixelated"): each arm is one
+/// continuous anti-aliased stroke — samples closer than the stroke's radius, so overlapping
+/// coverage leaves no face-coloured gaps along the line and the edges soften through `aa_circle`'s
+/// coverage. The old glyph was nine discrete r=0.8 dots per arm, which at capsule size read as a
+/// coarse, pixelated stepper beside the anti-aliased text.
 fn capsule_chevrons_impl<F: FnMut(f32, f32, f32, [u8; 3])>(dot: &mut F, _face: [u8; 3], ink: [u8; 3], x: f32, y: f32, w: f32, h: f32) {
     let cx = x + w / 2.0;
     let arm = (w / 4.5).min(4.0);
-    let r = 0.8;
+    // The stroke: a touch thicker than the old dots so the V reads at capsule size, and thin
+    // enough that the two arms keep the capsule's breathing room.
+    let r = 1.1;
+    // The sample step stays below the radius so consecutive stamps overlap: a stroke, never a row
+    // of dots.
+    let step = r * 0.7;
     let mut chevron = |cy: f32, up: bool| {
         let span = (h * 0.14).min(2.0);
         let (y0, y1) = if up { (cy + span, cy - span) } else { (cy - span, cy + span) };
-        for i in 0..=8 {
-            let t = i as f32 / 8.0;
+        let len = (arm * arm + (y1 - y0) * (y1 - y0)).sqrt().max(step);
+        let n = (len / step).ceil() as usize;
+        for i in 0..=n {
+            let t = i as f32 / n as f32;
             let yy = y0 + (y1 - y0) * t;
             dot(cx - arm + arm * t, yy, r, ink);
             dot(cx + arm - arm * t, yy, r, ink);

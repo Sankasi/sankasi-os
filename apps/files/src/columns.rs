@@ -211,7 +211,8 @@ impl ColumnBrowser {
                 }
                 // BL4094: file-type GLYPH icon using §4 extension→hue map via shared icon_glyph primitive.
                 // Falls back to generic-folder blue for unknown extensions. Replaces monochrome blit_icon.
-                crate::icon::draw_entry_icon(buf, theme, icons, &e.name, e.is_dir, cx + 14, ry + (rh - 18) / 2, 18, false);
+                // BL10064: the column's icon carries the 7 px arrow badge on symbolic links.
+                crate::icon::draw_entry_icon_with_link(buf, theme, icons, e, cx + 14, ry + (rh - 18) / 2, 18, fg);
                 let max_w = (COL_W - 14 - 18 - 8 - 26) as f32;
                 let mut name = crate::names::shown(&e.name).into_owned();
                 while name.chars().count() > 1 && font.measure(&name) > max_w {

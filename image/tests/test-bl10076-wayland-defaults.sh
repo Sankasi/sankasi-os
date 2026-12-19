@@ -126,7 +126,7 @@ DESKTOP
 cat > "$HOME_DIR/bin/autostart-later" <<'SCRIPT'
 #!/bin/sh
 export ELECTRON_OZONE_PLATFORM_HINT=x11
-exec /opt/slack/slack --no-sandbox
+exec "$@"
 SCRIPT
 chmod 755 "$HOME_DIR/bin/autostart-later"
 # a file with no workaround must not be touched, and a symlink must not be written through
@@ -136,7 +136,24 @@ ln -s "$HOME_DIR/.local/share/applications/plain.desktop" "$HOME_DIR/.local/shar
 if [ ! -x "$MIGRATE" ]; then
     nope "sankasi-wayland-migrate is not shipped executable ($MIGRATE)"
 else
-    out=$("$MIGRATE" --home "$HOME_DIR" 2>&1); rc=$?
+    # The migration is gated by the compositor's renderer probe.  Test the
+    # fail-closed behavior without touching the host marker.
+    marker=$TMP/sankasi-dmabuf-selftest.ok
+    marker_saved=$(mktemp)
+    marker_exists=0
+    if [ -e "$marker" ]; then cp -p "$marker" "$marker_saved"; marker_exists=1; rm -f "$marker"; fi
+    gated=$(SANKASI_DMABUF_MARKER="$marker" $MIGRATE --home "$HOME_DIR" 2>&1)
+    if printf '%s\n' "$gated" | grep -q 'dmabuf self-test not passed'; then
+        ok "migration stays on X11 until the dmabuf self-test passes"
+    else
+        nope "migration did not fail closed without the dmabuf self-test marker"
+    fi
+    if [ "$marker_exists" -eq 1 ]; then mkdir -p "$(dirname "$marker")"; cp -p "$marker_saved" "$marker"; fi
+    rm -f "$marker_saved"
+    # Enable the rest of this migration fixture after the fail-closed check.
+    mkdir -p "$(dirname "$marker")"
+    : > "$marker"
+    out=$(SANKASI_DMABUF_MARKER="$marker" "$MIGRATE" --home "$HOME_DIR" 2>&1); rc=$?
     if [ "$rc" -ne 0 ]; then
         nope "the migration failed (exit $rc): $out"
     fi
@@ -148,8 +165,10 @@ else
         && ok "an autostart entry carrying the X11 hint is moved to Wayland" \
         || nope "the autostart entry still carries the X11 hint"
     if grep -q 'ELECTRON_OZONE_PLATFORM_HINT=wayland' "$HOME_DIR/bin/autostart-later" \
+       && grep -q -- '--password-store=basic' "$HOME_DIR/bin/autostart-later" \
+       && grep -q -- '--disable-features=Vulkan' "$HOME_DIR/bin/autostart-later" \
        && [ -x "$HOME_DIR/bin/autostart-later" ]; then
-        ok "~/bin/autostart-later is moved to Wayland and stays executable"
+        ok "~/bin/autostart-later is moved to Wayland, disables Vulkan, and stays executable"
     else
         nope "~/bin/autostart-later was not moved, or lost its mode"
     fi
@@ -180,7 +199,7 @@ else
     fi
     # idempotent: a second run changes nothing and says so
     before=$(cat "$HOME_DIR/.local/share/applications/teams-webapp.desktop" "$HOME_DIR/.config/autostart/claude-desktop.desktop" "$HOME_DIR/bin/autostart-later" | md5sum)
-    out2=$("$MIGRATE" --home "$HOME_DIR" 2>&1)
+    out2=$(SANKASI_DMABUF_MARKER="$marker" "$MIGRATE" --home "$HOME_DIR" 2>&1)
     after=$(cat "$HOME_DIR/.local/share/applications/teams-webapp.desktop" "$HOME_DIR/.config/autostart/claude-desktop.desktop" "$HOME_DIR/bin/autostart-later" | md5sum)
     kept2=$(find "$HOME_DIR/.local/state/sankasi/wayland-migrate" -name '*.orig' 2>/dev/null | wc -l)
     if [ "$before" = "$after" ] && [ "$kept2" -eq "$kept" ]; then
@@ -190,7 +209,7 @@ else
     fi
     # --dry-run reports without touching
     printf '[Desktop Entry]\nExec=chrome --ozone-platform=x11\n' > "$HOME_DIR/.local/share/applications/dry.desktop"
-    out3=$("$MIGRATE" --home "$HOME_DIR" --dry-run 2>&1)
+    out3=$(SANKASI_DMABUF_MARKER="$marker" "$MIGRATE" --home "$HOME_DIR" --dry-run 2>&1)
     if printf '%s\n' "$out3" | grep -q 'would rewrite' && grep -q -- '--ozone-platform=x11' "$HOME_DIR/.local/share/applications/dry.desktop"; then
         ok "--dry-run reports the file and leaves it alone"
     else

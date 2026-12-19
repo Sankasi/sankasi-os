@@ -378,6 +378,32 @@ impl TerminalState {
         }
     }
 
+    /// BL10067: the anchor a batch of output must keep. `(history length before the batch, hold it)`.
+    ///
+    /// The view is held when it is above the bottom and the profile does not ask to follow output. The
+    /// shipped PTY path (`Tab::poll_output`, `SplitPane::poll_output`) drives the VT parser directly
+    /// rather than through [`TerminalState::feed_bytes`], so it has to take this anchor itself — before
+    /// BL10067 it did not, which is why BL2210's indicator never once appeared in a real Terminal: the
+    /// arriving output simply drifted the view down through the history and `scroll_held` was never set.
+    pub fn output_anchor(&self) -> (usize, bool) {
+        (self.scrollback.len(), self.scroll_offset > 0 && !self.scroll_on_output)
+    }
+
+    /// BL10067: the batch has been applied. While the view is held the offset grows with the history, so
+    /// the same lines stay at the top of the view; a profile that asks to follow output goes back to the
+    /// live screen. `anchor` is what [`TerminalState::output_anchor`] returned before the batch.
+    pub fn apply_output_anchor(&mut self, anchor: (usize, bool)) {
+        let (before, held) = anchor;
+        if held {
+            let grown = self.scrollback.len().saturating_sub(before);
+            self.scroll_offset = (self.scroll_offset + grown).min(self.scrollback.len());
+            self.scroll_held = true;
+        } else if self.scroll_offset > 0 {
+            self.scroll_offset = 0;
+            self.scroll_held = false;
+        }
+    }
+
     /// A key was typed: the view goes back to the live screen when the profile says so.
     pub fn on_keystroke(&mut self) {
         if self.scroll_on_keystroke {
@@ -386,9 +412,13 @@ impl TerminalState {
         }
     }
 
-    /// Whether the "jump to bottom" indicator shows: scrolled up, with output that arrived and was held back.
+    /// BL10067: whether the "New output ↓" button shows. The row asks for the explicit route back to
+    /// live output whenever the view is above the bottom, not only while output had arrived and been
+    /// held back (BL2210): reading older lines is enough. BL2210's own cases still hold — a held view
+    /// shows the button, and the live view (offset 0) shows nothing — so this is a widening, not a
+    /// change of meaning for anything BL2210 pinned.
     pub fn jump_to_bottom_visible(&self) -> bool {
-        self.scroll_offset > 0 && self.scroll_held
+        self.scroll_offset > 0
     }
 
     /// Back to the live screen (the indicator, End).

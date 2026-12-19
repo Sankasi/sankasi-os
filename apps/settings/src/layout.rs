@@ -152,6 +152,10 @@ pub fn sidebar_toggle(width: i32) -> (i32, i32, i32, i32) {
 pub const SEARCH_STEP: i32 = sankasi_toolkit::spacing::S2 as i32;
 /// The narrowest the search field may be (BL1779): "Search" and a typed query's start keep their inset inside it.
 pub const SEARCH_MIN_W: i32 = 120;
+/// BL5296 (review 2026-12-18): the hard floor the unified row's search field keeps when Back and Forward share the
+/// sidebar half — the 12 px magnifier, its 4 px gap, the placeholder's ~44 px and the field's right inset. Below it
+/// the two nav controls are the ones dropped rather than the field being squeezed into a clip.
+pub const SEARCH_HARD_MIN_W: i32 = 72;
 /// The search field inside the row when the buttons are at the left: left edge (clear of the cluster by `SEARCH_CLEARANCE`),
 /// top, width (to the sidebar edge at 232), height.
 pub const SEARCH_FIELD: (i32, i32, i32, i32) = (BUTTONS_INSET as i32 + SEARCH_CLEARANCE, 3, SIDEBAR_W - SEARCH_STEP - (BUTTONS_INSET as i32 + SEARCH_CLEARANCE), 22);
@@ -341,6 +345,17 @@ use sankasi_toolkit::titlebar_toolbar::{self as tb, Kind, Spec};
 pub const TOOL_ITEM_H: u32 = 22;
 /// The width of a Back / Forward control (a square control, as in the macOS toolbar).
 pub const TOOL_NAV_W: u32 = TOOL_ITEM_H;
+/// BL10066 (astra1217/settings-navigation-history): the Back / Forward targets in the unified toolbar are 28 pt: a square
+/// target that fills the 28 pt row's height at every scale (the toolkit's 22 px control height scales with the UI, as its
+/// chevron and field do), with the 14 pt chevron centred in it.
+pub const TOOL_NAV_TARGET: u32 = ROW_H as u32;
+/// BL10066: the Back / Forward chevron inside the target: 14 pt, centred.
+pub const TOOL_NAV_GLYPH: u32 = 14;
+thread_local! {
+    /// BL10066: the row's layout for the window it was laid out for (the last frame's): the paint reads the rects the
+    /// layout placed, so a test's frame and a press of the same frame see one row.
+    static LAST_ROW: std::cell::RefCell<Vec<Placed>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 /// The gap between the traffic lights and the first toolbar item (the component's ITEM_GAP).
 pub const TOOL_GAP: i32 = tb::ITEM_GAP as i32;
 /// The row item ids the component places (`titlebar_toolbar::Item::id`).
@@ -430,11 +445,28 @@ pub fn row_content(width: u32) -> (i32, i32, u32, u32) {
 /// the "Learn more" link after it, and the sidebar's collapse control at the row's right end. `title_w` and `learn_w` are
 /// the measured widths of the two texts (0 when neither is drawn).
 pub fn layout_row(width: u32, can_back: bool, can_forward: bool, title_w: u32, learn_w: u32) -> Vec<Placed> {
+    // BL5296 (review 2026-12-18, defect/20-settings-focus-ring: "Search remains clipped"): the field belongs to the
+    // row's sidebar half — the content band is painted from x 240 over anything wider — so its width is the room
+    // between where the component will place it and the sidebar's right step (SIDEBAR_W − SEARCH_STEP), never the
+    // whole-sidebar width `search_w()` asks for. When Back and Forward leave the room below the hard floor, the two
+    // nav controls are the ones dropped (the component's own rule for a control that does not fit) and the field
+    // takes the sidebar's half from its own start.
+    let (cx, _, _, _) = row_content(width);
+    let nav_w = (TOOL_NAV_TARGET + tb::ITEM_GAP) * ((can_back as u32 + can_forward as u32));
+    let field_room = |start: i32| ((SIDEBAR_W - SEARCH_STEP) as i32 - start).max(0) as u32;
+    let nav_start = cx as i32 + nav_w as i32;
+    let (can_back, can_forward, field_w) = if sidebar_w() <= 0 {
+        (can_back, can_forward, search_w())
+    } else if field_room(nav_start) >= SEARCH_HARD_MIN_W as u32 {
+        (can_back, can_forward, search_w().min(field_room(nav_start)))
+    } else {
+        (false, false, search_w().min(field_room(cx as i32)))
+    };
     // What the row asks the component for, in order: Back, Forward, the search field, the title, "Learn more".
     let asked: Vec<(ToolItem, Spec)> = [
-        if can_back { Some((ToolItem::Back, Spec { id: ToolItem::Back.id(), kind: Kind::Control, width: TOOL_NAV_W })) } else { None },
-        if can_forward { Some((ToolItem::Forward, Spec { id: ToolItem::Forward.id(), kind: Kind::Control, width: TOOL_NAV_W })) } else { None },
-        Some((ToolItem::Search, Spec { id: ToolItem::Search.id(), kind: Kind::Control, width: search_w() })),
+        if can_back { Some((ToolItem::Back, Spec { id: ToolItem::Back.id(), kind: Kind::Control, width: TOOL_NAV_TARGET })) } else { None },
+        if can_forward { Some((ToolItem::Forward, Spec { id: ToolItem::Forward.id(), kind: Kind::Control, width: TOOL_NAV_TARGET })) } else { None },
+        Some((ToolItem::Search, Spec { id: ToolItem::Search.id(), kind: Kind::Control, width: field_w })),
         if title_w > 0 { Some((ToolItem::Title, Spec { id: ToolItem::Title.id(), kind: Kind::Text, width: title_w })) } else { None },
         if learn_w > 0 { Some((ToolItem::LearnMore, Spec { id: ToolItem::LearnMore.id(), kind: Kind::Control, width: learn_w })) } else { None },
     ]
@@ -442,7 +474,11 @@ pub fn layout_row(width: u32, can_back: bool, can_forward: bool, title_w: u32, l
     .flatten()
     .collect();
     let specs: Vec<Spec> = asked.iter().map(|(_, sp)| *sp).collect();
-    let row = tb::layout(row_buttons(), width, &specs);
+    // BL10066: the field's rect is always asked for at the window's own width, so the component places it where the
+    // sidebar's field is (BL1689: clear of the traffic lights by its clearance, within the sidebar) whatever the room.
+    let sidebar_field = (ToolItem::Search, Spec { id: ToolItem::Search.id(), kind: Kind::Control, width: search_w() });
+    let row = tb::layout(row_buttons(), width, &specs)
+        .with_fixed(sidebar_field.1.id, sidebar_field.1.width);
     LAYOUTED.with(|c| c.set(true));
     // Each placed item is the one the component placed for that spec (an item that did not fit is simply absent).
     let mut out: Vec<Placed> = row
@@ -453,7 +489,13 @@ pub fn layout_row(width: u32, can_back: bool, can_forward: bool, title_w: u32, l
     // The sidebar's collapse control is its own, at the row's right end (clear of the buttons when they stand there).
     let (x, y, w, h) = sidebar_toggle(width as i32);
     out.push(Placed { item: ToolItem::SidebarToggle, rect: (x, y, w as u32, h as u32) });
+    LAST_ROW.with(|r| *r.borrow_mut() = out.clone());
     out
+}
+
+/// BL10066: the last laid-out row (what `layout_row` placed, for the paint that reads it rather than laying out again).
+pub fn last_row() -> Vec<Placed> {
+    LAST_ROW.with(|r| r.borrow().clone())
 }
 
 /// BL9958: the search field's width: the sidebar's width less its steps, and, when the window is too narrow for Back and
@@ -461,7 +503,7 @@ pub fn layout_row(width: u32, can_back: bool, can_forward: bool, title_w: u32, l
 /// `SEARCH_MIN_W`. The field starts clear of the traffic lights (the component does not place an item over them).
 pub fn search_w() -> u32 {
     let sb = sidebar_w().max(0) as u32;
-    let field_at = BUTTONS_INSET.max(TOOL_NAV_W * 2 + TOOL_GAP as u32 * 2);
+    let field_at = BUTTONS_INSET.max(TOOL_NAV_TARGET * 2 + TOOL_GAP as u32 * 2);
     let used = field_at.saturating_sub(BUTTONS_INSET);
     sb.saturating_sub(SEARCH_STEP as u32 * 2 + used).max(SEARCH_MIN_W as u32)
 }

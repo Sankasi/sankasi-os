@@ -1,13 +1,24 @@
 //! Ctrl+F6 moves from the terminal to its controls; Tab/Shift+Tab follow reading order.
 //! Escape or Ctrl+F6 returns to the shell, whose ordinary Tab key still completes commands.
+//!
+//! BL10039 (design review 17 Dec): Ctrl+F6 is the ONLY way into this mode — a click on the toolbar or a touch never enters
+//! it, and it blurs on any pointer press. Inside it, a plain Tab always belongs to the shell (so "ech" + Tab
+//! completes), and so does every key that is not focus navigation: typing a character leaves the mode and reaches
+//! the PTY rather than being swallowed by a control ring nobody asked for.
 
 use crate::{config::TermConfig, rail, tabs::{self, TabManager}};
-use sankasi_toolkit::{focus::{FocusAction, FocusItem, FocusManager, Role, KEY_TAB, KEY_ESC, KEY_ENTER, KEY_SPACE}, window::Modifiers, Rect};
+use sankasi_toolkit::{focus::{FocusAction, FocusItem, FocusManager, Role, KEY_TAB, KEY_ESC, KEY_ENTER, KEY_SPACE, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT}, window::Modifiers, Rect};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action { Tab(usize), Close(usize), Rail(usize), Pane(usize), NewTab, Split, SplitStacked }
 
 pub enum Outcome { Pass, Redraw, Activate(Action), Menu(usize), DismissMenu }
+
+/// BL10039: the keys that ARE focus navigation — the whole set [`sankasi_toolkit::focus::FocusManager::handle_key`]
+/// acts on. Anything else a person presses in focus-navigation mode is a character for the shell.
+fn is_focus_navigation(key: u32) -> bool {
+    matches!(key, KEY_TAB | KEY_ENTER | KEY_SPACE | KEY_ESC | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)
+}
 
 #[derive(Default)]
 pub struct TerminalFocus {
@@ -151,9 +162,17 @@ impl TerminalFocus {
             }
         }
 
-        // BL10039: a plain Tab always belongs to the focused terminal shell. A
-        // toolbar click must never trap completion inside the chrome controls.
-        if key == KEY_TAB && self.fm.focused_id().is_some() {
+        // BL10039 (design review 17 Dec 1:10 PM: "in Terminal if I type and press Tab it is not doing autocomplete"): Tab
+        // belongs to the shell whenever the TERMINAL CONTENT has focus, which is every ordinary case — the shell is
+        // focused on start-up, after Escape, after a click on the toolbar or a touch (main.rs blurs the chrome focus on
+        // every pointer press), and after typing (below). Inside focus navigation, entered only by Ctrl+F6, Tab and the
+        // arrows keep walking the controls: that is how a screen reader reaches the tab strip (BL494, BL1713, BL2223),
+        // and the mode is one Ctrl+F6 or one typed character away from being left.
+        // BL10039 (design review 17 Dec 1:10 PM): focus navigation is a mode the person leaves by typing. Every key that is
+        // not focus navigation itself — the focus manager consumes Tab, Enter, Space, Escape and the arrows, and
+        // nothing else — is a character the person meant for the shell, so it leaves the mode at once and reaches
+        // the PTY instead of being swallowed by a control ring nobody asked for. Chords (Ctrl/Alt/Super) are above.
+        if !self.menu && self.fm.focused_id().is_some() && !is_focus_navigation(key) {
             self.fm.blur();
             return Outcome::Pass;
         }
@@ -233,7 +252,8 @@ mod tests {
         let mut focus = TerminalFocus::default();
         focus.sync(&tabs, &rail, &config, (800, 600));
         let m = Modifiers::default();
-        focus.key(64, &m);
+        // BL10039: Ctrl+F6 is the way in (a plain F6 goes to the shell)
+        focus.key(64, &Modifiers { ctrl: true, ..m });
         focus.key(KEY_TAB, &m);
         assert!(matches!(focus.key(28, &m), Outcome::Activate(Action::Close(0))));
         focus.key(KEY_TAB, &m);
@@ -261,19 +281,92 @@ mod tests {
         assert_eq!(tabs.len(), 1, "keyboard activation closes the requested tab");
     }
 
+    /// BL10039 (design review 17 Dec 1:10 PM: "in Terminal if I type and press Tab it is not doing autocomplete"): inside
+    /// focus navigation, typing a character leaves the mode at once and the key reaches the shell, so "ech" + Tab
+    /// completes in the PTY instead of walking the toolbar.
     #[test]
-    fn bl10039_plain_tab_leaves_chrome_and_reaches_shell() {
+    fn bl10039_typing_a_character_leaves_focus_navigation_and_reaches_the_shell() {
         let config = TermConfig::default();
         let mut tabs = TabManager::new(&config);
         tabs.new_tab(&config);
         let rail = rail::Rail::new(rail::RailMode::Hidden);
         let mut focus = TerminalFocus::default();
         focus.sync(&tabs, &rail, &config, (800, 600));
-        let ctrl_f6 = Modifiers { ctrl: true, ..Modifiers::default() };
+        let plain = Modifiers::default();
+        // Ctrl+F6 is the only way in; a plain F6 and a click never are
+        assert!(matches!(focus.key(64, &plain), Outcome::Redraw | Outcome::Pass));
+        assert!(focus.fm.focused_id().is_none(), "BL10039: plain F6 must not enter focus navigation");
+        assert!(matches!(focus.key(64, &Modifiers { ctrl: true, ..plain }), Outcome::Redraw));
+        assert!(focus.fm.focused_id().is_some(), "BL10039: Ctrl+F6 enters focus navigation");
+        // "ech": every letter leaves the mode and is passed to the shell
+        for ch in [18u32, 33, 34] { // e, c, h
+            assert!(matches!(focus.key(ch, &plain), Outcome::Pass),
+                "BL10039: typing '{ch}' must reach the shell, not the chrome");
+            assert!(focus.fm.focused_id().is_none(), "BL10039: typing must leave focus navigation");
+        }
+        // the mode is still entered by Ctrl+F6, and a navigation key keeps it
+        focus.key(64, &Modifiers { ctrl: true, ..plain });
+        assert!(focus.fm.focused_id().is_some());
+        assert!(matches!(focus.key(KEY_DOWN, &plain), Outcome::Redraw),
+            "BL10039: the arrow keys stay focus navigation");
+        assert!(focus.fm.focused_id().is_some(), "BL10039: an arrow must not leave the mode");
+        assert!(matches!(focus.key(KEY_ESC, &plain), Outcome::Redraw));
+        assert!(focus.fm.focused_id().is_none(), "BL10039: Escape leaves the mode");
+    }
+
+    /// BL10039: the pointer blurs the chrome focus (main.rs on every press, and on window activation), so a toolbar
+    /// click followed by typing never leaves the keys stuck in the chrome: after the blur the shell takes them.
+    #[test]
+    fn bl10039_a_pointer_press_blurs_the_chrome_so_typing_reaches_the_shell() {
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        let rail = rail::Rail::new(rail::RailMode::Hidden);
+        let mut focus = TerminalFocus::default();
+        focus.sync(&tabs, &rail, &config, (800, 600));
+        let plain = Modifiers::default();
+        focus.key(64, &Modifiers { ctrl: true, ..plain });
+        assert!(focus.fm.focused_id().is_some());
+        // main.rs: `control_focus.fm.blur()` on every pointer press
+        focus.fm.blur();
+        assert!(focus.fm.focused_id().is_none());
+        assert!(matches!(focus.key(18, &plain), Outcome::Pass), "BL10039: after a click the shell types");
+    }
+
+    /// BL10039 (the row's test: "click toolbar then type \"ech\" Tab -> \"echo\""): Tab reaches the shell — and so
+    /// completes — in every state the person can be in: on start-up, after Escape, after a click on the toolbar or a
+    /// touch, and after typing. Inside focus navigation Tab still walks the controls for a screen reader, and the mode
+    /// is left by a typed character, a click or Escape.
+    #[test]
+    fn bl10039_tab_reaches_the_shell_in_every_state_the_person_can_be_in() {
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        let rail = rail::Rail::new(rail::RailMode::Hidden);
+        let mut focus = TerminalFocus::default();
+        focus.sync(&tabs, &rail, &config, (800, 600));
+        let plain = Modifiers::default();
+        let ctrl_f6 = Modifiers { ctrl: true, ..plain };
+        // the window opens with the content focused: Tab is the shell's
+        assert!(matches!(focus.key(KEY_TAB, &plain), Outcome::Pass), "BL10039: Tab completes on start-up");
+        // into the mode by Ctrl+F6 only, and Tab walks the controls there (screen readers)
         assert!(matches!(focus.key(64, &ctrl_f6), Outcome::Redraw));
         assert!(focus.fm.focused_id().is_some());
-        assert!(matches!(focus.key(KEY_TAB, &Modifiers::default()), Outcome::Pass));
+        assert!(matches!(focus.key(KEY_TAB, &plain), Outcome::Redraw),
+            "BL10039: inside focus navigation Tab walks the controls");
+        assert!(focus.fm.focused_key().is_some());
+        // Escape leaves, and the shell has Tab again
+        assert!(matches!(focus.key(KEY_ESC, &plain), Outcome::Redraw));
         assert!(focus.fm.focused_id().is_none());
+        assert!(matches!(focus.key(KEY_TAB, &plain), Outcome::Pass), "BL10039: Tab completes after Escape");
+        // and so has every character typed into the mode
+        focus.key(64, &ctrl_f6);
+        assert!(matches!(focus.key(18, &plain), Outcome::Pass), "BL10039: a typed letter leaves the mode");
+        assert!(matches!(focus.key(KEY_TAB, &plain), Outcome::Pass), "BL10039: Tab completes after typing");
+        // a click on the toolbar (main.rs blurs on every press) leaves it too
+        focus.key(64, &ctrl_f6);
+        focus.fm.blur();
+        assert!(matches!(focus.key(KEY_TAB, &plain), Outcome::Pass), "BL10039: Tab completes after a click");
     }
 }
 
@@ -294,12 +387,16 @@ mod bl494_tests {
         let mut font = FontCache::new(13.0);
         let mut theme = Theme::dark();
         theme.x.insert("focus_ring".into(), [17, 230, 201]);
+        // BL9126: the keyboard ring is drawn in the theme's `focus` token when it has one
+        // (controls::focus_ring_color), so a test that pins a colour must pin that one.
+        theme.x.insert("focus".into(), [17, 230, 201]);
         focus.sync(&tabs, &rail, &config, buf.size());
         let m = Modifiers::default();
         assert!(matches!(focus.key(KEY_TAB, &m), Outcome::Pass), "shell completion keeps Tab");
         let keys: Vec<_> = focus.fm.accessible_nodes().iter().map(|n| focus.fm.target_key(n.0).to_string()).collect();
         assert!(keys.iter().any(|k| k == "rail-0"));
-        assert!(matches!(focus.key(64, &m), Outcome::Redraw));
+        // BL10039: Ctrl+F6 is the way in (a plain F6 goes to the shell)
+        assert!(matches!(focus.key(64, &Modifiers { ctrl: true, ..m }), Outcome::Redraw));
         for (i, key) in keys.iter().enumerate() {
             if i > 0 { focus.key(KEY_TAB, &m); }
             assert_eq!(focus.fm.focused_key(), Some(key.as_str()));
@@ -329,6 +426,7 @@ mod menu_bl494_tests {
         let rail = rail::Rail::new(rail::RailMode::Hidden); let mut focus = TerminalFocus::default();
         focus.sync(&tabs, &rail, &cfg, (1000, 650));
         let mut theme = Theme::dark(); theme.x.insert("focus_ring".into(), [17, 230, 201]);
+        theme.x.insert("focus".into(), [17, 230, 201]); // BL9126: the ring is drawn in `focus`
         let mut buf = Renderer::new(1000, 650); let mut font = FontCache::new(13.0);
         for i in 0..crate::term::TerminalState::CONTEXT_MENU_ITEMS.len() {
             focus.key(KEY_TAB, &Modifiers::default());

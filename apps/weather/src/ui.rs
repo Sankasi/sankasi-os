@@ -294,6 +294,12 @@ impl WeatherUi {
     }
 
     pub fn allow_location(&mut self) {
+        // BL9666: with no service connected there is nothing to allow — an automatic
+        // place could never appear, so fall back to choosing a city instead of a dead end.
+        if !self.locator.available() {
+            self.choose_manually();
+            return;
+        }
         self.permission = self.broker.answer(true);
         self.use_auto_location();
     }
@@ -435,6 +441,11 @@ impl WeatherUi {
             let bx = SIDEBAR_W + (w - SIDEBAR_W) / 2 - btn_w / 2;
             let by = h / 2 - btn_h / 2;
             let btn_r = (bx, by, btn_w, btn_h);
+            // BL9666: a person who answered "no" keeps a clear way back — say the
+            // location is off and that a city is what brings the weather back.
+            if matches!(self.permission, LocationPermission::Denied) {
+                text_mid(buf, &mut fonts.body, SIDEBAR_W + (w - SIDEBAR_W) / 2, by - 28, "Location is off. Add a city to see the weather.", tok(theme, "text_secondary"));
+            }
             // BL4175: add-location button — radius sm (6 px) per design audit ux-audit-apps-2dec.md.
             let is_hover = self.hover.as_deref() == Some("add_location");
             button(buf, theme, fonts, btn_r, "Add a location", Kind::Primary, 6.0, is_hover);
@@ -959,7 +970,21 @@ impl WeatherUi {
         // service receives, matching actual behavior"): no location service is wired
         // (app.rs), and the chosen place's coordinates go to the Open-Meteo forecast
         // service to fetch the forecast. Say exactly that.
-        let body = "No location service is connected yet, so allowing location only records your answer. Whichever place you choose, its coordinates are sent to the Open-Meteo forecast service to fetch the weather.";
+        // BL9666 (pc5audit/weather-location-flow): the screen says no location service
+        // is connected, so "Use my location" is only offered when one actually is; the
+        // card explains the absence briefly and makes city selection the primary way.
+        let available = self.locator.available();
+        let (heading, body) = if available {
+            (
+                "Show weather for where you are?",
+                "No location service is connected yet, so allowing location only records your answer. Whichever place you choose, its coordinates are sent to the Open-Meteo forecast service to fetch the weather.",
+            )
+        } else {
+            (
+                "Show weather for a city",
+                "No location service is connected, so Weather cannot find where you are. Pick a city to see its weather.",
+            )
+        };
         // BL9766 (pc5audit/weather-empty-layout): the explanation sits on a
         // readable frosted onboarding card instead of bare text over the
         // saturated wallpaper. Text uses the larger headline/title3 roles
@@ -979,7 +1004,7 @@ impl WeatherUi {
         // the design team's location-unknown glyph (64 px, text_muted)
         self.glyphs.draw(buf, "location-unknown", 64, cx - 32, y, tok(theme, "text_muted"));
         y += 64 + 16;
-        text_mid(buf, &mut fonts.title2, cx, y, "Show weather for where you are?", tok(theme, "text_primary"));
+        text_mid(buf, &mut fonts.title2, cx, y, heading, tok(theme, "text_primary"));
         y += 28 + 8;
         for l in &lines {
             text_mid(buf, &mut fonts.headline, cx, y, l, tok(theme, "text_secondary"));
@@ -987,14 +1012,22 @@ impl WeatherUi {
         }
         y += 24;
         // BL4519: buttons describe outcomes — "Use my location" vs "Pick a city".
-        let (aw, mw) = (text_w(&fonts.headline, "Use my location") + 32, text_w(&fonts.headline, "Pick a city") + 32);
-        let allow = (cx - (aw + 8 + mw) / 2, y, aw, 32);
-        let manual = (allow.0 + aw + 8, y, mw, 32);
-        button(buf, theme, fonts, allow, "Use my location", Kind::Primary, 10.0, self.hover.as_deref() == Some("perm:allow"));
-        // BL4446 (design B3): the alternative path is a secondary button beside the primary, not plain text.
-        button(buf, theme, fonts, manual, "Pick a city", Kind::Secondary, 10.0, self.hover.as_deref() == Some("perm:manual"));
-        self.reg(items, allow, "perm:allow", "Use my location", FRole::Button, 10.0);
-        self.reg(items, manual, "perm:manual", "Pick a city", FRole::Button, 10.0);
+        // BL9666: with no service connected only "Pick a city" is offered, as the primary.
+        let mw = text_w(&fonts.headline, "Pick a city") + 32;
+        if available {
+            let aw = text_w(&fonts.headline, "Use my location") + 32;
+            let allow = (cx - (aw + 8 + mw) / 2, y, aw, 32);
+            let manual = (allow.0 + aw + 8, y, mw, 32);
+            button(buf, theme, fonts, allow, "Use my location", Kind::Primary, 10.0, self.hover.as_deref() == Some("perm:allow"));
+            // BL4446 (design B3): the alternative path is a secondary button beside the primary, not plain text.
+            button(buf, theme, fonts, manual, "Pick a city", Kind::Secondary, 10.0, self.hover.as_deref() == Some("perm:manual"));
+            self.reg(items, allow, "perm:allow", "Use my location", FRole::Button, 10.0);
+            self.reg(items, manual, "perm:manual", "Pick a city", FRole::Button, 10.0);
+        } else {
+            let manual = (cx - mw / 2, y, mw, 32);
+            button(buf, theme, fonts, manual, "Pick a city", Kind::Primary, 10.0, self.hover.as_deref() == Some("perm:manual"));
+            self.reg(items, manual, "perm:manual", "Pick a city", FRole::Button, 10.0);
+        }
     }
 
     // ---- input ----
@@ -1612,8 +1645,12 @@ mod bl9766_tests {
     #[test]
     fn bl9766_onboarding_title_uses_title2() {
         let src = include_str!("ui.rs");
-        assert!(src.contains("text_mid(buf, &mut fonts.title2, cx, y, \"Show weather for where you are?\""),
+        // BL9666: the heading text is chosen by whether a location service exists;
+        // the title2 role (the point of BL9766) must hold for both.
+        assert!(src.contains("text_mid(buf, &mut fonts.title2, cx, y, heading"),
             "onboarding title must use title2 role for readability");
+        assert!(src.contains("\"Show weather for where you are?\""),
+            "the connected-service heading text must still be shipped");
     }
 
     /// The sidebar city search field must have a clear input boundary:

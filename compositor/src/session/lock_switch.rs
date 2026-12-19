@@ -71,7 +71,22 @@ pub const SIDE_MARGIN: f32 = 32.0;
 
 /// The lock screen's layout in a frame of `w` x `h` physical px at scale `k`.
 pub fn mac(w: u32, h: u32, k: f32) -> login_mac::Geometry {
-    login_mac::geometry(w as f32, h as f32, k, 1.0, BottomAction::ALL.len())
+    let mut g = login_mac::geometry(w as f32, h as f32, k, 1.0, BottomAction::ALL.len());
+    // BL5307: the lock screen's password capsule follows the 320 px macOS login
+    // target, and the account column sits closer to the clock.  Keep the bottom
+    // actions in the shared geometry so hit testing remains unchanged.
+    let shift = 100.0 * k;
+    for r in [&mut g.avatar, &mut g.name, &mut g.field, &mut g.arrow, &mut g.status] {
+        r.1 -= shift;
+    }
+    let cx = w as f32 / 2.0;
+    let field_w = 320.0 * k;
+    g.field.0 = cx - field_w / 2.0;
+    g.field.2 = field_w;
+    g.name.0 = cx - field_w / 2.0;
+    g.name.2 = field_w;
+    g.arrow.0 = g.field.0 + g.field.2 - g.arrow.2 - 4.0 * k;
+    g
 }
 
 /// The bottom of the clock block (date and time) in a frame `h` px high at scale `k`.
@@ -157,7 +172,11 @@ pub fn look(state: &CompositorState, what: BottomAction) -> login_mac::ActionLoo
 }
 
 pub fn style(state: &CompositorState) -> login_mac::Style {
-    if state.display_modes.reduced_transparency { login_mac::Style::Opaque } else { login_mac::Style::Clear }
+    // Authentication controls stay solid and neutral over wallpaper. A
+    // translucent capsule picked up pink/blue wallpaper and made the password
+    // field and circular actions read as tinted glass instead of macOS controls.
+    let _ = state;
+    login_mac::Style::Opaque
 }
 
 /// The text's advance in px at `size` and `weight`.

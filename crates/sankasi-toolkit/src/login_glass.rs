@@ -1185,7 +1185,9 @@ pub fn label_pill_opaque(px: &mut [u8], w: u32, h: u32, k: f32, s: &str, size: f
 /// independently with ellipsis when it exceeds the column width. The chip
 /// background uses account_card glass (rim_light 0.45 α) or opaque dark
 /// surface when `reduced` is true.
-pub fn account_chip(px: &mut [u8], w: u32, h: u32, k: f32, name: &str, status: Option<&str>, cx: f32, top: f32, reduced: bool) -> Rect {
+/// BL5308 (loop #77): the capsule is the whole account tile; the label ink is
+/// tuned to the composited surface (WCAG 4.5:1), the selected rim stronger.
+pub fn account_chip(px: &mut [u8], w: u32, h: u32, k: f32, name: &str, status: Option<&str>, cx: f32, top: f32, tile: Rect, selected: bool, reduced: bool) -> Rect {
     let line_h = 16.0 * k;
     let gap = 4.0 * k;
     let chip_h = if status.is_some() { line_h + gap + line_h } else { line_h };
@@ -1217,16 +1219,29 @@ pub fn account_chip(px: &mut [u8], w: u32, h: u32, k: f32, name: &str, status: O
     let name_display = fit_line(name, name_size, 500);
     let status_display = status.map(|s| fit_line(s, status_size, 400));
 
-    let padx = name_size * 0.60;
     let name_tw = text_w(name_size, 500, &name_display);
-    let status_tw = status_display.as_ref().map_or(0.0, |s| text_w(status_size, 400, s));
-    let content_w = name_tw.max(status_tw);
-    let chip_w = (content_w + 2.0 * padx).min(max_w);
-    let r = (cx - chip_w / 2.0, top, chip_w, chip_h);
+    // BL5308 (loop #77): the capsule is the whole tile (BL5430: 12 px radius);
+    // the text block keeps its BL9145 position 4 px under the avatar.
+    let r = tile;
+    let rad = 12.0 * k;
+
+    // BL5308 (loop #77): pick the label ink against the backdrop under the capsule:
+    // white ink over dark/mid backdrops, near-black ink over bright ones, and the
+    // fill deepened until the ink keeps the WCAG 4.5:1 ratio on the composited surface.
+    let (ink, deepen) = {
+        let (mean, _) = sample_under(px, w, h, r);
+        let lum = (mean[0] * 0.299 + mean[1] * 0.587 + mean[2] * 0.114) / 255.0;
+        if lum > 0.45 {
+            ([29.0, 29.0, 31.0], [250.0, 250.0, 252.0])
+        } else {
+            ([255.0, 255.0, 255.0], [14.0, 16.0, 22.0])
+        }
+    };
 
     if reduced {
         let surface = [30.0, 32.0, 40.0];
-        fill(px, w, h, r, chip_h / 2.0, surface, surface, 1.0);
+        fill(px, w, h, r, rad, surface, surface, 1.0);
+        liquid_edge(px, w, h, r, rad, k, if selected { 0.80 } else { 0.45 }, 0.0);
     } else {
         // BL9267 (astra42/lock-user-capsules): use account_card material
         // tokens instead of generic white glass. Backdrop-adaptive tint
@@ -1235,32 +1250,76 @@ pub fn account_chip(px: &mut [u8], w: u32, h: u32, k: f32, name: &str, status: O
         // account_card spec. Replaces the previous opaque white fill that
         // read as "grey name/status plates" in loop 93 review.
         let t = brightness_under(px, w, h, r);
-        let tint_alpha = 0.208 + (0.38 - 0.208) * t;
+        let mut tint_alpha = if selected {
+            0.30 + (0.46 - 0.30) * t
+        } else {
+            0.208 + (0.38 - 0.208) * t
+        };
         let sat = 1.8 + (1.6 - 1.8) * t;
         let (mean, _) = sample_under(px, w, h, r);
         let lum = mean[0] * 0.299 + mean[1] * 0.587 + mean[2] * 0.114;
-        let tinted = [
+        let mut tinted = [
             (lum + (mean[0] - lum) * sat).clamp(0.0, 255.0),
             (lum + (mean[1] - lum) * sat).clamp(0.0, 255.0),
             (lum + (mean[2] - lum) * sat).clamp(0.0, 255.0),
         ];
-        fill(px, w, h, r, chip_h / 2.0, tinted, tinted, tint_alpha);
-        let rim_alpha = 0.14 + (0.18 - 0.14) * t;
-        ring(px, w, h, r, 1.0 * k, rim_alpha.max(0.45));
+        // BL5308 (loop #77): deepen the fill until the ink keeps 4.5:1 on the
+        // composited capsule surface — over a bright wallpaper the capsule stays
+        // light and the near-black ink carries the contrast; over a mid backdrop
+        // the fill moves away from mid grey in the ink's favour.
+        for _ in 0..14 {
+            let surf = [
+                mean[0] * (1.0 - tint_alpha) + tinted[0] * tint_alpha,
+                mean[1] * (1.0 - tint_alpha) + tinted[1] * tint_alpha,
+                mean[2] * (1.0 - tint_alpha) + tinted[2] * tint_alpha,
+            ];
+            if contrast_ratio(surf, ink) >= 4.5 {
+                break;
+            }
+            for c in 0..3 {
+                tinted[c] += (deepen[c] - tinted[c]) * 0.35;
+            }
+            tint_alpha = (tint_alpha + 0.10).min(0.92);
+        }
+        fill(px, w, h, r, rad, tinted, tinted, tint_alpha);
+        // BL5308 (loop #77): the selected tile's rim is the stronger focus cue.
+        let rim_alpha = if selected {
+            0.80
+        } else {
+            (0.14 + (0.18 - 0.14) * t).max(0.45)
+        };
+        liquid_edge(px, w, h, r, rad, k, rim_alpha, 0.0);
     }
 
     // Line 1: name centred horizontally, vertically at top of chip
     let name_y = top + (line_h - name_size) / 2.0;
-    draw_text(px, w, h, &name_display, name_size, 500, cx - name_tw / 2.0, name_y, [255.0; 3], 0.98);
+    draw_text(px, w, h, &name_display, name_size, 500, cx - name_tw / 2.0, name_y, ink, 0.98);
 
     // Line 2: status centred horizontally, below name with gap
     if let Some(ref sd) = status_display {
         let stw = text_w(status_size, 400, sd);
         let status_y = top + line_h + gap + (line_h - status_size) / 2.0;
-        draw_text(px, w, h, sd, status_size, 400, cx - stw / 2.0, status_y, [255.0; 3], 0.80);
+        draw_text(px, w, h, sd, status_size, 400, cx - stw / 2.0, status_y, ink, 0.88);
     }
 
     r
+}
+
+/// BL5308 (loop #77): WCAG relative luminance of an sRGB colour (0..255 channels).
+fn srgb_lin(c: f32) -> f32 {
+    let c = (c / 255.0).clamp(0.0, 1.0);
+    if c <= 0.03928 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// BL5308 (loop #77): WCAG contrast ratio between two sRGB colours (1..21).
+fn contrast_ratio(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let lum = |c: [f32; 3]| 0.2126 * srgb_lin(c[0]) + 0.7152 * srgb_lin(c[1]) + 0.0722 * srgb_lin(c[2]);
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 #[cfg(test)]
@@ -1648,8 +1707,24 @@ mod bl9272_lock_scrim_tests {
         let above = darkness(top.saturating_sub(4), top);
         let below = darkness(bottom + 1, bottom + 5);
         assert!(below > above, "the shadow falls below the digits (below {below}, above {above})");
+        // The darkest pixel of the WHOLE clock block is now dominated by the intentional contrast field
+        // (BL9524, tightened by BL5307 loop #39, date contrast per BL9571), which darkens a bright backdrop
+        // under the clock to hold the text contrast ratio — over this uniform 128/255 backdrop it lands at
+        // about 72/255 (0.28), which is a soft mid-dark tint, not near-black, and the sibling test above
+        // proves it has no hard edge anywhere. The "no near-black edging" sentinel therefore measures the
+        // shadow LAYER itself (the date's glass_ink_halo, alpha 0.24 of [14,28,40], never dilated): on the
+        // same backdrop it must stay light, and the composite must stay clear of true black.
+        let k = scale_for(w, h);
+        let cx = w as f32 / 2.0;
+        let draw_top = h as f32 * 0.085 - (font(CLOCK_PX_BL9233 * k, CLOCK_WEIGHT_BL9233).ascent() - CLOCK_PX_BL9233 * k * 0.78).max(0.0);
+        let date_top = h as f32 * 0.085 + CLOCK_PX_BL9233 * k + 6.0 * k;
+        let dw = text_w(DATE_PX * k, 500, "Sunday 13 December");
+        let mut halo = vec![128u8; (w * h * 4) as usize];
+        glass_ink_halo(&mut halo, w, h, "Sunday 13 December", DATE_PX * k, 500, cx - dw / 2.0, date_top);
+        let halo_darkest = (0..(w * h) as usize).map(|i| halo[i * 4]).min().unwrap();
+        assert!(halo_darkest > 80, "the shadow layer is a soft drop shadow, not an outline: its darkest pixel is {halo_darkest}");
         let darkest = (0..(w * h) as usize).map(|i| px[i * 4]).min().unwrap();
-        assert!(darkest > 80, "no near-black edging: the darkest shadow pixel is {darkest}");
+        assert!(darkest > 60, "no near-black edging anywhere in the clock block: the darkest pixel is {darkest}");
     }
 }
 

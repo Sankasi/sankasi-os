@@ -351,7 +351,7 @@
       "live": true
     },
     "window.open": {
-      "ms": 240,
+      "ms": 220,
       "curve": "spring",
       "owner": "compositor",
       "fallback": "fade",
@@ -374,7 +374,7 @@
       }
     },
     "window.close": {
-      "ms": 200,
+      "ms": 80,
       "curve": "standard",
       "owner": "compositor",
       "fallback": "instant",

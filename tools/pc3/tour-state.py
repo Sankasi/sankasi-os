@@ -12,6 +12,10 @@ import os
 import socket
 import sys
 
+# BL10035: TOUR_STATE_REPORT names a file to read as the inspect report: the screen tour's test runs the stand-in
+# session's report through this shipped parser instead of a second, drifting copy of it. A live tour never sets it.
+_REPORT_FILE = os.environ.get("TOUR_STATE_REPORT")
+
 # BL4484: python3 -I excludes the script directory from sys.path, so runtime_dir
 # must be found explicitly. Insert the script's own directory at the front.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -174,6 +178,14 @@ def line(rep):
 
 
 if __name__ == "__main__":
+    if _REPORT_FILE:
+        try:
+            with open(_REPORT_FILE) as f:
+                print(line(json.load(f)))
+        except (OSError, ValueError):
+            # as on the socket path: nothing is printed when the report cannot be read, the checks skip
+            pass
+        sys.exit(0)
     sock = compositor_sock()
     try:
         print(line(report(sock)))

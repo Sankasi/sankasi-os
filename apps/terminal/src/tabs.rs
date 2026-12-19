@@ -210,12 +210,35 @@ fn send_paste_bytes(state: &TerminalState, pty: Option<&PtySession>, text: &str)
     }
 }
 
+/// BL10067: run one chunk of the shell's output through the VT parser, holding the view where the reader
+/// put it while it arrives. The anchor is taken before the batch and applied after it
+/// ([`TerminalState::output_anchor`] / [`TerminalState::apply_output_anchor`]), so the same lines stay at
+/// the top of the view; a profile that asks to follow output goes back to the live screen.
+///
+/// One body behind `Tab::poll_output`, `SplitPane::poll_output` and their `feed_output` entry points: the
+/// poll loops hold a borrow of the PTY across the read, so they pass the two fields in rather than call a
+/// `&mut self` method.
+fn feed_parser_output(state: &mut TerminalState, parser: &mut vte::Parser, data: &[u8]) {
+    let anchor = state.output_anchor();
+    for &b in data {
+        parser.advance(state, b);
+    }
+    state.apply_output_anchor(anchor);
+}
+
 impl Tab {
     /// Create a new tab with default dimensions from config.
     pub fn new(config: &TermConfig) -> Self {
-        // BL9984: reserve the one-cell content inset; the default frame is exactly 80 columns.
-        let cols = (config.width.saturating_sub(8) / 8).max(40) as usize;
-        let rows = (crate::tabs::grid_height(config.height) / 18).max(10) as usize; // minus tab bar
+        // BL10085: the cell size follows the configured font, the same numbers
+        // apply_font_px uses — the old hard-coded 8 px column and 18 px row were
+        // the 13 px default's geometry and mis-sized every other font (BL9984's
+        // 648×464 frame opened 80×24 only by coincidence; BL10038's 800×696
+        // opened neither). BL9984: reserve the one-cell content inset; the
+        // default frame is exactly 80 columns at the 11 px default.
+        let (cw, ch0) = TerminalState::cell_for_font(config.font_size);
+        let ch = ((ch0 as f32 * config.line_height).round() as u32).max(8);
+        let cols = (config.width / cw.max(1)).saturating_sub(TerminalState::LEFT_INSET_CELLS as u32).max(20) as usize;
+        let rows = (crate::tabs::grid_height(config.height) / ch).max(10) as usize; // minus tab bar
         let mut state = TerminalState::new(cols, rows, config.scrollback_lines);
         // BL626: apply configurable paste confirmation threshold from terminal.json.
         state.paste_confirm_lines = config.paste_confirm_lines;
@@ -277,6 +300,13 @@ impl Tab {
         }
     }
 
+    /// BL10067: run one chunk of the shell's output through the VT parser, holding the view where the
+    /// reader put it. [`Tab::poll_output`] does exactly this for every read, so a test can drive the
+    /// shipped path without a PTY.
+    pub fn feed_output(&mut self, data: &[u8]) {
+        feed_parser_output(&mut self.state, &mut self.parser, data);
+    }
+
     /// Read what the shell wrote and run it through the VT parser. True when anything came.
     pub fn poll_output(&mut self) -> bool {
         let Some(pty) = self.pty.as_ref() else { return false };
@@ -286,9 +316,8 @@ impl Tab {
             match pty.read_output(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    for &b in &buf[..n] {
-                        self.parser.advance(&mut self.state, b);
-                    }
+                    // BL10067: the view is held where the reader put it while output arrives.
+                    feed_parser_output(&mut self.state, &mut self.parser, &buf[..n]);
                     any = true;
                 }
                 Err(_) => {
@@ -685,6 +714,12 @@ impl SplitPane {
         }
     }
 
+    /// BL10067: run one chunk of the shell's output through the VT parser, holding the view where the
+    /// reader put it — the same entry point [`Tab::feed_output`] gives a tab, for a split pane.
+    pub fn feed_output(&mut self, data: &[u8]) {
+        feed_parser_output(&mut self.state, &mut self.parser, data);
+    }
+
     /// Read what the shell wrote into the grid. True when anything came.
     pub fn poll_output(&mut self) -> bool {
         let Some(pty) = self.pty.as_ref() else { return false };
@@ -694,9 +729,8 @@ impl SplitPane {
             match pty.read_output(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    for &b in &buf[..n] {
-                        self.parser.advance(&mut self.state, b);
-                    }
+                    // BL10067: the view is held where the reader put it while output arrives.
+                    feed_parser_output(&mut self.state, &mut self.parser, &buf[..n]);
                     any = true;
                 }
                 Err(_) => {

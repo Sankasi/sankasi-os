@@ -139,6 +139,11 @@ mod bl5290_loop96_tests;
 #[cfg(test)]
 mod bl5290_loop115_tests;
 #[cfg(test)]
+mod bl5290_loop128_tests;
+#[cfg(test)]
+#[path = "bl5290_loop131_tests.rs"]
+mod bl5290_loop131_tests;
+#[cfg(test)]
 mod bl5290_loop64_tests;
 #[cfg(test)]
 #[path = "bl5290_loop77_tests.rs"]
@@ -300,10 +305,16 @@ mod workflows;
 mod crypto;
 mod rootview;
 mod follow;
+/// BL10087: live folder updates — the open folder watched with inotify, debounced 100 ms.
+mod live;
 /// BL3395: Screenshot watch — Files/Photos appearance tracking, inotify events, timing budgets.
 #[cfg(test)]
 #[path = "bl3395_screenshot_watch.rs"]
 mod bl3395_screenshot_watch;
+/// BL10087: the open folder updates live (inotify watch, 100 ms debounce, partial-download bar).
+#[cfg(test)]
+#[path = "bl10087_tests.rs"]
+mod bl10087_tests;
 mod mountedit;
 mod batch4;
 mod askcall;
@@ -331,6 +342,8 @@ mod bl1668_tests;
 mod bl1669_tests;
 #[cfg(test)]
 mod bl1715_tests;
+#[cfg(test)]
+mod bl9624_tests;
 mod panes;
 mod compare;
 mod diskusage;
@@ -382,9 +395,11 @@ mod a11y_tree;
 #[cfg(test)]
 mod bl3436_a11y_e2e;
 mod tabs;
+mod typeahead;
 mod vibrant;
-/// How long a drag must rest on a folder before it opens (the macOS spring-loaded delay).
-const SPRING_MS: u64 = 700;
+/// BL10065 (astra1217/files-spring-folders, P1): how long a drag must rest on a folder before it opens — 600 ms
+/// (it was 700, BL867).
+const SPRING_MS: u64 = 600;
 
 /// BL867: what the drag over this window is resting on.
 #[derive(Default)]
@@ -394,6 +409,9 @@ struct DndHover {
     position: Option<(i32, i32)>,
     since: Option<std::time::Instant>,
     opened: bool,
+    /// BL10065: the folder this drag began in, recorded the first time it springs into another one. Escape puts the
+    /// drag back here.
+    origin: Option<std::path::PathBuf>,
 }
 
 /// BL4044: the pointer left the Files window (into the overview, another window, the bar): no row is under it any more. Without this the last
@@ -405,9 +423,12 @@ fn pointer_left(content: &mut ContentView) -> bool {
 
 /// Clear feedback when the incoming drag leaves or its transfer is cancelled.
 fn leave_file_drag(dnd: &mut Option<DndHover>, content: &mut ContentView) -> bool {
-    let changed = dnd.take().is_some() || content.drop_target_index.is_some() || content.content_drag_over;
+    let changed = dnd.take().is_some() || content.drop_target_index.is_some() || content.content_drag_over
+        // BL10065: the spring outline goes with it
+        || content.spring_target_index.is_some();
     content.hovered_index = None;
     content.drop_target_index = None;
+    content.spring_target_index = None;
     // BL2821: clear the empty-folder drop zone flag when the drag leaves.
     content.content_drag_over = false;
     changed
@@ -422,13 +443,39 @@ fn spring_step(dnd: &mut Option<DndHover>, model: &mut FileModel, content: &mut 
     }
     let Some(e) = model.entries().get(i).filter(|e| e.is_dir).cloned() else { return false };
     debug::log(format!("spring: opened {}", e.path.display()));
+    // BL10065: remember where this drag began, once, so Escape can put it back
+    if d.origin.is_none() {
+        d.origin = Some(std::path::PathBuf::from(model.current_path_str()));
+    }
     model.navigate_to(&e.path.to_string_lossy());
     content.hovered_index = None;
     content.drop_target_index = None;
+    content.spring_target_index = None;
     d.row = None;
     d.since = None;
     d.opened = false;
     true
+}
+
+/// BL10065: Escape while a drag is running cancels the spring-loaded navigation — the drag goes back to the folder it
+/// began in and its highlight goes with it. True when the picture changed (a drag was running).
+fn spring_cancel(dnd: &mut Option<DndHover>, model: &mut FileModel, content: &mut view::ContentView) -> bool {
+    let Some(d) = dnd.as_mut() else { return false };
+    let changed = d.origin.is_some() || content.spring_target_index.is_some() || content.drop_target_index.is_some();
+    if let Some(origin) = d.origin.clone() {
+        // Only when we are somewhere else: the drag has not sprung yet, or is already back
+        if std::path::Path::new(model.current_path_str()) != origin.as_path() {
+            debug::log(format!("spring: cancelled, back to {}", origin.display()));
+            model.navigate_to(&origin.to_string_lossy());
+        }
+    }
+    // the drag itself is over: nothing is resting on a folder any more
+    *dnd = None;
+    content.hovered_index = None;
+    content.drop_target_index = None;
+    content.spring_target_index = None;
+    content.content_drag_over = false;
+    changed
 }
 
 /// BL867: the drag moved to window point (x, y): which folder row it is over (a folder only), highlighted like a hover; the clock
@@ -447,6 +494,8 @@ fn drag_over(dnd: &mut Option<DndHover>, model: &mut FileModel, content: &mut vi
     }
     content.hovered_index = row;
     content.drop_target_index = row;
+    // BL10065: the folder the drag is resting on wears the spring outline until it opens or the drag leaves
+    content.spring_target_index = row;
     // BL2821: flag content-area drag for the empty-folder drop zone when no folder row is targeted.
     let in_content = x >= sbw && y >= content_top(model) as i32;
     content.content_drag_over = in_content && row.is_none();
@@ -459,6 +508,7 @@ fn complete_file_drop(model: &mut FileModel, sidebar: &mut Sidebar, content: &mu
     let drag = dnd.take();
     content.hovered_index = None;
     content.drop_target_index = None;
+    content.spring_target_index = None;
     if drag.as_ref().and_then(|drag| drag.position).is_some_and(|(x, y)|
         x >= 0 && x < layout::sidebar_w() as i32 && y >= layout::sidebar_top() && y < size.1 as i32 - 28) {
         for path in paths.iter().filter(|path| path.is_dir()) {
@@ -512,12 +562,17 @@ mod bl10020_tests;
 #[cfg(test)]
 mod bl10061_tests;
 #[cfg(test)]
+#[path = "bl9623_tests.rs"]
+mod bl9623_tests;
+#[cfg(test)]
 mod bl10062_tests;
 #[cfg(test)]
 mod bl10063_tests;
 /// BL10063 (astra1217/files-conflict-comparison, P1): the 560 pt solid conflict sheet: two equal columns, 48 pt icons,
 /// filename, size, modified, parent path; Skip, Keep Both and Replace each do their own thing.
 mod conflict_sheet;
+#[cfg(test)]
+mod bl10064_tests;
 #[cfg(test)]
 mod bl10022_tests;
 #[cfg(test)]
@@ -686,6 +741,8 @@ fn main() {
     let mut menu_flags: Vec<bool> = Vec::new(); // BL1848: clicks on Open in Files notifications
     model.set_async_listing(true);
     model.enable_background_transfers();
+    // BL10087: arm the live folder watch before the loop, so its descriptor is in the first wait's poll set.
+    model.sync_live_watch();
     cloud::load_accounts(); // BL1933: the cloud accounts, before the sidebar lists them
     let mut sidebar = Sidebar::new();
     let mut toolbar = Toolbar::new();
@@ -833,6 +890,8 @@ fn main() {
         let mut a11y_fds = vec![a11y.wake_fd()];
         if let Some(fd) = model.transfer_fd() { a11y_fds.push(fd); }
         if let Some(fd) = model.follow_fd() { a11y_fds.push(fd); }
+        // BL10087: the live folder watch wakes the loop the moment another process touches the open folder.
+        a11y_fds.extend(model.live_fds());
         // BL9573: only poll the provider wake FD when a listener keeps its
         // write end alive; a closed end reports POLLHUP every call and the
         // event loop spins at 100 % CPU even at idle.
@@ -846,7 +905,10 @@ fn main() {
         let name_tip_pending = name_tip.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < trash_view::TOOLTIP_DELAY_MS + 100);
         let dir_tip_pending = dir_tip.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < trash_view::TOOLTIP_DELAY_MS + 100);
         let spring_wait = crate::chooser::pending() || tip_pending || trash_tip_pending || name_tip_pending || dir_tip_pending || dnd.as_ref().is_some_and(|d| d.row.is_some() && !d.opened) || rules_rx.is_some();
-        let events = if transfer_changed || network_changed || first_frame { window.wait_events_or_fds(&a11y_fds, 0) } else if animating { window.wait_events_or_fds(&a11y_fds, 16) } else if let Some(wake) = model.search_wake(std::time::Instant::now()) { window.wait_events_or_fds(&a11y_fds, wake.as_millis().min(50) as i32) } else if spring_wait || model.network_pending() || model.announce_waiting() || model.ask_pending() || model.root_pending() { window.wait_events_or_fds(&a11y_fds, 50) } else { window.wait_events_or_fds(&a11y_fds, 60_000) };
+        // BL10087: a debounced live reload must not wait past its deadline (the 60 s idle wait would make the
+        // update look like it never came), so the wait is capped at the debounce's remaining time.
+        let live_wait = model.live_wait_ms();
+        let events = if transfer_changed || network_changed || first_frame { window.wait_events_or_fds(&a11y_fds, 0) } else if animating { window.wait_events_or_fds(&a11y_fds, 16) } else if let Some(wake) = model.search_wake(std::time::Instant::now()) { window.wait_events_or_fds(&a11y_fds, wake.as_millis().min(50) as i32) } else if spring_wait || model.network_pending() || model.announce_waiting() || model.ask_pending() || model.root_pending() { window.wait_events_or_fds(&a11y_fds, 50) } else if let Some(ms) = live_wait { window.wait_events_or_fds(&a11y_fds, ms as i32) } else { window.wait_events_or_fds(&a11y_fds, 60_000) };
         // BL1917: any input keeps a root session alive
         if !events.is_empty() { model.root_touch(shared_links::now()); }
         // BL2965: a command chosen in the top bar's application menu runs as its shortcut would; what is enabled follows the selection
@@ -886,6 +948,10 @@ fn main() {
         if model.poll_workflow() { needs_redraw = true; }
         if model.poll_root(shared_links::now()) { needs_redraw = true; }
         if model.poll_follow() { needs_redraw = true; }
+        // BL10087: the open folder updates live. A folder reload (debounced 100 ms) repaints the listing with
+        // the selection and scroll intact; a Trash change repaints so the sidebar's Trash count follows.
+        let (live_reload, live_trash) = model.poll_live();
+        if live_reload || live_trash { needs_redraw = true; }
         // BL2016: the file chooser portal answered
         if model.poll_folder_chooser() { needs_redraw = true; }
         if model.announce_tick(std::time::Instant::now()) { /* still waiting: the loop wakes again */ }
@@ -1006,6 +1072,11 @@ fn main() {
                             model.cancel_search();
                             model.set_search("");
                             needs_redraw = true;
+                        } else if *keycode == 1 && dnd.is_some() {
+                            // BL10065: Escape during a drag cancels the spring-loaded navigation
+                            if spring_cancel(&mut dnd, &mut model, &mut content) {
+                                needs_redraw = true;
+                            }
                         } else {
                             let alt = modifiers.alt;
                             let ctrl = modifiers.ctrl;
@@ -1117,7 +1188,8 @@ fn main() {
                             && pointer.1 < tb_y + tb_h as i32
                             && model.active_dialog.is_none()
                         {
-                            toolbar.tooltip_at(tb_w, pointer.0 - tb_x, pointer.1 - tb_y, tb_h as i32).map(str::to_string)
+                            // BL9626: at the filesystem root the Up control's tip says "No parent folder".
+                            toolbar.tooltip_at(tb_w, pointer.0 - tb_x, pointer.1 - tb_y, tb_h as i32, model.can_go_up()).map(str::to_string)
                         } else {
                             None
                         }
@@ -1501,6 +1573,7 @@ fn main() {
                         dnd = None;
                         content.hovered_index = None;
                         content.drop_target_index = None;
+                        content.spring_target_index = None;
                         needs_redraw = true;
                     }
                 }
@@ -1534,6 +1607,7 @@ fn main() {
                         dnd = None;
                         content.hovered_index = None;
                         content.drop_target_index = None;
+                        content.spring_target_index = None;
                     }
                     needs_redraw = true;
                 }
@@ -3570,6 +3644,13 @@ fn draw_frame(
         content.draw_selection_overlay(buf, theme, &model.selected_indices(), pw, model.entries().len(), model.marquee, &nested);
     }
 
+    // BL9625: the type-ahead prefix the keyboard is typing, over the first rows while it is active. The listing under
+    // it is untouched: type-ahead moves the selection, it never filters the directory.
+    if model.type_ahead_active() && !model.is_split() {
+        let body_w = w as i32 - sidebar_w as i32 - if model.preview_open { layout::inspector_w() as i32 } else { 0 };
+        typeahead::draw(buf, theme, font, model, content, sidebar_w as i32, content_y, body_w);
+    }
+
     // FX5/FX14: the preview pane (the inspector) at the right, following the selection
     if model.preview_open && layout::inspector_w() > 0 {
         let pw = layout::inspector_w();
@@ -3603,12 +3684,27 @@ fn draw_frame(
     // the full footer width without reserving space for a duplicate meter.
     let status_end = w as i32 - 16;
     let status_text = view::fit_cell_text(font, &model.status_text(), status_end - tx);
+    // BL9624 (astra58/files-selected-count-status): the selection summary is its own 11 px (Caption role) text, 12 px
+    // after the directory totals, measured against the space that is left on its own — the totals keep the width they
+    // need and the summary is never truncated by them, and vice versa.
+    let summary_x = tx + font.measure(&status_text).ceil() as i32 + 12;
+    let summary = model.selection_summary().map(|s| {
+        let avail = (status_end - summary_x).max(0);
+        // BL9298's 11 px metadata size for this strip (the Caption role's token is 12 px here), at the window's text scale
+        let size = 11.0 * font.role_scale();
+        let mut cf = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+        cf.set_size(size);
+        let fit = view::fit_cell_text(&cf, &s, avail);
+        let width = cf.measure(&fit).ceil() as i32;
+        (fit, width, size)
+    });
+    let text_end = summary.as_ref().map_or(tx + font.measure(&status_text).ceil() as i32, |(_, w, _)| summary_x + w);
     // BL9350 (astra48/files-footer-capsule): when an active status message is
     // present (error, notice, selection), constrain to content width + 24 px
     // padding and apply card material with rim_light 0.45 α. When idle (item
     // counts only), no capsule is drawn — just bare text on clear glass.
     if model.has_active_status() {
-        let text_w = font.measure(&status_text).ceil() as i32;
+        let text_w = text_end - tx;
         let capsule_pad = 12i32; // 12 px each side = 24 px total padding
         let capsule_w = (text_w + capsule_pad * 2).min(status_end - tx);
         let capsule_x = tx;
@@ -3622,11 +3718,16 @@ fn draw_frame(
         }
     }
     sankasi_toolkit::text::draw_text_baseline(buf, font, tx, baseline_y, &status_text, status_fg);
+    if let Some((fit, _, size)) = summary.as_ref() {
+        let mut cf = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+        cf.set_size(*size);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut cf, summary_x, baseline_y, fit, status_fg);
+    }
     // BL1756: a busy listing shows an indeterminate spinner and the word "Loading" after the status text. Under Reduce motion the
     // spinner is paused (a static ring) and the label stays. Design spec (pending): the spinner is the toolkit's placeholder.
     if busy::loading(model) {
         let angle = sankasi_motion::micro::spinner_angle_deg(busy::elapsed_ms(), theme.reduce_motion) as f32;
-        let sx = tx + font.measure(&status_text).ceil() as i32 + 18;
+        let sx = text_end + 18;
         if sx + 90 < status_end {
             sankasi_toolkit::controls::draw_arc_spinner(buf, sx as f32, status_y as f32 + statusbar_h as f32 / 2.0, 6.0, status_fg, angle);
             sankasi_toolkit::text::draw_text_baseline(buf, font, sx + 14, baseline_y, "Loading\u{2026}", status_fg);
@@ -5150,6 +5251,170 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// BL10065: rest the drag on folder `name` long enough that it springs open, and say where we ended up.
+    fn spring_into(dnd: &mut Option<DndHover>, model: &mut FileModel, content: &mut view::ContentView, name: &str) -> bool {
+        let (fx, fy) = entry_point(model, name);
+        drag_over(dnd, model, content, fx, fy, 1200);
+        // the drag has rested past the 600 ms delay
+        dnd.as_mut().unwrap().since = Some(std::time::Instant::now() - std::time::Duration::from_millis(SPRING_MS + 50));
+        spring_step(dnd, model, content)
+    }
+
+    /// BL10065 (astra1217/files-spring-folders, P1): the delay is 600 ms — a drag that has rested 590 ms has not opened
+    /// the folder, one that has rested 600 ms has.
+    #[test]
+    fn a_folder_opens_after_600_ms_and_not_before() {
+        let d = tmp("spring-600");
+        std::fs::create_dir_all(d.join("adir/inner")).unwrap();
+        let (mut model, mut content) = model_in(&d);
+        let mut dnd = Some(DndHover::default());
+        let (fx, fy) = entry_point(&model, "adir");
+        drag_over(&mut dnd, &mut model, &mut content, fx, fy, 1200);
+        dnd.as_mut().unwrap().since = Some(std::time::Instant::now() - std::time::Duration::from_millis(SPRING_MS - 10));
+        assert!(!spring_step(&mut dnd, &mut model, &mut content), "590 ms is not yet");
+        assert_eq!(model.current_path_str(), d.to_string_lossy());
+        dnd.as_mut().unwrap().since = Some(std::time::Instant::now() - std::time::Duration::from_millis(SPRING_MS + 10));
+        assert!(spring_step(&mut dnd, &mut model, &mut content), "600 ms opens it");
+        assert_eq!(model.current_path_str(), d.join("adir").to_string_lossy());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// BL10065: the folder the drag is resting on wears the 2 pt spring outline — #007AFF in Light, #0A84FF in Dark —
+    /// and the list rows stay 28 pt.
+    #[test]
+    fn the_springing_folder_is_outlined_in_the_solid_accent_and_rows_stay_28_pt() {
+        let d = tmp("spring-outline");
+        std::fs::create_dir_all(d.join("adir/inner")).unwrap();
+        let (mut model, mut content) = model_in(&d);
+        let mut dnd = Some(DndHover::default());
+        let (fx, fy) = entry_point(&model, "adir");
+        drag_over(&mut dnd, &mut model, &mut content, fx, fy, 1200);
+        let i = model.entries().iter().position(|e| e.name == "adir").unwrap();
+        assert_eq!(content.spring_target_index, Some(i), "the folder row is the spring target");
+
+        let row_h = view::list_row_h();
+        assert_eq!(row_h, view::LIST_ROW_H, "list rows stay 28 pt");
+        let (w_px, h_px) = (1200u32, 720u32);
+        let frame = |content: &view::ContentView, theme: &sankasi_ui::theme::Theme| -> Vec<u32> {
+            let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+            let mut icons = sankasi_toolkit::icons::IconCache::new();
+            let mut buf = sankasi_toolkit::render::Renderer::new(w_px, h_px);
+            crate::draw_frame(&mut buf, theme, &mut font, &mut icons, &model, &Sidebar::new(), &crate::toolbar::Toolbar::new(), content);
+            buf.pixels().to_vec()
+        };
+        for dark in [true, false] {
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            let want = sankasi_toolkit::render::rgb_to_u32(view::spring_outline_colour(dark));
+            content.drop_target_index = None;
+            content.spring_target_index = None;
+            let before = frame(&content, &theme);
+            // exactly what drag_over leaves: the row is both the drop target and the folder about to spring open
+            content.drop_target_index = Some(i);
+            content.spring_target_index = Some(i);
+            let after = frame(&content, &theme);
+            assert_eq!(before.len(), after.len());
+            let at = |k: usize| after[k];
+            // The row's own geometry (as BL1146 documents it): the highlight box starts 2 px into the row and is
+            // row_h - 4 tall; the spring outline is inset 2 pt further inside it.
+            let row_top = content_top(&model) + crate::view::LIST_HEADER_H as i32 + row_h * i as i32 + 2;
+            let cx = layout::sidebar_w() as i32 + 12 + 8 + ((content_w(&model, 1200) - 24 - 16) / 2);
+            // walk the column through the row: the solid spring colour must appear as exactly two runs (the ring's
+            // top and bottom edges), each SPRING_OUTLINE_W thick, the first starting 2 pt inside the row's box
+            let mut runs: Vec<(i32, i32)> = Vec::new();
+            let mut run: Option<(i32, i32)> = None;
+            for dy in -4..(row_h + 4) {
+                let y = row_top + dy;
+                if at((y as u32 * w_px + cx as u32) as usize) == want {
+                    match run {
+                        Some((s, _)) => run = Some((s, y)),
+                        None => run = Some((y, y)),
+                    }
+                } else if let Some((s, e)) = run.take() {
+                    runs.push((s, e));
+                }
+            }
+            if let Some((s, e)) = run {
+                runs.push((s, e));
+            }
+            let band = view::SPRING_OUTLINE_W as i32;
+            assert_eq!(runs.len(), 2, "{} theme: the spring outline crosses column {cx} in {} runs {:?}, want 2 (top and bottom edge)",
+                if dark { "dark" } else { "light" }, runs.len(), runs);
+            for (n, (s, e)) in runs.iter().enumerate() {
+                assert_eq!(e - s + 1, band, "{} theme: spring edge {n} is {} px thick at x {cx}, want {band} pt",
+                    if dark { "dark" } else { "light" }, e - s + 1);
+            }
+            let inset = runs[0].0 - row_top;
+            assert!((2..=3).contains(&inset),
+                "{} theme: the top edge starts {inset} px into the row's box, want a {} pt inset",
+                if dark { "dark" } else { "light" }, view::SPRING_OUTLINE_W as i32);
+            // and the drag really changed that row: without the drag the column holds no spring colour at all
+            assert!(!(-4..(row_h + 4)).any(|dy| before[((row_top + dy) as u32 * w_px + cx as u32) as usize] == want),
+                "{} theme: the spring colour is the drag's, not the plain row's", if dark { "dark" } else { "light" });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// BL10065: drag through two nested folders, cancel with Escape — the drag is back where it began.
+    #[test]
+    fn dragging_through_two_nested_folders_and_cancelling_with_escape_restores_the_original_location() {
+        let d = tmp("spring-nested-cancel");
+        std::fs::create_dir_all(d.join("adir/inner")).unwrap();
+        let (mut model, mut content) = model_in(&d);
+        let mut dnd = Some(DndHover::default());
+        let start = d.to_string_lossy().to_string();
+
+        assert!(spring_into(&mut dnd, &mut model, &mut content, "adir"), "the first folder opens");
+        assert_eq!(model.current_path_str(), d.join("adir").to_string_lossy());
+        assert!(spring_into(&mut dnd, &mut model, &mut content, "inner"), "and the one inside it");
+        assert_eq!(model.current_path_str(), d.join("adir/inner").to_string_lossy(), "two nested folders deep");
+
+        // Escape cancels: back to where the drag began, and nothing is highlighted any more
+        assert!(spring_cancel(&mut dnd, &mut model, &mut content), "escape cancelled the spring");
+        assert_eq!(model.current_path_str(), start, "the original location is restored");
+        assert_eq!(content.spring_target_index, None, "the spring outline is gone");
+        assert_eq!(content.drop_target_index, None);
+        assert_eq!(content.hovered_index, None);
+        assert!(dnd.is_none(), "and the drag itself is over");
+
+        // With no drag running, Escape is nobody's business
+        assert!(!spring_cancel(&mut None, &mut model, &mut content), "no drag, nothing to cancel");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// BL10065: the same drag, dropped instead of cancelled — the files land in the folder the drag ended in.
+    #[test]
+    fn dragging_through_two_nested_folders_and_dropping_puts_the_files_there() {
+        let d = tmp("spring-nested-drop");
+        std::fs::create_dir_all(d.join("adir/inner")).unwrap();
+        std::fs::write(d.join("payload.txt"), b"payload").unwrap();
+        let (mut model, mut content) = model_in(&d);
+        let mut sidebar = Sidebar::new();
+        let mut dnd = Some(DndHover::default());
+
+        assert!(spring_into(&mut dnd, &mut model, &mut content, "adir"));
+        assert!(spring_into(&mut dnd, &mut model, &mut content, "inner"));
+        assert_eq!(model.current_path_str(), d.join("adir/inner").to_string_lossy());
+
+        // The drop lands on the folder the drag is showing: the dragged file goes into adir/inner
+        let payload = d.join("payload.txt");
+        let size = (1200u32, 720u32);
+        complete_file_drop(&mut model, &mut sidebar, &mut content, &mut dnd, &[payload.clone()], size);
+        let landed = d.join("adir/inner/payload.txt");
+        assert!(landed.exists(), "the file was dropped into the folder the drag ended in: {:?}", std::fs::read_dir(d.join("adir/inner")).map(|it| it.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>()).unwrap_or_default());
+        assert_eq!(std::fs::read_to_string(&landed).unwrap(), "payload", "and its contents came along");
+        assert_eq!(content.spring_target_index, None, "the outline is gone after the drop");
+        assert_eq!(content.drop_target_index, None);
+
+        // The cancel path leaves the destination exactly as it was
+        let (mut model2, mut content2) = model_in(&d);
+        let mut dnd2 = Some(DndHover::default());
+        assert!(spring_into(&mut dnd2, &mut model2, &mut content2, "adir"));
+        assert!(spring_into(&mut dnd2, &mut model2, &mut content2, "inner"));
+        assert!(spring_cancel(&mut dnd2, &mut model2, &mut content2));
+        assert_eq!(model2.current_path_str(), d.to_string_lossy(), "the cancelled drag is back at the start");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn dropped_files_are_copied_into_the_folder_they_were_dropped_on_and_names_in_the_way_are_left_alone() {
         let d = tmp("drop");
@@ -5387,6 +5652,18 @@ mod bl1756_tests;
 #[cfg(test)]
 #[path = "bl10001_tests.rs"]
 mod bl10001_tests;
+
+#[cfg(test)]
+#[path = "bl9622_tests.rs"]
+mod bl9622_tests;
+
+#[cfg(test)]
+#[path = "bl9626_tests.rs"]
+mod bl9626_tests;
+
+#[cfg(test)]
+#[path = "bl9625_tests.rs"]
+mod bl9625_tests;
 
 
 #[cfg(test)]

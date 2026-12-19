@@ -5,6 +5,15 @@
 use super::{fill_rect_blend, glass};
 use crate::state::{CompositorState, WindowId};
 
+/// BL10124: the green-button hover menu uses the Sequoia vocabulary.  The
+/// miniature diagrams remain the primary affordance; these labels are also
+/// exposed to screenshots and accessibility consumers.
+pub const SEQUOIA_MOVE_RESIZE: &str = "Move & Resize";
+pub const SEQUOIA_FILL_ARRANGE: &str = "Fill & Arrange";
+pub const SEQUOIA_FULL_SCREEN: &str = "Full Screen";
+pub const SEQUOIA_TILE_LEFT: &str = "Full Screen Tile Left";
+pub const SEQUOIA_TILE_RIGHT: &str = "Full Screen Tile Right";
+
 /// The picker for the window that opened it, in logical pixels, kept inside the usable area.
 pub fn layout(state: &CompositorState, id: WindowId) -> Option<sankasi_pane::chrome::Picker> {
     let ws = state.windows.get(&id)?;
@@ -129,7 +138,9 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         let mr = sc(cell.mini);
         fill_rr(pixels, w, h, mr, 3.0 * sf, accent, al(if lit { 255.0 } else { 170.0 }));
     }
-    // the name of the zone under the pointer, in the line under the cells
+    // BL10124: Sequoia names the two groups and keeps fullscreen actions
+    // discoverable alongside the tiny screen diagrams.  Keep the panel solid;
+    // this is deliberately not a glass/frosted menu.
     if let Some(i) = hover {
         let (lx, ly, _, lh) = {
             let r = sc(pk.label);
@@ -137,7 +148,9 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         };
         let px = (state.active_theme.typography.body_size.clamp(8.0, 32.0) as f32) * sf;
         let zone = sankasi_pane::TileZone::ALL[i];
-        let name = format!("{}: {}", zone.group(), zone.label());
+        let name = if i == 0 { format!("{}  ·  {}", SEQUOIA_MOVE_RESIZE, zone.label()) }
+            else if i == 1 { format!("{}  ·  {}", SEQUOIA_FILL_ARRANGE, zone.label()) }
+            else { format!("{}: {}", zone.group(), zone.label()) };
         super::draw_aa_text(
             pixels,
             w,
@@ -246,6 +259,20 @@ mod bl5152_tests {
         let original = pixels.clone();
         draw_dividers(&mut pixels, 100, 100, &state, 1);
         assert_eq!(pixels, original, "BL5152: draw_dividers must not modify pixels when no lines exist");
+    }
+}
+
+#[cfg(test)]
+mod bl10124_tests {
+    use super::*;
+
+    #[test]
+    fn sequoia_hover_menu_has_named_groups_and_fullscreen_actions() {
+        assert_eq!(SEQUOIA_MOVE_RESIZE, "Move & Resize");
+        assert_eq!(SEQUOIA_FILL_ARRANGE, "Fill & Arrange");
+        assert!(SEQUOIA_FULL_SCREEN.starts_with("Full Screen"));
+        assert!(SEQUOIA_TILE_LEFT.contains("Tile Left"));
+        assert!(SEQUOIA_TILE_RIGHT.contains("Tile Right"));
     }
 }
 

@@ -10,11 +10,11 @@ hidden = []
 
 [[section]]
 name = "Connectivity"
-panes = ["wifi", "bluetooth", "network", "power"]
+panes = ["wifi", "bluetooth", "network", "paired-computers", "power"]
 
 [[section]]
 name = "General"
-panes = ["accessibility", "appearance", "desktop-dock", "display", "spotlight", "wallpaper"]
+panes = ["general", "accessibility", "appearance", "desktop-dock", "display", "spotlight", "wallpaper"]
 
 [[section]]
 name = "Notifications"
@@ -30,4 +30,4 @@ panes = ["keyboard", "mouse-touchpad", "printers"]
 
 [[section]]
 name = "Other"
-panes = ["region-language", "date-time", "about", "updates", "default-apps", "apps", "startup", "storage", "airdrop-handoff", "autofill-passwords", "sharing", "backups", "startup-disk", "transfer-reset", "sankasi-assistant"]
+panes = ["region-language", "date-time", "about", "updates", "default-apps", "apps", "startup", "login-items-extensions", "storage", "airdrop-handoff", "autofill-passwords", "sharing", "backups", "startup-disk", "transfer-reset", "sankasi-assistant"]

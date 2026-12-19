@@ -1411,6 +1411,7 @@ mod bl494_row_tests {
     fn bl494_tab_walks_preference_rows_and_shift_tab_reverses_with_visible_token_ring() {
         let mut d = PrefsDialog::default(); d.open(&TermConfig::default());
         let mut theme = Theme::dark(); theme.x.insert("focus_ring".into(), [17, 230, 201]);
+        theme.x.insert("focus".into(), [17, 230, 201]); // BL9126: the ring is drawn in `focus`
         let mut buf = Renderer::new(1000, 900); let mut font = FontCache::new(13.0);
         for row in 0..ROWS.len() {
             assert_eq!(d.selected, row);

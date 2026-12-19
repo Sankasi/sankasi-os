@@ -59,21 +59,23 @@ mod tests {
         for theme in [Theme::dark(), Theme::light()] {
             let dark = theme.dark;
             let mut state = SettingsState::new();
-            let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+            // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): the focused field carries the two-colour inset
+            // ring — the 1 px outer stroke on the field's own edge, the 1 px inner stroke inside it.
+            let (outer, inner) = sankasi_toolkit::focus::focus_ring_spec_pair(&theme, true);
+            let (outer, inner) = (sankasi_toolkit::render::rgb_to_u32(outer), sankasi_toolkit::render::rgb_to_u32(inner));
             let buf = unified_frame_with_search_focused(&state, &theme);
             // read the rect the shipped frame laid out and drew on (the title row is laid out by that frame)
             let (fx, fy, fw, fh) = shipped_search_rect();
             let px = |x: i32, y: i32| buf.pixels()[(y as u32 * 1040 + x as u32) as usize];
-            // draw_focus_ring_themed insets its 2 px band by 2: the ring's left band sits at fx+2..fx+4, inside the
-            // field frame the title row paints under it
             let mid_y = fy + fh / 2;
-            assert_eq!(px(fx + 2, mid_y), ring, "dark={dark}: the focused Search field carries the focus ring at x {}", fx + 2);
-            assert_eq!(px(fx + 3, mid_y), ring, "dark={dark}: the ring is the crisp 2 px stroke");
-            assert_ne!(px(fx + 4, mid_y), ring, "dark={dark}: the field's interior is clear of the ring");
-            // and the ring stays inside the field: nothing ring-coloured left of it or below the field's bottom band
-            assert!(fx + 4 < fx + fw, "dark={dark}: the ring sits inside the field bounds");
-            assert_ne!(px(fx + 1, mid_y), ring, "dark={dark}: the field's own left edge is not ring");
-            assert_ne!(px(fx + fw - 1, mid_y), ring, "dark={dark}: the field's own right edge is not ring");
+            assert_eq!(px(fx, mid_y), outer, "dark={dark}: the focused Search field carries the outer stroke at x {}", fx);
+            assert_eq!(px(fx + 1, mid_y), inner, "dark={dark}: the inner stroke is the field's second pixel");
+            assert_ne!(px(fx + 2, mid_y), outer, "dark={dark}: the field's interior is clear of the ring");
+            assert_ne!(px(fx + 2, mid_y), inner, "dark={dark}: the field's interior is clear of the ring");
+            // and the ring stays inside the field: the right edge carries the same two strokes
+            assert_eq!(px(fx + fw - 1, mid_y), outer, "dark={dark}: the outer stroke closes the field's right edge");
+            assert_eq!(px(fx + fw - 2, mid_y), inner, "dark={dark}: the inner stroke closes the field's right edge");
+            assert!(fw > 4, "dark={dark}: the ring sits inside the field bounds");
         }
     }
 
@@ -81,11 +83,13 @@ mod tests {
     fn bl5296_unfocused_search_field_shows_no_ring() {
         let state = SettingsState::new();
         let theme = Theme::dark();
-        let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+        let (outer, inner) = sankasi_toolkit::focus::focus_ring_spec_pair(&theme, true);
+        let (outer, inner) = (sankasi_toolkit::render::rgb_to_u32(outer), sankasi_toolkit::render::rgb_to_u32(inner));
         let buf = frame(&state);
         let (fx, fy, _fw, fh) = shipped_search_rect();
         let px = |x: i32, y: i32| buf.pixels()[(y as u32 * 1040 + x as u32) as usize];
         let mid_y = fy + fh / 2;
-        assert_ne!(px(fx + 2, mid_y), ring, "an unfocused Search field never carries the keyboard ring");
+        assert_ne!(px(fx, mid_y), outer, "an unfocused Search field never carries the keyboard ring");
+        assert_ne!(px(fx + 1, mid_y), inner, "an unfocused Search field never carries the keyboard ring");
     }
 }

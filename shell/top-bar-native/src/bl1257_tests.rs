@@ -11,6 +11,10 @@ fn paint(
     scale: f32,
     text: &mut crate::text::TextRenderer,
 ) -> Pixmap {
+    // BL5605 (loop #73): under the crate-wide week-number lock. The painter reads SANKASI_CALENDAR_WEEK_NUMBERS
+    // process-globally and the tests that turn it on hold this lock; painting without it let a neighbouring test's
+    // window show up here as a shifted grid (the month-motion frames then differed outside the heading band).
+    let _wk = crate::draw::calendar_panel::WK_ENV.lock().unwrap_or_else(|e| e.into_inner());
     let height = pd::calendar_height(&pd::PopupContent::default());
     let mut pm = Pixmap::new(
         (320.0 * scale) as u32,
@@ -299,3 +303,4 @@ fn bl1257_four_five_and_six_week_months_keep_the_footer_still_and_reduce_motion_
         }
     }
 }
+

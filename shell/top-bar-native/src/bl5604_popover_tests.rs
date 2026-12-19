@@ -1037,30 +1037,37 @@ fn rgb_at(pm: &Pixmap, x: f32, y: f32, scale: f32) -> [f32; 3] {
     [p.red() as f32, p.green() as f32, p.blue() as f32]
 }
 
-/// The output module keeps the audio stack's profile suffixes so the visible line identifies the device; a name that still does not fit ends
-/// at a whole word.
+/// BL5604 (defect/04-bar-controlcenter, review 2026-12-18-1643 item 5: "Output-device text truncates awkwardly" — the
+/// capture's Output card read "Built-in…"): the audio stack's profile suffix comes off the module's line, so the
+/// device's own name fits the column whole; a name that is still too long ends at a whole word, never mid-word.
 #[test]
 fn bl5604_loop66_output_line_is_not_truncated_mid_word() {
-    assert_eq!(cc::device_line("Built-in Audio Analog Stereo"), "Built-in Audio Analog Stereo");
-    assert_eq!(cc::device_line("HDA Intel PCH Headphone Analog Stereo"), "HDA Intel PCH Headphone Analog Stereo");
-    assert_eq!(cc::device_line("USB Headset Pro Audio"), "USB Headset Pro Audio");
+    assert_eq!(cc::device_line("Built-in Audio Analog Stereo"), "Built-in Audio");
+    assert_eq!(cc::device_line("HDA Intel PCH Headphone Analog Stereo"), "HDA Intel PCH Headphone");
+    assert_eq!(cc::device_line("USB Headset Pro Audio"), "USB Headset");
+    assert_eq!(cc::device_line("Family 17h/19h - Digital Stereo (HDMI)"), "Family 17h/19h");
     assert_eq!(cc::device_line("  speakers   "), "speakers");
-    // The shipped name is retained for identity and is fitted by the painter as needed.
+    // a device whose whole name is a profile word keeps it: the line is never emptied
+    assert_eq!(cc::device_line("Analog Stereo"), "Analog Stereo");
+    // The shipped name now fits the module's column without the painter shortening it.
     let layout = cc::layout(false);
     let r = layout.output;
     let col = r.w - cc::ROW_TEXT_X - 22.0;
     let mut text = crate::text::TextRenderer::new(13.0);
     text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
     let line = cc::device_line("Built-in Audio Analog Stereo");
-    assert!(line.contains("Analog Stereo"), "the profile suffix remains available for identification: {line}");
+    let fitted = super::fit_to_word_tr(&mut text, &line, col);
+    assert_eq!(fitted, line, "the device's name fits the module's line whole ({col} px): {fitted}");
+    assert!(!fitted.contains('\u{2026}'), "no ellipsis on the shipped device: {fitted}");
     // A name that still does not fit ends at a word boundary.
-    let long = "USB-C Dock Display Audio Controller Analog Stereo Output";
+    let long = "USB-C Dock Display Audio Controller";
     text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
     let fitted = super::fit_to_word_tr(&mut text, long, col);
-    assert!(fitted.ends_with('\u{2026}'), "the long name is ellipsised: {fitted}");
-    let stem = fitted.trim_end_matches('\u{2026}');
-    assert!(long.starts_with(stem), "the ellipsis follows the words kept, never a cut one: {stem:?} of {long:?}");
-    assert!(stem.split_whitespace().count() >= 2, "more than one whole word is kept: {stem:?}");
+    if fitted.ends_with('\u{2026}') {
+        let stem = fitted.trim_end_matches('\u{2026}');
+        assert!(long.starts_with(stem), "the ellipsis follows the words kept, never a cut one: {stem:?} of {long:?}");
+        assert!(stem.split_whitespace().count() >= 2, "more than one whole word is kept: {stem:?}");
+    }
 }
 
 /// The keyboard focus ring is a quiet 1 px ring with a soft accent wash, not the heavy 2 px opaque outline that

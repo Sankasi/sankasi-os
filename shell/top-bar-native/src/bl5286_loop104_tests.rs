@@ -6,8 +6,8 @@
 //!
 //! 1. ONE optical weight: every status glyph's ink stroke is the bar's `BAR_STROKE_PX` at EVERY output scale (BL9852/BL9861's
 //!    2.25 px from 1.5x up is gone — it put 4.5 device px of stroke into a 32-device-px glyph at the target 2x output).
-//! 2. The launcher's leftmost element is the WRITTEN nine-dot launcher (§1.1: 18 x 18 icon, 3x3 grid of 4 px dots on a 2 px
-//!    gap, `text_secondary` at rest and `text_primary` on hover), not BL9645's 24 px brand mark.
+//! 2. The launcher's leftmost element is the Sankasi brand mark (BL9645; §1.1's nine-dot row and loop #104's reading of it
+//!    were superseded by BL10050, design review 17 Dec: "did you replace the Sankasi logo with 9 dots?" — the maintainers wants the logo).
 //! 3. The clock's unread badge is §1.3's 6 px `danger` dot, not the accent.
 //!
 //! (The idle desktop's centre — identity, date and user avatar — is the compositor's; its tests are in
@@ -153,15 +153,15 @@ fn ink_components(pm: &Pixmap) -> Vec<(u32, u32, u32, u32)> {
     out
 }
 
-/// BL5286 (loop #104): the launcher's leftmost element is the WRITTEN nine-dot launcher (§1.1): an 18 x 18 icon — a 3x3 grid
-/// of 4 px dots on a 2 px gap — inside its 28 x 28 target, in `text_secondary` at rest and `text_primary` on hover. Measured
-/// on the shipped trigger's own pixels at 1x and 2x in both looks.
+/// BL5286 (loop #104), re-derived by BL10050: the launcher's leftmost element is the Sankasi brand mark, not the nine-dot
+/// glyph. Its pixels are measured in `crate::bl10050_tests`; here only the shipped trigger's source is pinned.
 #[test]
 fn bl10050_launcher_button_is_the_brand_mark() {
     let src = include_str!("draw.rs");
     let at = src.find("fn draw_launcher_trigger_for_monitor").unwrap();
-    let body = &src[at..at + 1800];
+    let body = &src[at..at + 1_200];
     assert!(body.contains("glyphs::draw_sankasi_logo"), "BL10050: live launcher trigger must use the brand logo");
+    assert!(!body.contains("draw_launcher_dots"), "BL10050: live launcher trigger must not draw the nine dots");
 }
 
 /// BL5286 (loop #104): the clock's unread badge is §1.3's "badge dot (6 px, `danger`)": the danger token, 6 px across, in

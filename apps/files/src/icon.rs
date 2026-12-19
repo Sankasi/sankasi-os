@@ -101,6 +101,48 @@ pub fn draw_entry_icon(buf: &mut Renderer, theme: &Theme, icons: &mut IconCache,
     icon_glyph(buf, theme, icons, hue, glyph, x, y, size, disabled)
 }
 
+/// BL10064 (astra1217/files-link-disclosure, P1): the arrow badge that tells a symbolic link's icon apart from an
+/// ordinary folder's or file's. A 7 px diagonal arrow (↗) at the icon's bottom-right corner, in the accent token
+/// (never a hard-coded colour), one logical px stroke.
+pub const LINK_BADGE: i32 = 7;
+
+/// Draw the link arrow badge over an icon drawn in the `size` box at (x, y).
+pub fn draw_link_badge(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, size: i32) {
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    // the badge's 7 px box sits inside the icon's bottom-right corner
+    let bx = x + size - LINK_BADGE;
+    let by = y + size - LINK_BADGE;
+    // the shaft: from the badge's bottom-left to its top-right
+    buf.fill_rect(bx + 1, by + LINK_BADGE - 2, (LINK_BADGE - 2) as u32, 1, accent);
+    let mut t = 0;
+    while t < LINK_BADGE - 2 {
+        let d = LINK_BADGE - 3 - t;
+        buf.fill_rect(bx + 1 + t, by + LINK_BADGE - 2 - d, 1, 1, accent);
+        t += 1;
+    }
+    // the head: two pixels of the corner
+    buf.fill_rect(bx + LINK_BADGE - 2, by + 1, 2, 1, accent);
+    buf.fill_rect(bx + LINK_BADGE - 2, by + 1, 1, 2, accent);
+    buf.fill_rect(bx + LINK_BADGE - 3, by + 1, 1, 1, accent);
+}
+
+/// [`draw_view_icon`] for a listed entry that may be a symbolic link: the icon, plus the link arrow badge when the
+/// path is a symbolic link. The badge is what makes a linked folder distinguishable from an ordinary one in the
+/// List, Details, Tree, Home and Trash views (BL10064).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_entry_icon_with_link(buf: &mut Renderer, theme: &Theme, icons: &mut IconCache, entry: &crate::model::Entry,
+    x: i32, y: i32, size: i32, fg: [u8; 3]) -> bool {
+    let drawn = if entry.is_dir {
+        draw_entry_icon(buf, theme, icons, &entry.name, true, x, y, size, false)
+    } else {
+        draw_view_icon(buf, theme, icons, entry, x, y, size, fg)
+    };
+    if crate::links::is_symlink(&entry.path) {
+        draw_link_badge(buf, theme, x, y, size);
+    }
+    drawn
+}
+
 /// BL10022: the icon of a listed entry wherever a view is not List. A folder is the same blue folder List draws
 /// ([`draw_entry_icon`]: one asset family, one hue, at every size); a file keeps its theme icon, tinted `fg` when it is symbolic.
 /// Returns false when nothing could be drawn.

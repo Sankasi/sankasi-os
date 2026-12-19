@@ -1538,7 +1538,7 @@ fn draw_part_with(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s:
                 // reflects actual window content updated on damage.
                 let cp = match minis {
                     Some(m) => m.get(&ws.id).and_then(|e| e.1.clone()),
-                    None => super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview).map(std::sync::Arc::new),
+                    None => super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview, 1).map(std::sync::Arc::new),
                 };
                 // BL4273: unified windows have their title row inside the surface; no phantom strip.
                 let tb = crate::ssd::preview_title_strip(ws, true);
@@ -1657,7 +1657,7 @@ fn draw_part_with(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s:
                 fill_rr(pixels, w, h, Rect { y: r.y + tbh / 2, height: (tbh - tbh / 2) as u32, ..band }, 0.0, on, (28.0 * ta) as u8);
             }
             let content = Rect { x: r.x, y: r.y + tbh, width: r.width, height: r.height.saturating_sub(tbh as u32) };
-            match super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview) {
+            match super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::Overview, 1) {
                 // BL2066: the live window render (title bar and content) over the whole thumbnail
                 // BL9371 (astra49/overview-preview-ratio): preserve source aspect ratio using
                 // contain-mode scaling so narrow/tall windows are not stretched to fill the tile.

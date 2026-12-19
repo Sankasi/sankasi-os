@@ -1,5 +1,6 @@
 //! BL3497: copy on select: Preferences > Behaviour has the toggle (off by default, kept in the terminal config); with it on a mouse selection is
-//! copied the moment it is made, with it off nothing is copied until Ctrl+Shift+C; the selection is the accent fill at 20 %.
+//! copied the moment it is made, with it off nothing is copied until Ctrl+Shift+C; the selection is the accent fill at 22 % (BL9628
+//! raised BL3497's 20 % to the row's 0.22).
 use crate::config::TermConfig;
 use crate::tabs::TabManager;
 use crate::term::{Selection, TerminalState};
@@ -78,14 +79,16 @@ fn a_drag_over_several_rows_and_backwards_selects_the_same_text() {
 }
 
 #[test]
-fn the_selection_is_painted_as_the_accent_fill_at_20_percent() {
+fn the_selection_is_painted_as_the_accent_fill_at_22_percent() {
     let theme = Theme::dark();
     let mut s = state();
     s.cursor_visible = false;
+    // BL9628: the final canvas (BL9627/BL9948: the shipped solid body) — the backdrop the veil is composited over.
+    let canvas = TerminalState::solid_body_colour(&theme);
     let draw = |s: &TerminalState| {
         let mut buf = Renderer::new(500, 120);
         let mut font = FontCache::new(13.0);
-        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        buf.clear(canvas);
         s.draw_at(&mut buf, &theme, &mut font, 0, 0);
         buf
     };
@@ -94,11 +97,10 @@ fn the_selection_is_painted_as_the_accent_fill_at_20_percent() {
     s.extend_selection(0, 9);
     s.finish_selection();
     let after = draw(&s);
-    let accent = theme.token("accent_fill").or_else(|| theme.token("accent")).unwrap_or(theme.accent);
-    let want = sankasi_toolkit::anim::mix(theme.token("bg").unwrap_or(theme.bg), accent, 0.20);
+    let want = TerminalState::selection_fill(canvas, TerminalState::selection_accent(&theme));
     let want_px = sankasi_toolkit::render::rgb_to_u32(want);
     let count = |b: &Renderer| b.pixels().iter().filter(|&&p| p == want_px).count();
-    assert!(count(&after) > 100, "the four selected cells are the accent at 20 % ({})", count(&after));
+    assert!(count(&after) > 100, "the four selected cells are the accent at 22 % ({})", count(&after));
     assert_eq!(count(&before), 0);
 }
 

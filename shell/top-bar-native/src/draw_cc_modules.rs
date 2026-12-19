@@ -34,11 +34,27 @@ fn icon(t: Tile, data: &cc::CcData) -> &'static str {
         Tile::Wifi if data.wired && !data.wifi_adapter => crate::glyphs::NETWORK_WIRED_ICON,
         Tile::Wifi => "wifi",
         Tile::Bluetooth => "bluetooth",
-        Tile::Dnd | Tile::DarkMode => "moon",
+        // BL5604 (loop #130: "Do Not Disturb and Dark Mode share moon imagery without
+        // sufficiently distinct state treatment"): DND wears the muted bell - the same glyph
+        // the notification switcher has always used - and Dark Mode keeps the moon, so the two
+        // differ in imagery and not only in label.
+        Tile::Dnd => "bell-off",
+        Tile::DarkMode => "moon",
         Tile::NightLight => "sun",
         Tile::Airplane => "airplane",
         Tile::Display => "monitor",
     }
+}
+
+/// BL5604 (loop #130): a row line that does not fit is shortened at a whole word when the
+/// words leave most of the width - the loop #66 rule - and at the character ellipsis over the
+/// full width otherwise, so a long device name is never cut far earlier than the module allows.
+fn fit_line(text: &mut crate::text::TextRenderer, line: &str, w: f32) -> String {
+    let words = fit_to_word_tr(text, line, w);
+    if !words.ends_with('\u{2026}') {
+        return words;
+    }
+    fit_to_width_tr(text, line, w)
 }
 
 /// The disc, the name and the line under it of a wide row. A name too long for one line takes two, and then has no line under it.
@@ -70,8 +86,10 @@ fn wide_row(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sanka
         let y = if line.is_empty() { cy - 8.0 } else { cy - 15.0 };
         draw_text_centred_weight_tr(text, pm, x, y, w, 16.0, &title, fg, scale, weight);
         text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
-        // BL5604 (loop #66): a line too long ends at a whole word, not mid-word
-        let line = fit_to_word_tr(text, line, w);
+        // BL5604 (loop #130: "Output text truncates too early"): a line too long ends at a whole
+        // word (loop #66) when the words leave most of the width, and at the character ellipsis
+        // over the full width otherwise.
+        let line = fit_line(text, line, w);
         draw_text_centred_tr(text, pm, x, cy + 1.0, w, 14.0, &line, muted, scale);
     }
     text.metrics = saved;
@@ -364,6 +382,40 @@ mod tests {
             assert!(!c.contains(r.x + r.w / 2.0, r.y + r.h / 2.0), "tile {i}");
             assert!(c.x >= r.x && c.x + c.w <= r.x + r.w && c.y >= r.y && c.y + c.h <= r.y + r.h, "tile {i}: the chevron is inside its tile");
         }
+    }
+
+    /// BL5604 (loop #130: "Do Not Disturb and Dark Mode share moon imagery without sufficiently
+    /// distinct state treatment"): the two tiles now differ in imagery - DND wears the muted bell the
+    /// notification switcher has always used, Dark Mode keeps the moon - and the bell is a real glyph
+    /// that paints, not a name the glyph set silently drops.
+    #[test]
+    fn bl5604_loop130_dnd_wears_the_muted_bell_and_dark_mode_keeps_the_moon() {
+        let data = cc::CcData::default();
+        assert_eq!(icon(Tile::Dnd, &data), "bell-off");
+        assert_eq!(icon(Tile::DarkMode, &data), "moon");
+        assert_ne!(icon(Tile::Dnd, &data), icon(Tile::DarkMode, &data), "the two tiles keep distinct imagery");
+        // draw_glyph_sized returns false for a name the icon set does not have: the DND disc would be blank
+        let mut pm = Pixmap::new(64, 64).unwrap();
+        assert!(crate::glyphs::draw_glyph_sized(&mut pm, "bell-off", 32.0, 32.0, 18.0, Theme::dark().fg, 1.0, 1.0),
+            "bell-off is a glyph the set paints");
+    }
+
+    /// BL5604 (loop #130: "Output text truncates too early"): a line that fits is untouched; a line
+    /// too long for the module ends in an ellipsis over (nearly) the full width instead of a much
+    /// shorter whole-word prefix.
+    #[test]
+    fn bl5604_loop130_the_output_line_is_never_cut_far_earlier_than_the_module() {
+        let mut text = crate::text::TextRenderer::new(13.0);
+        text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
+        let w = 180.0;
+        let short = "Built-in Audio";
+        assert_eq!(fit_line(&mut text, short, w), short, "a line that fits is untouched");
+        let long = "Ryzen HD Audio Controller Analog Stereo Surround Output";
+        assert!(text.measure_width(long) > w, "the fixture is too long for the module");
+        let fitted = fit_line(&mut text, long, w);
+        assert!(fitted.ends_with('\u{2026}'), "a line too long ends in an ellipsis: {fitted}");
+        let used = text.measure_width(&fitted);
+        assert!(used >= 0.85 * w, "the fitted line uses {used:.0} of the module's {w:.0} px - truncated too early");
     }
 
     /// The panel as a picture, to look at: `BL9936_OUT=<dir> cargo test bl9936_preview -- --ignored`.

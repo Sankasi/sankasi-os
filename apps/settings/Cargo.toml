@@ -32,6 +32,8 @@ sankasi-print = { path = "../../crates/sankasi-print" }
 sankasi-backup = { path = "../../crates/sankasi-backup" }
 # BL3582: Focus mode app picker and allowed-apps editor (crate wired into Settings binary)
 sankasi-focus = { path = "../../crates/sankasi-focus" }
+# BL10090: the Paired Computers pane lists the hosts this machine is paired with
+sankasi-pair = { path = "../../crates/sankasi-pair" }
 
 # Shared shortcuts table (WN6: single source of truth)
 sankasi-shortcuts = { path = "../../crates/sankasi-shortcuts" }
@@ -44,6 +46,8 @@ sankasi-compositor = { path = "../../compositor" }
 sankasi-updates = { path = "../../crates/sankasi-updates" }
 sankasi-system-errors = { path = "../../crates/sankasi-system-errors" }
 sankasi-preinstall-manifest = { path = "../../crates/sankasi-preinstall-manifest" }
+# BL10074: Settings > Transfer or Reset — the plans, guards and the one-shot handoff
+sankasi-transfer-reset = { path = "../../crates/sankasi-transfer-reset" }
 
 # Logging
 log = "0.4"

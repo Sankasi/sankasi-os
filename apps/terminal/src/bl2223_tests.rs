@@ -28,7 +28,8 @@ fn bl2223_controls_have_names_are_reached_by_tab_and_operated_by_space_and_the_s
         assert!(!name(key).is_empty());
     }
     // Tab from the strip reaches every control, in reading order, and wraps
-    assert!(matches!(focus.key(64, &m), Outcome::Redraw), "F6 puts the focus on the strip");
+    // BL10039: Ctrl+F6 is the way in; a plain F6 belongs to the shell
+    assert!(matches!(focus.key(64, &Modifiers { ctrl: true, ..m }), Outcome::Redraw), "Ctrl+F6 puts the focus on the strip");
     let mut walked = vec![focus.fm.focused_key().unwrap().to_string()];
     for _ in 0..5 {
         focus.key(KEY_TAB, &m);

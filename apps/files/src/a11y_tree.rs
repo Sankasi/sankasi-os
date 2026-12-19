@@ -155,12 +155,20 @@ pub fn tree(
     }
     // Disabled arrows are painted but intentionally absent from click/focus
     // targets. They still belong in the screen reader tree as disabled buttons.
+    // BL9626: at the filesystem root the upward control is not absent: it is in the tree under its own key and says
+    // what it cannot do, the way the focus ring names it.
     let (toolbar_x, toolbar_y, toolbar_w, toolbar_h) = crate::layout::toolbar_rect(size.0);
     let nav = crate::toolbar::layout(toolbar_w);
+    let (up_key, up_name) = if model.can_go_up() {
+        ("Up", "Up one folder")
+    } else {
+        ("UpAtRoot", crate::model::FileModel::NO_PARENT)
+    };
     for (key, name, range, enabled) in [
         ("Back", "Back", nav.back, model.can_go_back()),
         ("Forward", "Forward", nav.forward, model.can_go_forward()),
-        ("Up", "Up one folder", nav.up, model.can_go_up()),
+        // BL9626: the root target stays enabled: it is focusable and it answers, it simply cannot navigate.
+        (up_key, up_name, nav.up, true),
     ] {
         if tree.nodes.iter().any(|n| n.key == key) {
             continue;

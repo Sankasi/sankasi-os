@@ -12,7 +12,8 @@ members = [
     "compositor",
     "compositor/decode",
     "compositor/desktop-actions",
-"apps/desktop",
+    "apps/desktop",
+    "apps/dock",
 "apps/files",
     "apps/assistant",
     "apps/files-helper",
@@ -91,6 +92,7 @@ members = [
     "crates/sankasi-screen-reader",
  "crates/sankasi-settings-permission-denied",
  "crates/sankasi-recovery-mode",
+    "crates/sankasi-transfer-reset",
     "crates/sankasi-crash-dialog",
     "crates/sankasi-crash-report",
     "crates/sankasi-logs",
@@ -127,6 +129,7 @@ members = [
     "apps/photos",
     "apps/weather",
     "design/icon-theme",
+    "crates/sankasi-pair",
 ]
 
 # S27: upstream wayland-backend 0.3.17 (the newest) panics on a wl_registry.bind with a null interface string; one branch is

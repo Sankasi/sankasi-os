@@ -323,17 +323,23 @@ impl PackageKitBackend for RealPackageKit {
             status: "Installing local package".into(),
         });
 
-        let last = std::sync::Mutex::new(String::from("Installing local package"));
-        Self::pkcon_progress(&["install-local", "-y", path], &|pct, status| {
-            let mut l = last.lock().unwrap();
-            if !status.is_empty() {
-                *l = status;
-            }
-            progress(InstallProgress {
-                percent: pct.or(Some(0)),
-                status: l.clone(),
+        // PackageKit's pkcon -y explicitly disables polkit interaction, so it
+        // can fail before sankasi-polkit-agent receives BeginAuthentication.
+        // Use pkexec directly: it preserves the caller's logind subject and
+        // presents the normal Sankasi password sheet.
+        let out = tokio::process::Command::new("pkexec")
+            .args(["apt-get", "-y", "install", "--", path])
+            .env("DEBIAN_FRONTEND", "noninteractive")
+            .env("LC_ALL", "C")
+            .output()
+            .await
+            .map_err(|e| PkError::ConnectionError(format!("pkexec spawn: {e}")))?;
+        if !out.status.success() {
+            return Err(match out.status.code() {
+                Some(126) | Some(127) => PkError::AuthCancelled,
+                _ => PkError::classify_pkcon_output(&String::from_utf8_lossy(&out.stderr), &String::from_utf8_lossy(&out.stdout)),
             });
-        })?;
+        }
 
         progress(InstallProgress {
             percent: Some(100),
@@ -748,5 +754,13 @@ mod progress_tests {
  assert_eq!(parse_progress_line("Status:\tDownloading"), Some((None, "Downloading".into())));
  assert_eq!(parse_progress_line("Transaction:\tInstalling"), None);
  assert_eq!(parse_progress_line("no colon"), None);
+ }
+
+ #[test]
+ fn local_deb_install_uses_interactive_pkexec_not_pkcon_y() {
+     let src = include_str!("packagekit.rs");
+     assert!(src.contains("Command::new(\"pkexec\")"));
+     assert!(src.contains(".args([\"apt-get\", \"-y\", \"install\", \"--\", path])"));
+     assert!(!src.contains("pkcon_progress(&[\"install-local\", \"-y\""));
  }
 }

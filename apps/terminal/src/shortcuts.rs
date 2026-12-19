@@ -155,6 +155,16 @@ pub fn handle(
         return Handled::Redraw;
     }
     match keycode {
+        // BL10085 (owner, 17 Dec): plain Ctrl+T opens a new tab — the Mac Cmd+T
+        // the owner reaches for on a PC keyboard. On the test machine it opened the window menu
+        // instead: the compositor passes a plain Ctrl+T through to a focused
+        // Terminal (owns_tab_keys claims it only for Chat and tab groups), and
+        // here it makes the tab. Ctrl+Shift+T keeps working (BL667).
+        KEY_T => {
+            tabs.new_tab_inheriting_cwd(config);
+            relayout(tabs, config, font, win);
+            Handled::Redraw
+        }
         KEY_EQUAL | KEY_KPPLUS => {
             let base = config.font_size;
             tabs.active_tab_mut().zoom_in(base);
@@ -333,7 +343,9 @@ mod tests {
     }
 
     /// BL668: check-ca4-terminal-font-size: Ctrl+= zooms in (a larger cell and font, fewer columns), Ctrl+- zooms out,
-    /// Ctrl+0 resets to the baseline layout.
+    /// Ctrl+0 resets to the baseline layout. BL10085 re-derivation: at the owner's 11 px default one +1 px step
+    /// (BL486) keeps the 7 px column advance and grows the line height; the column advances at the second step
+    /// (13 px, an 8 px column).
     #[test]
     fn bl668_ctrl_equal_minus_zero_zoom_and_relayout() {
         let mut r = Rig::new();
@@ -341,23 +353,27 @@ mod tests {
         let base_cell = (r.tabs.active_tab_mut().state.cell_w, r.tabs.active_tab_mut().state.cell_h);
         let base_cols = r.tabs.active_tab_mut().state.cols;
         assert_eq!(r.press(KEY_EQUAL, true, false), Handled::Redraw);
+        let first = (r.tabs.active_tab_mut().state.cell_w, r.tabs.active_tab_mut().state.cell_h);
+        assert!(first.1 > base_cell.1, "the first Ctrl+= grows the line height: {base_cell:?} -> {first:?}");
+        assert_eq!(r.press(KEY_EQUAL, true, false), Handled::Redraw);
         let big = (r.tabs.active_tab_mut().state.cell_w, r.tabs.active_tab_mut().state.cell_h);
-        assert!(big.0 > base_cell.0 && big.1 > base_cell.1, "Ctrl+= enlarges the cell: {base_cell:?} -> {big:?}");
+        assert!(big.0 > base_cell.0 && big.1 > first.1, "Ctrl+= enlarges the cell: {first:?} -> {big:?}");
         assert!(r.tabs.active_tab_mut().state.cols < base_cols, "fewer columns fit at the larger size");
-        r.press(KEY_EQUAL, true, false);
-        let bigger = r.tabs.active_tab_mut().state.cell_h;
-        assert!(bigger > big.1, "each Ctrl+= grows the line height");
         assert_eq!(r.press(KEY_MINUS, true, false), Handled::Redraw);
-        assert_eq!(r.tabs.active_tab_mut().state.cell_w, big.0);
+        let down = (r.tabs.active_tab_mut().state.cell_w, r.tabs.active_tab_mut().state.cell_h);
+        assert_eq!(down, first, "Ctrl+- steps back down");
         r.press(KEY_0, true, false);
         let reset = (r.tabs.active_tab_mut().state.cell_w, r.tabs.active_tab_mut().state.cell_h);
         assert_eq!(reset, base_cell, "Ctrl+0 returns to the baseline");
         assert_eq!(r.tabs.active_tab_mut().state.cols, base_cols);
         // the keypad plus works too, and a plain Ctrl+letter is left to the shell
         r.press(KEY_KPPLUS, true, false);
-        assert!(r.tabs.active_tab_mut().state.cell_w > base_cell.0);
+        assert!(r.tabs.active_tab_mut().state.cell_h > base_cell.1);
         assert_eq!(r.press(46, true, false), Handled::NotHandled, "Ctrl+C goes to the shell");
         assert_eq!(r.press(KEY_EQUAL, false, false), Handled::NotHandled, "no modifier: a typed =");
+        // BL10085 (owner, 17 Dec): plain Ctrl+T makes a tab here; Ctrl+C (46) still goes to the shell
+        assert_eq!(r.press(KEY_T, true, false), Handled::Redraw);
+        assert_eq!(r.tabs.len(), 2, "plain Ctrl+T opened a tab");
     }
 
     /// BL1026: terminal font zoom live — Ctrl+Shift+= increases point size
@@ -415,14 +431,19 @@ mod tests {
     }
 
     /// BL668: zoom is per tab; a new tab starts at the base size.
+    /// BL10085 re-derivation: at the 11 px default one zoom step grows the line
+    /// height (the column advance widens only at 13 px), so the fresh tab is
+    /// compared on the height that moved.
     #[test]
     fn bl668_zoom_is_per_tab() {
         let mut r = Rig::new();
+        let base_h = r.tabs.active_tab_mut().state.cell_h;
         r.press(KEY_EQUAL, true, false);
-        let zoomed = r.tabs.active_tab_mut().state.cell_w;
+        let zoomed = r.tabs.active_tab_mut().state.cell_h;
+        assert!(zoomed > base_h, "the zoomed tab grew");
         r.press(KEY_T, true, true);
-        let fresh = r.tabs.active_tab_mut().state.cell_w;
-        assert!(fresh < zoomed);
+        let fresh = r.tabs.active_tab_mut().state.cell_h;
+        assert_eq!(fresh, base_h, "a new tab starts at the base size");
     }
 
     // BL669: check-bl118-terminal-tabs: Ctrl+Shift+T opens a second tab and the bar draws both with the active one

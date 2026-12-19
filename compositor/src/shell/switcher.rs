@@ -177,132 +177,74 @@ pub fn card_label(title: &str, app_id: &str) -> String {
     caption(title, app_id).0
 }
 
-/// The captions of the windows in `order` (parallel to it): `caption` for each, and where two or more would have the same primary label
-/// BL4464 (core review P2 #11): use the full window title as a contextual disambiguator instead of arbitrary "Window N" numbering.
-/// Only when even the raw titles are identical does the fallback append a stable " \u{b7} Window N" suffix (numbered by window id per BL4404).
+/// The captions of the windows in `order` (parallel to it): `caption` for each. Where two or more windows would carry the same primary label,
+/// BL4464 then BL5614 (review 2026-12-18-1838 item 26: two Files windows "provide little contextual distinction"):
+/// - the window whose raw titles differ is named by its own raw title, so the path or document that tells it from its twin is shown
+///   ("Documents — Files" when the other reads "Downloads — Files");
+/// - a window whose raw title is the same as its twin's is named by where it is on the screen (Left / Center / Right, a third of the
+///   group's spread each), and only when the group is spread by at least 200 px (BL5613: a place in one spot says nothing);
+/// - a label that still collides takes the stable ordinal " · Window N", numbered by window id (BL4404).
 pub fn captions(state: &CompositorState, order: &[crate::state::WindowId]) -> Vec<(String, Option<String>)> {
     use std::collections::HashMap;
-    let base: Vec<(String, Option<String>)> = order
+    let raw = |id: &crate::state::WindowId| state.windows.get(id).map(|ws| ws.title.trim().to_string()).unwrap_or_default();
+    let mut result: Vec<(String, Option<String>)> = order
         .iter()
-        .map(|id| state.windows.get(id).map(|ws| caption(&ws.title, &ws.app_id)).unwrap_or_else(|| ("Window".to_string(), None)))
+        .map(|id| {
+            match state.windows.get(id) {
+                Some(ws) => caption(&ws.title, &ws.app_id),
+                None => ("Window".to_string(), None),
+            }
+        })
         .collect();
-    let mut totals: HashMap<&str, usize> = HashMap::new();
-    for (p, _) in &base {
-        *totals.entry(p.as_str()).or_insert(0) += 1;
+    let mut totals: HashMap<String, usize> = HashMap::new();
+    for (p, _) in &result {
+        *totals.entry(p.clone()).or_default() += 1;
     }
-    // BL4464: for duplicates, collect the raw titles so we can use them as
-    // contextual disambiguators (folder paths, working directories, document names).
-    let raw_titles: Vec<String> = order
-        .iter()
-        .map(|id| state.windows.get(id).map(|ws| ws.title.clone()).unwrap_or_default())
-        .collect();
-    // Group duplicate indices by their extracted primary label.
-    let mut dup: HashMap<&str, Vec<(u64, usize)>> = HashMap::new();
-    for (i, (p, _)) in base.iter().enumerate() {
-        if totals[p.as_str()] > 1 {
-            dup.entry(p.as_str()).or_default().push((order[i].0, i));
+    // the windows grouped by a label that more than one carries, in order, by window id
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, (p, _)) in result.iter().enumerate() {
+        if totals[p] > 1 {
+            groups.entry(p.clone()).or_default().push(i);
         }
     }
-    // For each group of duplicates, check whether the raw titles differ.
-    // If they do, use the raw title as the primary label (contextual name).
-    // If they don't (truly identical titles), fall back to stable Window N numbering.
-    let mut result: Vec<(String, Option<String>)> = base.clone();
-    for (_label, entries) in &dup {
-        let raw_set: Vec<&str> = entries.iter().map(|(_, i)| raw_titles[*i].as_str()).collect();
-        let all_same = raw_set.iter().all(|t| *t == raw_set[0]);
-        if all_same {
-            // BL5615: truly identical titles — extract location context from
-            // the window's app_id suffix or geometry position instead of
-            // generic "Window N" numbering that gives little context.
-            // Try app_id-derived context first (e.g. "sankasi-files" → "files"),
-            // then fall back to geometry-based position disambiguation.
-            let mut sorted = entries.clone();
-            sorted.sort_by_key(|(id, _)| *id);
-            // Collect app_ids for context extraction.
-            let app_ids: Vec<String> = sorted.iter().map(|(_, i)| {
-                order[*i].0.to_string() // placeholder; we need actual app_id
-            }).collect();
-            // Re-collect with actual app_ids from state.
-            let ctx_app_ids: Vec<&str> = sorted.iter().map(|(_, i)| {
-                state.windows.get(&order[*i]).map(|ws| ws.app_id.as_str()).unwrap_or("")
-            }).collect();
-            // Check if app_ids differ (different instances of same app).
-            let app_ids_differ = ctx_app_ids.windows(2).any(|w| w[0] != w[1]);
-            for (n, (wid, i)) in sorted.iter().enumerate() {
-                let p = &base[*i].0;
-                let suffix = if app_ids_differ {
-                    // Different app_ids: use last segment of app_id as context.
-                    let aid = state.windows.get(&order[*i]).map(|ws| ws.app_id.as_str()).unwrap_or("");
-                    let ctx = aid.rsplit('.').next().unwrap_or(aid).rsplit('-').next().unwrap_or(aid);
-                    if !ctx.is_empty() && ctx != aid {
-                        format!(" \u{b7} {}", ctx)
-                    } else {
-                        format!(" \u{b7} Window {}", n + 1)
-                    }
-                } else {
-                    // BL5614 (loop #8): same app_id with identical titles — extract
-                    // path or location context from the raw title for meaningful
-                    // distinction instead of opaque coordinate tags. The reviewer
-                    // found "(100,80)" provides little contextual identity; a path
-                    // basename or location name identifies windows more usefully.
-                    // Try extracting a path component from the raw title first,
-                    // then fall back to stable ordinal numbering.
-                    let raw = raw_titles[*i].as_str();
-                    let path_ctx = raw.rsplit(['/', '\\']).next()
-                        .filter(|s| !s.is_empty() && *s != raw)
-                        .or_else(|| raw.split(['\u{2014}', '-', '\u{b7}']).next()
-                            .map(str::trim).filter(|s| !s.is_empty() && *s != raw));
-                    if let Some(ctx) = path_ctx {
-                        format!(" \u{b7} {}", ctx)
-                    } else {
-                        // BL5615 (LATEST 2026-12-12): use geometry-based
-                        // location context (Left/Center/Right) with position
-                        // bucketing so windows within ~200px share a bucket.
-                        // When two windows land in the same bucket, the
-                        // existing BL9033 collision suffix appends ordinals
-                        // ("Left · Window 1", "Left · Window 2").
-                        let win_x = state.windows.get(&order[*i])
-                            .map(|ws| ws.geometry.x).unwrap_or(0);
-                        let all_xs: Vec<i32> = sorted.iter()
-                            .map(|(_, idx)| state.windows.get(&order[*idx])
-                                .map(|ws| ws.geometry.x).unwrap_or(0))
-                            .collect();
-                        let min_x = *all_xs.iter().min().unwrap_or(&0);
-                        let max_x = *all_xs.iter().max().unwrap_or(&0);
-                        let range = (max_x - min_x).max(1) as f32;
-                        // Bucket into thirds; windows within the same third
-                        // share a location label and get ordinal suffixes.
-                        let bucket = ((win_x - min_x) as f32 / range * 2.99).floor() as i32;
-                        let loc = match bucket {
-                            0 => "Left",
-                            2 => "Right",
-                            _ => "Center",
-                        };
-                        format!(" \u{b7} {}", loc)
-                    }
+    const PLACE_SPREAD_MIN: i32 = 200;
+    let x_of = |i: usize| state.windows.get(&order[i]).map(|ws| ws.geometry.x).unwrap_or(0);
+    for entries in groups.values() {
+        let mut sorted: Vec<usize> = entries.iter().copied().collect();
+        sorted.sort_by_key(|&i| order[i].0);
+        let titles: Vec<String> = entries.iter().map(|&i| raw(&order[i])).collect();
+        let distinct = titles.iter().enumerate().any(|(n, t)| *t != titles[0] || entries.get(n + 1).map(|&m| raw(&order[m]) != *t).unwrap_or(false));
+        let xs: Vec<i32> = entries.iter().map(|&i| x_of(i)).collect();
+        let spread = xs.iter().max().unwrap_or(&0) - xs.iter().min().unwrap_or(&0) >= PLACE_SPREAD_MIN;
+        let (lo, hi) = (xs.iter().min().unwrap_or(&0), xs.iter().max().unwrap_or(&0));
+        let range = (hi - lo).max(1) as f32;
+        for (n, &i) in sorted.iter().enumerate() {
+            let base = &result[i];
+            let (primary, app) = if distinct {
+                // BL4464: the raw title carries what tells this window from its twin
+                (raw(&order[i]), base.1.clone())
+            } else if !spread {
+                // BL5613/BL4404: one place, one app and one title: the ordinal alone
+                (format!("{} \u{b7} Window {}", base.0, n + 1), base.1.clone())
+            } else {
+                let bucket = ((x_of(i) - *lo) as f32 / range * 2.99).floor() as i32;
+                let place = match bucket {
+                    0 => "Left",
+                    2 => "Right",
+                    _ => "Center",
                 };
-                result[*i] = (format!("{p}{suffix}"), base[*i].1.clone());
-            }
-            // BL9033 (C2's finding: since BL5615 two windows of one title, app and place both read "· Left" and the "Window N" fallback was lost): where the
-            // disambiguated labels STILL collide, the colliding ones take the stable ordinal as well (numbered by window id, BL4404): "· Left · Window 2".
-            let mut seen: HashMap<String, usize> = HashMap::new();
-            for (_, i) in sorted.iter() {
-                *seen.entry(result[*i].0.clone()).or_insert(0) += 1;
-            }
-            for (n, (_, i)) in sorted.iter().enumerate() {
-                if seen[&result[*i].0] > 1 {
-                    result[*i].0 = format!("{} \u{b7} Window {}", result[*i].0, n + 1);
-                }
-            }
-        } else {
-            // BL4464: raw titles differ — use them as contextual disambiguators.
-            // The raw title already contains the distinguishing info (path, document, etc.)
-            // that caption() may have stripped to produce the same primary label.
-            for (_, i) in entries {
-                let raw = &raw_titles[*i];
-                let secondary = base[*i].1.clone();
-                // Use the raw title directly; it's the full contextual name.
-                result[*i] = (raw.clone(), secondary);
+                (format!("{} \u{b7} {place}", base.0), base.1.clone())
+            };
+            result[i] = (primary, app);
+        }
+        // BL9033: labels that still collide take the stable ordinal as well ("Untitled · Left · Window 2")
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for &i in &sorted {
+            *seen.entry(result[i].0.clone()).or_insert(0) += 1;
+        }
+        for (n, &i) in sorted.iter().enumerate() {
+            if seen[&result[i].0] > 1 {
+                result[i].0 = format!("{} \u{b7} Window {}", result[i].0, n + 1);
             }
         }
     }
@@ -1310,7 +1252,7 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         // BL2120: excluded surfaces show the placeholder fill in the switcher
         // preview, same as screenshots and recordings.
         // BL2066: the preview is the live frame's window render (title bar and content) scaled, not the client buffer alone
-        let thumb = super::thumbnail::live_window_image(state, ws, crate::or10::CaptureRequester::SwitcherPreview);
+        let thumb = super::thumbnail::preview_image(state, ws);
         if let Some(cp) = thumb {
             let dest = fit_thumbnail(well, cp.width, cp.height);
             // BL3951: the tiles that are not selected recede at 0.70 (focus-ring-and-rulings 3.3); a minimized window is dimmer still
@@ -4811,59 +4753,64 @@ mod bl5615_tests {
         }
     }
 
-    /// BL5615: rendering-path test verifying that identical-title windows
-    /// get location context (geometry position) instead of generic "Window N"
-    /// numbering. Exercises the shipped captions() path with two windows
-    /// sharing the same title and app_id but at different x positions.
+    /// BL5615 (BL5614 re-derived): two windows of one app with the same title, spread across the screen, are told where each is
+    /// (Left / Right) and never get a bare "Window N".
     #[test]
     fn bl5615_identical_titles_get_location_context_not_window_numbering() {
         let mut state = CompositorState::new_test();
-        let w1 = make_ws(100, "Files", "sankasi-files", 100);
-        let w2 = make_ws(200, "Files", "sankasi-files", 1500);
-        state.windows.insert(WindowId(100), w1);
-        state.windows.insert(WindowId(200), w2);
+        state.windows.insert(WindowId(100), make_ws(100, "Files", "sankasi-files", 100));
+        state.windows.insert(WindowId(200), make_ws(200, "Files", "sankasi-files", 1500));
         let order = vec![WindowId(100), WindowId(200)];
         let caps = captions(&state, &order);
-        // Both captions should have location context, not "Window N".
         for (i, (primary, _)) in caps.iter().enumerate() {
-            assert!(
-                !primary.contains("Window "),
-                "BL5615: caption {} must use location context, not 'Window N' \
-                 (got '{}')", i, primary
-            );
+            assert!(!primary.contains("Window "),
+                "BL5615: caption {i} must use the place, not 'Window N' (got '{}')", primary);
         }
-        // The two captions should differ (different positions → different labels).
-        assert_ne!(caps[0].0, caps[1].0,
-            "BL5615: identical-title windows at different positions must have \
-             distinct captions (both got '{}')", caps[0].0);
-    }
-    /// BL5614 (loop #8): identical-title windows at the SAME position bucket
-    /// must get distinct captions via path/location context extracted from
-    /// the raw title, or stable ordinal numbering as fallback. Opaque
-    /// coordinate tags like "(100,80)" provide little contextual identity;
-    /// path basenames or location names identify windows more usefully.
-    #[test]
-    fn bl5614_same_bucket_windows_get_distinct_contextual_captions() {
-        let mut state = CompositorState::new_test();
-        // Two Files windows with different directory titles — the raw titles
-        // differ so caption() extracts distinct primary labels directly.
-        let w1 = make_ws(100, "Documents \u{2014} Files", "sankasi-files", 50);
-        let w2 = make_ws(200, "Downloads \u{2014} Files", "sankasi-files", 200);
-        state.windows.insert(WindowId(100), w1);
-        state.windows.insert(WindowId(200), w2);
-        let order = vec![WindowId(100), WindowId(200)];
-        let caps = captions(&state, &order);
-        // The two captions MUST differ — path context distinguishes them.
-        assert_ne!(caps[0].0, caps[1].0,
-            "BL5614: windows with different directory titles must have distinct \
-             captions (both got '{}')", caps[0].0);
-        // Verify path context is present (the directory basename).
-        assert!(caps[0].0.contains("Documents") || caps[0].0.contains("downloads"),
-            "BL5614: first caption must contain path context (got '{}')", caps[0].0);
-        assert!(caps[1].0.contains("Downloads") || caps[1].0.contains("documents"),
-            "BL5614: second caption must contain path context (got '{}')", caps[1].0);
+        assert_ne!(caps[0].0, caps[1].0, "BL5615: the two places must give distinct captions (both got '{}')", caps[0].0);
+        assert_eq!(caps[0].0, "Files \u{b7} Left", "BL5615: {}", caps[0].0);
+        assert_eq!(caps[1].0, "Files \u{b7} Right", "BL5615: {}", caps[1].0);
     }
 
+    /// BL5614 (defect/32-switcher-two-files, review 2026-12-18-1838 item 26: the review's "Window 1" / "Window 2" were the switcher's
+    /// fallback for two windows that carried the same title; "Path or location would identify these windows more usefully"). The two
+    /// cases, as the tour opens them:
+    /// - two Files windows in different folders: the Files window is titled by its folder, so each tile is named by its folder
+    ///   ("Files: Documents", "Files: Downloads") — the place that identifies it;
+    /// - two Files windows in the same folder (or any two windows of one app with one title): no opaque coordinate tag, no bare
+    ///   "Window N" while a place exists — the place each is in ("Files: Home · Left" / " · Right"); in one place, the stable ordinal.
+    #[test]
+    fn bl5614_two_files_windows_are_named_by_their_folder_and_their_place() {
+        let desk_of = |titles: &[(u64, &str, i32)]| {
+            let mut s = CompositorState::new(crate::state::OutputConfig { name: "T".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+            for &(id, title, x) in titles {
+                crate::windows::add_window(&mut s, WindowId(id), format!("{title} \u{2014} Files"), Rect { x, y: 100, width: 800, height: 600 }, "org.sankasi.files".to_string());
+            }
+            let order: Vec<WindowId> = titles.iter().map(|&(id, _, _)| WindowId(id)).collect();
+            captions(&s, &order)
+        };
+        // different folders: each tile says which folder
+        let caps = desk_of(&[(1, "Documents", 50), (2, "Downloads", 50)]);
+        let shown: Vec<String> = caps.iter().map(|(p, app)| caption_layout(p, app.as_deref(), 268.0, 13.0).0).collect();
+        assert!(shown[0].contains("Documents") && shown[1].contains("Downloads"), "BL5614: each tile names its folder: {shown:?}");
+        assert_ne!(shown[0], shown[1], "BL5614: the two tiles differ: {shown:?}");
+        for s in &shown {
+            assert!(!s.contains("Window ") && !s.contains('('), "BL5614: no ordinal and no coordinate tag where a place names the window: {s}");
+        }
+        // the same folder (two Home windows, the tour's case), spread across the screen: the place
+        let caps = desk_of(&[(1, "Home", 100), (2, "Home", 1600)]);
+        let labels: Vec<String> = caps.iter().map(|c| c.0.clone()).collect();
+        assert_eq!(labels[0], "Home \u{b7} Left", "BL5614: {}", labels[0]);
+        assert_eq!(labels[1], "Home \u{b7} Right", "BL5614: {}", labels[1]);
+        // the same folder, one place: the stable ordinal, by window id, and stable under a reversed switcher order
+        let mut s = CompositorState::new(crate::state::OutputConfig { name: "T".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+        for id in [1u64, 2] {
+            crate::windows::add_window(&mut s, WindowId(id), "Home \u{2014} Files".into(), Rect { x: 40, y: 100, width: 800, height: 600 }, "org.sankasi.files".into());
+        }
+        let caps = captions(&s, &[WindowId(1), WindowId(2)]);
+        assert_eq!((caps[0].0.as_str(), caps[1].0.as_str()), ("Home \u{b7} Window 1", "Home \u{b7} Window 2"), "BL5614: {caps:?}");
+        let rev = captions(&s, &[WindowId(2), WindowId(1)]);
+        assert_eq!(rev[0].0, "Home \u{b7} Window 2", "BL5614: stable by window id, not by position: {rev:?}");
+    }
 
     /// BL9029 (defect/switcher-aspect-tiles): two portrait and two landscape windows at 1920 and 1280 wide. Every tile is the same height; the width follows
     /// each window's proportion (a portrait tile is narrower than a landscape one, the same aspect gets the same width, all inside 208 ..= 328 px); the
@@ -4924,6 +4871,51 @@ mod bl5615_tests {
             let edge = (((panel.y as u32 + panel.height / 2) * w + 4) * 4) as usize;
             assert_ne!(px[mid as usize..mid as usize + 3], px[edge..edge + 3], "{w}x{h}: the panel is painted over the backdrop");
         }
+    }
+
+    /// BL5613 (defect/31-switcher, review 2026-12-16-0714 loop #65): the switcher's repeated-title captions. Windows of one user in ONE place get the plain
+    /// stable ordinal and no empty location tag (they used to read "Untitled · Left · Window 1", where the location said nothing the ordinal did not); the
+    /// same windows spread across the screen keep their locations and carry no ordinal; and every caption in the panel is distinct either way.
+    #[test]
+    fn bl5613_repeated_title_captions_name_a_place_only_when_there_is_one_to_name() {
+        use crate::state::WindowId;
+        let desk_of = |xs: &[i32]| {
+            let mut s = CompositorState::new(crate::state::OutputConfig { name: "T".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+            for (n, &x) in xs.iter().enumerate() {
+                crate::windows::add_window(&mut s, WindowId(n as u64 + 1), "Untitled".to_string(), Rect { x, y: 100, width: 600, height: 400 }, "org.sankasi.files".to_string());
+            }
+            let order: Vec<WindowId> = xs.iter().enumerate().map(|(n, _)| WindowId(n as u64 + 1)).collect();
+            let caps = captions(&s, &order);
+            let labels: Vec<String> = caps.iter().map(|c| c.0.clone()).collect();
+            let distinct: std::collections::HashSet<&String> = labels.iter().collect();
+            assert_eq!(distinct.len(), labels.len(), "every caption in the panel is distinct: {labels:?}");
+            labels
+        };
+
+        // one place: the ordinal alone, and no window is told it is on the "Left"
+        for xs in [&[0i32, 0][..], &[0, 0, 0], &[40, 60, 20, 30][..]] {
+            let labels = desk_of(xs);
+            for (n, label) in labels.iter().enumerate() {
+                assert_eq!(label, &format!("Untitled · Window {}", n + 1), "windows in one place carry the plain ordinal, got {labels:?}");
+            }
+        }
+
+        // spread across the screen: each window keeps its place and none needs a number
+        let labels = desk_of(&[100i32, 960, 1800]);
+        for (n, want) in ["Left", "Center", "Right"].into_iter().enumerate() {
+            assert!(labels[n].ends_with(&format!("\u{b7} {want}")), "window {n} keeps its place: {labels:?}");
+            assert!(!labels[n].contains("Window"), "a window in its own place needs no ordinal: {labels:?}");
+        }
+
+        // and the labels stay with their own window when the MRU order flips
+        let mut s = CompositorState::new(crate::state::OutputConfig { name: "T".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+        for (n, &x) in [0i32, 0].iter().enumerate() {
+            crate::windows::add_window(&mut s, WindowId(n as u64 + 1), "Untitled".to_string(), Rect { x, y: 100, width: 600, height: 400 }, "org.sankasi.files".to_string());
+        }
+        let forward = captions(&s, &[WindowId(1), WindowId(2)]);
+        let reversed = captions(&s, &[WindowId(2), WindowId(1)]);
+        assert_eq!((forward[0].0.as_str(), forward[1].0.as_str()), ("Untitled · Window 1", "Untitled · Window 2"), "{forward:?}");
+        assert_eq!((reversed[0].0.as_str(), reversed[1].0.as_str()), ("Untitled · Window 2", "Untitled · Window 1"), "stable by window id: {reversed:?}");
     }
 
     /// BL9033 (C2): three windows with the same title and app, two of them in the same place, no longer read "· Left" twice: the labels that still collide take

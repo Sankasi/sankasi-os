@@ -221,6 +221,118 @@ pub enum Hit {
 }
 
 /// What is under (x, y) popup-local, the submenu of group `open` counting when it is open.
+/// BL9643 (topbar/app-menu-redesign, design review 13 Dec 9:25 PM): the dropdown of ONE menu title in the bar. The top
+/// column is the app's name over a rule and the rows of that title; when the title has items they cascade to the
+/// right in the submenu panel, level with the title's row. There is no header-only panel: the surface holds exactly
+/// these panels and nothing else, so no empty rectangle is drawn beside the menu.
+#[derive(Clone, Debug)]
+pub struct TitleLayout {
+    /// the top column's height: the name row, the rule and the title's rows (or the app's block)
+    pub top_h: f32,
+    /// the rule under the app's name
+    pub rule_y: f32,
+    /// the title's row: (top, height)
+    pub row: Row,
+    /// the app's own block below a separator (None when the title has items of its own)
+    pub block: Option<Vec<Row>>,
+    /// the submenu panel beside the title (None when the title has no items of its own)
+    pub sub: Option<SubPanel>,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// A submenu panel beside the title: (left x, top, width, rows).
+pub type SubPanel = (f32, f32, f32, Vec<SubRow>);
+
+/// The app's name row, then the rule under it: the same first row the app menu's top column uses (`layout()`).
+const TITLE_FIRST: f32 = PAD + ROW_H + 4.0 + 6.0;
+const TITLE_ROW: Row = Row { top: TITLE_FIRST, h: ROW_H };
+/// The rule under the app's name.
+const TITLE_RULE: f32 = TITLE_ROW.top + ROW_H + 4.0;
+/// The separator before the app's block when the title has no items of its own.
+const TITLE_SEP: f32 = 9.0;
+
+/// Whether group `g` of the model has items of its own (a title the bar shows that has none opens the app's block alone).
+pub fn title_has_items(m: Option<&Model>, g: usize) -> bool {
+    m.and_then(|m| m.groups.get(g)).map(|g| !g.items.is_empty()).unwrap_or(false)
+}
+
+/// The bottom of a submenu's rows.
+pub fn sub_bottom(ptop: f32, rows: &[SubRow]) -> f32 {
+    rows.last().map(|r| r.top + r.h).unwrap_or(ptop).max(ptop)
+}
+
+/// The layout of the dropdown of group `open` (None: the bar shows no titles, and the dropdown is the app's block alone).
+pub fn title_layout(m: Option<&Model>, has_actions: bool, open: Option<usize>) -> TitleLayout {
+    let group = open.and_then(|g| m.and_then(|m| m.groups.get(g)));
+    // a title with no items of its own (Help) opens the app's block, not an empty submenu
+    let with_items = group.is_some_and(|g| g.items.iter().any(|i| !i.separator));
+    let mut t = TitleLayout { top_h: 0.0, rule_y: TITLE_RULE, row: TITLE_ROW, block: None, sub: None, width: W, height: 0.0 };
+    match (with_items, group) {
+        (true, Some(g)) => {
+            // BL10057/BL9871: the submenu opens level with its title, lifted as needed; a menu taller than the panel area scrolls.
+            let (ptop, view, scroll) = sub_box(g, TITLE_ROW.top);
+            let (_, _, rows) = sub_panel(g, TITLE_ROW.top, scroll_to(0, g, TITLE_ROW.top));
+            let sub_w = sub_width(g);
+            let sub_h = rows_content(g).min(view);
+            let sub_x = W + GAP;
+            t.sub = Some((sub_x, ptop, sub_w, rows));
+            t.width = sub_x + sub_w;
+            t.height = (TITLE_FIRST + PAD).max(ptop + sub_h + PAD);
+        }
+        // a title with no items of its own, or no app: the app's block below the rule
+        (_, _) => {
+            let block_first = TITLE_ROW.top + ROW_H + TITLE_SEP;
+            let n = crate::popover_data::app_menu_items(has_actions).len();
+            let block: Vec<Row> = (0..n).map(|i| Row { top: block_first + i as f32 * PITCH, h: ROW_H }).collect();
+            // The column's height is the block's end plus the panel's padding, as the app menu's top column is (layout()).
+            let top_h = block.last().map(|r| r.top + r.h).unwrap_or(TITLE_ROW.top + ROW_H) + PAD;
+            t.block = Some(block);
+            t.top_h = top_h;
+            t.height = top_h;
+        }
+    }
+    // the column is always at least the name, the rule and the title's row
+    t.top_h = t.top_h.max(TITLE_FIRST + ROW_H + PAD);
+    t.height = t.height.max(t.top_h);
+    t
+}
+
+/// BL9643: the popup surface that holds exactly the open title's panels.
+pub fn title_size(m: Option<&Model>, has_actions: bool, open: Option<usize>) -> (f32, f32) {
+    let l = title_layout(m, has_actions, open);
+    (l.width, l.height)
+}
+
+/// BL9643: where the title dropdown's panels are: the top column, and the title's submenu when it has one.
+pub fn title_panels(l: &TitleLayout) -> Vec<(f32, f32, f32, f32)> {
+    let mut v = vec![(0.0, 0.0, W, l.top_h)];
+    if let Some((sx, ptop, sw, rows)) = l.sub.as_ref() {
+        let bottom = sub_bottom(*ptop, rows);
+        v.push((*sx, *ptop, *sw, bottom - *ptop + 2.0 * SUB_PAD));
+    }
+    v
+}
+
+/// BL9643: what is under (x, y) popup-local in a title's dropdown.
+pub fn title_hit(l: &TitleLayout, x: f32, y: f32) -> Option<Hit> {
+    // BL10057: only rows whole inside the panel are hit.
+    if let Some((sx, ptop, sw, rows)) = l.sub.as_ref() {
+        if x >= *sx && x < *sx + *sw {
+            let bottom = sub_bottom(*ptop, rows);
+            if let Some((i, r)) = rows.iter().enumerate().find(|(_, r)| !r.separator && on_panel(r, *ptop, bottom) && y >= r.top && y < r.top + r.h) {
+                return Some(Hit::Sub(0, i));
+            }
+        }
+        return None;
+    }
+    let rows = l.block.as_deref()?;
+    if x < PAD / 2.0 || x >= W - PAD / 2.0 {
+        return None;
+    }
+    rows.iter().position(|r| y >= r.top && y < r.top + r.h).map(Hit::Block)
+}
+
 pub fn hit(l: &Layout, open: Option<usize>, x: f32, y: f32) -> Option<Hit> {
     if let Some(g) = open {
         // BL10057: only the rows inside the panel are hit; one scrolled out of it is not there to click
@@ -338,6 +450,17 @@ impl State {
 
     pub fn app_menu_layout(&self) -> Layout {
         layout(self.app_menu_model().as_ref(), self.focused_app_has_actions)
+    }
+
+    /// BL9643: the layout of the open bar menu title's dropdown.
+    pub fn app_menu_title_layout(&self) -> crate::app_menu::TitleLayout {
+        crate::app_menu::title_layout(self.app_menu_model().as_ref(), self.focused_app_has_actions, self.app_menu_title_open)
+    }
+
+    /// BL9643: the size of the dropdown of one bar menu title (state.app_menu_title_open).
+    pub fn app_menu_title_size(&self) -> Option<(f32, f32)> {
+        let g = self.app_menu_title_open?;
+        Some(title_size(self.app_menu_model().as_ref(), self.focused_app_has_actions, Some(g)))
     }
 
     /// The size of the popup surface with a model, or None (the fixed size).

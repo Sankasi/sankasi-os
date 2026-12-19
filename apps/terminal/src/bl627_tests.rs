@@ -66,6 +66,31 @@ fn bl627_keyboard_zoom_renders_and_survives_restart() {
         .resolve(shortcuts::KEY_EQUAL, true, true, false)
         .unwrap();
     assert_eq!(action, "zoom_in");
+    // BL10085 re-derivation: at the owner's 11 px default one +1 px step keeps the
+    // 7 px column advance and grows the line height; the column widens from the
+    // third step (14 px, a 9 px column), which is what drops the column count.
+    // 14 px also stays clear of the BL10085 migration set (13/16/17/18/20), so the
+    // save -> load round trip below keeps the zoomed size.
+    run_action(
+        action,
+        &mut config,
+        &mut font,
+        &mut tabs,
+        &mut clip,
+        (1280, 800),
+        &mut prefs,
+    );
+    assert!(font.measure("MMMM") > base_advance);
+    assert!(tabs.active_tab_mut().state.cell_h > base_cell.1);
+    run_action(
+        action,
+        &mut config,
+        &mut font,
+        &mut tabs,
+        &mut clip,
+        (1280, 800),
+        &mut prefs,
+    );
     run_action(
         action,
         &mut config,
@@ -76,7 +101,7 @@ fn bl627_keyboard_zoom_renders_and_survives_restart() {
         &mut prefs,
     );
     let effective = tabs.active_tab_mut().effective_font_size(config.font_size);
-    assert_eq!(effective, base + 1.0);
+    assert_eq!(effective, base + 3.0);
     assert!(font.measure("MMMM") > base_advance);
     assert!(tabs.active_tab_mut().state.cell_h > base_cell.1);
     assert!(tabs.active_tab_mut().state.cols < base_cols);
@@ -119,15 +144,18 @@ fn bl627_keyboard_zoom_renders_and_survives_restart() {
         .resolve(shortcuts::KEY_MINUS, true, true, false)
         .unwrap();
     assert_eq!(action, "zoom_out");
-    run_action(
-        action,
-        &mut config,
-        &mut font,
-        &mut tabs,
-        &mut clip,
-        (1280, 800),
-        &mut prefs,
-    );
+    // BL10085: three steps back down, matching the three zoom-ins above.
+    for _ in 0..3 {
+        run_action(
+            action,
+            &mut config,
+            &mut font,
+            &mut tabs,
+            &mut clip,
+            (1280, 800),
+            &mut prefs,
+        );
+    }
     assert_eq!(TermConfig::load().font_size, base);
     assert_eq!(font.measure("MMMM"), base_advance);
     assert_eq!(

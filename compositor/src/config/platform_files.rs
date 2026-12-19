@@ -274,6 +274,23 @@ pub fn load_layout() -> Result<LayoutConfig, String> {
 mod tests {
     use super::*;
 
+    /// BL9642: the Fn+Esc save writes the switch over the file's object and keeps the keys other programs own.
+    #[test]
+    fn bl9642_the_fn_esc_save_keeps_the_other_keys_of_desktop_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.json");
+        std::fs::write(&path, r#"{"allow_user_screencopy": true, "fn_keys_standard": false}"#).unwrap();
+        write_fn_keys_standard_in(&path, true).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["fn_keys_standard"], serde_json::Value::Bool(true));
+        assert_eq!(v["allow_user_screencopy"], serde_json::Value::Bool(true), "the screencopy key the compositor owns survives");
+        // A missing file starts a new object rather than failing the flip.
+        let missing = dir.path().join("none.json");
+        write_fn_keys_standard_in(&missing, true).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&missing).unwrap()).unwrap();
+        assert_eq!(v["fn_keys_standard"], serde_json::Value::Bool(true));
+    }
+
     #[test]
     fn deep_merge_objects() {
         let mut base = serde_json::json!({"a": 1, "b": {"c": 2}});
@@ -1375,6 +1392,38 @@ pub fn save_desktop_settings(config: &DesktopConfig) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
     let json = serde_json::to_string_pretty(config).map_err(|e| format!("serialize: {e}"))?;
     std::fs::write(&path, json).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// BL9642: the function keys switch ("Use F1-F12 as standard function keys", Settings > Keyboard) written to
+/// desktop.json on its own: the file's current object with that one key written over it — the merge the Settings
+/// pane's save does, so the keys other programs own survive — in the file's pretty formatting.
+pub fn write_fn_keys_standard(on: bool) -> Result<(), String> {
+    let path = desktop_settings_path().ok_or_else(|| "XDG_CONFIG_HOME and HOME are unset".to_string())?;
+    // BL1525: a test must never write the real user config (the test PC was left at display_scale 2.0 by one that did).
+    #[cfg(test)]
+    if !path.starts_with(std::env::temp_dir()) {
+        return Err(format!("refusing to write {} from a test: point HOME and XDG_CONFIG_HOME at a temp dir", path.display()));
+    }
+    write_fn_keys_standard_in(&path, on)
+}
+
+/// BL9642: `on` as desktop.json's `fn_keys_standard` over the object `path` holds; a missing or broken file starts
+/// a new object rather than failing the flip.
+pub fn write_fn_keys_standard_in(path: &Path, on: bool) -> Result<(), String> {
+    let mut base: serde_json::Map<String, serde_json::Value> = match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        },
+        Err(_) => serde_json::Map::new(),
+    };
+    base.insert("fn_keys_standard".to_string(), serde_json::Value::Bool(on));
+    let json = serde_json::to_string_pretty(&serde_json::Value::Object(base)).map_err(|e| format!("serialize: {e}"))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, json).map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(())
 }
 

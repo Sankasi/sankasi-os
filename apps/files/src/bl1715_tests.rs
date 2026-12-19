@@ -87,10 +87,13 @@ fn ctrl_a_selects_everything_and_the_status_bar_says_how_many_and_how_big() {
     w.key(30, false, true, false); // Ctrl+A
     assert_eq!(w.model.selected_count(), 12);
     let total: u64 = (0..12).map(|i| 1000 + i as u64).sum();
-    assert_eq!(w.model.status_text(), format!("12 items selected, {}", crate::view::format_size(total)));
+    // BL9624: the count and the size are the footer's selection summary, drawn beside the directory totals rather
+    // than in place of them, so the totals stay on screen whatever is selected
+    assert_eq!(w.model.selection_summary().unwrap(), format!("12 items selected, {}", crate::view::format_size(total)));
+    assert!(w.model.status_text().starts_with("12 items"), "the totals stand beside it: {}", w.model.status_text());
     click_item(&mut w, 0, false, false);
     assert_eq!(w.model.selected_count(), 1);
-    assert!(!w.model.status_text().contains("selected,"));
+    assert_eq!(w.model.selection_summary().as_deref(), Some("1 selected"));
 }
 
 #[test]

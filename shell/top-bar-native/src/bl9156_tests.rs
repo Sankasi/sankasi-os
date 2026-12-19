@@ -122,8 +122,16 @@ fn bl9156_draw_levels_calls_quick_event_row() {
         body.contains("draw_quick_event_row"),
         "BL9156: draw_levels must call draw_quick_event_row in the shipped rendering path"
     );
+    // BL5605 (loop #73): the gutter is the flow's term — `CalFlow::quick_top` is the grid's last row plus
+    // QUICK_EVENT_GUTTER — so the painter places the pill at the flow's band instead of tallying it by hand.
     assert!(
-        body.contains("QUICK_EVENT_GUTTER"),
-        "BL9156: draw_levels must apply QUICK_EVENT_GUTTER before the row"
+        body.contains("flow.quick_top"),
+        "BL9156: draw_levels must place the row at the flow's quick_top (the grid plus QUICK_EVENT_GUTTER)"
+    );
+    let flow = pd::CalFlow::of(&pd::PopupContent::default());
+    let grid_bottom = pd::cal_grid_top() + pd::CAL_GRID_WEEKS as f32 * pd::CAL_CELL_H;
+    assert_eq!(
+        flow.quick_top - grid_bottom, QUICK_EVENT_GUTTER,
+        "BL9156/BL5605: the flow keeps the 8 px gutter between the grid and the row"
     );
 }

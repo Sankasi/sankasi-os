@@ -256,6 +256,19 @@ pub fn apply(root: &Path, username: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bl10106_initial_session_uses_autologin_pam_and_keeps_greeter_fallback() {
+        let out = edit(DEFAULT, Some("ciyora")).unwrap();
+        let doc = out.parse::<DocumentMut>().unwrap();
+        assert!(doc["initial_session"]["service"].is_none(), "greetd uses general.service for initial_session");
+        assert_eq!(doc["default_session"]["command"].as_str(), Some("/usr/bin/sankasi-greeter-session"));
+    }
+}
+
 pub fn helper_main(args: Vec<String>) -> Result<(), String> {
     if args.len() > 1 {
         return Err("usage: sankasi-set-autologin [username]".into());

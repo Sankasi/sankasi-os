@@ -1726,3 +1726,75 @@ fn bl5300_loop77_relation_note_explains_preview_desktop_relationship() {
     assert!(src.contains("if let Some(relation_note) = relation_note(is_applied, wp::test_backdrop_active(), &name)"),
         "draw_content draws the relation note from relation_note(is_applied, ...)");
 }
+
+// BL9601 (astra57/wallpaper-slideshow-disclosure): the slideshow interval used to
+// occupy the full expanded block even with the slideshow Off. The pane now carries
+// a 32 px summary row ("Slideshow · <interval>") whose expansion reveals the
+// interval selector behind an 8 px internal gap; collapsing preserves the selected
+// interval, and the disclosure never writes any other setting (placement fit,
+// lock wallpaper).
+#[test]
+fn bl9601_slideshow_summary_disclosure_collapses_the_interval_selector() {
+    let dir = fixture();
+    let entries = wp::entries_in(&[dir.clone(), dir.join("backgrounds")], Some(&dir.join("backgrounds")));
+    let theme = Theme::dark();
+    OUTPUTS.with(|o| *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]));
+    set_slideshow_details_expanded(false);
+    let draw = || {
+        let mut frame = Renderer::new_scaled_f(900, 900, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        crate::panels::clear_texts();
+        draw_content(&mut frame, &theme, &mut font, 0, 60, 900, 0, "", &entries);
+        let hits = hits::all();
+        let texts = crate::panels::drawn_texts();
+        let summary = hits
+            .iter()
+            .find(|h| matches!(h.act, Act::WpSlideshowToggle))
+            .map(|h| h.h);
+        let slide_count = hits.iter().filter(|h| matches!(h.act, Act::WpSlide(_))).count();
+        let c = crate::desktop_config::load();
+        let others = (c.wallpaper_fit_mode.clone(), c.lock_wallpaper.clone(), c.wallpaper.clone());
+        (summary, slide_count, texts, others)
+    };
+
+    // Collapsed (the default): a single 32 px summary row naming the interval;
+    // the interval selector is not registered.
+    let (summary, slide_count, texts, others_off) = draw();
+    let row_h = summary.expect("a Slideshow summary disclosure row");
+    assert_eq!(row_h, 32, "the disclosure row is 32 px tall, got {row_h}");
+    assert_eq!(slide_count, 0, "the interval selector is hidden while collapsed");
+    assert!(texts.iter().any(|t| t == "Slideshow \u{00B7} Off"), "the summary names the Off state: {texts:?}");
+
+    // Expanding reveals the existing interval selector and keeps the summary.
+    hits::perform(&Act::WpSlideshowToggle).unwrap();
+    assert!(slideshow_details_expanded());
+    let (_, slide_count, texts, _) = draw();
+    assert_eq!(slide_count, wp::SLIDESHOW_STEPS.len(), "every interval choice appears when expanded");
+    assert!(texts.iter().any(|t| t == "Slideshow \u{00B7} Off"), "the summary survives expansion");
+
+    // Picking an interval while expanded writes the config.
+    hits::perform(&Act::WpSlide(30)).unwrap();
+    assert_eq!(crate::desktop_config::load().wallpaper_slideshow_minutes, 30);
+
+    // Collapsing and re-expanding preserves the selected interval in the summary.
+    hits::perform(&Act::WpSlideshowToggle).unwrap();
+    assert!(!slideshow_details_expanded());
+    let (_, slide_count, texts, _) = draw();
+    assert_eq!(slide_count, 0, "the selector hides again on collapse");
+    assert!(texts.iter().any(|t| t == "Slideshow \u{00B7} 30 min"), "the chosen interval is the summary: {texts:?}");
+    hits::perform(&Act::WpSlideshowToggle).unwrap();
+    let (_, slide_count, texts, others_on) = draw();
+    assert_eq!(slide_count, wp::SLIDESHOW_STEPS.len(), "and the selector returns");
+    assert!(texts.iter().any(|t| t == "Slideshow \u{00B7} 30 min"));
+
+    // The disclosure toggles nothing else: placement fit, lock wallpaper and the
+    // chosen picture are identical collapsed and expanded.
+    assert_eq!(others_off, others_on, "the toggle leaves placement and lock-screen settings unchanged");
+
+    // Back to the shipped default state.
+    hits::perform(&Act::WpSlideshowToggle).unwrap();
+    set_slideshow_details_expanded(false);
+    std::fs::remove_dir_all(dir).unwrap();
+}

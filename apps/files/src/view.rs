@@ -756,6 +756,8 @@ pub struct ContentView {
     context: context::Context,
     /// The accepted folder under an active file drag; separate from pointer hover.
     pub drop_target_index: Option<usize>,
+    /// BL10065: the folder row a running drag is resting on and about to spring into; drawn with the 2 pt spring outline.
+    pub spring_target_index: Option<usize>,
     /// BL2821: true when a file drag is over the content area with no specific folder target (empty folder drop zone).
     pub content_drag_over: bool,
     painted_bounds: std::cell::Cell<Option<(i32, i32, u32, u32)>>,
@@ -936,6 +938,7 @@ impl ContentView {
         Self {
             context: Default::default(),
             drop_target_index: None,
+            spring_target_index: None,
             content_drag_over: false,
             painted_bounds: std::cell::Cell::new(None),
             thumbnails: crate::grid_thumbnails::GridThumbnails::new(),
@@ -1681,8 +1684,14 @@ impl ContentView {
                         let selected_fill = accent;
                         buf.fill_rounded_rect(sel_x, sel_y, sel_w as u32, sel_h as u32, radius as u32, selected_fill);
                     }
-                    if self.drop_target_index == Some(idx) && entry.is_dir {
-                        draw_drop_target(buf, theme, x_off + 8, ry + 2, width as i32 - 16, row_h as i32 - 4, 6.0);
+                    if entry.is_dir && self.drop_target_index == Some(idx) {
+                        let (dx, dy, dw, dh) = (x_off + 8, ry + 2, width as i32 - 16, row_h as i32 - 4);
+                        if self.spring_target_index == Some(idx) {
+                            // BL10065: the folder the drag rests on and is about to open
+                            draw_spring_target(buf, theme, dx, dy, dw, dh, 6.0);
+                        } else {
+                            draw_drop_target(buf, theme, dx, dy, dw, dh, 6.0);
+                        }
                     }
                     // BL990: keyboard focus ring — 2 px accent outline with md−2 = 8 px radius on the selected row,
                     // drawn only when navigation arrived via keyboard (cleared on pointer click per look-and-feel §4).
@@ -1701,7 +1710,13 @@ impl ContentView {
 
                     // BL4094: file-type GLYPH icon using §4 extension→hue map via shared icon_glyph primitive.
                     // Falls back to generic-folder blue for unknown extensions. Replaces monochrome blit_icon.
-                    crate::icon::draw_entry_icon(buf, theme, icons, &entry.name, entry.is_dir, x_off + LIST_ICON_X, ry + (row_h as i32 - 24) / 2, 24, false);
+                    // BL10064: draw_entry_icon_with_link paints the 7 px arrow badge on symbolic links.
+                    crate::icon::draw_entry_icon_with_link(buf, theme, icons, entry, x_off + LIST_ICON_X, ry + (row_h as i32 - 24) / 2, 24, primary_text(theme));
+                    // BL10087: a file still downloading shows its progress bar under the icon, inside the row.
+                    if crate::live::partial_suffix(&entry.name).is_some() {
+                        let by = (ry + (row_h as i32 - 24) / 2 + 25).min(ry + row_h as i32 - 4);
+                        draw_download_bar(buf, theme, x_off + LIST_ICON_X, by, 24, 3, self.draw_time(), theme.reduce_motion);
+                    }
 
                     // Centre the actual text line in the compact row, keeping it inside its hit target.
                     let _meta_y = ry + ((row_h as i32 - font.line_height().ceil() as i32) / 2).max(0);
@@ -1864,7 +1879,8 @@ impl ContentView {
                         // BL4094: file-type GLYPH icon using §4 extension→hue map via shared icon_glyph primitive.
                         // Falls back to generic-folder blue for unknown extensions. Replaces monochrome blit_icon.
                         let isz = (size * 3 / 4).max(32);
-                        crate::icon::draw_entry_icon(buf, theme, icons, &entry.name, entry.is_dir, content_x + (content_w - isz as i32) / 2, ty + (th - isz as i32) / 2, isz as i32, false);
+                        // BL10064: the gallery icon carries the 7 px arrow badge on symbolic links too.
+                        crate::icon::draw_entry_icon_with_link(buf, theme, icons, entry, content_x + (content_w - isz as i32) / 2, ty + (th - isz as i32) / 2, isz as i32, primary_text(theme));
                     }
                     if show_check {
                         sankasi_toolkit::controls::draw_checkbox(buf, theme, tx + 4, ty + (th - 16) / 2, ticked, false);
@@ -1924,8 +1940,13 @@ impl ContentView {
                         sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, cx, cy,
                             card_w as i32, card_h as i32, 12.0);
                     }
-                    if self.drop_target_index == Some(idx) && entry.is_dir {
-                        draw_drop_target(buf, theme, cx, cy, card_w as i32, card_h as i32, 12.0);
+                    if entry.is_dir && self.drop_target_index == Some(idx) {
+                        if self.spring_target_index == Some(idx) {
+                            // BL10065: the folder the drag rests on and is about to open
+                            draw_spring_target(buf, theme, cx, cy, card_w as i32, card_h as i32, 12.0);
+                        } else {
+                            draw_drop_target(buf, theme, cx, cy, card_w as i32, card_h as i32, 12.0);
+                        }
                     }
                     // BL990: keyboard focus ring on grid tiles — 2 px accent outline with lg−2 = 12 px radius,
                     // drawn only when navigation arrived via keyboard (cleared on pointer click per look-and-feel §4).
@@ -1953,7 +1974,8 @@ impl ContentView {
                         && self.thumbnails.draw(buf, &entry.path, icon_x, icon_y, icon_size);
                     if !showed_thumb {
                         // SVG icon for non-thumbnailable files and folders.
-                        if !crate::icon::draw_view_icon(buf, theme, icons, entry, icon_x, icon_y, icon_size as i32, fg) {
+                        // BL10064: the tile icon carries the 7 px arrow badge on symbolic links.
+                        if !crate::icon::draw_entry_icon_with_link(buf, theme, icons, entry, icon_x, icon_y, icon_size as i32, fg) {
                             // Fallback: coloured rect if icon missing from manifest.
                             let icon_colour = if entry.is_dir {
                                 accent
@@ -1962,6 +1984,14 @@ impl ContentView {
                             };
                             buf.fill_rect(icon_x, icon_y, icon_size, 40, icon_colour);
                         }
+                    }
+                    // BL10087: a file still downloading shows its progress bar under the icon; the size text
+                    // keeps growing with every live reload.
+                    if crate::live::partial_suffix(&entry.name).is_some() {
+                        let bw = card_w.saturating_sub(48) as i32;
+                        let bx = cx + ((card_w - bw as u32) / 2) as i32;
+                        let by = icon_y + icon_size as i32 + 2;
+                        draw_download_bar(buf, theme, bx, by, bw, 4, self.draw_time(), theme.reduce_motion);
                     }
 
                     // BL1769: classification badge in the tile's top-right corner
@@ -1989,6 +2019,26 @@ impl ContentView {
     }
 }
 
+/// BL10087: the progress bar of a file that is still downloading (a `.crdownload` / `.part` / `.download`
+/// name), drawn under its icon. The browser does not expose the total size, so the bar is indeterminate: a
+/// third of the track travels across it. With reduced motion it is a static full bar instead of an animation.
+pub fn draw_download_bar(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, now: std::time::Instant, reduce_motion: bool) {
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let track = theme.token("hover").unwrap_or([37, 42, 50]);
+    let (w, h) = ((w as u32).max(2), (h as u32).max(2));
+    let r = h.min(2);
+    buf.fill_rounded_rect(x, y, w, h, r, track);
+    if reduce_motion {
+        buf.fill_rounded_rect(x, y, w, h, r, accent);
+    } else {
+        let seg = (w / 3).max(2);
+        let span = w - seg;
+        let phase = (now.elapsed().as_millis() % 1200) as f32 / 1200.0;
+        let sx = x + (phase * span as f32) as i32;
+        buf.fill_rounded_rect(sx, y, seg, h, r, accent);
+    }
+}
+
 /// BL2074 / BL4931: where a hovered row's selection checkbox sits, (x, y, w, h): a fixed column at the LEFT of the row (12 px in),
 /// inside the row's band (BL9783). The same column is the multi-select target for every row.
 pub fn hover_checkbox(row_x: i32, row_y: i32, row_h: i32) -> (i32, i32, i32, i32) {
@@ -2001,6 +2051,44 @@ fn draw_drop_target(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
     sankasi_toolkit::controls::draw_hover_row(buf, theme, x, y, w, h, 1.0);
     sankasi_toolkit::focus::draw_focus_ring_themed(buf, x as f32, y as f32, w as f32, h as f32,
         radius, theme);
+}
+
+/// BL10065 (astra1217/files-spring-folders, P1): the folder a running drag rests on and is about to spring into.
+/// One treatment for the whole drag: the drop target's surface fill plus the spec's 2 pt spring outline in place of the
+/// focus-coloured ring the plain drop target wears, so the folder under the drag reads as the one about to open.
+fn draw_spring_target(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, radius: f32) {
+    sankasi_toolkit::controls::draw_hover_row(buf, theme, x, y, w, h, 1.0);
+    draw_spring_outline(buf, theme, x, y, w, h, radius);
+}
+
+/// BL10065 (astra1217/files-spring-folders, P1): the spring-loaded folder outline — a 2 pt stroke inset 2 pt inside the
+/// row (the same geometry as the focus ring), solid #007AFF in Light and #0A84FF in Dark. Design rule 15 Dec: solid
+/// theme colours on cards, no glass or blur here.
+pub const SPRING_OUTLINE_W: f32 = 2.0;
+
+/// The spring outline's colour: #0A84FF in Dark, #007AFF in Light.
+pub fn spring_outline_colour(dark: bool) -> [u8; 3] {
+    if dark { [0x0A, 0x84, 0xFF] } else { [0x00, 0x7A, 0xFF] }
+}
+
+/// The spring outline's colour for a theme.
+pub fn spring_outline_colour_for(theme: &Theme) -> [u8; 3] {
+    spring_outline_colour(theme.dark)
+}
+
+/// Draw the 2 pt inset spring outline around a folder row (or grid tile) at (x, y, w, h).
+pub fn draw_spring_outline(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, radius: f32) {
+    let band = SPRING_OUTLINE_W;
+    if w <= 4 || h <= 4 {
+        return;
+    }
+    let colour = spring_outline_colour(theme.dark);
+    let ix = (x + band as i32) as f32;
+    let iy = (y + band as i32) as f32;
+    let iw = (w - 2 * band as i32) as f32;
+    let ih = (h - 2 * band as i32) as f32;
+    let r = (radius - band).max(band);
+    sankasi_toolkit::focus::draw_rounded_ring_rect(buf, ix, iy, iw, ih, r, band, colour);
 }
 
 /// Map a MIME type to a human-readable label.
@@ -5515,7 +5603,7 @@ mod dialog_render_tests {
             mime: "text/plain".into(), size: 0, created: None, modified: None, accessed: None,
             contents: None, owner: "user".into(), uid: 1000, group: "user".into(), gid: 1000,
             permissions: "rw-r--r--".into(), octal: "644".into(), mode: 0o644,
-            active_tab: PropertiesTab::General, multi_count: 1, link_target: None,
+            active_tab: PropertiesTab::General, multi_count: 1, link_target: None, link_sel: (0, 0),
             size_progress: None,
             size_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             name_edit: String::new(), name_sel: (0, 0), name_focus: false, name_error: None, apps: Vec::new(), default_app: None, app_selected: 0, apps_loaded: false, size_known: true,

@@ -704,7 +704,7 @@ mod tests {
         let lay = pd::power_layout(true, true);
         assert_eq!(lay.profiles.len(), 3);
         assert!(lay.settings_footer.h > 0.0, "settings footer has height");
-        assert!(pd::POWER_ACTIONS.is_empty(), "no session actions in the power menu");
+        assert_eq!(pd::POWER_ACTIONS.len(), 4, "power menu exposes session actions");
         // the Wi-Fi popover's last row is the link, which Enter opens
         let link = pd::wifi_link_row(pd::WifiState::List, 3);
         assert!(link.h > 0.0 && link.top > pd::power_layout(false, false).profile_header_y - 1000.0);

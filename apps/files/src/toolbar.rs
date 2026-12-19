@@ -4,6 +4,7 @@
 //! Breadcrumb shows the current path segments separated by ›.
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
+use crate::model::FileModel;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -82,19 +83,17 @@ impl Toolbar {
     /// Drawing and hit testing use the same ranges.
     pub(crate) fn control_layout(&self, width: u32) -> Layout {
         let mut l = layout(width);
-        if self.search_active && l.search.1 < 120 {
+        if self.search_active && l.search.1 < 140 {
+            // BL5290 (loop #128, review 2026-12-18-0434 item 06): the expanded field takes the
+            // location bar's space — the whole middle of the row — so a click on the magnifier
+            // opens a real field over the path instead of the 44 px stub the old rule grew beside
+            // a cramped folder glyph. The path returns when the field closes (BL3713's expand-on-
+            // click stays; only the space it takes changed).
+            let start = l.path.0;
             let end = l.search.0 + l.search.1;
-            l.path.1 = l.back.1.min(l.path.1);
-            // BL4754 (BL4602 merge): the expanded search keeps room for a short
-            // query (64 px). BL4722's wider right-cluster gap squeezed it below
-            // that at a 440 px toolbar, so when the token gap would leave less,
-            // the gap narrows to the compact token instead of squeezing the field.
-            let mut gap = crate::layout::space(if l.back.1 < BUTTON_W { 1 } else { 3 });
-            if end - (l.path.0 + l.path.1 + gap) < 64 {
-                gap = (end - l.path.0 - l.path.1 - 64).max(crate::layout::space(1)).min(gap);
-            }
-            l.search.0 = l.path.0 + l.path.1 + gap;
-            l.search.1 = (end - l.search.0).max(0);
+            l.path.1 = 0;
+            l.search.0 = start;
+            l.search.1 = (end - start).max(0);
         }
         l
     }
@@ -212,8 +211,13 @@ impl Toolbar {
         if nav.forward {
             add(x_off + l.forward.0, y_off + d.top - d.pad, l.forward.1 as u32, d.h + 2 * d.pad as u32, Act::Forward);
         }
+        // BL9626: the upward target is registered whether or not it can go up. At the filesystem root (the only place
+        // `nav.up` is false: a folder's parent is None only at "/") it keeps the same 28 px geometry and its place in
+        // the focus ring, as `Act::UpAtRoot`, which cannot navigate. A child directory registers the plain `Act::Up`.
         if nav.up {
             add(x_off + l.up.0, y_off + d.top - d.pad, l.up.1 as u32, d.h + 2 * d.pad as u32, Act::Up);
+        } else {
+            add(x_off + l.up.0, y_off + d.top - d.pad, l.up.1 as u32, d.h + 2 * d.pad as u32, Act::UpAtRoot);
         }
 
         // BL5290 (coordinator, loop #13): no divider hairlines between toolbar groups (the review read them as stray lines); gaps and glass shapes group the controls.
@@ -245,27 +249,18 @@ impl Toolbar {
                 .iter()
                 .map(|(label, path)| (crate::names::shown(label).into_owned(), path.clone()))
                 .collect();
-            let mut bx = x_off + l.path.0 + 12;
-            let limit = x_off + l.path.0 + l.path.1 - 8;
-            let room = (limit - bx).max(0) as f32;
-            let separator_w = font.measure(" › ");
-            // BL2929: fit_breadcrumbs protects the rightmost segment and
-            // truncates middle segments with ellipsis before dropping leading ones.
-            let visible = fit_breadcrumbs(font, &segments, room, separator_w);
-            let last_visible = visible.len().saturating_sub(1);
-            for (i, (label, path)) in visible.iter().enumerate() {
-                let is_last = i == last_visible;
-                let colour = if is_last { fg } else { secondary };
-                let seg_w = (font.measure(label).ceil() as i32).max(24);
-                if bx + seg_w + 2 > limit && !is_last { break; }
-                if label.is_empty() { break; }
-                draw_text(buf, font, label, bx, y_off + d.text, colour, is_last);
-                add(bx - 2, y_off + d.top - d.pad, seg_w as u32 + 4, d.h + 2 * d.pad as u32, Act::Crumb(path.clone()));
-                bx += seg_w;
-                if !is_last {
-                    draw_text(buf, font, " \u{203A} ", bx, y_off + d.text, muted, false); // ›
-                    bx += font.measure(" \u{203A} ") as i32;
-                }
+            // BL9622 (astra58/files-ancestor-navigation): the ancestor path is this row of capsules - every ancestor one
+            // capsule measured to its own label, 28 px high and 8 px from its neighbour - and not a run of words with a
+            // separator between them. The first capsule's own padding IS the bar's 12 px inset (BL9554), so its label
+            // starts 12 px in from the location bar's left edge; the bar keeps 8 px at its right, the
+            // empty tail BL10018 left for the editable path.
+            let bx = x_off + l.path.0 + 12;
+            let room = (l.path.1 - 8).max(0);
+            for c in place_breadcrumbs(font, &segments, room) {
+                let colour = if c.is_last { fg } else { secondary };
+                let cx = bx - CRUMB_PAD_X + c.x;
+                draw_text(buf, font, &c.label, cx + CRUMB_PAD_X, y_off + d.text, colour, c.is_last);
+                add(cx, y_off + d.top - d.pad, c.w as u32, CRUMB_H as u32, Act::Crumb(c.path));
             }
         }
 
@@ -297,8 +292,26 @@ impl Toolbar {
         let overview = current_path == crate::home::PATH;
         if !overview {
             let (sx, sw) = (x_off + l.search.0, l.search.1.max(0));
+            // BL5290 (loop #128, review 2026-12-18-0434 item 06: "compressed ... shapes"): a
+            // middle too tight for the field draws the search as a bare 14 px magnifier button —
+            // the same bare-glyph language as the nav chevrons — and a click opens the field over
+            // the path (Act::Search), instead of the squashed octagonal field with its half-drawn
+            // magnifier and no placeholder.
+            if !self.search_active && sw > 0 && sw < 140 {
+                let gs = 14i32.min(sw.saturating_sub(4)).max(6);
+                let gx = sx + (sw - gs) / 2;
+                let gy = y_off + d.top + (d.h as i32 - gs) / 2;
+                let ink = sankasi_toolkit::fields::placeholder_ink(theme, band);
+                sankasi_toolkit::fields::draw_magnifier(buf, gx, gy, gs, ink);
+                add(sx, y_off + d.top - d.pad, sw as u32, d.h + 2 * d.pad as u32, Act::Search);
+            } else {
             let fh = sankasi_toolkit::fields::layout::field_h();
             let sy = y_off + d.top + (d.h as i32 - fh) / 2;
+            // BL5290 (loop #131, review 2026-12-18-1413 item 09: "irregular search outline"): the shared field
+            // draws the query itself at its own 13 px body size. Files then draws only the fitted (possibly elided)
+            // label for the text rect it returns, painted in the field's own face colour, so the two texts overlap
+            // instead of double-striking each glyph. A face-coloured repaint of the same glyph is flat; a second
+            // ink pass is not, and was the smudge beside the magnifier.
             let ((tx, _ty, tw, _th, base), _clear) = sankasi_toolkit::fields::draw_search_field(
                 buf, theme, (sx, sy, sw, fh), search_query, self.search_active, band, false);
             let shown = if search_query.is_empty() {
@@ -306,13 +319,10 @@ impl Toolbar {
             } else {
                 fit_label(font, search_query, tw)
             };
-            let ink = if search_query.is_empty() {
-                sankasi_toolkit::fields::placeholder_ink(theme, band)
-            } else {
-                sankasi_toolkit::fields::text_ink(theme, band)
-            };
-            sankasi_toolkit::text::draw_text_baseline(buf, font, tx, base, &shown, ink);
+            let face = sankasi_toolkit::fields::field_face(theme, band);
+            sankasi_toolkit::text::draw_text_baseline(buf, font, tx, base, &shown, face);
             add(sx, y_off + d.top - d.pad, sw as u32, d.h + 2 * d.pad as u32, Act::Search);
+            }
         }
 
         // Sort: the current key, a click goes to the next (Name, Date, Size, Type).
@@ -528,7 +538,9 @@ impl Toolbar {
     /// BL9681: tooltip label for the toolbar control under the pointer.
     /// Returns None when the pointer is outside every control or over the
     /// path bar / search field (those have their own inline affordances).
-    pub fn tooltip_at(&self, width: u32, x: i32, y: i32, height: i32) -> Option<&'static str> {
+    /// BL9626: `up_enabled` is whether the upward control can go up; at the filesystem root it says what it cannot do
+    /// instead of "Up".
+    pub fn tooltip_at(&self, width: u32, x: i32, y: i32, height: i32, up_enabled: bool) -> Option<&'static str> {
         let d = dims_for_height(height);
         let l = self.control_layout(width);
         // Controls are registered with y_off + d.top - d.pad and height d.h + 2*d.pad.
@@ -537,9 +549,13 @@ impl Toolbar {
         if y < d.top - d.pad || y >= d.top + d.h as i32 + d.pad { return None; }
         let hit = |range: (i32, i32)| range.1 > 0 && x >= range.0 && x < range.0 + range.1;
         if hit(l.sidebar_toggle) { Some(sidebar_toggle_label()) }
+        // BL5290 (loop #128): the search button is explained like every other control.
+        else if hit(l.search) { Some("Search") }
         else if hit(l.back) { Some("Back") }
         else if hit(l.forward) { Some("Forward") }
-        else if hit(l.up) { Some("Up") }
+        else if hit(l.up) {
+            if up_enabled { Some("Up") } else { Some(FileModel::NO_PARENT) }
+        }
         else if hit(l.sort) { Some("Sort order") }
         else if hit(l.cycle) { Some("View mode") }
         else if hit(l.modes) {
@@ -571,14 +587,14 @@ pub fn separator_xs(l: &Layout) -> Vec<i32> {
 }
 
 /// Vertical metrics of the toolbar's controls inside its row.
-pub(crate) struct Dims {
+pub struct Dims {
     /// Extra hit height above and below the drawn control.
-    pad: i32,
-    top: i32,
-    h: u32,
-    text: i32,
+    pub(crate) pad: i32,
+    pub(crate) top: i32,
+    pub(crate) h: u32,
+    pub(crate) text: i32,
     pub(crate) arrow: i32,
-    glyph: i32,
+    pub(crate) glyph: i32,
 }
 
 /// The drawn and clickable row share centered geometry as toolbar height changes.
@@ -586,7 +602,7 @@ pub(crate) fn dims() -> Dims {
     dims_for_height(crate::layout::toolbar_h())
 }
 
-fn dims_for_height(height: i32) -> Dims {
+pub(crate) fn dims_for_height(height: i32) -> Dims {
     let top = (height - 28).max(0) / 2;
     Dims { pad: 0, top, h: 28, text: top + 6, arrow: top + 2, glyph: top + 7 }
 }
@@ -701,7 +717,21 @@ pub fn layout(width: u32) -> Layout {
     // List/Grid switch and the Details (columns) button, which it duplicates, are not shown and New Folder takes the right margin. The
     // rest keeps the place the decision above gave it, so the path bar and search do not move.
     let (view, columns, new_folder) = if show_pill { ((w - s4, 0), (w - s4, 0), (w - s4 - b, b)) } else { (view, columns, new_folder) };
-    let modes = if show_pill { (right_edge - s3 - pill_w_fit, pill_w_fit) } else { (sort.0, 0) };
+    // BL5290 (loop #128, review 2026-12-18-0434 item 06): when the pill takes the duplicated
+    // buttons' place, New Folder jumps to the right margin but Sort and the view-cycle button
+    // kept the OLD anchor — a ~130 px dead band opened between them and the accent squares and
+    // the filter glyph floated unexplained over it. They now re-anchor to the margin, so the
+    // right side reads as one group: [pill] s3 [cycle][Sort] sg [New Folder].
+    let (cycle, sort) = if show_pill {
+        // Sort anchors to the margin (the old anchor left the ~130 px dead band), the cycle
+        // button keeps its touching-left-of-Sort place, and the pill the cycle's left edge.
+        let sort = (new_folder.0 - sg - sort_w, sort_w);
+        let cycle = (sort.0 - b, b);
+        (cycle, sort)
+    } else {
+        (cycle, sort)
+    };
+    let modes = if show_pill { (cycle.0 - s3 - pill_w_fit, pill_w_fit) } else { (sort.0, 0) };
     let m1 = (if modes.1 > 0 { modes.0 } else { right_edge }) - s3;
     let avail = (m1 - m0).max(0);
     let gap = (if w < 920 { s2 } else { s3 }).min(avail); // BL5576: tighter path-search gap on narrow rows
@@ -717,11 +747,33 @@ pub fn layout(width: u32) -> Layout {
         // there instead of pushing into the right cluster (Sort overlapped Path
         // at 240 px). The floor still applies whenever the middle has room.
         let path = BUTTON_W.max(((avail - gap - b).max(0)).min(120)).min((avail - gap).max(0));
-        (path, (avail - gap - path).max(0))
+        let search = (avail - gap - path).max(0);
+        // BL5290 (loop #128): the same rule in the compact pane — a stub between the icon size
+        // and the legibility floor becomes the magnifier button and gives its width to the path.
+        if search > 0 && search < 140 {
+            ((path + search - b).max(0), b)
+        } else {
+            (path, search)
+        }
     } else {
-        let search = if avail < 360 { b.min((avail - gap).max(0)) }
-            else { ((avail - gap) * 38 / 100).clamp(190, 380) }; // BL4602: floor back at the 190 px rule BL4722's spacing eroded
-        ((avail - gap - search).clamp(0, 760), search)
+        // BL5290 (loop #128, review 2026-12-18-0434 item 06: "the toolbar contains compressed
+        // or unexplained shapes"): a tight middle used to leave the search a 32 px blob beside a
+        // path bar that ate the whole row. The field now keeps a legible floor — the path gives
+        // up to its 128 px BL1224 usability floor first — and when even that does not fit, the search is a
+        // 32 px magnifier icon button (a click opens the field over the path, BL3713) and never
+        // a squashed field with a half-drawn magnifier and no placeholder.
+        let mid = (avail - gap).max(0);
+        // BL1224's 128 px path usability floor (four button-widths) is the path's minimum here.
+        if avail < 360 && mid >= 268 {
+            let search = mid - 128;
+            ((mid - search).max(0), search)
+        } else if avail < 360 {
+            let icon = BUTTON_W.min(mid);
+            (mid.saturating_sub(icon), icon)
+        } else {
+            let search = (mid * 38 / 100).clamp(190, 380); // BL4602: floor back at the 190 px rule BL4722's spacing eroded
+            ((mid - search).clamp(0, 760), search)
+        }
     };
     let used = path_w + gap + search_w;
     let offset = ((avail - used) / 2).max(0);
@@ -841,114 +893,144 @@ fn fit_label(font: &FontCache, text: &str, width: i32) -> String {
     String::new()
 }
 
-/// BL2929: Compute visible breadcrumb labels that fit within `available_width`.
-///
-/// Strategy: the rightmost segment is **never** truncated or dropped. Middle
-/// segments are truncated with trailing ellipsis first (longest-first). If
-/// that still does not fit, leading segments are dropped one at a time until
-/// the remaining segments (with the rightmost protected) fit.
-///
-/// Returns a `Vec<(display_label, full_path)>` ready for rendering. The
-/// returned vector is always non-empty when `segments` is non-empty (the
-/// rightmost segment is guaranteed present).
+/// BL9622 (astra58/files-ancestor-navigation): the geometry of the ancestor capsules in the location bar, logical px.
+/// A capsule is its label measured in the bar's font plus [`CRUMB_PAD_X`] on each side, it is [`CRUMB_H`] high - the
+/// toolbar row's control height - and the capsules stand [`CRUMB_GAP`] apart. A label shorter than [`CRUMB_MIN_LABEL`]
+/// is drawn at that width, so even a one-letter folder is the 28 x 28 target the shared hit map asks of every control.
+pub const CRUMB_PAD_X: i32 = 12;
+pub const CRUMB_GAP: i32 = 8;
+pub const CRUMB_H: i32 = 28;
+/// BL9622: the shortest label a capsule shows, so the shortest ancestor still has a capsule to press.
+pub const CRUMB_MIN_LABEL: i32 = 12;
+
+/// One ancestor of the location bar as the bar draws it: a capsule `w` px wide at `x` px from the first capsule's left
+/// edge, showing `label` and opening `path`; `is_last` marks the place the window is in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crumb {
+    pub x: i32,
+    pub w: i32,
+    pub label: String,
+    pub path: String,
+    pub is_last: bool,
+}
+
+/// BL9622: the width of an ancestor capsule showing `label` in this font: the label measured, plus the capsule's side
+/// padding, and never narrower than a label of [`CRUMB_MIN_LABEL`].
+pub fn crumb_width(font: &FontCache, label: &str) -> i32 {
+    (font.measure(label).ceil() as i32).max(CRUMB_MIN_LABEL) + 2 * CRUMB_PAD_X
+}
+
+/// BL9622: the ancestors of the location bar as the capsules the bar draws for a bar `room` px wide, left to right:
+///  * the whole path when it fits, one capsule per ancestor;
+///  * otherwise the middle ancestors collapse into ONE "…" capsule - 28 px high like the rest - which opens the parent
+///    of the place the window is in (BL5576's ellipsis, now the row's own overflow target);
+///  * otherwise the ancestors nearest the place the window is in, the leading ones dropped (BL2929's last resort). The
+///    rightmost ancestor - the place the window is in - is never truncated while any of the bar can still give.
+/// Empty when the path is empty or the bar cannot show one capsule.
+pub fn place_breadcrumbs(font: &FontCache, segments: &[(String, String)], room: i32) -> Vec<Crumb> {
+    let shown = fitted_labels(font, segments, room);
+    let last = shown.len().saturating_sub(1);
+    let mut x = 0;
+    shown
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, path))| {
+            let w = crumb_width(font, &label);
+            let c = Crumb { x, w, label, path, is_last: i == last };
+            x += w + CRUMB_GAP;
+            c
+        })
+        .collect()
+}
+
+/// BL9622: the (label, path) pairs [`place_breadcrumbs`] draws for `segments` in a bar `room` px wide.
+fn fitted_labels(font: &FontCache, segments: &[(String, String)], room: i32) -> Vec<(String, String)> {
+    const ELLIPSIS: &str = "\u{2026}";
+    let n = segments.len();
+    if n == 0 || room <= 0 {
+        return Vec::new();
+    }
+    let last = n - 1;
+    let whole: Vec<(String, String)> = segments.to_vec();
+    let fits = |labels: &[(String, String)]| row_width(font, labels) <= room;
+    if fits(&whole) {
+        return whole;
+    }
+    // The middle ancestors collapse into one target: the first and the last stay whole, and the "…" opens the parent of
+    // the place the window is in. The first label gives a character at a time before any ancestor is dropped.
+    if n >= 3 {
+        let mut head = segments[0].0.clone();
+        loop {
+            let collapsed = vec![
+                (head.clone(), segments[0].1.clone()),
+                (ELLIPSIS.to_string(), segments[last - 1].1.clone()),
+                segments[last].clone(),
+            ];
+            if fits(&collapsed) {
+                return collapsed;
+            }
+            match shorter(&head) {
+                Some(next) => head = next,
+                None => break,
+            }
+        }
+    }
+    // BL2929's last resort: the ancestors nearest the place the window is in, leading ones dropped.
+    for keep in (1..=last).rev() {
+        let suffix: Vec<(String, String)> = segments[n - keep..].to_vec();
+        if fits(&suffix) {
+            return suffix;
+        }
+    }
+    // Not even the place the window is in fits: its own label gives way, one character at a time.
+    let mut label = segments[last].0.clone();
+    while row_width(font, &[(label.clone(), segments[last].1.clone())]) > room {
+        match shorter(&label) {
+            Some(next) => label = next,
+            None => break,
+        }
+    }
+    vec![(label, segments[last].1.clone())]
+}
+
+/// BL9622: the width of a row of capsules for these (label, path) pairs: their measured widths plus the gaps between.
+fn row_width(font: &FontCache, labels: &[(String, String)]) -> i32 {
+    labels.iter().map(|(l, _)| crumb_width(font, l)).sum::<i32>()
+        + CRUMB_GAP * labels.len().saturating_sub(1) as i32
+}
+
+/// BL9622: `label` with one character of its name given up to the ellipsis after it; None once the name is a single
+/// character, which is the shortest form a capsule shows. A label that already carries the ellipsis is measured by its
+/// name, so shortening it twice cannot return the same string.
+fn shorter(label: &str) -> Option<String> {
+    let name = label.strip_suffix('\u{2026}').unwrap_or(label);
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= 1 {
+        return None;
+    }
+    let mut out: String = chars[..chars.len() - 1].iter().collect();
+    out.push('\u{2026}');
+    Some(out)
+}
+
+/// BL2929's fitting rule as BL9622 lays it out: the labels and paths of the capsules [`place_breadcrumbs`] draws for a
+/// bar `available_width` px wide. The rightmost ancestor is never dropped or truncated, the middle ones collapse into
+/// one "…" target and the leading ones go last, as before. `separator_w` is the width the old " > " separator took
+/// between two labels; the capsules need no separator, so it is unused here and kept only so BL2929's callers read on.
 pub fn fit_breadcrumbs(
     font: &FontCache,
     segments: &[(String, String)],
     available_width: f32,
     separator_w: f32,
 ) -> Vec<(String, String)> {
+    let _ = separator_w;
     if segments.is_empty() || available_width <= 0.0 {
         return Vec::new();
     }
-
-    let n = segments.len();
-    let last_idx = n - 1;
-
-    // Measure each segment's natural width (minimum 24 px per segment).
-    let widths: Vec<f32> = segments
-        .iter()
-        .map(|(label, _)| font.measure(label).ceil().max(24.0))
-        .collect();
-
-    // Total width if everything fits untruncated.
-    let total_separators = separator_w * (n.saturating_sub(1)) as f32;
-    let total_width: f32 = widths.iter().sum::<f32>() + total_separators;
-
-    if total_width <= available_width {
-        // Everything fits — return as-is.
-        return segments.to_vec();
-    }
-
-    // Phase 1: try truncating middle segments (not first, not last) longest-first.
-    // Build a mutable copy of labels.
-    let mut labels: Vec<String> = segments.iter().map(|(l, _)| l.clone()).collect();
-    let mut current_widths: Vec<f32> = widths.clone();
-
-    // Indices of middle segments sorted by width descending (truncate widest first).
-    let mut middle_indices: Vec<usize> = (1..last_idx).collect();
-    middle_indices.sort_by(|&a, &b| current_widths[b].partial_cmp(&current_widths[a]).unwrap_or(std::cmp::Ordering::Equal));
-
-    for &idx in &middle_indices {
-        let needed = current_total(&current_widths, separator_w) - available_width;
-        if needed <= 0.0 {
-            break;
-        }
-        // Truncate this middle segment to save `needed` pixels (but keep at least "…" = ~12 px).
-        // BL5576: a truncated segment is never counted narrower than the 24 px a segment is drawn at
-        let min_truncated_w = 24.0_f32.max(font.measure("…").ceil());
-        let target_w = (current_widths[idx] - needed).max(min_truncated_w);
-        let truncated = fit_label(font, &labels[idx], target_w as i32);
-        if !truncated.is_empty() {
-            labels[idx] = truncated;
-            current_widths[idx] = font.measure(&labels[idx]).ceil().max(min_truncated_w);
-        }
-    }
-
-    if current_total(&current_widths, separator_w) <= available_width {
-        return labels
-            .into_iter()
-            .zip(segments.iter().map(|(_, p)| p.clone()))
-            .collect();
-    }
-
-    // BL5576 (Finder style): when truncating is not enough, the middle segments collapse into one ellipsis
-    // segment (it opens the parent of the last segment), so the first and the rightmost segments stay whole.
-    if n >= 3 {
-        let ell_w = font.measure("…").ceil().max(24.0);
-        let w = widths[0] + widths[last_idx] + ell_w + 2.0 * separator_w;
-        if w <= available_width {
-            return vec![
-                segments[0].clone(),
-                ("…".to_string(), segments[last_idx - 1].1.clone()),
-                segments[last_idx].clone(),
-            ];
-        }
-    }
-
-    // Phase 2: drop leading segments one at a time until it fits.
-    // The rightmost segment is never dropped.
-    let mut start = 0;
-    while start < last_idx {
-        let slice_widths = &current_widths[start..];
-        let slice_seps = separator_w * (slice_widths.len().saturating_sub(1)) as f32;
-        let w: f32 = slice_widths.iter().sum::<f32>() + slice_seps;
-        if w <= available_width {
-            break;
-        }
-        start += 1;
-    }
-
-    labels[start..]
-        .iter()
-        .zip(segments[start..].iter().map(|(_, p)| p.clone()))
-        .map(|(l, p)| (l.clone(), p))
+    place_breadcrumbs(font, segments, available_width as i32)
+        .into_iter()
+        .map(|c| (c.label, c.path))
         .collect()
-}
-
-/// Sum of segment widths plus separators between them.
-fn current_total(widths: &[f32], separator_w: f32) -> f32 {
-    let sum: f32 = widths.iter().sum();
-    sum + separator_w * (widths.len().saturating_sub(1)) as f32
 }
 
 /// BL5290 (loop #54, review 2026-12-14-2115 10-files 2/5: "black toolbar pills"): the

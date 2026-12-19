@@ -190,8 +190,10 @@ fn bl5195_fact_row_values_use_fg_colour() {
 #[test]
 fn bl9712_wifi_row_shows_reenabled_during_airplane_exception() {
     let src = include_str!("mod.rs");
-    assert!(src.contains("let airplane_exception = crate::network::diagnostics::airplane_mode::is_on() && status.wifi_enabled"),
-        "BL9712: the Wi-Fi status row must compute the airplane exception from actual radio state");
+    // BL9660 moved the computation into wifi_connected_label(); it still derives the
+    // exception from the actual radio state (the switch and the airplane toggle).
+    assert!(src.contains("fn wifi_connected_label") && src.contains("if !status.wifi_enabled") && src.contains("airplane_mode::is_on()"),
+        "BL9712/BL9660: the Wi-Fi status row must compute the airplane exception from actual radio state");
     assert!(src.contains("re-enabled during Airplane mode"),
         "BL9712: the connection row must explicitly say Wi-Fi was re-enabled during Airplane mode");
 }

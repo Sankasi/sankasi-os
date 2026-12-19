@@ -5,6 +5,7 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::controls::{self, Act, Hit};
+use crate::model::FileModel;
 use sankasi_toolkit::focus::{FocusAction, FocusItem, FocusManager, Role, KEY_ENTER, KEY_ESC, KEY_SPACE, KEY_TAB};
 use sankasi_toolkit::window::Modifiers;
 
@@ -24,6 +25,8 @@ pub fn describe(act: &Act) -> (Role, String) {
         Back => (Role::Button, "Back".into()),
         Forward => (Role::Button, "Forward".into()),
         Up => (Role::Button, "Up one folder".into()),
+        // BL9626: at the filesystem root the target keeps its place in the ring and says what it cannot do.
+        UpAtRoot => (Role::Button, FileModel::NO_PARENT.into()),
         ArchiveParent => (Role::Button, "Open containing folder".into()),
         // BL2815: breadcrumbs are a navigation landmark; sidebar places are tree items.
         Crumb(p) => (Role::Navigation, format!("Go to {}", p.rsplit('/').find(|s| !s.is_empty()).unwrap_or("Root"))),

@@ -53,9 +53,11 @@ fn target_rect(model: &FileModel, content: &ContentView, index: usize) -> (i32, 
         )
     }
 }
-// BL5228 / BL5418 (newer): the drop ring is the keyboard-focus ring, drawn in focus_ring_color
+// BL5228 / BL5418 (newer): the drop ring is the keyboard-focus ring, drawn in focus_ring_color. BL10065: a folder the
+// drag rests on wears the spring outline (#007AFF Light / #0A84FF Dark) in place of that ring - one treatment, the
+// folder under the drag is the one about to open - so the painted target edge is measured in the spring colour.
 fn ring_pixels(active: &Renderer, baseline: &Renderer, theme: &Theme) -> usize {
-    let expected = rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(theme));
+    let expected = rgb_to_u32(view::spring_outline_colour_for(theme));
     active.pixels().iter().zip(baseline.pixels().iter())
         .filter(|(&a, &b)| a != b && a == expected)
         .count()
@@ -66,7 +68,7 @@ fn ring_pixels(active: &Renderer, baseline: &Renderer, theme: &Theme) -> usize {
 /// scale this is the number of ring rows exactly; at 1.25x a 1 px ring is 1.25 px of coverage spread over two rows, none of which is the
 /// exact ring colour, so an exact-pixel count cannot see it.
 fn ring_coverage(r: &Renderer, plain: &Renderer, rect: (i32, i32, i32, i32), theme: &Theme) -> f32 {
-    let ring = sankasi_toolkit::render::u32_to_rgb(rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(theme)));
+    let ring = sankasi_toolkit::render::u32_to_rgb(rgb_to_u32(view::spring_outline_colour_for(theme)));
     let stride = r.size_px().0 as usize;
     // BL4446: the ring's outer stroke is 4-6 px outside the target's top edge (the keyboard outline's geometry)
     let (y0, y1) = (r.px(rect.1 - 8), r.px(rect.1 + 3) + 4);

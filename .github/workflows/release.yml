@@ -165,6 +165,127 @@ jobs:
             for f in out/release/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # BL10089 (owner/arm64-iso-release): the same debs and ISO for arm64 (aarch64), built natively on GitHub's free arm64
+  # runner for public repositories. Best effort: continue-on-error, and nothing depends on it - the amd64 job above
+  # creates the draft release with its own assets, the apt job needs only that job, and the coordinator publishes the
+  # draft once the amd64 ISO is there. This job never creates, edits or publishes the release: it waits for the
+  # amd64 ISO to be attached, then adds sankasi-os-<tag>-arm64.iso, its .sha256, SHA256SUMS-arm64 and the arm64 debs.
+  build-arm64:
+    name: Debs + ISO (arm64)
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    env:
+      PROFILE: ${{ github.event_name == 'push' && 'full' || inputs.profile }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Free disk space
+        run: bash .github/ci/free-disk.sh
+
+      - name: Release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag="${GITHUB_REF_NAME}";
+          elif [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG";
+          else tag="v0.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
+          case "$tag" in v[0-9]*) ;; *) echo "::error::tag must look like v0.1.0 or v0.1.0-alpha.1: $tag"; exit 1 ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_NAME=${tag#v}" >> "$GITHUB_ENV"
+          echo "Release tag: $tag, cargo profile: $PROFILE, arch: $(uname -m)"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-trixie-arm64-${{ env.PROFILE }}
+          cache-on-failure: true
+
+      - name: Pull build image
+        run: docker pull -q "$TRIXIE_IMAGE"
+
+      - name: Build debs (debian:trixie arm64)
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_KEY_PASSPHRASE: ${{ secrets.APT_SIGNING_KEY_PASSPHRASE }}
+          SANKASI_APT_REPO: ${{ vars.APT_REPO_URL }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/srv-sankasi" out
+          profile_env=(-e CARGO_PROFILE_RELEASE_DEBUG=line-tables-only)
+          if [ "$PROFILE" = ci ]; then
+            profile_env+=(-e CARGO_PROFILE_RELEASE_LTO=thin -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
+          fi
+          repo_env=()
+          [ -n "$SANKASI_APT_REPO" ] && repo_env=(-e SANKASI_APT_REPO)
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -v "$RUNNER_TEMP/srv-sankasi:/srv/sankasi" \
+            -v "$HOME/.cargo:/opt/cargo" -v "$HOME/.rustup:/opt/rustup" \
+            -e CARGO_HOME=/opt/cargo -e RUSTUP_HOME=/opt/rustup -e PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            -e CARGO_TERM_COLOR=always -e CARGO_INCREMENTAL=0 \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -e APT_SIGNING_KEY -e APT_SIGNING_KEY_PASSPHRASE \
+            -e SANKASI_DEB_ARCH=arm64 \
+            "${profile_env[@]}" "${repo_env[@]}" \
+            "$TRIXIE_IMAGE" bash /src/.github/ci/build-debs.sh
+          df -h /
+
+      - name: Build ISO (debian:trixie arm64, privileged)
+        env:
+          SANKASI_APT_REPO: ${{ vars.APT_REPO_URL }}
+        run: |
+          repo_env=()
+          [ -n "$SANKASI_APT_REPO" ] && repo_env=(-e SANKASI_APT_REPO)
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -v "$RUNNER_TEMP/srv-sankasi:/srv/sankasi" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e RELEASE_NAME \
+            -e SANKASI_ARCH=arm64 -e SANKASI_DEB_ARCH=arm64 \
+            "${repo_env[@]}" \
+            "$TRIXIE_IMAGE" bash /src/.github/ci/build-iso.sh
+          cat out/build-info
+          df -h /
+
+      - name: Remove signing material
+        if: always()
+        run: sudo rm -rf "$RUNNER_TEMP/srv-sankasi"
+
+      - name: Attach to the release (after the amd64 ISO)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          # wait for the amd64 job's draft with its ISO: this job only ever adds files to that release
+          for i in $(seq 1 100); do
+            if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -q -- '-amd64\.iso'; then
+              break
+            fi
+            [ "$i" = 100 ] && { echo "::error::no amd64 ISO on release $TAG after waiting: the arm64 ISO is not attached"; exit 1; }
+            sleep 120
+          done
+          files=()
+          for f in out/release/*; do
+            case "$(basename "$f")" in SHA256SUMS|SHA256SUMS.asc) continue ;; esac   # the amd64 job's files, never replaced
+            files+=("$f")
+          done
+          gh release upload "$TAG" "${files[@]}" --clobber
+          {
+            echo "### arm64 assets on $TAG"
+            echo
+            echo "| File | Size |"
+            echo "|---|---|"
+            for f in "${files[@]}"; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish-apt:
     name: Publish apt repo (GitHub Pages)
     needs: build

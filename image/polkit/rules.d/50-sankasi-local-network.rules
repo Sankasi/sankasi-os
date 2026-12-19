@@ -1,0 +1,17 @@
+// Sankasi OS (BL9652): the owner's own machine — the desktop session on the local seat — may change NetworkManager state
+// (turn the Wi-Fi radio on or off, join a network) from Settings > Network and the top bar. On PC5 (the ASUS ROG Flow
+// Z13) the autologin session was classed greeter-class / not an active local session, so polkit denied the radio change
+// ("Not authorized") and the owner could not turn Wi-Fi on from Settings; the coordinator's interim fix was a
+// hand-written /etc/polkit-1/rules.d/50-sankasi-networkmanager.rules. This ships that fix in the package: a LOCAL,
+// ACTIVE session — whoever is sitting at the machine — gets exactly these four NetworkManager actions; remote,
+// inactive or non-session subjects still go through the normal polkit flow (and the greeter keeps its own narrow
+// rule in 49-sankasi-greeter-wifi.rules).
+polkit.addRule(function(action, subject) {
+    if (subject.local && subject.active &&
+        (action.id == "org.freedesktop.NetworkManager.wifi.scan" ||
+         action.id == "org.freedesktop.NetworkManager.enable-disable-wifi" ||
+         action.id == "org.freedesktop.NetworkManager.settings.modify.system" ||
+         action.id == "org.freedesktop.NetworkManager.network-control")) {
+        return polkit.Result.YES;
+    }
+});

@@ -246,7 +246,7 @@ colour = "accent"
     #[test]
     fn loads_38_valid_builtin_declarations() {
         let set = PaneSet::builtin();
-        assert_eq!(set.len(), 38); // BL9900: Trackpad; BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus, BL9896-BL9969 panes; BL9891: Spotlight; BL9883: Wi-Fi; BL10004: Storage
+        assert_eq!(set.len(), 41); // BL9909: Login Items & Extensions; BL10090: Paired Computers; BL9914: General; BL10004: Storage; BL9900: Trackpad; BL9940: Desktop & Dock, BL3526: Biometrics, BL2780: Focus, BL9896-BL9969 panes; BL9891: Spotlight; BL9883: Wi-Fi
         for d in set.panes() {
             assert!(panel_for(&d.id).is_some(), "declaration {} binds to no pane", d.id);
         }
@@ -323,14 +323,19 @@ colour = "accent"
             ("date-time", "Date & Time", "clock"),
             ("notifications", "Notifications", "bell"),
             ("privacy-security", "Privacy & Security", "shield"),
-            ("sankasi-assistant", "Sankasi Assistant", "shield"),
+            ("sankasi-assistant", "Sankasi Assistant", "assistant"),
+            // BL10090: Paired Computers, in the order panes.toml declares it.
+            ("paired-computers", "Paired Computers", "globe"),
             ("screen-time", "Screen Time", "clock"),
-            ("airdrop-handoff", "AirDrop & Handoff", "wifi"),
-            ("autofill-passwords", "Autofill & Passwords", "security"),
+            // BL9991: our own name (BL9905 mapped AirDrop to Sankasi Nearby Sharing).
+            ("airdrop-handoff", "Nearby Sharing & Continuity", "share"),
+            // BL9991: the declaration's symbol is the tile's name; the sidebar's icon_name() is the toolkit glyph name.
+            ("autofill-passwords", "Autofill & Passwords", "autofill"),
             ("sharing", "Sharing", "share"),
-            ("backups", "Backups", "storage"),
+            ("backups", "Backups", "backup"),
             ("startup-disk", "Startup Disk", "settings"),
-            ("transfer-reset", "Transfer & Reset", "settings"),
+            // BL9991: the declaration's symbol is the tile's name; icon_name() stays the toolkit glyph name.
+            ("transfer-reset", "Transfer & Reset", "transfer"),
             ("login-items-extensions", "Login Items & Extensions", "settings"),
             ("lock-screen", "Lock Screen", "lock"),
             ("default-apps", "Default Apps", "settings"),
@@ -342,11 +347,15 @@ colour = "accent"
             ("accessibility", "Accessibility", "accessibility"),
             ("about", "About", "info"),
             ("updates", "Updates", "refresh"),
+            // BL9991: the tile's file name (settings-fingerprint.svg).
             ("biometrics", "Biometrics", "fingerprint"),
             ("focus", "Focus", "moon"),
             ("spotlight", "Spotlight", "search"),
             // BL10004: Storage as a pane of its own.
-            ("storage", "Storage", "hdd"),
+            // BL9991: the tile's file name is the freedesktop name the toolkit carries.
+            ("storage", "Storage", "hard-drive"),
+            // BL9914: the General hub the About sub-page sits on.
+            ("general", "General", "settings"),
         ];
         let set = PaneSet::builtin();
         assert_eq!(set.len(), expected.len());

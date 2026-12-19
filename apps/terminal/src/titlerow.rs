@@ -416,20 +416,7 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
     // than luminous glass edge definition.
     let rim_alpha = if theme.dark { 0.45_f32 } else { 0.50 };
     buf.fill_rect_alpha(0, tabs::ROW_H as i32 - 1, w, 1, [255, 255, 255], (rim_alpha * 255.0).round() as u8);
-    // BL5292 (defect/11-terminal "active tab lacks a clearly visible bottom accent
-    // indicator"): the selection marker the review asks for — a 2 px accent bar
-    // along the active tab's bottom, inset inside the capsule (half the radius +
-    // 4 px, BL9016) so it never pokes past the rounded ends. Drawn after the
-    // strip's bottom rim so the bar's last row stays pure accent instead of being
-    // washed by the rim's white overlay.
-    let active = tabs.active_index();
-    if dragging.map_or(true, |(d, _)| d != active) {
-        if let Some(&(ax, aw)) = layout.get(active) {
-            let bar_inset = (tabs::TAB_RADIUS / 2 + 4) as i32;
-            let bar_w = aw.saturating_sub(2 * bar_inset as u32);
-            buf.fill_rect(ax + bar_inset, TAB_TOP + tabs::TAB_H as i32 - 2, bar_w, 2, ink.accent);
-        }
-    }
+    // BL10044: no pill underline; selection is represented by the flat cell.
 }
 
 thread_local! {
@@ -512,8 +499,9 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     // so wallpaper colour continues through the tab while the rim and marker
     // retain selection visibility. Text colour adapts below for readability
     // against the transmitted backdrop rather than assuming a white ground.
+    // BL10044: selected tabs are flat equal-width cells, not pills.
     if i == active && shift == 0 {
-        fill_round(buf, x as f32, TAB_TOP as f32, body_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, [255, 255, 255], 0.18);
+        buf.fill_rect(x, TAB_TOP, body_w.max(0.0) as u32, tabs::TAB_H, fill_or_strip(theme));
     }
     // Unselected tabs are quiet text only (no fill), handled by the weight/hover branches above
     // producing fill_a = 0.0 when neither active nor hovered.
@@ -579,7 +567,8 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
         });
     }
     // the close button: hidden at rest, shown on hover or when active; hover and pressed tint it with `danger`
-    let close_a = weight.max(h_lvl).max(if state == TabState::Pressed { 1.0 } else { 0.0 });
+    // BL10044: show the close affordance only while hovering/pressing a tab.
+    let close_a = h_lvl.max(if state == TabState::Pressed { 1.0 } else { 0.0 });
     if close_a > 0.0 {
         let (cl, ct) = close_rect(x, tab_w);
         let over = tabs.hover_close == Some(i);

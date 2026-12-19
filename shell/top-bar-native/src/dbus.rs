@@ -739,6 +739,19 @@ pub fn level_message(seen: &mut Option<(u8, bool)>, now: (u8, bool)) -> Option<S
     (before.is_some() && before != Some(now)).then(|| format!("level volume {} {}\n", now.0, if now.1 { "muted" } else { "on" }))
 }
 
+/// BL10032: the last level the compositor was told about, shared by the watcher (which reports changes from anywhere) and
+/// the bar's own slider paths (which report their changes tagged, without the bottom HUD). One lock, so the watcher's
+/// next read never echoes a change the slider has already reported.
+pub static SEEN_VOLUME: std::sync::Mutex<Option<(u8, bool)>> = std::sync::Mutex::new(None);
+
+/// BL10032: the bar's own slider (the Sound menu's or Control Centre's) set the volume to `now`: note it as seen — so the
+/// watcher's next read sends no echo of it — and return the tagged launch line (`level volume PERCENT on|muted menu`),
+/// which the compositor applies without raising the bottom HUD.
+pub fn menu_level_message(seen: &mut Option<(u8, bool)>, now: (u8, bool)) -> String {
+    *seen = Some(now);
+    format!("level volume {} {} menu\n", now.0, if now.1 { "muted" } else { "on" })
+}
+
 /// The default sink's volume and mute as the bar shows them, read now (None without wpctl / PipeWire).
 pub fn current_volume() -> Option<(u8, bool)> {
     read_wpctl_volume()

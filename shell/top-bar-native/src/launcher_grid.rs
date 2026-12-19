@@ -2724,3 +2724,152 @@ mod bl5158_tests {
         );
     }
 }
+
+/// BL10051 (design review 17 Dec 4:00 PM: the footer's actions "like the macOS Apple menu / Control Center quality"): the launcher
+/// footer's Power button does not shut the machine down on one press. It opens the power menu above it — the three session
+/// actions macOS offers — and each asks first on the system dialog (BL733/BL1882), as macOS confirms. Lock and Sleep keep
+/// acting at once: neither is destructive.
+///
+/// The words, the glyphs and the one danger colour come from BL4398's session model (`popover_data::SESSION_ACTIONS`), so
+/// this menu cannot disagree with the user menu's: the same three actions, in macOS's order — Restart, Shut Down, Log Out.
+pub const POWER_MENU_ACTIONS: [crate::state::HubConfirmAction; 3] = [
+    crate::state::HubConfirmAction::Restart,
+    crate::state::HubConfirmAction::PowerOff,
+    crate::state::HubConfirmAction::LogOut,
+];
+
+/// BL10051: the menu's width, its row height, the card's padding and the gap between the card and the power row it opens from.
+pub const POWER_MENU_W: f32 = 208.0;
+pub const POWER_MENU_ITEM_H: f32 = 32.0;
+pub const POWER_MENU_PAD: f32 = 6.0;
+pub const POWER_MENU_GAP: f32 = 8.0;
+
+/// BL10118 (design review 18 Dec 9:15 PM on the Zenbook: "there is no logout button" and "no restart as well"): the Apple menu's shape —
+/// Sleep, Restart…, Shut Down…, Lock Screen, Log Out \<name\>… — under the footer's Power button. macOS's Power menu is the whole
+/// session menu; BL10051's menu had the three actions and Lock and Sleep acted at once. These five are the same actions and the
+/// same words as the account menu's (BL4398's model, so the two menus cannot disagree), in Apple's order, grouped as macOS groups
+/// them: Sleep above a gap, then the three that end the session above a gap. Every row asks first on the system dialog
+/// (compositor `confirm-session`), and the compositor runs Log Out, Restart and Shut Down through logind for this session
+/// (Reboot / PowerOff / TerminateSession) — the same path the account menu's rows take.
+///
+/// Sleep is `Suspend` and Lock is `Lock` in `HubConfirmAction`; the row says "Sleep" and "Lock Screen" as macOS does, so the
+/// footer's own buttons (Sleep, Lock) keep their words.
+pub const POWER_MENU_ROWS: [(&str, crate::state::HubConfirmAction); 5] = [
+    ("Sleep", crate::state::HubConfirmAction::Suspend),
+    ("Restart…", crate::state::HubConfirmAction::Restart),
+    ("Shut Down…", crate::state::HubConfirmAction::PowerOff),
+    ("Lock Screen", crate::state::HubConfirmAction::Lock),
+    ("Log Out", crate::state::HubConfirmAction::LogOut),
+];
+
+/// BL10118: the row above which the group gap is drawn (the gap sits above the row itself): Restart closes the Sleep group,
+/// Log Out closes the ending-session group.
+pub const POWER_MENU_GROUP_AFTER: [usize; 2] = [0, 3];
+
+/// BL10118: the footer menu's row `i` (clamped to the last).
+pub fn power_menu_entry(i: usize) -> (&'static str, crate::state::HubConfirmAction) {
+    POWER_MENU_ROWS[i.min(POWER_MENU_ROWS.len() - 1)]
+}
+
+/// BL10118: the row's glyph, from the session model's one icon set (BL4398).
+pub fn power_menu_row_icon(action: crate::state::HubConfirmAction) -> &'static str {
+    crate::popover_data::SESSION_ACTIONS
+        .entries
+        .iter()
+        .find(|e| e.action == action)
+        .map(|e| e.icon)
+        .unwrap_or("power")
+}
+
+/// BL10118: Shut Down is the one row in the danger colour (BL4398 reserves it for Shut Down alone).
+pub fn power_menu_row_danger(action: crate::state::HubConfirmAction) -> bool {
+    action == crate::state::HubConfirmAction::PowerOff
+}
+
+/// BL10118: a group gap above the row `i`, if that row opens a group.
+pub fn power_menu_group_gap_before(i: usize) -> bool {
+    POWER_MENU_GROUP_AFTER.contains(&i)
+}
+
+/// BL4398's session entry for an action: its words, its glyph and whether it is the destructive one.
+fn session_entry(action: crate::state::HubConfirmAction) -> &'static crate::popover_data::SessionAction {
+    crate::popover_data::SESSION_ACTIONS
+        .entries
+        .iter()
+        .find(|e| e.action == action)
+        .unwrap_or(&crate::popover_data::SESSION_ACTIONS.entries[0])
+}
+
+/// BL10051: the action menu row `i` stands for (clamped to the last).
+pub fn power_menu_action(i: usize) -> crate::state::HubConfirmAction {
+    POWER_MENU_ACTIONS[i.min(POWER_MENU_ACTIONS.len() - 1)]
+}
+
+/// BL10118: the group gap above a row (BL9347's safe/ending boundary, as the account menu draws it).
+pub const POWER_MENU_GROUP_GAP: f32 = 8.0;
+
+/// BL10051: the menu's height: its padding twice over, then one row per action, then the group gaps above the rows that open a
+/// group (BL10118: the Apple menu's five rows).
+pub fn power_menu_h() -> f32 {
+    let gaps = (0..POWER_MENU_ROWS.len()).filter(|&i| power_menu_group_gap_before(i)).count() as f32 * POWER_MENU_GROUP_GAP;
+    POWER_MENU_PAD * 2.0 + POWER_MENU_ROWS.len() as f32 * POWER_MENU_ITEM_H + gaps
+}
+
+/// BL10118: the menu's rect (x, y, w, h) for BL10118's rows: right-aligned with the power row's right edge, opening upward
+/// from it, inside the grid's own side padding — the card BL10051 placed, taller for the five rows.
+pub fn power_menu_rect_bl10118(pw: f32, body_h: f32) -> (f32, f32, f32, f32) {
+    let (rx, _, rw, _) = power_row_rect(pw, body_h);
+    let h = power_menu_h();
+    let x = (rx + rw - POWER_MENU_W).max(PAD);
+    let y = (body_h - POWER_MENU_GAP - h).max(0.0);
+    (x, y, POWER_MENU_W, h)
+}
+
+/// BL10118: the rect of the menu's row `i` (clamped to the last), the group gaps pushed into the rows below them.
+pub fn power_menu_item_rect_bl10118(pw: f32, body_h: f32, i: usize) -> (f32, f32, f32, f32) {
+    let (x, y, w, _) = power_menu_rect_bl10118(pw, body_h);
+    let i = i.min(POWER_MENU_ROWS.len() - 1);
+    let gaps: f32 = (0..=i).filter(|&k| power_menu_group_gap_before(k)).count() as f32 * POWER_MENU_GROUP_GAP;
+    let row = POWER_MENU_PAD + i as f32 * POWER_MENU_ITEM_H + gaps;
+    (x + POWER_MENU_PAD, y + row, w - 2.0 * POWER_MENU_PAD, POWER_MENU_ITEM_H)
+}
+
+/// BL10051: the menu's rect (x, y, w, h) in a launcher `pw` wide whose grid part is `body_h` tall: right-aligned with the
+/// power row's right edge and opening UPWARD from it (the row is the launcher's last), inside the grid's own side padding.
+pub fn power_menu_rect(pw: f32, body_h: f32) -> (f32, f32, f32, f32) {
+    let (rx, _, rw, _) = power_row_rect(pw, body_h);
+    let h = power_menu_h();
+    let x = (rx + rw - POWER_MENU_W).max(PAD);
+    let y = (body_h - POWER_MENU_GAP - h).max(0.0);
+    (x, y, POWER_MENU_W, h)
+}
+
+/// BL10051: the rect of the menu's row `i` (clamped to the last).
+pub fn power_menu_item_rect(pw: f32, body_h: f32, i: usize) -> (f32, f32, f32, f32) {
+    let (x, y, w, _) = power_menu_rect(pw, body_h);
+    let row = (POWER_MENU_PAD + i as f32 * POWER_MENU_ITEM_H).min(power_menu_h() - POWER_MENU_ITEM_H);
+    (x + POWER_MENU_PAD, y + row, w - 2.0 * POWER_MENU_PAD, POWER_MENU_ITEM_H)
+}
+
+/// BL10051: the row's label — the action's own words from the session model, and for Log Out the account it logs out, as
+/// macOS names it ("Log Out Jane Goldberg…"). The ellipsis says the action asks first.
+pub fn power_menu_label(i: usize, user_name: &str) -> String {
+    let entry = session_entry(power_menu_action(i));
+    let ellipsis = "\u{2026}";
+    let who = user_name.trim();
+    match power_menu_action(i) {
+        crate::state::HubConfirmAction::LogOut if !who.is_empty() => format!("Log Out {who}{ellipsis}"),
+        crate::state::HubConfirmAction::LogOut => format!("{}{ellipsis}", entry.label),
+        _ => format!("{}{ellipsis}", entry.label),
+    }
+}
+
+/// BL10051: the glyph the menu's row `i` draws, from the session model's one icon set.
+pub fn power_menu_icon(i: usize) -> &'static str {
+    session_entry(power_menu_action(i)).icon
+}
+
+/// BL10051: BL4398 reserves the danger colour for Shut Down alone, so only that row is painted in it.
+pub fn power_menu_danger(i: usize) -> bool {
+    session_entry(power_menu_action(i)).danger
+}

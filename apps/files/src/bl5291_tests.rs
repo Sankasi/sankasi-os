@@ -90,74 +90,6 @@ fn bl5291_the_selected_row_is_one_band_that_reads_and_has_no_rules_around_it() {
     }
 }
 
-/// BL5291 (loop #66, review 2026-12-16-2057 screen 10: "The tiny bottom collapse affordance is visually
-/// detached"): the mark is the sidebar's own last row now - the same flat glyph in the sidebar's one ink, in the
-/// icon column every destination's glyph sits in, in a row flush with the rail's bottom edge - and it is still
-/// the toolbar's own toggle target rather than decoration. Re-derived from loop #39's corner probe (the mark
-/// moved out of the bottom-right corner to the rail's own column).
-#[test]
-fn bl5291_the_collapse_affordance_is_the_rail_s_own_last_row() {
-    let theme = Theme::dark();
-    let mut font = FontCache::new(13.0);
-    let mut icons = sankasi_toolkit::icons::IconCache::new();
-    crate::layout::set_window_w(1280);
-    let sw = crate::layout::sidebar_w();
-    let h = 700u32;
-    let mut buf = Renderer::new(sw, h);
-    buf.clear(theme.bg);
-    let mut sidebar = Sidebar::new();
-    sidebar.select_home();
-    // the shipped path: draw_frosted, with the controls registry cleared first so the toggle
-    // found below is the one the sidebar itself registered
-    crate::controls::clear();
-    sidebar.draw_frosted(&mut buf, &theme, &mut font, &mut icons, 0, sw, None);
-
-    let surface = px(&buf, 2, 60);
-    let ink = crate::sidebar::sidebar_glyph_ink(&theme);
-    let slot = crate::sidebar::SIDEBAR_ICON_SLOT;
-    let pad = crate::sidebar::SIDEBAR_ICON_PAD;
-    // the rail's bottom row: the last STANDARD_ROW_H px above the footer, in the icon column
-    let row_y = (h as i32 - 28) - crate::sidebar::STANDARD_ROW_H;
-    // the mark's own pixels: the ones furthest from the rail's surface. Antialiasing blends the edge pixels
-    // toward the surface, so the mark is proved by its fullest pixel reaching the sidebar's ink, not by every
-    // pixel of it being exactly that ink.
-    let mut painted = 0usize;
-    let mut fullest = (0i32, [0u8; 3]);
-    for y in row_y..(row_y + crate::sidebar::STANDARD_ROW_H) {
-        for x in pad..(pad + slot) {
-            let p = px(&buf, x, y);
-            let d = diff(p, surface);
-            if d > 24 {
-                painted += 1;
-                if d > fullest.0 { fullest = (d, p); }
-            }
-        }
-    }
-    assert!(painted > 24, "the collapse affordance paints nothing in the rail's bottom row ({painted} px)");
-    assert!(
-        diff(fullest.1, ink) <= 30,
-        "the collapse mark is not drawn in the sidebar's own ink {:?}: its fullest pixel is {:?} ({} from the surface)",
-        ink, fullest.1, fullest.0
-    );
-    // it is the rail's row, not a mark floating off its corner: the icon column, and nothing in the far corner
-    let mut corner_ink = 0usize;
-    for y in (h as i32 - 40)..(h as i32 - 4) {
-        for x in (sw as i32 - 24)..(sw as i32 - 2) { if diff(px(&buf, x, y), surface) > 40 { corner_ink += 1; } }
-    }
-    assert!(corner_ink < 8, "a detached mark is still left in the sidebar's bottom corner ({corner_ink} px)");
-
-    // and it is a real target on that same path: Act::ToggleSidebar, the action the toolbar's button performs
-    let toggles = crate::controls::all()
-        .into_iter()
-        .filter(|h| matches!(h.act, crate::controls::Act::ToggleSidebar))
-        .count();
-    crate::layout::set_window_w(0);
-    assert!(
-        toggles > 0,
-        "the sidebar's affordance registers no toggle on the frosted path: the expanded/collapsed state has no target of its own"
-    );
-}
-
 /// BL5291 (loop #66, review 2026-12-16-2057 screen 10: "Icon styles vary between outlines and filled
 /// artwork"): every mark the sidebar draws is the sidebar's own flat glyph - one slot, one ink - and no
 /// icon-tile artwork is left in it. The destination rows, the Tools disclosure, the Network disclosure and the
@@ -238,3 +170,22 @@ fn bl5291_every_heading_is_set_by_the_one_treatment() {
     );
 }
 
+
+/// BL5291 (review 2026-12-18-0434 screen 7, item 7: "The bottom collapse chevron duplicates the header
+/// affordance without a clear relationship"): the rail's last-row chevron is gone. The window header's
+/// sidebar-left button is the ONE collapse/expand control (the Finder sidebar has no second affordance).
+#[test]
+fn bl5291_the_collapse_affordance_is_the_header_s_not_a_second_one_in_the_rail() {
+    let src = include_str!("sidebar.rs");
+    // no collapse glyph is drawn in the rail: the Tools and Network disclosures are chevron-down / chevron-right
+    // keyed on their own state, and nothing else draws a chevron-left or chevron-right
+    let collapse_chevrons: Vec<&str> = src.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .filter(|l| l.contains("\"chevron-left\"") || l.contains("\"chevron-right\""))
+        .filter(|l| !l.contains("self.tools_expanded") && !l.contains("self.network_collapsed"))
+        .collect();
+    assert!(collapse_chevrons.is_empty(), "a collapse chevron is still drawn in the rail: {collapse_chevrons:?}");
+    // and the control that remains is the header's, labelled for what it does
+    let label = crate::toolbar::sidebar_toggle_label();
+    assert!(label == "Show Sidebar" || label == "Hide Sidebar", "the header button lost its label: {label:?}");
+}

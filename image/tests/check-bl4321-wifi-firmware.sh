@@ -28,6 +28,22 @@ if has 'usr/lib/firmware/mediatek/mt7925/WIFI_RAM_CODE_MT7925*' && has 'usr/lib/
 else
     need "BL9103: no MT7925 firmware in /lib/firmware/mediatek/mt7925 (firmware-mediatek missing or moved its files)"
 fi
+# BL9769 (owner, PC5 ROG Flow Z13): the speakers stayed silent because the CS35L41 amps failed "Cannot Initialize Firmware"
+# with no firmware-cirrus installed (fixed by hand on PC5 with trixie-backports firmware-cirrus). The amd64 image carries
+# firmware-cirrus and firmware-sof-signed (build-live.sh ARCH_PKGS), so the rootfs must hold what those packages install:
+# the amp firmware in /lib/firmware/cirrus and the SOF firmware in /lib/firmware/sof. Only asked of an amd64 image.
+if [ "${SANKASI_ARCH:-amd64}" = amd64 ]; then
+    if has 'usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-*' 'lib/firmware/cirrus/cs35l41-dsp1-spk-prot-*'; then
+        ok "BL9769: CS35L41 speaker amp firmware (cirrus/) is in /lib/firmware"
+    else
+        need "BL9769: no CS35L41 speaker amp firmware in /lib/firmware/cirrus (firmware-cirrus missing)"
+    fi
+    if has 'usr/lib/firmware/sof' 'lib/firmware/sof'; then
+        ok "BL9769: Intel SOF firmware (/lib/firmware/sof) is in the image"
+    else
+        need "BL9769: no Intel SOF firmware in /lib/firmware/sof (firmware-sof-signed missing)"
+    fi
+fi
 # Kernel version check: must be >= 6.16 for gfx1151 support.
 KVER=$(ls "$ROOT"/lib/modules/ 2>/dev/null | sort -V | tail -1)
 if [ -n "$KVER" ]; then

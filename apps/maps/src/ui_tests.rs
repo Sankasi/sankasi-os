@@ -845,19 +845,19 @@ mod bl4506_tests {
         );
     }
 
-    /// BL4506: retry button is only registered when online. Source assertion
-    /// confirms the gate wraps the retry registration.
+    /// BL4506, refined by BL9662 (pc5audit/maps-source-recovery): the Retry button is only registered once a source is set up
+    /// and that source has failed. Source assertion confirms the gate wraps the retry registration.
     #[test]
     fn bl4506_retry_only_when_online() {
         let src = include_str!("ui.rs");
         let no_map_fn = src.find("fn draw_no_map").expect("draw_no_map exists");
         let block = &src[no_map_fn..no_map_fn + 2500];
-        // Find the retry registration and check it is inside an if self.online() block.
+        // Find the retry registration and check it is inside the configured-and-failed gate.
         let retry_reg = block.find("\"map:retry\"").expect("retry registration exists");
         let before_retry = &block[retry_reg.saturating_sub(400)..retry_reg];
         assert!(
-            before_retry.contains("self.online()"),
-            "BL4506: retry button must be gated by self.online()"
+            before_retry.contains("self.tiles.configured()") && before_retry.contains("self.tiles.failed()"),
+            "BL9662: retry button must be gated by a configured source that failed"
         );
     }
 }

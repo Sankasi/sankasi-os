@@ -15,6 +15,7 @@ endpoint. The step fails the capture when it does not.
   evidence <out.json>           re-check a written evidence file
   caption <out.json>             write <out.json minus .json>.caption.png, one line a still-image review can read
   strip <png> <text>             write a caption strip alone (tour-motion-evidence.py's drawing)
+  windows [app]                  what the report says about the windows up now (BL5621: the cause of a failed launch)
 """
 import argparse
 import json
@@ -33,6 +34,7 @@ except ImportError as e:  # a broken deployment must be loud, not a silent skip 
 # module search path, and a module of the same name from elsewhere (an installed tour, another checkout) must never
 # be picked up instead of the one shipped beside this tool.
 import importlib.util as _ilu
+
 _spec = _ilu.spec_from_file_location(
     "tour_motion_evidence", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tour-motion-evidence.py"))
 ev = _ilu.module_from_spec(_spec)
@@ -167,6 +169,30 @@ def line(out):
     return "Window open probe (%s): %s" % (out["app"], "; ".join(parts) if parts else "no window in the report")
 
 
+def windows_report(rep, app, why):
+    """BL5621 (defect/40-motion-window-open-caption, review 2026-12-18-0247, screen 40 item 26 1/5: the strip
+    "establishes a failed launch attempt in the test record, without establishing its cause"). What the compositor's
+    report says about windows right now, as lines the tour's step can read:
+
+        no-report <why>            the report could not be read (no inspect socket on the review hosts)
+        windows 0 files 0          the report lists no application window at all
+        windows 1 files 1          ... then one line per window: id= app_id= title= bounds=x,y,w,h
+
+    `files` counts the windows of `app` (None when no app was named), so the step can tell a launch that never
+    mapped a window from one that mapped it somewhere the frame cannot see."""
+    if rep is None:
+        return ["no-report %s" % (why or "the report could not be read")]
+    ws = [w for w in (rep.get("windows") or []) if isinstance(w, dict) and w.get("kind") != "popup"]
+    files = sum(1 for w in ws if app and app_matches(w, app))
+    out = ["windows %d files %d" % (len(ws), files)]
+    for w in ws:
+        b = w.get("bounds") or {}
+        out.append("id=%s app_id=%s title=%s bounds=%s,%s,%s,%s" % (
+            w.get("id"), w.get("app_id") or "-", (w.get("title") or "-").replace(" ", "_"),
+            b.get("x", "?"), b.get("y", "?"), b.get("w", b.get("width", "?")), b.get("h", b.get("height", "?"))))
+    return out
+
+
 def write(out, path):
     out["png"] = os.path.splitext(os.path.basename(path))[0] + ".png"
     tmp = path + ".tmp"
@@ -186,12 +212,15 @@ def load(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["probe", "evidence", "caption", "strip"])
-    ap.add_argument("path", help="probe/evidence: where to write the evidence; caption: the evidence file; strip: the PNG")
+    ap.add_argument("cmd", choices=["probe", "evidence", "caption", "strip", "windows"])
+    ap.add_argument("path", nargs="?", help="probe/evidence: where to write the evidence; caption: the evidence file; strip: the PNG")
+    ap.add_argument("--app", default=None, help="windows: the app whose windows are reported (default $TOUR_OPEN_PROBE_APP or sankasi-files)")
     ap.add_argument("rest", nargs="*", help="probe: the app id; caption: the caption text ('@' for the evidence's own line); strip: the text")
     ap.add_argument("--width", type=int, default=1600)
     ap.add_argument("--report", default=None)
     args = ap.parse_args()
+    if args.cmd != "windows" and not args.path:
+        ap.error("%s needs its path" % args.cmd)
 
     if args.cmd == "strip":
         if not args.rest:
@@ -199,6 +228,13 @@ def main():
         ev.write_strip(args.path, args.rest[0], args.width)
         print("wrote %s" % args.path)
         return
+    if args.cmd == "windows":
+        app = args.app or os.environ.get("TOUR_OPEN_PROBE_APP") or DEFAULT_APP
+        rep, why = read_report(args.report)
+        for l in windows_report(rep, app, why):
+            print(l)
+        # a report that could not be read is not a pass: the caller reads the line, but the exit status says so too
+        sys.exit(0 if rep is not None else 2)
     if args.cmd == "caption":
         out = load(args.path)
         text = line(out) if not args.rest or args.rest[0] == "@" else args.rest[0]

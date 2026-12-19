@@ -41,6 +41,7 @@ def _load_gray(path):
     """
     try:
         import warnings
+
         from PIL import Image
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

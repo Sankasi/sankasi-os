@@ -236,7 +236,33 @@ pub fn globe_key_scan(root: &str) -> Option<GlobeKey> {
 
 /// The machine's globe key as it really is, from `/sys/class/input`.
 pub fn system_globe_key() -> GlobeKey {
-    globe_key_scan("/sys/class/input").unwrap_or(GlobeKey { present: false, key: String::new(), keyboard: String::new() })
+    let root = globe_root().unwrap_or_else(|| "/sys/class/input".to_string());
+    globe_key_scan(&root).unwrap_or(GlobeKey { present: false, key: String::new(), keyboard: String::new() })
+}
+
+/// The input-device root the globe-key lookup reads (`None`: the real `/sys/class/input`).
+fn globe_root() -> Option<String> {
+    #[cfg(test)]
+    if let Some(root) = GLOBE_ROOT_OVERRIDE.with(|c| c.borrow().clone()) {
+        return Some(root);
+    }
+    // The standalone debug run carries the root in the process environment, like the LED stand-in.
+    match std::env::var("SANKASI_KBD_GLOBE_ROOT") {
+        Ok(root) => Some(root),
+        Err(_) => None,
+    }
+}
+
+/// A root handed to the globe-key lookup by a test.
+#[cfg(test)]
+thread_local! {
+    static GLOBE_ROOT_OVERRIDE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Point the globe-key lookup at a stand-in input-device folder for this thread (`None` restores the real scan).
+#[cfg(test)]
+pub fn set_globe_root_override(root: Option<&str>) {
+    GLOBE_ROOT_OVERRIDE.with(|c| *c.borrow_mut() = root.map(str::to_string));
 }
 
 /// The options of "Turn keyboard backlight off after inactivity".

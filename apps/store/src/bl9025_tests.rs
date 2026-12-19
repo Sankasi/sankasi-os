@@ -17,22 +17,27 @@ fn home_state() -> StoreState {
 
 fn sum_diff(a: [u8; 3], b: [u8; 3]) -> i32 { (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum() }
 
-/// 1. The sidebar is the card glass: the vibrancy region it declares is MATERIAL_CARD over the sidebar's 220 columns (it was MATERIAL_SIDEBAR),
-/// and in the glass frame its bare background is alpha 0 so the compositor's frost shows the wallpaper through it.
+/// 1. BL5293 (review loop #90 and #117 top-10 #1; owner's solid rule of 15 Dec): the sidebar is a solid rail — the
+/// window declares no vibrancy region and the presented frame's sidebar columns are opaque and neutral (the frost
+/// that showed the wallpaper hue through the sidebar is gone).
 #[test]
-fn bl9025_the_sidebar_is_the_frosted_card_glass() {
+fn bl9025_the_sidebar_is_a_solid_rail() {
+    assert!(crate::store_vibrancy_regions().is_empty(), "BL5293: the solid Store window declares no vibrancy regions");
     for (w, h) in [(1920u32, 1080u32), (1280, 800)] {
         for theme in themes() {
-            let regions = crate::design::sidebar_vibrancy_regions(&theme, w, h);
-            assert_eq!(regions, vec![(0, 0, bm::V3_SIDEBAR_W as u32, h, sankasi_toolkit::vibrancy::MATERIAL_CARD)], "{w}x{h}: the sidebar region is the card material");
             let state = home_state();
             let mut font = FontCache::new(14.0);
-            let (mut black, mut white) = (Renderer::new(w, h), Renderer::new(w, h));
-            let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
-                crate::draw_frame(b, t, &mut font, &state);
-            });
-            let empty = (60..bm::V3_SIDEBAR_W as u32 - 60).filter(|x| argb[((h - 120) * w + *x) as usize] >> 24 == 0).count();
-            assert!(empty > 60, "{w}x{h} dark={}: the sidebar background is transparent in the glass frame ({empty} px)", theme.dark);
+            let mut renderer = Renderer::new(w, h);
+            crate::draw_frame(&mut renderer, &theme, &mut font, &state);
+            let px = renderer.pixels();
+            let at = |x: u32, y: u32| -> [u8; 3] {
+                let p = px[(y * w + x) as usize];
+                [((p >> 16) & 0xff) as u8, ((p >> 8) & 0xff) as u8, (p & 0xff) as u8]
+            };
+            // the rail's bare top gap: a flat neutral surface, not the wallpaper's hue
+            let gap = at(10, 30);
+            let neutral = (gap[0].max(gap[1]) - gap[0].min(gap[1])) <= 40 && (gap[1].max(gap[2]) - gap[1].min(gap[2])) <= 40;
+            assert!(neutral, "{w}x{h} dark={}: the rail's surface {gap:?} carries the wallpaper's hue", theme.dark);
         }
     }
 }

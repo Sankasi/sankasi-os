@@ -74,6 +74,7 @@ fn bl522_real_helper_enable_disable_preserves_both_configs_and_upgrade_flag() {
         let doc = document(root.path(), name);
         assert_eq!(doc["initial_session"]["user"].as_str(), Some(user.as_str()));
         assert_eq!(doc["initial_session"]["command"].as_str(), Some(SESSION));
+        assert_eq!(doc["initial_session"]["service"].as_str(), Some("sankasi-autologin"));
         assert_eq!(doc["terminal"]["vt"].as_integer(), Some(9));
         assert!(fs::read_to_string(path(root.path(), name))
             .unwrap()

@@ -217,8 +217,11 @@ fn bl4066_the_focused_display_nav_row_renders_the_two_band_focus_ring() {
     // BL4963 (loop13/focus-system): the keyboard ring is ONE crisp accent rim inset inside the
     // row capsule (BL5035: re-anchored from BL4446's two-stroke external outline), so the accent
     // rim sits on the row's left edge (the row pill starts at x 8) and nothing white is painted outside.
-    let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
+    // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): the ring is the two-colour inset
+    // ring - the outer stroke on the row's own edge pixel, the inner stroke the second.
+    let (outer, inner) = sankasi_toolkit::focus::focus_ring_spec_pair(&theme, true);
     let ring_row: Vec<[u8; 3]> = (2..24).map(|x| at(x, y)).collect();
-    assert!(ring_row.contains(&ring), "the capsule rim's accent stroke sits inside the row's left edge: ring={ring:?} row={:?}", ring_row);
+    assert!(ring_row.contains(&outer) || ring_row.contains(&inner),
+        "the inset ring's strokes sit inside the row's left edge: outer={outer:?} inner={inner:?} row={:?}", ring_row);
     assert_ne!(at(3, y), [255, 255, 255], "BL4963: no white external stroke outside the row any more");
 }

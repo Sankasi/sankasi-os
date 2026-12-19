@@ -127,6 +127,7 @@ REQUIRED=(
     "usr/lib/systemd/system/sankasi-offline-route.service"
     "usr/lib/systemd/system/multi-user.target.wants/sankasi-offline-route.service"
     "etc/NetworkManager/conf.d/20-sankasi-connectivity.conf"
+    "etc/modprobe.d/sankasi-mt7925.conf"
     "usr/lib/systemd/user/sankasi-update-refresh.timer"
     "usr/lib/systemd/user/timers.target.wants/sankasi-update-refresh.timer"
 

@@ -53,7 +53,9 @@ impl Col {
             Col::Pid => "PID",
             Col::Cpu => "CPU %",
             Col::Memory => "Memory",
-            Col::Energy => "Energy (\u{b5}W)",
+            // BL9866 (pc5audit/monitor-power-units): µW measures power, and the column reports the
+            // machine's instantaneous draw shared per process — the heading says Power, not Energy.
+            Col::Energy => "Power (\u{b5}W)",
         }
     }
 

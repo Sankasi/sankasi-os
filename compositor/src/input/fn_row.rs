@@ -19,6 +19,8 @@ pub const AIRPLANE: u32 = 247;
 pub const MIC_MUTE: u32 = 248;
 pub const TOUCHPAD: u32 = 530;
 pub const SCREENSHOT: u32 = crate::capture::KEY_PRINT;
+/// BL9642: the code the owner's keyboard sends for Fn+Esc (KEY_FN_ESC), which flips the function keys switch.
+pub const FN_ESC: u32 = 465;
 /// The fan profile key: the code the kernel's ASUS drivers send for it (KEY_PROG4).
 pub const FAN_PROFILE: u32 = 203;
 
@@ -78,14 +80,17 @@ impl Row {
         }
     }
 
-    /// Whether a keyboard is the laptop's own and needs the table: by its name, and whether it has brightness keys itself.
-    pub fn covers(self, device: &str, has_brightness_keys: bool) -> bool {
-        !has_brightness_keys
-            && match self {
-                Row::Z13 => device.contains("GZ302"),
-                Row::Latitude7300 => device.starts_with("AT Translated Set 2"),
-                Row::Plain => false,
-            }
+    /// Whether a keyboard is the laptop's own and needs the table. The machine's own DMI names say which laptop it is; the
+    /// device name only tells the laptop's own keyboard from a USB or Bluetooth one. A machine with brightness keys on the
+    /// top row has them here too (the ROG Flow Z13's second "N-KEY Device" and its "Asus WMI hotkeys" advertise
+    /// KEY_BRIGHTNESSUP while the firmware sends the plain F1-F12 from them), so the keys are not a reason to refuse: on
+    /// such a keyboard the plain F-keys still get the printed media action (BL9642, PC5).
+    pub fn covers(self, device: &str) -> bool {
+        match self {
+            Row::Z13 => device.contains("GZ302") || device.contains("N-KEY") || device.contains("Asus WMI"),
+            Row::Latitude7300 => device.starts_with("AT Translated Set 2"),
+            Row::Plain => false,
+        }
     }
 }
 
@@ -154,13 +159,17 @@ mod tests {
         }
     }
 
+    /// BL9869, BL9642: the laptop's own keyboard gets the row; another keyboard's does not. The ROG's second keyboard
+    /// (the "N-KEY Device" the firmware sends the plain F-keys from) has brightness keys of its own and still gets it.
     #[test]
-    fn bl9869_only_the_laptops_own_keyboard_has_the_row() {
-        assert!(Row::Z13.covers("ASUSTeK Computer Inc. GZ302EA-Keyboard", false));
-        assert!(!Row::Z13.covers("ASUSTeK Computer Inc. GZ302EA-Keyboard", true), "it has brightness keys of its own");
-        assert!(!Row::Z13.covers("Logitech USB Keyboard", false));
-        assert!(Row::Latitude7300.covers("AT Translated Set 2 keyboard", false));
-        assert!(!Row::Plain.covers("AT Translated Set 2 keyboard", false));
+    fn bl9642_only_the_laptops_own_keyboard_has_the_row() {
+        assert!(Row::Z13.covers("ASUSTeK Computer Inc. GZ302EA-Keyboard"));
+        assert!(Row::Z13.covers("N-KEY Device"), "the firmware's own keyboard, which has the brightness keys");
+        assert!(Row::Z13.covers("Asus WMI hotkeys"));
+        assert!(!Row::Z13.covers("Logitech USB Keyboard"), "another keyboard's F-keys stay F-keys");
+        assert!(Row::Latitude7300.covers("AT Translated Set 2 keyboard"));
+        assert!(!Row::Latitude7300.covers("Logitech USB Keyboard"));
+        assert!(!Row::Plain.covers("AT Translated Set 2 keyboard"), "an unknown laptop keeps its F-keys");
     }
 
     #[test]

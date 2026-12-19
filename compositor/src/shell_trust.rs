@@ -36,18 +36,37 @@ pub fn is_trusted_shell_client(stream: &UnixStream) -> bool {
         Some(p) => p,
         None => return false,
     };
-    if !is_root_owned_non_writable(&exe) {
+    // readlink(2) appends " (deleted)" while a process still has the old
+    // inode open during a dpkg upgrade.  Identity is the installed basename;
+    // security checks are deliberately performed on the replacement path.
+    let normalized = normalized_proc_exe(&exe);
+    let security_path = if normalized != exe { replacement_path(&normalized).unwrap_or(normalized.clone()) } else { normalized.clone() };
+    if !is_root_owned_non_writable(&security_path) {
         return false;
     }
     // Allowlisted basename or under libexec
-    if is_under_libexec(&exe) {
+    if is_under_libexec(&normalized) {
         return true;
     }
-    let basename = match exe.file_name().and_then(|n| n.to_str()) {
+    let basename = match normalized.file_name().and_then(|n| n.to_str()) {
         Some(n) => n,
         None => return false,
     };
     is_in_allowlist(basename)
+}
+
+fn normalized_proc_exe(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
+}
+
+fn replacement_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    for dir in ["/usr/bin", LIBEXEC_DIR] {
+        let candidate = PathBuf::from(dir).join(name);
+        if candidate.is_file() { return Some(candidate); }
+    }
+    None
 }
 
 /// BL4747: the desktop's own icon layer connects directly (start-session.sh starts
@@ -230,6 +249,13 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .collect();
         assert_eq!(names, vec!["sankasi-top-bar", "sankasi-greeter"]);
+    }
+
+    #[test]
+    fn bl_polkit_upgrade_deleted_suffix_is_removed_for_identity() {
+        assert_eq!(normalized_proc_exe(Path::new("/usr/bin/sankasi-polkit-agent (deleted)")), Path::new("/usr/bin/sankasi-polkit-agent"));
+        assert_eq!(normalized_proc_exe(Path::new("/usr/bin/sankasi-polkit-agent")), Path::new("/usr/bin/sankasi-polkit-agent"));
+        assert_eq!(normalized_proc_exe(Path::new("/tmp/agent (deleted) (deleted)")), Path::new("/tmp/agent (deleted)"));
     }
 
     #[test]

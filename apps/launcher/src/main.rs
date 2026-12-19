@@ -32,6 +32,8 @@ mod bl10036_live_path_tests {
 #[cfg(test)]
 mod bl9999_tests;
 #[cfg(test)]
+mod bl5286_loop121_tests;
+#[cfg(test)]
 mod bl4904_tests;
 #[cfg(test)]
 mod bl3348_tests;
@@ -97,33 +99,45 @@ impl AppEntry {
             None
         }
     }
-    /// BL9310 (astra47/launcher-grid-labels): two-line display name for launcher
-    /// tiles using friendly GenericName when available. First line shows up to 14
-    /// characters with middle-truncation (head…tail) so short names like "GIMP"
-    /// display untruncated while long names preserve both start and end identity.
-    /// The full name is disclosed via tooltip on hover/focus (TOOLTIP_DELAY_MS).
+    /// BL5286 (defect/01-desktop, loop #121): the tile's caption name — the friendly
+    /// GenericName when it is shorter than the Name and not empty, else the Name, else a
+    /// humanised app id. A tile never renders without a caption: the loop #121 capture's
+    /// Terminal had none (an entry whose discovery handed back an empty name and an empty
+    /// GenericName drew an icon over blank space). Long names are contained by the tile's
+    /// own word wrap (`tile_label_two_line`), not truncated here: BL9310's middle-truncation
+    /// ("GNU Im…rogram") wrapped into orphan fragments that crowded the neighbouring cells.
+    /// The full name stays disclosed via the tooltip on hover/focus (TOOLTIP_DELAY_MS).
     fn display_name(&self) -> String {
-        let base = match &self.generic_name {
-            Some(gn) if gn.len() < self.name.len() => gn.as_str(),
-            _ => &self.name,
+        let name = self.name.trim();
+        let generic = self.generic_name.as_deref().map(str::trim);
+        let base = match generic {
+            Some(g) if !g.is_empty() && g.len() < name.len() => g,
+            _ => name,
         };
-        // BL9310: 14-char limit with middle-truncation for two-line labels.
-        // Short names (≤14 chars) display untruncated on a single line.
-        const MAX_CHARS: usize = 14;
-        let char_count = base.chars().count();
-        if char_count <= MAX_CHARS {
-            return base.to_string();
+        if base.is_empty() {
+            humanise_app_id(&self.app_id)
+        } else {
+            base.to_string()
         }
-        // Middle-truncation: show first 7 chars + "…" + last 6 chars = 14 visible.
-        // This preserves both the start ("GNU Im") and end ("rogram") of long names
-        // so "GNU Image Manipulation Program" → "GNU Im…rogram" instead of "GNU Im…".
-        let head_len = 7;
-        let tail_len = 6;
-        let chars: Vec<char> = base.chars().collect();
-        let head: String = chars[..head_len].iter().collect();
-        let tail: String = chars[char_count - tail_len..].iter().collect();
-        format!("{}…{}", head.trim_end(), tail.trim_start())
     }
+}
+
+/// BL5286 (loop #121): the caption fallback for an entry whose Name and GenericName are both
+/// empty — the app id's own words, capitalised ("sankasi-terminal" → "Sankasi Terminal"), so a
+/// tile is never captionless.
+fn humanise_app_id(app_id: &str) -> String {
+    app_id
+        .split(['-', '_', '.'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Scan installed .desktop files via sankasi_app_discovery (BL675: renders the real
@@ -1252,6 +1266,21 @@ pub fn grid_layout(grid_y: i32, card_y: i32, card_h: u32, cols: u32, tile_h: u32
     GridLayout { band_bottom, rows_in_band, rest_rows, section_drop, per_page }
 }
 
+/// BL5286 (defect/01-desktop, loop #121, review 2026-12-17-2046): the page cut. Pages are cut at whole rows, and a
+/// list longer than one page is cut one row short of the full stride (stride - cols) so its last tile joins the row
+/// above it — the capture's "the lone final icon leaves the lower grid unbalanced" — never a row of one. Returns the
+/// page's half-open slice `start..end` into the list; the painter draws it and the page controls walk the slices
+/// until they cover the list.
+pub fn bl5286_page_slice(count_total: usize, per_page: usize, cols: usize, page: usize) -> (usize, usize) {
+    let cols = cols.max(1);
+    let stride = ((per_page.max(1) / cols) * cols).max(cols); // whole rows
+    // a list longer than one page is cut one row short (stride - cols) so its last tile is never alone on a page
+    let step = if count_total > stride && stride > cols { stride - cols } else { stride };
+    let start = page.saturating_mul(step);
+    let end = (start + step).min(count_total);
+    (start, end)
+}
+
 /// BL3328: how opaque the recent section is `since` (when the query last changed to or from empty) ms ago: 80 ms cross-fade, `showing` the
 /// direction; settled (1 / 0) without a change or under Reduce motion (`reduced`).
 pub fn recent_swap_opacity(changed_at: Option<std::time::Instant>, showing: bool, reduced: bool) -> f32 {
@@ -1756,6 +1785,16 @@ pub fn search_all_results(
     // BL9891: the Spotlight page's switches gate every section, read fresh so the
     // search follows a Settings change without restarting the launcher.
     let prefs = search_prefs::load();
+
+    // BL10036: an empty Spotlight query still has useful, keyboard-selectable
+    // content.  Keep the first app as the Top Hit and the remainder in the
+    // Applications group; the old empty-query path fell through to Launchpad.
+    if q.is_empty() && prefs.results_apps {
+        for app in apps.iter().take(MAX_ACTION_RESULTS) {
+            results.push(ActionResult::App(app.clone()));
+        }
+        return results;
+    }
 
     // Calculator first — only when the query is a valid expression, and only while
     // "Show Related Content" is on (quick answers are the related content).
@@ -2750,7 +2789,18 @@ ActionResult::File(f) => {
                                 let recent_count = if search_text.is_empty() { recent_apps(&all_apps, &recent_uses).len().min(RECENT_LIMIT) } else { 0 };
                                 let g = grid_geom(size.0, size.1, &search_text, shown.len(), recent_count);
                                 let apps_per_page = (g.cols * g.rows) as usize;
-                                let total_pages = if apps_per_page > 0 { (shown.len() + apps_per_page - 1) / apps_per_page } else { 1 };
+                                // BL5286: the same page cut as the painter's (bl5286_page_slice walks the slices until they cover the list).
+                                let total_pages = {
+                                    let mut pages = 1usize;
+                                    let mut s = 0usize;
+                                    while apps_per_page > 0 && s < shown.len() {
+                                        let (_, b) = bl5286_page_slice(shown.len(), apps_per_page, g.cols as usize, pages);
+                                        pages += 1;
+                                        if b >= shown.len() { break; }
+                                        s = b;
+                                    }
+                                    pages.max(1)
+                                };
                                 if grid_page + 1 < total_pages {
                                     grid_page += 1;
                                     GRID_PAGE.with(|p| p.set(grid_page));
@@ -3030,6 +3080,92 @@ pub fn entry_scale_from_opacity(opacity: f32) -> f32 {
     0.95 + 0.05 * eased
 }
 
+// BL10036: Spotlight is a list-and-preview surface, not Launchpad.  This
+// renderer deliberately owns the whole result area so the category chips,
+// app tiles and launcher footer can never leak into the global search panel.
+fn draw_spotlight_results(
+    buf: &mut Renderer,
+    theme: &Theme,
+    results: &[ActionResult],
+    selected: usize,
+    card_x: i32,
+    panel_y: i32,
+    card_w: u32,
+    card_h: u32,
+) {
+    let surface = launcher_card_body(theme.dark);
+    let muted = theme.token("text_muted").unwrap_or([145, 145, 155]);
+    let secondary = theme.token("text_secondary").unwrap_or([175, 175, 185]);
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let accent = theme.token("accent").unwrap_or([70, 125, 220]);
+    let list_w = card_w * 3 / 5;
+    let preview_x = card_x + list_w as i32;
+    let preview_w = card_w - list_w;
+    let body_y = panel_y + 8;
+    let row_h = 42i32;
+    buf.fill_rect(preview_x, panel_y, 1, card_h, theme.token("divider").unwrap_or([80, 80, 90]));
+    buf.fill_rect(preview_x + 1, panel_y, preview_w.saturating_sub(1), card_h, surface);
+
+    let mut font_header = sankasi_toolkit::text::FontCache::with_weight(11.0, 600);
+    let mut font_title = sankasi_toolkit::text::FontCache::with_weight(13.0, 500);
+    let mut font_sub = sankasi_toolkit::text::FontCache::with_weight(11.0, 400);
+    let mut y = body_y;
+    let mut previous: Option<&str> = None;
+    for (i, result) in results.iter().enumerate() {
+        let group = if i == 0 { "Top Hit" } else { match result.section() {
+            ResultSection::Apps => "Applications",
+            ResultSection::Settings => "Settings",
+            ResultSection::Files => "Files",
+            ResultSection::Calculator => "Actions",
+        }};
+        if previous != Some(group) {
+            sankasi_toolkit::text::draw_text_top(buf, &mut font_header, card_x + 16, y, group, muted);
+            previous = Some(group);
+            y += 18;
+        }
+        if y + row_h > panel_y + card_h as i32 - 8 { break; }
+        let selected_row = i == selected;
+        if selected_row {
+            buf.fill_rounded_rect(card_x + 8, y, list_w.saturating_sub(16), row_h as u32, 8, accent);
+        }
+        let (hue, glyph) = match result {
+            ActionResult::App(a) => (launcher_hue_for_app(&a.app_id), launcher_glyph_for_app(&a.app_id)),
+            ActionResult::SettingsPanel(_) => ("slate", "settings"),
+            ActionResult::File(_) => ("blue", "folder"),
+            ActionResult::Calculator(_) => ("emerald", "apps"),
+        };
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        let _ = sankasi_toolkit::icon_tile::icon_glyph(buf, theme, &mut icons, hue, glyph, card_x + 16, y + 11, 18, false);
+        let title = result.title();
+        let title_colour = if selected_row { [255, 255, 255] } else { primary };
+        let shown_title = fit_text(&font_title, &title, (list_w as f32 - 84.0).max(20.0));
+        sankasi_toolkit::text::draw_text_top(buf, &mut font_title, card_x + 44, y + 6, &shown_title, title_colour);
+        if let Some(sub) = result.subtitle() {
+            let shown_sub = fit_text(&font_sub, &sub, (list_w as f32 - 84.0).max(20.0));
+            sankasi_toolkit::text::draw_text_top(buf, &mut font_sub, card_x + 44, y + 23, &shown_sub, if selected_row { [225, 235, 255] } else { secondary });
+        }
+        y += row_h;
+    }
+    if let Some(result) = results.get(selected) {
+        let px = preview_x + 24;
+        let py = panel_y + 26;
+        let (hue, glyph) = match result {
+            ActionResult::App(a) => (launcher_hue_for_app(&a.app_id), launcher_glyph_for_app(&a.app_id)),
+            ActionResult::SettingsPanel(_) => ("slate", "settings"),
+            ActionResult::File(_) => ("blue", "folder"),
+            ActionResult::Calculator(_) => ("emerald", "apps"),
+        };
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        let _ = sankasi_toolkit::icon_tile::icon_glyph(buf, theme, &mut icons, hue, glyph, px, py, 36, false);
+        let mut preview_title = sankasi_toolkit::text::FontCache::with_weight(16.0, 600);
+        let mut preview_sub = sankasi_toolkit::text::FontCache::with_weight(12.0, 400);
+        let title = result.title();
+        let shown_preview_title = fit_text(&preview_title, &title, (preview_w as f32 - 48.0).max(24.0));
+        sankasi_toolkit::text::draw_text_top(buf, &mut preview_title, px, py + 52, &shown_preview_title, primary);
+        sankasi_toolkit::text::draw_text_top(buf, &mut preview_sub, px, py + 78, "Press Enter to open", secondary);
+    }
+}
+
 /// BL5246: compute exit opacity for an interrupted launcher. When dismissed during
 /// the opening animation, the reversal starts from the current entry opacity (not
 /// from 1.0) and fades to 0.0 over ENTRY_ANIMATION_MS (`fast` per look-and-feel §9).
@@ -3252,8 +3388,8 @@ pub fn tile_label_pixel_truncate(dn: &str, font: &sankasi_toolkit::text::FontCac
     format!("{}{}", result, ellipsis)
 }
 
-/// Legacy two-line wrapper kept for any callers outside the grid tile path.
-pub fn tile_label_lines(dn: &str, chars_per_line: usize) -> (String, String) {
+/// Legacy char-count two-line wrapper (BL5213/BL5215's char-count tests); the shipped tile caption uses tile_label_lines.
+pub fn tile_label_chars(dn: &str, chars_per_line: usize) -> (String, String) {
     if dn.chars().count() <= chars_per_line {
         return (dn.to_string(), String::new());
     }
@@ -3289,42 +3425,55 @@ pub fn tile_label_lines(dn: &str, chars_per_line: usize) -> (String, String) {
     (l1, line2)
 }
 
-/// BL9830 (design-gap/launcher-labels-pagination): a bounded two-line tile label
-/// that wraps only at word boundaries - never mid-word. Line 1 is the longest
-/// prefix of `dn` that fits `max_px` (preferring a space break); the remainder
-/// becomes line 2, itself pixel-truncated with an ellipsis if it still does not
-/// fit. A single word wider than the tile falls back to the single-line
-/// truncation (ellipsis). The full name stays disclosed via tooltip.
+/// BL5286 (defect/01-desktop, loop #121, review 2026-12-17-2046): the tile caption, wrapped at word boundaries into
+/// every line the tile's 88 px carry (up to four). BL9830's two lines ellipsized line 2 ("GNU Image…") and BL9310's
+/// middle-truncation before it left orphan fragments that crowded the neighbouring cells on 01-desktop.png. Every line
+/// is a whole-word prefix of the name that fits the tile's label width; a word wider than the tile is the only thing
+/// ever cut (with an ellipsis). A fifth line would reach the neighbouring row, so a name that needs more is cut after
+/// the fourth; the full name stays disclosed via the tooltip on hover/focus (TOOLTIP_DELAY_MS).
 pub fn tile_label_two_line(dn: &str, font: &sankasi_toolkit::text::FontCache, max_px: f32) -> (String, String) {
+    let lines = tile_label_lines(dn, font, max_px);
+    (
+        lines.first().cloned().unwrap_or_default(),
+        lines.get(1).cloned().unwrap_or_default(),
+    )
+}
+
+/// BL5286: the caption's lines (up to 4, the tile's caption band), each a whole-word run of `dn` that fits `max_px`.
+pub fn tile_label_lines(dn: &str, font: &sankasi_toolkit::text::FontCache, max_px: f32) -> Vec<String> {
     if font.measure(dn) <= max_px {
-        return (dn.to_string(), String::new());
+        return vec![dn.to_string()];
     }
-    let chars: Vec<char> = dn.chars().collect();
-    let mut cut = 0usize;
-    let mut last_space: Option<usize> = None;
-    for i in 0..=chars.len() {
-        let s: String = chars[..i].iter().collect();
-        if font.measure(&s) > max_px {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    // only the last line is ever cut; after the fourth line the neighbouring row starts
+    for w in dn.split_whitespace() {
+        let last = lines.len() + 1 == 4;
+        let cand = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+        if font.measure(&cand) <= max_px {
+            cur = cand;
+            continue;
+        }
+        if cur.is_empty() {
+            // a single word wider than the tile: the only mid-word cut
+            lines.push(tile_label_pixel_truncate(w, font, max_px));
+            if last {
+                break;
+            }
+            continue;
+        }
+        lines.push(cur);
+        cur = w.to_string();
+        if last {
             break;
         }
-        cut = i;
-        if i < chars.len() && chars[i] == ' ' {
-            last_space = Some(i);
-        }
     }
-    if cut == 0 {
-        return (tile_label_pixel_truncate(dn, font, max_px), String::new());
+    if !cur.is_empty() && lines.len() < 4 {
+        lines.push(cur);
+    } else if lines.len() == 4 && font.measure(&lines[3]) > max_px {
+        lines[3] = tile_label_pixel_truncate(&lines[3], font, max_px);
     }
-    let (l1, rest): (String, String) = match last_space {
-        Some(sp) if sp > 0 && sp <= cut => (chars[..sp].iter().collect(), chars[sp + 1..].iter().collect()),
-        _ => (chars[..cut].iter().collect(), chars[cut..].iter().collect()),
-    };
-    let l1 = l1.trim_end().to_string();
-    let rest = rest.trim_start().to_string();
-    if rest.is_empty() {
-        return (l1, String::new());
-    }
-    (l1, tile_label_pixel_truncate(&rest, font, max_px))
+    lines
 }
 
 /// BL5612: `text` cut with an ellipsis so it measures no wider than `max_w` in `font`.
@@ -3742,6 +3891,13 @@ fn draw_frame_with_opacity(
         sankasi_toolkit::text::draw_text_top(buf, &mut esc_font, esc_x, esc_y, esc_hint, esc_colour);
     }
 
+    // BL10036: Spotlight owns a dedicated list/preview body. Return before the
+    // Launchpad-only chips, grid and footer are painted.
+    if spotlight_mode {
+        draw_spotlight_results(buf, theme, &action_results, selected, card_x, bar_y + bar_h as i32 + 8, card_w, card_h.saturating_sub(bar_h + 24));
+        return;
+    }
+
     // BL5213: 8 px vertical gutter between the frosted search capsule and the
     // results panel (category chips / calc row / app grid) per card-glass.md §2.1.
     let chip_y = bar_y + bar_h as i32 + 8;
@@ -3966,15 +4122,23 @@ fn draw_frame_with_opacity(
     let band_bottom = layout.band_bottom;
     let bl9510_apps_per_page = layout.per_page;
     let bl9510_total_pages = if bl9510_apps_per_page > 0 && !matches.is_empty() {
-        (matches.len() + bl9510_apps_per_page - 1) / bl9510_apps_per_page
+        let mut pages = 1usize;
+        let mut s = 0usize;
+        while s < matches.len() {
+            let (_, b) = bl5286_page_slice(matches.len(), bl9510_apps_per_page, cols as usize, pages);
+            pages += 1;
+            if b >= matches.len() { break; }
+            s = b;
+        }
+        pages
     } else {
         1
     };
     let bl9510_page = bl9510_page.min(bl9510_total_pages.saturating_sub(1));
     // BL9999: only the first page carries the `Recent` block (its tiles are the first `recent_count` of the list).
     let page_recent = if sectioned && bl9510_page == 0 { recent_count } else { 0 };
-    let bl9510_page_start = bl9510_page * bl9510_apps_per_page;
-    let bl9510_page_end = (bl9510_page_start + bl9510_apps_per_page).min(matches.len());
+    // BL5286: the page cut avoids a final row of one (see bl5286_page_slice).
+    let (bl9510_page_start, bl9510_page_end) = bl5286_page_slice(matches.len(), bl9510_apps_per_page, cols as usize, bl9510_page);
     let mut drawn_tiles: Vec<(usize, i32, i32)> = Vec::new();
     for (page_i, app) in matches[bl9510_page_start..bl9510_page_end].iter().enumerate() {
         let i = bl9510_page_start + page_i;
@@ -4080,7 +4244,7 @@ fn draw_frame_with_opacity(
         let is_recent_tile = sectioned && i < recent_count;
         let tile_icon_size: u32 = if is_recent_tile { 40 } else { icon_size };
         let icon_offset_x = ((tile_w - tile_icon_size) / 2) as i32;
-        let icon_offset_y = 12i32;
+        let icon_offset_y = 12i32; // BL5286: the caption band below (ty + 64) carries the whole wrapped name (BL9830)
         let hue = launcher_hue_for_app(&app.app_id);
         let glyph = launcher_glyph_for_app(&app.app_id);
         thread_local! {
@@ -4108,23 +4272,60 @@ fn draw_frame_with_opacity(
                     };
                     if stride > 0 {
                         let pixels_buf = &raw[..];
-                        let (bw, bh) = buf.size();
-                        for py in 0..ih.min(bh) {
-                            for px in 0..iw.min(bw) {
-                                let si = (py * iw + px) as usize * stride;
-                                if si + stride > pixels_buf.len() { break; }
-                                let (r, g, b, a) = if stride == 4 {
-                                    (pixels_buf[si], pixels_buf[si+1], pixels_buf[si+2], pixels_buf[si+3])
-                                } else {
-                                    (pixels_buf[si], pixels_buf[si+1], pixels_buf[si+2], 255u8)
-                                };
-                                if a == 0 { continue; }
-                                let dx = tx + icon_offset_x + px as i32;
-                                let dy = ty + icon_offset_y + py as i32;
-                                if dx < 0 || dy < 0 || dx >= bw as i32 || dy >= bh as i32 { continue; }
-                                let bi = (dy as u32 * bw + dx as u32) as usize;
-                                let dst = buf.pixels_mut();
-                                if bi < dst.len() {
+                        // BL5286 (defect/01-desktop, loop #121): the artwork obeys the tile's optical box. The capture's
+                        // freeform Firefox/GIMP artwork arrived at its native size while the flat symbols sit in the 48 px
+                        // glyph box: three optical scales in one grid. The decoded PNG's ink bounds are measured here and
+                        // the art is scaled into the optical box (the icon slot less its 8 px safe inset), centred in the
+                        // slot, so every tile's icon — glyph, artwork or cache — carries one ink height.
+                        // One lookup per pixel instead of one per source pixel inside the blit.
+                        let src_rgba = |x: u32, y: u32| -> [u8; 4] {
+                            let si = (y * iw + x) as usize * stride;
+                            if si + stride > pixels_buf.len() {
+                                return [0, 0, 0, 0];
+                            }
+                            if stride == 4 {
+                                [pixels_buf[si], pixels_buf[si + 1], pixels_buf[si + 2], pixels_buf[si + 3]]
+                            } else {
+                                [pixels_buf[si], pixels_buf[si + 1], pixels_buf[si + 2], 255]
+                            }
+                        };
+                        let mut ax0 = iw;
+                        let mut ay0 = ih;
+                        let mut ax1 = 0u32;
+                        let mut ay1 = 0u32;
+                        for py in 0..ih {
+                            for px in 0..iw {
+                                if src_rgba(px, py)[3] == 0 { continue; }
+                                if px < ax0 { ax0 = px; }
+                                if px > ax1 { ax1 = px; }
+                                if py < ay0 { ay0 = py; }
+                                if py > ay1 { ay1 = py; }
+                            }
+                        }
+                        if ax1 >= ax0 && ay1 >= ay0 {
+                            let src_w = ax1 - ax0 + 1;
+                            let src_h = ay1 - ay0 + 1;
+                            let art_box = (tile_icon_size as i32 - 8).max(8);
+                            // One scale for both axes: the ink keeps its aspect and fills the optical box on its longer side.
+                            let scale = art_box as f32 / src_w.max(src_h) as f32;
+                            let dw = (src_w as f32 * scale).round().max(1.0) as u32;
+                            let dh = (src_h as f32 * scale).round().max(1.0) as u32;
+                            let dx0 = tx + icon_offset_x + (tile_icon_size as i32 - dw as i32) / 2;
+                            let dy0 = ty + icon_offset_y + (tile_icon_size as i32 - dh as i32) / 2;
+                            for py in 0..dh {
+                                // Nearest source row/col of the scaled destination pixel: the artwork keeps its shape.
+                                let sy = (ay0 + (py as f32 / scale) as u32).min(ih - 1);
+                                for px in 0..dw {
+                                    let sx = (ax0 + (px as f32 / scale) as u32).min(iw - 1);
+                                    let [r, g, b, a] = src_rgba(sx, sy);
+                                    if a == 0 { continue; }
+                                    let dx = dx0 + px as i32;
+                                    let dy = dy0 + py as i32;
+                                    let (bw, bh) = buf.size();
+                                    let mut dst = buf.pixels_mut();
+                                    if dx < 0 || dy < 0 || dx >= bw as i32 || dy >= bh as i32 { continue; }
+                                    let bi = (dy as u32 * bw + dx as u32) as usize;
+                                    if bi >= dst.len() { continue; }
                                     let af = a as f32 / 255.0;
                                     let ex = dst[bi];
                                     let er = ((ex >> 16) & 0xFF) as f32;
@@ -4136,8 +4337,8 @@ fn draw_frame_with_opacity(
                                     dst[bi] = (nr << 16) | (ng << 8) | nb;
                                 }
                             }
+                            rendered_cached_icon = true;
                         }
-                        rendered_cached_icon = true;
                     }
                 }
             }
@@ -4210,16 +4411,15 @@ fn draw_frame_with_opacity(
         // replace the single ellipsized line, so long names wrap at word
         // boundaries instead of being cut mid-word. Line 2 renders under line 1
         // on the 16 px line-height grid; a name that fits stays one line.
-        let (label1, label2) = tile_label_two_line(dn, &label_font, max_label_w as f32);
-        let lw = label_font.measure(&label1).min(max_label_w as f32);
-        let lx = tx + ((tile_w as f32 - lw) / 2.0).round() as i32;
-        let l_baseline = label_top_y + label_font.ascent().round() as i32;
-        sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx, l_baseline, &label1, caption_colour);
-        if !label2.is_empty() {
-            let lw2 = label_font.measure(&label2).min(max_label_w as f32);
-            let lx2 = tx + ((tile_w as f32 - lw2) / 2.0).round() as i32;
-            let l2_baseline = l_baseline + label_font.line_height().round() as i32;
-            sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx2, l2_baseline, &label2, caption_colour);
+        let label_lines = tile_label_lines(dn, &label_font, max_label_w as f32);
+        // BL5286 (loop #121): each line steps the font's ascent (11 px at 11 px), not its whole line height: three
+        // lines have to end inside the tile's own 88 px, so a long name never spills into the neighbouring row.
+        let l_step = label_font.ascent().round() as i32;
+        for (li, line) in label_lines.iter().enumerate() {
+            let lw = label_font.measure(line).min(max_label_w as f32);
+            let lx = tx + ((tile_w as f32 - lw) / 2.0).round() as i32;
+            let baseline = label_top_y + label_font.ascent().round() as i32 + li as i32 * l_step;
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx, baseline, line, caption_colour);
         }
     }
     // BL9999: the grid this frame laid out, for the tests that read the shipped frame's geometry.
@@ -8480,7 +8680,7 @@ mod bl4805_tests {
         let cpl = 10;
         // GNU Image Manipulation Program → line1 = "GNU Image", tail wraps at
         // a word boundary with an ellipsis, never a partial word.
-        let (l1, l2) = tile_label_lines("GNU Image Manipulation Program", cpl);
+        let (l1, l2) = tile_label_chars("GNU Image Manipulation Program", cpl);
         assert_eq!(l1, "GNU Image");
         assert!(l2.ends_with('\u{2026}'), "BL4805: overflowing tail must end with an ellipsis");
         let stem = l2.trim_end_matches('\u{2026}');
@@ -8492,10 +8692,10 @@ mod bl4805_tests {
         // A mid-word cut is allowed ONLY when the word itself cannot fit on a
         // line ("Manipulation" is 12 chars > 10). When a word boundary exists
         // within the capacity, it must be used — never a partial word.
-        let (l1, l2) = tile_label_lines("Terminal Emulator Settings Panel", cpl);
+        let (l1, l2) = tile_label_chars("Terminal Emulator Settings Panel", cpl);
         assert_eq!(l1, "Terminal");
         assert_eq!(l2.trim_end_matches('\u{2026}'), "Emulator");
-        let (l1, l2) = tile_label_lines("Sound Recorder Preferences Pane", cpl);
+        let (l1, l2) = tile_label_chars("Sound Recorder Preferences Pane", cpl);
         assert_eq!(l1, "Sound");
         assert_eq!(l2.trim_end_matches('\u{2026}'), "Recorder");
     }
@@ -8503,7 +8703,7 @@ mod bl4805_tests {
     /// BL4805: short names stay whole with no second line.
     #[test]
     fn bl4805_short_names_stay_whole() {
-        let (l1, l2) = tile_label_lines("Files", 10);
+        let (l1, l2) = tile_label_chars("Files", 10);
         assert_eq!(l1, "Files");
         assert!(l2.is_empty());
     }
@@ -11306,7 +11506,7 @@ mod bl5215_label_consistency_tests {
             single_line_lengths.push(sl.len());
 
             // Two-line path: line 1 must respect chars_per_line.
-            let (l1, l2) = tile_label_lines(dn, chars_per_line);
+            let (l1, l2) = tile_label_chars(dn, chars_per_line);
             assert!(l1.len() <= chars_per_line,
                 "BL5215: tile_label_lines('{}', {}) line 1 len={} exceeds chars_per_line",
                 dn, chars_per_line, l1.len());
@@ -11441,12 +11641,12 @@ mod bl5215_label_consistency_tests {
     #[test]
     fn bl5215_tile_label_lines_wraps_consistently_at_two_lines() {
         // Short name fits on one line.
-        let (l1, l2) = tile_label_lines("Files", 12);
+        let (l1, l2) = tile_label_chars("Files", 12);
         assert_eq!(l1, "Files");
         assert!(l2.is_empty(), "BL5215: short name must not wrap to line 2");
 
         // Long name must wrap to exactly 2 lines.
-        let (l1, l2) = tile_label_lines("GNU Image Manipulation Program", 12);
+        let (l1, l2) = tile_label_chars("GNU Image Manipulation Program", 12);
         assert!(!l1.is_empty(), "BL5215: line 1 must not be empty");
         assert!(!l2.is_empty(), "BL5215: long name must wrap to line 2");
         assert!(l1.len() <= 12,
@@ -11454,8 +11654,8 @@ mod bl5215_label_consistency_tests {
 
         // Two different long names with same chars_per_line must produce
         // line 1 of similar length, proving consistent wrapping.
-        let (a1, _) = tile_label_lines("Application Alpha Beta Gamma", 10);
-        let (b1, _) = tile_label_lines("Application Delta Epsilon Zeta", 10);
+        let (a1, _) = tile_label_chars("Application Alpha Beta Gamma", 10);
+        let (b1, _) = tile_label_chars("Application Delta Epsilon Zeta", 10);
         let diff = (a1.len() as i32 - b1.len() as i32).unsigned_abs();
         assert!(diff <= 2,
             "BL5215: same chars_per_line must produce similar line 1 lengths              ('{}' len={} vs '{}' len={}, diff={})",
@@ -13015,21 +13215,15 @@ mod bl9154_tests {
             generic_name: None,
             icon_png: None, instance_count: 0, update_count: 0
 };
+        // BL5286 (defect/01-desktop, loop #121): the name is not cut at all — BL9154's 12-char cut and BL9310's
+        // 14-char middle-truncation are retired; the long name reaches the tile whole and BL9830's word-boundary wrap
+        // (BL5215's cap) contains it inside the tile.
         let dn = app.display_name();
-        assert!(
-            dn.chars().count() <= 13, // 12 + ellipsis
-            "BL9154: '{}' must be ≤13 chars (12 + ellipsis)", dn
-        );
-        assert!(
-            dn.ends_with('…'),
-            "BL9154: truncated name '{}' must end with ellipsis", dn
-        );
-        // Must not truncate mid-word: "GNU Image…" is acceptable,
-        // "GNU Image Mani…" is not.
-        assert!(
-            !dn.contains("Mani"),
-            "BL9154: '{}' must not truncate mid-word", dn
-        );
+        assert_eq!(dn, "GNU Image Manipulation Program");
+        let font = sankasi_toolkit::text::FontCache::with_weight(11.0, 600);
+        let lines = tile_label_lines(&dn, &font, 72.0 - 8.0);
+        assert_eq!(lines.join(" "), dn, "BL5286: the wrap keeps every whole word");
+        assert!(lines.iter().all(|l| !l.contains('\u{2026}')), "BL5286: no line is cut");
     }
 
     /// BL9154: display_name() returns GenericName when it is shorter than
@@ -13065,13 +13259,15 @@ mod bl9154_tests {
         );
     }
 
-    /// BL9154: source confirms display_name() uses MAX_SHORT = 12 constant.
+    /// BL5286 (loop #121): display_name() no longer cuts the name (BL9154's MAX_SHORT = 12 is retired).
     #[test]
-    fn bl9154_source_uses_max_short_constant() {
+    fn bl9154_source_no_longer_cuts_the_name() {
         let src = include_str!("main.rs");
+        let fn_start = src.find("fn display_name(&self)").expect("display_name must exist");
+        let after = &src[fn_start..fn_start + 3000];
         assert!(
-            src.contains("MAX_SHORT") && src.contains("12"),
-            "BL9154: display_name must define MAX_SHORT = 12"
+            !after.contains("MAX_SHORT") && !after.contains("MAX_CHARS"),
+            "BL5286: display_name must not cut the name"
         );
     }
 }
@@ -14208,12 +14404,12 @@ mod bl9830_tests {
     fn bl9830_tile_draw_path_uses_two_line_labels() {
         let src = include_str!("main.rs");
         // the shipped tile draw site must call the two-line helper and draw line 2
-        assert!(src.contains("let (label1, label2) = tile_label_two_line(dn, &label_font, max_label_w as f32);"),
-            "BL9830: the shipped tile label site must call tile_label_two_line");
-        let site = src.find("let (label1, label2) = tile_label_two_line").unwrap();
-        let tail = &src[site..site + 700];
-        assert!(tail.contains("draw_text_baseline") && tail.contains("!label2.is_empty()"),
-            "BL9830: line 2 must be drawn in the shipped path");
+        assert!(src.contains("let label_lines = tile_label_lines(dn, &label_font, max_label_w as f32);"),
+            "BL9830: the shipped tile label site must call the word-boundary wrap (BL5286's tile_label_lines)");
+        let site = src.find("let label_lines = tile_label_lines").unwrap();
+        let tail = &src[site..site + 900];
+        assert!(tail.contains("draw_text_baseline") && tail.contains("for (li, line) in label_lines.iter().enumerate()"),
+            "BL5286: every wrapped line must be drawn in the shipped path");
     }
 }
 
@@ -14283,3 +14479,7 @@ mod bl5317_theme_reload_tests {
             "the shipped redraw block must call refresh_theme before drawing");
     }
 }
+
+
+
+

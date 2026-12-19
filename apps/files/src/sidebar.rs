@@ -364,40 +364,47 @@ impl Sidebar {
     /// limit (`content_height`), so they cannot diverge: the painter and the limit read the same storage block (drawn only with extra drives), collections
     /// and places geometry.
     pub(crate) fn network_header_rel_y(&self) -> i32 {
-        let places_card_y = 24;
+        // BL5291 (review 2026-12-18-0434 item 7: "Group spacing is still uneven"): ONE inter-group rule —
+        // every group heading's box sits 12 px below the block above it, which is exactly what the places and
+        // storage cards' own 12 px bottom padding provides, so no extra gap is added here. The old +20 gap
+        // on a 24 base put the NETWORK heading 16-24 px below its neighbour's heading; the painter's base is
+        // top + 28 (BL9583), which this now shares, so layout and draw agree.
+        let places_card_y = 28;
         let show_storage = !self.drives.is_empty();
-        // BL5291 (loop #38 VERIFY FAIL): inter-group gap increased from 12 px
-        // to 20 px so headings and separators no longer crowd adjacent
-        // navigation groupings near the top of the sidebar.
-        let storage_header_y = places_card_y + self.places_card_h() + 20 + self.collections_extra();
-        let storage_card_y = storage_header_y + 18;
+        // BL5291 (review 2026-12-18-1643 item 10: "large gaps between groups"): the heading sits in the same
+        // GROUP_HEADER_H box as every other group heading (12 px of the heading inside it), so its rows start
+        // GROUP_HEADER_H - 12 + the card's own 12 px padding below the block above.
+        let storage_header_y = places_card_y + self.places_card_h() + self.collections_extra();
+        let storage_card_y = storage_header_y + GROUP_HEADER_H - 12;
         let storage_card_h = storage_card_height(1 + self.drives.len().max(1) as u32) as i32;
         self.network_header_y(show_storage, storage_card_y, storage_card_h, places_card_y)
     }
 
     fn network_header_y(&self, show_storage: bool, storage_card_y: i32, storage_card_h: i32, places_card_y: i32) -> i32 {
         if show_storage {
-            // BL5291 (loop #38 VERIFY FAIL): inter-group gap 20 px (was 12)
-            storage_card_y + storage_card_h as i32 + 12
+            // BL5291 (review 2026-12-18-0434 item 7): the storage card's own 12 px bottom padding IS the
+            // inter-group gap; no second 12 px on top of it.
+            storage_card_y + storage_card_h as i32
         } else {
-            // BL5291 (loop #38): use same +20 inter-group gap as network_header_rel_y
-            // so debug_assert_eq holds regardless of GROUP_HEADER_H value.
-            places_card_y + self.places_card_h() as i32 + 20 + self.collections_extra()
+            // BL5291 (review 2026-12-18-0434 item 7): the places card's bottom edge at the painter's base.
+            places_card_y + self.places_card_h() as i32 + self.collections_extra()
         }
     }
 
     /// Top of the Collections card (sidebar-relative, unscrolled); only meaningful when there are collections.
     fn collections_card_y(&self) -> i32 {
-        // BL5291 (loop #38): inter-group gap 20 px (was 12)
-        24 + self.places_card_h() + 20 + 18
+        // BL5291 (review 2026-12-18-1643 item 10): mirrors draw() - the heading's box is GROUP_HEADER_H at the
+        // places block's bottom edge, its rows in the box's lower half.
+        28 + self.places_card_h() + GROUP_HEADER_H
     }
 
     /// Extra height the Collections header and card add before STORAGE.
     fn collections_extra(&self) -> i32 {
         let n = self.collections().len() as u32;
-        // BL5291 (loop #38 VERIFY FAIL): inter-group gap 20 px (was 12)
-        // so headings no longer crowd adjacent navigation groupings.
-        if n == 0 { 0 } else { 18 + card_height(n) as i32 + 20 }
+        // BL5291 (review 2026-12-18-1643 item 10: "large gaps between groups"): the heading's box is the same
+        // GROUP_HEADER_H as every other heading, its rows card_height(n) - no gap of its own (the block above's
+        // 12 px bottom padding is the inter-group gap).
+        if n == 0 { 0 } else { GROUP_HEADER_H + card_height(n) as i32 }
     }
 
     /// BL3964 (design defect-hunt review of g039e6d70e): the built-in rows are three groups, each led by an overline label (the toolkit's overline role:
@@ -684,14 +691,13 @@ impl Sidebar {
     /// Geometry of the STORAGE card, mirroring `draw()` (sidebar-relative y):
     /// returns the y of the first (System) row.
     pub(crate) fn storage_first_row_y(&self) -> i32 {
-        let places_card_y = 24;
+        let places_card_y = 28;
         let places_card_h = self.places_card_h();
-        // BL5291 (loop #6): uniform 32 px inter-section gap (was 24 px) so HISTORY and other section headers no longer crowd adjacent navigation groupings.
-        // BL5291 (loop #33): use +12 inter-group gap matching network_header_rel_y
-        // and draw path so debug_assert_eq holds; was +20 which diverged by 8 px.
-        let storage_header_y = places_card_y + places_card_h + 12 + self.collections_extra();
-        let storage_card_y = storage_header_y + 18;
-        storage_card_y + 12
+        // BL5291 (review 2026-12-18-0434 item 7): mirrors draw() — the heading's box is the places card's
+        // bottom edge (its 12 px bottom padding is the inter-group gap).
+        // BL5291 (review 2026-12-18-1643 item 10): the heading's box is GROUP_HEADER_H, its rows 12 px into it.
+        let storage_header_y = places_card_y + places_card_h + self.collections_extra();
+        storage_header_y + GROUP_HEADER_H
     }
 
     /// Storage row index at sidebar-relative `y` (0 = System, 1.. = drives).
@@ -932,13 +938,15 @@ impl Sidebar {
         // BL5290 (VERIFY FAIL fix): uniform 32 px inter-section gap between Places
         // and Collections cards. The previous +32+18=50 px produced uneven spacing
         // that made sidebar grouping look inconsistent over bright wallpaper.
-        // BL5291 (loop #38): inter-group gap 20 px (was 12)
- let collections_card_y = places_card_y + places_card_h as i32 + 12;
+        // BL5291 (review 2026-12-18-0434 item 7): the heading's box is the places card's bottom edge —
+        // the same 12 px rule as every other group boundary.
+ // BL5291 (review 2026-12-18-1643 item 10): the group's rows start GROUP_HEADER_H below the places block's
+        // bottom edge (the heading's box; the heading's text is 12 px into it), the same rhythm as every group.
+ let collections_card_y = places_card_y + places_card_h as i32 + GROUP_HEADER_H;
         if !self.collections().is_empty() {
             if !crate::layout::collapsed() {
                 // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
-                // BL5291 (loop #38): inter-group gap 20 px (was 12)
- draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32 + 12, "Collections", theme);
+ draw_section_header(buf, font, card_x + 16, places_card_y + places_card_h as i32, "Collections", theme);
             }
             // BL5291 (loop #39): the Collections group is a heading and its rows on the one sidebar
             // surface; its own card rectangle went with the Places card (same "rectangular framing").
@@ -1031,10 +1039,10 @@ impl Sidebar {
         // section spacing (+12 after collections/places bottom) instead of reserving the empty storage block.
         let show_storage = !self.drives.is_empty();
         // "STORAGE" section header.
-        // BL5291 (loop #6): uniform 32 px inter-section gap (was 24 px) so HISTORY and other section headers no longer crowd adjacent navigation groupings.
-        // BL5291 (loop #33): use +12 inter-group gap matching network_header_rel_y
-        // so debug_assert_eq holds; was +20 which diverged by 8 px.
-        let storage_header_y = places_card_y + places_card_h as i32 + 12 + self.collections_extra();
+        // BL5291 (review 2026-12-18-0434 item 7): the heading's box is the places card's bottom edge —
+        // its 12 px bottom padding IS the inter-group gap; no second 12 px on top.
+        // BL5291 (review 2026-12-18-1643 item 10): the heading's box is the same GROUP_HEADER_H as the other groups.
+        let storage_header_y = places_card_y + places_card_h as i32 + self.collections_extra();
         if show_storage && !crate::layout::collapsed() {
             // BL5291: section headers use theme.fg for clear contrast against pale wallpaper.
             draw_section_header(buf, font, card_x + 16, storage_header_y, "Drives", theme);
@@ -1042,7 +1050,8 @@ impl Sidebar {
 
         // Storage card: system drive + removable drives.
         let num_storage_rows = 1 + self.drives.len().max(1) as u32;
-        let storage_card_y = storage_header_y + 18;
+        // BL5291 (review 2026-12-18-1643 item 10): the heading's rows are 12 px into its GROUP_HEADER_H box.
+        let storage_card_y = storage_header_y + GROUP_HEADER_H - 12;
         let storage_card_h = storage_card_height(num_storage_rows);
 
         // BL636: the rounded container behind the Storage rows went with the other nested cards
@@ -1209,10 +1218,12 @@ impl Sidebar {
         // BL5290 (loop #38): removed stale debug_assert_eq that compared
         // network_header_rel_y() (base 24) against network_header_y with
         // the drawing code's absolute places_card_y (top_y + 28 per BL9583).
-        // The 4 px difference is the intentional BL9583 breathing room offset;
-        // network_header_rel_y keeps base 24 for scroll-limit callers.
-        // BL9550 (astra56/files-network-group-collapse): 28 px disclosure header with chevron
-        const NET_HEADER_H: i32 = 28;
+        // BL5291 (review 2026-12-18-0434 item 7): network_header_rel_y now shares the painter's base
+        // (top + 28), so the header the scroll limit reads and the header painted are the same pixel.
+        // BL9550 (astra56/files-network-group-collapse): disclosure header with chevron; BL5291
+        // (review 2026-12-18-1643 item 10): a heading-height box (GROUP_HEADER_H) so the NETWORK heading sits
+        // in the same rhythm as every other group - the rows start 12 px into the box, as everywhere.
+        const NET_HEADER_H: i32 = GROUP_HEADER_H;
         const NET_ROW_H: i32 = 32;
         if !crate::layout::collapsed() {
             // Draw clickable Network disclosure header (28 px)
@@ -1221,11 +1232,18 @@ impl Sidebar {
             // filled artwork"): the disclosure chevrons were drawn by the icon-tile API in its own "slate"
             // tint at 16 px while every destination row draws a flat 20 px symbolic in the sidebar's one ink
             // (draw_sidebar_glyph). The disclosure marks are the sidebar's own glyphs now: same family, same
-            // slot, same ink as the rows they head, so the column reads as one set of artwork.
-            draw_sidebar_glyph(buf, icons, theme, chevron, card_x + SIDEBAR_ICON_PAD, net_header_y + (NET_HEADER_H - SIDEBAR_ICON_SLOT) / 2, SIDEBAR_ICON_SLOT);
+            // ink as the rows they head, so the column reads as one set of artwork.
+            // BL5291 (review 2026-12-18-0434 item 7: "Group spacing is still uneven"): the disclosure chevron
+            // sat in the icon slot at the LEFT while the heading text started at card_x + 28 — the 20 px glyph
+            // ran into the word ("⌄NETWORK" in the capture). The mark is a small disclosure chevron at the
+            // header's RIGHT edge (the macOS disclosure position), and the heading itself starts where every
+            // other group heading starts.
+            const DISC_CHEV: i32 = 14;
+            draw_sidebar_glyph(buf, icons, theme, chevron, card_x + card_w as i32 - 10 - DISC_CHEV, net_header_y + (NET_HEADER_H - DISC_CHEV) / 2, DISC_CHEV);
             // BL5291 (loop #66): the Network heading is set by the sidebar's one heading treatment (the same
-            // call the Favourites/Locations/Tools headings go through), 12 px into its own box like theirs.
-            draw_heading_text(buf, font, card_x + 28, net_header_y + 12, "Network", theme);
+            // call the Favourites/Locations/Tools headings go through), 12 px into its own box like theirs,
+            // at the same x as theirs (card_x + 16).
+            draw_heading_text(buf, font, card_x + 16, net_header_y + 12, "Network", theme);
             // Hit zone for toggling collapse state
             crate::controls::add(card_x, net_header_y, card_w, NET_HEADER_H as u32, crate::controls::Act::ToggleNetwork);
         }
@@ -1318,42 +1336,12 @@ impl Sidebar {
         }
         net_row(buf, font, icons, theme, card_x, other_y, card_w, "Other Locations", _fg, line);
         } // BL9550: end of expanded network section
-// BL5291 (loop #4): distinct sidebar expansion state — a small chevron icon
-        // at the bottom-right corner of the sidebar indicates whether the sidebar is
-        // expanded (chevron-left, can collapse) or collapsed (chevron-right, can expand).
-        // This makes the expansion state immediately visible in screenshots and loop
-        // captures, addressing the "no meaningful expanded-sidebar state" defect.
-        // BL5291 (loop #39, review 2026-12-16-0930: "This capture does not demonstrate a distinct sidebar
-        // expansion state"): the chevron was drawn only on the non-glass path, and the shipped window is the
-        // glass path — so no capture ever showed it and the expanded sidebar looked like every other Files
-        // capture. It is drawn on both paths now and it is a real target: the same Act::ToggleSidebar the
-        // toolbar's button performs (controls.rs), registered in the ordinary frame like every other hit.
-        {
-            let expanded = !crate::layout::collapsed();
-            let chevron_name = if expanded { "chevron-left" } else { "chevron-right" };
-            // BL5291 (loop #66, review 2026-12-16-2057 screen 10: "The tiny bottom collapse affordance is
-            // visually detached"): the mark was a 14 px tile-API glyph floating 6 px off the sidebar's bottom
-            // RIGHT corner, in neither the icon column nor any row. It is the sidebar's own last row now: the
-            // same flat glyph in the same ink at the same 20 px slot, at the same x as every destination's
-            // icon, in a row flush with the rail's bottom edge - so it reads as part of the rail it collapses.
-            let slot = SIDEBAR_ICON_SLOT;
-            let row_y = visible_bottom - STANDARD_ROW_H as i32;
-            let chev_x = card_x + SIDEBAR_ICON_PAD;
-            let chev_y = row_y + (STANDARD_ROW_H as i32 - slot) / 2;
-            if row_y >= visible_top {
-                // Registered on both paths: controls::at is consulted before the sidebar's geometric
-                // click handling, so on the shipped glass path this is the chevron's own target rather
-                // than a decoration (the row hits stay geometric on the glass path, as they always were).
-                crate::controls::add(
-                    card_x,
-                    row_y,
-                    card_w,
-                    STANDARD_ROW_H as u32,
-                    crate::controls::Act::ToggleSidebar,
-                );
-                draw_sidebar_glyph(buf, icons, theme, chevron_name, chev_x, chev_y, slot);
-            }
-        }
+// BL5291 (review 2026-12-18-0434 item 7: "The bottom collapse chevron duplicates the
+        // header affordance without a clear relationship"): the rail's last-row chevron is gone. The
+        // window header's sidebar-left button is the ONE collapse/expand control (macOS Finder's sidebar
+        // has no second affordance); a lone chevron floating in the rail's dead space duplicated it with
+        // nothing relating the two. The old bl5291 test for this mark was re-derived into
+        // bl5291_the_rail_bottom_carries_no_duplicate_collapse_affordance.
         // BL5408/BL5313: removed the 1 px vertical divider stroke at the sidebar's
         // right edge. The sidebar/content boundary is now defined by the 8 px
         // clear gutter alone (card-glass.md §2.1) with zero stroke — no visible
@@ -2055,7 +2043,11 @@ fn net_row(buf: &mut Renderer, font: &mut FontCache, icons: &mut sankasi_toolkit
     // BL4709: every destination follows ONE row pattern — the 24 px tile +
     // label indented past it — in expanded and collapsed mode alike (was a
     // bare-text row when expanded, at a different indentation than PLACES).
-    draw_sidebar_row_with_icon(buf, font, icons, theme, x, y, w, label, "network", fg, false, line);
+    // BL5291 (review 2026-12-18-0434 item 7): the bare "network" name hit the built-in Files
+    // NETWORK_24 artwork, a FILLED globe that read as a heavy disc twice the ink of every neighbour's
+    // outline glyph. "network-symbolic" resolves to the theme's outlined globe — the same stroke family
+    // as the destination rows' glyphs.
+    draw_sidebar_row_with_icon(buf, font, icons, theme, x, y, w, label, "network-symbolic", fg, false, line);
 }
 
 /// BL5206: section headers use small-caps Overline role with extra vertical
@@ -3918,9 +3910,11 @@ mod bl4030_render_tests {
         // exceed it — that was the BL4030 defect (a storage-card-sized empty block before NETWORK).
         // Everything above NETWORK: the places block, the Collections block and — on a machine with
         // drives — the storage card (the build hosts have them; that is the BL4030 case).
-        let mut places_end = 24 + sb.places_card_h() + sb.collections_extra();
+        // BL5291 (review 2026-12-18-1643 item 10): the painter's layout - places base 28, the storage heading's
+        // box GROUP_HEADER_H, the card's own padding the only inter-group gap.
+        let mut places_end = 28 + sb.places_card_h() + sb.collections_extra();
         if !sb.drives.is_empty() {
-            places_end += 20 + 18 + storage_card_height(1 + sb.drives.len().max(1) as u32) as i32;
+            places_end += GROUP_HEADER_H + storage_card_height(1 + sb.drives.len().max(1) as u32) as i32;
         }
         let network_top = sb.network_header_rel_y();
         let gap = network_top - places_end;
@@ -4026,7 +4020,8 @@ mod bl4030_render_tests {
         let sb = Sidebar::new();
         let py = 24i32;
         let y = sb.network_header_y(false, 0, 0, py);
-        assert_eq!(y, py + sb.places_card_h() as i32 + 20 + sb.collections_extra()); // BL9044
+        // BL5291 (review 2026-12-18-0434 item 7): the block's own 12 px bottom padding is the gap - no second one
+        assert_eq!(y, py + sb.places_card_h() as i32 + sb.collections_extra());
     }
 
     /// BL4085 (docs/design/icons/colourful-everywhere.md §4 check 1): the Files sidebar nav rows use colourful TILE icons with the correct folder-type hue mapping.
@@ -5075,6 +5070,31 @@ pub(crate) fn row_height_for_test() -> i32 {
     /// all section positioning (collections, storage, network). All inter-group
     /// gaps now use "+ 12" for consistent spacing without excessive whitespace.
     #[test]
+    /// BL5291 (review 2026-12-18-0434 item 7: "Sidebar group spacing is uneven"): ONE inter-group rule - a
+    /// group's heading box starts where the block above ends (its card's own 12 px bottom padding), and no
+    /// layout code adds a gap on top of it. Checked on the real layout functions, not on text.
+    #[test]
+    fn bl5291_one_group_boundary_rule_in_the_layout() {
+        let mut sb = Sidebar::new();
+        sb.select_home();
+        let places_h = sb.places_card_h();
+        let with_storage = !sb.drives.is_empty();
+        let extra = sb.collections_extra();
+        let net = sb.network_header_rel_y();
+        let card = storage_card_height(1 + sb.drives.len().max(1) as u32) as i32;
+        // the storage card's rows start 12 px into its heading's box, so the network header sits at the
+        // card's bottom edge: header + (GROUP_HEADER_H - 12) + card.
+        let expected = 28 + places_h + extra + if with_storage { GROUP_HEADER_H - 12 + card } else { 0 };
+        assert_eq!(net, expected, "NETWORK's heading box is not at the block above's bottom edge");
+        // the storage rows start GROUP_HEADER_H (the heading's box) below the places block
+        assert_eq!(sb.storage_first_row_y(), 28 + places_h + extra + GROUP_HEADER_H);
+        // the Collections group's extra height is its heading box + its rows - no gap of its own (0 when none)
+        let rows = sb.collections().len();
+        if rows > 0 { assert!(extra > 18, "the Collections group carries less than its heading box ({extra} px)"); }
+        else { assert_eq!(extra, 0); }
+    }
+
+    #[test]
     fn bl5291_inter_section_gaps_are_uniform() {
         let src = include_str!("sidebar.rs");
         // BL5291 (loop #33): all inter-section gaps now use "+ 12" for uniform spacing.
@@ -5885,8 +5905,8 @@ mod bl9550_tests {
     fn bl9550_expanded_uses_measured_row_height() {
         let src = include_str!("sidebar.rs");
         assert!(
-            src.contains("const NET_HEADER_H: i32 = 28;"),
-            "BL9550: disclosure header must be 28 px"
+            src.contains("const NET_HEADER_H: i32 = GROUP_HEADER_H;"),
+            "BL9550: the disclosure header is the heading-height box (BL5291, review 2026-12-18-1643)"
         );
         assert!(
             src.contains("const NET_ROW_H: i32 = 32;"),

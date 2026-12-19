@@ -159,6 +159,17 @@ else
  echo " FAIL: start-session.sh does not export WAYLAND_DISPLAY (top bar cannot connect)" >&2
  FAIL=$((FAIL + 1))
 fi
+# The user manager launches desktop/Electron apps independently of the session shell.
+# Verify the post-compositor activation import carries the runtime and backend choice,
+# so a compositor restart cannot leave autostart clients with a stale display env.
+if grep -q 'dbus-update-activation-environment --systemd' "$TMPDIR/usr/libexec/sankasi/start-session.sh" \
+ && grep -q 'WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS DISPLAY' "$TMPDIR/usr/libexec/sankasi/start-session.sh" \
+ && grep -q 'ELECTRON_OZONE_PLATFORM_HINT' "$TMPDIR/usr/libexec/sankasi/start-session.sh"; then
+ echo " PASS: post-compositor activation environment includes Wayland runtime and Electron backend"
+else
+ echo " FAIL: post-compositor activation environment is incomplete" >&2
+ exit 1
+fi
 
 # Verify start-session.sh sets RUST_LOG=info for the top bar
 if grep -q 'RUST_LOG=info' "$TMPDIR/usr/libexec/sankasi/start-session.sh"; then

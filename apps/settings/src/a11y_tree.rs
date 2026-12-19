@@ -44,6 +44,9 @@ pub fn describe_key(key: &str, act: &Act) -> (Role, String) {
         Act::AskSankasi => return (Role::Switch, format!("Ask Sankasi, {}", if crate::ask_sankasi::enabled() { "on" } else { "off" })),
         Act::CheckUpdates => return (Role::Button, crate::about_updates::with(|flow| format!("{}. {}", flow.label(), flow.status()))),
         Act::OpenStoreUpdates => return (Role::Button, "Open Store updates".into()),
+        // BL5296: the no-adapter Wi-Fi empty state's actions name their outcome
+        Act::OpenNetworkPane => return (Role::Button, "Use the wired connection in the Network pane".into()),
+        Act::WifiRedetect => return (Role::Button, "Re-detect wireless adapters".into()),
         Act::WifiJoin(ssid) => return (Role::Button, format!("Enter password for {ssid}")),
         Act::WifiConnect(ssid) => return (Role::Button, format!("Connect to {ssid}")),
         Act::WifiPassword => return (Role::TextField, "Wi-Fi password (hidden)".into()),
@@ -138,6 +141,10 @@ pub fn describe_key(key: &str, act: &Act) -> (Role, String) {
         Act::TzSearch => return (Role::Button, format!("Time zone: {}. Search for a time zone", crate::panels::datetime_mac::zone_value(&crate::system_info::timezone()))),
         Act::DateTimeTzPage(d) => return (Role::Button, if *d > 0 { "Later time zones".into() } else { "Earlier time zones".into() }),
         Act::DateTimeHelp => return (Role::Button, "Date & Time help".into()),
+        // BL9914: a General hub row is named for the page it opens
+        Act::GeneralOpen(i) => {
+            return (Role::Button, crate::panels::general::row_name(*i).unwrap_or_else(|| "General".into()));
+        }
         Act::StartupRemove(id) => return (Role::Button, format!("Remove {id} from startup applications")),
         _ => {}
     }

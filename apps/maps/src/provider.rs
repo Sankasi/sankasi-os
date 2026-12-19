@@ -58,6 +58,18 @@ pub struct ProviderConfig {
     pub custom_attribution: String,
 }
 
+impl ProviderConfig {
+    /// BL9662: whether this selection can give tiles and is worth keeping: OpenStreetMap always; Custom only with a template
+    /// that has its {z}/{x}/{y} tokens (a template the window would refuse is not persisted); Mapbox only with a key stored.
+    pub fn is_valid(&self) -> bool {
+        match self.kind {
+            TileProviderKind::Osm => true,
+            TileProviderKind::Custom => crate::custom_tiles::validate(&self.custom_url).is_ok(),
+            TileProviderKind::Mapbox => load_api_key().is_some(),
+        }
+    }
+}
+
 impl Default for ProviderConfig {
     fn default() -> Self {
         ProviderConfig { kind: TileProviderKind::Osm, custom_url: String::new(), custom_attribution: String::new() }
@@ -103,6 +115,31 @@ pub fn save_config(path: &Path, cfg: &ProviderConfig) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+/// BL9710: the default OpenStreetMap raster tile server — no key required, the template the Custom source speaks.
+pub const OSM_TEMPLATE: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+/// BL9710: the Mapbox raster template with a stored key as its access token.
+pub fn mapbox_url(key: &str) -> String {
+    format!("https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/{{z}}/{{x}}/{{y}}.png?access_token={key}")
+}
+
+/// BL9710: the tile source a persisted selection gives: OpenStreetMap's real server (the shipped default, so a fresh
+/// launch on a working connection has a map), Mapbox with its stored key, or the Custom template when it is valid.
+/// None when the selection cannot give tiles (Mapbox without a key): the window then keeps its honest no-map card,
+/// whose "Choose map source" is the recovery.
+pub fn tile_source(cfg: &ProviderConfig) -> Option<Box<dyn crate::model::TileSource>> {
+    match cfg.kind {
+        TileProviderKind::Osm => Some(Box::new(crate::custom_tiles::CustomSource::new(OSM_TEMPLATE))),
+        TileProviderKind::Mapbox => load_api_key().map(|key| Box::new(crate::custom_tiles::CustomSource::new(&mapbox_url(&key))) as Box<dyn crate::model::TileSource>),
+        TileProviderKind::Custom => custom_tiles_url(cfg).map(|t| Box::new(crate::custom_tiles::CustomSource::new(t)) as Box<dyn crate::model::TileSource>),
+    }
+}
+
+/// The Custom template when it passes validation.
+fn custom_tiles_url(cfg: &ProviderConfig) -> Option<&str> {
+    crate::custom_tiles::validate(&cfg.custom_url).ok().map(|_| cfg.custom_url.as_str())
 }
 
 /// Clear every cached tile under `cache_dir`. Called when the provider changes so stale tiles from the previous source are never served.

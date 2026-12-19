@@ -3,7 +3,7 @@
 use super::*;
 use crate::control_center as cc;
 
-pub(super) fn draw_quick_sections(
+pub(crate) fn draw_quick_sections(
     pm: &mut Pixmap,
     text: &mut crate::text::TextRenderer,
     theme: &sankasi_ui::theme::Theme,
@@ -166,10 +166,24 @@ pub(super) fn draw_quick_sections_animated(
     // BL9936: no Battery module on a machine without a battery
     if let Some(group) = layout.battery {
         cc_modules::module_card(pm, &group, theme.dark, scale);
-        draw_text_centred_weight_tr(text, pm, group.x + 14.0, group.y + 14.0, group.w - 28.0, 18.0, "Battery", theme.fg, scale, cosmic_text::Weight::MEDIUM);
+        // BL10042: the bar's battery glyph, at the right of the tile and vertically centred on it; the two texts keep the
+        // room it takes so neither runs under it.
+        let ink_w = crate::draw::BATTERY_INK_W;
+        let text_w = (group.w - 28.0 - ink_w - 6.0).max(40.0);
+        let gx = group.x + group.w - 14.0 - ink_w;
+        let gy = group.y + (group.h - crate::draw::BATTERY_BODY.1) / 2.0;
+        let ink = theme.fg;
+        let bg = if theme.dark { theme.bg } else { [255, 255, 255] };
+        let red = crate::solid_bar::BarPalette::new().danger;
+        let low_power = crate::draw::battery_low_power(crate::bar::battery_low_power_mode(), data.ac_online);
+        if let Some(layer) = sankasi_toolkit::battery::layer(ink, bg, red, data.battery.unwrap_or(0), data.charging, data.ac_online, low_power, scale) {
+            let at = |v: f32| (v * scale).round() as i32;
+            pm.draw_pixmap(at(gx), at(gy), layer.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+        }
+        draw_text_centred_weight_tr(text, pm, group.x + 14.0, group.y + 14.0, text_w, 18.0, "Battery", theme.fg, scale, cosmic_text::Weight::MEDIUM);
         // BL5069: this value text sits on the glass popover; the glass-tuned muted ink keeps it AA in the light theme.
-        let value = fit_to_width_tr(text, &data.battery_status(), group.w - 28.0);
-        draw_text_centred_tr(text, pm, group.x + 14.0, group.y + 38.0, group.w - 28.0, 18.0, &value, glass_muted_ink(theme), scale);
+        let value = fit_to_width_tr(text, &data.battery_status(), text_w);
+        draw_text_centred_tr(text, pm, group.x + 14.0, group.y + 38.0, text_w, 18.0, &value, glass_muted_ink(theme), scale);
     }
 }
 

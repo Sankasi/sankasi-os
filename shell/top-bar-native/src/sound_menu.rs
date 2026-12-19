@@ -17,10 +17,12 @@ pub const BOTTOM: f32 = crate::wifi_menu::BOTTOM;
 pub const HEADER_H: f32 = crate::wifi_menu::HEADER_H;
 /// The slider's row; its track is the shared Control Centre capsule centred in it.
 pub const SLIDER_H: f32 = 32.0;
-/// BL5609 (loop #90, defect/04-bar-volume "White slider treatment differs from Control Centre and Settings"): the track is the
-/// Control Centre's own 28 px capsule — the height `sankasi_toolkit::controls_skia::draw_slider_capsule` paints — not a second,
-/// bespoke 22 px capsule with a knob the Control Centre does not have.
-pub const TRACK_H: f32 = 28.0;
+/// BL5609 (loop #115, defect/04-bar-volume "The thick white slider lacks an obvious thumb and resembles a progress bar. This
+/// third slider treatment weakens consistency"): the track is the Control Centre's own glass slider — the 22 px trough
+/// `draw::draw_cc_glass_slider` paints, with its accent fill and white bead thumb — so the top bar's two volume sliders
+/// (Control Centre and this menu) are the SAME treatment, and the menu's has the obvious thumb the knobless white capsule
+/// (BL10032's treatment, loop #115's complaint) did not have.
+pub const TRACK_H: f32 = 22.0;
 /// BL5609: the speaker's own 24 px column at the track's left, as Control Centre's volume row has (its `ICON_COL_W`): the
 /// glyph stands beside the capsule in the row's ink instead of inside its round end, where a white glyph on a white fill
 /// (BL9917) or a dark one on an empty track had no surface to read against.
@@ -145,7 +147,33 @@ pub fn device_label(sink: &crate::dbus::AudioSink, sinks: &[crate::dbus::AudioSi
             _ => "Speakers".into(),
         };
     }
-    sink.name.clone()
+    plain_name(&sink.name)
+}
+
+/// BL5609 (loop #115, defect/04-bar-volume "Device labels truncate identifying information"): the controller boilerplate a
+/// sink's ALSA/PipeWire name carries — "High Definition Audio Controller", "Audio Controller", the "Digital Stereo" /
+/// "Analog Stereo" channel descriptor — is noise to a person; the identifying parts are the device itself ("Built-in
+/// Audio", "TU106") and the profile in brackets ("(HDMI)", "(IEC958)"). Strip the boilerplate so the name fits the row
+/// whole instead of being elided: "TU106 High Definition Audio Controller Digital Stereo (HDMI)" reads "TU106 (HDMI)".
+/// A name the strip would empty is left as it is.
+fn plain_name(name: &str) -> String {
+    const BOILERPLATE: [&str; 5] = [
+        "High Definition Audio Controller",
+        "HD Audio Controller",
+        "Audio Controller",
+        "Digital Stereo",
+        "Analog Stereo",
+    ];
+    let mut s = name.to_string();
+    for b in BOILERPLATE {
+        // only strip when something identifying stands on its own afterwards
+        let stripped = s.replace(b, " ");
+        if stripped.split_whitespace().count() > 0 && stripped != name && !stripped.trim().is_empty() {
+            s = stripped;
+        }
+    }
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() { name.to_string() } else { s }
 }
 
 /// BL5609 (loop #90, defect/04-bar-volume "Technical device names truncate before their distinguishing details"): a sink's
@@ -234,7 +262,7 @@ mod tests {
         let t = track(&lay);
         assert_eq!(t.x, content_x() + ICON_COL + ICON_GAP, "the capsule starts after the speaker column");
         assert_eq!(t.x + t.w, W as f32 - content_x(), "the capsule ends at the content box");
-        assert_eq!(TRACK_H, 28.0, "the Control Centre capsule's own height");
+        assert_eq!(TRACK_H, 22.0, "the Control Centre glass slider's own trough height");
         assert_eq!(lay.devices.len(), 3);
         assert!(lay.devices.iter().all(|r| (24.0..=28.0).contains(&r.h)));
         assert_eq!(lay.seps.len(), 2);
@@ -270,7 +298,7 @@ mod tests {
     }
 
     /// Tahoe's device names: the one built-in analog output reads "Speakers" (or "Headphones"); HDMI, USB and Bluetooth
-    /// devices keep their names.
+    /// devices keep their own name with the controller boilerplate stripped (BL5609, loop #115).
     #[test]
     fn bl9859_device_rows_use_plain_names() {
         use crate::audio_devices::Kind;
@@ -282,10 +310,25 @@ mod tests {
         let all = [speaker.clone(), hdmi.clone(), usb.clone()];
         assert_eq!(device_label(&speaker, &all), "Speakers");
         assert_eq!(device_label(&jack, std::slice::from_ref(&jack)), "Headphones");
-        assert_eq!(device_label(&hdmi, &all), hdmi.name);
-        assert_eq!(device_label(&usb, &all), usb.name);
+        // BL5609: the identifying parts stand — the device and the profile — without the controller boilerplate
+        assert_eq!(device_label(&hdmi, &all), "Radeon (HDMI)");
+        assert_eq!(device_label(&usb, &all), "USB Audio");
         let two = [speaker.clone(), sink("Other Analog Stereo", Kind::Speaker, false)];
-        assert_eq!(device_label(&two[0], &two), speaker.name, "two analog outputs keep their names");
+        assert_eq!(device_label(&two[0], &two), plain_name(&speaker.name), "two analog outputs keep their (plain) names");
+    }
+
+    /// BL5609 (loop #115): the boilerplate strip keeps every identifying part and never empties a name.
+    #[test]
+    fn bl5609_loop115_the_name_keeps_what_identifies_it() {
+        let sink = |name: &str| crate::dbus::AudioSink { id: "1".into(), name: name.into(), ..Default::default() };
+        // the two names the loop #115 capture showed, with their brackets gone from the ellipsis
+        assert_eq!(device_label(&sink("Built-in Audio Digital Stereo (IEC958)"), &[sink("x")]), "Built-in Audio (IEC958)");
+        assert_eq!(device_label(&sink("TU106 High Definition Audio Controller Digital Stereo (HDMI)"), &[sink("x")]), "TU106 (HDMI)");
+        // a name that is nothing but boilerplate is left whole rather than emptied
+        assert_eq!(plain_name("Analog Stereo"), "Analog Stereo");
+        // and the plain names still read as before
+        let lg = sink("LG HDR 4K");
+        assert_eq!(device_label(&lg, &[lg.clone()]), "LG HDR 4K");
     }
 
     /// The shipped painter: the checkmark on the selected device only, a speaker in the slider, a contained hover highlight;

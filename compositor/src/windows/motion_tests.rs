@@ -3803,28 +3803,48 @@ fn measure_local_variance(pixels: &[u8], w: u32, h: u32) -> f64 {
     if count > 0 { total_var / count as f64 } else { 0.0 }
 }
 
-/// BL5309 VERIFY FAIL fix: motion duration test proving window open/close
-/// animations use the section 9 spec durations (open=360ms, close=80ms).
-/// The defect capture showed "backdrop response, not smooth animation" —
-/// this test verifies the shipped motion registry returns correct durations
-/// so the compositor drives smooth transitions at spec timing.
+/// BL5309 (defect/36-motion-wallpaper-window): motion duration test proving the
+/// window transitions the compositor actually starts use look-and-feel section 9
+/// durations — open the slow token (360 ms, "Window open scales from 0.96 to 1.0
+/// over the slow token"), close the instant token (80 ms, a state snap),
+/// minimise/restore the base token (220 ms) — and Reduce Motion cuts every one
+/// to 0 ms. The defect capture showed "colour response, not smooth motion"; this
+/// test asserts the shipped motion_plan (the path start() and the frame loop
+/// read), not a loose bound on a token.
 #[test]
 fn bl5309_motion_durations_match_section_9_spec() {
-    use super::{open_ms, reduce_ms};
+    use super::{duration, reduce_ms, Kind};
 
-    // Section 9 spec: window open uses the "window" token from the motion
-    // registry. The shipped value is 220ms (BL1139). Verify it returns a
-    // positive finite duration proving smooth animation is configured.
-    let open = open_ms();
-    assert!(open > 0 && open <= 500,
-        "BL5309: window open duration must be a positive spec value (got {open}ms)");
+    let settings = sankasi_motion::Settings::default();
+    // The shell boundary resolves the §9 roles for the window kinds the
+    // compositor starts (motion_plan is what start() and the frame loop read).
+    for (kind, ms) in [
+        (Kind::Open, 360.0),       // slow: window open
+        (Kind::Close, 80.0),       // instant: close is a state snap
+        (Kind::Minimize, 220.0),   // base: minimise
+        (Kind::Restore, 220.0),    // base: restore
+    ] {
+        let plan = super::motion_plan(super::event_name(kind), &settings);
+        assert_eq!(plan.duration_ms, ms, "BL5309: {:?} must play the §9 {} ms duration", kind, ms);
+        assert_eq!(
+            duration(kind, false).as_millis() as f64, ms,
+            "BL5309: duration({:?}) must be the §9 {} ms the window plays", kind, ms
+        );
+        assert_eq!(
+            duration(kind, true), Duration::ZERO,
+            "BL5309: §9 — under Reduce Motion every duration is 0 ms"
+        );
+    }
 
-    // Reduced Motion must return 0ms for instant transitions.
-    // In test env the registry may not have reduced_fade_ms set, but
-    // the function must not panic and must return a finite value.
-    let reduced = reduce_ms();
-    assert!(reduced < 1000,
-        "BL5309: reduce_ms must return a short duration (got {reduced}ms)");
+    // The registry keeps the §9 base for window open (220 ms) and the instant
+    // for close (80 ms): the shell boundary promotes open to slow, apps and the
+    // motion audit table read the registry itself.
+    let ev = registry_events();
+    assert_eq!(ev["window.open"]["ms"].as_f64().unwrap(), 220.0, "BL5309: registry window.open is the §9 base");
+    assert_eq!(ev["window.close"]["ms"].as_f64().unwrap(), 80.0, "BL5309: registry window.close is the §9 instant");
+
+    // Reduce Motion reports 0 ms (the cut, not a fade).
+    assert_eq!(reduce_ms(), 0, "BL5309: reduce_ms is the §9 0 ms cut");
 }
 
 /// BL5309 VERIFY FAIL fix: backdrop uniformity test proving the blurred

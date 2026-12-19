@@ -2350,6 +2350,27 @@ impl BackendHandle {
         };
         let connected = enumerate_drm_connectors_on(scan_fd);
         let now: Vec<String> = connected.iter().map(|c| c.name.clone()).collect();
+        // BL9536 (compositor/survive-panel-replay-hpd): the internal panel's HPD glitch makes its connector
+        // vanish from a scan for a moment and then come back. The kept output (the one connector_diff never
+        // removes) is not torn down for it and the event is logged here; a connector that came back has its
+        // output re-asserted - the next present pass runs a full modeset (ALLOW_MODESET) that re-reads the
+        // connector, so the panel comes back even when the driver left its encoder dark.
+        let kept = self.hotplug.names.first().cloned();
+        let (lost, returned) = panel_link_flips(kept.as_deref(), &self.hotplug.connected, &now);
+        if lost {
+            if let Some(name) = &kept {
+                info!(name = %name, "hotplug: BL9536 the panel's connector vanished (link loss); the output is kept and the desktop carries on");
+            }
+        }
+        if returned {
+            if let Some(out) = self.drm_outputs.first_mut() {
+                out.modeset_pending = true;
+            }
+            self.dirty = true;
+            if let Some(name) = &kept {
+                info!(name = %name, "hotplug: BL9536 the panel's connector returned; a fresh modeset re-reads it");
+            }
+        }
         // The primary DRM object is deliberately retained while unplugged.
         // Track physical presence separately so its reconnect restores gamma too.
         self.restore_reconnected_gamma(&now);
@@ -4609,6 +4630,20 @@ impl HotplugState {
 
 /// SC5: which connectors are new and which are gone, given the ones in use (`known`, primary first) and the ones
 /// connected now. The primary (first known) is never reported as removed.
+/// BL9536 (compositor/survive-panel-replay-hpd): the link-loss transitions of the KEPT output - the one
+/// `connector_diff` never removes, the internal panel on a laptop. `lost` when the last successful probe
+/// had the connector and this one does not (the panel mid an amdgpu HPD replay glitch:
+/// `handle_hpd_irq_replay_sink DPCD read failed` makes its connector vanish for a moment), `returned`
+/// when this probe has it and the last one did not (the panel back). The scan logs the loss and keeps
+/// the output; a returned connector has its output re-asserted with a fresh modeset, so the panel comes
+/// back even when the driver left its encoder dark. The session and its clients carry on either way.
+pub fn panel_link_flips(kept: Option<&str>, last: &[String], now: &[String]) -> (bool, bool) {
+    let Some(k) = kept else { return (false, false) };
+    let had = last.iter().any(|n| n == k);
+    let has = now.iter().any(|n| n == k);
+    (had && !has, !had && has)
+}
+
 pub fn connector_diff(known: &[String], now: &[String]) -> (Vec<String>, Vec<String>) {
     let added = now.iter().filter(|n| !known.contains(n)).cloned().collect();
     let removed = known
@@ -9222,6 +9257,44 @@ mod sc5_hotplug_tests {
         let (a, r) = connector_diff(&v(&["eDP-1", "DP-2"]), &v(&["DP-2"]));
         assert!(r.is_empty() && a.is_empty(), "{a:?} {r:?}");
         assert_eq!(connector_diff(&v(&["A", "B"]), &v(&["A", "B"])), (vec![], vec![]));
+    }
+
+    /// BL9536: a scan of the internal panel reports its link loss and its return; a stable connector is
+    /// quiet; a secondary's plug/unplug is connector_diff's business, not this row's.
+    #[test]
+    fn bl9536_the_panels_link_loss_and_its_return_are_reported_once_each() {
+        let e = || "eDP-1".to_string();
+        let kept = Some("eDP-1");
+        // stable: no transition
+        assert_eq!(panel_link_flips(kept, &[e()], &[e()]), (false, false));
+        // the glitch: the last probe had the connector, this one does not
+        assert_eq!(panel_link_flips(kept, &[e()], &[]), (true, false));
+        // the return: this probe has it, the last one did not
+        assert_eq!(panel_link_flips(kept, &[], &[e()]), (false, true));
+        // still lost, and back again: each scan reports exactly one transition
+        assert_eq!(panel_link_flips(kept, &[], &[]), (false, false));
+        // a secondary leaving is not the panel's link loss (connector_diff removes it)
+        let dp = "DP-2".to_string();
+        assert_eq!(panel_link_flips(kept, &[e(), dp.clone()], &[e()]), (false, false));
+        // no kept output (nothing brought up): nothing to report
+        assert_eq!(panel_link_flips(None, &[e()], &[]), (false, false));
+    }
+
+    /// BL9536: the shipped scan runs the transition check on the kept output, logs the event, keeps the
+    /// output (never removes it for a glitch) and re-asserts a returned connector with a fresh modeset.
+    #[test]
+    fn bl9536_hotplug_poll_runs_the_link_loss_check_on_the_shipped_path() {
+        let src = include_str!("mod.rs");
+        let poll = &src[src.find("pub fn hotplug_poll").expect("hotplug_poll exists")..];
+        let poll = &poll[..poll.find("fn attach_drm_output").expect("the scan ends before attach_drm_output")];
+        assert!(poll.contains("panel_link_flips(kept.as_deref(), &self.hotplug.connected, &now)"),
+            "the scan must run the link-loss check against the last successful probe");
+        assert!(poll.contains("out.modeset_pending = true;"),
+            "a returned connector must have its output re-asserted with a fresh modeset");
+        assert!(poll.contains("BL9536 the panel's connector vanished (link loss); the output is kept"),
+            "the link loss must be logged");
+        // the kept output is never removed by the glitch: the removal diff skips the primary
+        assert!(poll.contains("connector_diff(&self.hotplug.names, &now)"));
     }
 
     #[test]

@@ -38,14 +38,10 @@ fn an_empty_events_area_says_there_are_no_upcoming_events() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         for scale in [1.0_f32, 2.0] {
             let pm = render(&theme, scale, date, &[], None);
-            // BL5150: the painter computes grid_top_y = weekday_y - painted_weeks * CAL_ROW_H,
-            // then passes it to calendar_rhythm. Replicate that exact formula here.
-            let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
-            let painted_weeks = pd::month_weeks(2026, 11);
-            let grid_top_y = weekday_y;
-            let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
-            // BL5150: painter places section_label at after_date + SECTION_GAP, then secondary_text at +20
-            let text_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP + 20.0;
+            // BL5605 (loop #73): the painter and the height maths read one flow, so the empty state's line is the
+            // flow's first agenda row — the heading above it, the Add event pill above that.
+            let flow = pd::CalFlow::of(&pd::PopupContent { cal_events: 0, ..Default::default() });
+            let text_y = flow.rows_top;
             assert_eq!(pd::CAL_EMPTY_EVENTS, "No upcoming events");
             // BL5150: verify the empty-state text is painted at the correct Y position with
             // sufficient ink coverage. Per-pixel comparison is unreliable because the painter's
@@ -61,8 +57,9 @@ fn an_empty_events_area_says_there_are_no_upcoming_events() {
                 }
             }
             assert!(ink > 30, "the empty state has visible text at y={text_y} ({ink} ink pixels)");
-            // with an event the message is gone
-            let ev = [crate::dbus::CalendarEvent { time: "Fri 10:30".into(), title: "Planning".into(), attendees: vec![], date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap() }];
+            // with an event on the shown day the message is gone (BL9457: the agenda is bound to the shown day,
+            // so an event on another day never reaches the block)
+            let ev = [crate::dbus::CalendarEvent { time: "Fri 10:30".into(), title: "Planning".into(), attendees: vec![], date }];
             let busy = render(&theme, scale, date, &ev, None);
             let differs = (((text_y * scale) as u32)..(((text_y + 18.0) * scale) as u32)).any(|y| (((24.0 * scale) as u32)..((304.0 * scale) as u32)).any(|x| pm.pixel(x, y) != busy.pixel(x, y)));
             assert!(differs, "events replace the empty state");

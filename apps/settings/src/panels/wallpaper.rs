@@ -77,6 +77,22 @@ thread_local! {
     /// Purely visual; does not write any config.
     static PREVIEW_LOCK: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    /// BL9601: whether the Slideshow summary disclosure is expanded (showing the
+    /// interval selector). Collapsed by default so the Off state takes a single
+    /// 32 px summary row instead of the full segment block.
+    static SLIDESHOW_DISCLOSURE_EXPANDED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// BL9601: expand or collapse the Slideshow summary disclosure. Purely visual;
+/// the selected interval is a config value and is never touched here.
+pub(crate) fn set_slideshow_details_expanded(on: bool) {
+    SLIDESHOW_DISCLOSURE_EXPANDED.with(|c| c.set(on));
+}
+
+/// BL9601: read the Slideshow disclosure state.
+pub(crate) fn slideshow_details_expanded() -> bool {
+    SLIDESHOW_DISCLOSURE_EXPANDED.with(|c| c.get())
 }
 
 /// BL9488: set the Lock Screen preview mode (purely visual toggle).
@@ -1608,6 +1624,37 @@ fn draw_macos_wallpaper(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
     let cols = mac_columns(w as i32);
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
     let action = theme.token("text_action").unwrap_or(theme.accent);
+    // --- BL9601 (astra57/wallpaper-slideshow-disclosure): the Slideshow summary disclosure ---
+    // The slideshow interval used to occupy a full expanded block even with the
+    // slideshow Off (24-settings-wallpaper). The pane now carries a single 32 px
+    // summary row ("Slideshow · Off") in a solid Light/Dark card (no glass); the
+    // existing interval selector appears only when the row is expanded, behind an
+    // 8 px internal gap. Collapsing never touches the selected interval.
+    {
+        let cfg = crate::desktop_config::load();
+        let slide_expanded = slideshow_details_expanded();
+        let slide_sel = wp::SLIDESHOW_STEPS
+            .iter()
+            .position(|(m, _)| *m == cfg.wallpaper_slideshow_minutes)
+            .unwrap_or(0);
+        let slide_now = wp::SLIDESHOW_STEPS[slide_sel].1;
+        let disc_y = y + 140 + gap;
+        let disc_h: i32 = if slide_expanded { 12 + 32 + 12 + 8 + SEG_CARD_EXTRA } else { 12 + 32 + 12 };
+        draw_solid_wallpaper_card(buf, theme, x, disc_y, w, disc_h as u32);
+        // Summary row: chevron + "Slideshow · <interval label>", 32 px tall, clickable.
+        let row_y = disc_y + 12 + (32 - font.line_height().ceil() as i32) / 2;
+        let chevron = if slide_expanded { "\u{25BE}" } else { "\u{25B8}" };
+        draw_text(buf, font, x + 12, row_y, chevron, muted);
+        let summary = format!("Slideshow \u{00B7} {slide_now}");
+        draw_text(buf, font, x + 28, row_y, &summary, theme.fg);
+        hits::add(x + 12, disc_y + 12, (w as i32 - 24) as u32, 32, Act::WpSlideshowToggle);
+        if slide_expanded {
+            let seg_y = disc_y + 12 + 32 + 8; // the row, then the 8 px internal gap
+            let slide_opts: Vec<(String, Act)> = wp::SLIDESHOW_STEPS.iter().map(|(m, l)| (l.to_string(), Act::WpSlide(*m))).collect();
+            segmented(buf, theme, font, x + 12, seg_y, (w as i32 - 24).min(480), "Change every", &slide_opts, slide_sel);
+        }
+        gy = gy.max(disc_y + disc_h + 16);
+    }
     for (title, items) in wp::mac_sections(entries) {
         let photos = title == "Your Photos";
         if items.is_empty() && !photos {

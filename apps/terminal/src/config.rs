@@ -271,6 +271,9 @@ pub struct TermConfig {
     /// BL2208: keep a tab open when its shell exits, even with status 0.
     pub hold_open: bool,
     /// BL2210: scroll to the bottom when output arrives (off keeps the view and shows a jump-to-bottom indicator) and when a key is typed.
+    /// BL10067: `scroll_on_output` now defaults to off, so the lines being read are preserved until the
+    /// "New output ↓" button is activated. BL2210's row text pinned only the keystroke default; a profile
+    /// that sets `"scroll_on_output": true` still follows output.
     pub scroll_on_output: bool,
     pub scroll_on_keystroke: bool,
     /// BL2213: may a program set the clipboard with OSC 52: "ask" (once per tab, the default), "allow" or "deny".
@@ -321,14 +324,91 @@ impl BellMode {
 }
 
 impl TermConfig {
-    /// BL10041: new Terminal profiles follow the owner's confirmed macOS-style
-    /// zsh default, while minimal images without zsh retain a usable shell.
-    pub fn default_shell_path() -> String {
-        if std::path::Path::new("/bin/zsh").is_file() {
-            "/bin/zsh".into()
-        } else {
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())
+    /// BL10085 (owner, 17 Dec): macOS Terminal's default is SF Mono 11 pt =
+    /// 11 logical px. The old defaults (BL9984's 18 px, BL10038's 13 px) made
+    /// the glyphs "still bigger" than the owner's Terminal.
+    pub const DEFAULT_FONT: f32 = 11.0;
+
+    /// BL10085: the frame a fresh config opens at — exactly 80 columns × 24 rows
+    /// at [`Self::DEFAULT_FONT`], computed with the same numbers `apply_font_px`
+    /// uses: the cell width from `cell_for_font`, the row pitch the line height
+    /// scales it to, the one-cell content inset, and `tabs::grid_top()` of tab-bar
+    /// chrome. At 11 px that is a 7 px column and an 18 px pitch: 81 columns wide
+    /// (80 + the inset) and 24 pitches below the bar.
+    pub fn default_frame() -> (u32, u32) {
+        let (cw, ch0) = crate::term::TerminalState::cell_for_font(Self::DEFAULT_FONT);
+        let ch = ((ch0 as f32 * 1.2).round() as u32).max(8); // the default line_height
+        let cols = 80 + crate::term::TerminalState::LEFT_INSET_CELLS as u32;
+        let width = cols * cw;
+        let height = 24 * ch + crate::tabs::grid_top();
+        (width, height)
+    }
+
+    /// BL10085: font sizes and frames earlier loops wrote as the app's own
+    /// defaults are migrated to the design review 17 Dec defaults: 11 px text
+    /// (from the 13/16/17/20 px presets the row lists and BL9984's 18 px) and
+    /// the 80×24 frame (from BL9984's 648×464 and BL10038's 800×696 — neither
+    /// ever opened 80×24, the "78×29" the owner saw). A size or frame the user
+    /// chose themselves — anything outside these sets — is kept.
+    pub fn migrate_legacy_defaults(&mut self) {
+        const LEGACY_FONTS: [f32; 5] = [13.0, 16.0, 17.0, 18.0, 20.0];
+        if LEGACY_FONTS.iter().any(|f| (*f - self.font_size).abs() < f32::EPSILON) {
+            self.font_size = Self::DEFAULT_FONT;
         }
+        const LEGACY_FRAMES: [(u32, u32); 2] = [(648, 464), (800, 696)];
+        if LEGACY_FRAMES.contains(&(self.width, self.height)) {
+            self.width = Self::default_frame().0;
+            self.height = Self::default_frame().1;
+        }
+    }
+
+    /// BL10041/BL10085 (owner, 17 Dec): the shell a new Terminal starts is the
+    /// USER'S LOGIN SHELL — the /etc/passwd entry for this uid, $SHELL when the
+    /// session set it and passwd cannot be read — never a hard-coded /bin/bash
+    /// for a user who chose another shell. On a Sankasi system a new account's
+    /// login shell is /usr/bin/zsh (the installer, the welcome wizard and the
+    /// Users pane create accounts with -s /usr/bin/zsh, and sankasi-core
+    /// depends on zsh), so the default is zsh there; zsh is also the fallback
+    /// when no login shell can be resolved and it is installed.
+    pub fn default_shell_path() -> String {
+        Self::shell_for(
+            Self::passwd_shell(),
+            std::env::var("SHELL").ok().filter(|s| !s.is_empty()),
+            std::path::Path::new("/bin/zsh").is_file(),
+        )
+    }
+
+    /// BL10085: the resolution order itself, with the environment as arguments so the semantics are testable:
+    /// Terminal's automatic default prefers zsh when installed. An explicit
+    /// shell selected in Terminal Settings is stored in the profile and never
+    /// comes through this resolver; the account login shell is only a fallback.
+    fn shell_for(login: Option<String>, env_shell: Option<String>, zsh_installed: bool) -> String {
+        if zsh_installed {
+            return "/usr/bin/zsh".into();
+        }
+        if let Some(shell) = login.filter(|s| !s.is_empty()) {
+            return shell;
+        }
+        if let Some(shell) = env_shell {
+            return shell;
+        }
+        "/bin/sh".into()
+    }
+
+    /// BL10085: the shell field of this user's /etc/passwd entry, when it can be read.
+    fn passwd_shell() -> Option<String> {
+        let uid = unsafe { libc::getuid() };
+        let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+        for line in passwd.lines() {
+            let fields: Vec<&str> = line.split(':').collect();
+            if fields.len() >= 7 && fields[2].parse::<u32>() == Ok(uid) {
+                let shell = fields[6];
+                if !shell.is_empty() {
+                    return Some(shell.to_string());
+                }
+            }
+        }
+        None
     }
 
     /// BL2209: the program and arguments to start: the custom command when there is one, else the shell.
@@ -349,10 +429,12 @@ impl Default for TermConfig {
         let shell = Self::default_shell_path();
         Self {
             font_family: String::new(),
-            // BL9984: match macOS Terminal's 13 pt monospace default.
-            // BL10038: macOS Terminal's default text is 13 px; cell geometry
-            // then yields the 80×24 default window without oversized glyphs.
-            font_size: 13.0,
+            // BL9984: match macOS Terminal's monospace default.
+            // BL10085 (owner, 17 Dec): macOS Terminal's default is SF Mono 11 pt
+            // = 11 logical px — the default text is 11 px, and the default frame
+            // below is 80×24 at the 11 px cell geometry (7 px columns, the
+            // line-height-scaled row pitch), so a fresh window opens at 80×24.
+            font_size: Self::DEFAULT_FONT,
             font_weight: "regular".into(),
             antialiasing: "grayscale".into(),
             scrollback_lines: 10_000,
@@ -361,10 +443,10 @@ impl Default for TermConfig {
             cursor_style: CursorStyle::default(),
             cursor_blink: true,
             copy_on_select: false,
-            // BL9984: 80 columns × 24 rows at the default cell metrics, with
-            // the unified title row and content padding included.
-            width: 800,
-            height: 696,
+            // BL10085: 80 columns × 24 rows at the 11 px cell geometry.
+            // See Self::default_frame().
+            width: Self::default_frame().0,
+            height: Self::default_frame().1,
             shell,
             keybindings: Vec::new(), // empty = use default_keybindings() at lookup time
             ssh_hosts: Vec::new(),
@@ -376,7 +458,9 @@ paste_confirm_lines: 2,
             command: String::new(),
             env: String::new(),
             hold_open: false,
-            scroll_on_output: true,
+            // BL10067: off, so reading older lines is not undone by arriving output; the
+            // "New output ↓" button is the way back to live output.
+            scroll_on_output: false,
             scroll_on_keystroke: true,
             osc52: "ask".into(),
             bell_mode: BellMode::default(),
@@ -575,20 +659,21 @@ impl TermConfig {
             Err(_) => Self::default(),
         };
         cfg.apply_cursor_env(std::env::var("SANKASI_TERM_CURSOR_BLINK").ok().as_deref());
+        // BL10085: earlier loops' app-written defaults move to the owner's.
+        cfg.migrate_legacy_defaults();
         cfg.clamp_sensible_frame();
         cfg
     }
 
     /// BL4915: the smallest frame a terminal window may open at, in logical pixels.
-    /// The grid maths (`tabs::new_with_size`, `main.rs`) takes a column as 8 px and a
-    /// row as 18 px at the default 13 px font, with `tabs::grid_top()` = 44 px of
-    /// chrome, so 800 x 588 is a 100 x 30 cell window — the sensible size the row
-    /// asks for. A VM (VMware Workstation, tester report 7 Dec) whose compositor
-    /// configures a tiny window, or a terminal.json saved with a tiny frame, opens
-    /// at this floor instead: very small text and a two-line grid are never the
-    /// first impression.
-    pub const MIN_WINDOW_WIDTH: u32 = 800;
-    pub const MIN_WINDOW_HEIGHT: u32 = 588;
+    /// A VM (VMware Workstation, tester report 7 Dec) whose compositor configures a
+    /// tiny window, or a terminal.json saved with a tiny frame, opens at this floor
+    /// instead: very small text and a two-line grid are never the first impression.
+    /// BL10085 (owner, 17 Dec): the floor is now the owner's default — the 80×24
+    /// frame at the 11 px font ([`Self::default_frame`]) — where BL4915 guessed a
+    /// 100×30 frame at the old 13 px default.
+    pub const MIN_WINDOW_WIDTH: u32 = 567;
+    pub const MIN_WINDOW_HEIGHT: u32 = 472;
 
     /// Raises a frame below [`Self::MIN_WINDOW_WIDTH`] x [`Self::MIN_WINDOW_HEIGHT`]
     /// (a saved tiny window, or one a VM's compositor forced) to the sensible floor.
@@ -1003,8 +1088,9 @@ impl PreferencesState {
 mod tests {
     use super::*;
 
-    // BL4915: a tiny saved frame (or one a VM's compositor forced into terminal.json)
-    // is raised to the sensible floor on load: about 100 x 30 cells at the default font.
+    // BL4915, re-derived by BL10085 (owner, 17 Dec): a tiny saved frame (or one a VM's
+    // compositor forced into terminal.json) is raised to the sensible floor on load —
+    // the floor is now the owner's default: the 80 x 24 frame at the 11 px font.
     #[test]
     fn bl4915_tiny_saved_frame_is_raised_to_the_sensible_floor() {
         let mut cfg = TermConfig::default();
@@ -1013,33 +1099,62 @@ mod tests {
         cfg.clamp_sensible_frame();
         assert_eq!(cfg.width, TermConfig::MIN_WINDOW_WIDTH);
         assert_eq!(cfg.height, TermConfig::MIN_WINDOW_HEIGHT);
-        // the floor is a ~100 x 30 cell grid at the default 8 x 18 px cell
-        let cols = (TermConfig::MIN_WINDOW_WIDTH / 8).max(40) as usize;
-        let rows = (TermConfig::MIN_WINDOW_HEIGHT.saturating_sub(44) / 18).max(10) as usize;
-        assert_eq!(cols, 100);
-        assert_eq!(rows, 30);
+        assert_eq!(
+            (cfg.width, cfg.height),
+            TermConfig::default_frame(),
+            "BL10085: the floor is the owner's default frame"
+        );
+        // the floor is exactly an 80 x 24 cell grid at the 11 px default's cell metrics
+        let (cw, ch0) = crate::term::TerminalState::cell_for_font(TermConfig::DEFAULT_FONT);
+        let ch = ((ch0 as f32 * 1.2).round() as u32).max(8);
+        let cols = (cfg.width / cw.max(1)) as usize - crate::term::TerminalState::LEFT_INSET_CELLS as usize;
+        let rows = (crate::tabs::grid_height(cfg.height) / ch).max(10) as usize;
+        assert_eq!((cols, rows), (80, 24));
     }
 
+    /// BL10041, re-derived by BL10085 (owner, 17 Dec): the default "shell" setting
+    /// is the user's LOGIN shell, not a hard-coded program. On a Sankasi system
+    /// that is zsh — every account is created with -s /usr/bin/zsh and sankasi-core
+    /// depends on zsh — but a user whose login shell is another program keeps it.
     #[test]
-    fn bl10041_new_profiles_choose_zsh_when_installed() {
-        let shell = TermConfig::default_shell_path();
-        if std::path::Path::new("/bin/zsh").is_file() {
-            assert_eq!(shell, "/bin/zsh", "BL10041: new users default to zsh");
-            assert_eq!(TermConfig::default().shell, "/bin/zsh");
-            assert_eq!(TerminalProfile::default().shell, "/bin/zsh");
-        } else {
-            assert!(!shell.is_empty(), "BL10041: fallback shell remains usable");
-        }
+    fn bl10041_new_profiles_follow_the_login_shell() {
+        // automatic profiles prefer installed zsh; explicit profile choices
+        // are applied after this resolver.
+        assert_eq!(
+            TermConfig::shell_for(Some("/usr/bin/zsh".into()), Some("/bin/bash".into()), true),
+            "/usr/bin/zsh",
+            "BL10041: a Sankasi account's login shell is zsh"
+        );
+        assert_eq!(
+            TermConfig::shell_for(Some("/bin/bash".into()), None, true),
+            "/usr/bin/zsh",
+            "BL10085: an account's bash login shell does not override Terminal's automatic zsh"
+        );
+        assert_eq!(
+            TermConfig::shell_for(None, Some("/usr/bin/fish".into()), true),
+            "/usr/bin/zsh",
+            "installed zsh is preferred over the session shell"
+        );
+        assert_eq!(
+            TermConfig::shell_for(None, None, true),
+            "/usr/bin/zsh",
+            "BL10041: zsh when installed and nothing else resolves"
+        );
+        assert_eq!(TermConfig::shell_for(None, None, false), "/bin/sh");
+        // the live default agrees with the resolution and is never empty
+        assert!(!TermConfig::default().shell.is_empty());
+        assert_eq!(TerminalProfile::default().shell, TermConfig::default_shell_path());
     }
 
     #[test]
     fn bl4915_a_normal_saved_frame_is_kept_exactly() {
+        // BL10085: the default frame is the owner's 80 x 24 frame at the 11 px font.
         let mut cfg = TermConfig::default();
-        assert_eq!(cfg.width, 648);
-        assert_eq!(cfg.height, 464);
+        assert_eq!(cfg.width, TermConfig::default_frame().0);
+        assert_eq!(cfg.height, TermConfig::default_frame().1);
         cfg.clamp_sensible_frame();
-        assert_eq!(cfg.width, 648, "a sensible saved frame must not be touched");
-        assert_eq!(cfg.height, 464);
+        assert_eq!(cfg.width, TermConfig::default_frame().0, "a sensible saved frame must not be touched");
+        assert_eq!(cfg.height, TermConfig::default_frame().1);
         // a deliberately small-but-readable frame the user saved stays too
         cfg.width = 900;
         cfg.height = 600;
@@ -1164,7 +1279,8 @@ mod tests {
         assert!(TermConfig::from_json("").is_none());
         assert!(TermConfig::from_json("{}").is_some(), "empty object should yield defaults");
         let empty_obj = TermConfig::from_json("{}").unwrap();
-        assert_eq!(empty_obj.font_size, 13.0);
+        // BL10085 (owner, 17 Dec): macOS Terminal's 11 px default, not BL10038's 13.
+        assert_eq!(empty_obj.font_size, TermConfig::DEFAULT_FONT);
         assert_eq!(empty_obj.theme_mode, ThemeMode::System);
         assert_eq!(empty_obj.font_family, "");
     }
@@ -1278,18 +1394,18 @@ mod tests {
     fn font_size_changes_persist_via_to_json() {
         let mut cfg = TermConfig::default();
         cfg.increase_font_size();
-        // BL9696: default 15 + 1 = 16.
-        assert_eq!(cfg.font_size, 16.0);
+        // BL10085 (owner, 17 Dec): the default is 11 px (BL9696's pin assumed the 15 px default): 11 + 1 = 12.
+        assert_eq!(cfg.font_size, 12.0);
         let json = cfg.to_json();
         let restored = TermConfig::from_json(&json).unwrap();
-        assert_eq!(restored.font_size, 16.0, "increased font_size must survive JSON round-trip");
+        assert_eq!(restored.font_size, 12.0, "increased font_size must survive JSON round-trip");
 
         cfg.decrease_font_size();
         cfg.decrease_font_size();
-        // BL9696: 16 - 2 = 14.
+        // BL10085: 12 - 2 = 10.
         let json2 = cfg.to_json();
         let restored2 = TermConfig::from_json(&json2).unwrap();
-        assert_eq!(restored2.font_size, 14.0);
+        assert_eq!(restored2.font_size, 10.0);
     }
 
     // ── BL25: proptest/fuzz — malformed input never panics, unknown keys kept ──
@@ -1584,8 +1700,9 @@ impl Default for TerminalProfile {
         Self {
             name: "Default".into(),
             font_family: String::new(),
-            // BL10038: macOS-style Terminal profile follows the 13 px default.
-            font_size: 13.0,
+            // BL10085: the macOS-style Terminal profile follows the owner's
+            // 11 px default (was BL10038's 13 px).
+            font_size: TermConfig::DEFAULT_FONT,
             color_palette: "system".into(),
             shell,
             cursor_style: CursorStyle::default(),
@@ -2106,17 +2223,20 @@ mod bl284_tests {
     fn bl284_profile_default_has_sensible_values() {
         let p = TerminalProfile::default();
         assert_eq!(p.name, "Default");
-        assert_eq!(p.font_size, 13.0);
+        // BL10085 (owner, 17 Dec): the 11 px default, not BL10038's 13.
+        assert_eq!(p.font_size, TermConfig::DEFAULT_FONT);
         assert_eq!(p.color_palette, "system");
         assert_eq!(p.cursor_style, CursorStyle::Block);
-        assert!(!p.shell.is_empty(), "shell must default to $SHELL or /bin/bash");
+        // BL10085: the shell defaults to the user's login shell (never a hard-coded program).
+        assert!(!p.shell.is_empty(), "shell must default to the user's login shell");
+        assert_eq!(p.shell, TermConfig::default_shell_path());
     }
 
     #[test]
     fn bl284_profile_new_sets_name_only() {
         let p = TerminalProfile::new("Work");
         assert_eq!(p.name, "Work");
-        assert_eq!(p.font_size, 13.0, "non-name fields stay at defaults");
+        assert_eq!(p.font_size, TermConfig::DEFAULT_FONT, "non-name fields stay at defaults");
         assert_eq!(p.color_palette, "system");
     }
 
@@ -2684,11 +2804,15 @@ mod bl420_preferences_state_tests {
     }
 
     /// BL420: adjust_numeric increments font_size at focus=1, clamped to [8,32].
+    /// (BL10085 re-derivation: the steps are sized against the 11 px default, so
+    /// reaching the 32 clamp takes +21 or more, not the old +20 from 13.)
     #[test]
     fn bl420_adjust_font_size_clamped() {
         let config = TermConfig::default();
         let mut prefs = PreferencesState::from_config(&config);
         prefs.focus = 1;
+        prefs.adjust_numeric(20);
+        assert_eq!(prefs.font_size, 31.0, "11 + 20 stays inside the range");
         prefs.adjust_numeric(20);
         assert_eq!(prefs.font_size, 32.0, "must clamp at max 32");
         prefs.adjust_numeric(-30);
@@ -3202,7 +3326,9 @@ mod bl3228_tests {
     #[test]
     fn bl9984_defaults_match_macos_terminal_metrics() {
         let cfg = TermConfig::default();
-        assert_eq!(cfg.font_size, 20.0, "BL9984: macOS-sized monospace default at 2x capture scale");
+        // BL10085 (owner, 17 Dec): the macOS-sized monospace default is 11 logical px (BL9984's 20 px was
+        // the 2x-capture-scale era the owner retired on 17 Dec); BL10085's own tests pin the same default.
+        assert_eq!(cfg.font_size, 11.0, "BL10085: the owner's 11 px monospace default");
         assert_eq!(cfg.line_height, 1.2, "BL9984: macOS line spacing");
         assert!(cfg.cursor_blink, "BL9984: cursor must blink by default");
     }

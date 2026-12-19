@@ -1,0 +1,16 @@
+[package]
+name = "sankasi-transfer-reset"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "BL10074: Settings > Transfer or Reset - reset all settings, erase all content, remove Sankasi"
+
+[dependencies]
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lib]
+name = "sankasi_transfer_reset"
+path = "src/lib.rs"

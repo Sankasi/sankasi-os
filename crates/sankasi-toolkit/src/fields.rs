@@ -431,12 +431,14 @@ pub fn pop_up_square_rect((x, y, w, h): (i32, i32, i32, i32)) -> (i32, i32, i32,
     (sx, sy, s, s)
 }
 
-/// The pop-up button's chevron square: `sq` px at the `sm` radius in the accent, deepened while `open`, with the up and down
+/// The pop-up button's chevron square: `sq` px at the `xs` radius in the accent, deepened while `open`, with the up and down
 /// chevrons in the accent's foreground.
+/// BL5291 (review 2026-12-18-0434 shared finding "unexplained blue circle"): at the `sm` radius a 16 px square read as a
+/// CIRCLE; the square now keeps the `xs` step (4 px) so its corners are visible and it reads as the macOS pop-up square.
 pub fn draw_pop_up_square(buf: &mut Renderer, theme: &Theme, (x, y, w, h): (i32, i32, i32, i32), open: bool) {
     let accent = focus_accent(theme);
     // while open the square is the pressed accent; at rest the accent; on a disabled button the caller veils the whole control
-    crate::controls::aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, crate::controls::spec::radius("sm"),
+    crate::controls::aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, crate::controls::spec::radius("xs"),
         if open { pressed_accent(theme, accent) } else { accent });
     let chevron = theme.token("accent_fg").unwrap_or(theme.accent_fg);
     draw_up_down_chevrons(buf, (x, y, w, h), chevron);
@@ -451,13 +453,16 @@ fn pressed_accent(theme: &Theme, accent: [u8; 3]) -> [u8; 3] {
 }
 
 /// The pop-up's double chevron: an up chevron in the square's upper half and a down chevron in its lower half (macOS), in
-/// `ink`, each arm 1 px wide.
+/// `ink`, each arm ~1 px wide.
+/// BL5291 (review 2026-12-18-0434: "an unexplained blue circle"): the arms were 44 % of the square each and met
+/// mid-height, so the pair read as one white DIAMOND on the accent. They are small, well-separated Vs now —
+/// 16 % half-width, a quarter of the square's height between them — so the control reads as up/down sort.
 pub fn draw_up_down_chevrons(buf: &mut Renderer, (x, y, side, _): (i32, i32, i32, i32), ink: [u8; 3]) {
     let s = side as f32;
-    let (cx, arm) = (x as f32 + s / 2.0, (s * 0.22).min(4.0));
-    let span = s * 0.12;
+    let (cx, arm) = (x as f32 + s / 2.0, (s * 0.16).min(3.0));
+    let span = s * 0.09;
     let w = 1.2f32;
-    for (cy, up) in [(y as f32 + s * 0.32, true), (y as f32 + s * 0.68, false)] {
+    for (cy, up) in [(y as f32 + s * 0.30, true), (y as f32 + s * 0.70, false)] {
         let (y0, y1) = if up { (cy + span, cy - span) } else { (cy - span, cy + span) };
         let clip = Some((x, y, side, side));
         stroke_line(buf, cx - arm, y0, cx, y1, w, ink, clip);

@@ -193,21 +193,45 @@ pub fn draw(
     let lpm = crate::power::LowPowerMode::from_u8(cfg.low_power_mode);
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
 
-    // Title + the secondary charging status beneath it.
+    // Title + the secondary charging status beneath it. BL5302 (defect/26-settings-power,
+    // loop #131, review 2026-12-18-1250): "Call this 'Power' on a desktop without a battery"
+    // and "replace repeated no-battery messages with one concise explanation" — the desktop
+    // page is titled Power, and its charging-status line (which repeated the no-battery fact
+    // the usage card's honest line already states) is drawn only on a machine with a battery.
     let title_y = y + section_h() - section_h() / 2;
     let mut title_font = FontCache::with_weight(16.0, 600);
     let title_ink = theme.token("text_primary").unwrap_or(theme.fg);
-    draw_text(buf, &mut title_font, x, title_y, "Battery", title_ink);
-    let status_y = title_y + title_font.line_height().ceil() as i32 + 2;
-    draw_text(
-        buf,
-        font,
-        x,
-        status_y,
-        &crate::power::charging_status(&bat),
-        muted,
-    );
-    let mut ry = status_y + font.line_height().ceil() as i32 + 14;
+    let title_text = if has_battery { "Battery" } else { "Power" };
+    draw_text(buf, &mut title_font, x, title_y, title_text, title_ink);
+    // BL10042: the same battery glyph as the top bar and the Control Centre's Battery tile — at the page's right edge,
+    // on the title's line — with the Low Power Mode choice colouring its fill.
+    if has_battery {
+        let line_h = title_font.line_height().ceil() as i32;
+        let gy = title_y + (line_h - sankasi_toolkit::battery::BODY.1.ceil() as i32) / 2;
+        let gx = x + w as i32 - 12 - sankasi_toolkit::battery::INK_W.ceil() as i32;
+        let red = theme.token("danger").unwrap_or([255, 69, 58]);
+        // on the adapter and not charging: the plug stands where the bar's bolt is; "Only on Battery" is yellow on battery
+        let ac_online = crate::power::ac_online();
+        let low_power = sankasi_toolkit::battery::low_power_active(cfg.low_power_mode, !ac_online);
+        sankasi_toolkit::battery::draw_into(
+            buf, title_ink, theme.bg, red, bat.percent, bat.charging, ac_online, low_power, gx, gy,
+        );
+    }
+    let mut ry = title_y + title_font.line_height().ceil() as i32;
+    if has_battery {
+        let status_y = ry + 2;
+        draw_text(
+            buf,
+            font,
+            x,
+            status_y,
+            &crate::power::charging_status(&bat),
+            muted,
+        );
+        ry = status_y + font.line_height().ceil() as i32 + 14;
+    } else {
+        ry += 14;
+    }
 
     // Card 1: Low Power Mode, with the right popup showing the current choice.
     // BL5302 (defect/26-settings-power, loop #95, review 2026-12-16-2145):
@@ -390,6 +414,33 @@ fn draw_usage_card(
     let last_10_days = cfg.battery_usage_range == 1;
     let range_secs = crate::power::usage_range_secs(last_10_days);
     let history = crate::power::get_battery_history_span(range_secs);
+
+    // BL5302 (defect/26-settings-power, loop #138 review 2026-12-16: "Empty charts
+    // consume most of the pane ... Replace empty plots with a concise empty state"):
+    // when UPower holds no usable history for this range, the card states the
+    // first-use state in one wrapped sentence instead of drawing two empty plots
+    // with their axes, charging strip and date — a machine whose battery has only
+    // just been recorded has nothing honest to plot yet.
+    let in_range = history.samples.iter().filter(|s| s.seconds_ago <= range_secs).count();
+    if in_range < 2 {
+        let line_h = font.line_height().ceil() as u32;
+        let first_use = "No usage history recorded yet — the charge curve and the \
+screen-on time appear here once this battery has been recorded for a session.";
+        let inner = w.saturating_sub(24) as f32;
+        let lines = wrapped_lines(font, first_use, inner);
+        let n = lines.len() as u32;
+        let card_h = 12 + n * line_h + (n.saturating_sub(1)) * 2 + 12;
+        draw_card(buf, theme, x, ry, w, card_h);
+        let mut cy0 = ry + 12;
+        for (i, l) in lines.iter().enumerate() {
+            if i > 0 {
+                cy0 += 2;
+            }
+            draw_text(buf, font, x + 12, cy0, l, muted);
+            cy0 += line_h as i32;
+        }
+        return ry + card_h as i32;
+    }
 
     // Card height: segmented (30 + 12) + status block (2 lines + 12) + level heading (20 + 8) + level plot
     // (96 + strip 6 + 2 + labels 14) + screen heading (20 + 8) + screen plot (96 + labels 14 + date 16) + pad 12.
@@ -871,6 +922,50 @@ mod tests {
         })
     }
 
+    /// BL10042: the Battery page carries the same glyph as the bar — at the page's right edge on the title's line. On a
+    /// machine with a battery the glyph's ink is there; on a desktop, where the page has no battery to show, it is not.
+    #[test]
+    fn the_page_carries_the_bar_s_battery_glyph() {
+        let theme = Theme::dark();
+        let ink_w = sankasi_toolkit::battery::INK_W.ceil() as u32;
+        let body_h = sankasi_toolkit::battery::BODY.1.ceil() as u32;
+        let painted = |has_battery: bool| {
+            let bat = if has_battery { laptop() } else { desktop() };
+            crate::power::install_fake_power(bat);
+            crate::panels::set_test_has_battery(Some(has_battery));
+            // the glyph is measured against the page's own background, so the buffer starts on it
+            let mut buf = Renderer::new(1280, 1600);
+            buf.clear(theme.bg);
+            let x = 272;
+            let w = 976;
+            draw_page(&mut buf);
+            // the title's line: title_y = y + section_h()/2, the line's height from a 16 pt semibold face
+            let f = FontCache::with_weight(16.0, 600);
+            let line_h = f.line_height().ceil() as i32;
+            let gy = 16 + section_h() - section_h() / 2 + (line_h - body_h as i32) / 2;
+            let gx = x + w as i32 - 12 - ink_w as i32;
+            let (bw, _) = buf.size();
+            let mut inked = 0;
+            for y in gy..gy + body_h as i32 {
+                for px in gx..gx + ink_w as i32 {
+                    let p = buf.pixels()[(y as u32 * bw + px as u32) as usize];
+                    let [r, g, b] = sankasi_toolkit::render::u32_to_rgb(p);
+                    if r != theme.bg[0] || g != theme.bg[1] || b != theme.bg[2] {
+                        inked += 1;
+                    }
+                }
+            }
+            inked
+        };
+        let with = painted(true);
+        let without = painted(false);
+        // leave no fake power or battery answer behind for the tests after this one
+        crate::power::remove_fake_power();
+        crate::panels::set_test_has_battery(None);
+        assert!(with > 20, "a laptop's Battery page draws the battery glyph beside its title");
+        assert_eq!(without, 0, "a desktop has no battery glyph on the page");
+    }
+
     #[test]
     fn ampm_labels_match_the_reference_style() {
         assert_eq!(ampm_label(0), "12 A");
@@ -1091,6 +1186,47 @@ mod tests {
         );
         crate::panels::hits::perform(&Act::BatteryUsageRange(0)).unwrap();
         assert_eq!(crate::desktop_config::load().battery_usage_range, 0);
+    }
+
+    /// BL5302 (defect/26-settings-power, loop #131, review 2026-12-18-1250): "Call this 'Power'
+    /// on a desktop without a battery" and "replace repeated no-battery messages with one
+    /// concise explanation" — the desktop page is titled Power and states the no-battery fact
+    /// exactly once (the usage card's honest line); the charging-status line that repeated the
+    /// same fact is drawn only on a machine with a battery.
+    #[test]
+    fn the_desktop_page_is_titled_power_and_says_no_battery_once() {
+        let _pm = crate::power::install_fake_power(desktop());
+        crate::power::remove_fake_battery_history();
+        let mut buf = render(976);
+        crate::panels::clear_texts();
+        draw_page(&mut buf);
+        let texts = crate::panels::drawn_texts();
+        assert!(texts.contains(&"Power".to_string()), "the desktop page is titled Power: {texts:?}");
+        assert!(!texts.iter().any(|t| t == "Battery"), "a desktop is not called Battery: {texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains("runs on power adapter")),
+            "the repeated no-battery message is gone: {texts:?}"
+        );
+        let no_bat = texts.iter().filter(|t| t.contains("no battery")).count();
+        assert_eq!(no_bat, 1, "the no-battery fact is stated exactly once: {texts:?}");
+    }
+
+    /// A machine WITH a battery keeps its Battery title and the charging-status line beneath
+    /// it, and never shows a no-battery sentence.
+    #[test]
+    fn the_laptop_page_keeps_the_battery_title_and_status() {
+        let _pm = crate::power::install_fake_power(laptop());
+        let _hist = FakeHistoryGuard::install();
+        let mut buf = render(976);
+        crate::panels::clear_texts();
+        draw_page(&mut buf);
+        let texts = crate::panels::drawn_texts();
+        assert!(texts.contains(&"Battery".to_string()), "a laptop's page title is Battery: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("no battery")), "a laptop is never told it has no battery: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("On battery") || t.contains("Charging")),
+            "the charging-status line is drawn on a laptop: {texts:?}"
+        );
     }
 
     /// Installs a deterministic 24-hour history for the duration of a test.

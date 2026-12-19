@@ -102,6 +102,10 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     // BL5296 (review 2026-12-17-1401): sidebar rows take the flush rim on their own pill (2 px stroke on the pill's
     // edge, 0 px gap per focus-ring-and-rulings.md §2.2); pane controls keep the inset capsule rim.
     fm.set_tab_ring_flush(2.0);
+    // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): every keyboard ring in Settings is the owner-approved
+    // two-colour inset ring — 1 px outer against the solid surface, 1 px inner against the content, offset 0 flush to
+    // the element boundary, radius element − 1 — in Dark and Light alike, on rows, fields and pane controls alike.
+    fm.set_focus_ring_spec(true, true);
     // BL5083 (loop21/settings-focus-ring): the SAME geometry everywhere — sidebar rows take the
     // capsule rim too (the default "control" radius), not the looser selection radius, so the
     // keyboard ring reads as one crisp accent stroke on rows, sliders, switches and menus alike,

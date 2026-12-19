@@ -326,11 +326,24 @@ pub struct TileProvider {
     /// fetches left in this frame (the frame is not held up by a slow network): refilled by `begin_frame`
     budget: usize,
     pub fetch_budget: usize,
+    /// BL9662: why the last fetch from the configured source failed, and None once a fetch succeeds. The window offers Retry
+    /// only while this is set (a source that was never configured has nothing to retry).
+    pub last_error: Option<String>,
 }
 
 impl TileProvider {
     pub fn new(source: Box<dyn TileSource>, cache: Box<dyn TileCache>, network: Box<dyn Network>) -> TileProvider {
-        TileProvider { source, cache, network, budget: 16, fetch_budget: 16 }
+        TileProvider { source, cache, network, budget: 16, fetch_budget: 16, last_error: None }
+    }
+
+    /// BL9662: the configured source has been asked and failed.
+    pub fn failed(&self) -> bool {
+        self.last_error.is_some()
+    }
+
+    /// BL9662: forget the failure (a Retry starts fresh).
+    pub fn clear_error(&mut self) {
+        self.last_error = None;
     }
 
     /// BL3501: tiles now come from `source`, through `cache` (a new provider's tiles never meet the old one's).
@@ -342,6 +355,13 @@ impl TileProvider {
     pub fn set_source(&mut self, source: Box<dyn TileSource>, cache: Box<dyn TileCache>) {
         self.source = source;
         self.cache = cache;
+        // BL9662: a new source starts clean: the old one's failure says nothing about it
+        self.last_error = None;
+    }
+
+    /// BL9662: a source is configured when the tiles come from a real server, not the stand-in the window draws nothing from.
+    pub fn configured(&self) -> bool {
+        !self.source.is_placeholder()
     }
 
     pub fn fixture() -> TileProvider {
@@ -368,11 +388,16 @@ impl TileProvider {
                 return Resolved::Loading;
             }
             self.budget -= 1;
-            if let Ok(t) = self.source.fetch(id) {
-                self.cache.put(id, t);
-                if let Some(t) = self.cache.get(id) {
-                    return Resolved::Tiles(vec![Placed { tile: t, scale: 1.0, dx: 0.0, dy: 0.0 }]);
+            match self.source.fetch(id) {
+                Ok(t) => {
+                    self.last_error = None;
+                    self.cache.put(id, t);
+                    if let Some(t) = self.cache.get(id) {
+                        return Resolved::Tiles(vec![Placed { tile: t, scale: 1.0, dx: 0.0, dy: 0.0 }]);
+                    }
                 }
+                // BL9662: the configured source could not give the tile: remembered, so the window can offer Retry
+                Err(e) => self.last_error = Some(e),
             }
         }
         let mut out = Vec::new();

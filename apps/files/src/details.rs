@@ -376,7 +376,14 @@ pub fn draw(st: &DetailsState, entries: &[Entry], selected: Option<usize>, tags_
         let tags = tags_of(&e.path);
         for &(c, cx, cw) in &xs {
             if c == Column::Name {
-                crate::icon::draw_view_icon(buf, theme, icons, e, x + cx, ry + (rh - 18) / 2, 18, fg);
+                // BL10064: draw_entry_icon_with_link paints the 7 px arrow badge on symbolic links.
+                crate::icon::draw_entry_icon_with_link(buf, theme, icons, e, x + cx, ry + (rh - 18) / 2, 18, fg);
+                // BL10087: a file still downloading shows its progress bar under the icon; the growing size
+                // reads in the Size column with every live reload.
+                if crate::live::partial_suffix(&e.name).is_some() {
+                    let by = (ry + (rh - 18) / 2 + 18 + 1).min(ry + rh - 4);
+                    crate::view::draw_download_bar(buf, theme, x + cx, by, 18, 3, std::time::Instant::now(), theme.reduce_motion);
+                }
                 let name = crate::view::fit_cell_text(font, &e.name, cw - 26);
                 if st.density.two_line() {
                     let top = sankasi_toolkit::text::baseline_for_row(font, ry + 2, (rh / 2) as u32);

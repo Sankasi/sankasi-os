@@ -65,6 +65,8 @@ mod tests {
             // BL10006: the Lock Screen and Sharing rows ask for "lock" and
             // "share"; the tiles must exist and carry glyph pixels.
             "lock", "share",
+            // BL9991: the Assistant, Autofill & Passwords and Backups tiles.
+            "assistant", "autofill", "backup", "transfer", "fingerprint", "hard-drive",
         ];
         let mut missing = Vec::new();
         let mut placeholder = Vec::new();

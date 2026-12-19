@@ -661,6 +661,10 @@ pub const LAUNCHER_GLYPH_PX: f32 = 18.0;
 pub const LAUNCHER_DOT_PX: f32 = 4.0;
 pub const LAUNCHER_DOT_GAP_PX: f32 = 2.0;
 
+/// BL9645 / BL10050: the launcher button's Sankasi brand mark is 24 px inside its 32 px slot (BL10015's pressed state
+/// is the bar's own tone, drawn by `draw_element_states`), in both looks — the bar is black in both (BL10023).
+pub const LAUNCHER_LOGO_PX: f32 = 24.0;
+
 /// The nine-dot launcher, centred in its glyph canvas. Keep diameter and gap
 /// explicit: treating a 3 px dot on the same 6 px pitch as equivalent thins it.
 /// BL9645 (topbar/sankasi-launcher-logo): the Sankasi ribbon-knot brand logo
@@ -713,19 +717,10 @@ pub(crate) fn logo_pixmap(bytes: &[u8], px: u32) -> Option<Pixmap> {
     Some(out)
 }
 
-pub fn draw_sankasi_logo(pm: &mut Pixmap, cx: f32, cy: f32, size: f32, scale: f32, hover: f32) {
-    // Soft glass glow on hover: white circle behind the logo.
-    if hover > 0.01 {
-        let r = (size / 2.0 + 2.0) * scale;
-        let mut pb = tiny_skia::PathBuilder::new();
-        pb.push_circle(cx * scale, cy * scale, r);
-        if let Some(path) = pb.finish() {
-            let mut paint = tiny_skia::Paint::default();
-            paint.set_color_rgba8(255, 255, 255, (0.08 * hover as f32 * 255.0).round().min(255.0) as u8);
-            paint.anti_alias = true;
-            pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
-        }
-    }
+/// The Sankasi brand mark, flat, centred on (cx, cy) at `size` logical px. No glow: on the black bar (BL10023) the
+/// launcher button's hover and press are `draw_element_states`' solid tones (BL10072), and a white glow behind the mark
+/// was the "white background" BL10072 retires.
+pub fn draw_sankasi_logo(pm: &mut Pixmap, cx: f32, cy: f32, size: f32, scale: f32) {
     // BL5286: decode and blit the master mark, filtered to the target size.
     let px_size = (size * scale).round() as u32;
     if px_size == 0 { return; }

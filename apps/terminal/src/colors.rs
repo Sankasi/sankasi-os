@@ -345,6 +345,226 @@ pub fn resolve_palette_with_custom(
     pal
 }
 
+// ---------------------------------------------------------------------------
+// BL9627 (astra58/terminal-ansi-palette-legibility): the sixteen ANSI foregrounds resolved against the FINAL
+// CANVAS.
+//
+// The body is a solid slab (BL9810/BL9984: Obsidian's `window` token in the dark look, white in the light
+// look) and BL9948 paints the whole window opaque, so the backdrop of a glyph without its own background is
+// exactly that canvas colour at every row - no wallpaper, no wash and no glass pass to depend on. The
+// palettes above are tuned for the theme, not for that canvas: their black family (indices 0 and 8) reads
+// 1.2-1.8:1 on it and the light look's green and yellow sit just under the bar, so a shell printing `\e[30m`
+// or `\e[90m` wrote text nobody could read. BL9036's glass-ink lift described a translucent body that is gone.
+//
+// A foreground is moved only as far as the canvas requires and only along its own value axis, so hue and
+// saturation stay the palette's: a red stays a red, a blue-grey stays a blue-grey. A foreground that already
+// holds the bar is returned untouched. The sixteen are resolved as a SET so two slots never collapse onto one
+// colour: the slot that had to move is pushed further along its own axis until it is as far from its placed
+// neighbours as the palette itself keeps them apart.
+// ---------------------------------------------------------------------------
+
+/// The contrast a normal-text foreground must hold over the surface it is drawn on (the row's bar, WCAG AA).
+pub const ANSI_CONTRAST_TARGET: f64 = 4.5;
+
+/// The perceptual step two resolved foregrounds keep between them when the palette itself keeps a smaller one.
+pub const ANSI_DISTINCT_FLOOR: f64 = 6.0;
+
+/// How finely the value axis is scanned (in 1/48 of the axis), and how finely the mix toward the extreme is
+/// stepped when a hue cannot reach the bar on the value axis alone.
+const AXIS_STEPS: u32 = 48;
+const MIX_STEPS: u32 = 32;
+
+const WHITE: [u8; 3] = [255, 255, 255];
+const BLACK: [u8; 3] = [0, 0, 0];
+
+/// Linearise one sRGB channel (WCAG 2.x).
+fn linearise(c: u8) -> f64 {
+    let s = c as f64 / 255.0;
+    if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+}
+
+/// WCAG 2.x relative luminance of an sRGB colour.
+pub fn relative_luminance(rgb: Rgb) -> f64 {
+    0.2126 * linearise(rgb[0]) + 0.7152 * linearise(rgb[1]) + 0.0722 * linearise(rgb[2])
+}
+
+/// The WCAG contrast ratio of `a` over `b` (1:1 .. 21:1).
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// CIE76 distance between two colours in CIE Lab: the perceptual step the distinctness of the sixteen is
+/// measured in (2.3 is the classic just-noticeable difference).
+pub fn delta_e(a: Rgb, b: Rgb) -> f64 {
+    let lab = |rgb: Rgb| {
+        let (r, g, b) = (linearise(rgb[0]), linearise(rgb[1]), linearise(rgb[2]));
+        let x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+        let y = 0.2126729 * r + 0.7152806 * g + 0.0722066 * b;
+        let z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+        let f = |t: f64| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let (fx, fy, fz) = (f(x / 0.95047), f(y), f(z / 1.08883));
+        [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    };
+    let (la, lb) = (lab(a), lab(b));
+    ((la[0] - lb[0]).powi(2) + (la[1] - lb[1]).powi(2) + (la[2] - lb[2]).powi(2)).sqrt()
+}
+
+/// The contrast a glyph has over `surface` it is drawn on: the plain WCAG figure, the canvas being the whole
+/// backdrop. BL9948 paints the window opaque and `draw_at` paints no text shadow outside a glass pass, so there
+/// is no second surface to measure against; a shadow's tone is the opposite extreme of the ink, which can only
+/// lower this figure, so a foreground resolved here to the bar reads at the bar or better either way.
+pub fn contrast_on(ink: Rgb, surface: Rgb) -> f64 {
+    contrast_ratio(ink, surface)
+}
+
+/// sRGB to (hue 0..360, saturation 0..1, value 0..1).
+fn to_hsv(rgb: Rgb) -> (f64, f64, f64) {
+    let (r, g, b) = (rgb[0] as f64 / 255.0, rgb[1] as f64 / 255.0, rgb[2] as f64 / 255.0);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let d = mx - mn;
+    let h = if d <= 0.0 {
+        0.0
+    } else if mx == r {
+        60.0 * (((g - b) / d) % 6.0)
+    } else if mx == g {
+        60.0 * (((b - r) / d) + 2.0)
+    } else {
+        60.0 * (((r - g) / d) + 4.0)
+    };
+    let s = if mx <= 0.0 { 0.0 } else { d / mx };
+    ((h + 360.0) % 360.0, s, mx)
+}
+
+/// The hue angle of `c` from `hue`, the shorter way round the circle (0..180 degrees).
+fn hue_drift(c: Rgb, hue: f64) -> f64 {
+    let (h, _, _) = to_hsv(c);
+    let d = (h - hue).abs() % 360.0;
+    d.min(360.0 - d)
+}
+
+/// Round the float triple `f` to sRGB keeping its hue angle as close to `hue` as integer channels allow: of the
+/// eight floor/ceil combinations of `f`, the one whose hue angle is nearest `hue` wins (ties to the first, so
+/// the result is deterministic). A plain per-channel round can move a desaturated colour's hue by degrees - the
+/// channel differences are a handful of units wide and one rounding step is a large share of one - so a move
+/// that scales every channel by the same factor is rounded this way instead.
+fn round_keep_hue(f: [f64; 3], hue: f64) -> Rgb {
+    let mut best: Rgb = [0, 0, 0];
+    let mut best_err = f64::MAX;
+    for mask in 0..8u32 {
+        let c = std::array::from_fn(|k| {
+            let fl = f[k].floor();
+            let v = if mask >> k & 1 == 1 { fl + 1.0 } else { fl };
+            v.clamp(0.0, 255.0) as u8
+        });
+        let err = hue_drift(c, hue);
+        if err < best_err {
+            best_err = err;
+            best = c;
+        }
+    }
+    best
+}
+
+/// Move `fg` along its own value axis - hue and saturation held - toward the extreme `surface` contrasts with
+/// more, and return the first candidate that holds [`ANSI_CONTRAST_TARGET`] over `surface` and sits at least
+/// `sep` from every colour in `placed`. Moving value at hue and saturation held is scaling every channel by the
+/// same factor, so each candidate is that scaling rounded with its hue kept ([`round_keep_hue`]). With no
+/// candidate holding the bar on the axis (a colour the extreme cannot reach), the scan mixes toward the
+/// contrasting extreme instead - the mix gives up chroma, not hue. Readable beats faithful when the palette
+/// asked for the impossible.
+fn resolve_on(surface: Rgb, fg: Rgb, sep: f64, placed: &[[u8; 3]]) -> Rgb {
+    let separated = |c: Rgb| placed.iter().all(|p| delta_e(*p, c) >= sep);
+    if contrast_on(fg, surface) >= ANSI_CONTRAST_TARGET && separated(fg) {
+        return fg;
+    }
+    let (h, _s, v) = to_hsv(fg);
+    let lift = contrast_ratio(WHITE, surface) >= contrast_ratio(BLACK, surface);
+    let end = if lift { 1.0 } else { 0.0 };
+    let extreme = if lift { WHITE } else { BLACK };
+    let mut minimal: Option<Rgb> = None;
+    // a candidate that holds the bar is remembered as the fallback; one that also keeps its neighbours off it wins
+    let mut holds = |c: Rgb| -> bool {
+        if contrast_on(c, surface) < ANSI_CONTRAST_TARGET {
+            return false;
+        }
+        if minimal.is_none() {
+            minimal = Some(c);
+        }
+        separated(c)
+    };
+    // 1. the value axis: hue and saturation held, value moved to the extreme the surface contrasts with more.
+    // Value moved at hue and saturation held is every channel scaled by v'/v, so the candidate's float channels
+    // are fg's times that factor and are rounded with the hue kept. A channel spread too narrow to scale (v = 0,
+    // a pure black or white) has no axis to move along and falls to the mix.
+    if v > 0.0 {
+        for k in 1..=AXIS_STEPS {
+            let scale = (v + (end - v) * (k as f64 / AXIS_STEPS as f64)) / v;
+            let f = std::array::from_fn(|ch| fg[ch] as f64 * scale);
+            let c = round_keep_hue(f, h);
+            if holds(c) {
+                return c;
+            }
+        }
+    }
+    // 2. a hue that cannot reach the bar at the end of its value axis - a saturated red on Obsidian is under
+    // 4.5:1 even at full value - is mixed toward the extreme instead. The mix gives up chroma, not hue, and the
+    // hue kept through the rounding.
+    for k in 1..=MIX_STEPS {
+        let t = k as f64 / MIX_STEPS as f64;
+        let f = std::array::from_fn(|ch| fg[ch] as f64 + (extreme[ch] as f64 - fg[ch] as f64) * t);
+        let c = round_keep_hue(f, h);
+        if holds(c) {
+            return c;
+        }
+    }
+    minimal.unwrap_or(extreme)
+}
+
+/// Resolve the sixteen ANSI foreground colours of `palette` against the final canvas `canvas`
+/// ([`crate::term::TerminalState::solid_body_colour`]).
+///
+/// The slots that already read on the canvas are placed first and returned exactly as the palette has them, so
+/// the palette's own hues survive untouched; every slot that has to move is then resolved against what is
+/// already placed and pushed further along its own axis when it would otherwise land within
+/// [`ANSI_DISTINCT_FLOOR`] - or the palette's own closest pair, whichever is smaller - of a neighbour.
+pub fn ansi_inks_on(palette: &[Rgb; 16], canvas: Rgb) -> [Rgb; 16] {
+    let mut sep = f64::MAX;
+    for i in 0..16 {
+        for j in (i + 1)..16 {
+            sep = sep.min(delta_e(palette[i], palette[j]));
+        }
+    }
+    let sep = sep.min(ANSI_DISTINCT_FLOOR);
+    let mut out = [[0u8; 3]; 16];
+    let mut placed: Vec<Rgb> = Vec::with_capacity(16);
+    // 1. the slots that already read on the canvas are placed exactly as the palette has them: a colour that
+    // needs no help is never touched, and two of them stay as close as the palette itself keeps them
+    for i in 0..16 {
+        if contrast_on(palette[i], canvas) >= ANSI_CONTRAST_TARGET {
+            out[i] = palette[i];
+            placed.push(palette[i]);
+        }
+    }
+    // 2. every slot that has to move is resolved against what is already placed, so it lands on the bar and
+    // keeps its neighbours off it
+    for i in 0..16 {
+        if contrast_on(palette[i], canvas) < ANSI_CONTRAST_TARGET {
+            out[i] = resolve_on(canvas, palette[i], sep, &placed);
+            placed.push(out[i]);
+        }
+    }
+    out
+}
+
+/// The ink a foreground is drawn in on `surface`: the same resolution as [`ansi_inks_on`] for one colour, with
+/// no neighbours to keep off it. Used for the 256-colour and truecolor values and for the default foreground,
+/// which are not one of the sixteen slots and so take no part in the set's distinctness.
+pub fn ink_on(surface: Rgb, fg: Rgb) -> Rgb {
+    resolve_on(surface, fg, 0.0, &[])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

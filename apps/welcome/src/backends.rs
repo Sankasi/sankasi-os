@@ -186,9 +186,12 @@ impl AccountBackend for RealAccountBackend {
  if self.user_exists(username) {
  return Err(format!("User '{}' already exists", username));
  }
- // Create user with home directory.
+ // Create user with home directory. BL10085 (owner, 17 Dec): the login shell
+ // is zsh — the shell sankasi-core depends on and the owner confirmed — with
+ // /bin/bash as the fallback on an image built without it.
+ let shell = if std::path::Path::new("/usr/bin/zsh").is_file() { "/usr/bin/zsh" } else { "/bin/bash" };
  let output = std::process::Command::new("useradd")
- .args(["-m", "-c", full_name, "-s", "/bin/bash", username])
+ .args(["-m", "-c", full_name, "-s", shell, username])
  .output()
  .map_err(|e| format!("useradd failed: {}", e))?;
  if output.status.success() {

@@ -1,0 +1,19 @@
+[package]
+name = "sankasi-dock"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+
+[[bin]]
+name = "sankasi-dock"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+calloop = "0.13"
+calloop-wayland-source = "0.3"
+env_logger = "0.11"
+log = "0.4"
+smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+wayland-backend = { path = "../../compositor/third_party/wayland-backend" }

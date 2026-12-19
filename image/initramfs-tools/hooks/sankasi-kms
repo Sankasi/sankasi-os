@@ -1,0 +1,14 @@
+#!/bin/sh
+# BL10125: make KMS available to Plymouth before the greeter hand-off.
+PREREQ="plymouth"
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0;; esac
+. /usr/share/initramfs-tools/hook-functions
+for module in xe i915 amdgpu; do
+    manual_add_modules "$module" 2>/dev/null || true
+done
+for f in /lib/firmware/xe/* /lib/firmware/i915/* /lib/firmware/amdgpu/*; do
+    [ -f "$f" ] || continue
+    copy_file firmware "${f#/lib/firmware/}" "$f" 2>/dev/null || true
+done
+exit 0

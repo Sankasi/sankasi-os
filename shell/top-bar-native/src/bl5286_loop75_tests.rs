@@ -114,7 +114,7 @@ fn bl5286_logo_edge_is_antialiased_at_every_scale() {
         for scale in [1.0f32, 1.25, 1.5, 2.0, 3.0] {
             let px = (size * scale).round() as u32;
             let mut pm = Pixmap::new(px, px).unwrap();
-            glyphs::draw_sankasi_logo(&mut pm, px as f32 / 2.0, px as f32 / 2.0, size, scale, 0.0);
+            glyphs::draw_sankasi_logo(&mut pm, px as f32 / 2.0, px as f32 / 2.0, size, scale);
             let (ink, hard) = hard_steps(&pm);
             let what = format!("{size} px @{scale}x");
             assert!(ink > px * px / 8, "{what}: only {ink} px of the {px}x{px} mark drawn");
@@ -137,12 +137,12 @@ fn bl5286_logo_resamples_the_master_mark() {
     assert!(body.contains("FilterQuality::Bicubic"), "the mark must be filtered (Bicubic), not nearest-neighbour");
 }
 
-/// BL10048: the launcher button is the Sankasi brand mark.
+/// BL10050: the launcher button is the Sankasi brand mark (its pixels: `crate::bl10050_tests`).
 #[test]
 fn bl10050_launcher_button_draws_the_brand_mark() {
     let src = include_str!("draw.rs");
     let at = src.find("fn draw_launcher_trigger_for_monitor").expect("launcher trigger exists");
-    let body = &src[at..at + 2_000];
+    let body = &src[at..at + 1_200];
     assert!(body.contains("glyphs::draw_sankasi_logo"), "BL10050: the launcher button must draw the Sankasi logo");
 }
 

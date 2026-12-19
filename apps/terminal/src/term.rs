@@ -1095,24 +1095,19 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
 
     /// Feed raw bytes through the vte VT parser (used for PTY output).
     pub fn feed_bytes(&mut self, data: &[u8]) {
-        // BL391: new output resets scroll offset to live view; BL2210: unless the profile keeps the view where it is
-        let held = !self.scroll_on_output && self.scroll_offset > 0;
-        let history_before = self.scrollback.len();
-        if !held {
-            self.scroll_offset = 0;
-        }
+        // BL391: new output resets scroll offset to live view; BL2210: unless the profile keeps the view
+        // where it is. BL10067: the anchor is taken and applied through the same pair the shipped PTY path
+        // uses (Tab::poll_output / SplitPane::poll_output), so the headless and the real path cannot drift
+        // apart — that drift is why BL2210's indicator never appeared in a real Terminal.
+        let anchor = self.output_anchor();
         // PTY reads can split a UTF-8 scalar or escape sequence anywhere.
         let mut parser = self.parser.take().expect("terminal parser is not reentrant");
         for &byte in data {
             parser.advance(self, byte);
         }
         self.parser = Some(parser);
-        if held {
-            // the same lines stay in view: the offset grows with the history, and the indicator says there is more below
-            let grown = self.scrollback.len().saturating_sub(history_before);
-            self.scroll_offset = (self.scroll_offset + grown).min(self.scrollback.len());
-            self.scroll_held = true;
-        }
+        // the same lines stay in view while held, and the button says there is more below
+        self.apply_output_anchor(anchor);
     }
 
     /// Scrollback length (number of lines above the visible area).
@@ -1174,10 +1169,13 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     /// The shadow's alpha under a glyph (compositor glass.rs TEXT_SHADOW_ALPHA).
     pub const TEXT_SHADOW_ALPHA: f32 = 0.38;
 
-    /// BL9810 (owner/terminal-black-typing): the body is now SOLID — black in dark, white in light — so the worst backdrop behind any
-    /// glyph is exactly that solid colour (plus the text shadow's own tone).
+    /// BL9810 (owner/terminal-black-typing): the body is now SOLID, so the worst backdrop behind any glyph is exactly
+    /// that solid colour (plus the text shadow's own tone).
+    /// BL9627: ONE canvas. The dark slab is Obsidian's `window` token (BL9984) and the light one is white — which is
+    /// what [`Self::solid_body_colour`] returns and what the frame painter fills the card with. `body_solid` used to
+    /// name pure black, a body that is gone, so the ink helpers judged contrast on a colour the window never paints.
     pub(crate) fn body_solid(theme: &Theme) -> [u8; 3] {
-        if theme.dark { [0u8, 0, 0] } else { [255u8, 255, 255] }
+        Self::solid_body_colour(theme)
     }
 
     /// BL9036/BL9810: the ink a cell is drawn in on the solid body: `fg` itself when it holds 4.5:1 (shadow included) over the body, else
@@ -1217,6 +1215,38 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     pub const WASH_TINT: [u8; 3] = [8, 9, 12];
     /// The brightest backdrop the chrome material leaves of a wallpaper patch (bl9036, calibrated from the 2026-12-12-0545 capture).
     pub const FROST: [u8; 3] = [248, 244, 236];
+
+    /// BL9628 (astra58/terminal-selection-ink-resolution): the selection veil's opacity — the accent fill composited ONCE over
+    /// the cell's backdrop at this share (BL3497's 20 % raised to the row's 0.22).
+    pub const SELECTION_ALPHA: f32 = 0.22;
+
+    /// BL9628: the accent the selection is painted in (the `accent_fill` token, else `accent`).
+    pub fn selection_accent(theme: &Theme) -> [u8; 3] {
+        theme.token("accent_fill").or_else(|| theme.token("accent")).unwrap_or(theme.accent)
+    }
+
+    /// BL9628: the selection veil — the accent at [`Self::SELECTION_ALPHA`] over the cell's own backdrop (its background, else
+    /// the final canvas the cell's ink is resolved on). The one place the veil is computed: the paint blends it over the same
+    /// backdrop with [`Self::SELECTION_ALPHA`] and the glyph ink is resolved against the result.
+    pub fn selection_fill(behind: [u8; 3], accent: [u8; 3]) -> [u8; 3] {
+        let a = Self::SELECTION_ALPHA;
+        std::array::from_fn(|k| (behind[k] as f32 + (accent[k] as f32 - behind[k] as f32) * a).round() as u8)
+    }
+
+    /// `a` mixed toward `b` by `t`, rounded per channel the way the compositor's `anim::mix` rounds.
+    pub(crate) fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+        let t = t.clamp(0.0, 1.0);
+        std::array::from_fn(|k| (a[k] as f32 + (b[k] as f32 - a[k] as f32) * t).round() as u8)
+    }
+
+    /// BL9628: WCAG relative luminance (the measure `sankasi_ui::theme::contrast` uses).
+    pub(crate) fn luminance_of(c: [u8; 3]) -> f32 {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    }
     /// The body's wash share of the text shadow under a glyph (the glyph's own tone at 14 %, glyphs::draw_shadow on the glass body).
     pub const GLASS_SHADOW_ALPHA: f32 = 0.14;
     /// BL5292: cursor ink should remain clear without outweighing the prompt
@@ -1300,11 +1330,14 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         }
 
         let inset_px = x_offset + (Self::LEFT_INSET_CELLS as u32 * cell_w) as i32;
-        // BL5292 loop #74: the body is one glass surface. A cell with its own background keeps it; a cell without one is left to the body's wash
-        // (the frame lays the body's wash once, never per cell), and its ink is judged against the backdrop actually under it: the cell's own
-        // background, else the body's worst glass at the cell's row (the Obsidian tint over the brightest frost the chrome leaves, bl9036's model).
-        // The wash spans the body from under the strip to the window's bottom edge, however far the grid reaches.
-        let (top, bottom) = if hc { (0, 1) } else { (crate::tabs::grid_top() as i32, crate::TERMINAL_CARD_BOTTOM) };
+        // BL9627: the FINAL CANVAS, and the ink the sixteen ANSI foregrounds resolve to on it. BL9948 paints the
+        // window opaque and BL9810/BL9984 made the body a solid slab, so a cell without its own background sits on
+        // `solid_body_colour` - the very colour the frame painter fills the card with - at every row: no wallpaper,
+        // no wash and no glass pass. BL5292's per-row glass wash described a translucent body that is gone (its
+        // helpers stay for the models and tests that name them). The palette is tuned for the theme, not for that
+        // canvas, so the slots are resolved against the canvas once per frame instead of per cell.
+        let canvas = Self::solid_body_colour(theme);
+        let inks = crate::colors::ansi_inks_on(&self.palette, canvas);
 
         let viewport_start = self.viewport_start();
         let highlights = self.drawn_highlights();
@@ -1332,8 +1365,6 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                 // BL392: wide characters occupy two cells; fill background for both.
                 let text = format!("{}{}", cell.ch, cell.suffix.as_deref().unwrap_or(""));
                 let cw = cluster_cell_width(&text).min(self.cols-c) as u32;
-                // BL5292 loop #74: the backdrop a glyph of this cell sits on — its own background, else the body's glass wash at its own row
-                let behind = if hc || cell.bg.is_some() { cell.bg.unwrap_or(bg_default) } else { Self::body_glass_at(ry + cell_h as i32 / 2, top, bottom) };
                 // BL3042: search match highlights use #FDE047 yellow. Current match
                 // is drawn at full opacity; non-current matches at 40% opacity so
                 // they remain visible but distinct. The colour is fixed per spec,
@@ -1370,9 +1401,11 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     if hc {
                         buf.fill_rect(rx, ry, cell_w * cw, cell_h, cell_fg);
                     } else {
-                        // BL3497: the selection is the accent fill at 20 %
-                        let accent = theme.token("accent_fill").or_else(|| theme.token("accent")).unwrap_or(theme.accent);
-                        sankasi_toolkit::anim::blend_rect(buf, rx, ry, cell_w * cw, cell_h, accent, 0.20);
+                        // BL9628 (astra58/terminal-selection-ink-resolution): the selection is the accent fill composited ONCE at
+                        // [`Self::SELECTION_ALPHA`] (BL3497's 20 % raised to the row's 22 %) over the cell's own backdrop — its
+                        // background, else the final canvas — and the glyph ink below is resolved against that final fill.
+                        let accent = Self::selection_accent(theme);
+                        sankasi_toolkit::anim::blend_rect(buf, rx, ry, cell_w * cw, cell_h, accent, Self::SELECTION_ALPHA);
                     }
                 }
                 // Glyph with correct baseline alignment within the cell.
@@ -1386,24 +1419,41 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     // BL3496: the text of an OSC 8 link is in the link colour
                     let link = cell.hyperlink_url.as_deref().is_some_and(osc8_valid).then(|| theme.token("text_link").or_else(|| theme.token("text_action")).or_else(|| theme.token("accent")).unwrap_or(theme.accent));
                     let fg = if selected && hc { cell_bg } else { link.unwrap_or_else(|| cell.fg.unwrap_or(fg_default)) };
-                    // BL9036: on the glass card (the glass pass, a cell without its own background) the ink holds 4.5:1 over the worst card behind it
-                    // and the text shadow goes under the glyph
+                    // BL9036: the text shadow still goes under the glyph in a glass pass. BL9948 paints the window
+                    // opaque, so on the shipped path there is no glass pass and no shadow.
                     let on_glass = !hc && cell.bg.is_none() && sankasi_toolkit::window_focus::glass_key().is_some();
-                    // BL9226: prompt row (cursor row) uses text_link_on_glass token for stable
-                    // contrast across changing wallpaper backdrops; other rows use glass_ink.
-                    let is_prompt_row = r == self.cursor.0;
-                    let fg = if on_glass {
-                        if is_prompt_row {
-                            // Keep the shell's colour, but resolve it against
-                            // the same body wash as every other glyph. The
-                            // former link token made an idle prompt too heavy.
-                            Self::glass_ink_on(fg, behind)
-                        } else {
-                            // BL5292 loop #74: the worst glass under this cell (the compositor's bright material through the body wash at the
-                            // cell's row, plus the shadow's highlight share) — not the solid body of BL9810
-                            Self::glass_ink_on(fg, behind)
+                    // BL9627: a cell without its own background is drawn on the FINAL CANVAS, so its foreground is the
+                    // ink that canvas resolved for it - an ANSI slot's resolved ink when the colour is one of the
+                    // sixteen, and otherwise the same resolution applied on its own (a 256-colour or truecolor value,
+                    // or the default foreground). A cell WITH its own background keeps the shell's colour on that
+                    // background: the row is about the canvas, not about SGR backgrounds.
+                    let fg = if hc || cell.bg.is_some() {
+                        fg
+                    } else {
+                        match self.palette.iter().position(|&c| c == fg) {
+                            Some(i) => inks[i],
+                            None => crate::colors::ink_on(canvas, fg),
                         }
-                    } else { fg };
+                    };
+                    // BL9628: the selection's own fill at [`Self::SELECTION_ALPHA`] is the backdrop the glyph sits on; the ink is
+                    // resolved against the FINAL fill at 4.5:1 (BL9627's rule, on the fill instead of the canvas) — including a
+                    // cell WITH its own background, whose shell colour BL9627 leaves on that background: under the veil the
+                    // background no longer is the backdrop, the fill is. The glyph's glass shadow is left out so the fill is the
+                    // only veil under it, and glyph positions are untouched (the rect below is the cell's, as always).
+                    let (fg, on_glass) = if selected && !hc {
+                        let behind = cell.bg.unwrap_or(canvas);
+                        let accent = Self::selection_accent(theme);
+                        let fill = Self::selection_fill(behind, accent);
+                        // The glass body's shadow (14 %, the ink's opposite tone) still sits under a glyph on the selection in a
+                        // glass pass: the ink must hold 4.5:1 over the veil AND over the veil-with-shadow, so it is resolved
+                        // against the darker of the two.
+                        let light = 0.2126 * fg[0] as f32 + 0.7152 * fg[1] as f32 + 0.0722 * fg[2] as f32 > 128.0;
+                        let tone = if light { [0u8, 0, 0] } else { [255u8, 255, 255] };
+                        let shadowed = Self::mix_rgb(behind, tone, Self::GLASS_SHADOW_ALPHA);
+                        let fill_with_shadow = Self::selection_fill(shadowed, accent);
+                        let under = if Self::luminance_of(fill_with_shadow) < Self::luminance_of(fill) { fill_with_shadow } else { fill };
+                        (Self::glass_ink_on(fg, under), false)
+                    } else { (fg, on_glass) };
                     let rect = [buf.px(rx), buf.px(ry), buf.px(rx + (cell_w*cw) as i32), buf.px(ry + cell_h as i32)];
                     let row_y = buf.px(ry + self.row_pad as i32);
                     let scale = buf.scale_f();

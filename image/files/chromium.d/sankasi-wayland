@@ -10,4 +10,6 @@
 # BL9648 (the Chrome-on-Wayland dmabuf crash these flags worked around) is fixed, so Wayland is the default again.
 # WaylandWindowDecorations lets Chromium draw its own title bar and tab strip (BL10075) instead of an X11 server one;
 # WebRTCPipeWireCapturer is screen sharing through the portal (BL10073) rather than through X11.
-CHROMIUM_FLAGS="${CHROMIUM_FLAGS} --ozone-platform=wayland --enable-features=WaylandWindowDecorations,WebRTCPipeWireCapturer"
+# BL9648 is fixed in the compositor. Chromium uses native Wayland by default;
+# keep Vulkan disabled for the known Chrome GPU incompatibility.
+CHROMIUM_FLAGS="${CHROMIUM_FLAGS} --ozone-platform=wayland --enable-features=WaylandWindowDecorations,WebRTCPipeWireCapturer --disable-features=Vulkan"

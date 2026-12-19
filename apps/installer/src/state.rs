@@ -569,7 +569,7 @@ impl std::fmt::Display for InstallCommand {
             // BL103: offline rootfs extraction from ISO squashfs (no network needed)
             InstallCommand::OfflineExtractRootfs(mnt) => write!(f, "unsquashfs -f -d {} /run/live/medium/live/filesystem.squashfs", mnt),
             InstallCommand::ConfigureBootloader(dev) => write!(f, "grub-install {} && update-grub", dev),
-            InstallCommand::CreateUser(user, home) => write!(f, "useradd -m -d {} -s /bin/bash {}", home, user),
+            InstallCommand::CreateUser(user, home) => write!(f, "useradd -m -d {} -s /usr/bin/zsh {}", home, user), // BL10085: the owner's zsh default
             // BL3038: persist avatar to ~/.face for the new user
             // BL4317: the chosen motif (one of sankasi_avatars::NAMES) is copied as the account picture; the install
             // itself (assign_avatar, BL2712) also writes ~/.face and the AccountsService icon from the same motif.

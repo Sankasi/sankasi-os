@@ -235,19 +235,6 @@ pub fn vibrancy_allowed(theme: &Theme) -> bool {
     !theme.reduce_transparency && !theme.hc
 }
 
-/// Logical surface region matching the sidebar in the frame being presented.
-/// Opaque footer/title pixels can share this region without becoming translucent.
-/// BL3562: returns 5-tuples (x, y, w, h, material) where material 0 is sidebar.
-pub fn sidebar_vibrancy_regions(theme: &Theme, width: u32, height: u32) -> Vec<(i32, i32, u32, u32, u32)> {
-    if !vibrancy_allowed(theme) || width == 0 || height == 0 {
-        return Vec::new();
-    }
-    // BL9025 (loop 65, 2/5): the sidebar was the near-black MATERIAL_SIDEBAR slab beside frosted cards; it is the card glass now (the macOS Tahoe
-    // sidebar is the same translucent material as the content), so the wallpaper hue shows through it
-    vec![(0, 0, width.min(crate::browse_model::SIDEBAR_W as u32), height, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
-}
-
-
 /// BL3973: the content area uses material.popover (blur 18 px, saturation 0.95, tint alpha 0.68 dark)
 /// per depth-text-glass-rev1.md §2.1 instead of the flat opaque treatment. Returns the content-area
 /// region as material 1 (MATERIAL_POPOVER) so the compositor frosts the desktop behind it.

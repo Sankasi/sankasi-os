@@ -14,6 +14,31 @@ const NM: &str = "org.freedesktop.NetworkManager";
 const ROOT: &str = "/org/freedesktop/NetworkManager";
 type Settings = HashMap<String, HashMap<String, OwnedValue>>;
 
+/// BL9652: the longest self-authored failure message the worker shows inline in the pane (see the worker's
+/// error branch); anything longer is treated as a D-Bus body and replaced by the generic wording.
+const INLINE_DETAIL_MAX: usize = 160;
+
+/// BL9652: the first non-empty line of a command's stderr, trimmed and capped at 120 chars so the pane shows
+/// the real refusal ("Error: …: not authorized") in one line without dragging in the rest of the banner.
+/// None when there is no usable line.
+fn stderr_first_line(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| l.chars().take(120).collect())
+}
+
+/// BL9652: the message the worker shows inline when an action fails: a short `zbus::Error::Failure` is a message
+/// this module wrote for the owner (the nmcli refusal, "Password required for this network", …) and is shown as is;
+/// method errors, timeouts and anything longer are D-Bus bodies and get the generic wording (the caller's job).
+fn inline_detail(e: &zbus::Error) -> Option<String> {
+    match e {
+        zbus::Error::Failure(m) if m.chars().count() <= INLINE_DETAIL_MAX => Some(m.clone()),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub status: NetworkStatus,
@@ -250,15 +275,25 @@ fn worker(
                         s = current;
                     }
                 }
-                let _ = error;
-                s.message = Some(
-                    if s.available {
-                        "Network request failed. Check the password or permissions and retry."
-                    } else {
-                        "NetworkManager is unavailable. Check that the network service is running."
+                // BL9652 (settings/network-pane-wifi): when the action itself answers with a short message this
+                // module wrote (zbus::Error::Failure — e.g. the nmcli refusal of the radio fallback below), that
+                // real reason is shown inline in the pane instead of the generic wording. D-Bus bodies, method
+                // errors and timeouts keep the generic message, so no password or D-Bus body ever leaks.
+                let detail = match &error {
+                    Ok(Err(e)) => inline_detail(e),
+                    _ => None,
+                };
+                s.message = Some(match detail {
+                    Some(m) => m,
+                    None => {
+                        if s.available {
+                            "Network request failed. Check the password or permissions and retry."
+                        } else {
+                            "NetworkManager is unavailable. Check that the network service is running."
+                        }
+                        .to_string()
                     }
-                    .into(),
-                );
+                });
                 if s.available {
                     action_error = s.message.clone();
                     // BL1971: a failed connect belongs to the network's row
@@ -620,15 +655,27 @@ impl Backend {
             // BL9652 (settings/network-wifi-polkit): fall back to nmcli when
             // the D-Bus set_property fails (typically InteractiveAuthorization
             // denied or no polkit agent). nmcli invokes the same polkit action
-            // but surfaces the prompt correctly through graphical agents and
-            // returns a usable error string when authorization is refused.
+            // but surfaces the prompt correctly through graphical agents.
+            // BL9652 (owner: "could not turn Wi-Fi on"): when nmcli also refuses
+            // (polkit "not authorized"), its real reason is returned as a short
+            // Failure — the worker shows it inline in the pane — instead of the
+            // refusal being swallowed and the switch silently snapping back.
             Action::Radio(on) => {
-                if let Err(e) = root.set_property("WirelessEnabled", on).await {
+                if root.set_property("WirelessEnabled", on).await.is_err() {
                     let state = if on { "on" } else { "off" };
-                    std::process::Command::new("nmcli")
-                        .args(["radio", "wifi", state])
-                        .output()
-                        .map_err(|cmd| zbus::Error::Failure(format!("nmcli radio wifi {state} failed: {cmd}")))?;
+                    match std::process::Command::new("nmcli").args(["radio", "wifi", state]).output() {
+                        Err(cmd) => {
+                            return Err(zbus::Error::Failure(format!("nmcli radio wifi {state} failed: {cmd}")));
+                        }
+                        Ok(out) if out.status.success() => {}
+                        Ok(out) => {
+                            let reason = stderr_first_line(&String::from_utf8_lossy(&out.stderr));
+                            return Err(match reason {
+                                Some(reason) => zbus::Error::Failure(format!("NetworkManager refused the Wi-Fi change ({state}): {reason}")),
+                                None => zbus::Error::Failure(format!("NetworkManager refused the Wi-Fi change ({state}).")),
+                            });
+                        }
+                    }
                 }
             }
             Action::Disconnect => self.disconnect_devices().await?,
@@ -888,5 +935,56 @@ impl Backend {
             .await?
             .call::<_, _, ()>("Update", &(config,))
             .await
+    }
+}
+
+#[cfg(test)]
+mod bl9652_tests {
+    use super::*;
+
+    /// BL9652 (owner: "could not turn Wi-Fi on"): when polkit refuses the radio change, nmcli's real reason
+    /// reaches the pane — its first non-empty stderr line, capped, never the raw banner.
+    #[test]
+    fn bl9652_the_nmcli_refusal_reaches_the_pane_as_one_capped_line() {
+        let stderr = "\nError: org.freedesktop.NetworkManager.Enable: not authorized\npolkit dropped the request\n";
+        assert_eq!(stderr_first_line(stderr).as_deref(), Some("Error: org.freedesktop.NetworkManager.Enable: not authorized"));
+        assert_eq!(stderr_first_line("   \n\t\n"), None, "nothing usable: no invented reason");
+        let long = "x".repeat(400);
+        assert_eq!(stderr_first_line(&long).map(|s| s.chars().count()), Some(120));
+        // the refusal becomes a short Failure the worker shows inline (<= INLINE_DETAIL_MAX)
+        let reason = stderr_first_line(stderr).unwrap();
+        let expected = format!("NetworkManager refused the Wi-Fi change (on): {reason}");
+        let refusal = zbus::Error::Failure(expected.clone());
+        assert_eq!(inline_detail(&refusal).as_deref(), Some(expected.as_str()));
+    }
+
+    /// BL9652: only short self-authored Failures are shown inline; D-Bus method errors and oversized bodies are not.
+    #[test]
+    fn bl9652_only_short_authored_failures_go_inline() {
+        let short = zbus::Error::Failure("NetworkManager refused the Wi-Fi change (on).".into());
+        assert_eq!(inline_detail(&short).as_deref(), Some("NetworkManager refused the Wi-Fi change (on)."));
+        let long = zbus::Error::Failure("y".repeat(INLINE_DETAIL_MAX + 1));
+        assert!(inline_detail(&long).is_none(), "an oversized body is not shown inline");
+        assert!(inline_detail(&zbus::Error::InvalidReply).is_none(), "a D-Bus protocol error keeps the generic wording");
+    }
+
+    /// BL9652 (fix item 1): the desktop package ships the polkit rule that lets the owner's local, active session
+    /// change NetworkManager state — the autologin case polkit denied on PC5 — and only those four actions.
+    #[test]
+    fn bl9652_the_desktop_package_ships_a_narrow_polkit_rule_for_local_sessions() {
+        let rule = include_str!("../../../../image/polkit/rules.d/50-sankasi-local-network.rules");
+        let code: String = rule.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(code.contains("subject.local") && code.contains("subject.active"), "only a local, active session");
+        let actions: Vec<&str> = code.match_indices("org.freedesktop.").map(|(i, _)| code[i..].split('"').next().unwrap()).collect();
+        assert_eq!(actions, [
+            "org.freedesktop.NetworkManager.wifi.scan",
+            "org.freedesktop.NetworkManager.enable-disable-wifi",
+            "org.freedesktop.NetworkManager.settings.modify.system",
+            "org.freedesktop.NetworkManager.network-control",
+        ], "only these four actions, no wildcard");
+        assert!(!code.contains("startsWith") && !code.contains("indexOf"), "no prefix wildcard over NetworkManager");
+        let build = include_str!("../../../../image/build-deb.sh");
+        let desktop = &build[..build.find("build_deb \"sankasi-desktop\"").expect("the desktop package")];
+        assert!(desktop.contains("polkit/rules.d/50-sankasi-local-network.rules\" \"$STG/usr/share/polkit-1/rules.d/50-sankasi-local-network.rules\""), "sankasi-desktop installs the rule");
     }
 }

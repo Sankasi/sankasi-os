@@ -236,7 +236,7 @@ Vertical stack of property rows, 8 px gap between rows. Labels are `caption`
 | Kind | Read-only. E.g. "PDF Document", "Folder", "Symbolic Link". `text_secondary`. |
 | Size | Exact bytes (tabular-nums) + human-readable in parentheses. E.g. "2,516,582 bytes (2.4 MB)". Folders show "—" with a calculate button (spinner replaces value during calculation). |
 | Location | Read-only path, truncated with leading ellipsis. Tooltip shows full path. `mono` 12 px. |
-| Symlink target | Shown only for symlinks. `mono` 12 px, `text_action` colour, clickable to navigate. |
+| Link target | Shown only for symlinks (BL10064; was "Symlink target"). `body` 13 pt, `primary`, selectable text with 12 px padding around the value column; "Open Original" when the target exists, a labelled "⚠ Unavailable" when it does not. |
 | Created | ISO 8601: `2026-11-29T14:32:00+05:30`. `mono` 12 px. |
 | Modified | ISO 8601. Same style. |
 | Accessed | ISO 8601. Same style. |

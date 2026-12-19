@@ -90,7 +90,10 @@ fn bl5605_b_enter_on_the_clock_opens_the_calendar() {
 #[test]
 fn bl5605_c_the_calendars_popover_is_the_clocks() {
     assert_eq!(crate::popup::PopupKind::Calendar.name(), "sankasi-calendar");
-    assert!(crate::popup::PopupKind::Calendar.width() >= 300,
+    // BL5605 (loop #73): the panel is the grid's own width (CAL_PANEL_W), not the status popover's 440 px; it still
+    // clears the 248 px the seven columns and the 16 px pads need.
+    assert_eq!(crate::popup::PopupKind::Calendar.width(), crate::popover_data::CAL_PANEL_W);
+    assert!((crate::popup::PopupKind::Calendar.width() as f32) >= 7.0 * crate::popover_data::CAL_CELL_H + 2.0 * crate::popover_data::PAD,
         "BL5605: the calendar popover is {:?} px wide", crate::popup::PopupKind::Calendar.width());
 }
 

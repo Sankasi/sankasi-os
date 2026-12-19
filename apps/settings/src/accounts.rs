@@ -157,8 +157,13 @@ pub fn add_user(username: &str, real_name: &str, is_admin: bool) -> Result<u32, 
     }
 
     // Real path: useradd + optional group membership.
+    // BL10085 (owner, 17 Dec): a new account's login shell is zsh — the shell
+    // sankasi-core depends on and the owner confirmed — when it is installed.
     let mut cmd = Command::new("useradd");
     cmd.args(["-m", "-c", real_name]);
+    if std::path::Path::new("/usr/bin/zsh").is_file() {
+        cmd.args(["-s", "/usr/bin/zsh"]);
+    }
     if is_admin {
         let groups = fs::read_to_string("/etc/group").unwrap_or_default();
         if groups.lines().any(|l| l.starts_with("sudo:")) {

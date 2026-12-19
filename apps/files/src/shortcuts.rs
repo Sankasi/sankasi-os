@@ -282,7 +282,19 @@ pub fn run(cmd: Command, model: &mut FileModel, _content: &mut ContentView, tool
         }
     }
     match cmd {
-        Command::Open | Command::QuickPreview => return false,
+        Command::Open => return false,
+        // BL9623 (astra58/files-quick-preview-entry): the View menu's "Quick Preview" and the context menu's "Quick Look"
+        // both reach here as this command and used to return false, so choosing either from a menu did nothing at all —
+        // only the bare Space chord worked, and only because the key handler below re-did it. It now runs the same
+        // overlay Space opens (quicklook::Preview through FileModel::toggle_quick_look), so the menu route is a real
+        // route. A Space that belongs to a type-ahead word is left to the type-ahead: returning false hands the key back
+        // to the view handlers exactly as before.
+        Command::QuickPreview => {
+            if model.type_ahead_active() {
+                return false;
+            }
+            model.toggle_quick_look();
+        }
         Command::Copy => model.copy_selected(),
         Command::Cut => model.cut_selected(),
         Command::Paste => model.paste(),

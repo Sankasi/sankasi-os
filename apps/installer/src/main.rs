@@ -371,6 +371,7 @@ fn main() {
         };
         // rt_sigaction syscall number on x86-64 is 13.
         let ret: i64;
+        #[cfg(target_arch = "x86_64")]
         std::arch::asm!(
             "syscall",
             inlateout("rax") 13i64 => ret,
@@ -382,6 +383,23 @@ fn main() {
             lateout("r11") _,
             options(nostack),
         );
+        // BL10089 (owner/arm64-iso-release): the same call on aarch64 (rt_sigaction is syscall 134, number in x8, the
+        // arguments in x0-x3, the result in x0; struct sigaction has the same generic layout there).
+        #[cfg(target_arch = "aarch64")]
+        std::arch::asm!(
+            "svc #0",
+            in("x8") 134u64,
+            inlateout("x0") 2i64 => ret, // SIGINT
+            in("x1") &act as *const SigAction as u64,
+            in("x2") std::ptr::null::<u64>() as u64, // oldact = NULL
+            in("x3") 8u64,           // sigsetsize
+            options(nostack),
+        );
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        {
+            let _ = &act;
+            ret = 0;
+        }
         if ret != 0 {
             eprintln!("BL9104: rt_sigaction(SIGINT, SIG_IGN) failed: {}", ret);
         }

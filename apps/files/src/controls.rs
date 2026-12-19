@@ -43,6 +43,9 @@ pub enum Act {
     Back,
     Forward,
     Up,
+    /// BL9626: the upward-navigation target while the window is at the filesystem root. It keeps the Up target's 28 px
+    /// geometry and its place in the focus ring, but it cannot navigate: activating it says "No parent folder".
+    UpAtRoot,
     /// a breadcrumb segment: navigate to this path
     Crumb(String),
     /// A sidebar place or mounted volume, with its visible label.
@@ -182,6 +185,10 @@ pub enum Act {
     ConfKeep,
     ConfAll,
     PropGoToLink,
+    /// BL10064: the Link target text in Get Info: its hit selects the text and places the caret.
+    PropLinkTarget,
+    /// BL10064: Open Original: go to the link's resolved target with it selected.
+    PropOpenOriginal(std::path::PathBuf),
     PropCalcSize,
     PropApp(usize),
     PropSetDefault,
@@ -374,6 +381,8 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         Act::Back => model.go_back(),
         Act::Forward => model.go_forward(),
         Act::Up | Act::ArchiveParent => model.go_up(),
+        // BL9626: at the filesystem root the Up target still answers, but it asks for no navigation.
+        Act::UpAtRoot => model.no_parent_folder(),
         Act::NetworkOpen => model.open_network(),
         Act::NetworkAddress => {},
         Act::NetworkSubmit => model.connect_network(),
@@ -666,6 +675,17 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
             }
         }
         Act::PropGoToLink => model.properties_go_to_link(),
+        Act::PropLinkTarget => {
+            if let Some(ActiveDialog::Properties(p)) = model.active_dialog.as_mut() {
+                // a click on the text selects nothing and puts the caret at its end; the selection is made by
+                // dragging across the text (BL10064) — here the hit anchors the caret
+                if let Some(t) = &p.link_target {
+                    let n = t.to_string_lossy().chars().count();
+                    p.link_sel = (n, n);
+                }
+            }
+        }
+        Act::PropOpenOriginal(target) => model.properties_open_original(target.clone()),
         Act::PropCalcSize => model.properties_calculate_size(),
         Act::PropApp(i) => {
             if let Some(ActiveDialog::Properties(p)) = model.active_dialog.as_mut() {

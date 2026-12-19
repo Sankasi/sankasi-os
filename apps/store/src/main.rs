@@ -58,6 +58,11 @@ mod bl5294_tests;
 #[cfg(test)]
 mod bl5294_layout_tests;
 #[cfg(test)]
+#[path = "bl5293_loop86_tests.rs"]
+mod bl5293_loop86_tests;
+#[cfg(test)]
+mod bl5293_solid_body_tests;
+#[cfg(test)]
 mod bl5604_tests;
 #[cfg(test)]
 mod bl9006_tests;
@@ -230,7 +235,6 @@ fn main() {
     // `renderer` is the content (below the row); `full` is the whole surface
     let mut renderer = Renderer::new_scaled_f(1200, 800 - title_h, window.scale_f());
     let mut full = Renderer::new_scaled_f(1200, 800, window.scale_f());
-    let mut glass_white = Renderer::new(1, 1);
     let mut font = FontCache::new(13.0);
 
     // BL9035 (loop 66: the freshly opened Store was a bare dark window): the FIRST frame is committed here, the moment the window exists, from a shell
@@ -367,7 +371,6 @@ fn main() {
     let mut raw_y: i32 = 0;
     let mut last_title_press: Option<std::time::Instant> = None;
     let mut title_maximized = false;
-    let mut vibrancy_supported = false;
     let mut last_hits = String::new();
 
     // Package links use the same metadata review as visible Install controls.
@@ -1164,20 +1167,11 @@ fn main() {
             state.tick_progress(std::time::Instant::now(), theme.reduce_motion);
             // BL5282: advance hero carousel every 6s when not paused
             state.tick_v3_hero_carousel(std::time::Instant::now());
-            // the sidebar is a vibrancy region: the compositor frosts the desktop under it and the frame leaves its background
-            // transparent (the Argb frame of `matte_frame`); not under Reduce transparency, nor where the compositor has no
-            // vibrancy protocol (then the frame is the opaque glass-tint one, as before)
-            let (lw, lh) = if unified { full.size() } else { renderer.size() };
-            // BL5167: combine sidebar (material 0) and card (material 4) vibrancy regions
-            // so the content area gets frosted card glass per docs/design/card-glass.md §1.1
-            // (blur 28/24, sat 1.5/1.3, tint [18,18,24]/[240,242,246], alpha 0.42/0.48).
-            // BL10056 (owner rule: no glass on bodies): only the sidebar is a frosted region. The content area was declared a card
-            // region too (BL5167); on the test machine's GPU path the frost then covered the Discover cards' text (blank gradient cards).
-            let regions = design::sidebar_vibrancy_regions(&theme, lw, lh);
-            if window.set_vibrancy(&regions) && !regions.is_empty() {
-                vibrancy_supported = true;
-            }
-            let vibrancy_on = vibrancy_supported && !regions.is_empty();
+            // BL5293 (review loop #90 and #117, top-10 #1; owner's solid rule of 15 Dec): the Store window is a solid
+            // body. No vibrancy region is declared and the frame is presented as opaque XRGB — never the glass/matte ARGB:
+            // on the GPU path the matte left the title row, the footer strip and the 48 px padding strip at alpha 0, so the
+            // desktop showed through the window as two bands with a stray progress disc on them (12-store-grid.png).
+            let _ = window.set_vibrancy(&store_vibrancy_regions());
             state.permissions_height.set(renderer.size().1);
             state.titlebar_buttons.set(window.titlebar_buttons());
             sfocus.sync(&state, renderer.size().0);
@@ -1186,73 +1180,15 @@ fn main() {
             a11y_pub.publish(&tree);
             a11y.publish(&tree);
             let tb = window.titlebar_buttons();
-            // BL5167 (VERIFY FAIL fix): do NOT clear vibrancy regions here — the card
-            // regions declared above must persist through glass_frame → present_argb
-            // so the compositor draws frosted card glass on the GPU path. Clearing
-            // them before presentation caused cards to render as flat panes.
-            if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                let argb = if unified {
-                    sankasi_toolkit::vibrancy::glass_argb(&mut full, &mut glass_white, &theme, |b, t| {
-                        draw_frame(&mut renderer, t, &mut font, &state);
-                        sfocus.fm.draw_focus_ring(&mut renderer, t);
-                        compose(b, &renderer, t, &mut font, &state, tb);
-                    })
-                } else {
-                    sankasi_toolkit::vibrancy::glass_argb(&mut renderer, &mut glass_white, &theme, |b, t| {
-                        draw_frame(b, t, &mut font, &state);
-                        sfocus.fm.draw_focus_ring(b, t);
-                    })
-                };
-                window.present_argb(&argb);
-            } else if unified {
-                let mut paint = |r: &mut Renderer| {
-                    draw_frame(&mut renderer, &theme, &mut font, &state);
-                    sfocus.fm.draw_focus_ring(&mut renderer, &theme);
-                    compose(r, &renderer, &theme, &mut font, &state, tb);
-                };
-                if let Some(mut argb) = paint_for_presentation(&mut full, &mut paint, vibrancy_on) {
-                    // BL9441 (astra53/store-sidebar-text-pass): paint sidebar text once
-                    // after matte composition using premultiplied glyph coverage so
-                    // antialiased edges are not captured in the two-pass diff.
-                    {
-                        let (w, h) = full.size_px();
-                        let mut text_buf = Renderer::new(w, h);
-                        text_buf.pixels_mut().copy_from_slice(&argb);
-                        v3_discover::draw_v3_sidebar_content(
-                            &mut text_buf, &theme, &mut font,
-                            0, 0, crate::browse_model::V3_SIDEBAR_W as u32, h as u32, &state,
-                        );
-                        for (i, px) in text_buf.pixels().iter().enumerate() {
-                            if *px & 0xFF00_0000 != 0 { argb[i] = *px; }
-                        }
-                    }
-                    window.present_argb(&argb);
-                } else {
-                    window.present(full.pixels());
-                }
+            // The presented frame: the content below the unified title row when the surface carries it, else the whole
+            // surface; the solid body of the owner rule, opaque end to end.
+            draw_frame(&mut renderer, &theme, &mut font, &state);
+            sfocus.fm.draw_focus_ring(&mut renderer, &theme);
+            if unified {
+                compose(&mut full, &mut renderer, &theme, &mut font, &state, tb);
+                window.present(full.pixels());
             } else {
-                let mut paint = |r: &mut Renderer| {
-                    draw_frame(r, &theme, &mut font, &state);
-                    sfocus.fm.draw_focus_ring(r, &theme);
-                };
-                if let Some(mut argb) = paint_for_presentation(&mut renderer, &mut paint, vibrancy_on) {
-                    // BL9441: paint sidebar text once after matte composition.
-                    {
-                        let (w, h) = renderer.size_px();
-                        let mut text_buf = Renderer::new(w, h);
-                        text_buf.pixels_mut().copy_from_slice(&argb);
-                        v3_discover::draw_v3_sidebar_content(
-                            &mut text_buf, &theme, &mut font,
-                            0, 0, crate::browse_model::V3_SIDEBAR_W as u32, h as u32, &state,
-                        );
-                        for (i, px) in text_buf.pixels().iter().enumerate() {
-                            if *px & 0xFF00_0000 != 0 { argb[i] = *px; }
-                        }
-                    }
-                    window.present_argb(&argb);
-                } else {
-                    window.present(renderer.pixels());
-                }
+                window.present(renderer.pixels());
             }
             // the related apps the app page drew (registered by the drawing): log their rects once per change
             let hits_line: String = if state.active_tab == state::Tab::AppPage && state.reviews_open {
@@ -1584,6 +1520,13 @@ impl Default for LoopDiag {
     }
 }
 
+/// BL5293 (review loop #90 and #117, top-10 #1; owner's solid rule of 15 Dec): the vibrancy regions the Store window
+/// declares — none. The window is a solid body presented as opaque XRGB, so no band of it (title row, footer, padding)
+/// can fall out of a matte and show the desktop through. The loop and the tests read this one contract.
+pub fn store_vibrancy_regions() -> Vec<sankasi_toolkit::vibrancy::Region> {
+    Vec::new()
+}
+
 fn compose(full: &mut Renderer, content: &Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, b: sankasi_toolkit::titlebar::Buttons) {
     blit_content(full, content, theme.token("panel").unwrap_or(theme.panel));
     ui_titlebar::draw(full, theme, font, state, b);
@@ -1603,21 +1546,6 @@ fn blit_content(full: &mut Renderer, content: &Renderer, row_fill: [u8; 3]) {
     for px in dst[..fill_end].iter_mut() { *px = fill; }
     for y in 0..rows {
         dst[(y + off) * w_px as usize..(y + off) * w_px as usize + w].copy_from_slice(&src[y * cw_px as usize..y * cw_px as usize + w]);
-    }
-}
-
-/// Paint exactly the presentation path: Some carries premultiplied ARGB;
-/// None leaves the opaque XRGB fallback in the renderer for Window::present.
-fn paint_for_presentation(
-    renderer: &mut Renderer,
-    paint: &mut dyn FnMut(&mut Renderer),
-    vibrancy_on: bool,
-) -> Option<Vec<u32>> {
-    if vibrancy_on {
-        Some(matte_frame(renderer, paint))
-    } else {
-        paint(renderer);
-        None
     }
 }
 
@@ -1862,7 +1790,9 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     // and the transparent root under glass still show there).
     {
         let sidebar_w = crate::browse_model::SIDEBAR_W as i32;
-        buf.fill_rect(sidebar_w, 0, (w as i32 - sidebar_w).max(0) as u32, h as u32, bl9812_content_plane(theme));
+        // BL5293: the solid plane runs to the bottom edge (the footer strip and the 48 px padding strip under the
+        // content are the body colour too), so no band of the window shows a second tone or the desktop.
+        buf.fill_rect(sidebar_w, 0, (w as i32 - sidebar_w).max(0) as u32, full_height, bl9812_content_plane(theme));
     }
 
     // BL5225: the header area above the card vibrancy region uses the flat
@@ -1942,7 +1872,8 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     // BL4123: the status bar uses the same lifted root fill colour as buf.clear(bg)
     // so it blends seamlessly with the window background — no solid colour band
     // at the bottom edge from a sidebar/window colour mismatch.
-    buf.fill_rect(0, h as i32, w, 28, bg);
+    // BL5293: the footer sits on the solid body, not on the root fill (which a glass frame keys to the desktop).
+    buf.fill_rect(0, h as i32, w, 28, bl9812_content_plane(theme));
     buf.fill_rect(0, h as i32, w, 1, theme.line);
     // BL1959: the count (left) and the catalogue's date (right), nothing else
     let layout = footer_layout(state, font, w as i32);
@@ -2785,47 +2716,29 @@ mod bl10070_tests;
 #[path = "bl5414_tests.rs"]
 mod bl5414_tests;
 
-mod bl5167_store_vibrancy_persistence_tests {
+mod bl5293_solid_window_contract_tests {
+    /// BL5293 supersedes BL5167/BL10056's frosted declarations: the Store window is a solid body (owner's solid rule,
+    /// review loop #90 and #117 top-10 #1) — the loop declares no vibrancy region and presents an opaque XRGB frame,
+    /// so no band of it can fall out of a matte and show the desktop through.
     #[test]
-    fn bl5167_store_does_not_clear_vibrancy_in_glass_path() {
-        let src = include_str!("main.rs");
-        // Find the glass_wanted branch in the event loop.
-        let glass_start = src.find("glass_wanted(window.vibrancy_supported()")
-            .expect("BL5167: glass_wanted check must exist");
-        // Find the next major branch boundary (else if / else) to bound the glass block.
-        let after = &src[glass_start..];
-        let mut depth = 0i32;
-        let mut block_end = 0;
-        for (i, ch) in after.char_indices() {
-            if ch == '{' { depth += 1; }
-            if ch == '}' {
-                depth -= 1;
-                if depth == 0 { block_end = i + 1; break; }
-            }
-        }
-        let glass_block = &after[..block_end];
-        // The glass block must NOT contain set_vibrancy(&[]) — that was the bug.
+    fn bl5293_store_declares_no_vibrancy_regions() {
         assert!(
-            !glass_block.contains("set_vibrancy(&[])"),
-            "BL5167: glass path must NOT clear vibrancy regions with set_vibrancy(&[])"
+            crate::store_vibrancy_regions().is_empty(),
+            "BL5293: the solid Store window declares no vibrancy regions"
         );
     }
 
     #[test]
-    fn bl5167_store_declares_card_regions_before_glass_path() {
+    fn bl5293_store_loop_presents_the_frame_opaquely() {
         let src = include_str!("main.rs");
-        // Card regions must be declared with MATERIAL_CARD (material 4).
+        let needle = ["present_", "argb("].concat();
         assert!(
-            src.contains("MATERIAL_CARD"),
-            "BL5167: Store must declare MATERIAL_CARD vibrancy regions"
-        );
-        // Regions must be passed to set_vibrancy with a non-empty slice.
-        assert!(
-            src.contains("set_vibrancy(&regions)"),
-            "BL5167: Store must pass declared regions to set_vibrancy"
+            !src.contains(&needle),
+            "BL5293: the Store loop must present the opaque frame, never an ARGB one"
         );
     }
 }
+
 
 /// BL9260 (astra42/store-card-glass): store cards use material.card tint
 /// 0.30 dark / 0.38 light for saturated frost that transmits wallpaper hue;

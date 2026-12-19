@@ -129,10 +129,11 @@ mod tests {
     // BL9900: Trackpad, the macOS-style page beside the combined Mouse & Touchpad row
     // BL9883: Wi-Fi is its own pane, beside Network in the Network section, after it.
     // BL10004: Storage joined the sidebar as its own row (sorted section, between Startup Disk and Transfer & Reset).
-    const SIDEBAR_ORDER: [&str; 38] = [
-        "Wi-Fi", "Bluetooth", "Network", "Battery", "Accessibility", "Appearance", "Desktop & Dock", "Displays", "Spotlight", "Wallpaper",
+    // BL9914: the General hub joined the General section, first.
+    const SIDEBAR_ORDER: [&str; 40] = [
+        "Wi-Fi", "Bluetooth", "Network", "Battery", "General", "Accessibility", "Appearance", "Desktop & Dock", "Displays", "Spotlight", "Wallpaper",
         "Notifications", "Sound", "Focus", "Screen Time", "Lock Screen", "Privacy & Security", "Biometrics", "Users & Groups",
-        "Keyboard", "Mouse & Trackpad", "Printers", "Region & Language", "Date & Time", "About", "Updates", "Default Apps", "Apps", "Startup", "Storage", "AirDrop & Handoff", "Autofill & Passwords", "Sharing", "Backups", "Startup Disk", "Transfer & Reset", "Sankasi Assistant", "Fonts", "Media Sharing",
+        "Keyboard", "Mouse & Trackpad", "Printers", "Region & Language", "Date & Time", "About", "Updates", "Default Apps", "Apps", "Startup", "Login Items & Extensions", "Storage", "Nearby Sharing & Continuity", "Autofill & Passwords", "Sharing", "Backups", "Startup Disk", "Transfer & Reset", "Sankasi Assistant", "Fonts", "Media Sharing",
     ];
 
     fn fixture_dir(with_content: &[&str]) -> tempfile::TempDir {
@@ -152,7 +153,7 @@ mod tests {
         let mut sorted = labels.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), 38, // BL9900: Trackpad; BL9940: Desktop & Dock; BL9891: Spotlight; BL9883: Wi-Fi; BL10004: Storage
+        assert_eq!(sorted.len(), 40, // BL9900: Trackpad; BL9940: Desktop & Dock; BL9891: Spotlight; BL9883: Wi-Fi; BL10004: Storage; BL9914: General; BL9909: Login Items & Extensions
             // BL3526: the Biometrics pane, BL2780: Focus
              "every declared pane appears exactly once");
         let (set, refused) = load_set(&[]);

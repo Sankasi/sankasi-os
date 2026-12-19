@@ -5,7 +5,7 @@
 //!
 //! Elements (left to right, matching app.json):
 //!   - C hub logo (opens launcher/hub)
-//!   - Nine-dots app grid button
+//!   - Launcher trigger (the Sankasi brand mark since BL10050; the bar layout still names it appgrid)
 //!   - App menu (☰) for the focused window
 //!   - Running/pinned app icons row
 //!   - Centre title: "<App> - Sankasi OS"
@@ -42,6 +42,12 @@ mod bl9791_golden_tests;
 #[cfg(test)]
 mod bl2719_tests;
 #[cfg(test)]
+#[cfg(test)]
+#[path = "bl9606_tests.rs"]
+mod bl9606_tests;
+#[cfg(test)]
+#[path = "bl9643_tests.rs"]
+mod bl9643_tests;
 #[path = "bl5102_tests.rs"]
 mod bl5102_tests;
 mod bl5217_tests;
@@ -226,6 +232,9 @@ fn main() -> Result<()> {
             }
         }
     };
+    // BL10042: Settings > Battery's percentage and Low Power Mode, as they stand in desktop.json at start
+    state::apply_battery_prefs();
+
     // BL2947: a first login gets the default dock pins (Files, Browser, Terminal, Mail, Calendar, Settings) written to desktop.json
     state.persist_default_pins_on_first_login();
 
@@ -994,6 +1003,12 @@ mod bl9772_tests;
 #[cfg(test)]
 #[path = "bl9873_tests.rs"]
 mod bl9873_tests;
+#[cfg(test)]
+#[path = "bl10088_tests.rs"]
+mod bl10088_tests;
+#[cfg(test)]
+#[path = "bl10042_tests.rs"]
+mod bl10042_tests;
 #[cfg(test)]
 #[path = "bl9872_tests.rs"]
 mod bl9872_tests;

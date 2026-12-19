@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::{tile_label_single_line, tile_label_lines, TOOLTIP_DELAY_MS};
+    use crate::{tile_label_single_line, tile_label_chars, TOOLTIP_DELAY_MS};
 
     /// BL5405: tile_label_single_line produces a single line with ellipsis
     /// when the name exceeds capacity; never wraps to a second line.
@@ -70,7 +70,7 @@ mod tests {
     /// Legacy: tile_label_lines still works for any non-grid callers.
     #[test]
     fn bl5213_tile_label_lines_still_works() {
-        let (l1, l2) = tile_label_lines("Files", 12);
+        let (l1, l2) = tile_label_chars("Files", 12);
         assert_eq!(l1, "Files");
         assert!(l2.is_empty());
     }

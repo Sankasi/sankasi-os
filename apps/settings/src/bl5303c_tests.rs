@@ -176,13 +176,18 @@ fn bl5296_focused_display_row_ring_is_distinct_from_selection_and_the_bottom_is_
             fm.focus(1);
             paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
             layout::set_unified(false);
-            let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+            // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): the keyboard ring is the
+            // owner-approved two-colour inset ring (outer stroke against the surface, inner against
+            // the content), drawn on the focused target's own edge.
+            let (ro, ri) = sankasi_toolkit::focus::focus_ring_spec_pair(&theme, true);
+            let (ring, ring2) = (sankasi_toolkit::render::rgb_to_u32(ro), sankasi_toolkit::render::rgb_to_u32(ri));
             let (pw, ph) = buf.size_px();
-            let ring_n = buf.pixels().iter().filter(|p| **p == ring).count();
-            assert!(ring_n > 40, "{w}x{h} dark={dark}: the focus ring is drawn in the focus_ring colour ({ring_n} px)");
-            // the persistent selection is a fill, not the ring colour: no solid ring-coloured run wider than the 2 px stroke inside the row
+            let ring_n = buf.pixels().iter().filter(|p| **p == ring || **p == ring2).count();
+            assert!(ring_n > 40, "{w}x{h} dark={dark}: the focus ring is drawn in the spec ring colours ({ring_n} px)");
+            // the persistent selection is a fill, not a ring stroke: neither stroke equals the selection
             let sel = theme.token("selected").unwrap_or(theme.accent);
-            assert_ne!(sankasi_toolkit::controls::focus_ring_color(&theme), sel, "dark={dark}: focus ring and selection are different colours");
+            assert_ne!(ro, sel, "dark={dark}: focus ring and selection are different colours");
+            assert_ne!(ri, sel, "dark={dark}: focus ring and selection are different colours");
             // bottom: the last 6 physical rows of the pane column are one colour per pixel column as the rows 40 px above them (empty plane)
             let x = ((w as f32) * s * 0.75) as u32;
             let (a, b) = (buf.pixels()[((ph - 6) * pw + x) as usize], buf.pixels()[((ph - 6 - (40.0 * s) as u32) * pw + x) as usize]);

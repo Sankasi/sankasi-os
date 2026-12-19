@@ -2626,37 +2626,65 @@ pub fn set_fullscreen(state: &mut CompositorState, id: WindowId, fullscreen: boo
 
 // --- BL9700: macOS-style fullscreen-in-own-Space ---
 
-/// BL9700: enter macOS-style fullscreen-in-own-Space. The window gets its own dedicated Space,
-/// the bar auto-hides (reveals on pointer at top edge), and the window fills the output.
-/// Unlike regular fullscreen, this creates a separate workspace for the window.
+/// BL9700: enter macOS-style fullscreen-in-own-Space (design review 13 Dec: the green traffic-light button). The window goes on a
+/// Space of its own (the pane's focus space: a new workspace the window is assigned to and shown on), fills the output, and the
+/// bar hides and comes back when the pointer hits the top edge. Unlike regular fullscreen the window is not left on the full
+/// screen desktop: the desktop keeps its own windows and the full screen one is not there (BL9700's PC5 check found it was).
 pub fn enter_fullscreen_space(state: &mut CompositorState, id: WindowId) -> Result<()> {
     // Already in fullscreen-in-Space: no-op.
     if state.fullscreen_space_window == Some(id) {
         return Ok(());
     }
-    // Exit any existing fullscreen-in-Space first (only one at a time).
+    // Only one at a time: the one before goes back to its desktop first.
     if state.fullscreen_space_window.is_some() {
         exit_fullscreen_space(state);
     }
-    // Enter regular fullscreen first (saves geometry, expands to output).
+    // The desktop the window is on now, before the pane moves it.
+    let home = state.pane.window_workspace(id.0);
+    // set_fullscreen(): the pane's focus space (its own workspace, the window assigned to it and shown on it, the origin
+    // recorded for the way back), the saved geometry, the output bounds and the hidden bars.
     set_fullscreen(state, id, true)?;
-    // Mark as fullscreen-in-Space: bar auto-hides, reveals at top edge.
+    // The shown workspace is the new Space; the output's view of it follows, so a switch away and back (the swipe, the keys,
+    // the Overview) finds the window where it was put.
+    let own = state.pane.window_workspace(id.0);
+    if own != home {
+        state.output_workspaces.clear();
+    }
     state.fullscreen_space_window = Some(id);
+    state.fullscreen_space_home = Some(home);
     state.bar_auto_hide = true;
     state.bar_reveal = false;
     state.bar_reveal_at = None;
-    tracing::info!("BL9700: {:?} entered fullscreen-in-Space", id);
+    tracing::info!("BL9700: {:?} entered fullscreen-in-Space on workspace {own} (home {home})", id);
     Ok(())
 }
 
-/// BL9700: exit macOS-style fullscreen-in-own-Space. Restores the window to its previous
-/// geometry and workspace, makes the bar visible again.
+/// BL9700: the full screen Space (the window's own workspace) and the desktop it came from, for the swipe between Spaces.
+/// None when no window is in one.
+pub fn fullscreen_space_indices(state: &CompositorState) -> Option<(usize, usize)> {
+    let id = state.fullscreen_space_window?;
+    let home = state.fullscreen_space_home?;
+    Some((state.pane.window_workspace(id.0), home))
+}
+
+/// BL9700: exit macOS-style fullscreen-in-own-Space. The window goes back to its desktop (the pane's focus space puts it
+/// there and removes the Space's bookkeeping), the shown workspace follows it back when the desktop still exists, and the bar
+/// is visible again.
 pub fn exit_fullscreen_space(state: &mut CompositorState) {
     let Some(id) = state.fullscreen_space_window.take() else {
         return;
     };
-    // Exit regular fullscreen (restores saved geometry, shows bars).
+    let home = state.fullscreen_space_home.take();
+    // Exit regular fullscreen: the saved geometry back, the pane's focus space exited (the window to its origin workspace,
+    // its Space cleaned up), the bars shown.
     let _ = set_fullscreen(state, id, false);
+    // The shown workspace goes back with the window: the desktop, or the one it was left on when the desktop is gone.
+    if let Some(home) = home {
+        if home < state.pane.workspaces().len() && state.pane.active_workspace() != home {
+            state.pane.switch_workspace(home);
+            state.output_workspaces.clear();
+        }
+    }
     state.bar_auto_hide = false;
     state.bar_reveal = false;
     state.bar_reveal_at = None;
@@ -8501,4 +8529,55 @@ mod bl9953_resize_band_tests {
         assert_eq!(rim_cursor_at(&s, L - 3, B + 3), Some("nesw-resize"));
         assert_eq!(rim_cursor_at(&s, R + 3, B + 3), Some("nwse-resize"));
     }
+
+    // --- BL9700: the green traffic-light button: full screen in the window's own Space ---
+
+    fn bl9700_state() -> CompositorState {
+        let mut state = CompositorState::new(bl9700_output());
+        add_workspace(&mut state); // a second workspace to come back to
+        let id = WindowId(7);
+        add_window(&mut state, id, "Settings".into(), Rect { x: 200, y: 150, width: 640, height: 480 }, String::new());
+        state.windows.get_mut(&id).unwrap().geometry = Rect { x: 200, y: 150, width: 640, height: 480 };
+        state
+    }
+
+    /// The row: click green on Settings -> the window is full screen on a Space of its own, not on the full screen
+    /// desktop (which went back empty).
+    #[test]
+    fn bl9700_green_button_puts_the_window_on_a_space_of_its_own() {
+        let mut state = bl9700_state();
+        let id = WindowId(7);
+        let (home_ws, home_geo) = (state.pane.window_workspace(id.0), state.windows[&id].geometry);
+        let spaces = state.pane.workspaces().len();
+
+        enter_fullscreen_space(&mut state, id).unwrap();
+
+        assert_eq!(state.fullscreen_space_window, Some(id), "marked as full screen in its own Space");
+        assert!(state.windows[&id].fullscreen && state.auto_hide_bars && !state.bar_reveal, "full screen, the bar hides");
+        let g = state.windows[&id].geometry;
+        assert_eq!((g.x, g.y, g.width, g.height), (0, 0, 1920, 1080), "the window fills the output");
+        let own = state.pane.window_workspace(id.0);
+        assert_eq!(state.pane.workspaces().len(), spaces + 1, "a Space was made for it");
+        assert_ne!(own, home_ws, "the window is on a Space of its own");
+
+        // A switch away (a three-finger swipe, the Overview, a keyboard switch) moves the shown workspace; the window stays on its Space.
+        state.pane.switch_workspace(home_ws);
+        assert_eq!(state.pane.window_workspace(id.0), own, "the window did not come along to the desktop");
+        assert!(!is_window_visible(&state, id), "and it is not shown on the desktop it left");
+        crate::windows::switch_workspace(&mut state, own);
+        assert!(is_window_visible(&state, id), "it is there when its Space is shown");
+
+        // Green again: back to the desktop, the window at its old size, its Space gone.
+        exit_fullscreen_space(&mut state);
+        assert_eq!(state.fullscreen_space_window, None);
+        assert!(!state.windows[&id].fullscreen && !state.auto_hide_bars);
+        assert_eq!(state.windows[&id].geometry, home_geo, "the window is back at its size");
+        assert_eq!(state.pane.window_workspace(id.0), home_ws, "back on its desktop");
+        assert_eq!(state.pane.workspaces().len(), spaces, "its Space is gone");
+    }
+
+    fn bl9700_output() -> OutputConfig {
+        OutputConfig { name: "HEADLESS-1".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, ..Default::default() }
+    }
 }
+

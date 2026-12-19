@@ -327,6 +327,12 @@ impl PermissionBroker for FileBroker {
 
 /// Where the location service puts us (geoclue's answer): the fixture is one point, accurate to 120 m.
 pub trait LocationService: Send {
+    /// BL9666: whether a location service is connected on this machine at all. The
+    /// window offers "Use my location" only when this is true; the fixture and a
+    /// wired geoclue answer true, a machine with no service answers false.
+    fn available(&self) -> bool {
+        true
+    }
     fn locate(&mut self) -> Option<(f64, f64, f64, String)>;
 }
 

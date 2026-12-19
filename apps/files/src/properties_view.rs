@@ -30,7 +30,9 @@ pub const BOX: i32 = 20;
 pub const BUTTON_H: i32 = 28;
 
 /// The labels of the rows the spec lists, in order (the extras follow them).
-pub const SPEC_ROWS: [&str; 8] = ["Name", "Kind", "Size", "Location", "Symlink target", "Created", "Modified", "Accessed"];
+/// BL10064: the row is labelled "Link target" (the row text of BL10064), with 13 pt selectable text and 12 px
+/// padding around its value column.
+pub const SPEC_ROWS: [&str; 8] = ["Name", "Kind", "Size", "Location", "Link target", "Created", "Modified", "Accessed"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
@@ -39,6 +41,8 @@ pub enum RowKind {
     Mono,
     Link,
     Size,
+    /// BL10064: the Link target's stored text: 13 pt, selectable, with an Open Original action when the target exists.
+    Target,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +82,7 @@ pub fn rows(p: &Properties) -> Vec<Row> {
         Row { label: "Location".into(), value: loc, kind: RowKind::Mono },
     ];
     if let Some(t) = &p.link_target {
-        out.push(Row { label: "Symlink target".into(), value: t.to_string_lossy().into_owned(), kind: RowKind::Link });
+        out.push(Row { label: "Link target".into(), value: t.to_string_lossy().into_owned(), kind: RowKind::Target });
     }
     for (l, v) in [("Created", created), ("Modified", modified), ("Accessed", accessed)] {
         if !v.is_empty() {
@@ -225,6 +229,21 @@ fn text_at(buf: &mut Renderer, font: &mut FontCache, s: &str, x: i32, y: i32, h:
 fn text_top(buf: &mut Renderer, font: &mut FontCache, s: &str, x: i32, y: i32, c: [u8; 3]) {
     let base = y + font.ascent().round() as i32;
     sankasi_toolkit::text::draw_text_baseline(buf, font, x, base, s, c);
+}
+
+/// BL10064: the Link target row's padding around its 13 pt text (12 px on each side of the value column).
+pub const LINK_PAD: i32 = 12;
+
+/// BL10064: the Link target text's selection as an ordered (start, end) range of characters.
+pub fn link_selection(p: &Properties) -> (usize, usize) {
+    let n = p.link_target.as_ref().map(|t| t.to_string_lossy().chars().count()).unwrap_or(0);
+    let (a, c) = (p.link_sel.0.min(n), p.link_sel.1.min(n));
+    (a.min(c), a.max(c))
+}
+
+/// BL10064: the Link target text's caret position.
+pub fn link_caret(p: &Properties) -> usize {
+    p.link_target.as_ref().map(|t| t.to_string_lossy().chars().count()).unwrap_or(0).min(p.link_sel.1)
 }
 
 fn contains(r: (i32, i32, i32, i32), p: (i32, i32)) -> bool {
@@ -375,6 +394,56 @@ fn draw_general(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p: &Pro
                 let shown = crate::trash_view::start_ellipsis(&row.value, vw, &|s| mono.measure(s).ceil() as i32);
                 text_top(buf, &mut mono, &shown, vx, y, action);
                 controls::add(vx - 2, y - 2, vw as u32, (rh + 4) as u32, Act::PropGoToLink);
+            }
+            RowKind::Target => {
+                // BL10064: the stored target text in 13 pt (the Body role), selectable; 12 px of padding around it.
+                // A broken or looping link says so in words and the glyph, next to the text it cannot resolve.
+                let mut body = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
+                let tx = vx + LINK_PAD;
+                let avail = vw.saturating_sub(2 * LINK_PAD);
+                let chars: Vec<char> = row.value.chars().collect();
+                let (a, b) = link_selection(p);
+                let caret = link_caret(p);
+                let pre: String = chars[..a].iter().collect();
+                let sel: String = chars[a..b].iter().collect();
+                let sel_px = tx + body.measure(&pre).ceil() as i32;
+                if b > a {
+                    let sw = body.measure(&sel).ceil() as i32;
+                    buf.fill_rect_alpha(sel_px, y + 2, sw as u32, (rh - 4) as u32, accent, 90);
+                }
+                let shown = crate::trash_view::start_ellipsis(&row.value, avail, &|s| body.measure(s).ceil() as i32);
+                text_top(buf, &mut body, &shown, tx, y, primary);
+                let caret_pre: String = chars[..caret].iter().collect();
+                let cx = tx + body.measure(&caret_pre).ceil() as i32;
+                buf.fill_rect(cx, y + 3, 1, (rh - 6) as u32, primary);
+                // the text is a selectable field: its hit selects and carries the caret
+                controls::add(tx, y, avail as u32, rh as u32, Act::PropLinkTarget);
+                // the status of the target, and Open Original when the target exists
+                let (status, resolved) = match crate::links::link_info(&p.path) {
+                    Some(li) if li.state == crate::links::LinkState::Ok => ("", li.resolved),
+                    Some(_) => ("Unavailable", None),
+                    None => ("", None),
+                };
+                let open = resolved.filter(|r| r.is_file() || r.is_dir());
+                let mut rx = tx + avail;
+                if !status.is_empty() {
+                    let mut cap2 = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+                    let warn = format!("\u{26A0} {status}");
+                    let sw = cap2.measure(&warn).ceil() as i32;
+                    rx -= sw + 12;
+                    text_at(buf, &mut cap2, &warn, rx, y, rh, theme.token("danger").unwrap_or(crate::links::BADGE_RGB));
+                }
+                if let Some(r) = open {
+                    let mut cap2 = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+                    let ow = cap2.measure("Open Original").ceil() as i32;
+                    rx -= ow + 12;
+                    let hov = contains((rx - 4, y - 2, ow + 8, rh + 4), pointer);
+                    if hov {
+                        aa_round_rect(buf, (rx - 4) as f32, (y - 2) as f32, (ow + 8) as f32, (rh + 4) as f32, 6.0, theme.token("hover").unwrap_or(theme.hover));
+                    }
+                    text_at(buf, &mut cap2, "Open Original", rx, y, rh, action);
+                    controls::add(rx - 4, y - 2, (ow + 8) as u32, (rh + 4) as u32, Act::PropOpenOriginal(r));
+                }
             }
             RowKind::Size => {
                 if p.is_dir && p.size_progress.is_some() {

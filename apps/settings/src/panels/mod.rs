@@ -33,6 +33,8 @@ pub(crate) mod network_motion;
 pub(crate) mod wifi_pane;
 /// BL9904: Storage — the macOS-style storage summary card at the top of the pane.
 pub(crate) mod storage_summary;
+/// BL9914: the General hub — the page About is a sub-page of.
+pub(crate) mod general;
 pub(crate) mod keyboard;
 pub(crate) mod keyboard_motion;
 pub(crate) mod startup;
@@ -47,6 +49,8 @@ mod bl1221_action_regressions;
 mod bl611_tests;
 #[cfg(test)]
 mod bl10028_tests;
+#[cfg(test)]
+mod bl9616_tests;
 pub(crate) mod wallpaper;
 pub(crate) mod monitor_tile;
 mod night_light;
@@ -119,6 +123,8 @@ pub enum Panel {
     RegionLanguage,
     /// BL462: Accessibility pane (sticky keys, slow keys, bounce keys, OSK).
     Accessibility,
+    /// BL9914: the General hub — macOS keeps About and the other General destinations behind this page.
+    General,
     About,
     Updates,
     /// BL2738: Media Sharing pane — DLNA/UPnP media server configuration.
@@ -133,6 +139,8 @@ pub enum Panel {
     Focus,
     /// BL9892: the macOS-style Sankasi Assistant pane.
     SankasiAssistant,
+    /// BL10090: Sankasi Paired Computers — the machines this one runs apps from.
+    PairedComputers,
     /// BL9896: macOS-style Screen Time pane.
     ScreenTime,
     AirDropHandoff,
@@ -175,6 +183,7 @@ impl Panel {
             Panel::PrivacySecurity => "privacy",
             Panel::LockScreen => "lock-screen",
             Panel::SankasiAssistant => "sankasi-assistant",
+            Panel::PairedComputers => "paired-computers",
             Panel::ScreenTime => "screen-time",
             Panel::AirDropHandoff => "airdrop-handoff",
             Panel::AutofillPasswords => "autofill-passwords",
@@ -186,6 +195,8 @@ impl Panel {
             Panel::Accessibility => "accessibility",
             // BL9891: the Spotlight page's help topic (its "About Search & Privacy…" link).
             Panel::Spotlight => "spotlight",
+            // BL9914: the General hub's identity.
+            Panel::General => "general",
             // Panes without a dedicated help topic fall back to Settings category.
             _ => "unknown",
         }
@@ -221,6 +232,8 @@ impl Panel {
             Panel::Scanners => "Scanners",
             Panel::RegionLanguage => "Region & Language",
             Panel::Accessibility => "Accessibility",
+            // BL9914: the General hub the About sub-page sits on.
+            Panel::General => "General",
             Panel::About => "About",
             Panel::Updates => "Updates",
             Panel::MediaSharing => "Media Sharing",
@@ -230,8 +243,10 @@ impl Panel {
             // BL2780: Focus mode allowed-apps editor.
             Panel::Focus => "Focus",
             Panel::SankasiAssistant => "Sankasi Assistant",
+            Panel::PairedComputers => "Paired Computers",
             Panel::ScreenTime => "Screen Time",
-            Panel::AirDropHandoff => "AirDrop & Handoff",
+            // BL9991: BL9905 mapped AirDrop to Sankasi Nearby Sharing; the row carries our own name.
+            Panel::AirDropHandoff => "Nearby Sharing & Continuity",
             Panel::AutofillPasswords => "Autofill & Passwords",
             Panel::Sharing => "Sharing",
             Panel::Backups => "Backups",
@@ -241,6 +256,17 @@ impl Panel {
             Panel::Windows => "Windows",
             Panel::Spotlight => "Spotlight",
             Panel::Contributed(c) => c.title,
+        }
+    }
+
+    /// BL5302 (defect/26-settings-power, loop #131, review 2026-12-18-1250): "Call this 'Power' on a
+    /// desktop without a battery." The name drawn on screen (the sidebar row and the window title) follows
+    /// the hardware; `label()` stays the stable name that env selection, the a11y tree, the search summaries
+    /// and the tests key on.
+    pub fn drawn_label(&self) -> &'static str {
+        match self {
+            Panel::Power if !power_has_battery() => "Power",
+            _ => self.label(),
         }
     }
 
@@ -282,6 +308,8 @@ impl Panel {
             Panel::Scanners => "printer",
             Panel::RegionLanguage => "globe",
             Panel::Accessibility => "accessibility",
+            // BL9914: the General hub's mark (the same glyph the sidebar draws for it).
+            Panel::General => "settings",
             Panel::About => "info",
             Panel::Updates => "refresh",
             // BL4268: no dedicated share tile; use wifi (network-adjacent sharing).
@@ -290,17 +318,24 @@ impl Panel {
  Panel::RemoteLogin => "shield",
  // BL2780: Focus mode allowed-apps editor.
  Panel::Focus => "moon",
- // BL9991: use shipped colored tiles; generic key/share names have no
- // settings SVG and fell back to blank square placeholders.
- Panel::SankasiAssistant => "shield",
- Panel::ScreenTime => "clock",
- Panel::AirDropHandoff => "wifi",
- Panel::AutofillPasswords => "security",
+            // BL9991: the Assistant, Autofill & Passwords and Backups rows draw the new tiles
+            // settings-assistant / settings-autofill / settings-backup (the same tiles the panes.toml symbols name),
+            // in house style like every other row; a blank square placeholder is never the result.
+            Panel::SankasiAssistant => "assistant",
+            // BL10090: Paired Computers. globe is the tile Region & Language uses and BL4250
+            // proved draws; the generic names BL9991 found blank are not used.
+            Panel::PairedComputers => "globe",
+            Panel::ScreenTime => "clock",
+            Panel::AirDropHandoff => "share",
+            Panel::AutofillPasswords => "autofill",
             Panel::Sharing => "share",
- Panel::Backups => "storage",
+            // BL9991: the sidebar draws the settings-backup.svg tile (the declaration's symbol); icons.json carries
+            // the "assistant"/"backup"/"autofill" glyph names so the toolkit's IconCache::has() resolves them too.
+            Panel::Backups => "backup",
             Panel::StartupDisk => "settings",
-            Panel::TransferReset => "settings",
-            Panel::LoginItemsExtensions => "settings",
+            // BL9991: the sidebar draws the settings-transfer.svg tile; "settings" is the toolkit glyph the row used.
+            // BL9991: the sidebar draws the settings-transfer.svg tile; icons.json carries a "transfer" glyph.
+            Panel::TransferReset => "transfer",
             Panel::LoginItemsExtensions => "settings",
  Panel::Windows => "desktop",
             // BL9891: the Spotlight page's mark — the search glyph the launcher field uses.
@@ -553,6 +588,7 @@ impl Panel {
             Panel::PrivacySecurity => draw_privacy_security_mac(buf, theme, font, x, content_y, w),
             Panel::LockScreen => draw_lock_screen(buf, theme, font, x, content_y, w),
             Panel::SankasiAssistant => draw_sankasi_assistant(buf, theme, font, x, content_y, w),
+            Panel::PairedComputers => draw_paired_computers(buf, theme, font, x, content_y, w),
             Panel::ScreenTime => draw_screen_time(buf, theme, font, x, content_y, w),
             Panel::AirDropHandoff => draw_airdrop_handoff(buf, theme, font, x, content_y, w),
             Panel::AutofillPasswords => draw_autofill_passwords(buf, theme, font, x, content_y, w),
@@ -575,6 +611,8 @@ impl Panel {
             Panel::Scanners => draw_scanner(buf, theme, font, x, content_y, w),
             Panel::RegionLanguage => draw_region_language(buf, theme, font, x, content_y, w),
             Panel::Accessibility => draw_accessibility(buf, theme, font, x, content_y, w),
+            // BL9914: the General hub — About and the other General destinations, as the capture lists them.
+            Panel::General => general::draw(buf, theme, font, x, content_y, w),
             Panel::About => draw_about(buf, theme, font, x, content_y, w),
             Panel::Updates => updates::draw(buf, theme, font, x, content_y, w),
             Panel::MediaSharing => media_sharing::draw(buf, theme, font, x, content_y, w),
@@ -776,6 +814,24 @@ pub(crate) fn wifi_details_open(ssid: &str) -> bool {
 }
 pub(crate) fn wifi_details_is_open(ssid: &str) -> bool {
     WIFI_DETAILS.with(|o| o.borrow().as_deref() == Some(ssid))
+}
+
+/// BL9660 (pc5audit/settings-network-state): the Wi-Fi connection label, bound to the
+/// actual state the switches show. With the Wi-Fi switch off no connection exists, so the
+/// label says "Not connected" even if a snapshot still carries an SSID; with Airplane mode
+/// on and the Wi-Fi radio re-enabled it says so explicitly (BL9712), so the switches, the
+/// connection status and the explanatory text agree with the resulting state.
+pub(crate) fn wifi_connected_label(status: &crate::network::NetworkStatus) -> String {
+    let Some(ssid) = status.connected_ssid.as_deref() else {
+        return "Not connected".into();
+    };
+    if !status.wifi_enabled {
+        return "Not connected".into();
+    }
+    if crate::network::diagnostics::airplane_mode::is_on() {
+        return format!("{ssid} — re-enabled during Airplane mode");
+    }
+    ssid.to_string()
 }
 
 /// BL5520: draw the reflowed network cards — Airplane Mode, Physical Connection,
@@ -2390,6 +2446,34 @@ pub(crate) fn divider_ink(theme: &Theme) -> [u8; 3] {
     sankasi_toolkit::anim::mix(base, border, 0.35)
 }
 
+/// BL9603 (astra57/appearance-divider-insets, P2): the ONE separator a card's rows draw between them. The review
+/// (`23-settings-appearance.png`, the Fonts and Accessibility groups) read the rules as dark lines that dominated
+/// the card: they were the raw `border` token at full strength. A separator is drawn ONCE, one LOGICAL pixel
+/// tall (the buffer's scale decides how many physical rows that is), in the divider token at
+/// [`SEPARATOR_ALPHA`] over whatever the card painted there, and inset [`sankasi_toolkit::spacing::CARD_PAD`]
+/// (12 px) from both card sides so it never joins the card's perimeter.
+pub(crate) const SEPARATOR_ALPHA: f32 = 0.12;
+
+/// The colour a separator carries: the theme's divider token.
+pub(crate) fn separator_ink(theme: &Theme) -> [u8; 3] {
+    theme.token("divider").unwrap_or(theme.line)
+}
+
+/// Draw the separator between two rows of one card: `x`/`w` are the card's bounds and `y` the row's bottom edge.
+/// The caller passes no separator for a card's final row.
+pub(crate) fn draw_row_separator(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32) {
+    let inset = sankasi_toolkit::spacing::CARD_PAD as i32;
+    let dw = w.saturating_sub((2 * inset) as u32);
+    if dw == 0 {
+        return;
+    }
+    #[cfg(test)]
+    LINE_LOG.with(|l| l.borrow_mut().push((x + inset, y, dw)));
+    // blend_rect composites the divider token at SEPARATOR_ALPHA over the card's own fill and converts the
+    // logical width and height to physical pixels, so the rule stays one logical pixel at every scale.
+    sankasi_toolkit::anim::blend_rect(buf, x + inset, y, dw, 1, separator_ink(theme), SEPARATOR_ALPHA);
+}
+
 /// BL9843 (design-gap/settings-layout-and-borders, P1) tests: Settings uses ONE
 /// separator system — every in-card row divider draws the same quiet ink derived
 /// from the theme, not per-call-site tokens at full strength (the review read the
@@ -2983,6 +3067,35 @@ pub const PREVIEW_LABEL_H: u32 = 30;
 pub const PREVIEW_GUTTER_SIDE: u32 = 12;
 pub const PREVIEW_GUTTER_TOP: u32 = 8;
 pub const PREVIEW_GUTTER_BOTTOM: u32 = 12;
+/// BL9990 (owner/settings-mouse-preview-overlap, P0): the clear band between the instruction line under
+/// "Pointer speed preview" and the top of the preview surface. The preview used to start inside the line's own
+/// box, so its frost and rim covered the end of "Move the slider: the cursor shows the travel".
+pub const PREVIEW_HINT_GAP: i32 = 8;
+
+/// BL9990: the y of the instruction line under the "Pointer speed preview" heading, which keeps its
+/// `PREVIEW_LABEL_H` band.
+pub(crate) fn mouse_hint_y(cy: i32) -> i32 {
+    cy + 6 + PREVIEW_LABEL_H as i32
+}
+
+/// BL9990: one line of `font` in the box [`draw_text`] gives it (the same ascent + descent it measures with).
+pub(crate) fn mouse_line_h(font: &FontCache) -> i32 {
+    font.ascent().round() as i32 + font.descent().round() as i32
+}
+
+/// BL9990: the top of the pointer-speed preview surface — the instruction line's own box plus
+/// [`PREVIEW_HINT_GAP`], never inside it.
+pub(crate) fn mouse_preview_y(font: &FontCache, cy: i32) -> i32 {
+    mouse_hint_y(cy) + mouse_line_h(font) + PREVIEW_HINT_GAP
+}
+
+/// BL9990: the preview card's height — heading band, instruction line, the clear gap, the surface, and the
+/// card's 12 px bottom gutter under it.
+pub(crate) fn mouse_preview_card_h(font: &FontCache, cy: i32) -> u32 {
+    let to_surface = mouse_preview_y(font, cy) - cy;
+    (to_surface + SPEED_PREVIEW_H as i32 + PREVIEW_GUTTER_BOTTOM as i32) as u32
+}
+
 /// BL3110: base distance the cursor traverses at speed 1.0 (px).
 const SPEED_PREVIEW_BASE_PX: f64 = 100.0;
 /// BL3110: cursor dot radius in the preview.
@@ -4183,6 +4296,12 @@ fn draw_empty_state_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
 #[path = "bl4721_tests.rs"]
 mod bl4721_tests;
 
+/// BL5296 (defect/20-settings-focus-ring, review 2026-12-18): the no-adapter Wi-Fi empty state's actions, centring
+/// and quiet card edge.
+#[cfg(test)]
+#[path = "bl5296_wifi_empty_tests.rs"]
+mod bl5296_wifi_empty_tests;
+
 #[allow(unused_imports)] // BL5276: re-exports used by sibling test modules
 #[path = "bl5080_tests.rs"]
 #[cfg(test)]
@@ -4201,6 +4320,9 @@ mod bl9881_tests;
 #[allow(unused_imports)]
 #[path = "bl9602_tests.rs"]
 mod bl9602_tests;
+#[cfg(test)]
+#[path = "bl9603_tests.rs"]
+mod bl9603_tests;
 #[cfg(test)]
 #[path = "bl9887_tests.rs"]
 mod bl9887_tests;
@@ -4567,15 +4689,9 @@ pub(crate) fn draw_network_snapshot(
         return;
     }
     let ip = status.ip_address.as_deref().unwrap_or("No address");
-    // BL9712 (pc5audit/settings-airplane-state): when Airplane mode is on but
-    // the Wi-Fi radio has been re-enabled, the status row says so explicitly so
-    // switches, connection status and explanatory text agree with the state.
-    let airplane_exception = crate::network::diagnostics::airplane_mode::is_on() && status.wifi_enabled;
-    let connected: String = if airplane_exception {
-        format!("{} — re-enabled during Airplane mode", status.connected_ssid.as_deref().unwrap_or("Not connected"))
-    } else {
-        status.connected_ssid.as_deref().unwrap_or("Not connected").to_string()
-    };
+    // BL9712 (pc5audit/settings-airplane-state) + BL9660: the connection row is bound
+    // to the actual radio state (wifi_connected_label below).
+    let connected = wifi_connected_label(&status);
     // BL9652 (settings/network-misalignment): Wi-Fi status card height normalized
     // to 88px matching the summary card above, eliminating uneven vertical rhythm
     // between sections. Previously 40+2*28=96px created an 8px misalignment.
@@ -6580,21 +6696,47 @@ pub(crate) fn inactivity_stage_label(stage: &str, secs: u64) -> String {
     format!("{stage}: {}", hits::rounded_idle_label(secs))
 }
 
+/// BL5302 (defect/26-settings-power, loop #131, review 2026-12-18-1250): the inactivity
+/// timeline's cumulative label — the elapsed time since the session went idle at which the
+/// stage fires, not the stage's own per-step duration ("Blank at 7 minutes").
+pub(crate) fn cumulative_stage_label(stage: &str, cum_secs: u64) -> String {
+    format!("{stage} at {}", hits::rounded_idle_label(cum_secs))
+}
+
+/// BL5302 (loop #131): the scheduled stages in order with each one's cumulative elapsed
+/// time — the running total of the scheduled durations, since a stage fires after the
+/// previous one — and the track's full scale (the last scheduled stage's cumulative time).
+/// Stages set to Never (0) fire nowhere and are omitted.
+pub(crate) fn inactivity_timeline_cumulative<'a>(stages: &[(&'a str, u64)]) -> (Vec<(&'a str, u64)>, u64) {
+    let mut out: Vec<(&'a str, u64)> = Vec::new();
+    let mut run: u64 = 0;
+    for (label, secs) in stages {
+        if *secs == 0 {
+            continue;
+        }
+        run += *secs;
+        out.push((label, run));
+    }
+    (out, run)
+}
+
 fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
-    let bat = crate::power::get_battery_state();
     let card_w = w;
+    let mut low_bat_bottom = 0i32;
+    let mut bg_activity_bottom = 0i32;
 
     // BATTERY section.
     // BL9093: removed redundant "Power" overline; single "Power profiles" heading below
     // BL5302 loop #76: the battery info row only draws with has_battery, so a machine without one has no label at all
     // (the old desktop-only label was stale text kept alive by a dead branch).
-    let bat_label = {
-        let status = if bat.charging { "Charging" } else { "On battery" };
-        match &bat.time_remaining {
-            Some(t) => format!("{}% - {} ({})", bat.percent, status, t),
-            None => format!("{}% - {}", bat.percent, status),
-        }
-    };
+    // BL5302 (defect/26-settings-power, loop #138 review 2026-12-16: "the battery
+    // wording does not clearly reconcile charged versus on-battery status"): the
+    // legacy "Battery — NN% - On battery" row is gone. It re-stated the charge
+    // state a second time, from a different source than the header summary
+    // (charging_status), so a charged-but-not-charging machine read "Charged"
+    // above and "100% - On battery" below. The header's charging status is the
+    // pane's one authoritative power-source summary; the health bar below still
+    // states the measured charge.
     // BL5302 (defect/26-settings-power, loop #76): a machine with no battery gets none of its sections and no stale
     // text. One answer — power_has_battery(): the charge state OR the firmware's health report — decides every
     // section: no stale desktop row, no Battery Health card reading "Not available" with an empty
@@ -6623,11 +6765,9 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     ry += 12; // 12 px gap between cards
     // BL4081: replace long dividers with card-based grouping. Each group is an e1 card
     // with 12 px card padding (sankasi_toolkit::spacing::CARD_PAD).
-    // Card 1: Battery info.
+    // Card 1: the battery percentage switch (the old "Battery — NN% - state" info
+    // row was removed with BL5302 loop #138; see the note above).
     if has_battery {
-        draw_card_with_depth(buf, theme, x, ry, card_w, ROOMY_ROW_HEIGHT);
-        draw_card_row_height(buf, font, x, ry, card_w, "Battery", &bat_label, theme, false, ROOMY_ROW_HEIGHT);
-        ry += ROOMY_ROW_HEIGHT as i32 + 12; // 12 px gap between cards
         // BL9873: the percentage beside the battery in the top bar (owner default: off)
         draw_card_with_depth(buf, theme, x, ry, card_w, card_height(1));
         draw_switch_row(buf, font, theme, x, ry, card_w, "Show percentage", crate::desktop_config::load().show_battery_percentage, false);
@@ -6830,8 +6970,82 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // Remove trailing gap before next section.
     ry -= profile_gap;
     ry += 12; // 12 px gap between cards
-    // BL3960: 12 px gap (section_gap) between profiles card and idle controls card.
+    // BL3960: 12 px gap (section_gap) between profiles card and the Actions section.
     ry += 12;
+    // ACTIONS section — icon-above-label tiles, separated from the roomy rows by the section gap.
+    // BL5302 (defect/26-settings-power, loop #131, review 2026-12-18-1250): "Keep power actions
+    // fully visible and separate from routine configuration." The tiles used to sit below the
+    // inactivity group and the timeline, so the review's capture caught them clipped at the
+    // viewport's bottom edge; they now sit directly after Power profiles — in view when the
+    // pane opens — with their own section and card between them and the routine configuration.
+    let ay = ry;
+    draw_section_header(buf, font, x, ay, "Actions", theme);
+    // BL1700: the three tiles share the card's full inner width (the card is the content width)
+    let tile_gap: u32 = 12;
+    let tile_w: u32 = (card_w.saturating_sub(24 + 2 * tile_gap)) / 3;
+    let tile_size: u32 = 88;
+    let actions: &[(&str, &str, crate::glyphs::Glyph)] = &[
+        // BL9824 (power-action-labels): Sleep, Restart, Shut Down: the words macOS and the system menu use
+        ("Sleep", "suspend", crate::glyphs::Glyph::Suspend),
+        ("Restart", "restart", crate::glyphs::Glyph::Restart),
+        ("Shut Down", "shutdown", crate::glyphs::Glyph::ShutDown),
+    ];
+    let card_h = tile_size + 16;
+    // BL5302 loop #73/#74: content extents reported to the host at the end of
+    // draw_power so the pane scrolls (the actions tiles clear the footer).
+    let actions_card_bottom = ay + section_h() + card_h as i32;
+    draw_card_with_depth(buf, theme, x, ay + section_h(), card_w, card_h);
+    for (i, (label, _icon_name, glyph)) in actions.iter().enumerate() {
+        let tx = x + 12 + (i as u32 * (tile_w + tile_gap)) as i32;
+        // the last tile takes the rounding, so the row ends exactly at the card's inner right edge
+        let tile_w = if i + 1 == actions.len() { card_w.saturating_sub(24 + i as u32 * (tile_w + tile_gap)) } else { tile_w };
+        let ty = ay + section_h() + 8;
+        // BL9568 (astra56/power-action-frost-source): sample session-action
+        // tiles from the card, not from the window backdrop. BL9874: the card is solid, so a
+        // tile is the next solid step of the same material (the separator / row-hover colour).
+        let bl9568_tile_fill = if solid_card_material(theme).is_some() {
+            sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Separator, theme.dark).body
+        } else {
+            sankasi_toolkit::controls::raised(theme)
+        };
+        buf.fill_rounded_rect(tx, ty, tile_w, tile_size, 12, bl9568_tile_fill);
+        // BL2425: session action icons use neutral text_secondary; only destructive actions (Restart, Shut Down)
+        // take the danger token. Suspend is not destructive and must not use accent blue (design review screen 26).
+        // BL9569: flat 16 px danger symbol — no tinted circle background, just the glyph at 16 px diameter.
+        let tint = if *glyph != crate::glyphs::Glyph::Suspend { theme.token("danger").unwrap_or([255, 116, 121]) } else { theme.token("text_secondary").unwrap_or(theme.fg) };
+        let (gx, gy) = (tx + tile_w as i32 / 2, ty + 32);
+        // the Sankasi icon theme's symbolic action icon (system-suspend / system-reboot / system-shutdown); the drawn glyph
+        // stands in only when the theme is not installed. BL9569: render at 16 px (flat symbol, no backing circle).
+        let theme_name = match glyph {
+            crate::glyphs::Glyph::Suspend => "system-suspend",
+            crate::glyphs::Glyph::Restart => "system-reboot",
+            crate::glyphs::Glyph::ShutDown => "system-shutdown",
+        };
+        match sankasi_toolkit::icon_theme::render(theme_name, 16, tint) {
+            Some(bmp) => sankasi_toolkit::icons::blit_icon(buf, &bmp, gx - 8, gy - 8),
+            None => crate::glyphs::draw(buf, *glyph, gx, gy, 8.0, tint),
+        }
+        let label_w = font.measure(label);
+        let lx = tx + ((tile_w as i32) - (label_w as i32)) / 2;
+        let ly = ty + tile_size as i32 - 24;
+        // BL2437: Restart and Shut Down end the session: their labels use the text_destructive role (window-menu.md section 6).
+        // BL9569: resolve destructive foreground against the tile's composited fill at WCAG AA 4.5:1 minimum;
+        // no text outlines — contrast is achieved by tuning the ink, not by adding strokes.
+        let label_ink = if *glyph == crate::glyphs::Glyph::Suspend {
+            theme.fg
+        } else {
+            destructive_ink_on_tile(theme, bl9568_tile_fill)
+        };
+        draw_text(buf, font, lx, ly, label, label_ink);
+        // each tile asks the compositor for the platform confirm dialog; the action runs only when confirmed there
+        let word: &'static str = match *_icon_name {
+            "suspend" => "suspend",
+            "restart" => "restart",
+            _ => "power-off",
+        };
+        hits::add(tx, ty, tile_w, tile_size, Act::Session(word));
+    }
+    ry = actions_card_bottom + SECTION_GAP;
     // BL4081: Card 5 — Idle controls (no internal dividers; each row stands alone in the card).
     let idle_rows_n: u32 = 5 + if has_battery { 4 } else { 0 };
     let idle_bottom_pad: u32 = 24; // BL5198: increased from 12 so Suspend row clears footer
@@ -7000,7 +7214,12 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // from finite (non-zero) durations so Never stages don't fabricate
     // time positions. Stages with secs == 0 are omitted from the
     // timeline markers and listed in a "Not scheduled" line inside the card.
-    let tl_max = ladder.iter().copied().filter(|&s| s > 0).max().unwrap_or(0);
+    // BL5302 (defect/26-settings-power, loop #131, review 2026-12-18-1250): "The timeline
+    // should express cumulative elapsed time clearly because its sequential timing differs
+    // from common expectations." A stage fires after the previous one, so its marker and its
+    // label carry the running total of the scheduled durations — the elapsed time since the
+    // session went idle — not its own per-step duration.
+    let (tl_cum, tl_max) = inactivity_timeline_cumulative(&tl_stages);
     // BL5302 loop #80: the Never stages are known before the card is sized, so
     // the summary line gets room INSIDE the card instead of below its edge.
     let mut not_scheduled: Vec<&str> = Vec::new();
@@ -7012,10 +7231,10 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // BL5302 loop #80: 58 px holds the track + one label line (bottom pad 11);
     // 76 px adds the summary line (its bottom at tl_top + 68, pad 8).
     let tl_card_h: u32 = if not_scheduled.is_empty() { 58 } else { 76 };
-    // BL5302 (loop #59: "clarify whether inactivity timings are cumulative"): the
-    // header carries the one-line rule — each stage starts when the previous one
-    // fires, so the times are per step, not a total elapsed time.
-    draw_section_header_desc(buf, font, x, tl_y, "Inactivity timeline", "Stages run in order — each starts after the previous one fires; the times are per step, not a total.", theme);
+    // BL5302 (loop #59: "clarify whether inactivity timings are cumulative", reworked by
+    // loop #131, review 2026-12-18-1250): the header carries the one-line rule — the times
+    // are the cumulative elapsed time since the session went idle, not per-step durations.
+    draw_section_header_desc(buf, font, x, tl_y, "Inactivity timeline", "Stages run in order — each stage fires this long after the session went idle; the times are cumulative, not per step.", theme);
     // BL5302 loop #80: +16 px is the description band the header owns (BL5000:
     // "the caller advances 16 px more"), so the caption never sits under the card.
     let tl_top = tl_y + section_h() + 16;
@@ -7037,19 +7256,16 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // BL9567: the disabled (Never) stages were collected above, before the card
     // was sized, so the summary line is measured with the card (BL5302 loop #80).
     let mut finite_idx: usize = 0;
-    for (_idx, (_label, secs)) in tl_stages.iter().enumerate() {
-        if *secs == 0 {
-            // BL9567: omit timed marker for disabled stage; its name is already
-            // in the "Not scheduled" summary line rendered inside the card below.
-            continue;
-        }
-        let frac = if tl_max > 0 { *secs as f32 / tl_max as f32 } else { 0.0 };
+    for (label, cum) in tl_cum.iter() {
+        let frac = if tl_max > 0 { *cum as f32 / tl_max as f32 } else { 0.0 };
         let mx = tl_bar_x + (frac * tl_bar_w as f32).round() as i32;
         // Stage marker: a small accent dot on the track.
         buf.fill_circle(mx, tl_bar_y + tl_bar_h as i32 / 2, 4, tl_accent);
         // BL5302 loop #73: one label line under the track; finite_idx keeps the
-        // drawn (finite) stages ordered so only markers get a label.
-        let lbl = inactivity_stage_label(_label, *secs);
+        // drawn (finite) stages ordered so only markers get a label. BL5302
+        // loop #131: the label is the cumulative elapsed time at which the
+        // stage fires, so the track reads as one growing clock.
+        let lbl = cumulative_stage_label(label, *cum);
         let lw = font.measure(&lbl) as i32;
         let lx = (mx - lw / 2).clamp(tl_bar_x, tl_bar_x + tl_bar_w as i32 - lw);
         let ly = tl_bar_y + tl_bar_h as i32 + 6;
@@ -7128,82 +7344,18 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     draw_toggle(buf, stx, sty, cfg.session_restore, theme);
     hits::add(x, sr_y, card_w, sr_h, Act::SessionRestore);
 
-    // ACTIONS section — icon-above-label tiles, separated from the roomy rows by the section gap.
-    let ay = sr_y + sr_h as i32 + SECTION_GAP;
-    draw_section_header(buf, font, x, ay, "Actions", theme);
-    // BL1700: the three tiles share the card's full inner width (the card is the content width)
-    let tile_gap: u32 = 12;
-    let tile_w: u32 = (card_w.saturating_sub(24 + 2 * tile_gap)) / 3;
-    let tile_size: u32 = 88;
-    let actions: &[(&str, &str, crate::glyphs::Glyph)] = &[
-        // BL9824 (power-action-labels): Sleep, Restart, Shut Down: the words macOS and the system menu use
-        ("Sleep", "suspend", crate::glyphs::Glyph::Suspend),
-        ("Restart", "restart", crate::glyphs::Glyph::Restart),
-        ("Shut Down", "shutdown", crate::glyphs::Glyph::ShutDown),
-    ];
-    let card_h = tile_size + 16;
-    // BL5302 loop #73/#74: content extents reported to the host at the end of
-    // draw_power so the pane scrolls (the actions tiles clear the footer).
-    let actions_card_bottom = ay + section_h() + card_h as i32;
-    let mut low_bat_bottom = 0i32;
-    let mut bg_activity_bottom = 0i32;
-    draw_card_with_depth(buf, theme, x, ay + section_h(), card_w, card_h);
-    for (i, (label, _icon_name, glyph)) in actions.iter().enumerate() {
-        let tx = x + 12 + (i as u32 * (tile_w + tile_gap)) as i32;
-        // the last tile takes the rounding, so the row ends exactly at the card's inner right edge
-        let tile_w = if i + 1 == actions.len() { card_w.saturating_sub(24 + i as u32 * (tile_w + tile_gap)) } else { tile_w };
-        let ty = ay + section_h() + 8;
-        // BL9568 (astra56/power-action-frost-source): sample session-action
-        // tiles from the card, not from the window backdrop. BL9874: the card is solid, so a
-        // tile is the next solid step of the same material (the separator / row-hover colour).
-        let bl9568_tile_fill = if solid_card_material(theme).is_some() {
-            sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Separator, theme.dark).body
-        } else {
-            sankasi_toolkit::controls::raised(theme)
-        };
-        buf.fill_rounded_rect(tx, ty, tile_w, tile_size, 12, bl9568_tile_fill);
-        // BL2425: session action icons use neutral text_secondary; only destructive actions (Restart, Shut Down)
-        // take the danger token. Suspend is not destructive and must not use accent blue (design review screen 26).
-        // BL9569: flat 16 px danger symbol — no tinted circle background, just the glyph at 16 px diameter.
-        let tint = if *glyph != crate::glyphs::Glyph::Suspend { theme.token("danger").unwrap_or([255, 116, 121]) } else { theme.token("text_secondary").unwrap_or(theme.fg) };
-        let (gx, gy) = (tx + tile_w as i32 / 2, ty + 32);
-        // the Sankasi icon theme's symbolic action icon (system-suspend / system-reboot / system-shutdown); the drawn glyph
-        // stands in only when the theme is not installed. BL9569: render at 16 px (flat symbol, no backing circle).
-        let theme_name = match glyph {
-            crate::glyphs::Glyph::Suspend => "system-suspend",
-            crate::glyphs::Glyph::Restart => "system-reboot",
-            crate::glyphs::Glyph::ShutDown => "system-shutdown",
-        };
-        match sankasi_toolkit::icon_theme::render(theme_name, 16, tint) {
-            Some(bmp) => sankasi_toolkit::icons::blit_icon(buf, &bmp, gx - 8, gy - 8),
-            None => crate::glyphs::draw(buf, *glyph, gx, gy, 8.0, tint),
-        }
-        let label_w = font.measure(label);
-        let lx = tx + ((tile_w as i32) - (label_w as i32)) / 2;
-        let ly = ty + tile_size as i32 - 24;
-        // BL2437: Restart and Shut Down end the session: their labels use the text_destructive role (window-menu.md section 6).
-        // BL9569: resolve destructive foreground against the tile's composited fill at WCAG AA 4.5:1 minimum;
-        // no text outlines — contrast is achieved by tuning the ink, not by adding strokes.
-        let label_ink = if *glyph == crate::glyphs::Glyph::Suspend {
-            theme.fg
-        } else {
-            destructive_ink_on_tile(theme, bl9568_tile_fill)
-        };
-        draw_text(buf, font, lx, ly, label, label_ink);
-        // each tile asks the compositor for the platform confirm dialog; the action runs only when confirmed there
-        let word: &'static str = match *_icon_name {
-            "suspend" => "suspend",
-            "restart" => "restart",
-            _ => "power-off",
-        };
-        hits::add(tx, ty, tile_w, tile_size, Act::Session(word));
-    }
+    // The ACTIONS section moved above the inactivity group (BL5302 loop #131, review
+    // 2026-12-18-1250): "keep power actions fully visible and separate from routine
+    // configuration" — the tiles now sit right after Power profiles, in view when the
+    // pane opens, with their own section and card between them and the routine settings.
 
-    // BL1836: Power Saver on low battery: its own section below the actions, so the rows above keep their places. Without
+    // BL1836: Power Saver on low battery: its own section below the session-restore card, so
+    // the rows above keep their places. Without
     // power-profiles-daemon the control is not drawn and the row says why.
+    let sr_bottom = sr_y + sr_h as i32;
     if has_battery {
         let auto = crate::power::load_power_settings();
-        let hy = ay + section_h() + card_h as i32 + SECTION_GAP;
+        let hy = sr_bottom + SECTION_GAP;
         draw_section_header(buf, font, x, hy, "Low battery", theme);
         let sy = hy + section_h();
         low_bat_bottom = sy + 2 * ROOMY_ROW_HEIGHT as i32;
@@ -7247,10 +7399,9 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         if n_rows > 0 {
             let by = if has_battery {
                 // Below the Low battery section
-                ay + section_h() + card_h as i32 + SECTION_GAP
-                    + section_h() + 2 * ROOMY_ROW_HEIGHT as i32 + SECTION_GAP
+                low_bat_bottom + SECTION_GAP
             } else {
-                ay + section_h() + card_h as i32 + SECTION_GAP
+                sr_bottom + SECTION_GAP
             };
             draw_section_header(buf, font, x, by, "Background Activity", theme);
             let sy = by + section_h();
@@ -7294,6 +7445,10 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     if actions_card_bottom > 0 {
         note_bottom(actions_card_bottom);
     }
+    // BL5302 loop #131: with the Actions section above the inactivity group, a desktop
+    // pane's lowest card is the Restore session card — report its bottom too so the host
+    // still scrolls the whole pane.
+    note_bottom(sr_bottom);
     if low_bat_bottom > 0 {
         note_bottom(low_bat_bottom);
     }
@@ -8583,9 +8738,8 @@ fn draw_appearance_font_row(
     draw_text(buf, font, vx, text_y, value_fit.as_str(), muted);
     draw_chevron_icon(buf, x + card_w as i32 - 24, row_y + row_h / 2 - 4, muted);
     if divider {
-        let border = divider_ink(theme);
-        let dy = row_y + row_h - 1;
-        buf.fill_rect(x + pad, dy, card_w.saturating_sub(2 * pad as u32), 1, border);
+        // BL9603: the separator between the two font rows is the one separator (never the card's last row).
+        draw_row_separator(buf, theme, x, row_y + row_h - 1, card_w);
     }
 }
 
@@ -9097,43 +9251,279 @@ fn draw_sharing(buf:&mut Renderer, theme:&Theme, font:&mut FontCache, x:i32, y:i
 
 fn draw_backups(buf:&mut Renderer,theme:&Theme,font:&mut FontCache,x:i32,y:i32,w:u32){let cx=x+4;let cw=(w as i32-8).max(240) as u32;draw_section_header(buf,font,x,y,"BACKUPS",theme);let cy=y+section_h();draw_solid_settings_card(buf,theme,cx,cy,cw,104);draw_text(buf,font,cx+16,cy+16,"Backups",theme.fg);draw_text(buf,font,cx+16,cy+38,"Automatic snapshots are retained hourly for 24 hours, daily for a month,",theme.token("text_secondary").unwrap_or([146,156,168]));draw_text(buf,font,cx+16,cy+56,"then weekly while space permits; older snapshots are deleted as needed.",theme.token("text_secondary").unwrap_or([146,156,168]));draw_secondary_button(buf,font,cx+16,cy+72,170,"Add Backup Disk…",theme);draw_text(buf,font,cx+cw as i32-42,cy+86,"? Help",theme.token("accent").unwrap_or(theme.fg));}
 
-/// BL9909: macOS-style Login Items & Extensions, backed by the desktop's
-/// autostart inventory and presented as explicit, compact cards.
+/// BL9909 (owner/settings-mac-general-login-items-extensions): the Login Items & Extensions page — the capture's
+/// two sections over the machine's real inventory (`crate::login_items`). Open at Login is an Item/Kind table with
+/// a +/− bar in the card's foot; Background App Activity is a list of application and service rows with the
+/// capture's secondary state line, a green dot while one runs, a right-hand switch and a reveal button. The
+/// capture's Extensions half was never captured, so the page does not invent one.
 fn draw_login_items_extensions(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
-    let cw = w.saturating_sub(8); let cx = x + 4; let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
-    draw_section_header(buf, font, x, y, "OPEN AT LOGIN", theme);
-    draw_text(buf, font, cx + 16, y + section_h() + 12, "These items open automatically when you log in.", muted);
-    let top = y + section_h() + 34;
-    draw_solid_settings_card(buf, theme, cx, top, cw, 116);
-    for (i, (name, kind)) in [("Files", "Application"), ("Sankasi Assistant", "Application"), ("Network Manager", "Background service")].iter().enumerate() {
-        let yy = top as i32 + 8 + i as i32 * 32;
-        draw_text(buf, font, cx + 16, yy + 4, name, theme.fg);
-        draw_text(buf, font, cx + 220, yy + 4, kind, muted);
+    let rows = crate::login_items::rows();
+    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let border = theme.token("border").unwrap_or([41, 46, 54]);
+    let accent = theme.token("accent").unwrap_or(theme.fg);
+    let green = theme.token("success").unwrap_or([46, 160, 67]);
+    let cw = w.saturating_sub(8);
+    let cx = x + 4;
+    let pad = 16i32;
+
+    // ---- Open at Login: the capture's table, its +/− bar inside the card's foot
+    draw_section_header(buf, font, x, y, "Open at Login", theme);
+    let mut cy = y + section_h() as i32 + 4;
+    for line in text_lines_wrapped(font, "These items will open automatically when you log in.", (cw as i32 - 2 * pad), 2) {
+        draw_text(buf, font, cx + pad, cy, &line, muted);
+        cy += 18;
     }
-    draw_secondary_button(buf, font, cx + 16, top as i32 + 88, 30, "+", theme);
-    draw_secondary_button(buf, font, cx + 54, top as i32 + 88, 30, "−", theme);
-    let by = top as i32 + 140;
-    draw_section_header(buf, font, x, by, "ALLOW IN THE BACKGROUND", theme);
-    draw_text(buf, font, cx + 16, by + section_h() as i32 + 12, "Background apps can sync and check for updates while you work.", muted);
-    let card = by + section_h() as i32 + 34;
-    draw_solid_settings_card(buf, theme, cx, card, cw, 100);
-    for (i, name) in ["Sankasi Assistant", "Network Manager", "Updates"].iter().enumerate() {
-        let yy = card + 8 + i as i32 * 30;
-        draw_text(buf, font, cx + 16, yy + 4, name, theme.fg);
-        draw_toggle(buf, cx + cw as i32 - 58, yy - 2, true, theme);
+    cy += 6;
+    let items = &rows.open_at_login;
+    let head_h = 28i32;
+    let row_h = 44i32;
+    let foot_h = 40i32;
+    let body_h = items.len().max(1) as i32 * row_h;
+    let card_h = (head_h + body_h + foot_h) as u32;
+    draw_solid_settings_card(buf, theme, cx, cy, cw, card_h);
+    let kind_x = cx + pad + (cw as i32 - 2 * pad) / 2;
+    let name_w = (kind_x - (cx + pad + 32) - 8).max(40) as u32;
+    let kind_w = (cx + cw as i32 - pad - kind_x).max(40) as u32;
+    draw_text(buf, font, cx + pad, cy + 7, "Item", muted);
+    draw_text(buf, font, kind_x, cy + 7, "Kind", muted);
+    buf.fill_rect(cx + 1, cy + head_h - 1, cw.saturating_sub(2), 1, border);
+    let selected = crate::login_items::selected();
+    for (i, item) in items.iter().enumerate() {
+        let ry = cy + head_h + i as i32 * row_h;
+        if selected.as_deref() == Some(item.id.as_str()) {
+            buf.fill_rect_alpha(cx + 2, ry, cw.saturating_sub(4), row_h as u32, accent, 26);
+        }
+        draw_app_icon(buf, &item.icon, cx + pad, ry + (row_h - 24) / 2, 24);
+        let name = fit_row_text(font, &item.name, name_w);
+        draw_text(buf, font, cx + pad + 32, ry + 6, &name, theme.fg);
+        // the start-up delay (BL1839) belongs to the Kind column: it is part of what the entry does
+        let kind = if item.delay_secs > 0 {
+            format!("{} · {} s after sign-in", item.kind.label(), item.delay_secs)
+        } else {
+            item.kind.label().to_string()
+        };
+        let kind = fit_row_text(font, &kind, kind_w);
+        draw_text(buf, font, kind_x, ry + 6, &kind, muted);
+        hits::add(cx, ry, cw, row_h as u32, Act::LoginItemSelect(item.id.clone()));
+        if i + 1 < items.len() {
+            buf.fill_rect(cx + 12, ry + row_h - 1, cw.saturating_sub(24), 1, border);
+        }
     }
-    let ey = card + 124;
-    draw_section_header(buf, font, x, ey, "EXTENSIONS", theme);
-    draw_solid_settings_card(buf, theme, cx, ey + section_h() as i32 + 12, cw, 84);
-    draw_text(buf, font, cx + 16, ey + section_h() as i32 + 30, "Finder and Share extensions", theme.fg);
-    draw_text(buf, font, cx + 16, ey + section_h() as i32 + 52, "No third-party extensions installed", muted);
+    if items.is_empty() {
+        draw_text(buf, font, cx + pad, cy + head_h + 10, "No items open at login.", muted);
+    }
+    let fy = cy + head_h + body_h;
+    buf.fill_rect(cx + 1, fy, cw.saturating_sub(2), 1, border);
+    let bw = 34i32;
+    draw_text(buf, font, cx + pad + 6, fy + 9, "+", theme.fg);
+    hits::add(cx + pad, fy, bw as u32, foot_h as u32, Act::LoginItemAdd);
+    buf.fill_rect(cx + pad + bw, fy + 8, 1, ((foot_h - 16).max(1)) as u32, border);
+    let removable = selected
+        .as_deref()
+        .and_then(|id| items.iter().find(|i| i.id == id))
+        .map(|i| i.user_created)
+        .unwrap_or(false);
+    draw_text(buf, font, cx + pad + bw + 12, fy + 9, "−", if removable { theme.fg } else { muted });
+    hits::add(cx + pad + bw + 6, fy, bw as u32, foot_h as u32, Act::LoginItemRemove);
+    let mut end_y = cy + card_h as i32;
+    if crate::login_items::picker_open() {
+        let mut py = end_y + 8;
+        let apps = crate::login_items::addable_apps();
+        if apps.is_empty() {
+            draw_text(buf, font, cx + pad, py + 6, "Every installed application already opens at login.", muted);
+            py += 32;
+        } else {
+            let arow = 32i32;
+            draw_solid_settings_card(buf, theme, cx, py, cw, apps.len() as u32 * arow as u32);
+            for (i, (file, name)) in apps.iter().enumerate() {
+                let ry = py + i as i32 * arow;
+                let shown = fit_row_text(font, name, (cw as i32 - 2 * pad).max(40) as u32);
+                draw_text(buf, font, cx + pad, ry + 7, &shown, theme.fg);
+                hits::add(cx, ry, cw, arow as u32, Act::LoginItemAddApp(file.clone()));
+            }
+            py += apps.len() as i32 * arow + 8;
+        }
+        note_bottom(py);
+        end_y = py;
+    }
+
+    // ---- Background App Activity
+    let by = end_y + 24;
+    draw_section_header(buf, font, x, by, "Background App Activity", theme);
+    let mut cy2 = by + section_h() as i32 + 4;
+    for line in text_lines_wrapped(
+        font,
+        "These apps can automatically run in the background to do things like sync data and check for updates.",
+        (cw as i32 - 2 * pad),
+        3,
+    ) {
+        draw_text(buf, font, cx + pad, cy2, &line, muted);
+        cy2 += 18;
+    }
+    cy2 += 6;
+    let bg = &rows.background;
+    let brow = 52i32;
+    let now = std::time::SystemTime::now();
+    let tail: i32;
+    if bg.is_empty() && !rows.services_read {
+        draw_text(buf, font, cx + pad, cy2 + 8, "This machine has no user service manager to read, so nothing here can run in the background.", muted);
+        tail = 32;
+    } else if bg.is_empty() {
+        draw_text(buf, font, cx + pad, cy2 + 8, "No background apps were found.", muted);
+        tail = 32;
+    } else {
+        draw_solid_settings_card(buf, theme, cx, cy2, cw, bg.len() as u32 * brow as u32);
+        for (i, row) in bg.iter().enumerate() {
+            let ry = cy2 + i as i32 * brow;
+            draw_app_icon(buf, &row.icon, cx + pad, ry + (brow - 24) / 2, 24);
+            let name_w = (cw as i32 - 2 * pad - 96).max(40) as u32;
+            let name = fit_row_text(font, &row.name, name_w);
+            draw_text(buf, font, cx + pad + 32, ry + 8, &name, theme.fg);
+            let running = row.state == crate::login_items::State::Running;
+            let line = row.state.line(now);
+            let text_x = cx + pad + 32 + if running { 14 } else { 0 };
+            if running {
+                buf.fill_circle(text_x - 7, ry + 36, 4, green);
+            }
+            let line = fit_row_text(font, &line, (cw as i32 - 2 * pad - 96).max(40) as u32);
+            draw_text(buf, font, text_x, ry + 30, &line, muted);
+            let (tx, ty) = toggle_slot(cx, cw, ry, brow as u32);
+            draw_toggle(buf, tx, ty, row.enabled, theme);
+            if let Some(frag) = &row.fragment {
+                let rx = tx - 36;
+                draw_reveal_glyph(buf, muted, rx, ty + 2, 16);
+                hits::add(rx - 4, ry, 32, brow as u32, Act::LoginBgReveal(frag.display().to_string()));
+            }
+            match &row.switch {
+                crate::login_items::Switch::Unit(unit) => {
+                    hits::add(tx - 8, ry, 48, brow as u32, Act::LoginBgUnitToggle(unit.clone()))
+                }
+                crate::login_items::Switch::Autostart(id) => {
+                    hits::add(tx - 8, ry, 48, brow as u32, Act::LoginBgAgentToggle(id.clone()))
+                }
+            }
+            if i + 1 < bg.len() {
+                buf.fill_rect(cx + 12, ry + brow - 1, cw.saturating_sub(24), 1, border);
+            }
+        }
+        tail = bg.len() as i32 * brow;
+    }
+    note_bottom(cy2 + tail);
+}
+
+/// A row's reveal button: the icon theme's search glyph, or a plain dot where the theme has none.
+fn draw_reveal_glyph(buf: &mut Renderer, ink: [u8; 3], x: i32, y: i32, px: u32) {
+    if let Some(b) = sankasi_toolkit::icon_theme::render_scaled("system-search-symbolic", px, buf.scale(), ink) {
+        sankasi_toolkit::icons::blit_icon(buf, &b, x, y);
+    } else {
+        buf.fill_circle(x + px as i32 / 2, y + px as i32 / 2, (px / 3).max(2), ink);
+    }
 }
 #[cfg(test)]mod bl9911_tests{#[test]fn backups_layout(){let s=include_str!("mod.rs");let b=&s[s.find("fn draw_backups").unwrap()..];for x in ["Backups","Automatic snapshots","Add Backup Disk…"]{assert!(b.contains(x));}assert!(b.contains("draw_solid_settings_card"));}}
 
 fn draw_startup_disk(buf:&mut Renderer,theme:&Theme,font:&mut FontCache,x:i32,y:i32,w:u32){let cx=x+4;let cw=(w as i32-8).max(240) as u32;draw_section_header(buf,font,x,y,"STARTUP DISK",theme);let cy=y+section_h();draw_solid_settings_card(buf,theme,cx,cy,cw,164);draw_text(buf,font,cx+16,cy+16,"Select the system you want to use to start up your computer",theme.fg);draw_text(buf,font,cx+16,cy+42,"Sankasi Linux",theme.fg);draw_text(buf,font,cx+16,cy+62,"Sankasi OS · supported boot volume",theme.token("text_secondary").unwrap_or([146,156,168]));draw_text(buf,font,cx+16,cy+94,"Selected system: Sankasi Linux on the internal disk",theme.token("text_secondary").unwrap_or([146,156,168]));draw_secondary_button(buf,font,cx+cw as i32-112,cy+124,96,"Restart…",theme);draw_text(buf,font,cx+cw as i32-42,cy+150,"? Help",theme.token("accent").unwrap_or(theme.fg));}
 #[cfg(test)]mod bl9912_tests{#[test]fn startup_disk_layout(){let s=include_str!("mod.rs");let b=&s[s.find("fn draw_startup_disk").unwrap()..];for x in ["Select the system you want to use to start up your computer","Sankasi Linux","Selected system","Restart…"]{assert!(b.contains(x));}assert!(b.contains("draw_solid_settings_card"));}}
 
-fn draw_transfer_reset(buf:&mut Renderer,theme:&Theme,font:&mut FontCache,x:i32,y:i32,w:u32){let cx=x+4;let cw=(w as i32-8).max(240) as u32;draw_section_header(buf,font,x,y,"TRANSFER OR RESET",theme);let cy=y+section_h();draw_solid_settings_card(buf,theme,cx,cy,cw,112);draw_text(buf,font,cx+16,cy+16,"Migration Assistant",theme.fg);draw_text(buf,font,cx+16,cy+40,"Import data, settings, and apps from supported computers, backup archives,",theme.token("text_secondary").unwrap_or([146,156,168]));draw_text(buf,font,cx+16,cy+58,"or disks; export to another computer where supported.",theme.token("text_secondary").unwrap_or([146,156,168]));draw_secondary_button(buf,font,cx+16,cy+78,210,"Open Migration Assistant…",theme);draw_secondary_button(buf,font,cx+cw as i32-240,cy+136,210,"Erase All Content and Settings…",theme);draw_text(buf,font,cx+cw as i32-42,cy+154,"? Help",theme.token("accent").unwrap_or(theme.fg));}
+/// BL10074 (owner/settings-transfer-or-reset): Settings > Transfer or Reset, as macOS lists it — "Reset All Settings…",
+/// "Erase All Content and Settings…" and "Remove Sankasi from This Computer…" — over the Migration Assistant card of
+/// BL9913. Each choice opens the sheet of `crate::transfer_reset`, which walks the dry-run summary, the administrator's
+/// password, the typed word and the final red confirmation before anything is done.
+fn draw_transfer_reset(buf:&mut Renderer,theme:&Theme,font:&mut FontCache,x:i32,y:i32,w:u32){
+    let cx=x+4;let cw=(w as i32-8).max(240) as u32;
+    let muted=theme.token("text_secondary").unwrap_or([146,156,168]);
+    let danger=theme.danger;
+    draw_section_header(buf,font,x,y,"TRANSFER OR RESET",theme);
+    let mut cy=y+section_h();
+    // the three choices, in the order macOS lists them
+    for row in crate::transfer_reset::options(){
+        let choice=row.choice;
+        let detail=wrap_detail(font,row.detail,cw as i32-200);
+        let h=24+16+detail.len() as i32*16+16+34+16;
+        draw_solid_settings_card(buf,theme,cx,cy,cw,h as u32);
+        draw_text(buf,font,cx+16,cy+16,row.title,theme.fg);
+        for (i,line) in detail.iter().enumerate(){
+            draw_text(buf,font,cx+16,cy+40+i as i32*16,line,muted);
+        }
+        let by=cy+h-34-16;
+        draw_secondary_button(buf,font,cx+16,by,240,&format!("{}…",choice.label().trim_end_matches('…')),theme);
+        hits::add(cx+16,by,240,22,Act::TrOpen(choice));
+        cy+=h+12;
+    }
+    // BL9913: the Migration Assistant card stays under the three choices
+    draw_solid_settings_card(buf,theme,cx,cy,cw,112);
+    draw_text(buf,font,cx+16,cy+16,"Migration Assistant",theme.fg);
+    draw_text(buf,font,cx+16,cy+40,"Import data, settings, and apps from supported computers, backup archives,",muted);
+    draw_text(buf,font,cx+16,cy+58,"or disks; export to another computer where supported.",muted);
+    draw_secondary_button(buf,font,cx+16,cy+78,210,"Open Migration Assistant…",theme);
+    draw_text(buf,font,cx+cw as i32-42,cy+96,"? Help",theme.token("accent").unwrap_or(theme.fg));
+    // the sheet of the open choice
+    if let Some(sh)=crate::transfer_reset::sheet(){
+        draw_transfer_reset_sheet(buf,theme,font,x,y,cw,&sh,danger,muted);
+    }
+}
+
+/// The detail lines of one choice, wrapped to the card's text width.
+fn wrap_detail(font:&mut FontCache,text:&str,width:i32)->Vec<String>{
+    let mut lines=Vec::new();let mut current=String::new();
+    for word in text.split_whitespace(){
+        let candidate=if current.is_empty(){word.to_string()}else{format!("{current} {word}")};
+        if font.measure(&candidate) as i32>width&&!current.is_empty(){lines.push(std::mem::take(&mut current));current=word.to_string();}else{current=candidate;}
+    }
+    if !current.is_empty(){lines.push(current);}
+    lines
+}
+
+/// The sheet of a Transfer or Reset choice: its title, the dry-run lines, the typed fields, the toggles and the buttons.
+/// The final confirmation of a destructive choice is the danger button.
+fn draw_transfer_reset_sheet(buf:&mut Renderer,theme:&Theme,font:&mut FontCache,x:i32,y:i32,pane_w:u32,sh:&crate::transfer_reset::Sheet,danger:[u8;3],muted:[u8;3]){
+    let sw=pane_w.saturating_sub(48).clamp(320,560);
+    let sx=x+((pane_w as i32-sw as i32)/2).max(0);
+    let lines=sh.lines.len();let fields=sh.fields.len();let toggles=sh.toggles.len();let buttons=sh.buttons.len();
+    let sh_h=56+lines as u32*16+toggles as u32*28+fields as u32*56+buttons as u32*36+24;
+    let sy=y+24;
+    draw_solid_settings_card(buf,theme,sx,sy,sw,sh_h);
+    draw_text(buf,font,sx+20,sy+16,&sh.title,theme.fg);
+    let mut ly=sy+44;
+    for (ink,line) in &sh.lines{
+        let colour=match ink{crate::transfer_reset::Ink::Normal=>theme.fg,crate::transfer_reset::Ink::Muted=>muted,_=>danger};
+        for part in wrap_detail(font,line,sw as i32-40){
+            draw_text(buf,font,sx+20,ly,&part,colour);
+            ly+=16;
+        }
+    }
+    for (label,on,act) in &sh.toggles{
+        draw_text(buf,font,sx+20,ly,label,theme.fg);
+        draw_toggle(buf,sx+sw as i32-56,ly-2,*on,theme);
+        hits::add(sx+20,ly-4,sw.saturating_sub(40),24,act.clone());
+        ly+=28;
+    }
+    for field in &sh.fields{
+        draw_text(buf,font,sx+20,ly,&field.label,muted);
+        ly+=20;
+        let shown=if field.masked{"\u{2022}".repeat(field.value.chars().count())}else{field.value.clone()};
+        buf.fill_rounded_rect(sx+20,ly,sw.saturating_sub(40),28,6,theme.token("border").unwrap_or([41,46,54]));
+        draw_text(buf,font,sx+28,ly+7,&shown,theme.fg);
+        hits::add(sx+20,ly,sw.saturating_sub(40),28,Act::TrFocusField(field.id));
+        ly+=36;
+    }
+    let mut bx=sx+sw as i32-20;
+    for button in sh.buttons.iter().rev(){
+        let bw=(font.measure(&button.label) as i32+24).max(88);
+        bx-=bw;
+        let by=ly+8;
+        if button.danger{
+            buf.fill_rounded_rect(bx,by,bw as u32,28,6,danger);
+            draw_text(buf,font,bx+12,by+7,&button.label,[255,255,255]);
+        }else{
+            draw_secondary_button(buf,font,bx,by,bw as u32,&button.label,theme);
+        }
+        if button.enabled{hits::add(bx,by,bw as u32,28,button.act.clone());}
+        bx-=12;
+    }
+    note_bottom(sy+sh_h as i32);
+}
+
+
 #[cfg(test)]mod bl9913_tests{#[test]fn transfer_reset_layout(){let s=include_str!("mod.rs");let b=&s[s.find("fn draw_transfer_reset").unwrap()..];for x in ["Migration Assistant","Open Migration Assistant…","Import data, settings, and apps","Erase All Content and Settings…"]{assert!(b.contains(x));}assert!(b.contains("draw_solid_settings_card"));}}
 
 #[cfg(test)]
@@ -9147,6 +9537,101 @@ mod bl9896_screen_time_tests { #[test] fn bl9896_order_and_labels_are_present(){
 
 #[cfg(test)]
 mod bl9892_assistant_tests { #[test] fn bl9892_full_order_is_present() { let s = include_str!("mod.rs"); let b=&s[s.find("fn draw_sankasi_assistant").unwrap()..s.find("fn draw_privacy_security(").unwrap()]; let order=["Requests","Language","Voice","Responses","Assistant Provider Extension","Automatic Visual Look Up","Excluded Apps"]; let mut p=0; for x in order { p+=b[p..].find(x).unwrap(); } assert!(b.contains("draw_solid_settings_card")); } }
+
+/// BL10090: Sankasi Paired Computers. The list is the registry the `sankasi-pair` CLI writes, so the pane and
+/// the command line never disagree, and each host carries the three jobs the row asks for: see it, test the
+/// latency to it, and unpair it.
+fn draw_paired_computers(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    let card_x = x + 4;
+    let card_w = (w as i32 - 8).max(240) as u32;
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let accent = theme.token("accent").unwrap_or(theme.fg);
+    let mut cy = y;
+    draw_section_header(buf, font, x, cy, "PAIRED COMPUTERS", theme);
+    cy += section_h();
+
+    let rows = crate::paired_computers::rows();
+    if rows.is_empty() {
+        // Nothing paired yet: say what to do, rather than showing an empty card.
+        draw_solid_settings_card(buf, theme, card_x, cy, card_w, 76);
+        draw_text(buf, font, card_x + 16, cy + 16, "No paired computers", theme.fg);
+        draw_text(buf, font, card_x + 16, cy + 38, "Run the host setup script on the other machine, then pair", muted);
+        draw_text(buf, font, card_x + 16, cy + 56, "with the six-digit code its screen shows.", accent);
+        return;
+    }
+
+    draw_text(buf, font, card_x + 12, cy, &crate::paired_computers::describe(&rows), muted);
+    cy += 28;
+
+    for (i, row) in rows.iter().enumerate() {
+        // The host, then its two actions: test the latency, and unpair.
+        let h = card_height(3);
+        draw_solid_settings_card(buf, theme, card_x, cy, card_w, h);
+        draw_text(buf, font, card_x + 16, cy + 14, &row.name, theme.fg);
+        let state = if row.used { "Used to launch apps" } else { "Never used" };
+        draw_text(buf, font, card_x + 16, cy + 34, state, muted);
+        // BL10091: the host's load and free memory, so the owner knows before launching whether it is busy.
+        let load_text = crate::paired_computers::load_text(&row.name, row.load.as_ref());
+        let (load_colour, load_text) = match row.load.as_ref().and_then(|l| l.warning()) {
+            Some(w) => (theme.token("warning").unwrap_or([255, 159, 10]), w),
+            None => (muted, load_text),
+        };
+        draw_text(buf, font, card_x + 16, cy + 54, &load_text, load_colour);
+        draw_card_row_chevron(buf, font, card_x, cy + 56, card_w, "Test latency", &row.tooltip, theme, false, CONTROL_ROW_HEIGHT, true);
+        draw_card_row_chevron(buf, font, card_x, cy + 84, card_w, "Unpair", "Removes this machine and revokes its key", theme, i + 1 < rows.len(), CONTROL_ROW_HEIGHT, true);
+        cy += h as i32 + 12;
+    }
+
+    draw_text(
+        buf,
+        font,
+        card_x + 12,
+        cy,
+        "Unpairing here removes the machine from this list; the host keeps accepting its key until you revoke it there.",
+        muted,
+    );
+}
+
+#[cfg(test)]
+mod bl10090_paired_computers_tests {
+    /// The pane is wired: the variant, the label, the tile and the dispatch all name it.
+    #[test]
+    fn bl10090_paired_computers_is_wired_into_the_pane() {
+        let s = include_str!("mod.rs");
+        assert!(s.contains(r#"Panel::PairedComputers => "Paired Computers""#), "no label");
+        assert!(s.contains(r#"Panel::PairedComputers => "globe""#), "no tile");
+        assert!(s.contains("Panel::PairedComputers => draw_paired_computers("), "no dispatch");
+        let body = &s[s.find("fn draw_paired_computers").unwrap()..];
+        let body = &body[..body.find("mod bl10090_paired_computers_tests").unwrap()];
+        // The row's three jobs are all on the pane.
+        for wanted in ["PAIRED COMPUTERS", "Test latency", "Unpair", "No paired computers"] {
+            assert!(body.contains(wanted), "the pane is missing {wanted:?}");
+        }
+    }
+
+    /// The empty state and the populated state are both reachable, and the list comes from the CLI's registry.
+    #[test]
+    fn bl10090_the_list_comes_from_the_pair_registry() {
+        let s = include_str!("mod.rs");
+        assert!(s.contains("crate::paired_computers::rows()"), "the pane does not read the registry");
+        assert!(s.contains("crate::paired_computers::describe("), "the pane has no summary");
+    }
+
+    /// BL10091: every host's row carries its load, and a host that is busy is warned about in the warning
+    /// colour rather than in the quiet grey.
+    #[test]
+    fn bl10091_every_host_row_shows_its_load_and_warns_when_it_is_busy() {
+        let s = include_str!("mod.rs");
+        let body = &s[s.find("fn draw_paired_computers").unwrap()..];
+        let body = &body[..body.find("mod bl10090_paired_computers_tests").unwrap()];
+        assert!(body.contains("crate::paired_computers::load_text("), "the pane has no load line");
+        assert!(body.contains("token(\"warning\")"), "a busy host is not warned about");
+        // The load line sits on its own line under the used/never-used line, above the two actions.
+        let load_at = body.find("cy + 54").expect("the load line has a position");
+        let latency_at = body.find(r#""Test latency""#).expect("the latency row");
+        assert!(load_at < latency_at, "the load line is not above the actions");
+    }
+}
 
 /// BL9898: macOS Privacy & Security layout. Every visible group is a solid
 /// card; summaries come from the permission broker rather than placeholders.
@@ -11321,7 +11806,8 @@ fn draw_accessibility_inner(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     draw_card(buf, theme, x, cy, card_w, 72);
     draw_switch_row(buf, font, theme, x, cy + 4, card_w, "Slow keys", state.slow_keys, false);
     hits::add(x, cy, card_w, 36, Act::AccessToggle("slow"));
-    buf.fill_rect(x + 12, cy + 35, card_w.saturating_sub(24), 1, border);
+    // BL9603: the rule between the switch row and the delay slider is the one separator, not the raw border.
+    draw_row_separator(buf, theme, x, cy + 35, card_w);
     {
         let on = state.slow_keys;
         draw_text(buf, font, x + 12, cy + 36 + 10, "Acceptance delay", if on { theme.fg } else { muted });
@@ -11345,7 +11831,8 @@ fn draw_accessibility_inner(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         draw_switch_row(buf, font, theme, x, cy + 4, card_w, "Bounce keys", on, false);
         hits::add(x, cy, card_w, 36, Act::AccessToggle("bounce"));
         let ry = cy + 36;
-        buf.fill_rect(x + 12, ry - 1, card_w.saturating_sub(24), 1, border);
+        // BL9603: the rule between the switch row and the interval stepper is the one separator.
+        draw_row_separator(buf, theme, x, ry - 1, card_w);
         draw_text(buf, font, x + 12, ry + 10, "Minimum interval", if on { theme.fg } else { muted });
         let vtext = format!("{} ms", interval);
         let vw = font.measure(&vtext).ceil() as i32;
@@ -11450,6 +11937,29 @@ thread_local! {
 const SAVE_RESULT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 fn set_save_result(r: SaveReportResult) {
     SAVE_REPORT_RESULT.with(|s| *s.borrow_mut() = Some((r, std::time::Instant::now())));
+}
+/// BL9616: while the report is on its way to disk, the action itself carries a 16 px progress symbol. The write is the
+/// action's own, so the symbol turns for exactly as long as the write takes — and the outcome replaces it when it lands.
+thread_local! {
+    static SAVE_IN_FLIGHT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+/// BL9616: how long a write may take before the pane stops showing its progress symbol on its own (the symbol is the
+/// write's, not a fixed beat: a write that has finished is never still "in flight").
+const SAVE_PROGRESS_STALE: std::time::Duration = std::time::Duration::from_secs(3);
+/// BL9616: mark the report as being written (`on = false` when it has landed, either way).
+fn set_save_in_flight(on: bool) {
+    SAVE_IN_FLIGHT.with(|c| c.set(if on { Some(std::time::Instant::now()) } else { None }));
+}
+/// BL9616: whether the report is being written right now.
+fn save_in_flight(now: std::time::Instant) -> bool {
+    SAVE_IN_FLIGHT.with(|c| c.get().is_some_and(|at| now.saturating_duration_since(at) < SAVE_PROGRESS_STALE))
+}
+/// BL9616: the outcome line the action shows beneath itself, or None while it is still writing or nothing has happened.
+fn save_result_line(result: &SaveReportResult) -> String {
+    match result {
+        SaveReportResult::Saved(path) => format!("Saved to {path}"),
+        SaveReportResult::Failed(err) => format!("Save failed: {err}"),
+    }
 }
 fn save_result(now: std::time::Instant) -> Option<SaveReportResult> {
     SAVE_REPORT_RESULT.with(|s| {
@@ -12273,6 +12783,24 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         stf_w as f32 - 2.0, stf_h as f32 - 2.0,
         sankasi_toolkit::controls::spec::inner(stf_r, sankasi_toolkit::controls::spec::border()), stf_surface);
     draw_text(buf, font, stf_x + 12, by + 10, "Save to Files", theme.fg);
+    // BL9616: while the report is being written, a 16 px progress symbol turns inside the action itself (the spec's
+    // spinner diameter), under Reduce motion a static ring. The label stays; the symbol takes the capsule's right end.
+    if save_in_flight(std::time::Instant::now()) {
+        let (d, _spokes) = sankasi_toolkit::fields::spinner_size();
+        let angle = sankasi_motion::micro::spinner_angle_deg(
+            std::time::Instant::now().elapsed().as_millis() as f64,
+            theme.reduce_motion,
+        ) as f32;
+        sankasi_toolkit::fields::draw_spinner(
+            buf,
+            (stf_x + stf_w - 8 - d / 2) as f32,
+            (by + stf_h / 2) as f32,
+            d as f32,
+            angle,
+            theme.fg,
+            stf_surface,
+        );
+    }
     #[cfg(test)]
     SECONDARY_LOG.with(|l| l.borrow_mut().push(("Save to Files".to_string(), by)));
     hits::add(x + 172, by, 160, 36, Act::SaveReport);
@@ -12296,18 +12824,13 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     if let Some(result) = save_result(std::time::Instant::now()) {
         let saved_sz = font.size();
         font.set_size(13.0);
-        match &result {
-            SaveReportResult::Saved(path) => {
-                let msg = format!("Saved to {}", path);
-                let col = theme.token("ok").unwrap_or([85, 198, 152]);
-                draw_text(buf, font, x, result_y, &msg, col);
-            }
-            SaveReportResult::Failed(err) => {
-                let msg = format!("Save failed: {}", err);
-                let col = theme.token("danger").unwrap_or([255, 116, 121]);
-                draw_text(buf, font, x, result_y, &msg, col);
-            }
-        }
+        // BL9616: one line of 13 px text, 16 px below the scope note, for either outcome.
+        let msg = save_result_line(&result);
+        let col = match &result {
+            SaveReportResult::Saved(_) => theme.token("ok").unwrap_or([85, 198, 152]),
+            SaveReportResult::Failed(_) => theme.token("danger").unwrap_or([255, 116, 121]),
+        };
+        draw_text(buf, font, x, result_y, &msg, col);
         font.set_size(saved_sz);
     }
     // BL4423 (design bl4423-sizes): the attribution, out of the identity card, closes the pane
@@ -12415,15 +12938,16 @@ fn draw_mouse_touchpad_impl(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // black fill), and its markers and cursor dot stay inside 12 px side/bottom and
     // 8 px top gutters so nothing clips at 2x scaling.
     let preview_w = SPEED_PREVIEW_W.min(card_w.saturating_sub(32));
-    // BL9990: leave a real text-to-preview gutter so the preview surface can
-    // never cover the instruction line at narrow owner-laptop widths.
-    let preview_card_h = SPEED_PREVIEW_H + 24 + PREVIEW_LABEL_H;
-    draw_card(buf, theme, x, cy, card_w, preview_card_h);
+    let preview_h = mouse_preview_card_h(font, cy);
+    draw_card(buf, theme, x, cy, card_w, preview_h);
     draw_text(buf, font, x + 16, cy + 6, "Pointer speed preview", theme.fg);
     let preview_hint = fit_row_text(font, "Move the slider: the cursor shows the travel", card_w.saturating_sub(32));
-    draw_text(buf, font, x + 16, cy + 6 + PREVIEW_LABEL_H as i32, &preview_hint, theme.mut_);
+    draw_text(buf, font, x + 16, mouse_hint_y(cy), &preview_hint, theme.mut_);
     let preview_x = x + (card_w as i32 - preview_w as i32) / 2;
-    let preview_y = cy + 16 + PREVIEW_LABEL_H as i32;
+    // BL9990: the surface starts PREVIEW_HINT_GAP below the instruction line's own box — measured from the font's
+    // line height, not a guessed constant — so the frost and its rim can never cover the end of the line, at any
+    // text scale. The card keeps its 12 px bottom gutter under the surface.
+    let preview_y = mouse_preview_y(font, cy);
     // BL9801: frosted glass surface — translucent wash + rim over the card, never
     // the opaque black rectangle the review flagged.
     let frost_tint: [u8; 3] = if theme.dark { [56, 60, 72] } else { [246, 248, 252] };
@@ -12448,7 +12972,7 @@ fn draw_mouse_touchpad_impl(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     MOUSE_CONTROLS.with(|c| {
         c.borrow_mut().push((preview_x, preview_y, preview_w, SPEED_PREVIEW_H, MouseControl::SpeedPreview));
     });
-    cy += preview_card_h as i32 + 24;
+    cy += preview_h as i32 + 24;
 
     // BL3113: Natural scrolling toggle with directional arrow icons that flip when enabled (micro.symbol 150 ms per fluid.md Appendix B).
     let ns_card_h = row_h;
@@ -18086,6 +18610,9 @@ mod bl5154_tests;
 #[cfg(test)]
 #[path = "bl5195_tests.rs"]
 mod bl5195_tests;
+#[cfg(test)]
+#[path = "bl9660_tests.rs"]
+mod bl9660_tests;
 
 #[cfg(test)]
 #[path = "../bl1250_tests.rs"]
@@ -18247,6 +18774,8 @@ mod bl2518_tests;
 #[cfg(test)]
 mod bl9907_tests;
 #[cfg(test)]
+mod bl9909_login_items_tests;
+#[cfg(test)]
 mod bl2516_tests;
 #[cfg(test)]
 mod bl2727_tests;
@@ -18287,6 +18816,11 @@ mod bl2804_tests {
 // BL3130: state of the storage detail popover (which mount is shown).
 thread_local! {
  static STORAGE_POPOVER: std::cell::RefCell<Option<usize>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL9914: the General hub for its tests (the same path the pane's draw takes).
+pub(crate) fn draw_general_for_test(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    general::draw(buf, theme, font, x, y, w);
 }
 
 /// BL9904: the Storage pane for its tests (the same path the pane's draw takes).
@@ -19968,7 +20502,9 @@ mod bl4891_tests {
     #[test]
     fn bl4891_timeline_positions_are_proportional() {
         let src = include_str!("mod.rs");
-        assert!(src.contains("*secs as f32 / tl_max as f32"), "BL4891: marker x must be proportional to the stage's seconds");
+        // BL5302 loop #131: the track's full scale and each marker's fraction are the
+        // cumulative elapsed times, not the stages' per-step seconds.
+        assert!(src.contains("*cum as f32 / tl_max as f32"), "BL4891: marker x must be proportional to the stage's cumulative elapsed time");
         assert!(src.contains("(mx - lw / 2).clamp(tl_bar_x, tl_bar_x + tl_bar_w as i32 - lw)"), "BL4891: labels clamp inside the card so no stage label is cut off");
     }
 
@@ -20064,6 +20600,9 @@ mod bl4733_tests;
 #[path = "bl5072_tests.rs"]
 mod bl5072_tests;
 #[cfg(test)]
+#[path = "bl5302_loop138_tests.rs"]
+mod bl5302_loop138_tests;
+#[cfg(test)]
 #[path = "bl4751_tests.rs"]
 mod bl4751_tests;
 
@@ -20074,6 +20613,10 @@ mod bl4789_tests;
 mod bl4797_tests;
 #[cfg(test)]
 mod bl9994_tests;
+
+#[cfg(test)]
+#[path = "bl9990_tests.rs"]
+mod bl9990_tests;
 
 #[cfg(test)]
 #[path = "bl3772_tests.rs"]
@@ -21988,6 +22531,8 @@ mod bl5420_volume_card_height_tests {
 #[cfg(test)]
 mod bl9730_diag_readable_tests;
 #[cfg(test)]
+mod bl9664_bottom_access_tests;
+#[cfg(test)]
 mod bl9748_bottom_clipping_tests;
 #[cfg(test)]
 mod bl9750_network_affordances_tests;
@@ -22010,8 +22555,8 @@ mod bl5302_loop59_tests {
     #[test]
     fn bl5302_loop59_timeline_states_per_step_and_profile_card_is_explicit() {
         let src = include_str!("mod.rs");
-        assert!(src.contains("the times are per step, not a total"),
-            "BL5302 loop #59: the Inactivity timeline header must state the per-step rule");
+        assert!(src.contains("the times are cumulative, not per step"),
+            "BL5302 loop #59, reworked by loop #131: the Inactivity timeline header must state the cumulative rule");
         assert!(src.contains("Active on this machine"),
             "BL5302 loop #59: the active profile card must carry a hardware-specific line");
         assert!(src.contains("Active on this machine (mains-powered desktop)"),
@@ -22053,7 +22598,11 @@ mod bl5302_loop73_tests {
         let body = draw_power_src();
         let depth = body.matches("draw_card_with_depth(").count();
         let plain = body.matches(" draw_card(").count() + body.matches("(draw_card(").count();
-        assert!(depth >= 10,
+        // BL5302 loop #138 removed the legacy "Battery — NN% - state" info card
+        // (its percent-state row contradicted the header's charging status), so
+        // the pane's card count is nine, not ten; every card still uses the depth
+        // pass and no card is bare.
+        assert!(depth >= 9,
             "BL5302 loop #73: expected every legacy power card to use the depth pass (found {depth})");
         assert_eq!(plain, 0,
             "BL5302 loop #73: draw_power must not call bare draw_card (found {plain}) — every card needs the rim + top highlight");
@@ -22081,9 +22630,9 @@ mod bl5302_loop73_tests {
         // labels sit under the track in the on-glass secondary ink
         assert!(body.contains("let ly = tl_bar_y + tl_bar_h as i32 + 6;"),
             "BL5302 loop #73: the stage labels render on one line beneath the track");
-        // the loop-59 per-step rule survives the rework
-        assert!(body.contains("the times are per step, not a total"),
-            "BL5302 loop #73: the per-step rule must survive the lighter timeline");
+        // the header rule survives the rework (cumulative since loop #131)
+        assert!(body.contains("the times are cumulative, not per step"),
+            "BL5302 loop #73: the timeline header rule must survive the lighter timeline");
     }
 
     /// (c) the selected profile shows exactly two marks: the accent ring + dot
@@ -22271,19 +22820,19 @@ mod bl5302_loop76_tests {
         blank as f64 / n
     }
 
-    /// A machine without a battery: the page is title + status + the one honest usage line + the footer — no Low
-    /// Power card (BL5302 loop #95), no Health/Charging card, no empty graphs. The run of empty rows under the
-    /// status never reaches the size of a card body, and the page stays compact.
+    /// A machine without a battery: the page is title + the one honest usage line + the footer — no Low
+    /// Power card (BL5302 loop #95), no Health/Charging card, no empty graphs, and since loop #131 no
+    /// repeated status line either. The run of empty rows under the title never reaches the size of a
+    /// card body, and the page stays compact.
     #[test]
     fn bl5302_loop76_desktop_drops_battery_health_and_usage_cards() {
         let _g = Guard::new(Some(false));
         let theme = Theme::dark();
-        let mut font = FontCache::new(13.0);
-        // where the Battery page's title sits (the shipped layout): the title in the section header, the status
-        // line under it, then the 14 px gap before the first card. BL5302 loop #95: on a desktop there is no Low
-        // Power card, so the honest usage line follows that gap directly.
+        // where the first card sits (the shipped layout, BL5302 loop #131): the title in the section
+        // header, then the 14 px gap before the first card — the desktop page no longer draws a
+        // status line under the title, so the honest usage line follows that gap directly.
         let title_h = { let mut f = FontCache::with_weight(16.0, 600); f.line_height().ceil() as i32 };
-        let first_card_y = 8 + 28 / 2 - 14 + title_h + 2 + font.line_height().ceil() as i32 + 14;
+        let first_card_y = 8 + 28 / 2 - 14 + title_h + 14;
         let (buf, bottom) = render(Some(false));
         // x from the pane's left padding (20) to the page's right edge (8 + 640 - 16): the card body and its border
         // both count; only the pane's background is "gone". A row "carries content" when it is not almost empty OR
@@ -22328,6 +22877,17 @@ mod bl5302_loop76_tests {
     #[test]
     fn bl5302_loop76_laptop_keeps_the_health_and_usage_cards() {
         let _g = Guard::new(Some(true));
+        // BL5302 loop #138: the usage card's plots draw only with recorded history
+        // (an empty history now states the first-use state instead), so this
+        // geometry test seeds the history its graphs need.
+        crate::power::install_fake_battery_history(crate::power::BatteryHistory::with_regions(
+            95,
+            55,
+            145,
+            86_400,
+            &[(0, 30_000), (50_000, 86_400)],
+            &[(35_000, 45_000)],
+        ));
         crate::power::install_fake_battery_health(crate::power::BatteryHealth {
             present: true,
             design_capacity_uwh: 50_000_000,
@@ -22338,6 +22898,7 @@ mod bl5302_loop76_tests {
         });
         let theme = Theme::dark();
         let (buf, bottom) = render(Some(true));
+        crate::power::remove_fake_battery_history();
         assert!(bottom > 500,
             "BL5302 loop #76: a laptop's page keeps its graphs (footer {bottom})");
         // the usage card's segmented control (surface_variant track) is drawn in the lower half of the pane
@@ -22428,9 +22989,11 @@ mod bl5302_loop76_tests {
                 "BL5302 loop #76: the firmware health read is not behind the battery gate");
             pos = r + "crate::power::get_battery_health()".len();
         }
-        // the battery info row (and the percentage switch under it) draws only with a battery
-        assert!(body.contains("if has_battery {\n        draw_card_with_depth(buf, theme, x, ry, card_w, ROOMY_ROW_HEIGHT);"),
-            "BL5302 loop #76: the battery info row draws only with a battery");
+        // BL5302 loop #138 removed the legacy "Battery — NN% - state" info row
+        // (it contradicted the header's charging status); the percentage switch is
+        // the battery-gated row that remains, and it still draws only with a battery.
+        assert!(body.contains("if has_battery {\n        // BL9873: the percentage beside the battery in the top bar (owner default: off)\n        draw_card_with_depth(buf, theme, x, ry, card_w, card_height(1));"),
+            "BL5302 loop #76 (updated by loop #138): the battery percentage switch draws only with a battery");
     }
 
     /// The same on the shipped Battery page: the health card and the usage card are gated on the answer the page is
@@ -22477,8 +23040,8 @@ mod bl5302_loop95_tests {
             "BL5302 loop #95: no guidance gap is drawn");
         assert!(body.contains("let idle_card_h = idle_rows_n * (ROOMY_ROW_HEIGHT + subtitle_extra_per_row) + idle_bottom_pad;"),
             "BL5302 loop #95: the idle card is rows + subtitle + bottom padding");
-        assert!(body.contains("each starts after the previous one fires; the times are per step, not a total"),
-            "BL5302 loop #95: the timeline header still states the per-step rule");
+        assert!(body.contains("each stage fires this long after the session went idle; the times are cumulative, not per step"),
+            "BL5302 loop #95, reworked by loop #131: the timeline header still states the timing rule");
     }
 
     /// The Low Power Mode card of the Battery page belongs to a machine with a
@@ -22594,6 +23157,68 @@ mod bl5302_loop80_tests {
         }
         set_drawable_bottom(prev);
         set_test_has_battery(None);
+    }
+}
+
+/// BL5302 (defect/26-settings-power, loop #131, review 2026-12-18-1250, 26-settings-power):
+/// "Call this 'Power' on a desktop without a battery." "Make the inactivity timeline show
+/// cumulative elapsed times explicitly." "Keep power actions fully visible and separate from
+/// routine configuration." (The page title and the one no-battery explanation are covered by
+/// the Battery page's own tests in battery.rs.)
+#[cfg(test)]
+mod bl5302_loop131_tests {
+    use super::*;
+
+    /// The drawn name follows the hardware: the sidebar row and the window title call the pane
+    /// "Power" on a machine with no battery; the stable label() — which env selection, the a11y
+    /// tree and the search summaries key on — never changes.
+    #[test]
+    fn bl5302_loop131_drawn_name_follows_the_hardware() {
+        set_test_has_battery(Some(false));
+        assert_eq!(Panel::Power.drawn_label(), "Power");
+        set_test_has_battery(Some(true));
+        assert_eq!(Panel::Power.drawn_label(), "Battery");
+        assert_eq!(Panel::Power.label(), "Battery");
+        set_test_has_battery(None);
+    }
+
+    /// The timeline's times are the cumulative elapsed time since the session went idle: a
+    /// stage fires after the previous one, so the second scheduled stage's time is the sum of
+    /// both; Never (0) stages fire nowhere and add nothing to the track.
+    #[test]
+    fn bl5302_loop131_timeline_times_are_cumulative_elapsed() {
+        let stages: [(&str, u64); 4] = [("Dim", 120), ("Blank", 300), ("Lock", 0), ("Suspend", 0)];
+        let (cum, max) = inactivity_timeline_cumulative(&stages);
+        assert_eq!(cum, vec![("Dim", 120), ("Blank", 420)]);
+        assert_eq!(max, 420);
+        assert_eq!(cumulative_stage_label("Blank", 420), "Blank at 7 minutes");
+        let stages2: [(&str, u64); 4] = [("Dim", 120), ("Blank", 0), ("Lock", 300), ("Suspend", 0)];
+        let (cum2, max2) = inactivity_timeline_cumulative(&stages2);
+        assert_eq!(cum2, vec![("Dim", 120), ("Lock", 420)]);
+        assert_eq!(max2, 420);
+    }
+
+    /// The Actions tiles sit above the inactivity group — in view when the pane opens and
+    /// separated from the routine configuration by their own section — and the pane still
+    /// reports its full extent (a desktop pane's lowest card is the Restore session card).
+    #[test]
+    fn bl5302_loop131_actions_section_sits_above_the_inactivity_group() {
+        let src = include_str!("mod.rs");
+        let draw_start = src.find("fn draw_power(").expect("draw_power must exist");
+        let rest = &src[draw_start..];
+        let end = rest.find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..end];
+        let act = body
+            .find("draw_section_header(buf, font, x, ay, \"Actions\", theme)")
+            .expect("the Actions section header");
+        let idle = body.find("let idle_card_h =").expect("the idle card");
+        assert!(act < idle, "BL5302 loop #131: the Actions section must be drawn above the inactivity group");
+        assert!(body.contains("let actions_card_bottom = ay + section_h() + card_h as i32;"),
+            "BL5302 loop #73: the Actions card extent must still be computed");
+        assert!(body.contains("note_bottom(sr_bottom);"),
+            "BL5302 loop #131: the pane must report the Restore session card's bottom too");
+        assert!(body.contains("hits::add(tx, ty, tile_w, tile_size, Act::Session(word));"),
+            "BL5302 loop #131: the action tiles keep their session-action hits");
     }
 }
 #[cfg(test)]
@@ -25812,9 +26437,12 @@ mod bl9567_tests {
         let pos = src.find(marker)
             .expect("BL9567: the fix must be documented with the backlog row id");
         let body = &src[pos..pos + 5000];
+        // BL5302 loop #131: the max is now the cumulative elapsed time of the scheduled
+        // stages, computed by inactivity_timeline_cumulative, which skips zero (Never)
+        // durations so they fabricate no position on the track.
         assert!(
-            body.contains(".filter(|&s| s > 0)"),
-            "BL9567: tl_max must filter out zero (Never) durations"
+            body.contains("inactivity_timeline_cumulative(&tl_stages)"),
+            "BL9567: the track scale must skip zero (Never) durations"
         );
         assert!(
             body.contains("not_scheduled"),

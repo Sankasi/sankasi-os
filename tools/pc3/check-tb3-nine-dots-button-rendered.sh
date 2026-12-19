@@ -2,7 +2,12 @@
 # BL308: acquire the test machine-wide input lock
 SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 . "${SCRIPT_DIR}/pc3-input-lock.sh"
-# TB3 clause 2: the nine-dots app grid button is rendered in the top bar.
+# TB3 clause 2: the launcher trigger is rendered in the top bar.
+#
+# BL10050 (design review 17 Dec: "did you replace the Sankasi logo with 9 dots?"): the bar's leftmost element is the
+# Sankasi brand mark now, not the nine-dot glyph, so this check's evidence no longer calls it the nine-dots button.
+# What it verifies is unchanged - the bar layout carries the launcher trigger with valid geometry - and so is its
+# row name (tb3-nine-dots-rendered), which docs/checklist.md and the runners refer to.
 #
 # Verifies that the bar layout JSON contains an "appgrid" element with
 # valid geometry (x > 0, w > 0), confirming the button is drawn and
@@ -62,11 +67,11 @@ else:
 
 EVIDENCE="$EVIDENCE_DIR/tb3-nine-dots-rendered.txt"
 {
-    echo "Nine-dots app grid button found in bar layout."
+    echo "Launcher trigger (the Sankasi brand mark, BL10050) found in bar layout."
     echo "Centre x: $APPGRID_X"
     echo "Width: $APPGRID_W"
     echo ""
-    echo "TB3 clause 2: scaffold draws grid button — CONFIRMED."
+    echo "TB3 clause 2: the bar draws the launcher trigger - CONFIRMED."
     echo "The appgrid element is present with valid geometry."
 } > "$EVIDENCE"
 

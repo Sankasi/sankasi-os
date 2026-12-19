@@ -363,12 +363,17 @@ fn serve(conn: UnixStream) {
                 }
             }
         }
-        // BL9946: `level volume PERCENT on|muted`: the bar, which follows PipeWire, saw the volume change
-        Ok(n) if n > 0 && line.starts_with("level ") => match crate::level_osd::parse(&line) {
+        // BL9946: `level volume PERCENT on|muted`: the bar, which follows PipeWire, saw the volume change.
+        // BL10032: a trailing `menu` (the bar's own slider) updates the level without the bottom HUD.
+        Ok(n) if n > 0 && line.starts_with("level ") => match crate::level_osd::parse_source(&line) {
             None => "error unknown level".to_string(),
             Some(_) if !crate::shell_trust::is_the_top_bar(&conn) => "error only the top bar may tell".to_string(),
-            Some(level) => {
-                crate::level_osd::tell(level);
+            Some((level, from_menu)) => {
+                if from_menu {
+                    crate::level_osd::tell_menu(level);
+                } else {
+                    crate::level_osd::tell(level);
+                }
                 "ok".to_string()
             }
         },

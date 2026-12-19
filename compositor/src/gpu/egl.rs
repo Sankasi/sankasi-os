@@ -97,6 +97,23 @@ pub fn probe_and_cache_import_modifiers() {
         tracing::info!(renderer = %ctx.renderer, formats = ?all, "BL498: dmabuf layouts the EGL driver imports");
         Some(all)
     })();
+    let wayland_ok = probed.as_ref().is_some_and(|formats| {
+        // A linear path is the safe cross-GPU import contract.  AMD DCC/tiled
+        // modifiers may be renderable by radeonsi but still fail when a client
+        // submits them through create_immed to this EGL context.
+        formats.iter().any(|(fourcc, mods)| {
+            (*fourcc == FOURCC_ARGB8888 || *fourcc == FOURCC_XRGB8888) && mods.contains(&MOD_LINEAR)
+        })
+    });
+    let marker = std::path::Path::new("/run/sankasi/dmabuf-selftest.ok");
+    if wayland_ok {
+        let _ = std::fs::create_dir_all("/run/sankasi");
+        let _ = std::fs::write(marker, b"linear-import-ok\n");
+        tracing::info!("BL9648: linear dmabuf import self-test passed; Wayland GPU launch is safe");
+    } else {
+        let _ = std::fs::remove_file(marker);
+        tracing::warn!("BL9648: no verified linear dmabuf import path; keep Chromium/Electron on X11");
+    }
     set_probed_modifiers(probed);
 }
 

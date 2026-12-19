@@ -96,7 +96,9 @@ else
 fi
 # the timed grab is its own helper: it records the build and rejects a locked / capture-UI frame like every other grab
 sm=$(sed -n '/^shot_moment()/,/^}/p' "$HERE/screen-tour.sh")
-if [ -n "$sm" ] && has "$sm" 'record "\$1"' && has "$sm" 'reject_if_ui'; then
+# BL5315 loop #116: the helper takes the capture's name as a basename whichever path form the caller used, so the
+# build record and the checks name the same file grim wrote
+if [ -n "$sm" ] && has "$sm" 'record "\$n"' && has "$sm" 'reject_if_ui' && has "$sm" 'local n=${1#"$T"/}'; then
   ok "the timed grab records its build and is still checked"
 else
   nope "the timed grab is not checked or not recorded with the session's build"
@@ -156,20 +158,30 @@ FAKE
 import json, sys
 d = sys.argv[1]
 rep = {"windows": [{"id": 12, "app_id": "org.sankasi.files", "title": "Home", "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
-       "motion": {"playing": None, "open_plan": {"duration_ms": 0.0, "animates": False}, "close_plan": {"duration_ms": 0.0, "animates": False}}}],
+       "motion": {"playing": None, "reduced": True, "reduced_sources": {"desktop_json": True, "theme": True, "battery_saver": False},
+         "reduced_duration_ms": 0, "open_plan": {"duration_ms": 0.0, "animates": False}, "close_plan": {"duration_ms": 0.0, "animates": False}}}],
        "motion": {"reduced": True, "reduced_sources": {"desktop_json": True, "theme": True, "battery_saver": False},
                   "reduced_duration_ms": 0, "window_transition_ms": 0, "substituted_tokens": 9}}
 json.dump(rep, open(d + "/rep.json", "w"))
 off = json.loads(json.dumps(rep)); off["motion"]["reduced"] = False
 json.dump(off, open(d + "/rep-off.json", "w"))
+# BL5317 (reviews 2026-12-18-0154/-0247, screen 42 items 29/30): a window whose own record does not say reduced, and one
+# whose desktop.json source is off - the evidence must fail on the window's record, not only the desktop's
+plain = json.loads(json.dumps(rep)); plain["windows"][0]["motion"]["reduced"] = False
+json.dump(plain, open(d + "/rep-w-off.json", "w"))
+srcs = json.loads(json.dumps(rep)); srcs["windows"][0]["motion"]["reduced_sources"] = {"desktop_json": False, "theme": True, "battery_saver": False}
+json.dump(srcs, open(d + "/rep-w-srcs.json", "w"))
 open(d + "/sankasi/desktop.json", "w").write(json.dumps({"reduce_motion": True, "theme": {"reduce_motion": True}}))
 FIX
   run_ev() { TOUR_MOTION_CONFIG="$BL5317D" python3 -I "$EV" "$@"; }
+  ev_sock_n=0
+  # BL5317: every ask gets its own socket path (the fake server binds one connection; a reused path fails to bind)
   ask_ev() { # ask_ev <report-json> <evidence-out> : the evidence step against a fake socket serving that report
-    python3 -I "$BL5317D/fake-sock.py" "$BL5317D/sock" "$1" & local fp=$!
-    sleep 0.4; run_ev --report "$BL5317D/sock" evidence "$2" >/dev/null 2>&1; local r=$?; wait $fp; return $r
+    ev_sock_n=$((ev_sock_n + 1)); sk="$BL5317D/sock.$ev_sock_n"
+    rm -f "$sk"
+    python3 -I "$BL5317D/fake-sock.py" "$sk" "$1" & fp=$!
+    sleep 0.4; run_ev --report "$sk" evidence "$2" >/dev/null 2>&1; r=$?; wait $fp; rm -f "$sk"; return $r
   }
-  rm -f "$BL5317D/sock"
   if ask_ev "$BL5317D/rep.json" "$BL5317D/ev.json" && grep -q '"window_transition_ms": 0' "$BL5317D/ev.json" && grep -q 'org.sankasi.files' "$BL5317D/ev.json"; then
     ok "evidence from a live inspect report: reduced, 0 ms transition, the window named"
   else
@@ -190,16 +202,39 @@ FIX
   else
     ok "--strict fails without a report (the transition claim is never passed on the setting alone)"
   fi
-  if run_ev --report "$BL5317D/sock" verify "$BL5317D/ev.json" >/dev/null 2>&1; then
+  rm -f "$BL5317D/sock"
+  ask_ev "$BL5317D/rep.json" "$BL5317D/ev6.json" >/dev/null 2>&1
+  if run_ev --report "$BL5317D/sock" verify "$BL5317D/ev6.json" >/dev/null 2>&1; then
     ok "verify passes the written evidence"
   else
     nope "verify does not pass the written evidence"
   fi
-  rm -f "$BL5317D/sock"
   if ask_ev "$BL5317D/rep-off.json" "$BL5317D/ev4.json"; then
     nope "a report that is not reduced passed"
   else
     ok "a report that is not reduced fails the evidence"
+  fi
+  # BL5317: the window's OWN record (motion_json_for: reduced, its sources) is checked beside the desktop's
+  ask_ev "$BL5317D/rep.json" "$BL5317D/evw.json" >/dev/null 2>&1
+  if [ -s "$BL5317D/evw.json" ] && python3 -I -c "
+import json
+o = json.load(open('$BL5317D/evw.json'))
+w = o['windows'][0]
+assert w['reduced'] is True and w['reduced_sources']['desktop_json'] is True, w
+" 2>/dev/null; then
+    ok "the evidence carries the window's own reduced record and its sources (BL5317: the proof is about the capture's window)"
+  else
+    nope "the evidence does not carry the window's own reduced record"
+  fi
+  if ask_ev "$BL5317D/rep-w-off.json" "$BL5317D/evw2.json"; then
+    nope "a window whose record is not reduced passed"
+  else
+    ok "a window whose own record does not say reduced fails the evidence"
+  fi
+  if ask_ev "$BL5317D/rep-w-srcs.json" "$BL5317D/evw3.json"; then
+    nope "a window whose record names no desktop.json source passed"
+  else
+    ok "a window whose record does not name desktop.json fails the evidence"
   fi
   # the caption strip: a real PNG beside the evidence, with light ink on a dark plate.
   # BL5317 (loop #109, review 2026-12-17-2208, item 28: "stepped white lines ... no meaningful reduced-motion

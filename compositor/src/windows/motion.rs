@@ -76,14 +76,12 @@ fn motion_plan(event: &str, settings: &Settings) -> Plan {
     plan.curve = registry().curve("standard");
     if plan.mode == sankasi_motion::Mode::Full {
         plan.duration_ms = match event {
-            // BL9574 (compositor/professional-close-animation): polished app launch
-            // is 240 ms spring zoom from dock/launcher icon, not the prior
-            // 360 ms slow entry that showed a blank frame before content appeared.
-            "window.open" => 240.0,
-            // BL9574 (compositor/professional-close-animation): macOS-quality close
-            // is 200 ms ease-out scale-to-0.92 + fade-to-0 of the last rendered
-            // frame, not the prior 80 ms crisp exit that produced blank frames.
-            "window.close" => 200.0,
+            // BL5309 (defect/36-motion-wallpaper-window): look-and-feel section 9
+            // durations only. Window open is the slow token (360 ms, "Window open
+            // scales from 0.96 to 1.0 over the slow token"); the registry keeps the
+            // base 220 for app-level use. Window close is the instant token (80 ms,
+            // a state snap) and needs no override here — the registry's 80 ms runs.
+            "window.open" => 360.0,
             // BL9042: the focus crossfade is the registry's 140 ms entry (look-and-feel section 9 "fast"; BL5237 asked for 200 ms but this override
             // never reached the real fade, which reads the registry, and six spec pins say 140); the snap preview (140 ms, BL1367) likewise.
             "window.hover" | "menu.context" => 140.0,
@@ -238,12 +236,24 @@ pub fn motion_json_for(state: &CompositorState, id: WindowId) -> serde_json::Val
             "done": v.done,
         })
     });
+    // BL5317 (reviews 2026-12-18-0154/-0247, screen 42): the reduced flag and its sources are the window's own transition
+    // record, next to the plan it plays and the cut duration, so one reading of the report answers "is Reduce motion on,
+    // what did this window's open play and what would it play". The flag is the one the plans resolve with
+    // (CompositorState::motion_reduced, BL1023's ruling): reading the sources by hand once left it false while battery
+    // saver alone was on, the one reduced state the plans did honour.
     serde_json::json!({
         "playing": playing,
         "opening": opening,
         "now_ms": now_ms(),
         "open_plan": plan_json(&open),
         "close_plan": plan_json(&close),
+        "reduced": state.motion_reduced(),
+        "reduced_sources": {
+            "desktop_json": state.display_modes.reduced_motion,
+            "theme": state.active_theme.motion.reduce_motion,
+            "battery_saver": state.battery_saver,
+        },
+        "reduced_duration_ms": reduce_ms() as f64,
     })
 }
 

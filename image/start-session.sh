@@ -282,7 +282,13 @@ while true; do
  export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus"
  fi
  # services the bus activates (and the systemd user manager) must see the display too
- dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE >/dev/null 2>&1 || true
+ # Import the complete display environment after the compositor socket is ready.  Apps
+ # launched by the user manager (including Electron autostart entries) otherwise inherit
+ # the pre-compositor environment after a compositor restart and can exit immediately
+ # because the Wayland socket/runtime is not discoverable.
+ dbus-update-activation-environment --systemd \
+  WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS DISPLAY \
+  ELECTRON_OZONE_PLATFORM_HINT XDG_CURRENT_DESKTOP XDG_SESSION_TYPE >/dev/null 2>&1 || true
  (
  while kill -0 "$COMPOSITOR_PID" 2>/dev/null; do
  if ! pgrep -u "$(id -u)" -f '^/usr/bin/sankasi-notifications' >/dev/null 2>&1; then
@@ -335,6 +341,16 @@ while true; do
  done
  ) &
  DESKTOP_SUP_PID=$!
+ fi
+
+ # BL10123: separate bottom-anchored Dock layer-shell client.
+ if [ -x /usr/bin/sankasi-dock ]; then
+ ( while kill -0 "$COMPOSITOR_PID" 2>/dev/null; do
+     if ! pgrep -u "$(id -u)" -f '^/usr/bin/sankasi-dock' >/dev/null 2>&1; then
+       /usr/bin/sankasi-dock >>"$LOG_DIR/dock.log" 2>&1
+     fi
+     sleep 2
+   done ) &
  fi
 
  # Top bar supervisor: start the bar after the socket exists, restart on death.

@@ -98,8 +98,14 @@ fn bl1308_inactive_glass_keeps_tint_and_uses_60_percent_border() {
     }
 }
 
+/// BL10050 re-derived this test. It used to pin the launcher slot's ink to the nine-dot glyph's muted ink
+/// (`glyphs::draw_launcher_dots`, pixel for pixel). The bar's leftmost element is the Sankasi brand mark now
+/// (design review 17 Dec, 75bb88b7ac), and the mark takes neither a theme nor a hover tone of its own (BL10072's bar
+/// tones do that), so what the test still proves is that the slot's ink IS the mark: the same pixels at every
+/// scale, in both looks and under every hover, with the `selected` fill when the launcher is open and no other
+/// ink in the slot.
 #[test]
-fn bl1308_launcher_glyphs_use_exact_muted_ink_including_hover_and_open() {
+fn bl1308_launcher_slot_ink_is_the_brand_mark_in_both_looks() {
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             for open in [false, true] {
@@ -132,11 +138,11 @@ fn bl1308_launcher_glyphs_use_exact_muted_ink_including_hover_and_open() {
                             scale,
                         );
                     }
-                    glyphs::draw_launcher_dots(&mut expected, 14.0, 14.0, theme.mut_, 1.0, scale);
+                    glyphs::draw_sankasi_logo(&mut expected, 14.0, 14.0, glyphs::LAUNCHER_LOGO_PX, scale);
                     assert_eq!(
                         actual.data(),
                         expected.data(),
-                        "inactive glyph must keep exact muted ink"
+                        "the launcher slot must draw the brand mark and nothing else"
                     );
                     assert!(actual.pixels().iter().any(|p| p.alpha() > 0));
                 }

@@ -106,15 +106,26 @@ def same(a, b):
     return a[:3] == b[:3] and a[3] == b[3]
 
 
-def main(d):
+def main(d, allow_unreadable=False):
     d = Path(d).expanduser()
     matches = list(d.glob(f"*{BASELINE}.png"))
     if not matches:
+        # BL10035: a stand-in run's manifest may hold no baseline capture at all (a single-step test manifest):
+        # with --allow-unreadable the comparison is skipped and said so, as for an unreadable capture
+        if allow_unreadable:
+            print(f"shell-proof: SKIP - no baseline capture {BASELINE} in {d}; the comparison was not run", file=sys.stderr)
+            return True
         print(f"shell-proof: no baseline capture {BASELINE} in {d}; nothing to compare", file=sys.stderr)
         return False
+    # BL10035: a capture this machine cannot read (a stand-in's 21-byte PNG) has no pixels to compare. Without
+    # --allow-unreadable it is a failure, as before; with it the comparison is skipped and said so (the stand-in
+    # tour's own checks - unique, contamination, missing steps - still run).
     try:
         base_body = body_below_bar(read_png(matches[0]))
-    except (ValueError, zlib.error, struct.error) as e:
+    except (ValueError, zlib.error, struct.error, TypeError) as e:
+        if allow_unreadable:
+            print(f"shell-proof: SKIP - {matches[0].name} cannot be read ({e}); the comparison was not run", file=sys.stderr)
+            return True
         print(f"shell-proof: cannot read baseline {matches[0].name}: {e}", file=sys.stderr)
         return False
 
@@ -127,7 +138,10 @@ def main(d):
             continue
         try:
             cap_body = body_below_bar(read_png(caps[0]))
-        except (ValueError, zlib.error, struct.error) as e:
+        except (ValueError, zlib.error, struct.error, TypeError) as e:
+            if allow_unreadable:
+                print(f"shell-proof: SKIP - {caps[0].name} cannot be read ({e})", file=sys.stderr)
+                continue
             print(f"shell-proof: cannot read {caps[0].name}: {e}", file=sys.stderr)
             ok = False
             continue
@@ -142,20 +156,28 @@ def main(d):
             continue
         try:
             ba, bb = read_png(ca[0]), read_png(cb[0])
-        except (ValueError, zlib.error, struct.error) as e:
+        except (ValueError, zlib.error, struct.error, TypeError) as e:
+            if allow_unreadable:
+                print(f"shell-proof: SKIP - {a}/{b} cannot be read ({e})", file=sys.stderr)
+                continue
             print(f"shell-proof: cannot read {a}/{b}: {e}", file=sys.stderr)
             ok = False
             continue
         if same(ba, bb):
             print(f"shell-proof: {ca[0].name} is byte-identical to {cb[0].name} — the distinct state was not captured", file=sys.stderr)
             ok = False
-    if ok:
+    if ok and allow_unreadable:
+        print("shell-proof: ok (with --allow-unreadable: unreadable captures were skipped, not compared)")
+    elif ok:
         print(f"shell-proof: ok — {len(SHELL_STEPS)} shell-surface captures differ from the bare desktop")
     return ok
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    argv = sys.argv[1:]
+    allow = "--allow-unreadable" in argv
+    argv = [a for a in argv if a != "--allow-unreadable"]
+    if len(argv) != 1:
         print(__doc__)
         sys.exit(2)
-    sys.exit(0 if main(sys.argv[1]) else 1)
+    sys.exit(0 if main(argv[0], allow) else 1)

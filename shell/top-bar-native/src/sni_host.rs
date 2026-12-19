@@ -302,7 +302,34 @@ pub fn parse_item(bus: &str, path: &str, props: &HashMap<String, OwnedValue>) ->
         attention_icon_name: as_str(props, "AttentionIconName"),
         item_is_menu: matches!(props.get("ItemIsMenu").map(|v| &**v), Some(Value::Bool(true))),
         menu_path: as_str(props, "Menu"),
+        pid: dbus_pid(props),
+        desktop_id: desktop_ids(props),
     }
+}
+
+/// BL10043: the item's desktop id. The spec's `DesktopIds` is an array of strings (KDE, Flutter); some senders (and the
+/// older draft) send a plain `DesktopId` string. Joined with ';' so `background_label`'s split reads either.
+pub fn desktop_ids(props: &HashMap<String, OwnedValue>) -> String {
+    if let Some(Value::Array(a)) = props.get("DesktopIds").map(|v| &**v) {
+        let ids: Vec<String> = a.iter().filter_map(|v| match v {
+            Value::Str(s) if !s.is_empty() => Some(s.to_string()),
+            _ => None,
+        }).collect();
+        if !ids.is_empty() {
+            return ids.join(";");
+        }
+    }
+    as_str(props, "DesktopId")
+}
+
+/// BL10043: the process behind an SNI item. Its `DbusIDL` is "UnixProcess:<pid>" for Electron's StatusNotifierItem
+/// and for the KDE/Flutter implementations; anything else reads as unknown (0), and then the bus name decides.
+pub fn dbus_pid(props: &HashMap<String, OwnedValue>) -> u32 {
+    let s = as_str(props, "DbusIDL");
+    s.strip_prefix("UnixProcess:")
+        .and_then(|p| p.trim().parse().ok())
+        .filter(|p| *p > 1)
+        .unwrap_or(0)
 }
 
 async fn handle_cmd(conn: &Connection, state: &TrayState, cmd: TrayCmd) {

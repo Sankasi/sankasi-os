@@ -12,6 +12,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 struct NoLocation;
 
 impl LocationService for NoLocation {
+    /// BL9666: there is no service to ask, so the window offers city selection instead.
+    fn available(&self) -> bool {
+        false
+    }
     fn locate(&mut self) -> Option<(f64, f64, f64, String)> {
         None
     }

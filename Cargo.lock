@@ -4069,6 +4069,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sankasi-dock"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "calloop 0.13.0",
+ "calloop-wayland-source",
+ "env_logger",
+ "log",
+ "smithay-client-toolkit",
+ "wayland-backend",
+ "wayland-client",
+]
+
+[[package]]
 name = "sankasi-dock-defaults"
 version = "0.1.0"
 
@@ -4541,6 +4555,16 @@ name = "sankasi-oobe"
 version = "0.1.0"
 
 [[package]]
+name = "sankasi-pair"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "sankasi-pane"
 version = "0.1.0"
 dependencies = [
@@ -4732,6 +4756,7 @@ dependencies = [
  "sankasi-fprint",
  "sankasi-motion",
  "sankasi-network",
+ "sankasi-pair",
  "sankasi-permissions",
  "sankasi-portal",
  "sankasi-power-state",
@@ -4745,6 +4770,7 @@ dependencies = [
  "sankasi-system-errors",
  "sankasi-test-timing",
  "sankasi-toolkit",
+ "sankasi-transfer-reset",
  "sankasi-ui",
  "sankasi-updates",
  "serde",
@@ -5054,6 +5080,14 @@ dependencies = [
  "wayland-server",
  "x11rb",
  "zbus",
+]
+
+[[package]]
+name = "sankasi-transfer-reset"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "tempfile",
 ]
 
 [[package]]

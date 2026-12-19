@@ -121,6 +121,8 @@ pub struct MapsUi {
     pub honest: bool,
     /// BL4440: the last frame showed the "no map" state (no real tiles to show)
     pub no_map: bool,
+    /// BL9662: the configured source gave at least one tile in the source now installed (a fresh source has none yet)
+    tiles_seen: bool,
     // BL3500: Mapbox API key input and validation state.
     /// Current text in the API key field.
     pub key_text: String,
@@ -226,6 +228,7 @@ impl MapsUi {
             persist: false,
             honest: false,
             no_map: false,
+            tiles_seen: false,
             // BL3500: API key validation state defaults.
             key_text: String::new(),
             editing_key: false,
@@ -514,7 +517,10 @@ impl MapsUi {
                 self.typing = false;
             }
             // BL4440: the "no map" state's ways out
+            // BL9662: Retry asks the configured source again, from a clean slate
             "map:retry" => {
+                self.tiles.clear_error();
+                self.tiles_seen = false;
                 if self.persist {
                     self.load_provider(provider::load_config(&provider::config_path()));
                 }
@@ -655,8 +661,9 @@ impl MapsUi {
         let base = tok(theme, "surface");
         fill(buf, (0, 0, w, h), base);
         // BL4440: no invented map: a stand-in source has no real places, so the window says so (draw_no_map) instead of drawing it
-        self.no_map = self.honest && self.tiles.placeholder();
-        if self.no_map {
+        // BL9662: no map when no source is set up, or when the source that is set up cannot be reached and has given nothing
+        self.no_map = self.honest && (self.tiles.placeholder() || (self.tiles.failed() && !self.tiles_seen));
+        if self.tiles.placeholder() && self.no_map {
             self.loading = false;
             return;
         }
@@ -681,6 +688,7 @@ impl MapsUi {
                 let id = TileId { z: tz as u8, x: tx, y: ty as u32 };
                 match self.tiles.resolve(id) {
                     Resolved::Tiles(placed) => {
+                        self.tiles_seen = true;
                         let s = size as f32 / EXTENT;
                         for p in &placed {
                             if let Some(r) = &p.tile.raster {
@@ -700,6 +708,13 @@ impl MapsUi {
                     Resolved::Loading => loading = true,
                 }
             }
+        }
+        // BL9662: the card is decided after the tiles are asked for: a source that gave nothing and failed brings it up in this
+        // same frame, and a source that answers again takes it away
+        self.no_map = self.honest && (self.tiles.placeholder() || (self.tiles.failed() && !self.tiles_seen));
+        if self.no_map {
+            self.loading = false;
+            return;
         }
         self.loading = loading;
         for (r, dest) in &rasters {
@@ -1145,7 +1160,8 @@ impl MapsUi {
         self.provider = cfg;
         self.selected_kind = self.provider.kind;
         self.reload_since = Some(self.now_ms);
-        if self.persist {
+        // BL9662: only a valid selection is kept, so a restart never comes up with a source that cannot work
+        if self.persist && self.provider.is_valid() {
             let _ = provider::save_config(&provider::config_path(), &self.provider);
         }
     }
@@ -1168,6 +1184,8 @@ impl MapsUi {
     }
 
     fn install_source(&mut self, cfg: &ProviderConfig) {
+        // BL9662: a newly installed source has seen no tiles yet
+        self.tiles_seen = false;
         match cfg.kind {
             TileProviderKind::Custom if custom_tiles::validate(&cfg.custom_url).is_ok() => {
                 self.tiles.set_source(Box::new(custom_tiles::CustomSource::new(&cfg.custom_url)), Box::new(MemoryCache::default()));
@@ -1177,9 +1195,14 @@ impl MapsUi {
             }
             _ => {
                 let cache: Box<dyn TileCache> = if self.persist { Box::new(DiskCache::open(provider::cache_dir())) } else { Box::new(MemoryCache::default()) };
-                self.tiles.set_source(Box::new(FixtureSource::default()), cache);
+                // BL9710: the default OpenStreetMap selection and Mapbox with its stored key get their REAL
+                // tile servers (a fresh launch on a working connection has a map); a selection that cannot
+                // give tiles (Mapbox without a key) keeps the stand-in, so the honest no-map card's
+                // "Choose map source" stays the way out.
+                let source: Box<dyn TileSource> = provider::tile_source(cfg).unwrap_or_else(|| Box::new(FixtureSource::default()));
+                self.tiles.set_source(source, cache);
                 self.tiles.fetch_budget = 16;
-                self.attribution = TileProviderKind::Osm.attribution().to_string();
+                self.attribution = cfg.kind.attribution().to_string();
             }
         }
     }
@@ -1463,7 +1486,14 @@ impl MapsUi {
         rrect(buf, card, 14.0, elevated(theme));
         aa_round_rect_a(buf, card.0 as f32, card.1 as f32, card.2 as f32, card.3 as f32, 14.0, theme.line, 0.5);
         text(buf, &mut fonts.title3, card.0 + 24, card.1 + 22, "No map to show", tok(theme, "text_primary"));
-        let body = if self.online() { "No map service is set up, so there are no map tiles." } else { "You are offline and no map tiles are saved here." };
+        // BL9662: the card says which of the two it is: no source set up, or the source that is set up cannot be reached
+        let body = if self.tiles.configured() {
+            "The map source could not be reached, so there are no map tiles."
+        } else if self.online() {
+            "No map service is set up, so there are no map tiles."
+        } else {
+            "You are offline and no map tiles are saved here."
+        };
         text_fit(buf, &mut fonts.body, card.0 + 24, card.1 + 58, body, card.2 - 48, tok(theme, "text_secondary"));
         // BL4506: label default coordinates so the person knows where the map centres.
         let coords = format!("Default: {:.4}°, {:.4}°", self.cam.center.lat, self.cam.center.lon);
@@ -1480,8 +1510,9 @@ impl MapsUi {
         rrect(buf, source, 10.0, source_fill);
         text_center(buf, &mut fonts.headline, source, "Choose map source", accent_fg);
         self.reg(items, source, "map:source", "Choose map source", FRole::Button, 10.0);
-        // BL4506: retry is secondary and only shown when online (meaningful).
-        if self.online() {
+        // BL4506/BL9662: Retry is secondary, and only once a source is set up and has failed: with no source set up there is
+        // nothing to retry, and "Choose map source" is the way out.
+        if self.tiles.configured() && self.tiles.failed() {
             let retry_hover = self.hover_level("map:retry") > 0.0;
             button(buf, theme, fonts, retry, "Try again", Kind::Secondary, 10.0, retry_hover);
             self.reg(items, retry, "map:retry", "Try again", FRole::Button, 10.0);

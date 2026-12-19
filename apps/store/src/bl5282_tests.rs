@@ -20,7 +20,14 @@ fn bl5282_hero_carousel_is_420px_tall() {
     assert_eq!(hh, bm::V3_HERO_H, "BL5517: hero height must be 180px max per spec");
     assert_eq!(hx, bm::v3_content_x(), "BL5282: hero starts at content x");
     assert!(hw > 800, "BL5282: hero should span most of the content width");
-    assert_eq!(hy, bm::V3_CONTENT_MARGIN_TOP, "BL5282: hero starts at top margin");
+    // BL9414 (dd60acff17, newer than this test): the Discover header occupies
+    // V3_HEADER_OFFSET px above the hero, so the hero starts at the top margin
+    // plus the header offset, not at the margin itself.
+    assert_eq!(
+        hy,
+        bm::V3_CONTENT_MARGIN_TOP + bm::V3_HEADER_OFFSET,
+        "BL9414: hero starts below the Discover header"
+    );
 }
 
 /// BL5282: medium card dimensions are 220×280px per §5.2.1.
@@ -122,18 +129,24 @@ fn bl5282_hero_apps_returns_vec() {
     assert!(heroes.len() <= 7, "BL5282: hero_apps returns at most 7 apps per §4.1");
 }
 
-/// BL5282 + BL5189: shelf names are the six curated shelves (replaced repetitive
-/// catalogue rows and placeholder Windows shelf with real curation).
+/// BL5282 + BL5189: the six curated shelves replaced the repetitive catalogue
+/// rows; BL5275 then re-added "Windows Apps via VM" as a seventh, real shelf,
+/// so the order below is BL5189's six followed by BL5275's.
 #[test]
 fn bl5282_shelf_names_match_spec() {
     let names = StoreState::v3_shelf_names();
-    assert_eq!(names.len(), 6, "BL5189: six curated shelves");
+    // BL5189's six curated shelves, in order, then BL5275's Windows shelf:
+    // BL5275 (d00641188e, newer than BL5189) re-added "Windows Apps via VM"
+    // as a real shelf alongside the VM-explaining Settings pane, so the
+    // catalogue now carries seven shelves, not six.
+    assert_eq!(names.len(), 7, "BL5189 six curated shelves + BL5275's Windows shelf");
     assert_eq!(names[0], "Editor's Picks");
     assert_eq!(names[1], "New and Updated");
     assert_eq!(names[2], "Top in Category");
     assert_eq!(names[3], "Essentials");
     assert_eq!(names[4], "Made for Sankasi");
     assert_eq!(names[5], "Top Free");
+    assert_eq!(names[6], "Windows Apps via VM", "BL5275: the Windows shelf is the seventh");
 }
 
 /// BL5282: editorial stories return valid data structure.

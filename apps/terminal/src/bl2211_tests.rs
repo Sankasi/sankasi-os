@@ -39,7 +39,9 @@ fn bl2211_ctrl_click_opens_urls_and_file_lines_a_plain_click_does_not_and_bad_sc
     let config = TermConfig::default();
     let mut tabs = TabManager::new_with_size(&config, SIZE.0, SIZE.1);
     tabs.new_tab(&config);
-    tabs.set_window(SIZE.0, SIZE.1);
+    // BL10085 re-derivation: at the 11 px default the config frame's grid is 80
+    // columns; re-grid to the window so the one-line fixture is never wrapped.
+    tabs.apply_config(&config, SIZE);
     let s = &mut tabs.active_tab_mut().state;
     s.current_cwd = work.to_string_lossy().into_owned();
     // one line: a URL, a path with line and column, a path that does not exist, a javascript: URL, an unknown scheme, an OSC 8 link

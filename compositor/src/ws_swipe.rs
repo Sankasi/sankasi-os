@@ -58,6 +58,27 @@ impl WsSwipe {
     }
 }
 
+/// BL9700: the workspace a three-finger swipe left/right lands on. With a window in its full screen Space the strip is the
+/// two of them: the desktop and that Space. From the desktop the swipe to the Space's side goes there whatever the strip
+/// order (the Space sits at the end of it); from the Space the swipe to the desktop's side goes back to the desktop. So
+/// the swipe moves between desktop and full screen app as the maintainers asked, and at the ends it rubber-bands (None).
+pub fn swipe_target(state: &CompositorState, origin: usize, dir: i32) -> Option<usize> {
+    let count = state.pane.workspaces().len();
+    let (space, home) = match crate::windows::fullscreen_space_indices(state) {
+        Some(pair) => pair,
+        None => {
+            let t = if dir > 0 { origin + 1 } else { origin.wrapping_sub(1) };
+            return (t < count).then_some(t);
+        }
+    };
+    if origin == space {
+        // from the Space, the swipe toward the desktop goes back to it
+        return (home < count && space > home && dir < 0).then_some(home);
+    }
+    // from the desktop, the swipe toward the Space goes there (the Space is always after the desktop)
+    (space < count && space > origin && dir > 0).then_some(space)
+}
+
 /// The fingers moved (`tx`, `ty` the swipe's total so far). Starts tracking when the travel is clearly horizontal and there is a workspace on
 /// that side; follows the fingers while it is.
 pub fn update(state: &mut CompositorState, tx: f64, ty: f64) {
@@ -78,9 +99,14 @@ pub fn update(state: &mut CompositorState, tx: f64, ty: f64) {
     }
     let dir = if tx < 0.0 { 1 } else { -1 };
     let origin = state.pane.active_workspace();
-    let count = state.pane.workspaces().len();
-    let target = if dir > 0 { origin + 1 } else { origin.wrapping_sub(1) };
-    if target >= count || state.workspace_transit.is_some() || state.overview.is_some() {
+    let target = match swipe_target(state, origin, dir) {
+        Some(t) => t,
+        None => return,
+    };
+    if state.workspace_transit.is_some() || state.overview.is_some() {
+        return;
+    }
+    if !state.pane.switch_workspace(target) {
         return;
     }
     // the picture being left, taken once; the pane moves to the new workspace underneath it (no timed transit: the fingers drive it)
@@ -150,6 +176,7 @@ pub fn slide(state: &CompositorState) -> Option<(f64, std::sync::Arc<(Vec<u8>, u
 mod tests {
     use super::*;
     use crate::state::{CompositorState, OutputConfig};
+    use crate::state::Rect;
 
     fn desk() -> CompositorState {
         let mut s = CompositorState::new(OutputConfig { physical_size: (1000, 600), ..Default::default() });
@@ -325,6 +352,60 @@ mod tests {
         finish(&mut s, false);
         assert!(s.ws_swipe.is_none());
         assert_eq!(s.pane.active_workspace(), 0);
+    }
+
+
+    /// BL9700: the desktop and the full screen Space's workspace, as the green button leaves them.
+    fn desk_with_fullscreen_space() -> (CompositorState, crate::state::WindowId, usize, usize) {
+        let mut s = desk();
+        s.pane.add_workspace().unwrap();
+        let id = crate::state::WindowId(41);
+        crate::windows::add_window(&mut s, id, "Settings".into(), Rect { x: 10, y: 10, width: 200, height: 100 }, String::new());
+        s.windows.get_mut(&id).unwrap().geometry = Rect { x: 10, y: 10, width: 200, height: 100 };
+        let home = s.pane.window_workspace(id.0);
+        crate::windows::enter_fullscreen_space(&mut s, id).unwrap();
+        let space = s.pane.window_workspace(id.0);
+        (s, id, home, space)
+    }
+
+
+    #[test]
+    fn bl9700_three_finger_swipe_moves_between_the_desktop_and_the_full_screen_app() {
+        let (mut s, id, home, space) = desk_with_fullscreen_space();
+        assert_ne!(space, home, "the full screen window is on a Space of its own");
+        s.pane.switch_workspace(home);
+        // from the desktop toward the Space: it is reached whatever side of the strip the Space is on (here, the end)
+        let (to_space, to_home) = if space >= home { (1, -1) } else { (-1, 1) };
+        assert_eq!(swipe_target(&s, home, to_space), Some(space), "the swipe toward the full screen app");
+        assert_eq!(swipe_target(&s, home, -to_space), None, "the other side of the desktop is the end of the strip");
+        // the fingers drive it; the settle's 140 ms is read on the motion clock, which a test on a loaded build holds still
+        crate::windows::motion::with_clock_held(|| {
+            update(&mut s, if to_space > 0 { -400.0 } else { 400.0 }, 0.0);
+            let sw = s.ws_swipe.as_ref().expect("tracking");
+            assert_eq!((sw.dir, sw.origin, sw.target), (to_space, home, space));
+            assert_eq!(end(&mut s, false), Some(to_space));
+            finish(&mut s, true);
+        });
+        assert_eq!(s.pane.active_workspace(), space);
+        assert!(crate::windows::is_window_visible(&s, id), "the full screen app is there");
+        // from the app: the swipe back lands on the desktop
+        assert_eq!(swipe_target(&s, space, to_home), Some(home));
+        update(&mut s, if to_space > 0 { 300.0 } else { -300.0 }, 0.0);
+        let sw = s.ws_swipe.as_ref().expect("tracking");
+        assert_eq!((sw.dir, sw.origin, sw.target), (to_home, space, home));
+        end(&mut s, false);
+        finish(&mut s, true);
+        assert_eq!(s.pane.active_workspace(), home);
+        assert!(!crate::windows::is_window_visible(&s, id), "the app waits on its Space");
+    }
+
+    #[test]
+    fn bl9700_without_a_full_screen_app_the_swipe_is_the_strip_as_before() {
+        let mut s = desk();
+        assert_eq!(swipe_target(&s, 0, 1), Some(1));
+        assert_eq!(swipe_target(&s, 1, -1), Some(0));
+        assert_eq!(swipe_target(&s, 1, 1), Some(2));
+        assert_eq!(swipe_target(&s, 2, -1), Some(1));
     }
 
 }

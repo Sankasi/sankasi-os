@@ -2,12 +2,10 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Height of the top bar in logical pixels.
-/// BL9290 (astra46/desktop-bar-height): 28 px bar per depth-text-glass §4.5;
-/// status circles diameter 20 px, clock capsule height 24 px with 2 px
-/// vertical padding. Replaces the prior 36 px (BL4395) which appeared too
-/// tall against the 28 px target in 01-desktop.png captures.
+/// BL10122: the large macOS-like top bar. 36 logical px keeps the shell's
+/// exclusive zone and compositor reserve aligned, including on 2x outputs.
 /// Shared by the layer-shell client, layout and headless evidence renderers.
-pub const BAR_HEIGHT: u32 = 28;
+pub const BAR_HEIGHT: u32 = 36;
 
 /// BL4703: the one hit-target width every bar button uses (BL4395's 32 px),
 /// shared with the draw paths so the power/status buttons cannot drift off it.
@@ -25,27 +23,56 @@ pub const BAR_TRAY_W: f32 = 28.0;
 // BL9365 (astra48/desktop-bar-height): status circles increased from 20 px to
 // 24 px so the network indicator glyph meets the minimum 24 px optical size.
 // The 24 px circle fits centred in the 28 px bar with 2 px top/bottom padding.
-pub const BAR_BTN_H: f32 = 24.0;
+pub const BAR_BTN_H: f32 = 28.0;
 
 /// BL9290: vertical offset centering the 20 px status circle in the 28 px
 /// bar: (28 - 20) / 2 = 4 px. Aligned to the 4 px grid per §4.5.
 // BL9365 (astra48/desktop-bar-height): centers the 24 px status circle in the
 // 28 px bar with 2 px top/bottom padding. Was 4.0 for the old 20 px circle.
-pub const BAR_BTN_Y: f32 = 2.0;
+pub const BAR_BTN_Y: f32 = 4.0;
 
-/// BL9643: extract group titles from an app's menu model for inline menu bar
-/// rendering. Uses the public sankasi_appmenu::load API which reads the JSON
-/// model file directly — no private module access needed from bar.rs.
-fn menu_bar_titles_for(app_id: &str) -> Vec<String> {
-    if app_id.trim().is_empty() {
-        return Vec::new();
-    }
-    let rt = std::env::var("XDG_RUNTIME_DIR").ok().map(std::path::PathBuf::from);
-    let Some(rt) = rt else { return Vec::new(); };
-    sankasi_appmenu::load(&rt, app_id)
-        .map(|m| m.groups.into_iter().map(|g| g.title).collect())
-        .unwrap_or_default()
+/// BL10122: one geometry source for callers that need a scale-aware bar.
+/// Keep dimensions logical; wl_surface buffer scaling performs the physical
+/// conversion and rounds at the compositor boundary.
+pub fn bar_metrics(scale: f32) -> (u32, f32, f32) {
+    let s = scale.max(1.0);
+    let h = BAR_HEIGHT as f32;
+    (h.round() as u32, (BAR_BTN_H * s).round() / s, (BAR_BTN_Y * s).round() / s)
 }
+
+/// BL9643 (topbar/app-menu-redesign): the width of the bar's menu titles: each title at 13 px medium with 8 px of
+/// padding each side, 8 px between titles and 4 px after the last. This is the press handler's measure too
+/// (`menu_title_x_ranges` in state.rs), so a click lands on the title under it.
+pub fn titles_width(titles: &[String]) -> f32 {
+    let mut w = 0.0;
+    for (i, t) in titles.iter().enumerate() {
+        w += title_text_width(t) + MENU_TITLE_PAD * 2.0;
+        if i + 1 < titles.len() {
+            w += MENU_TITLE_GAP;
+        }
+    }
+    w + MENU_TITLE_TAIL
+}
+
+/// BL9643: a menu title's own width in logical px (13 px medium text at 12 px metrics, the painter's measure).
+pub fn title_text_width(title: &str) -> f32 {
+    crate::text::measuring(13.0, |t| {
+        let saved = t.metrics;
+        t.metrics = cosmic_text::Metrics::new(12.0, 12.0 * 1.4);
+        let w = t.measure_width(title);
+        t.metrics = saved;
+        w
+    })
+}
+
+/// BL9643: the padding each side of a menu title, the gap between titles and the tail after the last.
+pub const MENU_TITLE_PAD: f32 = 8.0;
+pub const MENU_TITLE_GAP: f32 = 8.0;
+pub const MENU_TITLE_TAIL: f32 = 4.0;
+
+/// BL9643: the minimum target a title's slot keeps (the bar's buttons are 32 px; a lone short title is at least 12 px
+/// of text plus padding, and the whole item is at least the one-button width).
+pub const MENU_TITLE_MIN: f32 = BAR_BTN_W;
 
 /// BL561: network connectivity state from NetworkManager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,12 +131,12 @@ pub fn gpu_statement_fit(width: f32, measure: &dyn Fn(&str) -> f32) -> String {
 
 #[derive(Clone, Debug)]
 pub enum Element {
-    /// Nine-dots app grid button.
+    /// The launcher trigger: the Sankasi brand mark since BL10050 (the layout still names it appgrid).
     AppGrid,
-    /// BL9643: macOS-style inline menu bar titles (File, Edit, View, ...) from
-    /// the focused app's menu model. Replaces the hamburger AppMenu button.
-    /// Titles are rendered as semibold text in the left island after app icons;
-    /// clicking a title opens a compact frosted dropdown beneath it.
+    /// BL9643 (topbar/app-menu-redesign, design review 13 Dec 9:25 PM): the focused app's menus as TEXT items in the left
+    /// island right after the app name (File  Edit  View  Tools  Help) - no hamburger. Each opens a compact frosted
+    /// dropdown attached under its title (BL9643: only that title's items, never an empty panel). The titles come from
+    /// the bar's menu model (`menu_titles_for` in draw.rs); an app that exports nothing shows its app name alone.
     MenuBarTitles { titles: Vec<String> },
     /// A running or pinned application icon.
     AppIcon {
@@ -310,6 +337,9 @@ pub struct BarLayout {
     /// TB10: last layout written to the layout file, so it is rewritten only when it changes.
     last_dump: String,
     output_dumps: std::collections::HashMap<String, String>,
+    /// BL9643: the focused app's menu titles, fed by the draw path (`menu_titles_for`) before each compute.
+    pub menu_titles: Vec<String>,
+
 }
 
 /// BL645: glyph for the power button from real UPower state: a plug when
@@ -335,6 +365,18 @@ thread_local! {
 thread_local! {
     /// BL9873: Settings > Battery > Show percentage. Per thread like the one above.
     static BATTERY_PERCENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// BL10042: Settings > Battery > Low Power Mode (`low_power_mode` of desktop.json: 0 Never, 1 Only on Battery, 2 Always).
+    static BATTERY_LOW_POWER_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// BL10042: the stored Low Power Mode choice; the bar's battery is yellow only while it is in effect (see
+/// [`sankasi_toolkit::battery::low_power_active`]).
+pub fn battery_low_power_mode() -> u8 {
+    BATTERY_LOW_POWER_MODE.with(|c| c.get())
+}
+
+pub fn show_battery_low_power_mode(mode: u8) {
+    BATTERY_LOW_POWER_MODE.with(|c| c.set(mode));
 }
 
 /// BL9873: whether the percentage stands left of the battery (off unless the owner turns it on).
@@ -492,19 +534,17 @@ impl BarLayout {
         let mut x = edge_pad;
         self.elements.push((Element::AppGrid, x, 0.0, btn_w));
         x += btn_w + gap;
-        // BL9643: macOS-style inline menu bar titles replace the hamburger button.
-        // Titles come from the focused app's menu model groups (File, Edit, ...);
-        // when no model exists or no window is focused, an empty titles vec keeps
-        // the slot present but invisible (same as the old disabled ☰ behaviour).
-        // Extract app name from centre_title ("app_name — window_title" or just "app_name").
+        // Extract app name from centre_title ("app_name — window_title" or just "app_name"): the centred island's
+        // reserve is the app name's width (BL9789).
         let app_name = centre_title.split(" \u{2014} ").next().unwrap_or(centre_title);
-        let menu_titles = menu_bar_titles_for(app_name);
-        // BL9805 (design review 14 Dec 5:37 PM: the titles took "a lot of space"): one compact button whatever the app's menus;
-        // they open in its dropdown
-        let titles_w = btn_w;
-        self.elements.push((Element::MenuBarTitles { titles: menu_titles }, x, 0.0, titles_w));
+        // BL9643 (topbar/app-menu-redesign): the focused app's menus are TEXT items after the launcher (File  Edit
+        //  View  ...), each 13 px medium with 8 px of padding each side; no hamburger. When no app is focused (or it
+        // exports no menus) the item is a compact app-menu glyph at BL9805's one-button width, so the slot never
+        // disappears. `menu_titles` is the draw path's model (empty in a bare compute).
+        let titles_w = titles_width(&self.menu_titles);
+        self.elements.push((Element::MenuBarTitles { titles: self.menu_titles.clone() }, x, 0.0, titles_w.max(btn_w)));
         // BL4395: uniform 8 px group gap between every bar element.
-        x += titles_w + gap;
+        x += titles_w.max(btn_w) + gap;
 
         // BL1321 inputs are needed here too: BL1528 caps the app row at the width left before the right cluster.
         // BL5144: compact clock modes produce shorter text (or none for icon-only).
@@ -792,6 +832,17 @@ impl BarLayout {
     }
 
     /// TB10: a stable name for each kind of element (the layout file and PC checks use it).
+    /// BL9643: the bar's menu titles and where the item starts (empty when no app is focused).
+    pub fn menu_title_slot(&self) -> (Vec<String>, f32) {
+        self.elements
+            .iter()
+            .find_map(|(e, x, _, _)| match e {
+                Element::MenuBarTitles { titles } => Some((titles.clone(), *x)),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     pub fn kind_name(e: &Element) -> &'static str {
         match e {
             Element::AppGrid => "appgrid",

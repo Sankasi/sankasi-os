@@ -1,6 +1,10 @@
 //! Library target for sankasi-top-bar-native, exposing public types for integration tests.
 
 pub mod bar;
+pub mod dock_surface;
+#[cfg(test)]
+#[path = "bl10122_tests.rs"]
+mod bl10122_tests;
 /// BL9890: the menu bar choices of Settings > Appearance (background, recent items) the bar itself applies.
 pub mod menu_bar_prefs;
 /// BL10007 (owner/topbar-solid-no-islands): the one full-width solid bar's surface, colours and demo switch.

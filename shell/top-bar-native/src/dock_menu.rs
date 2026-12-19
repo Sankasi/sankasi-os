@@ -44,6 +44,9 @@ pub struct App<'a> {
     pub kept: bool,
     /// It has a desktop entry, so it can be started and kept.
     pub installed: bool,
+    /// BL10043: it is running with no window — a tray/background app whose last window was closed (Slack, Discord,
+    /// Teams). Its menu is Open / Options / Quit instead of the window list.
+    pub background: bool,
     /// It starts with the session; its entry can be shown in Files.
     pub login: bool,
     pub has_file: bool,
@@ -94,7 +97,9 @@ pub fn rows(app: &App) -> Vec<(MenuRow, Option<Action>)> {
             v.push((row("Show in Files", MenuKind::Normal, false, 1, false), Some(Action::Reveal)));
         }
     }
-    if running {
+    // BL10043: a background app (running, no window) keeps Quit too: its windows are gone, so the process itself
+    // is what Quit ends.
+    if running || app.background {
         v.push(separator());
         v.push(if app.alt { plain("Force Quit", Action::ForceQuit) } else { plain("Quit", Action::Quit) });
     }
@@ -121,7 +126,9 @@ impl State {
         rows(&App {
             windows: self.windows.iter().filter(|w| crate::bar::same_app(&w.app_id, app_id)).collect(),
             kept: self.is_pinned(app_id),
-            installed: self.app_window_menu_entry.is_some(),
+            // BL10043: a background app (running, no window) is still installed, so its menu keeps Open / Keep in Bar / Open at Login
+            installed: self.app_window_menu_entry.is_some() || self.is_installed_app(app_id),
+            background: self.is_background_app(app_id),
             login: self.app_window_menu_entry.as_ref().is_some_and(|e| e.login),
             has_file: self.app_window_menu_entry.as_ref().is_some_and(|e| e.file.is_some()),
             alt: self.alt_down,
@@ -188,13 +195,24 @@ impl State {
                     log::warn!("BL9940: Show in Files: {err}");
                 }
             }
-            // the bar does not know a window's process: the compositor does (launch_socket.rs `force-quit`)
+            // the bar does not know a window's process: the compositor does (launch_socket.rs `force-quit`);
+            // a background app has no window, so its tray item's process is signalled instead (BL10043)
             Action::ForceQuit => {
-                let ids: std::collections::BTreeSet<&str> = self.windows.iter().filter(mine).map(|w| w.app_id.as_str()).collect();
-                ids.iter().for_each(|id| self.send_launch_cmd(&format!("force-quit {id}\n")));
+                let windowed = self.windows.iter().any(|w| crate::bar::same_app(&w.app_id, &app_id));
+                if windowed {
+                    let ids: std::collections::BTreeSet<&str> = self.windows.iter().filter(mine).map(|w| w.app_id.as_str()).collect();
+                    ids.iter().for_each(|id| self.send_launch_cmd(&format!("force-quit {id}\n")));
+                } else {
+                    self.quit_background_app(&app_id, true);
+                }
             }
-            // each window is asked to close, so an app with unsaved work can still ask
-            Action::Quit => self.windows.iter().filter(mine).filter_map(|w| w.handle.as_ref()).for_each(|h| h.close()),
+            // each window is asked to close, so an app with unsaved work can still ask; a background app
+            // (no windows) is quit through its process (BL10043)
+            Action::Quit => {
+                if !self.quit_background_app(&app_id, false) {
+                    self.windows.iter().filter(mine).filter_map(|w| w.handle.as_ref()).for_each(|h| h.close());
+                }
+            }
         }
     }
 
@@ -229,7 +247,7 @@ mod tests {
     #[test]
     fn bl9940_a_running_app_lists_its_windows_and_can_be_kept_or_quit() {
         let w = [win(1, "Home", true, false), win(2, "", false, false), win(3, "Music", false, true)];
-        let app = App { windows: w.iter().collect(), kept: true, installed: true, login: false, has_file: true, alt: false };
+        let app = App { windows: w.iter().collect(), kept: true, installed: true, login: false, has_file: true, alt: false, background: false };
         assert_eq!(text(&app), ["* Home", "Window", "Music \u{2014} Minimized", "-", "New Window", "Show All Windows", "-", "Options:", "* Keep in Bar", "Open at Login", "Show in Files", "-", "Quit"]);
         let actions: Vec<Action> = rows(&app).into_iter().filter_map(|r| r.1).collect();
         assert_eq!(actions, [Action::Window(1), Action::Window(2), Action::Window(3), Action::Launch, Action::ShowAll, Action::Keep(false), Action::Login(true), Action::Reveal, Action::Quit]);
@@ -244,16 +262,33 @@ mod tests {
 
     #[test]
     fn bl9940_an_app_that_is_not_running_opens_or_is_removed() {
-        assert_eq!(text(&App { windows: vec![], kept: true, installed: true, login: false, has_file: true, alt: false }), ["Open", "-", "Options:", "Remove from Bar", "Open at Login", "Show in Files"]);
-        assert_eq!(text(&App { windows: vec![], kept: true, installed: false, login: false, has_file: false, alt: false }), ["Options:", "Remove from Bar"], "an uninstalled app's icon can still be removed");
+        assert_eq!(text(&App { windows: vec![], kept: true, installed: true, login: false, has_file: true, alt: false, background: false }), ["Open", "-", "Options:", "Remove from Bar", "Open at Login", "Show in Files"]);
+        assert_eq!(text(&App { windows: vec![], kept: true, installed: false, login: false, has_file: false, alt: false, background: false }), ["Options:", "Remove from Bar"], "an uninstalled app's icon can still be removed");
         let w = [win(1, "Tool", false, false)];
-        assert_eq!(text(&App { windows: w.iter().collect(), kept: false, installed: false, login: false, has_file: false, alt: false }), ["Tool", "-", "Show All Windows", "-", "Quit"], "nothing to start, nothing to keep");
+        assert_eq!(text(&App { windows: w.iter().collect(), kept: false, installed: false, login: false, has_file: false, alt: false, background: false }), ["Tool", "-", "Show All Windows", "-", "Quit"], "nothing to start, nothing to keep");
+    }
+
+    /// BL10043: a running app with no window (Slack after its last window closed) keeps Open, Options and Quit.
+    #[test]
+    fn bl10043_a_background_app_offers_open_options_and_quit() {
+        let bg = |kept: bool, installed: bool, alt: bool| App {
+            windows: Vec::<&WindowInfo>::new(), kept, installed, login: false, has_file: false, alt, background: true,
+        };
+        assert_eq!(text(&bg(false, true, false)), ["Open", "-", "Options:", "Keep in Bar", "Open at Login", "-", "Quit"]);
+        let actions: Vec<Action> = rows(&bg(false, true, false)).into_iter().filter_map(|r| r.1).collect();
+        assert_eq!(actions, [Action::Launch, Action::Keep(true), Action::Login(true), Action::Quit]);
+        assert!(rows(&bg(false, true, false)).iter().all(|(r, a)| r.selectable() == a.is_some()));
+        // pinned as well: the pin can be removed (the background icon stays while the app runs); Alt held: Force Quit
+        assert!(text(&bg(true, true, false)).contains(&"Remove from Bar".to_string()));
+        assert_eq!(text(&bg(false, true, true)).last().unwrap(), &"Force Quit");
+        // an uninstalled background app (its tray item only) can still be quit
+        assert_eq!(text(&bg(false, false, false)), ["-", "Quit"]);
     }
 
     #[test]
     fn bl9940_many_windows_still_fit_the_screen() {
         let w: Vec<WindowInfo> = (1..40).map(|i| win(i, "W", false, false)).collect();
-        let r: Vec<MenuRow> = rows(&App { windows: w.iter().collect(), kept: true, installed: true, login: false, has_file: true, alt: false }).into_iter().map(|r| r.0).collect();
+        let r: Vec<MenuRow> = rows(&App { windows: w.iter().collect(), kept: true, installed: true, login: false, has_file: true, alt: false, background: false }).into_iter().map(|r| r.0).collect();
         assert!(crate::sni::menu_layout(&r).height < 720.0 - 40.0);
     }
 

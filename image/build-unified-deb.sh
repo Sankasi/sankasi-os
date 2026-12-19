@@ -310,6 +310,9 @@ install -m644 "$IMAGE_DIR/systemd/system/sankasi-offline-route.service" "$STG/us
 ln -sf ../sankasi-offline-route.service "$STG/usr/lib/systemd/system/multi-user.target.wants/sankasi-offline-route.service"
 install -m644 "$IMAGE_DIR/NetworkManager/20-sankasi-connectivity.conf" "$STG/etc/NetworkManager/conf.d/"
 install -m644 "$IMAGE_DIR/NetworkManager/10-sankasi-dns.conf" "$STG/etc/NetworkManager/conf.d/"
+# BL10092: the MT7925 PCIe ASPM option, as image/build-deb.sh stages it (see the file for why).
+mkdir -p "$STG/etc/modprobe.d"
+install -m644 "$IMAGE_DIR/modprobe.d/sankasi-mt7925.conf" "$STG/etc/modprobe.d/sankasi-mt7925.conf"
 
 
 # BL10076 (design review 17 Dec 10:35 PM: "all apps should be using Wayland"): the system default for Chromium and Electron.
@@ -537,6 +540,7 @@ cat > "$STG/DEBIAN/conffiles" <<'EOF'
 /etc/systemd/system/greetd.service.d/sankasi.conf
 /etc/pam.d/sankasi-shell
 /etc/pam.d/sankasi-smartcard
+/etc/modprobe.d/sankasi-mt7925.conf
 EOF
 
 # postinst: generate greetd config, register fonts, enable user services
@@ -584,6 +588,9 @@ TOML
 }
 
 has_active_user_session() {
+    for _SK_WL in "${SANKASI_RUN_USER_DIR:-/run/user}"/[0-9]*/wayland-0; do
+        [ -S "$_SK_WL" ] && return 0
+    done
     if ! command -v loginctl >/dev/null 2>&1; then return 1; fi
     _SK_SIDS="$(loginctl list-sessions --no-legend 2>/dev/null | \
         awk '$3 != "_greetd" && $3 != "" {print $1}')"

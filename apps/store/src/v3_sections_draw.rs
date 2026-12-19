@@ -155,6 +155,58 @@ fn ellipsize(font: &FontCache, text: &str, max_w: i32) -> String {
     format!("{}\u{2026}", s.trim_end())
 }
 
+/// BL5293 (loop #86): `text` broken over whole words into at most `max` lines of `max_w` px. A word wider than the
+/// column keeps its own line and is ellipsised, so nothing is dropped: the last line carries the ellipsis when the
+/// text runs past the lines it is given.
+pub(crate) fn wrap_to_lines(font: &FontCache, text: &str, max_w: i32, max: usize) -> Vec<String> {
+    if max_w <= 0 || max == 0 {
+        return Vec::new();
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return vec![String::new()];
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut i = 0;
+    while i < words.len() {
+        let candidate = if line.is_empty() { words[i].to_string() } else { format!("{line} {}", words[i]) };
+        if font.measure(&candidate).ceil() as i32 <= max_w {
+            line = candidate;
+            i += 1;
+            continue;
+        }
+        if line.is_empty() {
+            // one word wider than the column: it takes a line of its own
+            lines.push(words[i].to_string());
+            i += 1;
+        } else {
+            lines.push(std::mem::take(&mut line));
+        }
+        if lines.len() == max {
+            break;
+        }
+    }
+    // whatever is left of the text goes on the last line, which the ellipsis below shortens if it must
+    let mut rest = line;
+    for word in &words[i..] {
+        if rest.is_empty() {
+            rest = (*word).to_string();
+        } else {
+            rest.push(' ');
+            rest.push_str(word);
+        }
+    }
+    if !rest.is_empty() || lines.is_empty() {
+        lines.push(rest);
+    }
+    lines.truncate(max);
+    for l in lines.iter_mut() {
+        *l = ellipsize(font, l, max_w);
+    }
+    lines
+}
+
 // ─── Drawing ────────────────────────────────────────────────────────────────
 
 /// Draw every section under the hero. `scroll` holds the page scroll and any banner shift; `view_bottom` is the lowest row
@@ -172,7 +224,16 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &FontCache, state: &StoreSt
     let mut headers = Vec::new();
     let mut drawn = Vec::new();
     let inside = |y: i32, h: i32| y >= view_top && y + h <= view_bottom;
+    // BL5293 (loop #86, "Top Free has no visible entries"): a tile is drawn when the viewport reaches ANY part of it,
+    // Tiles stay whole-or-not-at-all, as BL10056 made them (text past the clip vanished while the card shapes still
+    // drew). BL5293 loop #86 ("Top Free has no visible entries") is the heading's side of that rule: a section whose
+    // every tile is still below the viewport draws no heading either, so no heading is ever left over an empty gap.
+    let tile_in_view = |top: i32, i: usize| inside(tile_rect(i, window_w, top).1, tile_rect(i, window_w, top).3);
     for (section, &top) in sections.iter().zip(&tops) {
+        let n_tiles = shown(section.apps.len(), window_w);
+        if !(0..n_tiles).any(|i| tile_in_view(top, i)) {
+            continue;
+        }
         // the header: 22 pt bold title, See All at the right
         if inside(top, HEADER_H) {
             headers.push(section.title.to_string());
@@ -193,7 +254,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &FontCache, state: &StoreSt
         let c = cols(window_w);
         for (i, app) in section.apps.iter().take(n).enumerate() {
             let t = tile_rect(i, window_w, top);
-            if !inside(t.1, t.3) {
+            if !tile_in_view(top, i) {
                 continue;
             }
             drawn.push(draw_tile(buf, theme, k, state, section.title, app, t, fg, secondary, accent, now));
@@ -247,20 +308,28 @@ fn draw_tile(
             false
         }
     };
-    // the text column: name (13 semibold) and one line (12 regular, secondary)
+    // The text column: the name (13 semibold) on up to two lines and the summary (12 regular, secondary) under it.
+    // BL5293 (loop #86, "long application names truncate aggressively"): the column is ~122 px at the narrowest tile,
+    // so a one-line ellipsis cut most real names to a stub ("org.mozilla…"). The name now wraps to two lines and the
+    // whole block (name lines, 4 px, summary) is centred in the tile; a name that still will not fit in two lines keeps
+    // its ellipsis.
     let tx = ix + isz + 12;
     let tw = w - (tx - x) - BUTTON_W - 10;
-    let name = with_font(13.0 * k, 600, |f| {
-        let s = ellipsize(f, app.name.trim(), tw);
-        let lh = f.line_height().round() as i32;
-        sankasi_toolkit::text::draw_text_top(buf, f, tx, y + h / 2 - lh - 1, &s, fg);
-        s
+    let (lines, name_lh) = with_font(13.0 * k, 600, |f| (wrap_to_lines(f, app.name.trim(), tw, 2), f.line_height().round() as i32));
+    let (sub_text, sub_lh) = with_font(12.0 * k, 400, |f| (ellipsize(f, &subtitle(app), tw), f.line_height().round() as i32));
+    // the block: the name's lines, a 4 px gap, then the summary — centred in the tile's height
+    let block = lines.len() as i32 * name_lh + 4 + sub_lh;
+    let mut ty = y + (h - block) / 2;
+    let name = lines.join(" ");
+    with_font(13.0 * k, 600, |f| {
+        for line in &lines {
+            sankasi_toolkit::text::draw_text_top(buf, f, tx, ty, line, fg);
+            ty += name_lh;
+        }
     });
-    let sub = with_font(12.0 * k, 400, |f| {
-        let s = ellipsize(f, &subtitle(app), tw);
-        sankasi_toolkit::text::draw_text_top(buf, f, tx, y + h / 2 + 2, &s, secondary);
-        s
-    });
+    ty += 4;
+    with_font(12.0 * k, 400, |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, ty, &sub_text, secondary));
+    let sub = sub_text;
     // the capsule: Get (or Open, Installed, Queued...)
     let (bx, by, bw, bh) = button_rect(t);
     let (state_label, enabled) = state.app_button_state(app);

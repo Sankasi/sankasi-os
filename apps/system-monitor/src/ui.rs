@@ -566,7 +566,8 @@ impl MonitorUi {
         // column shows N/A instead of leaving the user guessing. The note
         // sits at the bottom of the process list area in muted caption text.
         if !self.mon.energy_known {
-            let note = "Energy data unavailable - no battery sensor detected";
+            // BL9866: the note names the column as it is called now (Power, not Energy).
+            let note = "Power data unavailable - no battery sensor detected";
             let ny = top + (page.min(rows.len())) as i32 * ROW_H + 8;
             if ny + 18 < self.h() {
                 text_center(buf, &mut fonts.caption, (0, ny, self.w(), 18), note, tok(theme, "text_muted"));

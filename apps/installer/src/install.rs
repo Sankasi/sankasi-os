@@ -641,6 +641,25 @@ fn mount_target(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
     Ok(())
 }
 
+/// BL10089 (owner/arm64-iso-release): the boot-chain names of the architecture this installer was built for (the arm64 ISO
+/// carries an aarch64 build of it). The amd64 values are the ones the installer has always used.
+#[cfg(target_arch = "aarch64")]
+mod boot_arch {
+    pub const DEBOOTSTRAP_ARCH: &str = "--arch=arm64";
+    pub const GRUB_SIGNED_PKG: &str = "grub-efi-arm64-signed";
+    pub const GRUB_EFI_TARGET: &str = "--target=arm64-efi";
+    pub const REMOVABLE_LOADER: &str = "/mnt/sankasi/boot/efi/EFI/BOOT/BOOTAA64.EFI";
+    pub const SHIM_FALLBACK: &str = "if [ ! -e /boot/efi/EFI/BOOT/BOOTAA64.EFI ]; then install -D /usr/lib/shim/shimaa64.efi.signed /boot/efi/EFI/BOOT/BOOTAA64.EFI; fi";
+}
+#[cfg(not(target_arch = "aarch64"))]
+mod boot_arch {
+    pub const DEBOOTSTRAP_ARCH: &str = "--arch=amd64";
+    pub const GRUB_SIGNED_PKG: &str = "grub-efi-amd64-signed";
+    pub const GRUB_EFI_TARGET: &str = "--target=x86_64-efi";
+    pub const REMOVABLE_LOADER: &str = "/mnt/sankasi/boot/efi/EFI/BOOT/BOOTX64.EFI";
+    pub const SHIM_FALLBACK: &str = "if [ ! -e /boot/efi/EFI/BOOT/BOOTX64.EFI ]; then install -D /usr/lib/shim/shimx64.efi.signed /boot/efi/EFI/BOOT/BOOTX64.EFI; fi";
+}
+
 fn debootstrap_base(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
     if cfg.offline {
         // BL103: offline mode — extract rootfs from the ISO's squashfs instead of
@@ -650,7 +669,7 @@ fn debootstrap_base(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
         r.run("unsquashfs", &["-f", "-n", "-d", "/mnt/sankasi", &squash])?;
     } else {
         r.run("debootstrap", &[
-            "--arch=amd64",
+            boot_arch::DEBOOTSTRAP_ARCH,
             "trixie",
             "/mnt/sankasi",
             "http://deb.debian.org/debian",
@@ -699,7 +718,7 @@ fn install_sankasi_debs(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error
     // BL10046: keep the signed boot chain and DKMS/MOK tooling in the installed
     // system, not only in the live image.
     if !cfg.offline {
-        r.run("chroot", &["/mnt/sankasi", "apt-get", "install", "-y", "shim-signed", "grub-efi-amd64-signed", "mokutil", "dkms"])?;
+        r.run("chroot", &["/mnt/sankasi", "apt-get", "install", "-y", "shim-signed", boot_arch::GRUB_SIGNED_PKG, "mokutil", "dkms"])?;
     }
     // Debian splits the crypttab generator into systemd-cryptsetup. Root can unlock in
     // the initramfs without it, but encrypted swap will never be activated by systemd.
@@ -897,7 +916,16 @@ fn configure_system(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> {
     if cfg.username.is_empty() {
         // OEM install: the first boot's welcome flow creates the user
     } else {
-        let mut ua: Vec<&str> = vec!["/mnt/sankasi", "useradd", "-m", "-s", "/bin/bash", "-G", "sudo,audio,video,plugdev,netdev,cdrom,sankasi,sankasi-surface"];
+        // BL10085 (owner, 17 Dec): a new account's login shell is zsh — the shell
+        // sankasi-core depends on and the owner confirmed. The target image carries
+        // zsh (sankasi-core is in every image), but the check keeps an image built
+        // without it installable: the account falls back to /bin/bash, which every
+        // Debian base has.
+        let shell = match r.run("chroot", &["/mnt/sankasi", "test", "-x", "/usr/bin/zsh"]) {
+            Ok(_) => "/usr/bin/zsh",
+            Err(_) => "/bin/bash",
+        };
+        let mut ua: Vec<&str> = vec!["/mnt/sankasi", "useradd", "-m", "-s", shell, "-G", "sudo,audio,video,plugdev,netdev,cdrom,sankasi,sankasi-surface"];
         if !cfg.full_name.is_empty() {
             ua.push("-c");
             ua.push(&cfg.full_name);
@@ -1216,9 +1244,9 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
             r.note(secure_boot_mok_explanation().into());
         }
         // the removable-media path (EFI/BOOT/BOOTX64.EFI) is only written when nothing else owns it
-        let removable_free = r.is_dry_run() || !std::path::Path::new("/mnt/sankasi/boot/efi/EFI/BOOT/BOOTX64.EFI").exists();
+        let removable_free = r.is_dry_run() || !std::path::Path::new(boot_arch::REMOVABLE_LOADER).exists();
         // BL10046: install through Debian's signed shim chain without changing firmware settings.
-        let mut gi: Vec<&str> = vec!["/mnt/sankasi", "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=Sankasi", "--uefi-secure-boot"];
+        let mut gi: Vec<&str> = vec!["/mnt/sankasi", "grub-install", boot_arch::GRUB_EFI_TARGET, "--efi-directory=/boot/efi", "--bootloader-id=Sankasi", "--uefi-secure-boot"];
         if !alongside || removable_free {
             gi.push("--removable");
         }
@@ -1242,7 +1270,7 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
         // overwrite an existing Windows fallback loader; grub-install's
         // --removable path is only requested above when it is free.
         if install_result.is_ok() {
-            let fallback = "if [ ! -e /boot/efi/EFI/BOOT/BOOTX64.EFI ]; then install -D /usr/lib/shim/shimx64.efi.signed /boot/efi/EFI/BOOT/BOOTX64.EFI; fi";
+            let fallback = boot_arch::SHIM_FALLBACK;
             let _ = r.run("chroot", &["/mnt/sankasi", "sh", "-c", fallback]);
         }
         install_result
@@ -1404,10 +1432,23 @@ mod tests {
         assert!(!log.contains("touch /var/lib/sankasi/welcome-done"), "the pending marker must NOT be armed by the installer");
         assert!(log.find("rm -f /var/lib/sankasi/welcome-done").is_some(), "a stale pending marker is cleared");
         assert!(log.contains("installer-handoff.json"));
-        assert!(log.contains("useradd -m -s /bin/bash -G sudo,audio,video,plugdev,netdev,cdrom -c Ann \"A\" Lee ann"), "full name in the account: {log}");
+        // BL10085 (owner, 17 Dec): the new account's login shell is zsh.
+        // (the group list is BL10073's: the broker's sankasi and sankasi-surface groups)
+        assert!(log.contains("useradd -m -s /usr/bin/zsh -G sudo,audio,video,plugdev,netdev,cdrom,sankasi,sankasi-surface -c Ann \"A\" Lee ann"), "full name in the account: {log}");
         let j = handoff_json(&cfg);
         assert!(j.contains("\"full_name\":\"Ann \\\"A\\\" Lee\""), "{j}");
         assert!(j.contains("\"keyboard\":\"de\"") && j.contains("\"encrypted\":false"));
+    }
+
+    /// BL10085: an image built without zsh still installs — the account's shell
+    /// falls back to /bin/bash when the target has no /usr/bin/zsh.
+    #[test]
+    fn bl10085_install_falls_back_to_bash_without_zsh() {
+        let mut r = Runner::new(true).failing("chroot /mnt/sankasi test -x /usr/bin/zsh");
+        let cfg = InstallConfig { target_disk: "/dev/vda".into(), username: "ann".into(), ..Default::default() };
+        run(&mut r, &cfg).unwrap();
+        let log = r.log().join("\n");
+        assert!(log.contains("useradd -m -s /bin/bash -G sudo"), "the account falls back to bash: {log}");
     }
 
     /// BL407: the installer must write the chosen timezone, keyboard layout and user account into the target system so the

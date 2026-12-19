@@ -23,17 +23,26 @@ fn bl9950_every_tray_glyph_is_as_tall_as_the_wifi_and_centred() {
         let th = if dark { Theme::dark() } else { Theme::light() };
         for scale in [1.0f32, 2.0] {
             let wifi = drawn(scale, |pm| crate::draw::paint_status_button(&th, true, pm, 0.0, 0.0, 40.0, 28.0, "wifi", "wifi", scale, 0.0, None));
+            let wifi_w = crate::glyphs::bar_glyph_ink_w_h("wifi", scale, crate::glyphs::BAR_ICON_PX).unwrap_or(16.0);
             let mut all: Vec<(String, (f32, f32))> = Vec::new();
             for (level, muted) in [(0, false), (20, false), (50, false), (65, false), (100, false), (50, true)] {
                 all.push((format!("speaker {level} % muted {muted}"), drawn(scale, |pm| crate::draw::paint_volume_button(&th, true, pm, 0.0, 0.0, 40.0, 28.0, level, muted, scale, 0.0))));
             }
-            all.push(("battery".into(), drawn(scale, |pm| crate::draw::paint_battery_glyph(pm, &th, true, 0.0, 0.0, 50.0, 28.0, true, 82, true, scale, 0.0))));
             all.push(("show desktop".into(), drawn(scale, |pm| crate::glyphs::draw_show_desktop_icon(pm, 20.0, 14.0, [255; 3], 1.0, scale))));
             all.push(("keyboard".into(), drawn(scale, |pm| { crate::glyphs::draw_bar_glyph(pm, "keyboard", 20.0, 14.0, [255; 3], 1.0, scale); })));
             for (name, (a, b)) in all {
                 assert!(((b - a) - (wifi.1 - wifi.0)).abs() <= 1.0, "{name} at {scale}x: {} px tall, the Wi-Fi {}", b - a, wifi.1 - wifi.0);
                 assert!(((a + b) / 2.0 - 14.0).abs() <= 0.5, "{name} at {scale}x: its middle is {}", (a + b) / 2.0);
             }
+            // BL10088: the battery is out of this rule by design. SF Symbols draws the menu-bar battery flat — 22 x 11 with a
+            // 1.5 x 4.5 terminal, about twice as wide as it is tall — while the Wi-Fi mark here is 16 px of a near-square
+            // glyph. It was already off this rule before BL10088 (12 px against the Wi-Fi's 16); the two read as one row by
+            // OPTICAL size (the side of a square of the same area), which bl10088_tests measures, not by pixel height.
+            let battery = drawn(scale, |pm| crate::draw::paint_battery_glyph(pm, &th, true, 0.0, 0.0, 50.0, 28.0, true, 82, true, scale, 0.0));
+            let optical = |a: f32, b: f32| ((b - a) * crate::draw::BATTERY_INK_W).sqrt();
+            let (got, want) = (optical(battery.0, battery.1), ((wifi.1 - wifi.0) * wifi_w).sqrt());
+            assert!(((got - want) / want).abs() <= 0.2, "battery at {scale}x: optical size {got:.1} against the Wi-Fi's {want:.1}");
+            assert!(((battery.0 + battery.1) / 2.0 - 14.0).abs() <= 0.5, "battery at {scale}x: its middle is {}", (battery.0 + battery.1) / 2.0);
         }
     }
 }

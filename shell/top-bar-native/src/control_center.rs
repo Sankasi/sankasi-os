@@ -599,9 +599,54 @@ pub fn slider_track(group: &Row2) -> (f32, f32, f32) {
 /// without the profile suffixes the audio stack appends ("Built-in Audio Analog Stereo" -> "Built-in Audio"), so
 /// the module's line fits without an ellipsis.
 pub fn device_line(name: &str) -> String {
-    // Keep the profile suffix: it is part of the device identity (and the
-    // whole-word fitter in the painter will shorten only when necessary).
-    name.split_whitespace().collect::<Vec<_>>().join(" ")
+    // BL5604 (defect/04-bar-controlcenter, review 2026-12-18-1643 item 5: "Output-device text truncates
+    // awkwardly"). The capture shows why the suffix cannot be kept: the module's column fits about one word of
+    // "Built-in Audio Analog Stereo", so the painter's whole-word fit left "Built-in…" — the device's own name gone
+    // and the line reading as a cut. The profile is the audio stack's, not the device's: PipeWire and Pulse append
+    // it to the name, and the Sound popover lists the full description where it is needed. What is left is the
+    // device, which is what identifies it on a two-word line.
+    const PROFILE: [&[&str]; 6] = [
+        &["Analog", "Stereo", "Duplex"],
+        &["Analog", "Stereo", "Output"],
+        &["Analog", "Stereo"],
+        &["Digital", "Stereo"],
+        &["Pro", "Audio"],
+        &["High", "Fidelity"],
+    ];
+    let mut words: Vec<&str> = name.split_whitespace().collect();
+    // a trailing profile detail — "Digital Stereo (HDMI)", "(IEC958)" — goes with the phrase before it, and so does
+    // the separator that was left behind with it
+    let trim_tail = |words: &mut Vec<&str>| loop {
+        let last = words.last().copied().unwrap_or("");
+        if last.starts_with('(') || matches!(last, "-" | "–" | "—" | "·" | "/" | ",") {
+            words.pop();
+        } else {
+            break;
+        }
+    };
+    trim_tail(&mut words);
+    // the profile phrases, longest first, off the end for as long as one matches; a line is never emptied, so a
+    // device whose whole name is a profile word ("Analog Stereo") keeps it
+    loop {
+        let mut stripped = false;
+        for phrase in PROFILE {
+            if words.len() > phrase.len()
+                && words[words.len() - phrase.len()..]
+                    .iter()
+                    .zip(phrase.iter())
+                    .all(|(w, p)| w.eq_ignore_ascii_case(p))
+            {
+                words.truncate(words.len() - phrase.len());
+                trim_tail(&mut words);
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    words.join(" ")
 }
 
 /// Media buttons inside the strip: previous, play/pause, next.

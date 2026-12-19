@@ -41,6 +41,13 @@ impl CalendarNavigation {
         true
     }
 
+    /// BL5605 (loop #73): the Today row — back to the current month, its day selected.
+    pub fn go_today(&mut self, today: NaiveDate, now: Instant, reduced: bool) {
+        self.offset = 0;
+        self.transition = None;
+        self.selected = Some(today);
+    }
+
     /// Feedback is immediate, even while the heading is moving. Cells and
     /// hit testing already refer to the target month from the first frame.
     pub fn select(&mut self, date: NaiveDate) {

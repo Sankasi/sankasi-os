@@ -29,33 +29,39 @@ fn bl5320_draw_date_time_checks_datetime_hover_for_active_state() {
     );
 }
 
-/// BL5320: draw_date_time must render accent_fg text when active (the token
-/// resolves to white [255, 255, 255] in both dark and light themes).
-#[test]
-fn bl5320_draw_date_time_uses_accent_fg_when_active() {
+/// BL5320/BL5605: the body of draw_date_time (up to the next function), so a test reads the painter and not the
+/// file's other functions.
+fn draw_date_time_body() -> String {
     let src = include_str!("draw.rs");
-    let fn_start = src.find("fn draw_date_time(").expect("draw_date_time must exist");
-    let fn_body = &src[fn_start..fn_start + 2000];
+    let start = src.find("fn draw_date_time(").expect("draw_date_time must exist");
+    let end = src[start..].find("\nfn ").map(|i| start + i).unwrap_or(src.len());
+    src[start..end].to_string()
+}
+
+/// BL5320: draw_date_time checks the bar's hover token for its open-trigger wash. BL5605 (loop #73) superseded
+/// BL9475's white capsule: the open trigger wears the bar's hover wash with the bar's ink.
+#[test]
+fn bl5320_draw_date_time_uses_hover_token_when_active() {
+    let body = draw_date_time_body();
     assert!(
-        fn_body.contains("accent_fg"),
-        "BL5320: draw_date_time must use accent_fg token for active emphasis"
+        body.contains("token(\"hover\")"),
+        "BL5320/BL5605: draw_date_time must use the hover token for the active wash"
     );
 }
 
-/// BL5320: draw_date_time must render a luminous rim (bar_capsule_edge) when
-/// active, providing capsule definition against the bar backdrop.
+/// BL5320/BL5605 (loop #73): the active trigger is one quiet wash, not a rimmed white capsule: the hover wash at
+/// TRIGGER_WASH_ALPHA, no ring_rounded_rect, no opaque white fill (the token's own fallback is not a fill).
 #[test]
-fn bl5320_draw_date_time_draws_rim_when_active() {
-    let src = include_str!("draw.rs");
-    let fn_start = src.find("fn draw_date_time(").expect("draw_date_time must exist");
-    let fn_body = &src[fn_start..fn_start + 3000];
-    // BL9475 replaced bar_capsule_edge with ring_rounded_rect + [0,0,0] at 0.18α
-    // for the active white capsule rim; verify the shipped rim drawing exists.
-    assert!(
-        fn_body.contains("ring_rounded_rect") && fn_body.contains("if active"),
-        "BL5320: draw_date_time must draw a rim via ring_rounded_rect when active"
-    );
+fn bl5320_draw_date_time_active_is_a_quiet_wash() {
+    let body = draw_date_time_body();
+    assert!(body.contains("if active") && body.contains("wash, TRIGGER_WASH_ALPHA, scale)"),
+        "BL5605: the active trigger is the hover wash at TRIGGER_WASH_ALPHA");
+    assert!(!body.contains("ring_rounded_rect"),
+        "BL5605: no rim on the open trigger");
+    assert!(!body.contains("[255u8, 255, 255], 1.0") && !body.contains("[255, 255, 255], 1.0"),
+        "BL5605: no solid white capsule on the open trigger");
 }
+
 /// BL5320: the draw_popup chrome dispatch must use the "calendar" material for
 /// PopupKind::Calendar so the popover endpoint is visually distinct in motion captures.
 #[test]

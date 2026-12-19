@@ -6,59 +6,53 @@ use super::*;
 use sankasi_ui::theme::Theme;
 use tiny_skia::Pixmap;
 
-/// BL1380 §1.4: inactive monitor bar glyphs use text_muted colour, not the
-/// normal foreground. Verified by rendering the launcher trigger on an
-/// inactive bar and checking that glyph pixels match mut_ token.
+/// BL1380 §1.4: an inactive monitor's bar glyphs use the muted token, not the normal foreground —
+/// re-derived by BL10050 (design review 17 Dec, 75bb88b7ac). It used to be measured on the launcher trigger's own
+/// glyph pixels: the trigger took `mut_` on an inactive bar and mixed towards `fg` on hover, so a pixel that
+/// differed between the two renders proved the rule. The bar's leftmost element is the Sankasi brand mark now,
+/// and the mark takes neither the look nor the bar's active state (BL10023's always-black bar, BL10072's tones
+/// are the bar's own), so there is no longer a pixel to differ there. What §1.4 requires is measured on the
+/// bar's own rule, `monitor_ink`, and the launcher slot is proved to be the mark and nothing else.
 #[test]
 fn bl1380_inactive_bar_glyphs_use_text_muted_colour() {
     let theme = Theme::dark();
     let scale = 1.0_f32;
     let (w, h) = (48u32, 28u32);
 
-    // Render active trigger (inactive=false, open=false)
-    let mut active_pm = Pixmap::new(w, h).unwrap();
-    // Use hover=1.0 so the active glyph colour is fg (not mut_),
-    // ensuring a visible difference between active and inactive renders.
-    // With hover=0.0, mix_rgb(mut_, fg, 0.0) == mut_ for both cases.
+    // §1.4 on the bar's own rule: an inactive monitor's glyph ink is the muted token, whatever the glyph's
+    // normal colour; an active monitor's is that colour unchanged.
+    for normal in [theme.fg, theme.accent, theme.danger, theme.mut_] {
+        assert_eq!(
+            monitor_ink(&theme, true, normal),
+            theme.mut_,
+            "BL1380: an inactive monitor's glyph ink must be the muted token, not {normal:?}"
+        );
+        assert_eq!(
+            monitor_ink(&theme, false, normal),
+            normal,
+            "BL1380: an active monitor's glyph ink must keep its own colour"
+        );
+    }
+
+    // The launcher slot: the brand mark, the same on an inactive bar as on an active one, and not empty.
     let hover = 1.0_f32;
+    let mut active_pm = Pixmap::new(w, h).unwrap();
     draw_launcher_trigger_for_monitor(
         &mut active_pm, &theme, false, 0.0, 0.0, w as f32, h as f32, false, hover, scale,
     );
-
-    // Render inactive trigger (inactive=true, open=false, hover=1.0)
     let mut inactive_pm = Pixmap::new(w, h).unwrap();
     draw_launcher_trigger_for_monitor(
         &mut inactive_pm, &theme, true, 0.0, 0.0, w as f32, h as f32, false, hover, scale,
     );
-
-    // The inactive glyph colour must be theme.mut_, not theme.fg.
-    // Find a pixel that differs between active and inactive renders —
-    // that pixel is part of the glyph and should be mut_ in inactive.
-    let mut found_glyph_pixel = false;
-    for y in 0..h {
-        for x in 0..w {
-            let ap = active_pm.pixel(x, y).unwrap();
-            let ip = inactive_pm.pixel(x, y).unwrap();
-            if ap.red() != ip.red() || ap.green() != ip.green() || ap.blue() != ip.blue() {
-                // This pixel is a glyph pixel. In inactive mode it must be
-                // closer to mut_ than to fg.
-                let dr_mut = (ip.red() as i32 - theme.mut_[0] as i32).abs()
-                    + (ip.green() as i32 - theme.mut_[1] as i32).abs()
-                    + (ip.blue() as i32 - theme.mut_[2] as i32).abs();
-                let dr_fg = (ip.red() as i32 - theme.fg[0] as i32).abs()
-                    + (ip.green() as i32 - theme.fg[1] as i32).abs()
-                    + (ip.blue() as i32 - theme.fg[2] as i32).abs();
-                assert!(
-                    dr_mut <= dr_fg,
-                    "BL1380: inactive glyph pixel ({},{}) rgb({},{},{}) must be closer to mut_ {:?} (dist={}) than fg {:?} (dist={})",
-                    x, y, ip.red(), ip.green(), ip.blue(),
-                    theme.mut_, dr_mut, theme.fg, dr_fg
-                );
-                found_glyph_pixel = true;
-            }
-        }
-    }
-    assert!(found_glyph_pixel, "BL1380: must find at least one glyph pixel that differs between active/inactive");
+    assert_eq!(
+        active_pm.data(),
+        inactive_pm.data(),
+        "BL10050: the launcher's brand mark must not change with the bar's active state or the look"
+    );
+    assert!(
+        active_pm.pixels().iter().any(|p| p.alpha() > 0),
+        "BL10050: the launcher slot must draw the mark, not an empty slot"
+    );
 }
 
 /// BL1380 §1.4: inactive monitor bar uses 60% opacity on the bottom hairline.

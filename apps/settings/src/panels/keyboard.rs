@@ -346,6 +346,14 @@ pub(crate) struct KeyboardLayout {
     pub layout_preview: Option<(i32, i32, u32, u32)>,
     /// BL9598: the 32 px Keyboard preview disclosure's rect
     pub preview_disclosure: Option<(i32, i32, u32, u32)>,
+    /// BL5301 (loop #81 review): the backlight card's and the Dictation card's rects as drawn (x, y, w, h)
+    pub backlight_card: Option<(i32, i32, u32, u32)>,
+    pub dictation_card: Option<(i32, i32, u32, u32)>,
+    /// BL5301 (loop #81 review): the Dictation Languages value as drawn — the shown string, its width, the Edit…
+    /// button's x — so a long language name is provably ellipsised into its column instead of overrunning it
+    pub dictation_lang_value: Option<(String, i32, i32)>,
+    /// BL5301 (loop #83 review): the globe-key row's label as drawn
+    pub globe_row_label: Option<String>,
 }
 /// BL1796/BL1699: key badges are padded at least 10 px across and 6 px above and below their text, 4 px (at least) between them.
 const KEY_PAD_X: i32 = 10;
@@ -569,7 +577,9 @@ fn popup_options(kind: PopupKind) -> (Vec<String>, usize) {
             (opts, sel)
         }
         PopupKind::Shortcut => {
-            let opts = ["Press fn", "Press Control", "Press Globe"].map(|s| s.to_string()).to_vec();
+            // Name the physical modifier explicitly; the lowercase “fn” in
+            // this selector was easy to read as an action rather than a key.
+            let opts = ["Press Fn key", "Press Control key", "Press Globe key"].map(|s| s.to_string()).to_vec();
             let sel = opts.iter().position(|o| *o == cfg.dictation_shortcut).unwrap_or(0);
             (opts, sel)
         }
@@ -746,21 +756,40 @@ fn draw_popup_trigger(
     let fg = theme.fg;
     let vw = font.measure(value).ceil() as i32;
     draw_text(buf, font, bx - 8 - vw, y + 10, value, fg);
-    // The chevron box: a rounded capsule with two small triangles (up and down), as macOS pop-up buttons have.
-    let r = 5.0;
-    sankasi_toolkit::controls::aa_round_rect(buf, bx as f32, (y + 8) as f32, box_w as f32, 20.0, r, theme.token("border").unwrap_or([60, 65, 75]));
-    let ink = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-    let cx = bx + box_w / 2;
-    for (dy, dir) in [(12, -1i32), (18, 1)] {
-        // Two triangles, up and down, 6 px wide.
-        for i in 0..5 {
-            let half = 2 + i * dir;
-            buf.fill_rect(cx - half, y + dy + (if dir < 0 { i } else { -i }), (half * 2) as u32, 1, ink);
-        }
-    }
+    // BL5301 (loop #83 review): the chevron box is the shared vector capsule (BL9882's popup capsule — an
+    // anti-aliased pill with an up and a down chevron), not hand-placed pixel rectangles, which read as visibly
+    // pixelated next to the anti-aliased text.
+    sankasi_toolkit::controls::draw_popup_capsule(buf, theme, bx, y + 8, box_w, 20);
     hits::add(bx - 8 - vw, y + 4, (vw + 8 + box_w) as u32, 28, act);
     let slot = trigger_slot.min(4);
     TRIGGERS.with(|t| t.borrow_mut()[slot] = Some((bx - 8 - vw, y + 4, vw + 8 + box_w, 28)));
+}
+
+/// BL5301 (loop #86 review, "thin sliders differ from other Settings controls"): the groove of the
+/// pane's sliders, tinted from the card body — the surface pulled a little toward white in dark and a
+/// little toward black in light, the macOS groove's quiet tone. The continuous shared slider paints
+/// its empty track pure white, a hairline that read as a different control from everything else in
+/// the pane and in the Settings vocabulary; the mac slider with this groove is the control BL9882
+/// named the Settings slider: a quiet groove, the accent fill up to the knob, the 20 px white knob
+/// with its shadow ring.
+fn kbd_slider_groove(theme: &Theme) -> [u8; 3] {
+    let card = card_body(theme);
+    let (toward, t) = if theme.dark { ([255, 255, 255], 0.14) } else { ([0, 0, 0], 0.10) };
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    [mix(card[0], toward[0]), mix(card[1], toward[1]), mix(card[2], toward[2])]
+}
+
+/// The pane's sliders: [`kbd_slider_groove`] on the shared macOS slider control ([`sankasi_toolkit::controls::draw_slider_mac`]).
+fn draw_kbd_slider(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, pct: u32) {
+    sankasi_toolkit::controls::draw_slider_mac(
+        buf,
+        theme,
+        x,
+        y,
+        w,
+        kbd_slider_groove(theme),
+        (pct.min(100) as f32 / 100.0).clamp(0.0, 1.0),
+    );
 }
 
 /// BL9899: draw the open popup over the pane: the pane's own targets are forgotten for the frame, the list's rows
@@ -881,8 +910,23 @@ fn draw_main_page(
     // The delay slider runs Long → Short: further right is a shorter delay.
     let delay_pct = ((1.0 - (delay_ms as f32 - 100.0) / 900.0) * 100.0).round() as u32;
     let repeat_on = cfg.keyboard_repeat_enabled;
+    // BL5301 (loop #86 review, "the many nested cards and gaps make the pane longer than necessary"):
+    // the repeat sliders and the hardware rows are one group — the keyboard's own controls — so they
+    // share ONE card with a divider at the seam instead of two cards a gap apart. The hardware block
+    // keeps its content height (BL5301 loop #81's fold), the repeat block keeps its row rhythm, and
+    // the pane loses a card edge and the gap between them.
+    let led = crate::kbd::system_led();
+    let folded = led.is_none();
+    let hardware_h: i32 = if folded { 178 } else { 250 };
     let card1_h: u32 = repeat_card1_h();
-    draw_card(buf, theme, x, cy, card_w, card1_h);
+    let merged_h = card1_h as i32 + hardware_h;
+    let card_top = cy;
+    draw_card(buf, theme, x, cy, card_w, merged_h as u32);
+    #[cfg(test)]
+    KEYBOARD_LAYOUT.with(|l| l.borrow_mut().backlight_card = Some((x, card_top, card_w, merged_h as u32)));
+    let divider = theme.token("border").unwrap_or(theme.line);
+    let inset = card_w.saturating_sub(2 * 12);
+    let toggle_x = x + card_w as i32 - 52;
     let labels = ["Key repeat rate", "Delay until repeat"];
     let (delay_text, rate_text) = repeat_readouts(delay_ms, rate);
     let pcts = [rate_pct, delay_pct];
@@ -896,7 +940,7 @@ fn draw_main_page(
         // the track
         let ty = row_y + (row_h - REPEAT_TRACK_H as i32) / 2;
         if repeat_on {
-            draw_slider(buf, cols.track_x, ty, cols.track_w as u32, 6, pcts[i], theme);
+            draw_kbd_slider(buf, theme, cols.track_x, ty, cols.track_w, pcts[i]);
             let act = if i == 0 {
                 super::hits::Act::RepeatRateSlider { track_x: cols.track_x, track_w: cols.track_w }
             } else {
@@ -904,7 +948,12 @@ fn draw_main_page(
             };
             hits::add(cols.track_x, ty - 11, cols.track_w as u32, 28, act);
         } else {
-            sankasi_toolkit::controls::draw_slider_disabled(buf, theme, cols.track_x, ty, cols.track_w, pcts[i] as f32 / 100.0);
+            // The same mac slider under the disabled veil: the groove stays the groove, veiled.
+            let vpad = 12;
+            buf.paint_disabled(
+                (cols.track_x - 2, ty - vpad, cols.track_w + 4, REPEAT_TRACK_H as i32 + vpad * 2),
+                |b| draw_kbd_slider(b, theme, cols.track_x, ty, cols.track_w, pcts[i]),
+            );
         }
         // the trailing value column: the number, right-aligned inside its 72 px
         // column, so the widest value ("1000 ms") sits fully inside the card
@@ -912,99 +961,118 @@ fn draw_main_page(
         let vw = font.measure(&row_values[i]).ceil() as i32;
         draw_text(buf, font, cols.value_x + REPEAT_VALUE_W - vw, text_y, &row_values[i], value_colour);
     }
-    cy += card1_h as i32 + SECTION_GAP;
+    // The seam: one divider where the repeat block ends and the hardware block begins.
+    let mut hy = cy + card1_h as i32;
+    buf.fill_rect(x + 12, hy - 1, inset, 1, divider);
 
-    // ── Card 2: the backlight, the globe key and keyboard navigation ──────
+    // ── The hardware block of the same card: backlight, globe key, navigation ──────
     // Rows: auto brightness (36) · brightness slider (40) · inactivity (36) · globe (36) · navigation (32 + the
-    // BL9599 summary line, 18) · the Keyboard Shortcuts… button. BL9599: the card keeps its content height so the
-    // next section heading stays a section gap below it.
-    let card2_h: i32 = 250;
-    draw_card(buf, theme, x, cy, card_w, card2_h as u32);
-    let divider = theme.token("border").unwrap_or(theme.line);
-    let inset = card_w.saturating_sub(2 * 12);
-    let toggle_x = x + card_w as i32 - 52;
-    // Row: Adjust keyboard brightness in low light.
-    draw_text(buf, font, x + pad, cy + 10, "Adjust keyboard brightness in low light", theme.fg);
-    draw_toggle(buf, toggle_x, cy + 8, cfg.kbd_auto_brightness, theme);
-    hits::add(toggle_x, cy + 4, 44, 28, super::hits::Act::KbdAutoBrightness);
-    cy += 36;
-    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
-    // Row: Keyboard brightness — the real LED's level, or the honest words when the machine has no backlight.
-    let led = crate::kbd::system_led();
-    draw_text(buf, font, x + pad, cy + 12, "Keyboard brightness", theme.fg);
-    match &led {
-        Some(led) => {
-            let pct = crate::kbd::led_percent(led);
+    // BL9599 summary line, 18) · the Keyboard Shortcuts… button. BL9599: the block keeps its content height so the
+    // next section heading stays a section gap below the card.
+    // BL5301 (loop #81 review): when the machine has no backlight LED the three backlight controls (the auto
+    // brightness toggle, the brightness slider and the inactivity pop-up) fold into ONE concise hardware-status
+    // row — one muted line, no toggle, no pop-up — instead of dominating the card. With a real LED the card keeps
+    // its three rows above the globe row.
+    if folded {
+        // Row: the hardware status, alone.
+        draw_text(buf, font, x + pad, hy + 12, "Keyboard brightness", theme.fg);
+        draw_text(buf, font, x + pad + 170, hy + 12, "This keyboard has no backlight", muted);
+        hy += 40;
+    } else {
+        // Row: Adjust keyboard brightness in low light.
+        draw_text(buf, font, x + pad, hy + 10, "Adjust keyboard brightness in low light", theme.fg);
+        draw_toggle(buf, toggle_x, hy + 8, cfg.kbd_auto_brightness, theme);
+        hits::add(toggle_x, hy + 4, 44, 28, super::hits::Act::KbdAutoBrightness);
+        hy += 36;
+        buf.fill_rect(x + 12, hy - 1, inset, 1, divider);
+        // Row: Keyboard brightness — the real LED's level.
+        let led = led.as_ref().expect("the LED is present on this branch");
+        let pct = crate::kbd::led_percent(led);
+        draw_text(buf, font, x + pad, hy + 12, "Keyboard brightness", theme.fg);
+        {
             let glyph_x = x + pad + 170;
             let track_x = glyph_x + 26;
             let track_w = (x + card_w as i32 - pad - 26 - track_x).max(120);
-            draw_brightness_glyph(buf, muted, glyph_x, cy + 12, false);
-            draw_slider(buf, track_x, cy + 17, track_w as u32, 6, pct, theme);
-            hits::add(track_x, cy + 6, track_w as u32, 28, super::hits::Act::KbdBrightnessSlider { track_x, track_w });
-            draw_brightness_glyph(buf, muted, track_x + track_w as i32 + 10, cy + 12, true);
+            draw_brightness_glyph(buf, muted, glyph_x, hy + 12, false);
+            draw_kbd_slider(buf, theme, track_x, hy + 17, track_w, pct);
+            hits::add(track_x, hy + 6, track_w as u32, 28, super::hits::Act::KbdBrightnessSlider { track_x, track_w });
+            draw_brightness_glyph(buf, muted, track_x + track_w as i32 + 10, hy + 12, true);
         }
-        None => {
-            draw_text(buf, font, x + pad + 170, cy + 12, "This keyboard has no backlight", muted);
-        }
+        hy += 40;
+        buf.fill_rect(x + 12, hy - 1, inset, 1, divider);
+        // Row: Turn keyboard backlight off after inactivity.
+        draw_text(buf, font, x + pad, hy + 10, "Turn keyboard backlight off after inactivity", theme.fg);
+        draw_popup_trigger(
+            buf,
+            theme,
+            font,
+            x + pad + 260,
+            hy,
+            (card_w as i32 - pad - 260) as u32,
+            &crate::kbd::INACTIVITY_OPTIONS[(cfg.kbd_backlight_inactivity as usize).min(4)],
+            super::hits::Act::KbdBacklightInactivity,
+            0,
+        );
+        hy += 36;
     }
-    cy += 40;
-    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
-    // Row: Turn keyboard backlight off after inactivity.
-    draw_text(buf, font, x + pad, cy + 10, "Turn keyboard backlight off after inactivity", theme.fg);
-    draw_popup_trigger(
-        buf,
-        theme,
-        font,
-        x + pad + 260,
-        cy,
-        (card_w as i32 - pad - 260) as u32,
-        &crate::kbd::INACTIVITY_OPTIONS[(cfg.kbd_backlight_inactivity as usize).min(4)],
-        super::hits::Act::KbdBacklightInactivity,
-        0,
-    );
-    cy += 36;
-    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
-    // Row: Press <the machine's key> key to.
+    buf.fill_rect(x + 12, hy - 1, inset, 1, divider);
+    // Row: Press <the machine's key> key to. BL5301 (loop #83 review): the label names the key the machine really
+    // has — a machine whose input devices carry no globe-like key no longer claims a ⌘ key that is not there.
     let globe = crate::kbd::system_globe_key();
-    let key_label = if globe.present { crate::kbd::globe_label(&globe.key) } else { "⌘" };
-    draw_text(buf, font, x + pad, cy + 10, &format!("Press {key_label} key to"), theme.fg);
-    draw_popup_trigger(
-        buf,
-        theme,
-        font,
-        x + pad + 260,
-        cy,
-        (card_w as i32 - pad - 260) as u32,
-        &cfg.kbd_globe_action,
-        super::hits::Act::KbdGlobeAction,
-        1,
-    );
-    cy += 36;
-    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
+    let row_label = if globe.present {
+        format!("Press {} key to", crate::kbd::globe_label(&globe.key))
+    } else {
+        "Globe key (not detected)".to_string()
+    };
+    #[cfg(test)]
+    KEYBOARD_LAYOUT.with(|l| l.borrow_mut().globe_row_label = Some(row_label.clone()));
+    if globe.present {
+        draw_text(buf, font, x + pad, hy + 10, &row_label, theme.fg);
+        draw_popup_trigger(
+            buf,
+            theme,
+            font,
+            x + pad + 260,
+            hy,
+            (card_w as i32 - pad - 260) as u32,
+            &cfg.kbd_globe_action,
+            super::hits::Act::KbdGlobeAction,
+            1,
+        );
+    } else {
+        // BL5301 (loop #86 review, "Globe key (not detected) still presents a selected action without
+        // clearly distinguishing configuration from available hardware"): a machine whose input devices
+        // carry no globe key has nothing to configure. The row states the hardware absence in muted type
+        // and offers no action — no pop-up trigger, no hit target, no selected action presented as live —
+        // the same fold the backlight block takes when the machine has no LED.
+        draw_text(buf, font, x + pad, hy + 10, &row_label, muted);
+        draw_text(buf, font, x + pad + 260, hy + 10, "Not available on this keyboard", muted);
+    }
+    hy += 36;
+    buf.fill_rect(x + 12, hy - 1, inset, 1, divider);
     // Row: Keyboard navigation (BL9599: the capture's two-line explanation is one summary line, the rest behind Help).
-    let nav_heading_y = cy;
+    let nav_heading_y = hy;
     let nav_heading_h = 32;
-    draw_text(buf, font, x + pad, cy + 8, "Keyboard navigation", theme.fg);
+    draw_text(buf, font, x + pad, hy + 8, "Keyboard navigation", theme.fg);
     let nav_help = draw_help_button(buf, font, nav_heading_y, nav_heading_h, x + card_w as i32 - pad, theme);
-    draw_toggle(buf, toggle_x, cy + 6, cfg.kbd_navigation, theme);
-    hits::add(toggle_x, cy + 2, 44, 28, super::hits::Act::KbdNavigation);
+    draw_toggle(buf, toggle_x, hy + 6, cfg.kbd_navigation, theme);
+    hits::add(toggle_x, hy + 2, 44, 28, super::hits::Act::KbdNavigation);
     hits::add(nav_help.0, nav_help.1, nav_help.2, nav_help.3, super::hits::Act::KeyboardHelp("navigation"));
-    cy += nav_heading_h;
-    draw_summary(buf, font, x + pad, cy, &HELP_NAVIGATION, theme);
-    cy += SUMMARY_LINE_H + 2;
-    buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
-    cy += 8;
+    hy += nav_heading_h;
+    draw_summary(buf, font, x + pad, hy, &HELP_NAVIGATION, theme);
+    hy += SUMMARY_LINE_H + 2;
+    buf.fill_rect(x + 12, hy - 1, inset, 1, divider);
+    hy += 8;
     // The card finishes with the Keyboard Shortcuts… button, right-aligned.
     {
         let label = "Keyboard Shortcuts…";
         let bw = (font.measure(label).ceil() as u32) + 32;
         let bx = x + card_w as i32 - bw as i32 - 8;
-        draw_secondary_button(buf, font, bx, cy, bw, label, theme);
-        hits::add(bx, cy, bw, 36, super::hits::Act::KeyboardSheet(1));
-        cy += 44;
+        draw_secondary_button(buf, font, bx, hy, bw, label, theme);
+        hits::add(bx, hy, bw, 36, super::hits::Act::KeyboardSheet(1));
+        hy += 44;
     }
-    let _ = card2_h;
-    cy += SECTION_GAP;
+    cy = hy + SECTION_GAP;
 
     // ── Text Input ───────────────────────────────────────────────────────
     draw_section_header(buf, font, x, cy, "Text Input", theme);
@@ -1043,49 +1111,66 @@ fn draw_main_page(
     // ── Dictation ─────────────────────────────────────────────────────────
     draw_section_header(buf, font, x, cy, "Dictation", theme);
     cy += section_h();
-    // BL9599: the first row is the 52 px summary row (the 16 px summary line under the mic glyph with 8 px below it).
-    let dict_rows = SUMMARY_ROW_H + 36 + 36 + 36 + 8;
+    // BL5301 (loop #81 review): the card's height is the exact sum of its rows (the 52 px summary row + three
+    // 36 px rows + 8 px bottom pad) — the old height under-counted the summary row and the last row overflowed the
+    // card's bottom edge. Every row follows one structure: the label at the left, the value right-aligned, the
+    // control at the right, all on the row's vertical centre. The summary row's glyph, text, Help target and master
+    // toggle share one centre line too.
+    let summary_row_h: i32 = 52;
+    let dict_row_h: i32 = 36;
+    let dict_rows = summary_row_h + 3 * dict_row_h + 8;
     draw_card(buf, theme, x, cy, card_w, dict_rows as u32);
-    // Row: the microphone glyph, the explanation and the master switch.
-    draw_mic_glyph(buf, muted, x + pad, cy + 14);
+    #[cfg(test)]
+    KEYBOARD_LAYOUT.with(|l| l.borrow_mut().dictation_card = Some((x, cy, card_w, dict_rows as u32)));
+    // Row: the microphone glyph, the explanation and the master switch — one vertical centre.
+    let summary_cy = cy + summary_row_h / 2;
+    draw_mic_glyph(buf, muted, x + pad, summary_cy - 8);
     // BL9599: the Dictation prose is one summary line; the rest is behind the section's Help button.
-    draw_summary(buf, font, x + pad + 24 + 12, cy + SUMMARY_ROW_H as i32 - 8 - SUMMARY_LINE_H, &HELP_DICTATION, theme);
+    draw_summary(buf, font, x + pad + 24 + 12, summary_cy - SUMMARY_LINE_H / 2, &HELP_DICTATION, theme);
     {
-        let hb = draw_help_button(buf, font, cy, SUMMARY_ROW_H as i32, x + card_w as i32 - 52 - 12, theme);
+        let hb = draw_help_button(buf, font, cy, summary_row_h, x + card_w as i32 - 52 - 12, theme);
         hits::add(hb.0, hb.1, hb.2, hb.3, super::hits::Act::KeyboardHelp("dictation"));
     }
-    draw_toggle(buf, x + card_w as i32 - 52, cy + 10, cfg.dictation_enabled, theme);
-    hits::add(x + card_w as i32 - 52, cy + 6, 44, 28, super::hits::Act::DictationToggle);
-    cy += 52;
+    draw_toggle(buf, x + card_w as i32 - 52, summary_cy - 14, cfg.dictation_enabled, theme);
+    hits::add(x + card_w as i32 - 52, summary_cy - 14, 44, 28, super::hits::Act::DictationToggle);
+    cy += summary_row_h;
     buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
-    // Row: Languages with the current language and Edit….
+    // Row: Languages with the current language and Edit… — the value right-aligned in the space between the label
+    // column and the button, ellipsised so it can never run into (or past) the button.
     draw_text(buf, font, x + pad, cy + 10, "Languages", theme.fg);
+    // BL5301 (loop #83 review): the machine's dictation language shows as a friendly name ("English (US)"), never
+    // the implementation-facing locale code ("en_US"): the layout table's name when the code is one of the machine's
+    // layouts, otherwise the code's locale name.
     let lang_name = layout_choices(cfg)
         .into_iter()
         .find(|c| c.code == cfg.dictation_language)
         .map(|c| c.name)
-        .unwrap_or_else(|| cfg.dictation_language.clone());
-    let lw = font.measure(&lang_name).ceil() as i32;
-    draw_text(buf, font, x + card_w as i32 - pad - 90 - 10 - lw, cy + 10, &lang_name, muted);
+        .unwrap_or_else(|| friendly_locale(&cfg.dictation_language));
     {
         let label = "Edit…";
         let ew = (font.measure(label).ceil() as u32) + 28;
         let ex = x + card_w as i32 - pad - ew as i32;
+        let value_room = (ex - 12) - (x + pad + 120);
+        let shown = ellipsize(font, &lang_name, value_room.max(40));
+        let vw = font.measure(&shown).ceil() as i32;
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().dictation_lang_value = Some((shown.clone(), vw, ex)));
+        draw_text(buf, font, ex - 12 - vw, cy + 10, &shown, muted);
         draw_secondary_button(buf, font, ex, cy + 2, ew, label, theme);
         hits::add(ex, cy + 2, ew, 32, super::hits::Act::DictationLanguages);
     }
-    cy += 36;
+    cy += dict_row_h;
     buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
     // Row: Microphone source.
     draw_text(buf, font, x + pad, cy + 10, "Microphone source", theme.fg);
     let mic_value = if cfg.dictation_microphone.is_empty() { "Automatic".to_string() } else { cfg.dictation_microphone.clone() };
     draw_popup_trigger(buf, theme, font, x + pad + 220, cy, (card_w as i32 - pad - 220) as u32, &mic_value, super::hits::Act::DictationMicrophone, 3);
-    cy += 36;
+    cy += dict_row_h;
     buf.fill_rect(x + 12, cy - 1, inset, 1, divider);
     // Row: Shortcut.
     draw_text(buf, font, x + pad, cy + 10, "Shortcut", theme.fg);
     draw_popup_trigger(buf, theme, font, x + pad + 220, cy, (card_w as i32 - pad - 220) as u32, &cfg.dictation_shortcut, super::hits::Act::DictationShortcut, 4);
-    cy += 36;
+    cy += dict_row_h;
     cy += 8;
     cy += SECTION_GAP;
 
@@ -1786,6 +1871,34 @@ fn draw_help_popover(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, ca
     draw_secondary_button(buf, font, cx, cy, close_w as u32, close_label, theme);
     hits::add_tooltip(px, py, width, height, &format!("Help: {}", help.title));
     hits::add(cx, cy, close_w as u32, close_h as u32, Act::KeyboardHelpClose);
+}
+
+/// BL5301 (loop #83 review): a locale code ("en_US", "pt-BR") as the name a person reads — the language's name,
+/// with the region in parentheses when the code carries one and the region is known. A code whose language is not
+/// recognised shows the code itself: the page never invents a name.
+fn friendly_locale(code: &str) -> String {
+    const LANGUAGES: [(&str, &str); 26] = [
+        ("en", "English"), ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"),
+        ("pt", "Portuguese"), ("ru", "Russian"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"),
+        ("ar", "Arabic"), ("hi", "Hindi"), ("nl", "Dutch"), ("sv", "Swedish"), ("no", "Norwegian"),
+        ("da", "Danish"), ("fi", "Finnish"), ("pl", "Polish"), ("tr", "Turkish"), ("cs", "Czech"),
+        ("el", "Greek"), ("he", "Hebrew"), ("th", "Thai"), ("vi", "Vietnamese"), ("uk", "Ukrainian"),
+        ("hu", "Hungarian"),
+    ];
+    const REGIONS: [(&str, &str); 8] = [
+        ("US", "US"), ("GB", "UK"), ("CA", "Canada"), ("AU", "Australia"), ("IN", "India"),
+        ("NZ", "New Zealand"), ("ZA", "South Africa"), ("IE", "Ireland"),
+    ];
+    let mut parts = code.split(['_', '-']);
+    let lang = parts.next().unwrap_or("");
+    let region = parts.next().unwrap_or("");
+    let lang_name = LANGUAGES.iter().find(|(c, _)| c.eq_ignore_ascii_case(lang)).map(|(_, n)| *n);
+    let region_name = REGIONS.iter().find(|(c, _)| c.eq_ignore_ascii_case(region)).map(|(_, n)| *n);
+    match (lang_name, region_name) {
+        (Some(l), Some(r)) => format!("{l} ({r})"),
+        (Some(l), None) => l.to_string(),
+        (None, _) => code.to_string(),
+    }
 }
 
 fn ellipsize(font: &mut FontCache, text: &str, width: i32) -> String {
@@ -4159,6 +4272,37 @@ mod bl9899_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// BL5301 (loop #81 review): the backlight rows draw only when the machine has a backlight LED — a machine
+    /// without one folds the card to a single hardware-status row — so the tests that exercise the backlight
+    /// controls give the pane a stand-in LED first.
+    fn with_stand_in_led<F: FnOnce()>(f: F) {
+        let tmp = tempfile::tempdir().unwrap();
+        let led_dir = tmp.path().join("platform-ec::kbd_backlight");
+        std::fs::create_dir_all(&led_dir).unwrap();
+        std::fs::write(led_dir.join("brightness"), "3\n").unwrap();
+        std::fs::write(led_dir.join("max_brightness"), "7\n").unwrap();
+        crate::kbd::set_led_root_override(Some(&tmp.path().to_string_lossy()));
+        f();
+        crate::kbd::set_led_root_override(None);
+    }
+
+    /// BL5301 (loop #86): pin the machine to a keyboard WITH a globe-like key — an input-device
+    /// folder whose capability bitmap carries KEY_LEFTMETA. The globe row is configurable only on
+    /// such a machine; without the key the row folds into a hardware status (loop #86 review), so
+    /// the tests that expect the row's action to be live pin the key here instead of depending on
+    /// whatever the build host's `/sys/class/input` happens to carry.
+    fn with_globe_key<F: FnOnce()>(f: F) {
+        let tmp = tempfile::tempdir().unwrap();
+        let caps = tmp.path().join("event0/device/capabilities");
+        std::fs::create_dir_all(&caps).unwrap();
+        // KEY_LEFTMETA = 125: word 125/32 = 3, bit 125%32 = 29.
+        std::fs::write(caps.join("keys"), "00000000 00000000 00000000 20000000\n").unwrap();
+        std::fs::write(tmp.path().join("event0/device/name"), "Test Keyboard\n").unwrap();
+        crate::kbd::set_globe_root_override(Some(&tmp.path().to_string_lossy()));
+        f();
+        crate::kbd::set_globe_root_override(None);
+    }
+
     /// Draw the page as the window would, resetting the hit registry first.
     fn render() -> Renderer {
         let theme = Theme::dark();
@@ -4213,7 +4357,9 @@ mod bl9899_tests {
     /// The capture's order down the page: repeat card, backlight card, Text Input, Dictation.
     #[test]
     fn bl9899_the_page_follows_the_capture_order() {
-        with_temp_config(|| {
+        // BL5301 (loop #86): the globe row's action is live only on a machine with a globe-like key,
+        // so the order is pinned against the stand-in key, not the build host's input devices.
+        with_temp_config(|| with_stand_in_led(|| with_globe_key(|| {
             render();
             let order: &[Act] = &[
                 Act::RepeatRateSlider { track_x: 0, track_w: 0 },
@@ -4235,7 +4381,7 @@ mod bl9899_tests {
                 assert!(h.y >= last, "{} comes after the row above it", control_of(act));
                 last = h.y;
             }
-        });
+        })));
     }
 
     fn control_of(act: &Act) -> String {
@@ -4262,7 +4408,7 @@ mod bl9899_tests {
     /// The backlight card's switches persist through desktop.json.
     #[test]
     fn bl9899_the_backlight_and_navigation_switches_persist() {
-        with_temp_config(|| {
+        with_temp_config(|| with_stand_in_led(|| {
             render();
             assert!(dc::load().kbd_auto_brightness, "auto brightness starts on, as on macOS");
             hits::perform(&Act::KbdAutoBrightness).unwrap();
@@ -4271,14 +4417,14 @@ mod bl9899_tests {
             assert!(dc::load().kbd_navigation, "keyboard navigation turned on and persisted");
             hits::perform(&Act::DictationToggle).unwrap();
             assert!(dc::load().dictation_enabled, "dictation turned on and persisted");
-        });
+        }));
     }
 
     /// A popup row: the list opens over the pane (the page's own targets are forgotten), a pick persists, and the
     /// list closes.
     #[test]
     fn bl9899_the_backlight_inactivity_popup_lists_and_saves() {
-        with_temp_config(|| {
+        with_temp_config(|| with_stand_in_led(|| {
             render();
             hits::perform(&Act::KbdBacklightInactivity).unwrap();
             render();
@@ -4300,7 +4446,7 @@ mod bl9899_tests {
             render();
             assert!(!hits::all().iter().any(|h| matches!(h.act, Act::PopupPick(_))), "the list closed");
             assert!(hit_of(&Act::KbdAutoBrightness).is_some(), "the page is back");
-        });
+        }));
     }
 
     /// The keyboard brightness slider writes the machine's LED class device — the same folder the compositor's
@@ -4353,7 +4499,9 @@ mod bl9899_tests {
     /// The Keyboard Shortcuts… button opens the sheet with the searchable shortcut table; Close returns to the page.
     #[test]
     fn bl9899_the_shortcuts_sheet_holds_the_shortcut_table() {
-        with_temp_config(|| {
+        // BL5301: the backlight rows fold away on a machine without a backlight LED, and this test's page-side
+        // assertion is the auto-brightness toggle — give the pane a stand-in LED.
+        with_temp_config(|| with_stand_in_led(|| {
             render();
             open_sheet(1);
             assert!(hit_of(&Act::SearchShortcuts(String::new())).is_some(), "the search field is in the sheet");
@@ -4364,7 +4512,7 @@ mod bl9899_tests {
             hits::perform(&Act::KeyboardSheet(CLOSE)).unwrap();
             render();
             assert!(hit_of(&Act::KbdAutoBrightness).is_some(), "Close returns to the page");
-        });
+        }));
     }
 
     /// BL5301 (review loop #40, motion): the preview's expansion pushes the content below it
@@ -4720,5 +4868,483 @@ mod bl9598_tests {
         };
         assert!(open_h > collapsed_h, "BL9598: the open page is taller than the collapsed one ({open_h} vs {collapsed_h})");
         KEYBOARD_PREVIEW_OPEN.with(|b| b.set(false));
+    }
+}
+
+/// BL5301 (loop #81 review, design-review/2026-12-18-0006 "System Settings: Keyboard — 2/5"): the three review
+/// items — unavailable backlight controls fold into one hardware-status row, the Dictation card's rows share one
+/// structure and fit inside the card, and the shortcut search / conflict detection / repeat test field stay on the
+/// shipped Keyboard Shortcuts… sheet path.
+#[cfg(test)]
+mod bl5301_loop81_tests {
+    use super::*;
+
+    /// Draw the main page with the LED lookup pointed at `led_root` (a folder without a kbd_backlight LED reads as
+    /// "this keyboard has no backlight", the capture machine's case).
+    fn draw_main_with_led(led_root: &str) {
+        crate::kbd::set_led_root_override(Some(led_root));
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        crate::kbd::set_led_root_override(None);
+    }
+
+    fn hit_exists(pred: impl Fn(&Act) -> bool) -> bool {
+        hits::all().into_iter().any(|h| pred(&h.act))
+    }
+
+    /// Defect 1: the capture machine has no backlight LED, yet the card carried a live auto-brightness toggle, a
+    /// brightness row and an inactivity pop-up. Folded: one hardware-status row, no backlight controls, the card
+    /// exactly as tall as its folded content (status 40 + globe 36 + nav 32 + summary 18 + divider 8 + button 44).
+    #[test]
+    fn bl5301_machine_without_backlight_folds_the_controls_into_one_status_row() {
+        // BL5301 (loop #86): the globe row's action is live only on a machine with a globe-like key,
+        // so the stand-in key is pinned here rather than the build host's input devices.
+        let dev = tempfile::tempdir().unwrap();
+        let caps = dev.path().join("event0/device/capabilities");
+        std::fs::create_dir_all(&caps).unwrap();
+        // KEY_LEFTMETA = 125: word 125/32 = 3, bit 125%32 = 29.
+        std::fs::write(caps.join("keys"), "00000000 00000000 00000000 20000000\n").unwrap();
+        std::fs::write(dev.path().join("event0/device/name"), "Test Keyboard\n").unwrap();
+        crate::kbd::set_globe_root_override(Some(dev.path().to_str().unwrap()));
+        draw_main_with_led("/nonexistent-led-root-bl5301-81");
+        crate::kbd::set_globe_root_override(None);
+        let hits_all = hits::all();
+        assert!(
+            !hits_all.iter().any(|h| matches!(h.act, Act::KbdAutoBrightness)),
+            "BL5301: the auto-brightness toggle must be gone without a backlight LED"
+        );
+        assert!(
+            !hits_all.iter().any(|h| matches!(h.act, Act::KbdBrightnessSlider { .. })),
+            "BL5301: the brightness slider must be gone without a backlight LED"
+        );
+        assert!(
+            !hits_all.iter().any(|h| matches!(h.act, Act::KbdBacklightInactivity)),
+            "BL5301: the inactivity pop-up must be gone without a backlight LED"
+        );
+        // The globe key and keyboard-navigation rows are not backlight controls and stay.
+        assert!(hit_exists(|a| matches!(a, Act::KbdGlobeAction)), "BL5301: the globe row stays");
+        assert!(hit_exists(|a| matches!(a, Act::KbdNavigation)), "BL5301: the navigation row stays");
+        // The card is the repeat block plus the folded hardware block, not the unfolded 250.
+        let (_, _, _, bh) = KEYBOARD_LAYOUT.with(|l| l.borrow().backlight_card).expect("the backlight card is drawn");
+        assert_eq!(bh, repeat_card1_h() + 178, "BL5301: the folded hardware block is exactly as tall as its rows");
+    }
+
+    /// The same card on a machine WITH a backlight LED keeps all three controls and the full height.
+    #[test]
+    fn bl5301_machine_with_backlight_keeps_the_three_controls() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let d = dir.path().join("k::kbd_backlight");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("brightness"), "3\n").unwrap();
+        std::fs::write(d.join("max_brightness"), "7\n").unwrap();
+        draw_main_with_led(dir.path().to_str().unwrap());
+        assert!(hit_exists(|a| matches!(a, Act::KbdAutoBrightness)), "BL5301: the toggle stays with a real LED");
+        assert!(hit_exists(|a| matches!(a, Act::KbdBrightnessSlider { .. })), "BL5301: the slider stays with a real LED");
+        assert!(
+            hit_exists(|a| matches!(a, Act::KbdBacklightInactivity)),
+            "BL5301: the inactivity pop-up stays with a real LED"
+        );
+        let (_, _, _, bh) = KEYBOARD_LAYOUT.with(|l| l.borrow().backlight_card).expect("the backlight card is drawn");
+        assert_eq!(bh, repeat_card1_h() + 250, "BL5301: the hardware block keeps its height with a real LED");
+    }
+
+    /// Defect 2: the Dictation card's height was the sum of the OLD rows (it under-counted the 52 px summary row),
+    /// so the last row overflowed the card's bottom edge — the capture's "apparent overflow". The card is now the
+    /// exact sum of its rows and every row's target sits fully inside it.
+    #[test]
+    fn bl5301_dictation_card_height_matches_its_rows_and_every_row_stays_inside() {
+        draw_main_with_led("/nonexistent-led-root-bl5301-81");
+        let (dx, dy, _, dh) = KEYBOARD_LAYOUT.with(|l| l.borrow().dictation_card).expect("the Dictation card is drawn");
+        assert_eq!(dh, 52 + 36 * 3 + 8, "BL5301: the card is the exact sum of its rows");
+        let card_bottom = dy + dh as i32;
+        let checks: Vec<(&str, fn(&Act) -> bool)> = vec![
+            ("master toggle", |a: &Act| matches!(a, Act::DictationToggle)),
+            ("Languages", |a: &Act| matches!(a, Act::DictationLanguages)),
+            ("Microphone source", |a: &Act| matches!(a, Act::DictationMicrophone)),
+            ("Shortcut", |a: &Act| matches!(a, Act::DictationShortcut)),
+            ("Help", |a: &Act| matches!(a, Act::KeyboardHelp("dictation"))),
+        ];
+        for (name, pred) in checks {
+            let h = hits::all()
+                .into_iter()
+                .find(|h| pred(&h.act))
+                .unwrap_or_else(|| panic!("BL5301: the {name} row must be drawn"));
+            assert!(h.x >= dx, "BL5301: the {name} row starts inside the card");
+            assert!(h.y >= dy && h.y + h.h <= card_bottom, "BL5301: the {name} row sits inside the card (bottom {} > {})", h.y + h.h, card_bottom);
+        }
+        // The summary row's elements share one vertical centre: the toggle's 28 px target is centred on the 52 px
+        // row's middle (dy + 26), not floating at the row's top.
+        let toggle = hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, Act::DictationToggle))
+            .expect("the master toggle is drawn");
+        assert_eq!(toggle.y + toggle.h / 2, dy + 26, "BL5301: the toggle is centred on the summary row");
+    }
+
+    /// The Languages value is right-aligned in its column and a too-long name is ellipsised, never drawn past the
+    /// Edit… button.
+    #[test]
+    fn bl5301_dictation_languages_value_is_clamped_into_its_column() {
+        // The config write is kept out of the real HOME, as the bl9899 persistence tests do.
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("bl5301-lang-{}", unique));
+        let _ = std::fs::create_dir_all(&tmp);
+        crate::tenv::set_var("HOME", tmp.to_string_lossy().to_string());
+        crate::tenv::set_var("XDG_CONFIG_HOME", tmp.to_string_lossy().to_string());
+        draw_main_with_led("/nonexistent-led-root-bl5301-81");
+        let saved = crate::desktop_config::load().dictation_language.clone();
+        crate::desktop_config::update(|c| c.dictation_language = "a-very-long-dictation-language-name-that-would-otherwise-run-past-the-edit-button".into()).unwrap();
+        draw_main_with_led("/nonexistent-led-root-bl5301-81");
+        let (shown, vw, ex) = KEYBOARD_LAYOUT
+            .with(|l| l.borrow().dictation_lang_value.clone())
+            .expect("the Languages value is drawn");
+        crate::desktop_config::update(|c| c.dictation_language = saved).unwrap();
+        crate::tenv::remove_var("HOME");
+        crate::tenv::remove_var("XDG_CONFIG_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+        // The pane was drawn at x = 220, w = 700, pad = 16: the Edit… button's x leaves 700 - 16 - ew - 12 - 336
+        // px of value room; the drawn value must fit it and end 12 px before the button.
+        assert!(vw <= (ex - 12) - (220 + 16 + 120), "BL5301: the value fits its column (vw={vw})");
+        assert!(shown.ends_with('…'), "BL5301: the over-long name is ellipsised, not overrun");
+    }
+
+    /// Defect 3: the shortcut search, the conflict detection and the repeat test field live on the shipped
+    /// Keyboard Shortcuts… sheet; opening the sheet through the page's button must register all three.
+    #[test]
+    fn bl5301_shortcut_sheet_carries_search_conflict_and_repeat_test() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        set_sheet(1);
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        set_sheet(0);
+        // The search field is a hit target.
+        assert!(
+            hits::all().iter().any(|h| matches!(h.act, Act::SearchShortcuts(_))),
+            "BL5301: the shortcut search field must be on the sheet"
+        );
+        // The repeat test field is registered for typing.
+        assert!(
+            hits::all().iter().any(|h| matches!(h.act, Act::RepeatPreview { .. })),
+            "BL5301: the immediate repeat-rate test field must be on the sheet"
+        );
+        // Conflict detection, on the shipped editor path: desktop.json can never hold a duplicate chord (load()
+        // repairs one back to its default), so the detector the editor consults when a new chord is recorded is
+        // `check_shortcut_conflict` — it must name the action that already owns the chord, and the sheet's
+        // ReplaceShortcut target is what resolves a conflict the table did inherit.
+        let cfg = crate::desktop_config::load();
+        let first = cfg.shortcuts[0].clone();
+        let target = cfg
+            .shortcuts
+            .iter()
+            .find(|s| s.action != first.action)
+            .expect("BL5301: the default shortcut table has at least two actions")
+            .action
+            .clone();
+        let owner = crate::desktop_config::check_shortcut_conflict(
+            &cfg.shortcuts,
+            &target,
+            first.key,
+            first.ctrl,
+            first.shift,
+            first.super_key,
+            first.alt,
+        );
+        assert_eq!(
+            owner.as_deref(),
+            Some(first.action.as_str()),
+            "BL5301: rebinding onto an owned chord is detected and names the owning action"
+        );
+    }
+}
+
+/// BL5301 (loop #83 review, design-review/2026-12-18-0122 "System Settings: Keyboard — 2/5"): the popup trigger's
+/// chevron is the shared anti-aliased capsule, the dictation language shows as a friendly name, and the globe-key
+/// row names the key the machine really has.
+#[cfg(test)]
+mod bl5301_loop83_tests {
+    use super::*;
+    use sankasi_toolkit::render::u32_to_rgb;
+
+    /// Draw the main page in a throwaway config (the LED lookup pointed away from any real LED).
+    fn draw_page() {
+        crate::kbd::set_led_root_override(Some("/nonexistent-led-root-bl5301-83"));
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        crate::kbd::set_led_root_override(None);
+    }
+
+    /// The popup trigger's chevron box is the shared vector capsule: its face is the capsule's face (the same
+    /// raised material every other popup button uses), not the hand-placed pixel triangles of the old border fill.
+    #[test]
+    fn bl5301_popup_chevron_is_the_shared_capsule() {
+        let theme = Theme::dark();
+        draw_page();
+        let (dx, dy, dw, _) = KEYBOARD_LAYOUT.with(|l| l.borrow().dictation_card).expect("the Dictation card is drawn");
+        // The Microphone source row is the card's second row (52 px summary row + 36 px): its trigger's chevron
+        // capsule sits at (card right edge - 22, row top + 8), 22 x 20.
+        let row_cy = dy + 52 + 36;
+        let bx = dx + dw as i32 - 22;
+        let mut buf = Renderer::new(960, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        let mut font2 = FontCache::new(13.0);
+        // Redraw into this buffer so the pixels are ours to sample.
+        crate::kbd::set_led_root_override(Some("/nonexistent-led-root-bl5301-83"));
+        draw(&mut buf, &theme, &mut font2, 220, 16, 700);
+        crate::kbd::set_led_root_override(None);
+        let face = sankasi_toolkit::controls::capsule_face(&theme);
+        let w = buf.size_px().0;
+        let pixels = buf.pixels();
+        // The pill is a full-width slab at its vertical middle; sample just left of the chevrons.
+        let px = pixels[(((row_cy + 8 + 10) as u32) * w + (bx + 4) as u32) as usize];
+        let rgb = u32_to_rgb(px);
+        let diff = (0..3).map(|i| (rgb[i] as i32 - face[i] as i32).abs()).max().unwrap_or(999);
+        assert!(diff <= 2, "BL5301: the chevron box is the shared capsule's face (got {rgb:?}, want {face:?})");
+    }
+
+    /// The dictation language shows as the name a person reads ("English (US)"), never the locale code.
+    #[test]
+    fn bl5301_dictation_language_shows_a_friendly_name() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("bl5301-lang83-{}", unique));
+        let _ = std::fs::create_dir_all(&tmp);
+        crate::tenv::set_var("HOME", tmp.to_string_lossy().to_string());
+        crate::tenv::set_var("XDG_CONFIG_HOME", tmp.to_string_lossy().to_string());
+        crate::desktop_config::update(|c| c.dictation_language = "en_US".into()).unwrap();
+        draw_page();
+        let (shown, _, _) = KEYBOARD_LAYOUT
+            .with(|l| l.borrow().dictation_lang_value.clone())
+            .expect("the Languages value is drawn");
+        crate::tenv::remove_var("HOME");
+        crate::tenv::remove_var("XDG_CONFIG_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(shown, "English (US)", "BL5301: en_US reads as English (US)");
+        assert!(!shown.contains('_'), "BL5301: no implementation-facing code leaks into the pane");
+    }
+
+    /// The globe-key row names the machine's real key: the ⌘ claim only when a Meta-class key exists, and the
+    /// honest "not detected" words when the machine's input devices carry none.
+    #[test]
+    fn bl5301_globe_row_names_the_real_key() {
+        // A machine with a Meta-class key: a stand-in event device whose capability bitmap carries KEY_LEFTMETA.
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path().join("event0/device/capabilities");
+        std::fs::create_dir_all(&dev).unwrap();
+        // KEY_LEFTMETA = 125: word 125/32 = 3, bit 125%32 = 29.
+        std::fs::write(dev.join("keys"), "00000000 00000000 00000000 20000000\n").unwrap();
+        std::fs::write(dir.path().join("event0/device/name"), "Test Keyboard\n").unwrap();
+        crate::kbd::set_globe_root_override(Some(dir.path().to_str().unwrap()));
+        draw_page();
+        let label = KEYBOARD_LAYOUT.with(|l| l.borrow().globe_row_label.clone()).expect("the globe row is drawn");
+        assert_eq!(label, "Press ⌘ key to", "BL5301: the row names the key the machine has");
+
+        // A machine without one: an input-device folder with no candidate key.
+        let empty = tempfile::tempdir().unwrap();
+        crate::kbd::set_globe_root_override(Some(empty.path().to_str().unwrap()));
+        draw_page();
+        let label = KEYBOARD_LAYOUT.with(|l| l.borrow().globe_row_label.clone()).expect("the globe row is drawn");
+        assert_eq!(label, "Globe key (not detected)", "BL5301: no ⌘ claim without the key");
+        crate::kbd::set_globe_root_override(None);
+    }
+}
+
+/// BL5301 (loop #86 review, defect/25-settings-keyboard 2026-12-18-0434): the four defects that
+/// remained — the coarse, pixelated dropdown steppers, the thin sliders that read as a different
+/// control from the rest of Settings, the globe-key row that presented a selected action on a
+/// machine without the key, and the nested cards and gaps that made the pane longer than necessary —
+/// proven on the shipped draw path.
+#[cfg(test)]
+mod bl5301_l86_tests {
+    use super::*;
+    use sankasi_toolkit::render::u32_to_rgb;
+    use std::sync::Mutex;
+
+    // These tests pin HOME/XDG_CONFIG_HOME; serialise them like bl9899_tests' do.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Draw the main page into a throwaway config with both hardware lookups pinned to `led` and
+    /// `globe` (stand-in folders), returning a buffer whose pixels are ours to sample and the repeat
+    /// rate the page drew with (read inside the throwaway config — the real one is gone by then).
+    fn render_with(led: &str, globe: &str) -> (Renderer, u32) {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("bl5301-l86-test-{}", unique));
+        let _ = std::fs::create_dir_all(&tmp);
+        crate::tenv::set_var("HOME", tmp.to_string_lossy().to_string());
+        crate::tenv::set_var("XDG_CONFIG_HOME", tmp.to_string_lossy().to_string());
+        crate::kbd::set_led_root_override(Some(led));
+        crate::kbd::set_globe_root_override(Some(globe));
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        let rate = crate::desktop_config::load().keyboard_repeat_rate;
+        crate::kbd::set_led_root_override(None);
+        crate::kbd::set_globe_root_override(None);
+        crate::tenv::remove_var("HOME");
+        crate::tenv::remove_var("XDG_CONFIG_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+        (buf, rate)
+    }
+
+    fn px(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
+        let (w, _) = buf.size_px();
+        u32_to_rgb(buf.pixels()[y as usize * w as usize + x as usize])
+    }
+
+    fn near(a: [u8; 3], b: [u8; 3], tol: i32) -> bool {
+        (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= tol)
+    }
+
+    /// Defect 2: the repeat sliders are the shared macOS slider (BL9882) with the pane's quiet
+    /// groove — the empty half of the track is the surface-tinted groove, never the pure-white
+    /// hairline; the filled half is the accent; the knob is the spec's white circle on the value.
+    #[test]
+    fn bl5301_repeat_sliders_carry_the_mac_slider_quiet_groove() {
+        let (buf, rate) = render_with("/nonexistent-bl5301-l86", "/nonexistent-bl5301-l86");
+        let theme = Theme::dark();
+        let groove = kbd_slider_groove(&theme);
+        assert_ne!(groove, [255, 255, 255], "BL5301: the groove is not the old pure-white hairline");
+        let hit = hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
+            .expect("BL5301: the rate slider is on the page");
+        // The hit rect is the track's: (track_x, ty - 11, track_w, 28).
+        let track_x = hit.x;
+        let track_w = hit.w as i32;
+        let ty = hit.y + 11;
+        let rate = rate.clamp(1, 40);
+        let pct = (((rate as f32 - 1.0) / 39.0) * 100.0).round() as i32;
+        let thumb = sankasi_toolkit::controls::spec::slider_mac_thumb();
+        let end = (thumb / 2.0 + 1.0) as i32;
+        let cx = (track_x + track_w * pct / 100).clamp(track_x + end, track_x + track_w - end);
+        let mid = ty + 3; // the 6 px track's centre line
+        let filled_left = cx - track_x > track_w / 2;
+        let empty_x = if filled_left { track_x + track_w - 8 } else { track_x + 8 };
+        let empty = px(&buf, empty_x, mid);
+        assert!(near(empty, groove, 3), "BL5301: the empty track is the quiet groove (got {empty:?}, want {groove:?})");
+        assert!(
+            !near(empty, [255, 255, 255], 40),
+            "BL5301: the empty track is not the pure-white hairline (got {empty:?})"
+        );
+        let fill_x = if filled_left { track_x + 8 } else { track_x + track_w - 8 };
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        assert!(near(px(&buf, fill_x, mid), accent, 3), "BL5301: the filled half is the accent");
+        let knob = px(&buf, cx, mid);
+        assert!(near(knob, [255, 255, 255], 6), "BL5301: the knob is the mac slider's white knob (got {knob:?})");
+    }
+
+    /// Defect 3: a machine whose input devices carry no globe key has nothing to configure — the row
+    /// states the hardware absence and offers no action (no pop-up trigger, no hit target); the same
+    /// row is configurable on a machine with a Meta-class key.
+    #[test]
+    fn bl5301_globe_row_offers_no_action_without_a_globe_key() {
+        let empty_dir = tempfile::tempdir().unwrap();
+        // An input-device folder without a key bitmap: the machine has no globe key.
+        std::fs::create_dir_all(empty_dir.path().join("event0/device")).unwrap();
+        render_with("/nonexistent-bl5301-l86", empty_dir.path().to_str().unwrap());
+        assert!(
+            !hits::all().iter().any(|h| matches!(h.act, Act::KbdGlobeAction)),
+            "BL5301: the globe row presents no action on a machine without the key"
+        );
+        let label = KEYBOARD_LAYOUT.with(|l| l.borrow().globe_row_label.clone()).expect("BL5301: the globe row is drawn");
+        assert_eq!(label, "Globe key (not detected)", "BL5301: the row names the hardware absence");
+        drop(empty_dir);
+
+        // A machine with a Meta-class key: a stand-in event device whose bitmap carries KEY_LEFTMETA.
+        let dev_dir = tempfile::tempdir().unwrap();
+        let caps = dev_dir.path().join("event0/device/capabilities");
+        std::fs::create_dir_all(&caps).unwrap();
+        // KEY_LEFTMETA = 125: word 125/32 = 3, bit 125%32 = 29.
+        std::fs::write(caps.join("keys"), "00000000 00000000 00000000 20000000\n").unwrap();
+        std::fs::write(dev_dir.path().join("event0/device/name"), "Test Keyboard\n").unwrap();
+        render_with("/nonexistent-bl5301-l86", dev_dir.path().to_str().unwrap());
+        assert!(
+            hits::all().iter().any(|h| matches!(h.act, Act::KbdGlobeAction)),
+            "BL5301: the row is configurable on a machine with the key"
+        );
+    }
+
+    /// Defect 4: the repeat sliders and the hardware rows share ONE card — the merged card is exactly
+    /// the repeat block plus the hardware block (folded 178 / unfolded 250), and no page background
+    /// falls inside it, so the old two-cards-a-gap seam is gone.
+    #[test]
+    fn bl5301_one_card_holds_the_repeat_and_hardware_rows() {
+        let theme = Theme::dark();
+        let (buf, _) = render_with("/nonexistent-bl5301-l86", "/nonexistent-bl5301-l86");
+        let (cx0, cy0, cw, ch) = KEYBOARD_LAYOUT.with(|l| l.borrow().backlight_card).expect("BL5301: the card is drawn");
+        assert_eq!(
+            ch as i32,
+            repeat_card1_h() as i32 + 178,
+            "BL5301: the merged card is one card over both blocks"
+        );
+        let (bw, _) = buf.size_px();
+        let col = cx0 as usize + (cw / 2) as usize;
+        let mut gaps = 0usize;
+        for y in (cy0 + 6)..(cy0 + ch as i32 - 6) {
+            if near(px(&buf, col as i32, y as i32), theme.panel, 2) {
+                gaps += 1;
+            }
+        }
+        assert_eq!(gaps, 0, "BL5301: the card holds both blocks without a page-background gap ({gaps} px)");
+        drop(buf);
+
+        // With a real LED the merged card grows by the unfolded hardware block.
+        let led_dir = tempfile::tempdir().unwrap();
+        let d = led_dir.path().join("k::kbd_backlight");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("brightness"), "128\n").unwrap();
+        std::fs::write(d.join("max_brightness"), "255\n").unwrap();
+        render_with(led_dir.path().to_str().unwrap(), "/nonexistent-bl5301-l86");
+        let (_, _, _, ch) = KEYBOARD_LAYOUT.with(|l| l.borrow().backlight_card).expect("BL5301: the card is drawn");
+        assert_eq!(ch as i32, repeat_card1_h() as i32 + 250, "BL5301: the merged card grows with the unfolded block");
+    }
+
+    /// Defect 1, on the shipped pane: the popup trigger's chevron is one continuous anti-aliased
+    /// stroke — walking both arms' centre lines, every sample is ink or a blend, never the capsule's
+    /// face (the old glyph was a row of discrete dots with face between them).
+    #[test]
+    fn bl5301_popup_chevron_is_one_continuous_stroke() {
+        let (buf, _) = render_with("/nonexistent-bl5301-l86", "/nonexistent-bl5301-l86");
+        let theme = Theme::dark();
+        let face = sankasi_toolkit::controls::capsule_face(&theme);
+        let hit = hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, Act::DictationShortcut))
+            .expect("BL5301: the Shortcut row's trigger is on the page");
+        // The trigger's hit is (value .. capsule): the capsule is the hit's rightmost 22 px, 20 px
+        // tall, and sits 8 px below the row top while the hit starts 4 px above it.
+        let bx = hit.x + hit.w as i32 - 22;
+        let cy0 = hit.y + 4;
+        let cx = (bx + 11) as f32;
+        let (arm, span) = (4.0f32, 2.0f32);
+        let mut gaps = 0usize;
+        for (cyv, up) in [(cy0 as f32 + 6.0, true), (cy0 as f32 + 14.0, false)] {
+            let (y0, y1) = if up { (cyv + span, cyv - span) } else { (cyv - span, cyv + span) };
+            for i in 0..=20 {
+                let t = i as f32 / 20.0;
+                let yy = y0 + (y1 - y0) * t;
+                for xx in [cx - arm + arm * t, cx + arm - arm * t] {
+                    let p = px(&buf, xx.round() as i32, yy.round() as i32);
+                    if near(p, face, 4) {
+                        gaps += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(gaps, 0, "BL5301: the chevron stroke is continuous — no face-coloured gaps ({gaps} found)");
     }
 }

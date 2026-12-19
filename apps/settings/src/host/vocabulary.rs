@@ -43,6 +43,8 @@ pub const BUILTIN_VOCABULARY: &[(&str, &str)] = &[
     ("vocab/biometrics.toml", include_str!("../../data/vocab/biometrics.toml")),
     // BL9891: the Spotlight page's vocabulary.
     ("vocab/spotlight.toml", include_str!("../../data/vocab/spotlight.toml")),
+    // BL9914: the General hub's vocabulary.
+    ("vocab/general.toml", include_str!("../../data/vocab/general.toml")),
     ("vocab/updates.toml", include_str!("../../data/vocab/updates.toml")),
     ("vocab/users.toml", include_str!("../../data/vocab/users.toml")),
     ("vocab/wallpaper.toml", include_str!("../../data/vocab/wallpaper.toml")),
@@ -59,9 +61,14 @@ pub const BUILTIN_VOCABULARY: &[(&str, &str)] = &[
     // BL10004: the Storage pane's own vocabulary (its declaration and binding joined the built-ins).
     ("vocab/storage.toml", include_str!("../../data/vocab/storage.toml")),
     ("vocab/transfer-reset.toml", include_str!("../../data/vocab/transfer-reset.toml")),
+    // BL9909: the Login Items & Extensions pane's own vocabulary.
+    ("vocab/login-items.toml", include_str!("../../data/vocab/login-items.toml")),
     // BL9883: Wi-Fi with its own pane.
     ("vocab/wifi.toml", include_str!("../../data/vocab/wifi.toml")),
     ("vocab/lock-screen.toml", include_str!("../../data/vocab/lock-screen.toml")),
+    // BL10090: the Paired Computers pane's vocabulary. Without this registration `all()` panics on the first
+    // search, which is the failure BL9881 recorded for the panes shipped after this table was written.
+    ("vocab/paired-computers.toml", include_str!("../../data/vocab/paired-computers.toml")),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

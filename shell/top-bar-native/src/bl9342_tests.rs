@@ -49,9 +49,14 @@ fn bl9342_footer_capsules_sit_on_the_e1_shadow() {
     }
 }
 
+/// BL9342 (astra48): the footer capsules' rim. BL5605 (loop #73: "broad outlined actions dominate the lower half")
+/// takes the calendar footer off its bright 0.40 rim and onto the popover family's one rest rim: every row carries
+/// the same rim at the same strength, measured here on the shipped painters.
 #[test]
-fn bl9342_footer_capsule_rim_is_at_least_0_40_white() {
+fn bl9342_footer_rows_carry_one_rim_at_the_family_strength() {
     let theme = sankasi_ui::theme::Theme::dark();
+    let rest = crate::draw::FOOTER_RIM_REST;
+    let mut measured = Vec::new();
     for scale in [1.0_f32, 2.0] {
         for (name, pm, (x, y, w, _h)) in renders(&theme, scale) {
             // the top edge of the capsule, mid-way along: the brightest pixel of the 1 px rim row against the grey backdrop
@@ -61,7 +66,14 @@ fn bl9342_footer_capsule_rim_is_at_least_0_40_white() {
             // the rim over the capsule's own glass (measured just inside it): white at alpha a reads body + a * (255 - body)
             let body = lum(&pm, x + w / 2.0, y + 8.0, scale);
             let a = (rim as f32 - body as f32) / (255.0 - body as f32);
-            assert!(a >= 0.40, "{name} {scale}x: rim reads as {a:.2} alpha of white (want >= 0.40)");
+            assert!(a >= rest - 0.06 && a <= rest + 0.10,
+                "{name} {scale}x: rim reads as {a:.2} alpha of white (want the family's {rest:.2})");
+            measured.push((name.to_string(), scale, a));
         }
     }
+    // one treatment: Open Calendar and Date & Time settings… read the same at both scales
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    for m in &measured { lo = lo.min(m.2); hi = hi.max(m.2); }
+    assert!(hi - lo <= 0.06, "the footer rows' rims differ by {:.2} ({lo:.2}..{hi:.2})", hi - lo);
 }

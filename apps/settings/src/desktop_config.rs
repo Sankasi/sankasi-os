@@ -921,7 +921,7 @@ fn default_kbd_globe_action() -> String { "Show Emoji & Symbols".into() }
 /// BL9899: Dictation listens in English (United States) until told otherwise.
 fn default_dictation_language() -> String { "en_US".into() }
 /// BL9899: Dictation starts on the fn key, as on macOS.
-fn default_dictation_shortcut() -> String { "Press fn".into() }
+fn default_dictation_shortcut() -> String { "Press Fn key".into() }
 fn default_session_restore() -> bool { false }
 /// BL305: automatic security updates default to enabled so fresh installs are
 /// patched against CVEs without user intervention.
@@ -4379,12 +4379,10 @@ mod tests {
         let panels = super::super::state::PANELS;
         for panel in panels {
             let name = panel.icon_name();
-            assert!(
-                cache.has(name),
-                "icon '{}' for panel {:?} must exist in icons.json or resolve_alias",
-                name,
-                panel
-            );
+            assert!(cache.has(name), "icon '{}' for panel {:?} must exist in icons.json or resolve_alias", name, panel);
+            // BL9991: the sidebar draws the tile the declaration's symbol names; that name must resolve too.
+            let symbol = crate::host::header::of(*panel).symbol;
+            assert!(cache.has(&symbol), "the declared symbol '{}' for panel {:?} must exist in icons.json or resolve_alias", symbol, panel);
         }
     }
 

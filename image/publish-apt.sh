@@ -14,7 +14,7 @@ KEY_DIR="${SANKASI_APT_KEY_DIR:-/srv/sankasi/apt-key}"
 RELEASE_DIR="${SANKASI_RELEASE_DIR:-/srv/sankasi/release/sankasi}"
 SUITE="unstable"
 COMPONENT="main"
-ARCH="amd64"
+ARCH="${SANKASI_DEB_ARCH:-amd64}"   # owner/arm64-iso-release: arm64 for the arm64 release debs
 PUBLIC_URL="${SANKASI_APT_PUBLIC_URL:-${SANKASI_APT_REPO:-https://apt.example.org}}"
 
 export GNUPGHOME="$KEY_DIR"

@@ -607,6 +607,20 @@ pub fn is_dialog_app(app_id: &str) -> bool {
     app_id == "sankasi-print-dialog"
 }
 
+/// The GNOME keyring prompt's (gcr-prompter) name space: every id under it is the prompt or a variant of it.
+const KEYRING_ID_PREFIX: &str = "org.gnome.keyring.";
+
+/// BL10101 (compositor/keyring-csd): whether a window draws its OWN header bar, so the compositor must draw no title bar of its
+/// own — two title bars round one dialog. gcr-prompter is a GTK client-side-decoration dialog: it never negotiates
+/// xdg-decoration, so the compositor's speculative frame would stay around the header bar GTK draws itself. Its app id is the
+/// one thing that arrives before its first buffer, so it is what identifies the prompt here.
+///
+/// The match is the prompt's own name space or the prompter's binary name, never a loose substring: an unrelated app whose id
+/// happens to contain "keyring" keeps its frame.
+pub fn draws_own_header(app_id: &str) -> bool {
+    app_id.starts_with(KEYRING_ID_PREFIX) || app_id == "gcr-prompter" || app_id.ends_with(".gcr-prompter")
+}
+
 /// BL2499: whether a toplevel with no parent is a dialog: the xdg-dialog-v1 modal hint, a fixed size (min = max), or a dialog app.
 pub fn is_parentless_dialog(app_id: &str, modal_hint: bool, min: (i32, i32), max: (i32, i32)) -> bool {
     let fixed = min.0 > 0 && min.1 > 0 && min == max;
@@ -659,5 +673,37 @@ mod bl2499_dialog_policy {
         assert_eq!(dialog_size((560, 480), (560, 640)), (560, 480));
         assert_eq!(dialog_size((0, 0), (320, 200)), (320, 200));
         assert_eq!(dialog_size((0, 0), (0, 0)), (560, 480));
+    }
+}
+
+#[cfg(test)]
+mod bl10101_keyring_csd {
+    use super::*;
+
+    /// BL10101: the keyring prompt is the one window whose header bar the client draws, so the compositor keeps off it.
+    #[test]
+    fn the_keyring_prompt_draws_its_own_header_and_nothing_else_does() {
+        assert!(draws_own_header("org.gnome.keyring.Prompter"), "the prompt's own id");
+        assert!(draws_own_header("org.gnome.keyring.Prompt"), "the older prompt id");
+        assert!(draws_own_header("org.gnome.keyring.Prompter.Dialog"), "a variant of the prompt's name space");
+        assert!(draws_own_header("gcr-prompter"), "the prompter's binary name");
+        assert!(draws_own_header("org.gnome.keyring.gcr-prompter"), "the prompter under its name space");
+    }
+
+    /// BL10101: an unrelated window keeps its frame. The first rule BL10101 shipped matched any id containing "keyring", which
+    /// would have taken the frame off an app that merely has the word in its id.
+    #[test]
+    fn an_unrelated_app_keeps_its_title_bar() {
+        for id in [
+            "org.mozilla.firefox",
+            "sankasi-settings",
+            "org.gnome.Settings",
+            "keyring-manager",
+            "my.keyring.viewer",
+            "org.GNOME.Keyring.Prompter",
+            "",
+        ] {
+            assert!(!draws_own_header(id), "{id} must keep the compositor's frame");
+        }
     }
 }

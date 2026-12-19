@@ -1,5 +1,7 @@
 X-Repolib-Name: Sankasi OS
-Enabled: yes
+# Disabled until the public signed endpoint resolves. Local .deb installs must
+# never depend on this optional repository being reachable.
+Enabled: no
 Types: deb
 URIs: https://apt.sankasi.com
 Suites: alpha

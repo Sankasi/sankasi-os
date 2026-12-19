@@ -69,6 +69,17 @@ pub fn draw(
     let viewport_bottom = height.saturating_sub(footer_reserve);
     // BL10056: the ceiling is in physical pixels (the Renderer's unit); a logical value clipped a scaled window's content half-way.
     buf.set_clip_y_max(Some((viewport_bottom as f32 * buf.scale_f()).round() as u32));
+    // BL5293 (owner rule 15 Dec, BL9956 / BL10072; loop #86 "wallpaper exposure"): the Discover content plane is the
+    // window's body, so it takes the solid window material — #1E1E1E dark / #F5F5F5 light — and nothing of the wallpaper
+    // shows between the cards. store-v3.md §2.1 asks for a clear glass content area; the owner's rule withdraws glass in
+    // window bodies, and the review's capture showed exactly what that left behind: the wallpaper through the gutters, a
+    // coloured band across the lower viewport and the scroll cue's disc floating on the wallpaper instead of on a page.
+    let body = sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Window, theme.dark).body;
+    let content_x = bm::v3_content_x().max(0);
+    let content_w = (width as i32) - content_x;
+    if content_w > 0 && viewport_bottom > 0 {
+        buf.fill_rect(content_x, 0, content_w as u32, viewport_bottom, body);
+    }
     let _mx = bm::v3_content_x();
     let _mw = bm::v3_content_w(width);
 
@@ -2979,19 +2990,35 @@ mod bl9441_tests {
         );
     }
 
-    /// BL9441: production call sites paint sidebar text once after
-    /// paint_for_presentation returns the composed ARGB frame.
+    /// BL5293 (owner's solid rule; review loop #90 and #117 top-10 #1): the matte path is off the shipped frame
+    /// (the window is solid and presented opaquely), so the sidebar labels are drawn once in `draw_frame` itself —
+    /// the frame the loop presents carries their ink, with no second pass over an ARGB matte.
     #[test]
-    fn bl9441_post_matte_sidebar_text_repaint() {
+    fn bl5293_sidebar_labels_are_drawn_once_in_the_presented_frame() {
         let src = include_str!("main.rs");
+        let needle = ["present_", "argb("].concat();
         assert!(
-            src.contains("BL9441") && src.contains("paint sidebar text once"),
-            "BL9441: post-matte text repaint must be documented at call site"
+            !src.contains(&needle),
+            "BL5293: the loop must present the opaque frame, never an ARGB one"
         );
-        assert!(
-            src.contains("draw_v3_sidebar_content"),
-            "BL9441: post-matte repaint must call draw_v3_sidebar_content"
-        );
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut s = crate::state::StoreState::new_for_test();
+        s.discover_all = false;
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut buf = sankasi_toolkit::render::Renderer::new(1200, 800);
+        crate::draw_frame(&mut buf, &theme, &mut font, &s);
+        let px = buf.pixels();
+        let at = |x: u32, y: u32| -> [u8; 3] {
+            let p = px[(y * 1200 + x) as usize];
+            [((p >> 16) & 0xff) as u8, ((p >> 8) & 0xff) as u8, (p & 0xff) as u8]
+        };
+        let gap = at(10, 30);
+        let gl = gap[0] as i32 + gap[1] as i32 + gap[2] as i32;
+        let nav_y = crate::browse_model::v3_nav_rows()[0].1 .1 as u32;
+        let ink = (12..crate::browse_model::V3_SIDEBAR_W as u32 - 12)
+            .filter(|x| ((at(*x, nav_y)[0] as i32 + at(*x, nav_y)[1] as i32 + at(*x, nav_y)[2] as i32) - gl).abs() > 60)
+            .count();
+        assert!(ink > 20, "BL5293: the presented frame carries the sidebar's first nav label ({ink} px of ink)");
     }
 }
 

@@ -29,6 +29,13 @@ pub struct TrayItem {
     pub item_is_menu: bool,
     /// dbusmenu object path (empty: no menu).
     pub menu_path: String,
+    /// BL10043: the item's process, from its `DbusIDL` ("UnixProcess:<pid>": Electron and the KDE/Flutter
+    /// implementations export it). 0 when the sender does not say: the item leaving the session bus then decides
+    /// whether the app is gone.
+    pub pid: u32,
+    /// BL10043: the item's `DesktopIds` (joined with ';') — the installed app's desktop id ("com.slack.Slack")
+    /// when the app tells us, so its bar icon can be matched to its installed entry.
+    pub desktop_id: String,
 }
 
 impl TrayItem {
@@ -337,6 +344,79 @@ pub fn app_overflow_wheel(selected: i32, value: f64, total: usize) -> i32 {
     (selected.max(0) + if value > 0.0 { 1 } else { -1 }).clamp(0, total as i32 - 1)
 }
 
+/// BL10043 (design review 17 Dec: "I closed Slack and it closed, but it should stay open"): an app that is still running with no
+/// window of its own — a tray/background app like Slack, Claude, Discord, Teams — keeps its icon in the bar's app area,
+/// where the app row is built from windows and pins alone. The running apps are the tray items whose process is still
+/// alive; an item is matched to an installed desktop entry by its `DesktopIds`, then by its `Id`, then by its title.
+///
+/// One entry per running app, after the pinned and windowed apps are taken: an icon already in the row (by desktop id,
+/// then by the same app-key comparison the bar uses for windows and pins) is not added again.
+pub fn background_apps<'a>(
+    items: &'a [TrayItem],
+    installed: &[(String, String, String)],
+    running: impl Fn(&str) -> bool,
+    in_row: impl Fn(&str) -> bool,
+) -> Vec<&'a TrayItem> {
+    let mut out: Vec<&TrayItem> = Vec::new();
+    for item in items {
+        if !item.visible() || item.bus_name.is_empty() {
+            continue;
+        }
+        if !alive(item.pid) || !running(&item.bus_name) {
+            continue;
+        }
+        // an icon already in the row is not added again. Both spellings are tested: the installed entry's id
+        // ("com.slack.Slack") and the item's own Id ("slack", which is what a window's app_id is for Electron).
+        let desk = desktop_match(item, installed).map(|(id, ..)| id.to_string());
+        let in_row_any = |id: &str| !id.is_empty() && in_row(id);
+        if in_row_any(desk.as_deref().unwrap_or("")) || in_row_any(&item.id) {
+            continue;
+        }
+        let key = || desk.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| item.id.clone());
+        if !key().is_empty() && out.iter().any(|o| {
+            let ok = desktop_match(o, installed).map(|(id, ..)| id.to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| o.id.clone());
+            ok == key()
+        }) {
+            continue;
+        }
+        out.push(item);
+    }
+    out
+}
+
+/// The tray item's process: alive when its pid is known and still there, or when it is unknown and its bus name is still
+/// registered (the host drops items whose bus name went away). `running` is the bus-name-alive check.
+pub fn alive(pid: u32) -> bool {
+    pid == 0 || process_alive(pid)
+}
+
+/// BL10043: is the process `pid` there, by /proc (the bar is a Linux process)?
+pub fn process_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// The installed entry (id, name, exec) the item `item` stands for: its `DesktopIds`, then its `Id`, then its title.
+pub fn desktop_match<'a>(item: &TrayItem, installed: &'a [(String, String, String)]) -> Option<&'a (String, String, String)> {
+    let eq = |s: &str| installed.iter().find(|(id, ..)| id.eq_ignore_ascii_case(s));
+    item.desktop_id
+        .split(|c: char| c == ';' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .find_map(|s| eq(s))
+        .or_else(|| eq(&item.id))
+        .or_else(|| eq(&item.title))
+}
+
+/// BL10043: the app name a background app's icon carries: the installed entry's name when it matches, else the tray
+/// item's title (Electron sets it to the app's name), else its Id.
+pub fn background_label(item: &TrayItem, installed: &[(String, String, String)]) -> String {
+    desktop_match(item, installed)
+        .map(|(_, name, _)| name.clone())
+        .filter(|n| !n.is_empty())
+        .or_else(|| (!item.title.is_empty()).then(|| item.title.clone()))
+        .or_else(|| (!item.id.is_empty()).then(|| item.id.clone()))
+        .unwrap_or_else(|| "App".to_string())
+}
+
 /// The overflow popover's height for `n` hidden icons.
 pub fn overflow_height(n: usize) -> f32 {
     MENU_PAD * 2.0 + n.max(1) as f32 * OVERFLOW_ROW_H
@@ -348,6 +428,78 @@ mod tests {
 
     fn item(bus: &str, title: &str) -> TrayItem {
         TrayItem { bus_name: bus.into(), object_path: "/SNI".into(), title: title.into(), ..Default::default() }
+    }
+
+    /// BL10043: a tray app that is still running with no window keeps its icon in the app row; a quit app's icon goes.
+    #[test]
+    fn bl10043_background_apps_keep_their_icon_while_running_and_lose_it_when_quit() {
+        let installed = vec![
+            ("com.slack.Slack".to_string(), "Slack".to_string(), "/opt/slack/slack %U".to_string()),
+            ("com.anthropic.Claude".to_string(), "Claude".to_string(), "claude".to_string()),
+            ("discord".to_string(), "Discord".to_string(), "discord".to_string()),
+        ];
+        let mut slack = item(":1.1037088", "Slack");
+        slack.id = "slack".into();
+        slack.desktop_id = "com.slack.Slack".into();
+        slack.pid = std::process::id(); // this test's own process: alive
+        let mut claude = item(":1.500", "Claude");
+        claude.id = "Claude".into();
+        claude.desktop_id = "com.anthropic.Claude".into();
+        claude.pid = 4_000_000_000; // never a pid: not alive
+        let mut gone = item(":1.700", "Ghost");
+        gone.id = "ghost".into();
+        gone.pid = std::process::id();
+        gone.status = "Passive".into();
+        let items = vec![slack.clone(), claude, gone];
+        let running = |_bus: &str| -> bool { true };
+        let none_in_row = |_id: &str| -> bool { false };
+        let got: Vec<String> = background_apps(&items, &installed, running, none_in_row).iter().map(|i| i.id.clone()).collect();
+        assert_eq!(got, vec!["slack".to_string()], "only the running, visible tray app is a background app");
+        assert_eq!(background_label(&items[0], &installed), "Slack");
+        // Quit: the process is gone, so no icon
+        let mut quit = slack.clone();
+        quit.pid = 0; // pid unknown -> the bus name decides, and the host has dropped it
+        let got: Vec<String> = background_apps(&[quit], &installed, |_| false, none_in_row).iter().map(|i| i.id.clone()).collect();
+        assert!(got.is_empty(), "an app whose tray item is gone has no background icon");
+        // pinned or windowed apps are not repeated in the app row: by the installed entry's id, or by the item's
+        // own Id (a window's app_id is the Id for Electron apps)
+        let in_row = |id: &str| id == "com.slack.Slack";
+        let got: Vec<String> = background_apps(&[slack.clone()], &installed, running, in_row).iter().map(|i| i.id.clone()).collect();
+        assert!(got.is_empty(), "Slack is already in the row as a pinned or windowed app");
+        let in_row = |id: &str| id == "slack";
+        let got: Vec<String> = background_apps(&[slack.clone()], &installed, running, in_row).iter().map(|i| i.id.clone()).collect();
+        assert!(got.is_empty(), "a windowed Slack (app_id slack) is the same app as its tray item");
+        // two tray items of one app give one icon
+        let mut twin = slack.clone();
+        twin.bus_name = ":1.999".into();
+        let got: Vec<String> = background_apps(&[slack, twin], &installed, running, none_in_row).iter().map(|i| i.id.clone()).collect();
+        assert_eq!(got.len(), 1, "one icon per app: {got:?}");
+        // an unmatched Id still matches by Id (the app-key comparison the bar uses everywhere)
+        let mut bare = item(":1.3", "");
+        bare.id = "DISCORD".into();
+        let got: Vec<String> = background_apps(&[bare], &installed, running, none_in_row).iter().map(|i| i.desktop_id.clone()).collect();
+        assert_eq!(got, vec![String::new()]);
+        assert_eq!(background_label(&items[0], &[]), "Slack", "an app with no installed entry keeps its tray title");
+        // BL10043: a pid is only trusted when it names a live process
+        assert!(alive(0), "no pid: the bus name decides");
+        assert!(alive(std::process::id()), "this process is alive");
+        assert!(!alive(4_000_000_000), "a pid beyond the range is not alive");
+        assert!(!process_alive(4_000_000_000));
+    }
+
+    /// BL10043: Electron exports its pid as the item's `DbusIDL` ("UnixProcess:<pid>"); anything else is unknown.
+    #[test]
+    fn bl10043_the_tray_item_carries_its_process_and_desktop_id() {
+        let mut props = std::collections::HashMap::new();
+        use zbus::zvariant::OwnedValue;
+        props.insert("Id".to_string(), OwnedValue::try_from(zbus::zvariant::Value::from("slack".to_string())).unwrap());
+        props.insert("DbusIDL".to_string(), OwnedValue::try_from(zbus::zvariant::Value::from(format!("UnixProcess:{}", std::process::id()))).unwrap());
+        props.insert("DesktopId".to_string(), OwnedValue::try_from(zbus::zvariant::Value::from("com.slack.Slack".to_string())).unwrap());
+        let t = crate::sni_host::parse_item(":1.10", "/StatusNotifierItem", &props);
+        assert_eq!(t.pid, std::process::id());
+        assert_eq!(t.desktop_id, "com.slack.Slack");
+        props.insert("DbusIDL".to_string(), OwnedValue::try_from(zbus::zvariant::Value::from("something-else".to_string())).unwrap());
+        assert_eq!(crate::sni_host::parse_item(":1.10", "/S", &props).pid, 0);
     }
 
     #[test]

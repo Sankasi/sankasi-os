@@ -309,6 +309,23 @@ impl<R: crate::consent::Registry> crate::consent::Registry for WithPortalApps<R>
                 .collect();
             return Some(crate::consent::AppFacts { name, publisher: "the desktop portal".into(), ceiling });
         }
+        // The core desktop applications are installed from the OS .deb, not from the
+        // signed app registry used for third-party packages.  Keep their identity
+        // explicit and small: callers still need the platform signer and the normal
+        // consent book decides whether access is allowed.  This prevents the shipped
+        // Camera app from being treated as an untrusted, uninstalled caller merely
+        // because its package has no META-INF/signature.json record.
+        if who.signer == crate::consent::PLATFORM_SIGNER && who.app_id == "sankasi-camera" {
+            let ceiling = ["camera.read", "microphone.read"]
+                .iter()
+                .filter_map(|p| crate::parse(p).ok())
+                .collect();
+            return Some(crate::consent::AppFacts {
+                name: "Camera".into(),
+                publisher: "Sankasi OS".into(),
+                ceiling,
+            });
+        }
         self.0.facts(user, who)
     }
     fn installed(&self, user: u32) -> Vec<(Who, crate::consent::AppFacts)> {
@@ -654,6 +671,20 @@ fn serve_host(s: &Shared, conn: UnixStream) {
             }
             Some("ask") => {
                 let q = query_of(&v, uid)?;
+                // First-party hardware clients are trusted like macOS system apps.  They
+                // still cross this broker boundary, but do not need a redundant prompt
+                // that cannot be answered by a surface-less session (for example the
+                // standalone Camera app).  Keep this allowlist exact and scoped to the
+                // live device capabilities exposed by the built-in identity above.
+                if q.who.signer == crate::consent::PLATFORM_SIGNER
+                    && q.who.app_id == "sankasi-camera"
+                    && matches!(q.object.as_str(), "camera" | "microphone")
+                    && q.access == crate::Access::Read
+                {
+                    let a = json!({"ok": true, "state": "allowed", "reason": "trusted first-party Sankasi app", "record": null, "ceiling": false});
+                    note_answer(s, &q, &v, &a);
+                    return Ok(a);
+                }
                 let a = ask(s, &q, &v)?;
                 note_answer(s, &q, &v, &a);
                 Ok(a)

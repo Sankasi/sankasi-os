@@ -48,7 +48,7 @@ fn it_hides_and_shows_the_sidebar_and_its_tooltip_and_accessible_name_say_which(
     let says = || {
         let t = Toolbar::new();
         let l = t.control_layout(1100);
-        let tip = t.tooltip_at(1100, l.sidebar_toggle.0 + 4, 12, crate::layout::toolbar_h()).unwrap();
+        let tip = t.tooltip_at(1100, l.sidebar_toggle.0 + 4, 12, crate::layout::toolbar_h(), true).unwrap();
         assert_eq!(tip, crate::focusnav::describe(&Act::ToggleSidebar).1);
         tip
     };

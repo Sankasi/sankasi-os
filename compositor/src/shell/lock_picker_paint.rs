@@ -35,6 +35,11 @@ pub const BACK_W: f32 = 160.0;
 pub const BACK_H: f32 = 36.0;
 pub const BACK_LABEL: &str = "Back to unlock";
 /// the caption under the Guest tile: why it can be chosen without an account
+/// BL5308 (loop #77): the review asked for Guest access to be explained clearly —
+/// the caption now says the session needs no password and is not kept.
+// BL5308 (loop #138, review 2026-12-18-1838): it read "No password, not kept" and did not fit the 144 px tile
+// (account_chip ellipses it to "No password, not k…"). A status is a status, not a sentence: the tile's person glyph
+// and the caption say what Guest is; BL4485's acceptance is one status per account.
 pub const GUEST_CAPTION: &str = "No password";
 
 /// BL5157: the container fits its content tightly — tiles, optional pill scrollbar,
@@ -188,13 +193,25 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
     // BL5062: the lock card's accent, the one focus colour shared with the password field's ring
     let accent: [u8; 3] = [99, 179, 237];
     let now = crate::session::lock_extras::now();
-    for (i, av, _) in &l.tiles {
+    for (i, av, hit) in &l.tiles {
         let Some(u): Option<&PickerUser> = picker.users().get(*i) else { continue };
         let (acx, acy, r) = (av.0 + av.2 / 2.0, av.1 + av.3 / 2.0, av.2 / 2.0);
         // BL5600: a glass circle with the liquid edge (shared painter), the selected one with the white ring; hover lifts, press dims
         let is_selected = *i == picker.selected();
         let focused_ring = picker.kbd && is_selected;
         let tint = sankasi_toolkit::login_glass::tint_for(&u.name, !matches!(u.kind, EntryKind::User));
+        // BL5308 (loop #77): BL9364 (astra48/lock-account-chips): one glass capsule per
+        // account — the whole tile — carrying the avatar, the name and the session status;
+        // the label ink is tuned to the backdrop so it stays readable over any wallpaper.
+        let name = super::switcher::fit(&u.display, TILE_W * k, 13.0 * k);
+        let caption = match u.kind {
+            EntryKind::User if u.signed_in => Some("Signed in"),
+            // BL4387: Guest is explained, not left looking disabled
+            EntryKind::Guest => Some(GUEST_CAPTION),
+            _ => None,
+        };
+        let chip_y = av.1 + av.3 + 4.0 * k;
+        sankasi_toolkit::login_glass::account_chip(px, w, h, k, &name, caption, acx, chip_y, *hit, is_selected, reduced);
         // BL9030: use opaque disc when Reduce Transparency is enabled so the
         // lock screen respects the accessibility setting. The glass variant
         // uses translucent fills that ignore the reduce_transparency state.
@@ -246,27 +263,16 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
                 }
             }
         }
-        // BL5308 loop #17: simplified selection emphasis — single accent ring
-        // at the avatar edge only (no outer halo), eliminating competing rings.
-        // Keyboard focus and mouse selection now share one clean treatment.
-        // BL9046: removed the accent ring entirely. The white selection ring drawn by
-        // glass_disc (3 px at 0.95 α, offset 5 px) is the sole selection indicator.
-        // Adding an accent ring on top created competing rings visible in loop 66 captures.
-        // Keyboard focus and mouse selection share the single white ring treatment.
-        let _ = (focused_ring, accent);
-        // BL9364 (astra48/lock-account-chips): single merged chip combining name
-        // and optional status into one 28 px height pill with account_card material
-        // (rim_light 0.45 α). Replaces the previous stacked name/caption label_pill
-        // pair that created excessive outlines. Max width 200 px with ellipsis.
-        let chip_y = av.1 + av.3 + 4.0 * k;
-        let name = super::switcher::fit(&u.display, TILE_W * k, 13.0 * k);
-        let caption = match u.kind {
-            EntryKind::User if u.signed_in => Some("Signed in"),
-            // BL4387: Guest is explained, not left looking disabled
-            EntryKind::Guest => Some(GUEST_CAPTION),
-            _ => None,
-        };
-        sankasi_toolkit::login_glass::account_chip(px, w, h, k, &name, caption, acx, chip_y, reduced);
+        // BL9046: the white selection ring (paint_focus / glass_disc) is the sole
+        // pointer-selection indicator — no competing accent ring on mouse selection.
+        // BL5308 (loop #77): keyboard navigation strengthens the selected account's
+        // focus with a 2.5 px lock-accent (BL5062) stroke just inside the avatar's
+        // edge — the accent ring is the keyboard's; the pointer keeps the white ring.
+        if focused_ring {
+            let rad = r - 0.5 * k;
+            let rr = (acx - rad, acy - rad, 2.0 * rad, 2.0 * rad);
+            osd::stroke_rr(px, w, h, rr, rad, 2.5 * k, accent, 0.95);
+        }
     }
     // beyond four tiles: a 4 px pill scrollbar under the row, the track at 40 percent and the thumb at 60 percent
     if let Some((track, thumb)) = l.pill {
@@ -275,15 +281,16 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
     }
     // BL4387: "Back to unlock", a flat ghost button in the link colour (the Switch User button's look); Escape does the same
     let b = l.back;
-    // BL5600: a small frosted capsule with white text
+    // BL5308 (loop #77): "Back to unlock" stays visually subordinate — a faint frost
+    // (0.30, was 0.85) with secondary ink at 12 px, so the account capsules dominate.
     let pill = (b.0 + b.2 * 0.1, b.1, b.2 * 0.8, b.3);
     // BL9030: use opaque capsule when Reduce Transparency is enabled.
     if reduced {
-        sankasi_toolkit::login_glass::frost_capsule_opaque(px, w, h, k, pill, 0.85);
+        sankasi_toolkit::login_glass::frost_capsule_opaque(px, w, h, k, pill, 0.30);
     } else {
-        sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, pill, 0.85);
+        sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, pill, 0.30);
     }
-    one_line(px, w, h, k, BACK_LABEL, 13.0, 500.0, b.0 + b.2 / 2.0, b.1 + (b.3 - 18.0 * k) / 2.0, b.2, 18.0, [255, 255, 255]);
+    one_line(px, w, h, k, BACK_LABEL, 12.0, 500.0, b.0 + b.2 / 2.0, b.1 + (b.3 - 18.0 * k) / 2.0, b.2, 18.0, secondary);
 }
 
 #[cfg(test)]
@@ -1293,5 +1300,206 @@ mod bl9525_tests {
                     "BL9525: tile {} and tile {} hit rects must not overlap", i, j);
             }
         }
+    }
+}
+
+/// BL5308 (loop #77, 2026-12-16-0714 review of 35-lock-user-picker): the four
+/// listed defects — white labels over bright wallpaper, no per-account capsule,
+/// weak selected-account focus/keyboard navigation, Guest access unexplained and
+/// "Back to unlock" too prominent — each with a pixel test on the shipped path.
+#[cfg(test)]
+mod bl5308_loop77_tests {
+    use super::*;
+    use crate::session::user_picker::PickerUser;
+    use std::time::Duration;
+
+    const W: u32 = 1920;
+    const H: u32 = 1080;
+
+    fn state() -> CompositorState {
+        crate::session::lock_extras::freeze_now();
+        let mut s = CompositorState::new(crate::state::OutputConfig { name: "T".into(), physical_size: (W, H), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+        s.active_user = "ann".into();
+        s
+    }
+
+    fn roster(n: usize, guest: bool) -> Vec<PickerUser> {
+        let mut v: Vec<PickerUser> = (0..n).map(|i| { let mut u = PickerUser::user(&format!("user{i}"), &format!("User {i}"), 1000 + i as u32); u.signed_in = i == 0; u }).collect();
+        if guest { v.push(PickerUser::guest()); }
+        v
+    }
+
+    fn open(s: &mut CompositorState, r: Vec<PickerUser>) {
+        s.lock_prompt.activate_switch_user_with(r, "user0");
+        s.lock_prompt.picker_t0 = Some(crate::session::lock_extras::now() - Duration::from_millis(300));
+    }
+
+    fn at(f: &[u8], x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * W + x) * 4) as usize;
+        [f[i], f[i + 1], f[i + 2]]
+    }
+
+    fn lum(p: [u8; 3]) -> f32 { p[0] as f32 * 0.2126 + p[1] as f32 * 0.7152 + p[2] as f32 * 0.0722 }
+
+    /// Defect 1: over a bright wallpaper the label ink flips to near-black on a light
+    /// capsule, so the name never disappears over bright wallpaper areas.
+    #[test]
+    fn bl5308_l77_name_stays_readable_over_a_bright_wallpaper() {
+        let mut s = state();
+        open(&mut s, roster(2, true));
+        let l = layout(&s, W, H, 1.0);
+        // a white wallpaper: the capsule samples it and picks dark ink
+        let mut px = vec![255u8; (W as usize * H as usize * 4)];
+        paint(&mut px, W, H, 1.0, &s);
+        let av = l.tiles[0].1;
+        let hit = l.tiles[0].2;
+        let band_top = (av.1 + av.3 + 4.0) as u32;
+        let band_bot = band_top + 16;
+        let dark = (band_top..band_bot)
+            .flat_map(|y| (hit.0 as u32..(hit.0 + hit.2) as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| { let p = at(&px, x, y); p[0] < 90 && p[1] < 90 && p[2] < 90 })
+            .count();
+        assert!(dark > 20, "BL5308 loop #77: the name is drawn in dark ink over a white wallpaper ({dark} dark px)");
+        // and the capsule surface beside the text is light — the ink carries the contrast
+        let surf = at(&px, (hit.0 + 6.0) as u32, band_top + 8);
+        assert!(lum(surf) > 150.0, "BL5308 loop #77: the capsule stays light over a white wallpaper: {surf:?}");
+    }
+
+    /// The same over the shipped lock_frame path with a white test wallpaper: the
+    /// name band always carries ink that stands out from the capsule surface.
+    #[test]
+    fn bl5308_l77_label_is_visible_in_the_shipped_frame_over_a_white_wallpaper() {
+        let mut s = state();
+        open(&mut s, roster(2, true));
+        let l = layout(&s, W, H, 1.0);
+        let _home = crate::home_guard();
+        crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = Some([255u8, 255, 255, 255].repeat((W * H) as usize)));
+        let frame = crate::shell::lock_frame(&s, W, H, 1);
+        crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = None);
+        let av = l.tiles[0].1;
+        let hit = l.tiles[0].2;
+        let band_top = (av.1 + av.3 + 4.0) as u32;
+        let band_bot = band_top + 16;
+        // the capsule surface: a point inside the capsule left of the text block
+        let surf = at(&frame, (hit.0 + 4.0) as u32, band_top + 8);
+        let ink = (band_top..band_bot)
+            .flat_map(|y| (hit.0 as u32..(hit.0 + hit.2) as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let p = at(&frame, x, y);
+                (0..3).any(|c| (p[c] as i32 - surf[c] as i32).abs() >= 60)
+            })
+            .count();
+        assert!(ink > 15, "BL5308 loop #77: the shipped frame shows the name over a white wallpaper ({ink} ink px vs surface {surf:?})");
+    }
+
+    /// Defect 2: every account — users and Guest alike — sits in one glass capsule:
+    /// each tile shows its capsule rim along the top edge, over a dark backdrop.
+    #[test]
+    fn bl5308_l77_every_account_sits_in_a_glass_capsule() {
+        let mut s = state();
+        open(&mut s, roster(2, true));
+        let l = layout(&s, W, H, 1.0);
+        let mut px = vec![16u8; (W as usize * H as usize * 4)];
+        paint(&mut px, W, H, 1.0, &s);
+        for (i, (_, _, hit)) in l.tiles.iter().enumerate() {
+            // left of the avatar (which starts 48 px in), on the capsule's top edge
+            let p = at(&px, (hit.0 + 20.0) as u32, (hit.1 + 1.0) as u32);
+            assert!(lum(p) > 60.0, "BL5308 loop #77: tile {i} shows its capsule rim over a dark backdrop: {p:?}");
+        }
+        assert!(l.tiles.len() >= 3, "users and the Guest tile alike");
+    }
+
+    /// Defect 3: keyboard navigation strengthens the selected account's focus with
+    /// the lock-accent stroke just inside the avatar's edge; the pointer's selection
+    /// carries the white ring alone.
+    #[test]
+    fn bl5308_l77_keyboard_focus_rings_the_selected_tile() {
+        let accent = [99i32, 179, 237];
+        // the accent ring is a 2 px-class stroke at the avatar's edge, inside it (BL9046)
+        let count_ring = |f: &[u8], av: Rect| -> usize {
+            let (cx, cy, r) = (av.0 + av.2 / 2.0, av.1 + av.3 / 2.0, av.2 / 2.0);
+            (0..360).filter(|i| {
+                let a = *i as f32 * std::f32::consts::TAU / 360.0;
+                let x = (cx + (r - 1.5) * a.cos()) as u32;
+                let y = (cy + (r - 1.5) * a.sin()) as u32;
+                if x >= W || y >= H { return false; }
+                let p = at(f, x, y);
+                (0..3).all(|c| (p[c] as i32 - accent[c]).abs() < 40)
+            }).count()
+        };
+        let mut s = state();
+        open(&mut s, roster(2, false));
+        let l = layout(&s, W, H, 1.0);
+        let av = l.tiles[0].1;
+        // open() enables kbd by default (BL5430); a pointer-only selection turns it off
+        s.lock_prompt.picker.kbd = false;
+        let mut px = vec![16u8; (W as usize * H as usize * 4)];
+        paint(&mut px, W, H, 1.0, &s);
+        assert!(count_ring(&px, av) <= 20, "BL5308 loop #77: no accent ring for pointer selection alone ({})", count_ring(&px, av));
+        s.lock_prompt.picker.kbd = true;
+        let mut px2 = vec![16u8; (W as usize * H as usize * 4)];
+        paint(&mut px2, W, H, 1.0, &s);
+        assert!(count_ring(&px2, av) > 300, "BL5308 loop #77: keyboard focus rings the selected avatar in the accent ({})", count_ring(&px2, av));
+        assert_eq!(count_ring(&px2, l.tiles[1].1), 0, "the unselected avatar carries no accent ring");
+    }
+
+    /// Defect 4: Guest access is explained ("No password, not kept") and "Back to
+    /// unlock" stays subordinate — a faint frost, not a bright pill.
+    #[test]
+    fn bl5308_l77_guest_is_explained_and_back_to_unlock_is_subordinate() {
+        assert_eq!(GUEST_CAPTION, "No password", "BL5308 loop #77: the Guest caption explains access");
+        let mut s = state();
+        open(&mut s, roster(2, true));
+        let l = layout(&s, W, H, 1.0);
+        let mut px = vec![16u8; (W as usize * H as usize * 4)];
+        paint(&mut px, W, H, 1.0, &s);
+        // the Guest caption is drawn (ink in its band, over a dark backdrop)
+        let guest = l.tiles[2].1;
+        let cap_top = (guest.1 + AVATAR + 4.0 + 16.0 + 4.0) as u32;
+        let ink = (cap_top..(cap_top + 14) as u32)
+            .flat_map(|y| (guest.0 as u32..(guest.0 + guest.2) as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| lum(at(&px, x, y)) > 120.0)
+            .count();
+        assert!(ink > 15, "BL5308 loop #77: the Guest tile explains access ({GUEST_CAPTION}): {ink} ink px");
+        // the Back capsule interior stays close to the backdrop: subordinate
+        // (the pill starts 10 % into the back rect, so sample 4 px inside the pill)
+        let b = l.back;
+        let interior = at(&px, (b.0 + b.2 * 0.1 + 4.0) as u32, (b.1 + b.3 / 2.0) as u32);
+        assert!(lum(interior) < 50.0, "BL5308 loop #77: Back to unlock is a faint frost, not a bright pill: {interior:?}");
+    }
+
+    /// BL5308 (loop #138, review 2026-12-18-1838, 35-lock-user-picker): "No password, not kept" was truncated in the 144 px tile
+    /// ("No password, not k…"). Every account's name and status is drawn at the size account_chip draws it and is whole inside the
+    /// tile: measured here with the shipped font at 1x, 2x (the loops' 1920x1080@2 capture) and 1.5x.
+    #[test]
+    fn bl5308_every_account_name_and_status_is_whole_inside_its_tile() {
+        use crate::session::user_picker::PickerUser;
+        use sankasi_toolkit::text::FontCache;
+        let (w, h) = (1920u32, 1080u32);
+        let mut roster: Vec<PickerUser> = (0..4).map(|i| { let mut u = PickerUser::user(&format!("user{i}"), &format!("User {i}"), 1000 + i as u32); u.signed_in = i == 0; u }).collect();
+        roster.push(PickerUser::guest());
+        let check = |scale: f32| {
+            let mut s = state();
+            open(&mut s, roster.clone());
+            let l = layout(&s, w, h, 1.0);
+            for (i, _, _) in &l.tiles {
+                let u = &s.lock_prompt.picker.users()[*i];
+                let name = crate::shell::switcher::fit(&u.display, TILE_W * scale, 13.0 * scale);
+                let name_w = FontCache::with_weight(13.0 * scale, 500).measure(&name);
+                assert!(name_w <= TILE_W * scale, "tile {i} ({}) : the name {name:?} at {} px is {} px wide in a {} px tile", u.display, 13.0 * scale, name_w, TILE_W * scale);
+                let status = match u.kind {
+                    EntryKind::User if u.signed_in => Some("Signed in"),
+                    EntryKind::Guest => Some(GUEST_CAPTION),
+                    _ => None,
+                };
+                if let Some(status) = status {
+                    let sw = FontCache::with_weight(12.0 * scale, 400).measure(status);
+                    assert!(sw <= TILE_W * scale, "tile {i} ({}) : the status {status:?} at {} px is {sw:.1} px wide in a {} px tile (it would be ellipsed)", u.display, 12.0 * scale, TILE_W * scale);
+                }
+            }
+        };
+        check(1.0);
+        check(2.0);
+        check(1.5);
     }
 }

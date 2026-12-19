@@ -330,7 +330,7 @@ fn bl9951_measure() {
     let t = std::time::Instant::now(); let _ = crate::shell::overview::pieces(&s, W, H, 2); eprintln!("pieces {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     let t = std::time::Instant::now(); let _ = crate::shell::overview::scrim_glass_gpu(&s, (W, H), 2); eprintln!("scrim, cached {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     let ws = &s.windows[&WindowId(9951_03)];
-    let t = std::time::Instant::now(); let _ = crate::shell::thumbnail::live_window_image(&s, ws, crate::or10::CaptureRequester::Overview); eprintln!("one miniature {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    let t = std::time::Instant::now(); let _ = crate::shell::thumbnail::live_window_image(&s, ws, crate::or10::CaptureRequester::Overview, 1); eprintln!("one miniature {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     let look = crate::shell::SsdLook::for_state(&s);
     let t = std::time::Instant::now(); let _ = crate::windows::motion::snapshot_opacity(ws, 2, &look, 1.0); eprintln!("one snapshot {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
 }

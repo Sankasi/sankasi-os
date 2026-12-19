@@ -21,7 +21,6 @@ compositor drew. When the report carries no theme at all, `get` prints "unknown"
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -86,8 +85,9 @@ def write_config(value):
 
 
 def inspect_report():
-    from runtime_dir import compositor_sock
     import socket
+
+    from runtime_dir import compositor_sock
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(5)
     s.connect(compositor_sock())

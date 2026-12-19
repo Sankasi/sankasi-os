@@ -2,8 +2,17 @@
 # Build the installable hybrid ISO with image/build-live.sh --iso from the debs in /src/out/debs,
 # then write /src/out/release (debs, ISO, SHA256SUMS, and SHA256SUMS.asc when a real signing key is set).
 # Runs as root inside a privileged debian:trixie container (mmdebstrap, chroot, bind mounts).
+# SANKASI_ARCH=arm64 (the "Debs + ISO (arm64)" job, on an arm64 runner): the UEFI-only arm64 ISO, its checksums in
+# SHA256SUMS-arm64 and <iso>.sha256, so nothing the amd64 job uploads is overwritten. Default amd64.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+ARCH="${SANKASI_ARCH:-amd64}"
+case "$ARCH" in
+    amd64) arch_tools=(grub-efi-amd64-bin grub-pc-bin qemu-system-x86 ovmf); sums=SHA256SUMS ;;
+    arm64) arch_tools=(grub-efi-arm64-bin qemu-system-arm qemu-efi-aarch64); sums=SHA256SUMS-arm64 ;;
+    *) echo "::error::SANKASI_ARCH must be amd64 or arm64: $ARCH" >&2; exit 1 ;;
+esac
+export SANKASI_ARCH="$ARCH"
 
 trap 'chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /src/out 2>/dev/null || true' EXIT
 
@@ -11,8 +20,8 @@ echo "::group::Install image tools"
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
     mmdebstrap debian-archive-keyring ca-certificates gnupg dpkg-dev apt-utils \
-    grub-efi-amd64-bin grub-pc-bin grub-common xorriso mtools dosfstools squashfs-tools \
-    qemu-system-x86 ovmf python3 git \
+    "${arch_tools[@]}" grub-common xorriso mtools dosfstools squashfs-tools \
+    python3 git \
     >/dev/null
 echo "::endgroup::"
 
@@ -37,9 +46,9 @@ version="${version#*:}"   # drop the epoch: file names should not carry ':'
 release_name="${RELEASE_NAME:-$version}"
 rel=/src/out/release
 mkdir -p "$rel"
-debs="sankasi-os-${release_name}-debs-amd64.tar"
+debs="sankasi-os-${release_name}-debs-${ARCH}.tar"
 tar -C /src/out/debs -cf "$rel/$debs" --owner=0 --group=0 --sort=name $(cd /src/out/debs && ls *.deb)
-name="sankasi-os-${release_name}-amd64.iso"
+name="sankasi-os-${release_name}-${ARCH}.iso"
 mv "$iso" "$rel/$name"
 rm -f "$iso.sha256"
 
@@ -52,10 +61,11 @@ if [ "$size" -ge "$limit" ]; then
     (cd "$rel" && sha256sum "$name" > "$name.sha256" && split -b 1900M -d "$name" "$name.part-" && rm "$name")
 fi
 
-(cd "$rel" && sha256sum -- * | grep -v ' SHA256SUMS' > SHA256SUMS)
+(cd "$rel" && sha256sum -- * | grep -v ' SHA256SUMS' > "$sums")
+[ "$ARCH" = amd64 ] || [ -f "$rel/$name.sha256" ] || (cd "$rel" && sha256sum "$name" > "$name.sha256")
 if [ "$(cat /srv/sankasi/apt-key/.sankasi-ci-key 2>/dev/null)" = real ]; then
-    GNUPGHOME=/srv/sankasi/apt-key gpg --batch --yes --armor --detach-sign -o "$rel/SHA256SUMS.asc" "$rel/SHA256SUMS"
-    echo "SHA256SUMS signed"
+    GNUPGHOME=/srv/sankasi/apt-key gpg --batch --yes --armor --detach-sign -o "$rel/$sums.asc" "$rel/$sums"
+    echo "$sums signed"
 fi
 echo "version=$version" > /src/out/build-info
 echo "iso=$name" >> /src/out/build-info

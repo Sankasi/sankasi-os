@@ -2783,21 +2783,19 @@ pub(crate) mod server {
         // it can use via create_immed.
         for code in [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888, Fourcc::Xbgr8888] {
             let reported = probed.and_then(|p| p.iter().find(|(f, _)| *f == code as u32).map(|(_, m)| m.as_slice()));
-            match reported {
-                Some(mods) if !mods.is_empty() => {
+            match (probed, reported) {
+                (Some(_), Some(mods)) if !mods.is_empty() => {
                     out.extend(mods.iter().map(|m| DrmFormat { code, modifier: Modifier::from(*m) }));
-                    // BL9474 (Vulkan WSI): always also advertise the LINEAR layout
-                    // for probed formats. Mesa Vulkan WSI (wgpu/egui, e.g. ArtCraft
-                    // Launcher) commonly allocates LINEAR dmabufs when it cannot use
-                    // implicit modifiers; without an explicit LINEAR entry the surface
-                    // negotiation fails with ERROR_SURFACE_LOST_KHR ("surface isn't
-                    // supported by this adapter"). The EGL import path already accepts
-                    // LINEAR (MOD_LINEAR is a valid texture import on all drivers).
-                    if !mods.contains(&super::super::gpu::egl::MOD_LINEAR) {
-                        out.push(DrmFormat { code, modifier: Modifier::Linear });
-                    }
                 }
-                _ => out.push(DrmFormat { code, modifier: Modifier::Linear }),
+                // A real EGL probe that lacks a format means it is not importable;
+                // never advertise an invented linear tuple (Chrome create_immed
+                // rejects it as an invalid wl_buffer).
+                (Some(_), _) => {}
+                // No probe is available only in headless/test environments; retain
+                // the conservative linear fallback there.
+                (None, _) => {
+                    out.push(DrmFormat { code, modifier: Modifier::Linear });
+                }
             }
         }
         out
@@ -2847,7 +2845,18 @@ pub(crate) mod server {
         let f = d.format();
         // BL9648 (compositor/dmabuf-create-immed-chrome): accept ABGR8888/XBGR8888
         // in addition to ARGB8888/XRGB8888 so Chrome on AMD GPUs can import its buffers.
-        d.num_planes() == 1 && matches!(f.code, Fourcc::Argb8888 | Fourcc::Xrgb8888 | Fourcc::Abgr8888 | Fourcc::Xbgr8888)
+        if d.num_planes() != 1 || !matches!(f.code, Fourcc::Argb8888 | Fourcc::Xrgb8888 | Fourcc::Abgr8888 | Fourcc::Xbgr8888) {
+            return false;
+        }
+        // Never accept a layout that was not included in linux-dmabuf feedback.
+        // In particular, radeonsi may advertise DCC/tiled layouts that this
+        // compositor cannot import; accepting them makes create_immed fatal.
+        match crate::gpu::egl::probed_modifiers() {
+            Some(probed) => probed.iter().any(|(code, modifiers)| {
+                *code == f.code as u32 && modifiers.contains(&u64::from(f.modifier))
+            }),
+            None => matches!(f.modifier, Modifier::Linear),
+        }
     }
 
     /// A readable dmabuf's pixels as RGBA (width, height, stride, pixels), read
@@ -4195,6 +4204,19 @@ pub(crate) mod server {
             let geo = if dialog_parent.is_none() {
                 crate::window_rules::initial_settings_geometry(&app_id, area, crate::ssd::TITLEBAR_HEIGHT).unwrap_or(geo)
             } else { geo };
+            // BL10102/installer: efifb and HiDPI outputs report logical work
+            // areas. Never use the pre-work-area physical dimensions for the
+            // kiosk installer; clamp and centre it in the actual usable area.
+            let geo = if app_id == "sankasi-installer" {
+                let width = geo.width.min(area.width).max(1);
+                let height = geo.height.min(area.height).max(1);
+                crate::state::Rect {
+                    x: area.x + ((area.width - width) / 2) as i32,
+                    y: area.y + ((area.height - height) / 2) as i32,
+                    width,
+                    height,
+                }
+            } else { geo };
             let (ww, wh) = (geo.width, geo.height);
             // We cannot call windows::add_window here because WaylandServerState
             // does not own CompositorState. Instead, store the geometry in
@@ -4521,6 +4543,18 @@ pub(crate) mod server {
                 .find(|(_, s)| s == &surface.wl_surface())
                 .map(|(id, _)| *id)
             {
+                // BL10101: gcr-prompter is a GTK CSD dialog.  It does not
+                // negotiate xdg-decoration before setting its app id, so the
+                // initial server frame can otherwise remain around its own
+                // close/minimize header bar (two title bars in the keyring
+                // prompt).  Once identified, remove only Sankasi's frame. The
+                // rule itself lives in window_rules::draws_own_header, with the
+                // tests, so the ids it matches and the ids that keep their frame
+                // are proved there rather than here in a string comparison.
+                if crate::window_rules::draws_own_header(&app_id) {
+                    self.pending_chrome.insert(wid, false);
+                    info!(window_id = wid.0, app_id, "BL10101: keyring CSD prompt uses its own header bar");
+                }
                 // Store for drain_pending_buffers to update WindowState.app_id
                 self.pending_app_ids.insert(wid, app_id.clone());
                 // set_app_id follows get_toplevel: correct the speculative startup
@@ -4846,12 +4880,6 @@ pub(crate) mod server {
         fn new_decoration(&mut self, _toplevel: ToplevelSurface) {}
 
         fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
-            // Server-side enforcement: the compositor always draws the title bar (the Pod),
-            // regardless of what the client requests. Per docs/window-chrome.md the compositor
-            // bar is the only title bar; GTK/Qt apps that draw their own header must drop it
-            // when the compositor says ServerSide. This prevents the double-title-bar problem
-            // where a GTK CSD window got both its own headerbar and the compositor's bar.
-            // The client's request is logged but overridden.
             let requested = mode == DecorationMode::ServerSide;
             info!(
                 window_id = self
@@ -4859,9 +4887,13 @@ pub(crate) mod server {
                     .map(|w| w.0)
                     .unwrap_or(0),
                 requested_client_side = !requested,
-                "xdg-decoration: enforcing server-side"
+                "xdg-decoration: honoring client request"
             );
-            self.apply_decoration(&toplevel, DecorationMode::ServerSide);
+            // BL10075: clients such as Chrome/Electron request client-side
+            // decorations for their tab strip. Do not add a second compositor
+            // title bar above their header; only undecorated/legacy clients get
+            // the Sankasi server-side chrome.
+            self.apply_decoration(&toplevel, mode);
         }
 
         fn unset_mode(&mut self, toplevel: ToplevelSurface) {

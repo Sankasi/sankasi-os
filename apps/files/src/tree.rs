@@ -404,7 +404,7 @@ pub fn draw(state: &TreeState, buf: &mut Renderer, theme: &Theme, font: &mut Fon
         if r.entry.is_dir {
             chevron_turned(buf, cx + 2, ry + (ROW_H - 7) / 2, d.turn, muted);
         }
-        crate::icon::draw_view_icon(buf, theme, icons, &r.entry, cx + 14, ry + (ROW_H - 18) / 2, 18, fg);
+        crate::icon::draw_entry_icon_with_link(buf, theme, icons, &r.entry, cx + 14, ry + (ROW_H - 18) / 2, 18, fg);
         let name_x = cx + 14 + 18 + 8;
         let max_w = (x + width - name_x - 12).max(0) as f32;
         let mut name = r.entry.name.clone();

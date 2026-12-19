@@ -347,6 +347,8 @@ pub struct Properties {
     pub active_tab: PropertiesTab,
     /// BL2633: where a symbolic link points (None for anything else).
     pub link_target: Option<PathBuf>,
+    /// BL10064: the Link target text's selected character range, as (anchor, caret) — the text is selectable.
+    pub link_sel: (usize, usize),
     /// BL442: number of items selected when this dialog represents a multi-selection.
     /// 0 or 1 means single-item; >1 means aggregate view (total size, count).
     pub multi_count: usize,
@@ -481,6 +483,7 @@ impl Properties {
             mode,
             active_tab: PropertiesTab::General,
             link_target: None,
+            link_sel: (0, 0),
             multi_count: 1,
             size_progress: None,
             size_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -520,6 +523,7 @@ impl Properties {
                 mode: 0,
                 active_tab: PropertiesTab::General,
             link_target: None,
+                link_sel: (0, 0),
                 multi_count: 0,
                 size_progress: None,
                 size_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -616,6 +620,7 @@ impl Properties {
             mode: common_mode.unwrap_or(0),
             active_tab: PropertiesTab::General,
             link_target: None,
+            link_sel: (0, 0),
             multi_count: entries.len(),
             size_progress: None,
             size_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),

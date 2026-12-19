@@ -64,6 +64,48 @@ pub struct Row {
     pub trailing: u32,
 }
 
+impl Row {
+    /// BL10066: the row with one control (id `id`, the width it was asked for) kept where the plain layout put it: that
+    /// control keeps its rect however many controls precede it (a search field that stays in its place, BL1689). Items
+    /// left of it are laid out from the right of the row back to it, 8 px apart, a control that does not fit dropped; items
+    /// right of it are kept as placed when the row's content holds them, and dropped when it does not.
+    pub fn with_fixed(self, id: u32, width: u32) -> Row {
+        let Some(i) = self.items.iter().position(|it| it.id == id) else { return self };
+        if self.items[i].rect.2 != width {
+            return self;
+        }
+        let fixed = self.items[i];
+        let end = self.content.0 as i32 + self.content.2 as i32;
+        let before: Vec<Item> = self
+            .items
+            .iter()
+            .filter(|it| it.id != id && it.rect.0 + it.rect.2 as i32 <= fixed.rect.0)
+            .rev()
+            .fold(Vec::new(), |mut acc: Vec<Item>, it| {
+                let (mut it, used) = (*it, acc.iter().map(|a| a.rect.2 + ITEM_GAP).sum::<u32>() + fixed.rect.2 + ITEM_GAP);
+                if used.saturating_add(it.rect.2) > self.content.2 || (it.rect.0 + it.rect.2 as i32) < self.content.0 as i32 {
+                    acc
+                } else {
+                    it.rect = (fixed.rect.0 - used as i32, it.rect.1, it.rect.2, it.rect.3);
+                    acc.push(it);
+                    acc
+                }
+            });
+        let after: Vec<Item> = self
+            .items
+            .iter()
+            .filter(|it| it.id != id && it.rect.0 + it.rect.2 as i32 > fixed.rect.0)
+            .filter(|it| it.rect.0 + it.rect.2 as i32 <= end)
+            .cloned()
+            .collect();
+        let mut items = Vec::with_capacity(self.items.len());
+        items.extend(before);
+        items.push(fixed);
+        items.extend(after);
+        Row { items, ..self }
+    }
+}
+
 /// Lay a row's items out from the left, after the traffic lights, `ITEM_GAP` apart, vertically centred.
 ///
 /// Items that do not fit the content width are dropped (the app is expected to hide or collapse them, as macOS does);

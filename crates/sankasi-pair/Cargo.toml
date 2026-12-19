@@ -1,0 +1,19 @@
+[package]
+name = "sankasi-pair"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi Paired PCs: the pairing code, the restricted SSH key a paired client gets, the paired-host registry, the host's app list and the waypipe launch plan that runs a host app as a local window"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# BL10091: gethostname, so a client that was not given --name is named after itself
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "sankasi-pair"
+path = "src/bin/sankasi-pair.rs"

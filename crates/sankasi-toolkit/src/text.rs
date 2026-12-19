@@ -145,6 +145,39 @@ pub fn cjk_fallback_font() -> Option<&'static Font> {
         .as_ref()
 }
 
+/// BL261/BL10115: a family name reduced to the letters and digits that a font FILE's stem
+/// also reduces to, so "Noto Sans Mono" matches NotoSansMono-Regular.ttf and
+/// "DejaVu Sans Mono" matches DejaVuSansMono.ttf.
+fn normalize_family(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// BL261: the font files under the user's, the system's and /usr/local's font directories
+/// whose stem answers to the already-normalised `family_key`, best match first by rank
+/// (an exact stem, then a "...regular" stem, then anything else that merely contains it).
+fn family_candidates(family_key: &str) -> Vec<(u8, std::path::PathBuf)> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let mut dirs = vec![std::path::PathBuf::from(format!("{home}/.local/share/fonts")),
+        "/usr/share/fonts".into(), "/usr/local/share/fonts".into()];
+    let mut candidates = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) { dirs.push(path); continue; }
+            if !matches!(path.extension().and_then(|e| e.to_str()), Some("ttf" | "otf" | "ttc" | "TTF" | "OTF")) { continue; }
+            let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+            let key = normalize_family(stem);
+            if key.contains(family_key) {
+                let rank = if key == family_key || key == format!("{family_key}regular") { 0 }
+                    else if key.ends_with("regular") { 1 } else { 2 };
+                candidates.push((rank, path));
+            }
+        }
+    }
+    candidates
+}
+
 /// A cached glyph bitmap with its metrics.
 #[derive(Clone)]
 pub struct GlyphBitmap {
@@ -292,28 +325,9 @@ impl FontCache {
         if family.is_empty() {
             return default_editor();
         }
-        let normalize = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-        let family_key = normalize(family);
+        let family_key = normalize_family(family);
         if family_key.is_empty() { return default_editor(); }
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
-        let mut dirs = vec![std::path::PathBuf::from(format!("{home}/.local/share/fonts")),
-            "/usr/share/fonts".into(), "/usr/local/share/fonts".into()];
-        let mut candidates = Vec::new();
-        while let Some(dir) = dirs.pop() {
-            let Ok(entries) = std::fs::read_dir(dir) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if entry.file_type().is_ok_and(|t| t.is_dir()) { dirs.push(path); continue; }
-                if !matches!(path.extension().and_then(|e| e.to_str()), Some("ttf" | "otf" | "ttc" | "TTF" | "OTF")) { continue; }
-                let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
-                let key = normalize(stem);
-                if key.contains(&family_key) {
-                    let rank = if key == family_key || key == format!("{family_key}regular") { 0 }
-                        else if key.ends_with("regular") { 1 } else { 2 };
-                    candidates.push((rank, path));
-                }
-            }
-        }
+        let mut candidates = family_candidates(&family_key);
         candidates.sort();
         for (_, path) in candidates {
             let Ok(data) = std::fs::read(path) else { continue };
@@ -333,6 +347,41 @@ impl FontCache {
         }
         // Family not found — fall back to default.
         default_editor()
+    }
+
+    /// BL10115: whether an installed face answers to `family` at all, before anything is
+    /// loaded. The Terminal asks this first so that a family the machine does not have is
+    /// reported as missing instead of being silently painted in the UI's proportional face.
+    pub fn family_installed(family: &str) -> bool {
+        let family_key = normalize_family(family);
+        if family_key.is_empty() { return false; }
+        !family_candidates(&family_key).is_empty()
+    }
+
+    /// BL10115 (owner, 18 Dec, fresh install on the Zenbook): the Terminal's face for
+    /// `family`, and never the UI's proportional Inter. A terminal grid laid out in a
+    /// proportional face is the "hand-drawn-looking fallback font (colons look like
+    /// dots)" the owner photographed: `with_family` answers an unknown family with the
+    /// embedded Inter, so a `font_family` naming a font that is not installed - or an empty
+    /// one, which is what a fresh `~/.config/sankasi/terminal.json` carries - painted
+    /// proportional text in fixed cells. When the family is not installed this loads the
+    /// bundled monospace (the same face the mono text role uses) instead.
+    pub fn terminal_family(size_px: f32, family: &str) -> Self {
+        if !Self::family_installed(family) {
+            static MONO: OnceLock<Font> = OnceLock::new();
+            let font = MONO.get_or_init(|| Font::from_bytes(
+                &include_bytes!("fallback_font.ttf")[..], FontSettings::default()).expect("bundled mono"));
+            let mut cache = Self::new(size_px);
+            cache.font = Cow::Borrowed(font);
+            cache.role = None;
+            if let Some(hm) = cache.font.horizontal_line_metrics(size_px) {
+                cache.ascent = hm.ascent;
+                cache.descent = hm.descent;
+                cache.line_height_val = hm.new_line_size;
+            }
+            return cache;
+        }
+        Self::with_family(size_px, family)
     }
 
     /// Whether the configured primary face covers this character (before fallback).

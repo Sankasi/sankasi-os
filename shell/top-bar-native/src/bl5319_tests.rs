@@ -271,15 +271,11 @@ fn bl5319_popover_trigger_renders_visible_content() {
 // ── BL5605 tests: calendar without analog clock, 8 px events gap ───────────
 
 /// BL5605 fixes VERIFY FAIL: cited commit retains analog clock and old spacing.
-/// This structural test verifies the shipped `draw_analog_clock_header` function
-/// no longer calls `crate::analog_clock::draw_analog_clock` — proving the analog
-/// dial was removed and only digital time text is rendered in the header.
+/// BL5605 loop #73: the header's painter is `draw_time_and_date_line` (time + full date on one line); no analog dial.
 #[test]
 fn bl5605_calendar_header_has_no_analog_clock_call() {
     let src = include_str!("calendar_panel.rs");
-    // Find the draw_analog_clock_header function body.
-    let fn_start = src.find("fn draw_analog_clock_header(")
-        .expect("draw_analog_clock_header must exist");
+    let fn_start = src.find("fn draw_time_and_date_line(").expect("draw_time_and_date_line must exist");
     let after = &src[fn_start..];
     let mut depth = 0i32;
     let mut fn_end = 0;
@@ -288,13 +284,9 @@ fn bl5605_calendar_header_has_no_analog_clock_call() {
         if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
     }
     let fn_body = &after[..fn_end];
-    // The analog dial renderer must NOT be called inside this function.
     assert!(!fn_body.contains("draw_analog_clock("),
-        "BL5605: draw_analog_clock_header must not call draw_analog_clock \
-         (analog dial removed per macOS calendar popover spec)");
-    // Digital time text must still be drawn.
-    assert!(fn_body.contains("draw_text_centred_weight_tr") || fn_body.contains("centred"),
-        "BL5605: draw_analog_clock_header must still render digital time text");
+        "BL5605: the header must not call draw_analog_clock (analog dial removed)");
+    assert!(fn_body.contains("draw_text_centred_weight_tr"), "BL5605: the header still renders the digital time text");
 }
 
 /// BL5605: the calendar uses `calendar_rhythm` for grid-to-events spacing,
@@ -305,7 +297,8 @@ fn bl5605_calendar_header_has_no_analog_clock_call() {
 fn bl5605_calendar_uses_8px_rhythm_gap() {
     let src = include_str!("calendar_panel.rs");
     // The shipped code must use calendar_rhythm for grid-to-events spacing.
-    assert!(src.contains("calendar_rhythm("),
+    // (BL5605 loop #73: the painter reads pd::CalFlow; the rhythm constant stays the 8 px CALENDAR_SECTION_GAP.)
+    assert!(src.contains("CalFlow::of") && pd::CALENDAR_SECTION_GAP == 8.0,
         "BL5605: calendar panel must use calendar_rhythm for grid-to-events spacing");
     // Verify the rhythm function exists in popover_data and uses 8 px gap.
     let pd_src = include_str!("popover_data.rs");
@@ -671,12 +664,14 @@ fn bl5605_calendar_sections_have_distinct_spacing_and_consistent_action() {
         if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
     }
     let fn_body = &after[..fn_end];
-    // BL9185: draw_open_calendar now uses card material frost (fill_rounded_rect
-    // with surface_elevated tint + SHELL_CARD_ALPHA) and rim α 0.08 per
-    // card-glass §1.1, replacing the previous glass_action_pill.
-    assert!(fn_body.contains("fill_rounded_rect") && fn_body.contains("ring_rounded_rect"),
-        "BL5605/BL9185: draw_open_calendar must use card frost (fill_rounded_rect + ring_rounded_rect) \
-         for consistent glass pill treatment with settings footers");
+    // BL5605 (loop #73: "three broad outlined actions dominate the bottom"): Open Calendar delegates to the one
+    // settings-link painter every popover's footer uses, so it and Date & Time settings… are the same pill —
+    // BL9185's card frost and its 0.08 rim are superseded by that one treatment.
+    assert!(fn_body.contains("draw_settings_link"),
+        "BL5605/BL9185: draw_open_calendar must be the shared settings-link pill, the same treatment as the \
+         Date & Time settings footer under it");
+    assert!(!fn_body.contains("fill_rounded_rect") && !fn_body.contains("ring_rounded_rect"),
+        "BL5605: Open Calendar paints no capsule of its own (one treatment, one painter)");
 }
 
 /// BL5605 fixes VERIFY FAIL: "Cited commit retains analog clock and old
@@ -1083,10 +1078,14 @@ fn bl5319_add_event_text_vertically_centred() {
         if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
     }
     let fn_body = &after[..fn_end];
-    assert!(fn_body.contains("(row_h - 22.0) / 2.0"),
-        "BL5319: plus glyph must use (row_h - 22) / 2 for vertical centering");
-    assert!(fn_body.contains("(row_h - 18.0) / 2.0"),
-        "BL5319: placeholder text must use (row_h - 18) / 2 for vertical centering");
+    // BL5605 (loop #73): the pair is one centred unit whose line height is the row itself, so both are vertically
+    // centred by the band rather than by two hand-computed (row_h - line) / 2 offsets.
+    assert!(fn_body.contains("cosmic_text::Metrics::new(16.0, row_h)"),
+        "BL5319: the plus glyph's line height is the row, so the band centres it");
+    assert!(fn_body.contains("cosmic_text::Metrics::new(13.0, row_h)"),
+        "BL5319: the placeholder's line height is the row, so the band centres it");
+    assert!(!fn_body.contains("(row_h - 22.0) / 2.0") && !fn_body.contains("(row_h - 18.0) / 2.0"),
+        "BL5319: no hand-computed vertical offsets left in the row");
 }
 
 /// BL5319: calendar section gap hairline uses 0.5 alpha (strengthened from

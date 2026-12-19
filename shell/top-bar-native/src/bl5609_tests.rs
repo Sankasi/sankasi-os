@@ -1,11 +1,15 @@
-//! BL5609 (loop #90, defect/04-bar-volume, review 2026-12-17-0606 item 7 — "Volume and output devices", 3/5): the four
-//! defects the review lists on the shipped Sound menu, each checked on the pixels the bar paints:
+//! BL5609 (defect/04-bar-volume, review 2026-12-17-0606 item 7 and 2026-12-18-0247 (loop #115) — "Volume and output
+//! devices"): the defects the reviews list on the shipped Sound menu, each checked on the pixels the bar paints:
 //!
 //! 1. "Percentage is absent from the heading" — the heading carries the level, as Control Centre's volume row does.
-//! 2. "Technical device names truncate before their distinguishing details" — the bracketed profile survives.
-//! 3. "White slider treatment differs from Control Centre and Settings" — the slider IS Control Centre's capsule, painted by
-//!    the same shared function, checked pixel for pixel.
-//! 4. "Strong outer edging and text shadows reduce typographic clarity" — a solid panel's ink gets no glass shadow.
+//! 2. "Technical device names truncate before their distinguishing details" / loop #115 "Device labels truncate
+//!    identifying information" — the boilerplate is stripped so the name fits its row whole, bracketed profile intact.
+//! 3. "White slider treatment differs from Control Centre and Settings" / loop #115 "The thick white slider lacks an
+//!    obvious thumb... This third slider treatment weakens consistency" — the slider IS Control Centre's glass slider,
+//!    the same shared function, checked pixel for pixel, with the white bead thumb the knobless capsule lacked.
+//! 4. "Strong outer edging and text shadows reduce typographic clarity" / loop #115 "Bright perimeter and separators
+//!    overstructure a small menu" — no glass shadow, the perimeter is the material's hairline only, and the two rules
+//!    inside sit at the hairline's 8 %.
 
 use crate::draw::{paint_sound_menu, SoundMenuPaint};
 use crate::sound_menu as sm;
@@ -99,24 +103,49 @@ fn bl5609_the_heading_carries_the_percentage() {
     }
 }
 
-/// 3. The slider is Control Centre's capsule: the same shared painter over the same panel gives the same pixels, in both
-/// themes and at both scales. The speaker now stands beside the capsule, so the track region is the slider alone.
+/// 3. The slider is the Control Centre's own glass slider — the very function `draw_cc_slider_bg` calls — over the same
+/// panel gives the same pixels, in both themes and at both scales. The speaker stands beside it, so the track region is
+/// the slider alone.
 #[test]
-fn bl5609_the_slider_is_control_centres_own_capsule() {
+fn bl5609_the_slider_is_control_centres_own_glass_slider() {
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1.0f32, 2.0] {
             for level in [0u8, 37, 100] {
                 let (got, lay) = render(&theme, level, false, scale);
                 let (tx, ty, tw, th) = sm::track_rect(&lay);
-                // the reference: the panel colour, then the Control Centre slider painter and nothing else
+                // the reference: the panel colour, then the Control Centre glass slider painter and nothing else
                 let body = sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Popover, theme.dark).body;
                 let mut want = Pixmap::new(got.width(), got.height()).unwrap();
                 want.fill(tiny_skia::Color::from_rgba8(body[0], body[1], body[2], 255));
-                crate::draw::draw_control_capsule_slider(&mut want, tx, ty + th / 2.0, tw, level as f32 / 100.0, &theme, scale);
+                crate::draw::draw_cc_glass_slider(&mut want, tx, ty + th / 2.0, tw, level as f32 / 100.0, &theme, scale);
                 assert_eq!(region(&got, tx, ty, tw, th, scale), region(&want, tx, ty, tw, th, scale),
-                    "{theme:?} at {scale}x, {level} %: the Sound menu's slider is not Control Centre's capsule");
-                // the capsule's own height: the shared 28 pt, not the menu's old bespoke 22
-                assert_eq!(th, 28.0, "the shared Control Centre capsule height");
+                    "{theme:?} at {scale}x, {level} %: the Sound menu's slider is not Control Centre's glass slider");
+                // the trough's own height: the shared 22 px, not the knobless capsule's 28
+                assert_eq!(th, 22.0, "the shared Control Centre glass slider trough height");
+            }
+        }
+    }
+}
+
+/// 3 (loop #115's own words): the slider has an OBVIOUS thumb — a white bead where the fill ends — in both themes and at
+/// 0, 37 and 100 %, where the knobless white capsule "resembled a progress bar".
+#[test]
+fn bl5609_loop115_the_slider_has_an_obvious_thumb() {
+    for theme in [Theme::dark(), Theme::light()] {
+        for level in [0u8, 37, 100] {
+            let (pm, lay) = render(&theme, level, false, 2.0);
+            let (tx, ty, tw, th) = sm::track_rect(&lay);
+            // the thumb: pure-white pixels (the bead) within the trough band
+            let white = region(&pm, tx, ty, tw, th, 2.0)
+                .iter()
+                .filter(|p| p[0] == 255 && p[1] == 255 && p[2] == 255)
+                .count();
+            assert!(white > 100, "{theme:?} at {level} %: the thumb paints only {white} px — it is not obvious");
+            // and it is not the whole bar: the trough stands right of the fill at 37 % (the old capsule was solid white)
+            if level == 37 {
+                let right = region(&pm, tx + tw * 0.8, ty, tw * 0.2, th, 2.0);
+                let solid_white = right.iter().filter(|p| p[0] == 255 && p[1] == 255 && p[2] == 255).count();
+                assert!(solid_white * 4 < right.len(), "{theme:?}: the right end is still a solid white slab");
             }
         }
     }
@@ -283,4 +312,87 @@ fn bl5609_the_panel_edge_is_the_material_hairline_only() {
             assert!(loudest <= allowance, "{theme:?} at {scale}x: the panel's edge is {loudest} from the body, past the hairline ({allowance})");
         }
     }
+}
+/// 3 (loop #115's own words, second half): "Bright perimeter and separators overstructure a small menu" — the two rules
+/// inside the menu sit at the material's own hairline level (8 % of the ink over the body), not the old 16 % band, and
+/// still read as ink (they are not gone).
+#[test]
+fn bl5609_loop115_the_separators_are_a_hairline_quiet() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let (pm, lay) = render(&theme, 60, false, 2.0);
+        let body = sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Popover, theme.dark).body;
+        let fg = theme.token("text_primary").unwrap_or(theme.fg);
+        for &s in &lay.seps {
+            let y = s + (sm::SEP_H / 2.0).floor();
+            let c = px(&pm, sm::W as f32 / 2.0, y + 0.5, 2.0);
+            let got: [i32; 3] = [c[0] as i32, c[1] as i32, c[2] as i32];
+            // the 8 % blend of the ink over the body, within AA rounding
+            let want: [i32; 3] = std::array::from_fn(|k| (body[k] as f32 + (fg[k] as f32 - body[k] as f32) * 0.08).round() as i32);
+            for k in 0..3 {
+                assert!((got[k] - want[k]).abs() <= 6, "{theme:?}: the separator at y {y} is {got:?}, not the 8 % hairline blend {want:?}");
+            }
+            // and it is still ink: clearly off the body (the old 0.16 band was; 8 % of the ink must still show)
+            let mut d = 0i32;
+            for k in 0..3 {
+                d = d.max((got[k] - body[k] as i32).abs());
+            }
+            assert!(d >= 4, "{theme:?}: the separator at y {y} vanished into the body (max delta {d})");
+        }
+        // the rule ends at the content inset: the panel's own padding strip beside it stays body colour
+        let s = lay.seps[0] + (sm::SEP_H / 2.0).floor();
+        assert_eq!(px(&pm, 4.0, s + 0.5, 2.0), [body[0], body[1], body[2], 255], "the rule no longer runs into the padding");
+    }
+}
+
+/// 2 (loop #115's own words): "Device labels truncate identifying information" — with the controller boilerplate stripped
+/// by `device_label`, the two names the capture showed now fit their row WHOLE, at the menu's real 13 pt metrics.
+#[test]
+fn bl5609_loop115_the_capture_names_fit_their_rows_whole() {
+    use crate::audio_devices::Kind;
+    let mut text = crate::text::TextRenderer::new(13.0);
+    text.metrics = cosmic_text::Metrics::new(13.0, 16.0);
+    let lay = sm::layout(2);
+    let pw = sm::W as f32;
+    let name_x = sm::PAD + 2.0 + sm::GLYPH + 8.0;
+    let row_w = pw - name_x - sm::PAD - 26.0;
+    let sinks = vec![
+        crate::dbus::AudioSink { id: "1".into(), name: "Built-in Audio Digital Stereo (IEC958)".into(), kind: Kind::Speaker, is_default: true, ..Default::default() },
+        crate::dbus::AudioSink { id: "2".into(), name: "TU106 High Definition Audio Controller Digital Stereo (HDMI)".into(), kind: Kind::Display, ..Default::default() },
+    ];
+    for (i, sink) in sinks.iter().enumerate() {
+        let label = sm::device_label(sink, &sinks);
+        let fitted = sm::fit_name(&label, row_w, &mut |s| text.measure_width(s));
+        assert_eq!(fitted, label, "the {}th row's name was still elided: {fitted}", i);
+        assert!(!fitted.contains('\u{2026}'), "the {}th row's name still ends in an ellipsis: {fitted}", i);
+    }
+    // and the shipped painter shows both names, distinct, in the rows' text bands
+    let (pm, lay) = render_dark_two();
+    let body = sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Popover, true).body;
+    let bands: Vec<Vec<[u8; 4]>> = lay.devices.iter()
+        .map(|r| region(&pm, name_x, r.top, row_w, r.h, 2.0))
+        .collect();
+    for (i, band) in bands.iter().enumerate() {
+        let ink = band.iter().filter(|p| **p != [body[0], body[1], body[2], 255]).count();
+        assert!(ink > 40, "{i}th row paints only {ink} px — its name is not there");
+    }
+    assert_ne!(bands[0], bands[1], "the two rows paint the same name");
+}
+
+/// The dark theme's panel over the two capture sinks, for the painter-level check above.
+fn render_dark_two() -> (tiny_skia::Pixmap, sm::Layout) {
+    use crate::audio_devices::Kind;
+    let theme = Theme::dark();
+    let lay = sm::layout(2);
+    let s = vec![
+        crate::dbus::AudioSink { id: "1".into(), name: "Built-in Audio Digital Stereo (IEC958)".into(), kind: Kind::Speaker, is_default: true, ..Default::default() },
+        crate::dbus::AudioSink { id: "2".into(), name: "TU106 High Definition Audio Controller Digital Stereo (HDMI)".into(), kind: Kind::Display, ..Default::default() },
+    ];
+    let scale = 2.0f32;
+    let mut pm = Pixmap::new((sm::W as f32 * scale) as u32, (lay.height as f32 * scale) as u32).unwrap();
+    let body = sankasi_ui::material::material(sankasi_ui::material::SurfaceKind::Popover, theme.dark).body;
+    pm.fill(tiny_skia::Color::from_rgba8(body[0], body[1], body[2], 255));
+    let mut text = crate::text::TextRenderer::new(13.0);
+    let p = SoundMenuPaint { lay: &lay, sinks: &s, level: 64, muted: false, typed: None, checking: false, pointer: None };
+    paint_sound_menu(&mut pm, &mut text, &theme, &p, scale);
+    (pm, lay)
 }

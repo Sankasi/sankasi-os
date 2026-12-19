@@ -39,6 +39,16 @@ case "$HOME_DIR" in
 esac
 [ -d "$HOME_DIR" ] || { printf 'sankasi-wayland-migrate: no such home directory: %s\n' "$HOME_DIR" >&2; exit 2; }
 
+# BL9648: do not move Chromium/Electron onto Wayland until the compositor has
+# proved that this GPU can import a safe dmabuf layout. The compositor writes
+# this marker after its renderer probe; an absent marker deliberately preserves
+# the X11 workaround on new or unsupported GPUs.
+SELFTEST_MARKER=${SANKASI_DMABUF_MARKER:-/run/sankasi/dmabuf-selftest.ok}
+if [ ! -e "$SELFTEST_MARKER" ]; then
+    say "sankasi-wayland-migrate: dmabuf self-test not passed; leaving X11 workarounds in place"
+    exit 0
+fi
+
 # The tokens an app was forced onto X11 with, and the Wayland default each becomes: <search>|<replace>, one per line.
 # Only the explicit X11 tokens are touched. "--ozone-platform-hint=auto" is left alone: a person who chose auto chose
 # it, and auto now resolves to Wayland because the session's default is Wayland.
@@ -87,6 +97,12 @@ candidates | while IFS= read -r f; do
         [ -n "$from" ] || continue
         sed "s|$from|$to|g" "$tmp" > "$tmp.next" && mv -f "$tmp.next" "$tmp"
     done
+    # Electron's native Wayland backend cannot use Vulkan on Sankasi.  The
+    # owner's autostart wrapper fans out to Chrome, Slack and Claude, so keep
+    # the GPU path usable for all of them after the X11 workaround is removed.
+    if [ "${f#"$HOME_DIR"/}" = "bin/autostart-later" ] && ! grep -q -- '--password-store=basic' "$tmp"; then
+        sed 's/"\$@"/"\$@" --password-store=basic --disable-features=Vulkan/g' "$tmp" > "$tmp.next" && mv -f "$tmp.next" "$tmp"
+    fi
     if cmp -s "$f" "$tmp"; then
         rm -f "$tmp"
         continue

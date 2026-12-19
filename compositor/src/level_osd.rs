@@ -23,24 +23,45 @@ const ECHO: Duration = Duration::from_millis(500);
 /// PipeWire and the backlight get their saved levels back at login: changes this soon after the compositor started are not shown.
 const LOGIN: Duration = Duration::from_secs(10);
 
-static PENDING: Mutex<Vec<Level>> = Mutex::new(Vec::new());
+/// A change from a slider of the bar (the Sound menu's or Control Centre's): it updates the level without
+/// the bottom HUD (BL10032). A change from anywhere else raises the HUD as before.
+static PENDING: Mutex<Vec<(Level, bool /* from a bar slider */)>> = Mutex::new(Vec::new());
 
 /// A level changed outside the keys (any thread); the main loop shows it.
 pub fn tell(level: Level) {
-    PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(level);
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).push((level, false));
+    crate::wake::poke();
+}
+
+/// BL10032: a level the bar's own slider changed; the main loop notes it without the HUD.
+pub fn tell_menu(level: Level) {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).push((level, true));
     crate::wake::poke();
 }
 
 /// Show what [`tell`] was given since the last pass.
 pub fn apply(state: &mut CompositorState) {
     let told = std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()));
-    for level in told {
-        state.show_level_change(level);
+    for (level, from_menu) in told {
+        if from_menu {
+            state.show_level_from_menu(level);
+        } else {
+            state.show_level_change(level);
+        }
     }
 }
 
 /// The launch socket's `level volume PERCENT on|muted`.
 pub fn parse(line: &str) -> Option<Level> {
+    let (level, from_menu) = parse_source(line)?;
+    (!from_menu).then_some(level)
+}
+
+/// BL10032: the launch socket's `level volume PERCENT on|muted`, with the bar's slider sources tagged: a
+/// trailing `menu` marks a change the bar's own Sound menu or Control Centre slider made (no HUD); without
+/// it the change came from anywhere else (a key's echo through PipeWire, `wpctl`, the Settings app) and the
+/// HUD shows it. The pair is (the level, whether it came from a bar slider).
+pub fn parse_source(line: &str) -> Option<(Level, bool)> {
     let mut words = line.trim().strip_prefix("level volume ")?.split(' ');
     let percent = words.next()?.parse::<u8>().ok().filter(|p| *p <= 100)?;
     let muted = match words.next()? {
@@ -48,7 +69,12 @@ pub fn parse(line: &str) -> Option<Level> {
         "muted" => true,
         _ => return None,
     };
-    words.next().is_none().then_some(Level::Volume { percent, muted })
+    let level = Level::Volume { percent, muted };
+    match words.next() {
+        None => Some((level, false)),
+        Some("menu") if words.next().is_none() => Some((level, true)),
+        _ => None,
+    }
 }
 
 impl CompositorState {
@@ -60,9 +86,12 @@ impl CompositorState {
     }
 
     /// BL10032: menu and Control Centre sliders update the control only;
-    /// unlike hardware keys they must not raise the bottom HUD.
+    /// unlike hardware keys they must not raise the bottom HUD. The level is
+    /// noted, so the bar's watcher echo of the same change (untagged, a moment
+    /// later, through PipeWire) is not a new level and raises no HUD either.
     pub fn show_level_from_menu(&mut self, level: Level) {
         if matches!(level, Level::Volume { .. }) {
+            self.level_is_new(level);
             self.volume_osd = None;
         }
     }
@@ -211,3 +240,7 @@ pub fn watch_backlight(root: PathBuf) {
 #[cfg(test)]
 #[path = "bl9946_tests.rs"]
 mod bl9946_tests;
+
+#[cfg(test)]
+#[path = "bl10032_tests.rs"]
+mod bl10032_tests;

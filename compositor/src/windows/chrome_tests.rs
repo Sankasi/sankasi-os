@@ -2077,6 +2077,19 @@ fn active_border_px(look: &crate::shell::SsdLook) -> [u8; 4] {
     }
 }
 
+/// BL5317: the unfocused window's perimeter - the SAME border token the focused one draws, at 16 % on dark and
+/// !Increase-contrast (premultiplied RGBA); the opaque token elsewhere. It used to be the opaque divider token,
+/// which read brighter than the focused window's own line.
+fn inactive_border_px(look: &crate::shell::SsdLook) -> [u8; 4] {
+    let b = look.border_active;
+    if look.dark && !look.hc {
+        let f = |v: u8| (v as f32 * 0.16).round() as u8;
+        [f(b[0]), f(b[1]), f(b[2]), (255.0f32 * 0.16).round() as u8]
+    } else {
+        [b[0], b[1], b[2], 255]
+    }
+}
+
 /// BL1421: the window content area has a single clean surface with exactly one 1 px border
 /// token outline and no nested inset frame. Scans horizontally across the left edge of a
 /// focused window's content area and asserts there is exactly one contiguous run of border-
@@ -2192,14 +2205,16 @@ fn ring_changes(with: &[u8], without: &[u8], edge: Rect, near: i32, far: i32, si
     n
 }
 
-/// BL2230: the active window outlines itself with the border token, the inactive one with the divider token, and the token cross-fades
-/// between the two with the shadow: the mid-transition outline lies between them. (The shadow's own e4/e3 table is BL2226's; its
-/// 140 ms cross-fade is BL1950's.)
+/// BL2230, as BL5317 re-specifies it: the window perimeter is ONE border family - the border token - in both focus
+/// states, and its strength cross-fades with the focus mix: the mid-transition perimeter lies between the two
+/// endpoints. (The shadow's own e4/e3 table is BL2226's; its 140 ms cross-fade is BL1950's.) BL5317 (review
+/// 2026-12-18-1250 screen 42) retired the old split - the inactive perimeter used to be the opaque divider token,
+/// which measured brighter than the focused window's own faint line, so an overlapped window outlined itself more
+/// strongly than the window in front ("Standardize window borders and remove the oversized background outline").
 #[test]
-fn bl2230_the_outline_is_the_border_token_when_active_the_divider_when_inactive_and_fades_between() {
+fn bl2230_the_perimeter_is_one_border_family_whose_strength_fades_with_focus() {
     let s = state();
     let look = crate::shell::SsdLook::for_state(&s);
-    assert_ne!(look.border_active, look.border_inactive, "the two tokens differ, or the fade shows nothing");
     let radius = 14;
     let (active, side, reach) = crate::shell::ssd_paint::edge_tile_rgba(1, radius, true, &look).unwrap();
     let (inactive, _, _) = crate::shell::ssd_paint::edge_tile_rgba(1, radius, false, &look).unwrap();
@@ -2209,7 +2224,12 @@ fn bl2230_the_outline_is_the_border_token_when_active_the_divider_when_inactive_
         [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]]
     };
     assert_eq!(at(&active), active_border_px(&look), "active: the border token (a faint contact line on dark, BL4139)");
-    assert_eq!(at(&inactive), [look.border_inactive[0], look.border_inactive[1], look.border_inactive[2], 255], "inactive: the divider token");
+    assert_eq!(at(&inactive), inactive_border_px(&look), "inactive: the SAME token, fainter on dark (BL5317)");
+    if !(look.dark && !look.hc) {
+        // the light look and Increase contrast draw one opaque perimeter in both states: nothing to fade
+        assert_eq!(at(&active), at(&inactive), "one opaque perimeter in both focus states");
+        return;
+    }
     // mid-transition (the focus mix at 70 ms of the 140 ms ease): strictly between the two on a channel where they differ
     let mut w = state();
     let id = window(&mut w, 1, true);
@@ -2227,14 +2247,71 @@ fn bl2230_the_outline_is_the_border_token_when_active_the_divider_when_inactive_
     assert!(mix > 0.0 && mix < 1.0, "70 ms in is mid-transition: {mix}");
     let tile = crate::shell::ssd_paint::focus_edge_tile_rgba(1, radius, mix, &look).unwrap();
     let mid = at(&tile);
-    // (the tiles are premultiplied: the active border on dark is the token at 35 % (BL4139), the inactive the opaque divider)
+    // (the tiles are premultiplied: on dark the active border is the token at 35 % (BL4139), the inactive the same
+    // token at 16 % (BL5317); elsewhere both are the opaque token)
     let (act, ina) = (at(&active), at(&inactive));
     let c = (0..3).find(|&c| act[c] != ina[c]).unwrap();
     let (lo, hi) = (act[c].min(ina[c]), act[c].max(ina[c]));
     assert!(mid[c] >= lo && mid[c] <= hi, "70 ms in, channel {c}: {} within {lo}..{hi}", mid[c]);
-    // halfway through the fade the outline is strictly between the two tokens
+    // halfway through the fade the perimeter is strictly between the two endpoints
     let half = at(&crate::shell::ssd_paint::focus_edge_tile_rgba(1, radius, 0.5, &look).unwrap());
     assert!(half[c] > lo && half[c] < hi, "at mix 0.5, channel {c}: {} strictly between {lo} and {hi}", half[c]);
+}
+
+/// BL5317: the unfocused window's perimeter is strictly fainter than the focused one's on dark, so an overlapped
+/// stack reads active-first; on light themes and under Increase contrast both stay the opaque token.
+#[test]
+fn bl5317_the_unfocused_perimeter_is_fainter_than_the_focused_one_and_one_family_on_dark() {
+    for dark in [true, false] {
+        let look = crate::shell::SsdLook::for_windows(&crate::theme::Theme::default(), dark);
+        let radius = 14;
+        let (active, side, reach) = crate::shell::ssd_paint::edge_tile_rgba(1, radius, true, &look).unwrap();
+        let (inactive, _, _) = crate::shell::ssd_paint::edge_tile_rgba(1, radius, false, &look).unwrap();
+        let at = |tile: &[u8]| {
+            let i = ((reach as u32 * side + 1) * 4) as usize;
+            [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]]
+        };
+        let (act, ina) = (at(&active), at(&inactive));
+        // one family: both perimeters carry the border token's hue, never the divider's
+        assert_eq!(ina, inactive_border_px(&look), "inactive perimeter is the border token family (dark={dark})");
+        if dark && !look.hc {
+            let sum = |p: [u8; 4]| p[0] as u32 + p[1] as u32 + p[2] as u32;
+            assert!(
+                sum(act) > sum(ina),
+                "dark={dark}: the focused perimeter ({act:?}) must read stronger than the unfocused one ({ina:?})"
+            );
+            // and the unfocused line is a line, not a wash: its alpha stays a thin fraction of the token
+            assert!(ina[3] < 64, "dark={dark}: the unfocused perimeter alpha {} is no longer a faint line", ina[3]);
+        } else {
+            assert_eq!(act, ina, "the light look keeps one opaque perimeter (dark={dark})");
+        }
+    }
+}
+
+/// BL5317: the perimeter the capture showed as the brightest line on screen - the unfocused window's opaque divider
+/// token - is gone: neither focus state paints the divider token round the window's exterior any more.
+#[test]
+fn bl5317_no_window_paints_the_divider_token_round_its_exterior() {
+    let s = state();
+    let look = crate::shell::SsdLook::for_state(&s);
+    let radius = 14;
+    let divider = look.border_inactive;
+    if look.border_active == divider {
+        // a look whose two tokens coincide cannot show the split; nothing to assert
+        return;
+    }
+    for focused in [true, false] {
+        let (tile, side, reach) = crate::shell::ssd_paint::edge_tile_rgba(1, radius, focused, &look).unwrap();
+        let at = {
+            let i = ((reach as u32 * side + 1) * 4) as usize;
+            [tile[i], tile[i + 1], tile[i + 2], tile[i + 3]]
+        };
+        assert_ne!(
+            at,
+            [divider[0], divider[1], divider[2], 255],
+            "focused={focused}: the exterior perimeter is the opaque divider token again"
+        );
+    }
 }
 
 /// BL3727 (design ruling): the Settings-dark e4 of depth-text-glass-rev1.md section 4.1 is retired. The Settings window draws the canonical e4

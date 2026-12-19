@@ -86,14 +86,26 @@ pub fn window_thumbnail(state: &CompositorState, id: WindowId, n: u32) -> Option
     Some(downscale(&s.pixels, s.width, s.height, n))
 }
 
+/// The longest side of a preview image. BL9502 (astra55/switcher-row-addressing): a preview is read row by row with the stride of its own
+/// width, so the size and the buffer must always agree; this cap bounds that buffer for the overview's many small tiles, which only ever
+/// draw a window at a small size.
+pub const MAX_PREVIEW_DIM: u32 = 320;
+
 /// The window as the live frame draws it (title bar, border-less frame and content: `windows::motion::snapshot` without its pad) as the
 /// image the switcher and the overview scale into their previews, so a preview cannot drift from the live surface. A window excluded from
 /// capture keeps the placeholder fill the capture guard returns (`or10::guarded_window_pixels`); a window without pixels gives None.
+///
+/// `detail` is how many times the preview may ask for resolution above the live frame: the Alt+Tab switcher, which shows one or two windows
+/// at up to 304 x 180 in a well up to 280 px wide, asks for 2 (`preview_image`, BL5614: a 1x render reduced to the well is a thumbnail of a
+/// thumbnail and reads soft, and its sidebar is blurred away); the overview's tiles, which are at most ~200 px wide, pass 1.
 pub fn live_window_image(
     state: &CompositorState,
     ws: &crate::state::WindowState,
     requester: crate::or10::CaptureRequester,
+    detail: u32,
 ) -> Option<crate::state::ClientBufferPixels> {
+    let factor = detail.clamp(1, 4);
+    let cap = MAX_PREVIEW_DIM * factor;
     use crate::state::ClientBufferPixels;
     let cp = crate::or10::guarded_window_pixels(state, ws, requester)?;
     if cp.width == 0 || cp.height == 0 || cp.pixels.is_empty() {
@@ -116,16 +128,11 @@ pub fn live_window_image(
         let row = ((y * snap.width + pad) * 4) as usize;
         pixels.extend_from_slice(&snap.pixels[row..row + (w * 4) as usize]);
     }
-// BL9699-fix (loop 96 reviewer: striped/compressed thumbnails): snapshot(ws, 1, ...)
-    // already returns pixels at logical resolution (frame * 1). The previous BL5614
-    // normalization divided dimensions by buf_scale again, creating a mismatch where
-    // 2× windows had half-size metadata but full-size pixel data. blit_scaled_raw then
-    // read rows with stride = declared_width * 4 which was half the actual row length,
-    // producing horizontal banding/striping. Return w,h directly since they match the
-    // pixel buffer from the scale=1 snapshot. Clamp to 320 px max to bound memory.
-    const MAX_THUMB_DIM: u32 = 320;
-    if w > MAX_THUMB_DIM || h > MAX_THUMB_DIM {
-        let thumb = resize_preserve_aspect(&pixels, w, h, MAX_THUMB_DIM);
+    // BL9699-fix (loop 96 reviewer: striped/compressed thumbnails): the render's dimensions are returned as they are, never divided by the
+    // window's buffer scale (that halved the metadata against full-size pixels and made the row blit read past every other row). The image is
+    // capped at `cap` on its longest side; the declared size is always the buffer's own size.
+    if w > cap || h > cap {
+        let thumb = resize_preserve_aspect(&pixels, w, h, cap);
         return Some(ClientBufferPixels {
             width: thumb.width,
             height: thumb.height,
@@ -134,6 +141,14 @@ pub fn live_window_image(
         });
     }
     Some(ClientBufferPixels { width: w, height: h, scale: 1, pixels })
+}
+
+/// The Alt+Tab switcher's preview of a window: its live render at up to 2x the frame's resolution (see `live_window_image`).
+pub fn preview_image(
+    state: &CompositorState,
+    ws: &crate::state::WindowState,
+) -> Option<crate::state::ClientBufferPixels> {
+    live_window_image(state, ws, crate::or10::CaptureRequester::SwitcherPreview, 2)
 }
 
 #[cfg(test)]
@@ -150,7 +165,7 @@ mod tests {
     const MEAN_ERR_MAX: f64 = 6.0;
     const INTERIOR_ERR_MAX: f64 = 1.0;
 
-    fn scene(dark: bool) -> CompositorState {
+    pub(super) fn scene(dark: bool) -> CompositorState {
         let mut s = CompositorState::new(OutputConfig { name: "BL2066".into(), physical_size: (W, H), scale: 1.0, ..Default::default() });
         s.display_modes.reduced_motion = true;
         s.cursor_position = (-100.0, -100.0);
@@ -256,7 +271,7 @@ mod tests {
     fn bl2066_the_preview_image_is_the_live_window_render_with_its_title_bar() {
         let s = scene(false);
         let ws = &s.windows[&WindowId(1)];
-        let img = live_window_image(&s, ws, crate::or10::CaptureRequester::SwitcherPreview).unwrap();
+        let img = live_window_image(&s, ws, crate::or10::CaptureRequester::SwitcherPreview, 1).unwrap();
         let client = crate::state::window_pixels(ws).unwrap();
         let frame = crate::windows::motion::frame_of(ws);
         assert_eq!((img.width, img.height), (frame.width, frame.height), "the image is the whole frame");
@@ -268,30 +283,65 @@ mod tests {
         assert_eq!(at(&img.pixels, img.width, 100, bar + mid), at(&client.pixels, client.width, 100, mid));
     }
 
-    /// BL9699-fix (loop 96 reviewer: striped/compressed thumbnails):
-    /// live_window_image must return dimensions matching the pixel buffer.
-    /// The previous BL5614 normalization divided dimensions by buf_scale
-    /// while keeping full-size pixels from a scale=1 snapshot, causing
-    /// blit_scaled_raw to read rows with wrong stride and produce horizontal
-    /// banding/striping in switcher previews.
+    /// BL9699-fix (loop 96 reviewer: striped/compressed thumbnails): live_window_image must return dimensions matching the pixel buffer —
+    /// the previous BL5614 normalization divided the dimensions by buf_scale while keeping full-size pixels, so blit_scaled_raw read rows
+    /// with the wrong stride and striped the previews. Re-derived by BL5614: the declared size is the buffer's own size, never a divided one.
     #[test]
-    fn bl9274_live_window_image_dimensions_match_pixel_buffer() {
+    fn bl9699_fix_the_declared_size_is_the_buffers_size() {
         let src = include_str!("thumbnail.rs");
-        let marker = src.find("BL9699-fix (loop 96 reviewer: striped/compressed thumbnails)")
-            .expect("BL9699-fix comment must exist in thumbnail.rs");
-        let block = &src[marker..marker + 1100];
-        // Verify the fix returns w,h directly without buf_scale division.
-        assert!(block.contains("width: w, height: h"),
-            "BL9699-fix: live_window_image must return snapshot dimensions directly, not divided by buf_scale");
-        assert!(!block.contains("w / buf_scale"),
-            "BL9699-fix: must not divide width by buf_scale (causes stride mismatch and banding)");
-        assert!(!block.contains("h / buf_scale"),
-            "BL9699-fix: must not divide height by buf_scale (causes stride mismatch and banding)");
+        let at = src.find("pub fn live_window_image(").expect("live_window_image must exist");
+        let to = src[at..].find("pub fn preview_image(").map(|k| at + k).expect("preview_image must exist");
+        let block = &src[at..to];
+        assert!(block.contains("Some(ClientBufferPixels { width: w, height: h, scale: 1, pixels })"),
+            "BL9699-fix: live_window_image must return the render's dimensions with its pixels");
+        assert!(!block.contains("buf_scale"),
+            "BL9699-fix: the size must never be divided by the buffer scale (causes stride mismatch and banding)");
+    }
+
+    /// BL5614 (review 2026-12-18-1838 item 26: "missing recognizable previews"): the Alt+Tab preview is the window's live render at up to
+    /// twice the frame's resolution (the overview keeps its miniature), and is never upscaled past the window itself.
+    #[test]
+    fn bl5614_the_switcher_preview_renders_at_up_to_twice_the_frame() {
+        let s = scene(false);
+        let ws = &s.windows[&WindowId(1)];
+        let frame = crate::windows::motion::frame_of(ws);
+        // the fixture's window (320 x 200 at y = 120) is not tiled, so its frame reaches above the screen and grows; at a switcher's
+        // output scale of 2 a normal window of that size renders at 2x and hits the cap, which is the case the preview is for.
+        let sw = preview_image(&s, ws).expect("the switcher preview");
+        let ov = live_window_image(&s, ws, crate::or10::CaptureRequester::Overview, 1).expect("the overview miniature");
+        let detail = live_window_image(&s, ws, crate::or10::CaptureRequester::Overview, 2).expect("a 2x detail render");
+        assert!(sw.width >= ov.width && sw.height >= ov.height,
+            "BL5614: the switcher preview {}x{} is no coarser than the overview's {}x{}", sw.width, sw.height, ov.width, ov.height);
+        assert!(sw.width <= 2 * frame.width && sw.height <= 2 * frame.height,
+            "BL5614: the preview {}x{} renders at most 2x the frame {}x{}", sw.width, sw.height, frame.width, frame.height);
+        assert_eq!((sw.width, sw.height), (detail.width, detail.height), "BL5614: the preview is the detail render");
+        assert_eq!((ov.width, ov.height), (frame.width, frame.height), "BL5614: the overview's miniature keeps its size");
+        // every row of the sharper image is readable by the row blit: the declared size is the buffer's
+        assert_eq!(sw.pixels.len(), (sw.width * sw.height * 4) as usize);
+    }
+
+    /// BL5614: a window much larger than the cap (a 1920x1080 maximised window) still gets a bounded preview for the switcher, whose
+    /// declared size matches its buffer and keeps the window's proportion.
+    #[test]
+    fn bl5614_a_maximised_window_gets_a_bounded_preview() {
+        let mut s = scene(false);
+        let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+        ws.geometry = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let img = preview_image(&s, &s.windows[&WindowId(1)]).expect("the preview");
+        let frame = crate::windows::motion::frame_of(&s.windows[&WindowId(1)]);
+        assert!(img.width <= 2 * MAX_PREVIEW_DIM && img.height <= 2 * MAX_PREVIEW_DIM, "BL5614: {}x{} is bounded", img.width, img.height);
+        assert_eq!(img.pixels.len(), (img.width * img.height * 4) as usize);
+        // the preview is the whole window as the live frame draws it (its frame includes the border and ring the window hangs on the screen)
+        let ratio = img.width as f64 / img.height as f64;
+        let want = frame.width as f64 / frame.height as f64;
+        assert!((ratio - want).abs() / want < 0.02, "BL5614: {}x{} keeps the window's proportion (frame {}x{})", img.width, img.height, frame.width, frame.height);
     }
 }
 
 #[cfg(test)]
 mod bl9274_tests {
+    use super::{live_window_image, MAX_PREVIEW_DIM, preview_image, resize_preserve_aspect};
+    use super::tests::scene;
     use super::*;
 
     /// BL9274 (astra46/alt-tab-preview-ratio): resize_preserve_aspect
@@ -322,20 +372,15 @@ mod bl9274_tests {
         assert_eq!(t.height, 80, "BL9274: small window must keep original size");
     }
 
-    /// BL9274: shipped live_window_image calls resize_preserve_aspect
-    /// when output exceeds MAX_THUMB_DIM (320 px).
+    /// BL9274 (BL5614 re-derived): a window larger than the preview cap is clamped by resize_preserve_aspect, the declared size matches
+    /// the buffer and the proportion is kept.
     #[test]
     fn bl9274_live_window_image_clamps_to_320() {
-        let src = include_str!("thumbnail.rs");
-        let fn_start = src.find("pub fn live_window_image(")
-            .expect("BL9274: live_window_image must exist");
-        let block = &src[fn_start..fn_start + 2500];
-        assert!(block.contains("MAX_THUMB_DIM"),
-            "BL9274: live_window_image must define MAX_THUMB_DIM");
-        assert!(block.contains("resize_preserve_aspect"),
-            "BL9274: live_window_image must call resize_preserve_aspect");
-        assert!(block.contains("320"),
-            "BL9274: MAX_THUMB_DIM must be 320");
+        let s = scene(false);
+        let ws = &s.windows[&WindowId(1)];
+        let img = live_window_image(&s, ws, crate::or10::CaptureRequester::Overview, 1).unwrap();
+        assert!(img.width <= MAX_PREVIEW_DIM && img.height <= MAX_PREVIEW_DIM, "BL9274: the miniature is capped at {MAX_PREVIEW_DIM} px");
+        assert_eq!(img.pixels.len(), (img.width * img.height * 4) as usize, "BL9274: the declared size matches the buffer");
     }
 
     /// BL9274: shipped source contains resize_preserve_aspect with

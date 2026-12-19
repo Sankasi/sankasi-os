@@ -22,6 +22,12 @@
 # Prerequisites: mmdebstrap, grub-efi-amd64-bin, qemu-system-x86_64, OVMF
 # For --iso: grub-pc-bin (BIOS hybrid), xorriso
 # Usage: sudo ./image/build-live.sh [--skip-test] [--iso]
+#
+# owner/arm64-iso-release: SANKASI_ARCH=arm64 builds the aarch64 image instead (default amd64, whose steps are unchanged):
+# linux-image-arm64, shim-signed + grub-efi-arm64-signed (EFI/BOOT/BOOTAA64.EFI), a UEFI-only ISO (El Torito EFI image +
+# GPT ESP, no BIOS image, no hybrid MBR boot code), no x86-only firmware. Prerequisites then: grub-efi-arm64-bin, xorriso,
+# qemu-system-arm and qemu-efi-aarch64 (AAVMF). Build it on an arm64 host, or on amd64 with qemu-user-static binfmt
+# (mmdebstrap and the chroot steps then run the arm64 binaries through it).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -44,6 +50,23 @@ done
 if [ "$BUILD_ISO" = true ]; then
     OUTPUT_IMG="${OUTPUT_IMG%.img}.iso"
 fi
+
+# owner/arm64-iso-release: the target architecture and its names (amd64 keeps the values this script always used)
+ARCH="${SANKASI_ARCH:-amd64}"
+case "$ARCH" in
+    amd64)
+        QEMU_BIN=qemu-system-x86_64; GRUB_EFI_TARGET=x86_64-efi; EFI_SUFFIX=x64; EFI_BOOT_NAME=BOOTX64.EFI
+        KERNEL_CONSOLE="i915.enable_psr=0 console=ttyS0,115200n8"
+        FIRMWARE_CODE_CANDIDATES="/usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd"
+        # BL9769 (PC5 ROG Flow Z13): the CS35L41 speaker amps refuse to load without firmware-cirrus, so the ISO carries it too
+        ARCH_PKGS="firmware-intel-sound firmware-sof-signed firmware-cirrus" ;;
+    arm64)
+        QEMU_BIN=qemu-system-aarch64; GRUB_EFI_TARGET=arm64-efi; EFI_SUFFIX=aa64; EFI_BOOT_NAME=BOOTAA64.EFI
+        KERNEL_CONSOLE="console=tty0 console=ttyAMA0,115200n8"
+        FIRMWARE_CODE_CANDIDATES="/usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/edk2/aarch64/QEMU_EFI.fd"
+        ARCH_PKGS="" ;;
+    *) echo "ERROR: SANKASI_ARCH must be amd64 or arm64, not $ARCH" >&2; exit 1 ;;
+esac
 
 # BL9935: run a package step; its output is kept short (the last lines) while it works, and shown whole with the failed command when it
 # does not, so the build stops with apt's own error.
@@ -72,7 +95,7 @@ echo "    APT repo: ${APT_REPO_URL}"
 bash "$IMAGE_DIR/tests/check-image-tests.sh" || { echo "ERROR: image/tests failed its own check" >&2; exit 1; }
 
 # Check prerequisites
-for cmd in mmdebstrap grub-mkimage qemu-system-x86_64; do
+for cmd in mmdebstrap grub-mkimage "$QEMU_BIN"; do
     if ! command -v "$cmd" &>/dev/null; then
         echo "ERROR: $cmd not installed."
         exit 1
@@ -90,18 +113,18 @@ if [ "$BUILD_ISO" = true ]; then
             exit 1
         fi
     done
-    if [ ! -d /usr/lib/grub/i386-pc ]; then
+    if [ "$ARCH" = amd64 ] && [ ! -d /usr/lib/grub/i386-pc ]; then
         echo "ERROR: BIOS GRUB images missing (install grub-pc-bin) - the hybrid ISO would not boot under legacy BIOS."
         exit 1
     fi
 fi
 
 OVMF_CODE=""
-for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd; do
+for f in $FIRMWARE_CODE_CANDIDATES; do
     if [ -f "$f" ]; then OVMF_CODE="$f"; break; fi
 done
 if [ -z "$OVMF_CODE" ]; then
-    echo "ERROR: No OVMF firmware found. Install ovmf."
+    echo "ERROR: No OVMF firmware found. Install ovmf (arm64: qemu-efi-aarch64)."
     exit 1
 fi
 echo "    OVMF: ${OVMF_CODE}"
@@ -132,7 +155,7 @@ mkdir -p "${BUILD_DIR}/rootfs" "${BUILD_DIR}/efi"
 
 # --- Step 1: Bootstrap Debian 13 (trixie) rootfs ---
 echo "==> Bootstrapping Debian trixie rootfs..."
-loud 5 mmdebstrap --architectures amd64 --components main,contrib,non-free,non-free-firmware \
+loud 5 mmdebstrap --architectures "$ARCH" --components main,contrib,non-free,non-free-firmware \
     trixie "${BUILD_DIR}/rootfs" \
     http://deb.debian.org/debian
 
@@ -195,12 +218,20 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
 # Pin backports to priority 100 so only explicitly requested packages
 # come from there; everything else stays on trixie/unstable.
+# BL10089: on arm64 the pin lists nothing. The PC5 parts (firmware-amd-graphics, firmware-mediatek) are x86 parts,
+# the mesa parts are pinned for their x86 driver, and the trixie-backports source above is the amd64 one, so none of
+# these names exists for arm64 and an apt "install -t trixie-backports" of them would stop the build.
+if [ "$ARCH" = amd64 ]; then
+    BP_PINNED="linux-image-${ARCH} firmware-amd-graphics firmware-mediatek libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1"
+else
+    BP_PINNED=""
+fi
 cat > "${BUILD_DIR}/rootfs/etc/apt/preferences.d/bl9103-backports-pin" <<EOF
 Package: *
 Pin: release a=trixie-backports
 Pin-Priority: 100
 
-Package: linux-image-amd64 firmware-amd-graphics firmware-mediatek libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1
+Package: ${BP_PINNED}
 Pin: release a=trixie-backports
 Pin-Priority: 990
 EOF
@@ -213,19 +244,31 @@ loud 10 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get 
     sankasi-core sankasi-installer openssh-server \
     network-manager pulseaudio dbus-user-session polkitd \
     fonts-noto-core fonts-noto-ui-core fonts-noto-extra fonts-noto-mono fonts-noto-cjk fonts-noto-color-emoji adwaita-icon-theme \
-    linux-image-amd64 grub-efi-amd64-bin grub-efi-amd64-signed shim-signed mokutil efibootmgr \
+    linux-image-${ARCH} grub-efi-${ARCH}-bin grub-efi-${ARCH}-signed shim-signed mokutil efibootmgr \
     live-boot live-boot-initramfs-tools initramfs-tools cryptsetup cryptsetup-initramfs systemd-cryptsetup plymouth plymouth-label os-prober ntfs-3g \
-    grub-efi-amd64 grub-common gdisk parted dosfstools e2fsprogs squashfs-tools util-linux sudo locales xterm \
-    systemd-timesyncd wpasupplicant firmware-iwlwifi firmware-realtek firmware-atheros firmware-misc-nonfree firmware-intel-sound firmware-sof-signed
+    grub-efi-${ARCH} grub-common gdisk parted dosfstools e2fsprogs squashfs-tools util-linux sudo locales xterm \
+    systemd-timesyncd wpasupplicant firmware-iwlwifi firmware-realtek firmware-atheros \
+    firmware-intel-graphics firmware-misc-nonfree ${ARCH_PKGS}
 
 # BL9103: install PC5 hardware packages from trixie-backports (kernel >= 6.16,
 # AMD gfx1151 firmware, MediaTek MT7925 Wi-Fi firmware, current mesa).
-echo "==> Installing BL9103 PC5 hardware packages from trixie-backports..."
-loud 10 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    -o Dpkg::Options::=--force-confold \
-    -t trixie-backports \
-    linux-image-amd64 firmware-amd-graphics firmware-mediatek \
-    libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1
+# BL10089: amd64 only. The x86 firmware and the x86 driver stack are not arm64 packages (the BL9103 pin above
+# names nothing on arm64 for the same reason), so an arm64 build does not ask apt for them.
+if [ "$ARCH" = amd64 ]; then
+    echo "==> Installing BL9103 PC5 hardware packages from trixie-backports..."
+    loud 10 chroot "${BUILD_DIR}/rootfs" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        -o Dpkg::Options::=--force-confold \
+        -t trixie-backports \
+        linux-image-${ARCH} firmware-amd-graphics firmware-mediatek \
+        libgl1-mesa-dri mesa-vulkan-drivers libegl-mesa0 libgbm1
+fi
+
+# BL10107: do not produce a release image missing firmware required by the
+# current Intel Xe3/ISH/VPU/SOF stack. Set SANKASI_SKIP_FIRMWARE_GATE=1 only
+# for intentionally partial development images.
+if [ "${SANKASI_SKIP_FIRMWARE_GATE:-0}" != 1 ]; then
+    bash "$IMAGE_DIR/tests/check-firmware-completeness.sh" "${BUILD_DIR}/rootfs"
+fi
 
     touch "${BUILD_DIR}/rootfs/.sankasi-installed"
 fi
@@ -283,6 +326,12 @@ install -m644 "$IMAGE_DIR/live/49-sankasi-installer-power.rules" "${BUILD_DIR}/r
 # BL5139: install fb0 udev rule so _greetd can open /dev/fb0 for fbdev fallback scanout on bochs-drm
 install -d -m755 "${BUILD_DIR}/rootfs/etc/udev/rules.d"
 install -m644 "$IMAGE_DIR/usr/lib/udev/rules.d/99-sankasi-fb0.rules" "${BUILD_DIR}/rootfs/etc/udev/rules.d/99-sankasi-fb0.rules"
+# BL10102: the installer session must own the VT before efifb is drawn. Keep
+# the helper in the live rootfs even when the release deb is not installed.
+install -d -m755 "${BUILD_DIR}/rootfs/usr/libexec/sankasi"
+gcc -O2 -s -Wall -Wextra -o "${BUILD_DIR}/rootfs/usr/libexec/sankasi/vt-set-graphics" \
+    "$IMAGE_DIR/vt-set-graphics.c"
+chmod 755 "${BUILD_DIR}/rootfs/usr/libexec/sankasi/vt-set-graphics"
 install -m755 "$IMAGE_DIR/live/installer-cleanup" "${BUILD_DIR}/rootfs/usr/libexec/sankasi/installer-cleanup"
 install -m644 "$IMAGE_DIR/live/sankasi-installer-cleanup.service" "${BUILD_DIR}/rootfs/etc/systemd/system/sankasi-installer-cleanup.service"
 ln -sf /etc/systemd/system/sankasi-installer-cleanup.service "${BUILD_DIR}/rootfs/etc/systemd/system/multi-user.target.wants/sankasi-installer-cleanup.service"
@@ -354,28 +403,28 @@ fi
 mkdir -p "${BUILD_DIR}/efi-mount/EFI/BOOT"
 
 # BL10046: use Microsoft's signed shim and Debian's signed GRUB when available.
-SIGNED_SHIM="${BUILD_DIR}/rootfs/usr/lib/shim/shimx64.efi.signed"
-SIGNED_GRUB="${BUILD_DIR}/rootfs/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed"
-[ -f "$SIGNED_GRUB" ] || SIGNED_GRUB="${BUILD_DIR}/rootfs/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
-SIGNED_MOK="${BUILD_DIR}/rootfs/usr/lib/shim/mmx64.efi.signed"
-[ -f "$SIGNED_MOK" ] || SIGNED_MOK="${BUILD_DIR}/rootfs/usr/lib/shim/mmx64.efi"
+SIGNED_SHIM="${BUILD_DIR}/rootfs/usr/lib/shim/shim${EFI_SUFFIX}.efi.signed"
+SIGNED_GRUB="${BUILD_DIR}/rootfs/usr/lib/grub/${GRUB_EFI_TARGET}-signed/gcd${EFI_SUFFIX}.efi.signed"
+[ -f "$SIGNED_GRUB" ] || SIGNED_GRUB="${BUILD_DIR}/rootfs/usr/lib/grub/${GRUB_EFI_TARGET}-signed/grub${EFI_SUFFIX}.efi.signed"
+SIGNED_MOK="${BUILD_DIR}/rootfs/usr/lib/shim/mm${EFI_SUFFIX}.efi.signed"
+[ -f "$SIGNED_MOK" ] || SIGNED_MOK="${BUILD_DIR}/rootfs/usr/lib/shim/mm${EFI_SUFFIX}.efi"
 if [ -f "$SIGNED_SHIM" ] && [ -f "$SIGNED_GRUB" ]; then
     # BL10046: keep the removable-media path explicit.  Windows firmware
     # looks here when no NVRAM entry exists, and shim is the Microsoft-signed
     # first stage (never replace it with an unsigned grub-mkimage fallback).
-    cp "$SIGNED_SHIM" "${BUILD_DIR}/efi-mount/EFI/BOOT/BOOTX64.EFI"
-    cp "$SIGNED_GRUB" "${BUILD_DIR}/efi-mount/EFI/BOOT/grubx64.efi"
-    [ -f "$SIGNED_MOK" ] && cp "$SIGNED_MOK" "${BUILD_DIR}/efi-mount/EFI/BOOT/mmx64.efi"
+    cp "$SIGNED_SHIM" "${BUILD_DIR}/efi-mount/EFI/BOOT/${EFI_BOOT_NAME}"
+    cp "$SIGNED_GRUB" "${BUILD_DIR}/efi-mount/EFI/BOOT/grub${EFI_SUFFIX}.efi"
+    [ -f "$SIGNED_MOK" ] && cp "$SIGNED_MOK" "${BUILD_DIR}/efi-mount/EFI/BOOT/mm${EFI_SUFFIX}.efi"
 else
 
 # Generate GRUB EFI binary only for environments without Debian's signed
 # chain. Modules are positional args; -p sets the
 # embedded prefix so GRUB can find its modules at runtime.
-if ! grub-mkimage -O x86_64-efi \
+if ! grub-mkimage -O "$GRUB_EFI_TARGET" \
     -p /EFI/BOOT \
-    -o "${BUILD_DIR}/efi-mount/EFI/BOOT/BOOTX64.EFI" \
+    -o "${BUILD_DIR}/efi-mount/EFI/BOOT/${EFI_BOOT_NAME}" \
     part_gpt fat ext2 normal boot linux search configfile; then
-    echo "FAIL: grub-mkimage failed — check grub-efi-amd64-bin installation" >&2
+    echo "FAIL: grub-mkimage failed — check grub-efi-${ARCH}-bin installation" >&2
     umount "${BUILD_DIR}/efi-mount" 2>/dev/null || true
     exit 1
 fi
@@ -383,13 +432,13 @@ fi
 
 # GRUB config
 mkdir -p "${BUILD_DIR}/efi-mount/EFI/debian"
-cat > "${BUILD_DIR}/efi-mount/EFI/BOOT/grub.cfg" <<'GRUB'
+cat > "${BUILD_DIR}/efi-mount/EFI/BOOT/grub.cfg" <<GRUB
 set timeout=3
 set default=0
 menuentry "Install Sankasi OS" {
     search --no-floppy --label --set=root SANKASI_ROOT
     # BL5064: keep Intel PSR off on the direct-install boot entry too.
-    linux /boot/vmlinuz root=LABEL=SANKASI_ROOT ro quiet i915.enable_psr=0 console=ttyS0,115200n8
+    linux /boot/vmlinuz root=LABEL=SANKASI_ROOT ro quiet ${KERNEL_CONSOLE}
     initrd /boot/initrd.img
 }
 GRUB
@@ -419,55 +468,91 @@ if [ "$BUILD_ISO" = true ]; then
 
     # EFI bootloader — copy BEFORE unmounting efi-mount.
     cp "${BUILD_DIR}/efi.img" "${ISO_STAGE}/EFI/BOOT/efi.img" 2>/dev/null || true
-    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/BOOTX64.EFI" "${ISO_STAGE}/EFI/BOOT/"
-    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/grubx64.efi" "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
-    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/mmx64.efi" "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
-    cp /usr/lib/grub/x86_64-efi/*.mod "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
+    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/${EFI_BOOT_NAME}" "${ISO_STAGE}/EFI/BOOT/"
+    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/grub${EFI_SUFFIX}.efi" "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
+    cp "${BUILD_DIR}/efi-mount/EFI/BOOT/mm${EFI_SUFFIX}.efi" "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
+    cp /usr/lib/grub/${GRUB_EFI_TARGET}/*.mod "${ISO_STAGE}/EFI/BOOT/" 2>/dev/null || true
     mountpoint -q "${BUILD_DIR}/efi-mount" && umount "${BUILD_DIR}/efi-mount"
 
     # GRUB config for ISO boot (uses squashfs as root via loop).
     mkdir -p "${ISO_STAGE}/boot/grub"
-    cat > "${ISO_STAGE}/boot/grub/grub.cfg" <<'GRUB_ISO'
+    cat > "${ISO_STAGE}/boot/grub/grub.cfg" <<GRUB_ISO
 set timeout=5
 set default=0
 
 menuentry "Install Sankasi OS" {
     # BL5064: Intel PSR flickers on eDP panels (owner the test laptop) - keep it off on the live boot too.
-    linux /boot/vmlinuz boot=live quiet splash i915.enable_psr=0 console=ttyS0,115200n8
+    linux /boot/vmlinuz boot=live quiet splash xe.enable_psr=0 ${KERNEL_CONSOLE}
     initrd /boot/initrd.img
 }
 
 menuentry "Install Sankasi OS (safe graphics)" {
-    linux /boot/vmlinuz boot=live nomodeset quiet i915.enable_psr=0 console=ttyS0,115200n8
+    linux /boot/vmlinuz boot=live nomodeset quiet xe.enable_psr=0 ${KERNEL_CONSOLE}
+    initrd /boot/initrd.img
+}
+
+menuentry "Show boot messages" {
+    linux /boot/vmlinuz boot=live xe.enable_psr=0 loglevel=4 systemd.show_status=true ${KERNEL_CONSOLE}
     initrd /boot/initrd.img
 }
 GRUB_ISO
     mkdir -p "${ISO_STAGE}/boot/grub"
     mv "${ISO_STAGE}/boot/grub/grub.cfg" "${ISO_STAGE}/boot/grub/grub.cfg" 2>/dev/null || true
 
-    # Generate the BIOS El Torito image explicitly, then master the signed
-    # FAT efi.img as the UEFI El Torito image.  grub-mkrescue must not create
-    # a second unsigned UEFI image that Secure Boot firmware will select.
-    if ! command -v grub-mkimage &>/dev/null || ! command -v xorriso &>/dev/null; then
-        echo "ERROR: grub-mkimage and xorriso are required for hybrid ISO mastering." >&2
-        exit 1
+    # BL10102: signed gcdx64/gcdaa64 locates the live medium through this
+    # Debian-style marker. Without it UEFI USB boot can fall to a grub> prompt.
+    mkdir -p "${ISO_STAGE}/.disk"
+    printf 'Sankasi OS %s\n' "$ARCH" > "${ISO_STAGE}/.disk/info"
+
+    if [ "$ARCH" = amd64 ]; then
+        # Generate the BIOS El Torito image explicitly, then master the signed
+        # FAT efi.img as the UEFI El Torito image.  grub-mkrescue must not create
+        # a second unsigned UEFI image that Secure Boot firmware will select.
+        if ! command -v grub-mkimage &>/dev/null || ! command -v xorriso &>/dev/null; then
+            echo "ERROR: grub-mkimage and xorriso are required for hybrid ISO mastering." >&2
+            exit 1
+        fi
+        mkdir -p "${ISO_STAGE}/boot/grub/i386-pc"
+        grub-mkimage -O i386-pc-eltorito -p /boot/grub \
+            -o "${ISO_STAGE}/boot/grub/i386-pc/eltorito.img" \
+            biosdisk part_msdos part_gpt fat ext2 normal boot linux search configfile iso9660 loopback squash4
+        xorriso -as mkisofs -r -V SANKASI_INSTALL -o "${OUTPUT_IMG}" \
+            -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
+            --grub2-boot-info --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
+            -eltorito-alt-boot -e EFI/BOOT/efi.img -no-emul-boot \
+            -isohybrid-gpt-basdat -boot_image any partition_offset=16 \
+            -append_partition 2 0xef "${ISO_STAGE}/EFI/BOOT/efi.img" \
+            -boot_image any appended_part_as=gpt "${ISO_STAGE}" \
+            2>&1 | tail -5
+    else
+        # owner/arm64-iso-release: arm64 machines boot UEFI only. The signed FAT efi.img is the only El Torito image and is
+        # also appended as a GPT EFI system partition, so the ISO written to a USB stick boots as a disk too. No BIOS
+        # El Torito image and no hybrid MBR boot code.
+        if ! command -v xorriso &>/dev/null; then
+            echo "ERROR: xorriso is required for ISO mastering." >&2
+            exit 1
+        fi
+        # Debian's signed CD GRUB (gcdaa64) finds the medium by searching for /.disk/info, then reads /boot/grub/grub.cfg;
+        # without the file it stops at the grub> prompt (the first qemu-system-aarch64 boot of this ISO did).
+        xorriso -as mkisofs -r -V SANKASI_INSTALL -o "${OUTPUT_IMG}" \
+            -J -joliet-long \
+            -e EFI/BOOT/efi.img -no-emul-boot \
+            -boot_image any partition_offset=16 \
+            -append_partition 2 0xef "${ISO_STAGE}/EFI/BOOT/efi.img" \
+            -boot_image any appended_part_as=gpt \
+            "${ISO_STAGE}" \
+            2>&1 | tail -5
     fi
-    mkdir -p "${ISO_STAGE}/boot/grub/i386-pc"
-    grub-mkimage -O i386-pc-eltorito -p /boot/grub \
-        -o "${ISO_STAGE}/boot/grub/i386-pc/eltorito.img" \
-        biosdisk part_msdos part_gpt fat ext2 normal boot linux search configfile iso9660 loopback squash4
-    xorriso -as mkisofs -r -V SANKASI_INSTALL -o "${OUTPUT_IMG}" \
-        -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
-        --grub2-boot-info --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
-        -eltorito-alt-boot -e EFI/BOOT/efi.img -no-emul-boot \
-        -isohybrid-gpt-basdat "${ISO_STAGE}" \
-        2>&1 | tail -5
 
     IMG_SIZE=$(du -h "${OUTPUT_IMG}" | cut -f1)
     echo ""
     echo "==> Hybrid ISO build complete!"
     echo "    Image: ${OUTPUT_IMG} (${IMG_SIZE})"
-    echo "    Boots: UEFI (El Torito) + BIOS (MBR hybrid)"
+    if [ "$ARCH" = amd64 ]; then
+        echo "    Boots: UEFI (El Torito) + BIOS (MBR hybrid)"
+    else
+        echo "    Boots: UEFI only (El Torito + GPT ESP), ${ARCH}"
+    fi
 else
     echo "==> Assembling disk image..."
     ROOTFS_SIZE=$(du -sm "${BUILD_DIR}/rootfs" | cut -f1)
@@ -498,7 +583,7 @@ else
 
     # Install GRUB modules to EFI partition
     mkdir -p "${BUILD_DIR}/mnt-efi/EFI/grub"
-    cp /usr/lib/grub/x86_64-efi/*.mod "${BUILD_DIR}/mnt-efi/EFI/grub/" 2>/dev/null || true
+    cp /usr/lib/grub/${GRUB_EFI_TARGET}/*.mod "${BUILD_DIR}/mnt-efi/EFI/grub/" 2>/dev/null || true
 
     # Set fstab
     cat > "${BUILD_DIR}/mnt-root/etc/fstab" <<'FSTAB'
@@ -520,11 +605,20 @@ fi
 if [ "$SKIP_TEST" = false ]; then
     echo ""
     SERIAL_LOG="${BUILD_DIR}/qemu-serial.log"
+    # amd64: the default PC machine, 120 s (as before); arm64: the virt machine with an xHCI controller for the stick,
+    # emulated (TCG) unless the host is arm64 with KVM, so it gets longer
+    QEMU_MACHINE=()
+    QEMU_TIMEOUT=120
+    if [ "$ARCH" = arm64 ]; then
+        QEMU_MACHINE=(-M virt -cpu max -smp 4 -device qemu-xhci -device virtio-gpu-pci)
+        QEMU_TIMEOUT=900
+        if [ "$(uname -m)" = aarch64 ] && [ -w /dev/kvm ]; then QEMU_MACHINE=(-M virt -accel kvm -cpu host -smp 4 -device qemu-xhci -device virtio-gpu-pci); QEMU_TIMEOUT=180; fi
+    fi
 
     if [ "$BUILD_ISO" = true ]; then
         # ISO mode: attach as usb-storage device to simulate real USB stick boot.
         echo "==> Running QEMU/OVMF USB-storage boot test (hybrid ISO)..."
-        timeout 120 qemu-system-x86_64 \
+        timeout "$QEMU_TIMEOUT" "$QEMU_BIN" "${QEMU_MACHINE[@]}" \
             -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
             -drive id=usbstick,file="${OUTPUT_IMG}",format=raw,if=none \
             -device usb-storage,drive=usbstick \
@@ -535,7 +629,7 @@ if [ "$SKIP_TEST" = false ]; then
     else
         # Raw image mode: attach as virtio disk.
         echo "==> Running QEMU/OVMF headless boot test..."
-        timeout 120 qemu-system-x86_64 \
+        timeout "$QEMU_TIMEOUT" "$QEMU_BIN" "${QEMU_MACHINE[@]}" \
             -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
             -drive format=raw,file="${OUTPUT_IMG}" \
             -m 2G -nographic -serial file:"${SERIAL_LOG}" \
@@ -544,14 +638,31 @@ if [ "$SKIP_TEST" = false ]; then
             2>/dev/null || true
     fi
 
+    if [ "$ARCH" = arm64 ]; then
+        # BL10089: the live image is the installer session (BL4318), so the arm64 marker is the session's own log
+        # line on the serial console, not the desktop compositor's marker
+        if grep -q "sankasi-installer-session:" "${SERIAL_LOG}"; then
+            echo "PASS BL10089 arm64 QEMU boot test: the installer session started (serial marker found)"
+        else
+            echo "FAIL BL10089 arm64 QEMU boot test: the installer session did not start"
+            echo "    Serial log tail:"
+            tail -20 "${SERIAL_LOG}" >&2
+            exit 1
+        fi
     # Check for compositor boot marker in serial log
-    if grep -q "SANKASI_BOOT: compositor ready" "${SERIAL_LOG}"; then
+    elif grep -q "SANKASI_BOOT: compositor ready" "${SERIAL_LOG}"; then
         echo "PASS CA5 QEMU boot test: compositor started (serial marker found)"
     else
         echo "FAIL CA5 QEMU boot test: compositor did not start"
         echo "    Serial log tail:"
         tail -20 "${SERIAL_LOG}" >&2
         exit 1
+    fi
+
+    # BL10089: an arm64 ISO must be UEFI-only (one EFI El Torito entry, a GPT ESP, /.disk/info, no BIOS image).
+    # A check that runs and does not hold fails the build; a missing xorriso skips it.
+    if [ "$ARCH" = arm64 ] && [ "$BUILD_ISO" = true ]; then
+        sh "$IMAGE_DIR/tests/check-arm64-boot.sh" --image "${OUTPUT_IMG}" --out "${BUILD_DIR}/arm64-check" || exit 1
     fi
 else
     echo "    QEMU test skipped (--skip-test)"

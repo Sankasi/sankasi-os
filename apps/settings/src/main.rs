@@ -22,6 +22,8 @@ mod bl5295c_tests;
 #[cfg(test)]
 mod bl5296_focus_distinct_tests;
 #[cfg(test)]
+mod bl5296_search_fit_tests;
+#[cfg(test)]
 mod bl5296_search_ring_tests;
 #[cfg(test)]
 mod bl5303c_tests;
@@ -55,6 +57,9 @@ mod bl3480_a11y_e2e;
 mod about_updates;
 mod search_rank;
 mod pane_reset;
+mod transfer_reset;
+#[cfg(test)]
+mod bl10074_tests;
 mod ui_glyphs;
 #[cfg(test)]
 mod bl3900_tests;
@@ -99,6 +104,8 @@ mod font_rendering;
 mod pane_values;
 mod accounts;
 mod autostart;
+mod login_items;
+mod paired_computers;
 mod boot_menu;
 mod bluetooth;
 #[cfg(test)]
@@ -267,6 +274,8 @@ mod bl1755_tests;
 #[cfg(test)]
 mod bl1626_tile_tests;
 #[cfg(test)]
+mod bl9991_tests;
+#[cfg(test)]
 mod bl1589_tests;
 mod host;
 mod region;
@@ -315,6 +324,8 @@ mod bl9904_storage_pane;
 // BL10004: `--panel storage` reaches the Storage pane on the shipped paths (runtime set, sidebar, deep links).
 #[cfg(test)]
 mod bl10004_storage_reachable;
+#[cfg(test)]
+mod bl9914_general_hub;
 #[cfg(test)]
 mod bl1838_tests;
 #[cfg(test)]
@@ -1280,6 +1291,8 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                 // BL9491: copy values out of the immutable borrow before mutating state
                                 let nav = state.search_results().get(idx).map(|r| (r.panel_index, r.option_match));
                                 if let Some((panel_idx, opt)) = nav {
+                                    // BL10066: a visit (Back restores the query, scroll, focus and highlight left behind)
+                                    state.record_search_visit(panel_idx);
                                     state.set_active_panel(panel_idx);
                                     if let Some(section) = opt {
                                         state.request_section(section);
@@ -1823,7 +1836,9 @@ pub(crate) fn layout_title_row(state: &SettingsState, width: u32) {
     let title_w = if state.is_searching() {
         0
     } else {
-        let title = PANELS[state.active_panel_index()].label();
+        // BL5302 (defect/26-settings-power, loop #131): the drawn name follows the hardware
+        // ("Power" on a machine with no battery), like the sidebar row.
+        let title = PANELS[state.active_panel_index()].drawn_label();
         sankasi_toolkit::text::with_semibold(PAGE_TITLE_PX, |f| f.measure(title).ceil() as u32)
     };
     let placed = layout::layout_row(width, back, forward, title_w, 0);
@@ -1878,7 +1893,8 @@ pub(crate) fn draw_title_row_back_forward(buf: &mut Renderer, theme: &Theme) {
             _ => continue,
         };
         let (x, y, w, h) = p.rect;
-        let size = h.min(w);
+        // BL10066: a 14 pt chevron centred in the 28 pt target (the target may be taller than 14 pt; never wider than it)
+        let size = layout::TOOL_NAV_GLYPH.min(h.min(w));
         ui_glyphs::draw_glyph(buf, g, size, x + (w as i32 - size as i32) / 2, y + (h as i32 - size as i32) / 2, c, 1.0);
     }
 }
@@ -1897,7 +1913,9 @@ pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &
     // BL9973: the title band is a readability-critical surface. Keep it solid in
     // both appearances so dark title/description ink never sits on wallpaper glass.
     buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, surf);
-    let title = if state.is_searching() { "Search results" } else { PANELS[state.active_panel_index()].label() };
+    // BL5302 (defect/26-settings-power, loop #131): the window title shows the drawn name
+    // ("Power" on a machine with no battery), matching the sidebar row and the page heading.
+    let title = if state.is_searching() { "Search results" } else { PANELS[state.active_panel_index()].drawn_label() };
     let fg = theme.token("fg_strong").unwrap_or(theme.fg);
     // the pane's title: 20 px semibold in the strongest text colour, the page heading now that the large title is in the row
     // (the row is 28 px: a 20 px line fits it with 2 px above and below)
@@ -1973,6 +1991,7 @@ mod bl9958_tests {
     fn placed(state: &SettingsState, width: u32, side: Side, inset: u32) -> Vec<layout::Placed> {
         layout::set_sidebar_collapsed(false);
         layout::set_unified(true);
+        // BL10066: the side is forced (the thread-local follows the compositor, which another test may have set to Right).
         layout::set_titlebar_buttons(Buttons { side, inset, row_height: layout::ROW_H as u32 });
         layout_title_row(state, width);
         TITLE_ROW.with(|r| r.borrow().clone())
@@ -1995,7 +2014,8 @@ mod bl9958_tests {
         let items = placed(&s, 1440, Side::Left, 72);
         let (back, search) = (rect_of(&items, ToolItem::Back), rect_of(&items, ToolItem::Search));
         assert!(back.0 >= 72, "Back at {} is under the traffic lights", back.0);
-        assert_eq!((back.2, back.3), (layout::TOOL_NAV_W, layout::TOOL_ITEM_H), "Back is a 22 px control");
+        // BL10066: Back is a 28 pt target (the row's height), its chevron 14 pt
+        assert_eq!((back.2, back.3), (layout::TOOL_NAV_TARGET, layout::ROW_H as u32), "Back is a 28 pt target");
         assert!(back.0 + back.2 as i32 + ITEM_GAP as i32 <= search.0, "Back is before the search field, 8 px apart");
         assert!(search.0 >= 72 && search.0 + search.2 as i32 <= 240, "the field stays in the sidebar, clear of the lights");
         assert!(!items.iter().any(|p| p.item == ToolItem::Forward), "no pane to go forward to yet");
@@ -2045,6 +2065,8 @@ mod bl9958_tests {
         for w in controls.windows(2) {
             assert!(w[1].rect.0 >= w[0].rect.0 + w[0].rect.2 as i32 + ITEM_GAP as i32, "{:?} is right of {:?}", w[1].item, w[0].item);
         }
+        // BL10066: Back steps to the nearest visit of the pane the visitor is in: from b the nearest is a (b's own step),
+        // so a plain Back lands on a.
         assert!(s.go_back() && s.active_panel_index() == a, "Back steps to the pane before");
         assert!(s.can_go_forward() && s.go_forward() && s.active_panel_index() == b, "Forward comes back");
         assert!(!s.can_go_forward(), "nothing ahead");
@@ -2063,6 +2085,227 @@ mod bl9958_tests {
         let items = placed(&s, 1440, Side::Left, 72);
         assert!(items.iter().any(|p| p.item == ToolItem::Back), "the visit is recorded: the row shows Back");
         assert_eq!(s.back_target(), Some(a), "Back is the pane before the search that opened pane {result_pane}");
+    }
+}
+
+
+#[cfg(test)]
+mod bl10066_tests {
+    //! BL10066 (astra1217/settings-navigation-history): drilling into search results has a visible return path: the unified
+    //! toolbar's Back / Forward are 28 pt targets with 14 pt chevrons and 8 pt separation, and every history entry restores
+    //! the pane, the search query, the scroll position and the focused control it was made with.
+
+    use super::*;
+    use crate::layout::{self, ToolItem};
+    use crate::state::{SettingsState, PANELS};
+    use crate::ui_glyphs;
+    use sankasi_toolkit::icons::{svg_icon, IconBitmap};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::titlebar::{Buttons, Side};
+    use sankasi_toolkit::titlebar_toolbar::ITEM_GAP;
+
+    fn pane(want: fn(&crate::panels::Panel) -> bool) -> usize {
+        PANELS.iter().position(want).expect("the pane")
+    }
+
+    /// A window that opened on the sidebar's first pane (as the shipped one does when no pane was left open) and visited
+    /// `panes`.
+    fn state_at(panes: &[usize]) -> SettingsState {
+        let first = pane(|p| matches!(p, crate::panels::Panel::Display));
+        let mut s = SettingsState::new();
+        s.set_active_panel(first);
+        s.history_for_test_mut().clear();
+        let mut seen = vec![first];
+        for i in panes {
+            if *i != *seen.last().unwrap() {
+                s.set_active_panel(*i);
+                seen.push(*i);
+            }
+        }
+        assert_eq!(s.active_panel_index(), *seen.last().unwrap());
+        s
+    }
+
+    /// Lay the title row out for `state` in a `width` px window with the compositor's buttons on their side.
+    fn placed(state: &SettingsState, width: u32) -> Vec<layout::Placed> {
+        layout::set_sidebar_collapsed(false);
+        layout::set_unified(true);
+        layout::set_titlebar_buttons(Buttons { side: Side::Left, inset: 72, row_height: layout::ROW_H as u32 });
+        // BL10066: the side is forced (the thread-local follows the compositor, which another test may have set to Right).
+        layout_title_row(state, width);
+        TITLE_ROW.with(|r| r.borrow().clone())
+    }
+
+    fn rect_of(items: &[layout::Placed], item: ToolItem) -> (i32, i32, u32, u32) {
+        items.iter().find(|p| p.item == item).expect("the item").rect
+    }
+
+    /// The pixels a drawn glyph covers (its ink).
+    fn ink(bmp: &IconBitmap) -> Vec<(i32, i32)> {
+        bmp.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, px)| px[3] > 0)
+            .map(|(i, _)| ((i as i32) % bmp.width as i32, (i as i32) / bmp.width as i32))
+            .collect()
+    }
+
+    /// The row's Back / Forward are 28 pt targets (the 28 pt row's height) with 14 pt chevrons and 8 pt between them and
+    /// the search field.
+    #[test]
+    fn bl10066_back_forward_are_28_pt_targets_with_14_pt_chevrons_and_8_pt_separation() {
+        let (display, keyboard) = (
+            pane(|p| matches!(p, crate::panels::Panel::Display)),
+            pane(|p| matches!(p, crate::panels::Panel::Keyboard)),
+        );
+        let mut s = state_at(&[display, keyboard]);
+        assert!(s.can_go_back(), "one pane back");
+        let items = placed(&s, 1440);
+        let (back, search) = (rect_of(&items, ToolItem::Back), rect_of(&items, ToolItem::Search));
+        assert_eq!((back.2, back.3), (28, 28), "Back is a 28 pt target");
+        assert_eq!(back.1, 0, "the target fills the 28 pt row from its top");
+        assert_eq!(layout::TOOL_NAV_GLYPH, 14, "the chevron is 14 pt");
+        assert_eq!(search.0 - (back.0 + back.2 as i32), ITEM_GAP as i32, "8 pt between Back and the search field");
+        let toggle = rect_of(&items, ToolItem::SidebarToggle);
+        assert!(back.0 + back.2 as i32 <= search.0 && toggle.0 + toggle.2 as i32 <= 1440, "the target stays in the row");
+
+        // With a pane ahead, Forward sits 8 pt from Back and from the field, each a 28 pt target.
+        s.set_active_panel((keyboard + 1) % PANELS.len());
+        assert!(s.go_back(), "the pane to step back to");
+        assert!(s.can_go_forward(), "a pane to go forward to");
+        let items = placed(&s, 1440);
+        let (back, forward, search) = (
+            rect_of(&items, ToolItem::Back),
+            rect_of(&items, ToolItem::Forward),
+            rect_of(&items, ToolItem::Search),
+        );
+        for (name, r) in [("Back", back), ("Forward", forward)] {
+            assert_eq!((r.2, r.3), (28, 28), "{name} is a 28 pt target");
+        }
+        assert_eq!(forward.0 - (back.0 + back.2 as i32), ITEM_GAP as i32, "8 pt between Back and Forward");
+        assert_eq!(search.0 - (forward.0 + forward.2 as i32), ITEM_GAP as i32, "8 pt between Forward and the search field");
+
+        // The drawn chevron is 14 pt: 14 px wide and tall, centred in the target (7 px margin each side).
+        let ink = ink(&svg_icon(ui_glyphs::CHEVRON_LEFT_SVG, layout::TOOL_NAV_GLYPH, 1, [0, 0, 0]).expect("the chevron"));
+        let (min_x, max_x) = (ink.iter().map(|(x, _)| *x).min().unwrap(), ink.iter().map(|(x, _)| *x).max().unwrap());
+        let (min_y, max_y) = (ink.iter().map(|(_, y)| *y).min().unwrap(), ink.iter().map(|(_, y)| *y).max().unwrap());
+        assert_eq!((max_x - min_x + 1, max_y - min_y + 1), (14, 14), "the chevron is 14 x 14");
+        assert_eq!((layout::TOOL_NAV_TARGET - layout::TOOL_NAV_GLYPH) / 2, 7, "the 14 pt chevron is centred in the 28 pt target");
+    }
+
+    /// The row's own test: search for Keyboard, open a result, visit another pane and navigate backward twice; each step
+    /// restores the entry's query, results, scroll and focus exactly.
+    #[test]
+    fn bl10066_search_keyboard_open_a_result_visit_another_pane_and_step_back_restores_everything() {
+        let (display, keyboard, sound) = (
+            pane(|p| matches!(p, crate::panels::Panel::Display)),
+            pane(|p| matches!(p, crate::panels::Panel::Keyboard)),
+            pane(|p| matches!(p, crate::panels::Panel::Sound)),
+        );
+        let mut s = state_at(&[display]);
+
+        // 1. Search for "Keyboard".
+        for ch in "Keyboard".chars() {
+            s.search_append_char(ch);
+        }
+        assert_eq!(s.search_query(), "Keyboard");
+        assert!(s.is_searching() && !s.search_results().is_empty(), "the results are there");
+        let results: Vec<usize> = s.search_results().iter().map(|r| r.panel_index).collect();
+        let hit = results.iter().position(|&p| p == keyboard).expect("Keyboard's pane is among the results");
+        // 2. Open a result: the Keyboard pane, with the query kept in the history's head.
+        assert!(s.open_search_result(hit));
+        assert_eq!(s.active_panel_index(), keyboard);
+        assert_eq!(s.search_query(), "", "the field is cleared once the result is open");
+        assert_eq!(s.current_visit().map(|v| v.query), Some("Keyboard".to_string()), "the entry remembers the query");
+        // 3. Scroll the opened pane, then visit another pane (Display).
+        let draw = |s: &SettingsState, h: u32| {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, h);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &Theme::dark(), &mut font, &mut icons, s, &mut fm);
+        };
+        draw(&s, 720);
+        assert!(s.scroll_by(120) || s.max_scroll() == 0, "the pane scrolled");
+        let scrolled = s.scroll_offset();
+        s.set_active_panel(display);
+        // 4. Navigate backward twice: to the search result (its query, results and scroll), then to Display.
+        assert!(s.go_back(), "backward: the search result");
+        assert_eq!(s.active_panel_index(), keyboard, "Back went to the pane the result opened");
+        assert_eq!(s.search_query(), "Keyboard", "the query is restored exactly");
+        let restored: Vec<usize> = s.search_results().iter().map(|r| r.panel_index).collect();
+        assert_eq!(restored, results, "the results are restored exactly");
+        assert_eq!(s.scroll_offset(), scrolled, "the scroll position is restored exactly");
+        assert!(s.go_back(), "backward again");
+        assert_eq!(s.active_panel_index(), display, "the pane the visitor came from");
+        assert_eq!(s.search_query(), "", "no query was up when Display was left");
+        assert_eq!(s.history_for_test(), vec![display, keyboard, display], "every visit is an entry");
+        assert!(!s.go_back(), "the history ends there");
+
+        // Forward brings the steps back with their own query and scroll.
+        assert!(s.go_forward() && s.active_panel_index() == keyboard);
+        assert_eq!(s.search_query(), "Keyboard", "Forward restores the query too");
+        assert_eq!(s.scroll_offset(), scrolled, "Forward restores the scroll position");
+        assert!(s.go_forward() && s.active_panel_index() == display);
+        assert!(!s.can_go_forward(), "nothing ahead");
+
+        // The focused control: each entry keeps the pane's focus index.
+        let mut f = state_at(&[display]);
+        f.focus_index = 3;
+        f.set_active_panel(keyboard);
+        f.focus_index = 5;
+        assert!(f.go_back());
+        assert_eq!(f.focus_index, 3, "the entry restores the focused control");
+    }
+
+    /// A search result opened inside the pane the visitor is already in is still one Back takes them back to, with the
+    /// query that opened it.
+    #[test]
+    fn bl10066_a_result_inside_the_current_pane_is_one_back_takes_the_visitor_back_to() {
+        let (sound, keyboard) = (
+            pane(|p| matches!(p, crate::panels::Panel::Sound)),
+            pane(|p| matches!(p, crate::panels::Panel::Keyboard)),
+        );
+        let mut s = state_at(&[sound]);
+        s.set_search_query("keyboard");
+        let i = s.search_results().iter().position(|r| r.panel_index == keyboard).expect("a Keyboard result");
+        assert!(s.open_search_result(i));
+        assert_eq!(s.active_panel_index(), keyboard);
+        assert!(s.can_go_back(), "Back is shown");
+        assert!(s.go_back());
+        assert_eq!(s.active_panel_index(), sound);
+        assert_eq!(s.search_query(), "", "the entry the visitor left Sound on had no query");
+    }
+
+    /// The Keyboard pane's sheet belongs to its entry: leaving with the sheet open and coming back shows it again.
+    #[test]
+    fn bl10066_the_keyboard_sheet_is_part_of_the_entry() {
+        let (display, keyboard) = (
+            pane(|p| matches!(p, crate::panels::Panel::Display)),
+            pane(|p| matches!(p, crate::panels::Panel::Keyboard)),
+        );
+        let mut s = state_at(&[display, keyboard]);
+        s.set_keyboard_sheet(2);
+        assert_eq!(s.keyboard_sheet(), 2, "the sheet is open");
+        s.set_active_panel(display);
+        assert!(s.go_back());
+        assert_eq!(s.active_panel_index(), keyboard);
+        assert_eq!(s.keyboard_sheet(), 2, "the sheet comes back with its entry");
+    }
+
+    /// The entries keep the last `HISTORY_MAX` visits only.
+    #[test]
+    fn bl10066_the_history_is_bounded() {
+        let a = pane(|p| matches!(p, crate::panels::Panel::Display));
+        let b = pane(|p| matches!(p, crate::panels::Panel::Keyboard));
+        let mut s = state_at(&[a]);
+        for _ in 0..200 {
+            s.set_active_panel(b);
+            s.set_active_panel(a);
+        }
+        assert_eq!(s.history_for_test().len(), crate::state::HISTORY_MAX, "the history is bounded");
     }
 }
 
@@ -2126,7 +2369,11 @@ pub(crate) fn paint_unified(
     // on the sidebar's own colour, never on the wallpaper's glass. BL9992: Light's title band is one continuous near-white
     // window surface across the sidebar and content, so in Light that surface is the band's colour; Dark keeps the
     // sidebar's tint at the row (sidebar_tint_at settles to the panel colour at the window's bottom).
-    let band = if theme.dark { panel_bg } else { theme.token("window").unwrap_or(theme.bg) };
+    // BL9992: the band's colour is the same surface the content half wears (BL9973), and the same fallback when a look
+    // has no "window" token, so the two halves meet as one band. It is filled in a glass pass too: BL9992's PC5 fail was
+    // this fill missing on the glass path, which left the compositor's frost — dark over the owner's wallpaper — behind
+    // the window buttons and the Search field while the content half stayed light.
+    let band = if theme.dark { panel_bg } else { theme.token("window").unwrap_or(theme.panel) };
     if theme.dark && !sankasi_toolkit::window_focus::glass_key().is_some() {
         // BL5042: on the opaque path the dark row's sidebar half is the tint gradient on the sidebar's colour
         let sb_w = layout::sidebar_w().max(0) as u32;
@@ -2147,8 +2394,10 @@ pub(crate) fn paint_unified(
         let (x, y, w, h) = title_row_rect(layout::ToolItem::Search)
             .map(|r| (r.0, r.1, r.2 as i32, r.3 as i32))
             .unwrap_or(layout::search_field());
-        sankasi_toolkit::focus::draw_focus_ring_themed(buf,x as f32,y as f32,w as f32,h as f32,
-            sankasi_toolkit::controls::spec::radius("field"), theme);
+        // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): the field's keyboard ring is the two-colour inset
+        // ring like every other control's — 1 px outer against the row, 1 px inner against the field.
+        sankasi_toolkit::focus::draw_focus_ring_spec(buf, x as f32, y as f32, w as f32, h as f32,
+            sankasi_toolkit::controls::spec::radius("field"), theme, true);
     }
 }
 
@@ -4645,15 +4894,19 @@ mod tests {
         assert!(tiles.len() >= 3, "tiles registered");
         let edge = |h: &crate::panels::hits::Hit, dx: i32| rgb_at(&buf, h.x + 4 + dx, h.y + 4 + 60);
         let accent = theme.token("accent").unwrap();
-        let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
-        // tile 0 is in use: accent frame 2 px left of the picture; tile 1 has focus: the ring 5 px left; tile 2 is plain
+        // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): the keyboard ring is the
+        // two-colour inset ring on the target's own edge — outer stroke, inner stroke.
+        let (ring_outer, ring_inner) = sankasi_toolkit::focus::focus_ring_spec_pair(&theme, true);
+        // tile 0 is in use: accent frame 2 px left of the picture; tile 1 has focus: the ring on its edge; tile 2 is plain
         assert_eq!(edge(&tiles[0], -2), accent, "the tile in use has the accent frame");
-        // BL1349: the ring is inset 2 px into the tile, so it sits inside the old 5 px offset; find it across the frame band
-        assert!((-6..=4).any(|dx| edge(&tiles[1], dx) == ring), "the focused tile has the focus ring");
-        assert_ne!(ring, accent, "the ring is not the accent");
+        // BL5296: the ring strokes sit on the tile's own edge band; find them across the frame band
+        assert!((-6..=4).any(|dx| edge(&tiles[1], dx) == ring_outer || edge(&tiles[1], dx) == ring_inner),
+            "the focused tile has the two-colour inset ring");
+        assert_ne!(ring_outer, accent, "the ring is not the accent");
+        assert_ne!(ring_inner, accent, "the ring is not the accent");
         assert_ne!(edge(&tiles[1], -2), accent, "a focused, unselected tile has no accent frame");
         let plain = [edge(&tiles[2], -2), edge(&tiles[2], -5)];
-        assert!(plain.iter().all(|c| *c != accent && *c != ring), "a plain tile has neither: {plain:?}");
+        assert!(plain.iter().all(|c| *c != accent && *c != ring_outer && *c != ring_inner), "a plain tile has neither: {plain:?}");
         // a grey outline (the old focus look, line_strong) is gone
         let grey = theme.token("line_strong").unwrap_or([59, 66, 76]);
         assert_ne!(edge(&tiles[1], -2), grey, "no grey frame");
@@ -4865,16 +5118,21 @@ mod bl494_tests {
         assert!(!pane_keys.is_empty(), "the real pane must register its controls as well as the sidebar");
         fm.focus(PANELS.len() - 1);
         let mods = sankasi_toolkit::window::Modifiers::default();
-        let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+        let (ring_outer, ring_inner) = {
+            let (o, i) = sankasi_toolkit::focus::focus_ring_spec_pair(&theme, true);
+            (sankasi_toolkit::render::rgb_to_u32(o), sankasi_toolkit::render::rgb_to_u32(i))
+        };
         for key in &pane_keys {
             assert!(matches!(fm.handle_key(KEY_TAB, &mods), FocusAction::Moved(_)));
             assert_eq!(fm.focused_key(), Some(key.as_str()));
             draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
             assert_eq!(fm.focused_key(), Some(key.as_str()), "redrawing must retain the pane control, not reset to the sidebar");
             let r = fm.focused_target().unwrap().rect;
-            // BL5035 (BL4963): the keyboard rim is ONE accent stroke inset inside the control
-            // (top edge +2), not BL4446's external outline 4-6 px above the element.
-            assert_eq!(buf.pixels()[(r.y as usize + 2) * 1040 + (r.x + r.w / 2.0) as usize], ring, "{key} must have the capsule rim on its top edge");
+            // BL5296 (owner spec §2.2): the keyboard ring is the two-colour inset ring — the outer
+            // stroke on the control's own top pixel, the inner stroke the second, offset 0 flush.
+            let cx = (r.x + r.w / 2.0) as usize;
+            assert_eq!((buf.pixels()[(r.y as usize) * 1040 + cx], buf.pixels()[(r.y as usize + 1) * 1040 + cx]),
+                (ring_outer, ring_inner), "{key} must have the two-colour inset ring on its top edge");
             let tree = a11y_tree::tree(&state, &fm);
             assert_eq!(tree.focused().unwrap().key, *key, "assistive technology sees the same focused control");
         }
@@ -5886,6 +6144,10 @@ mod bl5004_notifications_polish_tests;
 #[cfg(test)]
 #[path = "bl5042_tests.rs"]
 mod bl5042_tests;
+
+#[cfg(test)]
+#[path = "bl9992_tests.rs"]
+mod bl9992_tests;
 
 #[cfg(test)]
 #[path = "bl5083_tests.rs"]

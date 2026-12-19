@@ -8,6 +8,13 @@ install -Dm755 /repo/image/guest/guest-session /usr/libexec/sankasi/guest-sessio
 install -Dm644 /repo/image/guest/sankasi-login /etc/pam.d/sankasi-login
 install -Dm644 /repo/image/guest/sankasi-guest-user /etc/pam.d/sankasi-guest-user
 install -Dm644 /repo/image/guest/sankasi-guest-identity.service /usr/lib/systemd/system/sankasi-guest-identity.service
+# BL10095: guest login is OFF unless /etc/sankasi/guest-login says it is on. This VM stands in for a machine whose
+# administrator turned it on (Settings > Users > Guest User writes this file); verify.py also checks that a machine
+# with the file removed rejects the guest, which is the fresh-install default.
+install -d -m 0755 -o root -g root /etc/sankasi
+install -m 0644 -o root -g root /dev/null /etc/sankasi/guest-login
+printf 'yes\n' > /etc/sankasi/guest-login
+install -m 0644 -o root -g root /dev/null /etc/sankasi/guest-display
 install -Dm755 /repo/tools/vm/bl542/verify.py /usr/local/libexec/bl542-verify
 # The session payload records the wrapper's real environment and writes private data.
 cat > /usr/libexec/sankasi/start-session.sh <<'PAYLOAD'

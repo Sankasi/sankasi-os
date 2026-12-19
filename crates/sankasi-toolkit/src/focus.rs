@@ -178,6 +178,10 @@ pub struct FocusManager {
     /// review found to "sit outside the row rather than following the specified inset treatment" and to
     /// overpower the rows around it.
     tab_ring_band: Option<f32>,
+    /// BL5296 (owner spec 18 Dec): the two-colour inset ring per focus-ring-and-rulings.md §2 instead of the single
+    /// `focus_ring` stroke; `spec_ring_opaque` picks the opaque-pane pair of the spec's token table.
+    spec_ring: bool,
+    spec_ring_opaque: bool,
 }
 
 impl Default for FocusManager {
@@ -195,6 +199,8 @@ impl FocusManager {
             default_ring_radius: FOCUS_RING_RADIUS,
             capsule_rim: false,
             tab_ring_band: None,
+            spec_ring: false,
+            spec_ring_opaque: true,
         }
     }
 
@@ -213,6 +219,21 @@ impl FocusManager {
     /// on the row's own edge and corner (focus-ring-and-rulings.md §2.2), never in the surface around the row.
     pub fn set_tab_ring_flush(&mut self, band: f32) {
         self.tab_ring_band = Some(band);
+    }
+
+    /// BL5296 (owner spec 18 Dec, docs/design/focus-ring-and-rulings.md §2): the keyboard ring of every target is the
+    /// two-colour inset ring — a 1 px outer stroke against the surface and a 1 px inner stroke against the content,
+    /// drawn inside the element boundary (0 px offset, flush to it), radius `element radius − 1`. `opaque` picks the
+    /// opaque-pane pair (Settings and the other solid surfaces per the design review 17 Dec decision); a high-contrast theme
+    /// keeps its single `focus_ring` (spec §2.4) whatever this says.
+    pub fn set_focus_ring_spec(&mut self, on: bool, opaque: bool) {
+        self.spec_ring = on;
+        self.spec_ring_opaque = opaque;
+    }
+
+    /// Whether the two-colour spec ring is on (see [`FocusManager::set_focus_ring_spec`]).
+    pub fn focus_ring_spec(&self) -> bool {
+        self.spec_ring
     }
 
     /// Register a focusable target. Returns the assigned index.
@@ -491,6 +512,13 @@ impl FocusManager {
             if target.enabled {
                 let r = target.rect;
                 let radius = target.ring_radius.unwrap_or(self.default_ring_radius);
+                // BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2): with the spec ring on and a standard
+                // theme, every keyboard ring is the two-colour inset ring — 1 px outer against the surface, 1 px
+                // inner against the content, inside the element boundary at offset 0, radius element − 1.
+                if self.spec_ring && !theme.hc {
+                    draw_focus_ring_spec(buf, r.x, r.y, r.w, r.h, radius, theme, self.spec_ring_opaque);
+                    return;
+                }
                 // BL5296 (review 2026-12-17-1401): a row's rim is flush inside the row — its outer edge is the
                 // row's edge, its corner the row's corner — so it stays within the row and the selection fill
                 // beneath it; everything else keeps its inset capsule rim.
@@ -521,6 +549,51 @@ impl FocusManager {
 
 /// Default element corner radius when no control role is supplied.
 pub const FOCUS_RING_RADIUS: f32 = 6.0;
+
+/// BL5296 (owner spec 18 Dec, docs/design/focus-ring-and-rulings.md §2.1): the two-colour keyboard ring of `theme`.
+/// The theme's own tokens win when it defines them; otherwise the spec's exact hexes: Dark outer `#FFFFFF` / inner
+/// `#0A1828` on glass and `#0E1420` on opaque surfaces, Light outer `#000000` / inner `#F0F4FA`. `opaque` selects the
+/// opaque-pane pair (the solid surfaces the maintainers chose on 17 Dec).
+pub fn focus_ring_spec_pair(theme: &Theme, opaque: bool) -> ([u8; 3], [u8; 3]) {
+    let (outer_key, inner_key) = if opaque {
+        ("focus_ring_opaque_outer", "focus_ring_opaque_inner")
+    } else {
+        ("focus_ring_outer", "focus_ring_inner")
+    };
+    let outer = theme.token(outer_key).unwrap_or(if theme.dark { [255, 255, 255] } else { [0, 0, 0] });
+    let inner = theme.token(inner_key).unwrap_or(if theme.dark {
+        if opaque { [14, 20, 32] } else { [10, 24, 40] }
+    } else {
+        [240, 244, 250]
+    });
+    (outer, inner)
+}
+
+/// BL5296 (owner spec 18 Dec, focus-ring-and-rulings.md §2.2): the owner-approved two-colour keyboard ring — a 1 px
+/// outer stroke painted first against the surface and a 1 px inner stroke inside it against the content, drawn inside
+/// the element boundary (offset 0 px, flush to it), the outer edge's corner at `element radius − 1` (min 2 px) and the
+/// inner concentric. Total width 2 px, instant, keyboard-only (the caller draws it only while focus is visible).
+pub fn draw_focus_ring_spec(
+    buf: &mut Renderer,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    element_radius: f32,
+    theme: &Theme,
+    opaque: bool,
+) {
+    if w < 4.0 || h < 4.0 {
+        return;
+    }
+    let (outer, inner) = focus_ring_spec_pair(theme, opaque);
+    let element_radius = element_radius.max(0.0).min(w / 2.0).min(h / 2.0);
+    let band = 1.0;
+    let outer_radius = (element_radius - 1.0).max(2.0);
+    draw_rounded_ring_rect(buf, x, y, w, h, outer_radius, band, outer);
+    let inner_radius = (outer_radius - band).max(2.0);
+    draw_rounded_ring_rect(buf, x + band, y + band, w - 2.0 * band, h - 2.0 * band, inner_radius, band, inner);
+}
 
 /// The keyboard ring of `theme` (docs/design/focus-ring-and-rulings.md section 2; BL4446 design): two 2 px strokes outside the control,
 /// the outer against the surface (`focus_ring_outer`: white) and the inner next to the gap round the control (`focus_ring_inner`: black). None for a high-contrast theme (section 2.4: its single `focus_ring` stays) and for a

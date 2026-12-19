@@ -36,6 +36,12 @@ Each Settings sidebar row displays a **colorful rounded-square tile** with a whi
 | lock | Lock Screen | #57534E | #44403C | #FFFFFF | Warm stone — locked metal; hue-distinct from the cool zinc/slate hardware rows (BL10006) |
 | share | Sharing / AirDrop Handoff | #C2410C | #9A3412 | #FFFFFF | Burnt orange — radiating handoff; hue-distinct from the amber update-gold and the blue connectivity rows (BL10006) |
 | search | Spotlight (BL9891) | #0EA5E9 | #0E7490 | #FFFFFF | Sky — search/spotlight beacon; hue-distinct from the cyan-blue peripheral rows |
+| fingerprint | Biometrics (BL9991) | #3569BD | #2B5799 | #FFFFFF | Same blue as the Biometrics mark — the tile file is named after the glyph, not the pane id |
+| hard-drive | Storage (BL9991) | #475569 | #334155 | #FFFFFF | Slate — a drive platter with its activity light; the tile file is named after the freedesktop glyph, not the pane id |
+| transfer | Transfer & Reset (BL9991) | #0369A1 | #075985 | #FFFFFF | Deep blue — two arrows passing each other; the gear shared with General, Startup Disk and Default Apps was a flat slate field with no glyph at all |
+| assistant | Sankasi Assistant (BL9991) | #7C2D12 | #5C1D0C | #FFFFFF | Deep rust — the assistant's companion glyph (head, eyes, smile); dark enough to stay distinct from the burnt-orange Sharing tile and from the teal ethernet/network tiles |
+| autofill | Autofill & Passwords (BL9991) | #7E22CE | #6B21A8 | #FFFFFF | Purple — a filled form and a small padlock; hue-distinct from the Users violet (which carries the `user` glyph) |
+| backup | Backups (BL9991) | #15803D | #166534 | #FFFFFF | Green — an up-arrow circling back, snapshots kept and restored; darker than the Battery green so the two never read alike |
 
 All glyph colours are `#FFFFFF`. White-on-tile contrast ≥ 4.5:1 verified for every gradient stop.
 

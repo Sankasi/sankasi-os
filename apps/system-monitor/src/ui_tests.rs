@@ -4,7 +4,7 @@
 use crate::energy::{fmt_duration, group_digits, EnergyLedger, EnergySource, FixedEnergy, NoEnergy, SysfsBattery};
 use crate::model::{Col, Kill, Monitor, Tab};
 use crate::source::ProcSource;
-use crate::ui::{fmt_mem, MonitorUi, ROW_H, SIZE};
+use crate::ui::{fmt_mem, MonitorUi, HEADER_H, ROW_H, SIZE};
 use crate::{ProcReader, ProcessInfo, ProcessSignal, SystemStats};
 use sankasi_appui::{pixel, tok, Fonts};
 use sankasi_toolkit::render::Renderer;
@@ -411,6 +411,26 @@ fn power_is_shared_by_cpu_time_and_the_top_three_get_the_leaf() {
     let success = tok(&f.theme, "success");
     assert!(count(&b, (ex, 112, 30, 36), success) >= 8, "a success-coloured leaf on the first row");
     assert_eq!(count(&b, (ex, 112 + 4 * 36, 30, 36), success), 0, "none on the fifth");
+}
+
+/// BL9866 (pc5audit/monitor-power-units): the column that reports the machine's instantaneous
+/// draw is headed "Power (µW)" — µW measures power — and its values are the known samples'
+/// microwatts, so heading, units and numbers agree.
+#[test]
+fn bl9866_the_power_column_heading_units_and_values_agree() {
+    let mut f = fix(Box::new(FixedEnergy(Some(7_000_000))));
+    assert_eq!(Col::Energy.label(), "Power (\u{b5}W)");
+    // the values under the heading are the 7 W shared by CPU time, in µW
+    let rows = f.ui.mon.visible();
+    let uw: Vec<u64> = rows.iter().take(3).map(|r| r.energy_uw.unwrap()).collect();
+    assert_eq!(uw, vec![4_666_667, 1_866_667, 466_667]);
+    // the heading itself is drawn over the column in the frame
+    let b = frame(&mut f);
+    let (ex, ew) = f.ui.col_rect(Col::Energy);
+    let sec = tok(&f.theme, "text_secondary");
+    // the header band sits at TAB_H + TOOLBAR_H (draw_header)
+    let n = count_near(&b, (ex, 100, ew, HEADER_H + 4), sec, 30);
+    assert!(n > 20, "the Power (µW) heading is drawn: {n}");
 }
 
 #[test]
@@ -1063,7 +1083,8 @@ mod bl4517_tests {
         let draw_procs = src.find("fn draw_processes").expect("draw_processes exists");
         let block = &src[draw_procs..draw_procs + 5000];
         assert!(
-            block.contains("energy_known") && block.contains("Energy data unavailable"),
+            // BL9866: the note says Power now (the column reports instantaneous power).
+            block.contains("energy_known") && block.contains("Power data unavailable"),
             "BL4517: draw_processes must show an explanatory footer when !energy_known"
         );
     }

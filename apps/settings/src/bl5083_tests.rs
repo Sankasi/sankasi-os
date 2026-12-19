@@ -3,8 +3,16 @@
 //! menus, and auto-scroll to the focused control. Checked on the shipped draw path.
 use super::*;
 
-fn ring_of(theme: &Theme) -> sankasi_ui::theme::Rgb {
-    sankasi_toolkit::controls::focus_ring_color(theme)
+/// BL5296 (owner spec 18 Dec, docs/design/focus-ring-and-rulings.md §2): the keyboard ring of every target is the
+/// owner-approved two-colour inset ring — the outer stroke on the target's own edge pixel, the inner stroke the second.
+fn ring_pair(theme: &Theme) -> (u32, u32) {
+    let (outer, inner) = ring_pair_rgb(theme);
+    (sankasi_toolkit::render::rgb_to_u32(outer), sankasi_toolkit::render::rgb_to_u32(inner))
+}
+
+/// The same pair un-packed, for the contrast checks.
+fn ring_pair_rgb(theme: &Theme) -> (sankasi_ui::theme::Rgb, sankasi_ui::theme::Rgb) {
+    sankasi_toolkit::focus::focus_ring_spec_pair(theme, true)
 }
 
 fn frame(state: &SettingsState, fm: &mut FocusManager, theme: &Theme, font: &mut FontCache, icons: &mut IconCache, w: u32, h: u32) -> Renderer {
@@ -13,9 +21,12 @@ fn frame(state: &SettingsState, fm: &mut FocusManager, theme: &Theme, font: &mut
     buf
 }
 
-/// The ring's top-edge pixel at the control's horizontal centre, +2 inside the rect (the capsule rim's stroke band).
-fn rim_top(buf: &Renderer, r: sankasi_toolkit::Rect, w: u32) -> u32 {
-    buf.pixels()[(r.y as usize + 2) * w as usize + (r.x + r.w / 2.0) as usize]
+/// The ring's two top-edge strokes at the control's horizontal centre: the outer stroke on the target's own top
+/// pixel, the inner stroke the one below (BL5296 spec §2.2, offset 0 flush to the element boundary).
+fn rim_edges(buf: &Renderer, r: sankasi_toolkit::Rect, w: u32) -> (u32, u32) {
+    let x = (r.x + r.w / 2.0) as usize;
+    let row = |dy: u32| buf.pixels()[((r.y as u32 + dy) * w) as usize + x];
+    (row(0), row(1))
 }
 
 /// BL5083: the SAME geometry everywhere — a sidebar row, a slider and a switch all carry the one crisp accent
@@ -31,7 +42,7 @@ fn bl5083_row_slider_and_switch_all_carry_the_same_capsule_rim() {
     let mut fm = FocusManager::new();
     let w = 1040u32;
     let _buf = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, 1800);
-    let ring = sankasi_toolkit::render::rgb_to_u32(ring_of(&theme));
+    let (outer, inner) = ring_pair(&theme);
     let nodes = fm.accessible_nodes();
     let pick = |role: sankasi_toolkit::focus::Role| nodes.iter().find(|n| n.1 == role && n.0 >= PANELS.len()).map(|n| fm.target_key(n.0).to_string());
     let kinds = [
@@ -44,7 +55,7 @@ fn bl5083_row_slider_and_switch_all_carry_the_same_capsule_rim() {
         fm.focus_visible = true;
         let buf = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, 1800);
         let r = fm.focused_target().expect("focused").rect;
-        assert_eq!(rim_top(&buf, r, w), ring, "{what}: the capsule rim's accent stroke sits at top edge +2, one geometry for every control kind");
+        assert_eq!(rim_edges(&buf, r, w), (outer, inner), "{what}: the two-colour inset ring sits on the target's own top edge, one geometry for every control kind");
     }
 }
 
@@ -70,7 +81,7 @@ fn bl5083_the_ring_is_distinct_from_selection_and_hover() {
     let y = (r.y + r.h / 2.0) as usize;
     assert_eq!(plain.pixels()[y * w as usize + x], focused.pixels()[y * w as usize + x], "the selection fill is kept under the ring");
     assert_eq!(focused.pixels()[y * w as usize + x], plain.pixels()[y * w as usize + x]);
-    assert_ne!(rim_top(&focused, r, w), focused.pixels()[y * w as usize + x], "the ring is not the selection fill");
+    assert_ne!(rim_edges(&focused, r, w).0, focused.pixels()[y * w as usize + x], "the ring is not the selection fill");
 }
 
 /// BL5083: auto-scroll — a focused control below the pane's visible band is scrolled into view by
@@ -135,27 +146,34 @@ fn bl5418_display_focus_ring_is_2px_inset_and_distinct_from_selection() {
     let focused = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
 
     let r = fm.focused_target().expect("focused target").rect;
-    let ring_colour = sankasi_toolkit::render::rgb_to_u32(ring_of(&theme));
+    let (outer, inner) = ring_pair(&theme);
 
-    // The ring stroke sits at inset 2 px from the capsule edge (top edge +2)
-    let rim_px = (r.y as usize + 2) * w as usize + (r.x + r.w / 2.0) as usize;
-    assert_eq!(focused.pixels()[rim_px], ring_colour,
-        "BL5418: focus ring stroke at top+2 must be focus_ring token colour, got {:?} expected {:?}",
+    // BL5296 (owner spec §2.2): the ring is the two-colour inset ring — the outer stroke on the
+    // target's own top pixel, the inner stroke the one below, offset 0 flush to the boundary
+    let cx = (r.x + r.w / 2.0) as usize;
+    let rim_px = (r.y as usize) * w as usize + cx;
+    assert_eq!((focused.pixels()[rim_px], focused.pixels()[rim_px + w as usize]), (outer, inner),
+        "BL5418: the two-colour inset ring must sit on the target's top edge, got {:?}/{:?} expected {:?}/{:?}",
         sankasi_toolkit::render::u32_to_rgb(focused.pixels()[rim_px]),
-        sankasi_toolkit::render::u32_to_rgb(ring_colour));
+        sankasi_toolkit::render::u32_to_rgb(focused.pixels()[rim_px + w as usize]),
+        sankasi_toolkit::render::u32_to_rgb(outer), sankasi_toolkit::render::u32_to_rgb(inner));
 
-    // The pixel just outside the capsule (top-1) must NOT be the ring colour —
+    // The pixel just outside the capsule (top-1) must NOT be a ring stroke —
     // the ring is inset, never overlapping the card rim highlight or extending outside
     if r.y as usize >= 1 {
-        let outside_px = (r.y as usize - 1) * w as usize + (r.x + r.w / 2.0) as usize;
-        assert_ne!(focused.pixels()[outside_px], ring_colour,
-            "BL5418: focus ring must be inset — pixel above capsule must not be ring colour");
+        let outside_px = (r.y as usize - 1) * w as usize + cx;
+        assert_ne!(focused.pixels()[outside_px], outer,
+            "BL5418: focus ring must be inset — pixel above capsule must not be a ring stroke");
+        assert_ne!(focused.pixels()[outside_px], inner,
+            "BL5418: focus ring must be inset — pixel above capsule must not be a ring stroke");
     }
 
     // The ring is visually distinct from the selection fill: sample the interior
-    // (well inside the ring) and verify it differs from the ring stroke colour
-    let interior_px = ((r.y + r.h / 2.0) as usize) * w as usize + (r.x + r.w / 2.0) as usize;
-    assert_ne!(focused.pixels()[interior_px], ring_colour,
+    // (well inside the ring) and verify it differs from both ring strokes
+    let interior_px = ((r.y + r.h / 2.0) as usize) * w as usize + cx;
+    assert_ne!(focused.pixels()[interior_px], outer,
+        "BL5418: focus ring must be distinct from selection fill at capsule centre");
+    assert_ne!(focused.pixels()[interior_px], inner,
         "BL5418: focus ring must be distinct from selection fill at capsule centre");
 
     // The selection fill is preserved under the ring (BL4015): the interior pixel
@@ -178,12 +196,19 @@ fn bl5418_display_focus_ring_is_2px_inset_and_distinct_from_selection() {
         let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
         (hi + 0.05) / (lo + 0.05)
     };
-    let ring_rgb = ring_of(&theme);
+    // BL5296 (owner spec §2.3): each stroke meets its ≥ 3:1 requirement against what it borders —
+    // the outer stroke against the surface, the inner against the adjacent content.
+    let (outer_rgb, inner_rgb) = ring_pair_rgb(&theme);
     let card_surface = theme.token("surface").unwrap_or(theme.panel);
-    let cr = contrast_ratio(ring_rgb, card_surface);
+    let text = theme.token("text_primary").unwrap_or(theme.fg);
+    let cr = contrast_ratio(outer_rgb, card_surface);
     assert!(cr >= 3.0,
-        "BL5418: focus_ring {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
-        ring_rgb, card_surface, cr);
+        "BL5418: the outer ring stroke {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
+        outer_rgb, card_surface, cr);
+    let ci = contrast_ratio(inner_rgb, text);
+    assert!(ci >= 3.0,
+        "BL5418: the inner ring stroke {:?} must be ≥ 3:1 against the adjacent text {:?}, got {:.2}:1",
+        inner_rgb, text, ci);
 
     // BL5418 VERIFY FAIL fix (loop #12): verify rendered selection alpha via
     // vibrant::compose(), which produces premultiplied ARGB with real alpha.
@@ -236,18 +261,21 @@ fn bl5418_light_mode_focus_ring_inset_and_rendered_selection_alpha() {
     let focused = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
 
     let r = fm.focused_target().expect("focused target").rect;
-    let ring_colour = sankasi_toolkit::render::rgb_to_u32(ring_of(&theme));
+    let (outer, inner) = ring_pair(&theme);
 
-    // Ring stroke at inset 2 px from capsule edge
-    let rim_px = (r.y as usize + 2) * w as usize + (r.x + r.w / 2.0) as usize;
-    assert_eq!(focused.pixels()[rim_px], ring_colour,
-        "BL5418 light: focus ring stroke at top+2 must be focus_ring token colour");
+    // BL5296 (owner spec §2.2): the two-colour inset ring on the target's own top edge
+    let cx = (r.x + r.w / 2.0) as usize;
+    let rim_px = (r.y as usize) * w as usize + cx;
+    assert_eq!((focused.pixels()[rim_px], focused.pixels()[rim_px + w as usize]), (outer, inner),
+        "BL5418 light: the two-colour inset ring must sit on the target's top edge");
 
-    // Ring is inset — pixel above capsule must not be ring colour
+    // Ring is inset — pixel above capsule must not be a ring stroke
     if r.y as usize >= 1 {
-        let outside_px = (r.y as usize - 1) * w as usize + (r.x + r.w / 2.0) as usize;
-        assert_ne!(focused.pixels()[outside_px], ring_colour,
-            "BL5418 light: focus ring must be inset — pixel above capsule must not be ring colour");
+        let outside_px = (r.y as usize - 1) * w as usize + cx;
+        assert_ne!(focused.pixels()[outside_px], outer,
+            "BL5418 light: focus ring must be inset — pixel above capsule must not be a ring stroke");
+        assert_ne!(focused.pixels()[outside_px], inner,
+            "BL5418 light: focus ring must be inset — pixel above capsule must not be a ring stroke");
     }
 
     // ≥ 3:1 contrast against card surface
@@ -264,12 +292,18 @@ fn bl5418_light_mode_focus_ring_inset_and_rendered_selection_alpha() {
         let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
         (hi + 0.05) / (lo + 0.05)
     };
-    let ring_rgb = ring_of(&theme);
+    // BL5296 (owner spec §2.3): each stroke meets its ≥ 3:1 requirement against what it borders.
+    let (outer_rgb, inner_rgb) = ring_pair_rgb(&theme);
     let card_surface = theme.token("surface").unwrap_or(theme.panel);
-    let cr = contrast_ratio(ring_rgb, card_surface);
+    let text = theme.token("text_primary").unwrap_or(theme.fg);
+    let cr = contrast_ratio(outer_rgb, card_surface);
     assert!(cr >= 3.0,
-        "BL5418 light: focus_ring {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
-        ring_rgb, card_surface, cr);
+        "BL5418 light: the outer ring stroke {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
+        outer_rgb, card_surface, cr);
+    let ci = contrast_ratio(inner_rgb, text);
+    assert!(ci >= 3.0,
+        "BL5418 light: the inner ring stroke {:?} must be ≥ 3:1 against the adjacent text {:?}, got {:.2}:1",
+        inner_rgb, text, ci);
 
     // BL5418 VERIFY FAIL fix (loop #12): verify rendered selection alpha via
     // vibrant::compose(), which produces premultiplied ARGB with real alpha.
@@ -289,11 +323,13 @@ fn bl5418_light_mode_focus_ring_inset_and_rendered_selection_alpha() {
             "BL5418 light: rendered selection alpha {:.3} must be near {:.3} \
              (card-glass.md §4.4)", rendered_alpha, expected);
     }
-    // Verify the ring colour in the focused frame matches the focus_ring token
-    // (not hardcoded white), proving the shipped rendering path uses the token.
-    let rim_px = (r.y as usize + 2) * w as usize + (r.x + r.w / 2.0) as usize;
-    assert_eq!(focused.pixels()[rim_px], ring_colour,
-        "BL5418 light: focus ring must render focus_ring token colour in shipped path");
+    // Verify the ring strokes in the focused frame are the spec pair (not hardcoded),
+    // proving the shipped rendering path draws the owner-approved ring.
+    let (outer, inner) = ring_pair(&theme);
+    let cx = (r.x + r.w / 2.0) as usize;
+    let rim_px = (r.y as usize) * w as usize + cx;
+    assert_eq!((focused.pixels()[rim_px], focused.pixels()[rim_px + w as usize]), (outer, inner),
+        "BL5418 light: the shipped path must render the two-colour spec ring");
 }
 
 /// BL9087 (astra30/settings-focus-ring-weight): the focus ring is a single
@@ -357,8 +393,12 @@ fn bl9087_focus_and_selection_are_distinct_layers() {
         // not erase or dim the selection.
         assert_eq!(focused.pixels()[iy * w as usize + ix], plain.pixels()[iy * w as usize + ix],
             "BL9087 dark={dark}: selection fill preserved under focus ring");
-        // Ring stroke differs from selection fill — they are distinct layers.
-        let ring_px = ((r.y as usize) + 2) * w as usize + ix;
+        // Ring stroke differs from selection fill — they are distinct layers (BL5296: the outer
+        // stroke sits on the row's own top pixel).
+        let (outer, _inner) = ring_pair(&theme);
+        let ring_px = (r.y as usize) * w as usize + ix;
+        assert_eq!(focused.pixels()[ring_px], outer,
+            "BL9087 dark={dark}: the outer ring stroke sits on the row's top pixel");
         assert_ne!(focused.pixels()[ring_px], focused.pixels()[iy * w as usize + ix],
             "BL9087 dark={dark}: focus ring stroke differs from selection fill");
         // BL9087: verify the selection alpha constants match card-glass §4.4.

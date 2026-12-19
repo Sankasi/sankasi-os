@@ -69,6 +69,8 @@ pub mod controls_kit;
 pub mod gallery;
 /// BL9917: the speaker of the bar, the Sound popover and the volume display.
 pub mod speaker;
+/// BL10042: the one battery glyph of the desktop (bar, Control Centre tile, Settings Battery pane).
+pub mod battery;
 /// BL4446: the standard control tokens (buttons, field, switch, the neutral disabled treatment).
 pub mod standard;
 /// Shared primary/secondary button states and contrast-safe labels.
@@ -84,6 +86,8 @@ mod bl4520_tests;
 mod bl9791_tests;
 #[cfg(test)]
 mod bl9849_tests;
+#[cfg(test)]
+mod bl5301_tests;
 /// Immediate per-renderer pressed-state capture shared by native applications.
 pub mod press;
 /// Shared desktop pointer-target sizing and overlap resolution (§6).

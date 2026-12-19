@@ -112,6 +112,17 @@ for pkg in "${REQUIRED_PACKAGES[@]}"; do
     fi
 done
 
+# BL10085 (owner, 17 Dec): zsh is the OS shell — the metapackage must pull it
+# in (with its two helper packages) so every new account can be a zsh account.
+ZSH_PACKAGES=("zsh" "zsh-autosuggestions" "zsh-syntax-highlighting")
+for pkg in "${ZSH_PACKAGES[@]}"; do
+    if echo "$DEPENDS" | grep -qE "(^|[ ,])${pkg}([ ,)]|$)"; then
+        pass "$pkg is in Depends (BL10085: zsh is the OS shell)"
+    else
+        fail "$pkg is NOT in Depends (BL10085: zsh is the OS shell)"
+    fi
+done
+
 # Also verify compositor and greeter are present (core desktop components)
 CORE_COMPONENTS=("sankasi-desktop" "sankasi-greeter")
 for pkg in "${CORE_COMPONENTS[@]}"; do

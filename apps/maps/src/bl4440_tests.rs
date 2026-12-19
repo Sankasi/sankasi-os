@@ -45,7 +45,8 @@ fn count(buf: &Renderer, c: [u8; 3]) -> usize {
     buf.pixels().iter().filter(|p| sankasi_toolkit::render::u32_to_rgb(**p) == c).count()
 }
 
-/// The stand-in source in the shipped window: no invented map, a card that says why, and both ways out work.
+/// The stand-in source in the shipped window: no invented map, a card that says why and offers the way out (BL9662: with no source
+/// set up there is nothing to retry, so the card offers only "Choose map source").
 #[test]
 fn bl4440_a_stand_in_source_shows_an_honest_no_map_state_with_retry_and_map_source() {
     let mut fonts = Fonts::new();
@@ -55,27 +56,21 @@ fn bl4440_a_stand_in_source_shows_an_honest_no_map_state_with_retry_and_map_sour
     let theme = Theme::dark();
     // no schematic: the fixture's roads (the border colour, 2 px strokes across every tile) are not drawn; the map is the plain surface
     let surface = tok(&theme, "surface");
-    let (card, retry, source) = MapsUi::no_map_rects(W as i32, H as i32);
+    let (card, _retry, _source) = MapsUi::no_map_rects(W as i32, H as i32);
     let corner = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(200 * W + 300) as usize]);
     assert_eq!(corner, surface, "outside the card the window is the plain surface, no invented map");
     let mut with_map = ui(Box::new(Real(FixtureSource::default())), true);
     let map = frame(&mut with_map, &mut fonts);
     let road = tok(&theme, "border");
     assert!(count(&map, road) > count(&buf, road) + 1000, "the fixture's roads are drawn only as a real map");
-    // the card and its two buttons are there, focusable, and inside the window
+    // the card is there, inside the window, and its one way out is in the accessibility tree
     assert!(card.0 >= MARGIN && card.0 + card.2 <= W as i32 - MARGIN);
     let tree: Vec<String> = u.tree().nodes.iter().map(|n| n.name.clone()).collect();
-    assert!(tree.iter().any(|n| n == "Try again") && tree.iter().any(|n| n == "Choose map source"), "the ways out are in the accessibility tree: {tree:?}");
-    let accent = tok(&theme, "accent");
-    let mid = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[((retry.1 + retry.3 / 2) as u32 * W + (retry.0 + 8) as u32) as usize]);
-    assert_eq!(mid, accent, "Try again is a primary button");
-    // the map source opens its sheet; try again says what happened
+    assert!(tree.iter().any(|n| n == "Choose map source"), "the way out is in the accessibility tree: {tree:?}");
+    assert!(!tree.iter().any(|n| n == "Try again"), "BL9662: no Retry before a source is set up: {tree:?}");
+    // the map source opens its sheet
     assert!(u.activate("map:source") || u.sheet == Sheet::Provider);
     assert_eq!(u.sheet, Sheet::Provider);
-    u.sheet = Sheet::None;
-    u.activate("map:retry");
-    assert_eq!(u.toast.as_ref().map(|t| t.0.as_str()), Some("Still no map service"));
-    let _ = source;
 }
 
 /// A real source in the shipped window shows its map: no "no map" card.

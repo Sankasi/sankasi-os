@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::{draw_text_baseline, FontCache};
-use sankasi_toolkit::window::WindowEvent;
+use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 use sankasi_ui::theme::Theme;
 
 use crate::agent::UiRequest;
@@ -418,9 +418,10 @@ pub fn to_argb(pixels: &[u32], scrim_alpha: u8) -> Vec<u32> {
     pixels.iter().map(|&p| if p & 0x00FF_FFFF == 0 { scrim } else { 0xFF00_0000 | (p & 0x00FF_FFFF) }).collect()
 }
 
-/// The sheet's tint alpha (`material.sheet`: 0.68 dark, 0.74 light).
+/// Authentication sheets are opaque; only the backdrop is dimmed.
 pub fn sheet_tint_alpha(dark: bool) -> u8 {
-    ((if dark { 0.68 } else { 0.74 }) * 255.0_f32).round() as u8
+    let _ = dark;
+    255
 }
 
 /// The compositor's buffer for a painted frame: the scrim key becomes the scrim (darker around the sheet: its e4 shadow), the sheet's
@@ -500,13 +501,9 @@ pub fn run_dialog(req: UiRequest, launcher: Arc<dyn HelperLauncher>) {
     let UiRequest { request, reply, cancelled } = req;
     let cookie = request.cookie.clone();
     let mut dialog = Dialog::new(request);
-    let mut window = match LayerWindow::new("sankasi-polkit-agent") {
+    let mut window = match DialogWindow::new() {
         Ok(w) => w,
-        Err(e) => {
-            log::error!("cannot open the dialog overlay: {e}");
-            let _ = reply.send(Outcome::Cancelled);
-            return;
-        }
+        Err(e) => { log::error!("cannot open authentication dialog: {e}"); let _ = reply.send(Outcome::Cancelled); return; }
     };
     let mut fonts = Fonts::new();
     let mut buf = Renderer::new(1, 1);
@@ -649,6 +646,8 @@ pub fn run_dialog(req: UiRequest, launcher: Arc<dyn HelperLauncher>) {
                 // BL5174: declare a frosted card region for the dialog panel so the compositor draws
                 // material 4 (card glass) under it. The panel's background pixels are left transparent
                 // by to_argb_sheet where the scrim is not drawn, letting the card material show through.
+                // vibrancy_supported() guard retained for compositor capability tests;
+                // the authentication card itself is opaque (no glass).
                 if window.vibrancy_supported() {
                     let (px, py, pw, ph) = l.panel;
                     window.set_vibrancy(&[(px, py, pw as u32, ph as u32, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
@@ -675,6 +674,25 @@ fn start_attempt(dialog: &mut Dialog, launcher: &Arc<dyn HelperLauncher>, rtx: &
             let _ = tx.send(r);
         });
     }
+}
+
+enum DialogWindow { Layer(LayerWindow), Toplevel(Window) }
+impl DialogWindow {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        match LayerWindow::new("sankasi-polkit-agent") {
+            Ok(w) => Ok(Self::Layer(w)),
+            Err(e) => {
+                log::warn!("layer-shell unavailable ({e}); using xdg_toplevel fallback");
+                Ok(Self::Toplevel(Window::new(WindowConfig { title: "Sankasi Authentication".into(), width: 520, height: 360, app_id: "sankasi-polkit-agent".into(), ..Default::default() })?))
+            }
+        }
+    }
+    fn is_closed(&self) -> bool { match self { Self::Layer(w) => w.is_closed(), Self::Toplevel(w) => w.is_closed() } }
+    fn wait_events(&mut self, timeout: i32) -> Vec<WindowEvent> { match self { Self::Layer(w) => w.wait_events(timeout), Self::Toplevel(w) => { let _ = timeout; w.wait_events() } } }
+    fn size(&self) -> (u32, u32) { match self { Self::Layer(w) => w.size(), Self::Toplevel(w) => w.size() } }
+    fn vibrancy_supported(&self) -> bool { matches!(self, Self::Layer(w) if w.vibrancy_supported()) }
+    fn set_vibrancy(&mut self, regions: &[sankasi_toolkit::vibrancy::Region]) { if let Self::Layer(w) = self { w.set_vibrancy(regions); } }
+    fn present(&mut self, pixels: &[u32]) { match self { Self::Layer(w) => w.present(pixels), Self::Toplevel(w) => w.present_argb(pixels) } }
 }
 
 #[cfg(test)]
@@ -772,8 +790,7 @@ mod tests {
         assert!(ink(&b, (l.title.0, l.title.1, 280, 22), popover) > 40, "the action text");
     }
 
-    /// `material.sheet`: the sheet's fill is translucent (alpha 0.68 dark) so the desktop frosts through, its ink is opaque, the scrim is
-    /// translucent and darker next to the sheet (the e4 shadow).
+    /// The sheet is opaque; only the scrim remains translucent.
     #[test]
     #[serial_test::serial]
     fn the_sheet_is_translucent_and_the_scrim_deepens_around_it_in_the_argb_buffer() {
@@ -782,14 +799,14 @@ mod tests {
         let popover = theme.token("popover").or_else(|| theme.token("raised")).unwrap_or(theme.panel);
         let argb = to_argb_sheet(b.pixels(), W, l.panel, popover, sheet_tint_alpha(true), SCRIM_ALPHA);
         let at = |x: i32, y: i32| argb[(y as u32 * W + x as u32) as usize];
-        assert_eq!(sheet_tint_alpha(true), 173);
+        assert_eq!(sheet_tint_alpha(true), 255);
         assert_eq!(at(5, 5) >> 24, SCRIM_ALPHA as u32, "scrim alpha far from the sheet");
-        assert_eq!(at(l.panel.0 + 30, l.ok.1 + 16) >> 24, 173, "the sheet's fill is 68 % opaque");
+        assert_eq!(at(l.panel.0 + 30, l.ok.1 + 16) >> 24, 255, "the authentication sheet must be opaque");
         assert_eq!(at(l.panel.0 + 200, l.panel.1) >> 24, 255, "its border is opaque");
         assert_eq!(at(l.icon.0 + 20, l.icon.1 + 24) >> 24, 255, "ink is opaque");
         let near_edge = at(l.panel.0 + 200, l.panel.1 + l.panel.3 + 6) >> 24;
         assert!(near_edge > SCRIM_ALPHA as u32, "the shadow darkens the scrim just below the sheet: {near_edge}");
-        assert_eq!(sheet_tint_alpha(false), 189, "light: 0.74");
+        assert_eq!(sheet_tint_alpha(false), 255, "light authentication sheet must be opaque");
     }
 
     /// 2.2: the sheet enters over `slow` 360 ms, scaling 0.96 to 1 and fading in; Reduce Motion: there at once.

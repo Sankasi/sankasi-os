@@ -231,7 +231,10 @@ fn bl2209_the_profile_sets_login_shell_command_environment_and_term_values() {
 #[test]
 fn bl2210_and_bl2213_the_scroll_and_clipboard_options_persist_and_reach_new_tabs() {
     let mut config = TermConfig::default();
-    assert!(config.scroll_on_output && config.scroll_on_keystroke, "the defaults");
+    // BL10067: scroll_on_output now defaults to off, so the lines being read are preserved until the
+    // "New output ↓" button is activated; BL2210's row text pinned only the keystroke default.
+    assert!(config.scroll_on_keystroke, "the defaults");
+    assert!(!config.scroll_on_output, "BL10067: the shipped profile holds the view while it is read");
     assert_eq!(config.osc52, "ask");
     config.scroll_on_output = false;
     config.scroll_on_keystroke = false;
